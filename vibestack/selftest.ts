@@ -3,6 +3,7 @@
 // small specs in vibestack/fixtures/, breaks one thing, and asserts which stage of `check` fails.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -14,31 +15,34 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 import { gzipSync, zstdDecompressSync } from "node:zlib";
 import { Miniflare } from "miniflare";
-import { violated } from "./action.ts";
-import { cacheCredentials, collectGarbage, isActionEntry, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
+import { act, ANSWERS, violated } from "./action.ts";
+import { answeringCode, cacheCredentials, collectGarbage, isActionEntry, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
 import { LIB_FILE, isolatedCopies, parseProofFile, readVerdict, splice } from "./prove.ts";
-import { heading } from "./parse.ts";
+import { heading, modules } from "./parse.ts";
 import { precomputeSimulations, prepareSimulationReceipts } from "./formal.ts";
 import { exec, run as tool, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
-import { codeDirs, filesUnder, packageScripts, specCompanionPaths, testInputs, testReceipt, writeWhole } from "./util.ts";
+import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
 import { profile } from "./testing/profile.ts";
 import { installChromium } from "./chromium.ts";
 import { hostedCachedFixture, isolatedInstalls } from "./selftests/install.ts";
 import { PACKED, toolShards } from "./selftests/tools.ts";
 import { bigNumberInteger } from "./gen/types.ts";
-import { canonical, check as conformanceCheck, ConformanceError, departure, replay as replayTrace } from "./conformance.ts";
+import { canonical, check as conformanceCheck, ConformanceError, departure, planModel, replay as replayTrace } from "./conformance.ts";
 import { BUILTINS, LIST_HELPERS, OPERATORS } from "./gen/print.ts";
 import { mirrorGen } from "./units.ts";
 import { conformance as checkTraces, conformanceFound } from "./conform.ts";
 import { explore, explored, pageInputs } from "./explore.ts";
 import { harnessFiles, search, simulate, simulation } from "./simulate.ts";
 import { acceptContracts, acceptReviews, NODE, check, checkVerifiedSource, danglingCitations, expandListHelpers, generated, init, parseSpec, pending, pendingContracts, readSpecs, replay, show, typecheckAll, type Result, type Spec } from "./pipeline.ts";
+import { assertStageGuard, createHyperdriveRef, createR2BucketClient, hashAssetDirectory, HYPERDRIVE_LOOKUP_TYPE_ID, makeR2BucketObjects, resolveStage, StageGuardError, verifyDeploymentEndpoints } from "./alchemy.ts";
+import { checkAlchemy } from "./doctor.ts";
+import { GITIGNORE_ENTRIES } from "./upgrade.ts";
 
 const project = path.join(import.meta.dirname, "..");
 isolatedInstalls();
 const harnessSkillPaths = [".claude/skills", ".codex/skills", ".cursor/skills", ".droid/skills", ".factory/skills", ".gemini/skills", ".grok/skills", ".grokbot/skills", ".muse/skills", ".t3/skills"];
-const scaffoldedIgnores = ["gen/", ".spec-cache/", ".studio/", "dist/", ".vibe/", ".cache/", ".turbo/", ".alchemy/", ".wrangler/", "test/__traces__/", "/.claude/", "/CLAUDE.md", ...harnessSkillPaths.filter((alias) => !alias.startsWith(".claude/")).map((alias) => `/${alias}`)];
+const scaffoldedIgnores = [...GITIGNORE_ENTRIES];
 const EXAMPLES = "vibestack/examples";
 const EXAMPLE = path.join(project, EXAMPLES, "order");
 const read = (file: string, from = project): string => fs.readFileSync(path.join(from, file), "utf8");
@@ -46,6 +50,7 @@ const F = "`".repeat(3);
 /** What makes the order example a VibeLang package: its manifest, and what its compiler and test runner read. */
 const PACKAGE = Object.fromEntries(["package.json", "tsconfig.json", "vitest.config.ts"].map((f) => [f, read(f, EXAMPLE)]));
 const roots: string[] = [];
+const SIGN_OFF = { "vibestack.json": JSON.stringify({ signOff: true }) };
 const nodeModules = (function find(dir: string): string {
   const here = path.join(dir, "node_modules");
   return fs.existsSync(here) ? here : dir === path.dirname(dir) ? assert.fail("no node_modules: run pnpm install") : find(path.dirname(dir));
@@ -55,6 +60,11 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const sharing: string[] = [];
 const attempt = (act: () => void) => { try { act(); } catch { return; } };
 const toolRuns = (dir: string) => fs.existsSync(dir) ? fs.readdirSync(dir).filter(isActionEntry) : [];
+const changedBy = (root: string, inputs: () => unknown[]) => (file: string) => {
+  const before = inputs();
+  fs.appendFileSync(path.join(root, file), " ");
+  return inputs().map((after, i) => after !== before[i]);
+};
 const unused = (root: string, since: number) => toolRuns(path.join(root, ".spec-cache")).filter((f) => fs.statSync(path.join(root, ".spec-cache", f)).mtimeMs < since);
 const keepRuns = (from: string, to: string) => {
   for (const name of toolRuns(from)) attempt(() => {
@@ -71,10 +81,11 @@ after(() => {
   roots.forEach((root) => fs.rmSync(root, { recursive: true, force: true }));
 });
 
-/** A scratch project holding the given files. */
+/** A scratch project holding the given files; one with specs and no configuration of its own signs off with `accept` (`SIGN_OFF`), so that a review left pending fails its check. */
 function scratch(files: Record<string, string>): string {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "spec-selftest-")));
   roots.push(root);
+  if (!files["vibestack.json"] && !files["package.json"] && Object.keys(files).some((f) => f.startsWith("spec/"))) files = { ...SIGN_OFF, ...files };
   for (const [file, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);
@@ -100,7 +111,7 @@ const fixtures = (names: string[], edit: (files: Record<string, string>) => void
 };
 /** Copy sources without outputs or live locks; units.ts:genDir marks generated gen/ with package.json. */
 function copySources(from: string, to: string): void {
-  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, filter: (file) => {
+  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE, filter: (file) => {
     const name = path.basename(file);
     return !["node_modules", ".spec-cache", ".cache", ".vibe", ".studio", ".turbo", ".alchemy", ".wrangler", "dist", "generated", "storybook-static", "coverage"].includes(name)
       && !(name === "gen" && fs.existsSync(path.join(file, "package.json")))
@@ -118,7 +129,11 @@ function toolchain(root: string, ...tools: string[]): string {
     fs.symlinkSync(path.join(nodeModules, ".bin", tool), path.join(modules, ".bin", tool), "file");
   return root;
 }
-function stockQuint(root: string, prelude: string) {
+/**
+ * `root` with a copy of Quint of its own, whose `load`, where a typecheck, a compile and a run begin in Quint's CLI and in
+ * the simulator's workers alike, first runs `onLoad`, which reads the command's `args`: `out` for a typecheck, `input`.
+ */
+function stockQuint(root: string, onLoad: string) {
   const originalStore = path.join(nodeModules, ".pnpm");
   const realStore = fs.realpathSync(originalStore);
   const source = fs.realpathSync(path.join(nodeModules, "@informalsystems/quint"));
@@ -133,23 +148,15 @@ function stockQuint(root: string, prelude: string) {
   const cli = path.join(directory, JSON.parse(read("package.json", directory)).bin.quint);
   const launcher = path.join(root, "node_modules/.bin/quint");
   fs.writeFileSync(launcher, read(".bin/quint", nodeModules).replaceAll(originalStore, store).replaceAll(realStore, store), { mode: 0o755 });
-  const original = fs.readFileSync(cli, "utf8");
-  fs.writeFileSync(cli, original.replace(/^#![^\n]*\n/, (shebang) => `${shebang}"use strict";\n${prelude}\n`));
+  fs.appendFileSync(path.join(directory, "dist/src/cliCommands.js"), `\n{ const load = exports.load; exports.load = (args) => { ${onLoad}\n return load(args); }; }\n`);
   return { directory, manifest, cli };
-}
-/** `root` with node_modules of its own that also holds these tools as `vibestack`, as a project that installed them has. */
-function installed(root: string): string {
-  const modules = path.join(root, "node_modules");
-  fs.rmSync(modules, { force: true });
-  fs.mkdirSync(modules);
-  for (const entry of fs.readdirSync(nodeModules)) fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
-  fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
-  return root;
 }
 /** A line of a test that cites a story or rule, built so that the root's check does not read it as one of its own. */
 const citing = (spec: string, heading: string) => `// ${spec}, ${JSON.stringify(heading)}\n`;
 /** A spec made of a single rule. */
 const ruleSpec = (quint: string, heading = "A rule", title = "T", story = "Story") => `# ${title}\n\n## ${story}\n\n### ${heading}\n\n${F}quint\n${quint}\n${F}\n`;
+/** A spec of one definition, which a check takes through every stage without simulating or proving anything: for what `spec watch` does around a check. */
+const watchedSpec = (value: string) => ruleSpec(`pure val watchedValue = ${value}`, "Value", "Watched");
 /** A scratch project with one spec made of a single rule. */
 const oneRule = (name: string, heading: string, quint: string) => scratch({ [`spec/${name}.md`]: ruleSpec(quint, heading) });
 /** A scratch project with a spec `use` that imports a spec `lib`. */
@@ -171,12 +178,12 @@ async function until(ready: () => boolean | Promise<boolean>, why: () => string 
 
 // The order example with whatever awaits sign-off here accepted, checked once before the tests that copy it
 // so that every copy starts with its cache: an edit then re-runs only what it changes.
-const pristine = shared(scratch({}));
+const pristine = shared(scratch(SIGN_OFF));
 
 /** A copy of the pristine project with `edit` applied to one file. */
 function copyOfProject(file?: string, edit: (text: string) => string = (s) => s): string {
   const root = scratch({});
-  fs.cpSync(pristine, root, { recursive: true });
+  fs.cpSync(pristine, root, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
   if (!file) return root;
   const target = path.join(root, file);
   const before = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
@@ -187,8 +194,8 @@ function copyOfProject(file?: string, edit: (text: string) => string = (s) => s)
   return root;
 }
 
-/** Check a project: the stages that failed, and what a stage said that matches a pattern. */
-async function run(root: string, accept: false | "reviews" | "unproved" = false, log?: (result: Result) => void) {
+/** Check a project without sharing the selftest formal action store (for tests observing raw tool runs or cache files). */
+async function runIsolated(root: string, accept: false | "reviews" | "unproved" = false, log?: (result: Result) => void) {
   const { results, next } = await check(root, accept, log);
   const text = results.map(show).join("\n");
   return {
@@ -198,6 +205,11 @@ async function run(root: string, accept: false | "reviews" | "unproved" = false,
     failed: [...new Set(results.filter((r) => !r.ok).map((r) => r.stage))],
     said: (stage: Result["stage"], pattern: RegExp) => results.find((r) => r.stage === stage && pattern.test(`${r.summary}\n${r.detail}`)),
   };
+}
+
+/** Check a project, sharing deterministic Quint/Dafny tool runs across selftest fixtures via STORE. */
+async function run(root: string, accept: false | "reviews" | "unproved" = false, log?: (result: Result) => void) {
+  return withFormalCache(STORE, () => runIsolated(root, accept, log));
 }
 const failedStages = async (file: string, edit: (text: string) => string) => (await run(copyOfProject(file, edit))).failed;
 const pendingItems = (root: string) => readSpecs(root).flatMap((spec) => pending(root, spec).map((p) => `${p.where.split("  ")[1]}: ${p.status}${p.note ?? ""}`));
@@ -213,20 +225,44 @@ async function genAll(root: string): Promise<string[]> {
 }
 /** Run a fresh CLI process so toolchain fingerprints cannot carry over from another invocation. */
 const runCli = (script: string, root: string, ...args: string[]) => exec(process.execPath, [script, ...args], root);
-/** `spec watch` of a project: what it has printed, a wait for what it prints next while it runs, and a stop. */
-function watching(root: string, cwd = root) {
-  const watcher = spawn(process.execPath, [path.join(project, "vibestack/spec.ts"), "watch", root], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+function linkReactModules(root: string) {
+  const modules = path.join(root, "node_modules");
+  fs.mkdirSync(modules);
+  for (const dir of [path.join(project, "vibestack/studio/node_modules"), nodeModules])
+    for (const entry of fs.readdirSync(dir)) if (!fs.existsSync(path.join(modules, entry))) fs.symlinkSync(path.join(dir, entry), path.join(modules, entry));
+}
+/**
+ * `spec watch` of a project: what it has printed; how many checks it finished, and how many runs it began, each of which
+ * prints its header at once; a wait for what it prints next while it runs, which fails once it has
+ * printed nothing for five minutes, however long a busy machine makes its checks; and a stop, which kills it if it has not
+ * ended half a minute after it was asked to. With `deaf`, no file system watcher it starts ever reports a change, as when a busy
+ * machine drops every report.
+ */
+function watching(root: string, cwd = root, deaf = false) {
+  const silenced = "data:text/javascript,import fs from 'node:fs'; import { EventEmitter } from 'node:events'; fs.watch = () => Object.assign(new EventEmitter(), { close() {}, ref() { return this; }, unref() { return this; } });";
+  const watcher = spawn(process.execPath, [...deaf ? ["--import", silenced] : [], path.join(project, "vibestack/spec.ts"), "watch", root], { cwd, stdio: ["ignore", "pipe", "pipe"] });
   const said = { output: "" };
-  for (const stream of [watcher.stdout, watcher.stderr]) stream.on("data", (chunk) => { said.output += chunk; });
+  let heard = Date.now();
+  for (const stream of [watcher.stdout, watcher.stderr]) stream.on("data", (chunk) => { said.output += chunk; heard = Date.now(); });
   return {
     said,
     checks: () => said.output.match(/watching what the check reads/g)?.length ?? 0,
-    waitFor: (ready: () => boolean) => until(() => { assert.equal(watcher.exitCode, null, said.output); return ready(); }, () => said.output),
+    runs: () => said.output.match(/^--- .+ ---$/gm)?.length ?? 0,
+    waitFor: async (ready: () => boolean) => {
+      const asked = Date.now();
+      while (!ready()) {
+        assert.equal(watcher.exitCode, null, said.output);
+        assert.ok(Date.now() - Math.max(asked, heard) < 300_000, `spec watch printed nothing for five minutes:\n${said.output}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
     stop: async () => {
       if (watcher.exitCode !== null || watcher.signalCode !== null) return;
-      const closed = new Promise((resolve) => watcher.once("close", resolve));
+      const exited = once(watcher, "exit");
       watcher.kill("SIGTERM");
-      await closed;
+      const killing = setTimeout(() => watcher.kill("SIGKILL"), 30_000);
+      await exited;
+      clearTimeout(killing);
     },
   };
 }
@@ -236,74 +272,6 @@ const unguarded = (s: string) => s.replace("o.status == Draft and o.units > 0", 
 const notInductive = (s: string) => s.replace(/### Drafts and cancelled orders hold no money[\s\S]*?```\n\n/, "");
 
 function eachCheckA() {
-  test("collection operations preserve structural equality, total lookups and exact integer results", async () => {
-    const forged = oneRule("forged", "Forged builtin", "pure def std_getOr_forged(m: int -> int, key: int, fallback: int): int = 42\npure def readMap(m: int -> int): int = std_getOr_forged(m, 1, 0)");
-    assert.throws(() => parseSpec(forged, "spec/forged.md"), /forged\.md:8: a name beginning std_ is reserved for generated collection operations/);
-    // A fold marked by hand would otherwise be printed as the list helper the mark names.
-    assert.throws(() => parseSpec(forged, "spec/forged.md", ruleSpec("pure def anyPositive(xs: List[int]): bool = xs.foldl(false, (std_some_0, x) => x > 0)")), /forged\.md:8: a name beginning std_/);
-    assert.doesNotThrow(() => parseSpec(forged, "spec/forged.md", ruleSpec('// std_some_0\npure val standard = "std_some_0"')));
-    const root = oneRule("collections", "Collections", `type Item = { n: int }
-pure def same(a: Item, b: Item): bool = a == b
-pure def itemAt(xs: List[int], i: int): int = xs.nthOr(i, 7)
-pure def remove(xs: List[int], i: int): List[int] = xs.removeAt(i)
-pure def lookup(m: int -> int, key: int): int = m.getOr(key, 9)
-pure def lazyLookup(m: int -> int, n: int): int = if (m.keys().contains(1)) m.get(1) else n + 9007199254740991
-pure def add(a: int, b: int): int = a + b`);
-    const model = await gen(root, parseSpec(root, "spec/collections.md"));
-    const domain = await import(path.join(root, "gen/collections.ts"));
-    assert.equal(domain.same({ n: 1 }, { n: 1 }), true);
-    assert.equal(domain.same({ n: 1 }, { n: 2 }), false);
-    assert.equal(domain.itemAt([3], -1), 7);
-    assert.equal(domain.itemAt([3], 0), 3);
-    assert.deepEqual(domain.remove([1, 2, 3], 1), [1, 3]);
-    assert.deepEqual(domain.remove([1, 2, 3], 4), [1, 2, 3]);
-    assert.equal(domain.lookup({ 1: 3 }, 1), 3);
-    assert.equal(domain.lookup({ 1: 3 }, 2), 9);
-    assert.equal(domain.lazyLookup({ 1: 7 }, 1), 7);
-    assert.equal(domain.lazyLookup({}, 0), Number.MAX_SAFE_INTEGER);
-    assert.throws(() => domain.lazyLookup({}, 1), RangeError);
-    assert.throws(() => domain.add(Number.MAX_SAFE_INTEGER, 1), RangeError);
-    assert.doesNotMatch(model.render(""), /Number\.isSafeInteger|function exact_/);
-  });
-
-  test("variant set literals keep their element type in conditional unions and local bindings", async () => {
-    const root = oneRule("fields", "Evidence fields", `type Field = First | Second
-pure val common: Set[Field] = Set(First)
-pure def required(includeSecond: bool): Set[Field] = common.union(if (includeSecond) Set(Second) else Set())
-pure def selected(which: bool): Set[Field] = {
-  val choices = if (which) Set(First) else Set(Second)
-  choices.union(Set(Second))
-}`);
-    const model = await gen(root, parseSpec(root, "spec/fields.md"));
-    const checked = await tool("vibelang", ["--noEmit", "--strict", "--target", "es2023", "gen/fields.ts"], root);
-    assert.ok(checked.ok, checked.out);
-    const proof = model.render("");
-    assert.ok(proof.includes('includeSecond ? ([typed0_fields("Second")] as Field[]) : ([] as Field[])'));
-    const domain = await import(pathToFileURL(path.join(root, "gen", "fields.ts")).href);
-    assert.deepEqual([domain.required(true), domain.required(false)], [["First", "Second"], ["First"]]);
-    assert.deepEqual([domain.selected(true), domain.selected(false)], [["First", "Second"], ["Second"]]);
-  });
-
-  test("a record literal beside == and a mapped list literal state their types in the prover's code", async () => {
-    const root = oneRule("steps", "Step records", `type Step = { state: int, out: List[int] }
-type Other = { state: int, out: List[int], spare: bool }
-pure def recordOf(n: int): Step = { state: n, out: List(n) }
-pure def other(n: int): Other = { state: n + 1, out: List(), spare: true }
-pure def lawStepIsItsRecord(n: int): bool = recordOf(n) == { state: n, out: List(n) }
-pure def shifted(n: int): List[int] = List(1, 2).listMap(x => x + n)`);
-    const model = await gen(root, parseSpec(root, "spec/steps.md"));
-    const checked = await tool("vibelang", ["--noEmit", "--strict", "--target", "es2023", "gen/steps.ts"], root);
-    assert.ok(checked.ok, checked.out);
-    const proof = model.render("");
-    // LemmaScript reads past `as` beside == and takes the first record type with these field names, which may be another module's.
-    assert.match(proof, /recordOf\(n\) === typed\d+_steps\(\{ state: n, out: \(\[n\] as number\[\]\) \}\)/);
-    assert.doesNotMatch(proof, /=== \(\{ state: n, out: \(\[n\] as number\[\]\) \} as Step\)/);
-    assert.match(proof, /typed\d+_steps\(\(\[1, 2\] as number\[\]\)\)\.map\(/);
-    const domain = await import(pathToFileURL(path.join(root, "gen", "steps.ts")).href);
-    assert.equal(domain.lawStepIsItsRecord(3), true);
-    assert.deepEqual(domain.shifted(1), [2, 3]);
-  });
-
   test("the explore stage finds a page that breaks a property, keeps the trace, replays it first, and drops it once fixed", { skip: !["linux-x64", "linux-arm64", "darwin-arm64"].includes(`${process.platform}-${process.arch}`) }, async () => {
     if (process.env.TURBO_HASH && hostedCachedFixture()) await installChromium("full");
     const remember: Parameters<typeof explore>[1] = (_fingerprint, run) => run();
@@ -311,11 +279,12 @@ pure def shifted(n: int): List[int] = List(1, 2).listMap(x => x + n)`);
     const server = 'import http from "node:http"; import fs from "node:fs";\nconst app = http.createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(fs.readFileSync("index.html")); });\napp.listen(0, "127.0.0.1", () => console.log(`Local: http://localhost:${app.address().port}/`));\n';
     const manifest = (scripts: Record<string, string>) => JSON.stringify({ name: "page", private: true, type: "module", packageManager: "pnpm@10.24.0", scripts });
     assert.deepEqual(await explore(scratch({ "package.json": manifest({ start: "node server.js" }) }), remember), []);
-    const [unserved, silent] = await Promise.all([
+    const [unserved, studioOnly, silent] = await Promise.all([
       explore(scratch({ "package.json": manifest({ build: "true" }), "index.html": page("") }), remember),
+      explore(scratch({ "package.json": manifest({ dev: "turbo run dev //#studio" }), "index.html": page("") }), remember),
       explore(scratch({ "package.json": manifest({ start: "node -e \"console.log('starting')\"" }), "index.html": page(""), "src/main.ts": 'import "../../";' }), () => assert.fail("an enclosing import must exercise the server again")),
     ]);
-    assert.deepEqual(unserved.map(([ok, stage, summary]) => [ok, stage, summary]), [[false, "explore", "index.html is a page, and package.json has no start or dev script that serves it: add one that prints the address it serves at"]]);
+    for (const found of [unserved, studioOnly]) assert.deepEqual(found.map(([ok, stage, summary]) => [ok, stage, summary]), [[false, "explore", "index.html is a page, and package.json has no start or dev script that serves it: add one that prints the address it serves at"]]);
     assert.deepEqual(silent.map(([ok, stage]) => [ok, stage]), [[false, "explore"]]);
     assert.match(silent[0][2], /`pnpm run start` printed no http:\/\/localhost address before it ended/);
     const root = scratch({ "package.json": manifest({ start: "node server.js" }), "server.js": server, "index.html": page('<script>throw new Error("broken on load")</script>') });
@@ -378,6 +347,225 @@ import(${JSON.stringify(fixtureModule)}).then(({ explored }) => {
     assert.ok(!fs.existsSync(path.join(root, "test")), "an exploration leaves no test/ behind for the next check to give Vitest");
   });
 
+  test("a deep witness is found in the short sweep before the full search", async () => {
+    const quint = "pure val initial: int = 0\npure def up(n: int): int = n + 1\npure def sometimesLate(n: int): bool = n == 38";
+    const root = oneRule("t", "Counting", quint);
+    const spec = readSpecs(root)[0];
+    const model = await gen(root, spec);
+    const result = await search({ memory: { root, fresh: true, used: new Set() }, model, files: harnessFiles(spec, [spec], model) }, "never_sometimesLate", "step", [20, 40], 180);
+    assert.equal(result.broken, true, result.again);
+    assert.match(result.again, /--max-samples 32 --max-steps 40\b/);
+    assert.equal(result.traces[0]?.at(-1)?.state, 38);
+
+    const rare = oneRule("rare", "Find a rare choice after counting", [
+      "pure val initial: int = 0",
+      "pure def up(n: int): int = n + 1",
+      "pure val tokenValues = 1.to(300)",
+      "pure def canMark(n: int, token: int): bool = n == 38 and token == 1",
+      "pure def mark(n: int, token: int): int = -1",
+      "pure def sometimesMarked(n: int): bool = n == -1",
+    ].join("\n"));
+    const rareModel = await gen(rare, readSpecs(rare)[0]);
+    const found = await search({ memory: { root: rare, fresh: true, used: new Set() }, model: rareModel, files: harnessFiles(readSpecs(rare)[0], readSpecs(rare), rareModel) }, "never_sometimesMarked", "step", [20, 40], 4096);
+    assert.equal(found.broken, true, found.again);
+    assert.match(found.again, /--max-samples 2048 --max-steps 40\b/);
+    assert.equal(found.traces[0]?.at(-1)?.state, -1);
+
+    const lateGuard = oneRule("gate", "Allow completion after counting", [
+      "pure val initial: int = 0",
+      "pure def up(n: int): int = n + 1",
+      "pure def canFinish(n: int): bool = n >= 38",
+      "pure def finish(n: int): int = 0",
+    ].join("\n"));
+    const guardModel = await gen(lateGuard, readSpecs(lateGuard)[0]);
+    const allowed = await search({ memory: { root: lateGuard, fresh: true, used: new Set() }, model: guardModel, files: { ...harnessFiles(readSpecs(lateGuard)[0], readSpecs(lateGuard), guardModel), "gate.guard.run.qnt": { text: guardModel.guardHarness, key: guardModel.guardHarness } }, main: "gate.guard.run.qnt" }, "never_allows_canFinish", "eval_canFinish__1", [20, 40], 180);
+    assert.match(allowed.again, /--step eval_canFinish__1 .* --max-samples 32 --max-steps 40\b/);
+    assert.equal(allowed.broken, true);
+    const trace = allowed.traces[0];
+    assert.deepEqual(trace?.at(-1)?.evaluated, { name: "canFinish", picks: {}, result: true });
+    replay(await import(path.join(lateGuard, "gen/gate.ts")), trace, guardModel);
+    assert.match(allowed.again, /gen\/gate\.guard\.run\.qnt/);
+  });
+
+  test("selected simulations warm the ordinary check in another project and reject failed inputs", async () => {
+    const cache = path.join(scratch({}), "formal-cache");
+    const seedParent = scratch({});
+    const sources = {
+      "spec/base.md": ruleSpec("pure val limit = 2"),
+      "spec/limit.md": ruleSpec('import base as B from "./base"\npure val top = B::limit'),
+      "spec/counter.md": ruleSpec('import limit as L from "./limit"\npure val initial: int = 0\npure def canInc(n: int): bool = n < L::top\npure def inc(n: int): int = n + 1\npure def alwaysBounded(n: int): bool = n <= L::top\npure def sometimesFull(n: int): bool = n == L::top'),
+      "spec/other.md": ruleSpec("pure val initial: int = 0\npure def bump(n: int): int = n + 1\npure def alwaysNonnegative(n: int): bool = n >= 0"),
+    };
+    const selected = ["other", "counter", "other"];
+    const simulations = (project: string, names = selected) => withFormalCache(cache, () => precomputeSimulations(project, readSpecs(project), names));
+    const prepare = (project: string, names = selected) => withFormalCache(cache, () => prepareSimulationReceipts(project, readSpecs(project), names, seedParent));
+    const invalid = ruleSpec("pure val bad = unknownValue");
+    const first = scratch({ ...sources, "spec/untouched.md": invalid });
+    const { results: cold, seedDirectory: coldSeed, partialDirectory: coldPartial } = await prepare(first);
+    assert.equal(coldPartial, undefined);
+    assert.deepEqual([...new Set(cold.map((row) => row.where))], ["spec/other.md", "spec/counter.md"]);
+    assert.ok(cold.every((row) => row.ok) && cold.some((row) => row.stage === "sometimes"), JSON.stringify(cold));
+    assert.ok(cold.some((row) => row.stage === "replay" && row.where === "spec/counter.md"), JSON.stringify(cold));
+    assert.ok(fs.readdirSync(path.join(first, "gen/traces")).some((dir) => dir.startsWith("counter.")));
+    assert.ok(!fs.existsSync(path.join(first, "gen/counter.ts")), "partial precomputation does not publish generated modules");
+    const receipts = fs.readdirSync(cache);
+    assert.ok(receipts.length > 0 && receipts.every(isActionEntry));
+    assert.ok(coldSeed);
+    const names = fs.readdirSync(coldSeed);
+    assert.equal(names.filter(isActionEntry).length, 4);
+    assert.equal(names.filter((name) => name.startsWith("simulate-")).length, 2);
+    assert.equal(names.length, 6);
+    fs.rmSync(first, { recursive: true, force: true });
+
+    const same = scratch(sources);
+    const warm = await withFormalCache(cache, () => runIsolated(same));
+    assert.deepEqual(warm.results.filter(({ stage }) => ["always", "sometimes", "replay"].includes(stage)),
+      [...cold].sort((a, b) => a.where!.localeCompare(b.where!)));
+    assert.ok(!fs.existsSync(path.join(same, "gen/traces")), "ordinary check reused every simulation action");
+    assert.ok(receipts.every((file) => fs.existsSync(path.join(cache, file))));
+
+    const changedSources = { ...sources, "spec/base.md": sources["spec/base.md"].replace("= 2", "= -1") };
+    const changed = scratch(changedSources);
+    const rejected = await prepare(changed);
+    assert.ok(rejected.results.some((row) => row.where === "spec/counter.md" && row.stage === "always" && !row.ok && row.detail.includes("initial")), JSON.stringify(rejected));
+    assert.ok(rejected.results.some((row) => row.where === "spec/other.md" && row.stage === "replay" && row.ok), JSON.stringify(rejected));
+    assert.equal(rejected.seedDirectory, undefined);
+    const partial = rejected.partialDirectory;
+    assert.ok(partial);
+    const partialNames = fs.readdirSync(partial);
+    assert.deepEqual([partialNames.filter(isActionEntry).length, partialNames.filter((name) => name.startsWith("simulate-")).length, partialNames.length], [4, 2, 6]);
+    assert.equal(fs.readdirSync(seedParent).length, 2);
+    fs.rmSync(changed, { recursive: true, force: true });
+
+    const mixed = scratch(changedSources);
+    fs.cpSync(partial, path.join(mixed, ".spec-cache"), { recursive: true });
+    const received = await runIsolated(mixed);
+    assert.deepEqual(received.results.filter(({ stage }) => ["always", "sometimes", "replay"].includes(stage)),
+      [...rejected.results].sort((a, b) => a.where!.localeCompare(b.where!)));
+    assert.ok(received.failed.includes("always"), received.text);
+    assert.ok(!fs.existsSync(path.join(mixed, "gen/traces")), "the ordinary check reused the mixed simulation receipts");
+
+    const typecheck = names.find(isActionEntry);
+    assert.ok(typecheck);
+    const legacy = typecheck.replace(/\.zst$/, ".gz");
+    assert.notEqual(legacy, typecheck);
+    fs.writeFileSync(path.join(cache, legacy), gzipSync(zstdDecompressSync(fs.readFileSync(path.join(cache, typecheck)))));
+    fs.rmSync(path.join(cache, typecheck));
+    const warmProducer = scratch(sources);
+    fs.cpSync(coldSeed, path.join(warmProducer, ".spec-cache"), { recursive: true });
+    const prepared = await prepare(warmProducer);
+    assert.deepEqual(prepared.results, cold);
+    const seed = prepared.seedDirectory;
+    assert.ok(seed && seed !== coldSeed);
+    assert.deepEqual(fs.readdirSync(seed).sort(), [...names.filter((name) => name !== typecheck), legacy].sort());
+    assert.deepEqual(fs.readFileSync(path.join(seed, legacy)), fs.readFileSync(path.join(cache, legacy)));
+
+    const compact = scratch(sources);
+    fs.cpSync(seed, path.join(compact, ".spec-cache"), { recursive: true });
+
+    const fallback = scratch(sources);
+    const restored = path.join(fallback, ".spec-cache");
+    fs.cpSync(seed, restored, { recursive: true });
+    const damaged = names.find((name) => name.startsWith("simulate-"));
+    assert.ok(damaged);
+    fs.writeFileSync(path.join(restored, damaged), "truncated receipt");
+
+    const malformed = scratch({ ...sources, "spec/untouched.md": invalid,
+      "spec/other.md": sources["spec/other.md"].replace("n + 1", "n + 2") });
+
+    const [compactRes, fallbackRes] = await Promise.all([
+      runIsolated(compact),
+      runIsolated(fallback),
+      (async () => {
+        await assert.rejects(simulations(malformed, ["other", "untouched"]), /spec\/untouched.md[^]*unknownValue/);
+        const traces = path.join(malformed, "gen/traces");
+        assert.ok(fs.readdirSync(traces).some((dir) => dir.startsWith("other.inv.probe")), "the already started simulation reached the probe before rejection");
+        assert.ok(!fs.existsSync(path.join(malformed, ".spec-cache/lock")));
+        assert.ok((await simulations(malformed, ["other"])).every((row) => row.ok));
+        await assert.rejects(simulations(same, ["missing"]), /no spec has the module name "missing"/);
+      })(),
+    ]);
+    assert.deepEqual(compactRes.results, warm.results);
+    assert.ok(!fs.existsSync(path.join(compact, "gen/traces")), "the ordinary check reused the compact seed");
+    assert.deepEqual(fallbackRes.results, warm.results);
+    assert.ok(fs.existsSync(path.join(fallback, "gen/traces")), "the ordinary check recomputed a damaged result");
+  });
+
+  test("collection operations preserve structural equality, total lookups and exact integer results", async () => {
+    const forged = oneRule("forged", "Forged builtin", "pure def std_getOr_forged(m: int -> int, key: int, fallback: int): int = 42\npure def readMap(m: int -> int): int = std_getOr_forged(m, 1, 0)");
+    assert.throws(() => parseSpec(forged, "spec/forged.md"), /forged\.md:8: a name beginning std_ is reserved for generated collection operations/);
+    // A fold marked by hand would otherwise be printed as the list helper the mark names.
+    assert.throws(() => parseSpec(forged, "spec/forged.md", ruleSpec("pure def anyPositive(xs: List[int]): bool = xs.foldl(false, (std_some_0, x) => x > 0)")), /forged\.md:8: a name beginning std_/);
+    assert.doesNotThrow(() => parseSpec(forged, "spec/forged.md", ruleSpec('// std_some_0\npure val standard = "std_some_0"')));
+    const root = oneRule("collections", "Collections", `type Item = { n: int }
+pure def same(a: Item, b: Item): bool = a == b
+pure def itemAt(xs: List[int], i: int): int = xs.nthOr(i, 7)
+pure def remove(xs: List[int], i: int): List[int] = xs.removeAt(i)
+pure def lookup(m: int -> int, key: int): int = m.getOr(key, 9)
+pure def lazyLookup(m: int -> int, n: int): int = if (m.keys().contains(1)) m.get(1) else n + 9007199254740991
+pure def add(a: int, b: int): int = a + b`);
+    const model = await gen(root, parseSpec(root, "spec/collections.md"));
+    const domain = await import(path.join(root, "gen/collections.ts"));
+    assert.equal(domain.same({ n: 1 }, { n: 1 }), true);
+    assert.equal(domain.same({ n: 1 }, { n: 2 }), false);
+    assert.equal(domain.itemAt([3], -1), 7);
+    assert.equal(domain.itemAt([3], 0), 3);
+    assert.deepEqual(domain.remove([1, 2, 3], 1), [1, 3]);
+    assert.deepEqual(domain.remove([1, 2, 3], 4), [1, 2, 3]);
+    assert.equal(domain.lookup({ 1: 3 }, 1), 3);
+    assert.equal(domain.lookup({ 1: 3 }, 2), 9);
+    assert.equal(domain.lazyLookup({ 1: 7 }, 1), 7);
+    assert.equal(domain.lazyLookup({}, 0), Number.MAX_SAFE_INTEGER);
+    assert.throws(() => domain.lazyLookup({}, 1), RangeError);
+    assert.throws(() => domain.add(Number.MAX_SAFE_INTEGER, 1), RangeError);
+    assert.doesNotMatch(model.render(""), /Number\.isSafeInteger|function exact_/);
+  });
+
+  test("variant set literals keep their element type in conditional unions and local bindings", async () => {
+    const root = oneRule("fields", "Evidence fields", `type Field = First | Second
+pure val common: Set[Field] = Set(First)
+pure def required(includeSecond: bool): Set[Field] = common.union(if (includeSecond) Set(Second) else Set())
+pure def selected(which: bool): Set[Field] = {
+  val choices = if (which) Set(First) else Set(Second)
+  choices.union(Set(Second))
+}`);
+    const model = await gen(root, parseSpec(root, "spec/fields.md"));
+    const checked = await tool("vibelang", ["--noEmit", "--strict", "--target", "es2023", "gen/fields.ts"], root);
+    assert.ok(checked.ok, checked.out);
+    const proof = model.render("");
+    assert.ok(proof.includes('includeSecond ? ([typed0_fields("Second")] as Field[]) : ([] as Field[])'));
+    const domain = await import(pathToFileURL(path.join(root, "gen", "fields.ts")).href);
+    assert.deepEqual([domain.required(true), domain.required(false)], [["First", "Second"], ["First"]]);
+    assert.deepEqual([domain.selected(true), domain.selected(false)], [["First", "Second"], ["Second"]]);
+  });
+
+  test("a record literal beside ==, a mapped list literal, and an in-place variant update state their types in the prover's code", async () => {
+    const root = oneRule("steps", "Step records", `type Status = Ready | Done
+type Entry = Open({ count: int, status: Status }) | Closed
+type Step = { state: int, out: List[int] }
+type Other = { state: int, out: List[int], spare: bool }
+pure def recordOf(n: int): Step = { state: n, out: List(n) }
+pure def other(n: int): Other = { state: n + 1, out: List(), spare: true }
+pure def lawStepIsItsRecord(n: int): bool = recordOf(n) == { state: n, out: List(n) }
+pure def shifted(n: int): List[int] = List(1, 2).listMap(x => x + n)
+pure def finish(entry: Entry): Entry = match entry {
+  | Open(o) => Open({ ...o, status: Done })
+  | Closed => Closed
+}`);
+    const model = await gen(root, parseSpec(root, "spec/steps.md"));
+    const checked = await tool("vibelang", ["--noEmit", "--strict", "--target", "es2023", "gen/steps.ts"], root);
+    assert.ok(checked.ok, checked.out);
+    const proof = model.render("");
+    assert.match(proof, /recordOf\(n\) === typed\d+_steps\(\{ state: n, out: \(\[n\] as number\[\]\) \}\)/);
+    assert.doesNotMatch(proof, /=== \(\{ state: n, out: \(\[n\] as number\[\]\) \} as Step\)/);
+    assert.match(proof, /typed\d+_steps\(\(\[1, 2\] as number\[\]\)\)\.map\(/);
+    assert.match(proof, /status: typed\d+_steps\("Done"\)/);
+    const domain = await import(pathToFileURL(path.join(root, "gen", "steps.ts")).href);
+    assert.equal(domain.lawStepIsItsRecord(3), true);
+    assert.deepEqual(domain.shifted(1), [2, 3]);
+    assert.deepEqual(domain.finish({ tag: "Open", count: 1, status: "Ready" }), { tag: "Open", count: 1, status: "Done" });
+  });
+
   test("what Bombadil prints is read as a pass, a broken property, a replay that no longer applies, or why it could not explore", () => {
     const run = "00:00.512 Clicking <button> (x: 10.0, y: 20.0)\n00:01.020 Reloading page\n";
     assert.deepEqual(explored(0, run, "", false), { kind: "held", actions: 2 });
@@ -425,84 +613,86 @@ pure def stepHasOneEffect(before: State, after: State, out: List[int]): bool = o
     assert.throws(() => replay({ ...domain, step: (s: unknown, e: unknown) => ({ ...domain.step(s, e), out: [] }) }, trace, mailer), /disagree on what \{"type":"send","n":4\} outputs/);
   });
 
-  test("conformance observes scalar states, real program traces, and only demands behavior present in the oracle", async () => {
-    const root = oneRule("counter", "Count", "pure val initial: int = 0\npure def canInc(n: int): bool = n < 2\npure def inc(n: int): int = n + 1\npure def alwaysValid(n: int): bool = 0 <= n and n <= 2");
-    const spec = parseSpec(root, "spec/counter.md");
+  test("model-based conformance paths cover non-sometimes transitions, refusals, and receive probes even with walks: 0", async () => {
+    const root = oneRule("workflow", "Lifecycle", `type Stage = Draft | Pending | OnHold
+type Job = { stage: Stage, tag: int }
+pure val initial: Job = { stage: Draft, tag: 0 }
+pure def canSubmit(j: Job): bool = j.stage == Draft
+pure def submit(j: Job): Job = { ...j, stage: Pending }
+pure def canHold(j: Job): bool = j.stage == Pending
+pure def hold(j: Job): Job = { ...j, stage: OnHold }
+pure def canRelease(j: Job, code: int): bool = j.stage == OnHold and code > 0
+pure def release(j: Job, code: int): Job = { stage: Pending, tag: code }
+pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
+    const spec = parseSpec(root, "spec/workflow.md");
     const model = await gen(root, spec);
-    const domain = await import(path.join(root, "gen/counter.ts"));
-    const found = conformanceFound(model, spec, [[{ state: 0 }, { event: { type: "inc" }, state: 1 }, { event: { type: "inc" }, state: 2 }]], []);
-    const states = new Map<string, number>();
-    const counting = {
-      reset: () => states.clear(),
-      dispatch: (key: string) => { const n = states.get(key) ?? 0; if (n === 2) return "refused"; states.set(key, n + 1); return "accepted"; },
-      observe: (key: string) => states.get(key) ?? 0,
-    };
-    await conformanceCheck(domain, found, counting, { walks: 3, steps: 6 });
-    // One counter shared by every key: the failure carries its shrunk trace as data, which replays the same way.
-    let shared = 0;
-    const leaky = { reset: () => { shared = 0; }, dispatch: () => { shared++; return "accepted" as const; }, observe: () => shared };
-    const failure = await conformanceCheck(domain, found, leaky, { walks: 1, steps: 1 }).catch((e: unknown) => e);
-    assert.ok(failure instanceof ConformanceError && failure.trace.length === 1 && /should be 0, but the application has 1/.test(failure.message), String(failure));
-    await assert.rejects(replayTrace(domain, found, leaky, failure.trace), ConformanceError);
-    await replayTrace(domain, found, counting, failure.trace);
-    assert.equal(departure(domain, found, [{ state: 0 }, { event: { type: "inc" }, state: 1 }]), undefined);
-    assert.match(departure(domain, found, [{ event: { type: "inc" } }])?.why ?? "", /no observed state/);
-    fs.mkdirSync(path.join(root, "test/traces"), { recursive: true });
-    fs.writeFileSync(path.join(root, "test/traces/counter.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":1}\n');
-    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":2}');
-    fs.writeFileSync(path.join(root, "driver.mjs"), 'import fs from "node:fs"; import readline from "node:readline"; let n=0; for await (const line of readline.createInterface({input:process.stdin})) { const request=JSON.parse(line), {offset,limit}=JSON.parse(fs.readFileSync("driver.json","utf8")); if (!request.event) n=0; else if (n<limit) n++; console.log(JSON.stringify({state:n+offset})); }');
-    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({type:"module",scripts:{"driver:counter":`${JSON.stringify(process.execPath)} driver.mjs`}}));
-    const machines = new Map([["counter", { domain, model, found }]]);
-    if (process.platform !== "win32") {
-      const driver = `let state = 0;
-export const options = { keys: ["counter"], walks: 1, steps: 1 };
-export const driver = {
-  reset() { state = 0; },
-  dispatch() { if (state === 2) return "refused"; state++; return "accepted"; },
-  observe() { return state; },
-};`;
-      const file = path.join(root, "test/drivers/counter.ts");
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
-      const checkDriver = async (source: string) => {
-        fs.writeFileSync(file, source);
-        const kept: boolean[] = [];
-        const [result] = await checkTraces(root, machines, {}, async (_, run, keep) => {
-          const value = await run();
-          kept.push(keep(value));
-          return value;
-        }, new Map());
-        return { result, kept };
-      };
-      const passed = await checkDriver(driver);
-      assert.ok(passed.result[0] && passed.result[2].includes("1 walks of seed 1"), passed.result.join("\n"));
-      assert.deepEqual(passed.kept, [true]);
-      const stopped = await checkDriver(`${driver}\nprocess.on("exit", () => process.kill(process.pid, "SIGKILL"));`);
-      assert.equal(stopped.result[0], false, stopped.result.join("\n"));
-      assert.match(stopped.result[3] ?? "", /did not finish: node was killed by SIGKILL[\s\S]*"summary":"1 walks of seed 1"/);
-      assert.deepEqual(stopped.kept, [false]);
-      const disagreement = await checkDriver(driver.replace("return state;", "return state + 1;"));
-      assert.equal(disagreement.result[0], false, disagreement.result.join("\n"));
-      assert.match(disagreement.result[2], /the program departs from the spec/);
-      assert.deepEqual(disagreement.kept, [false]);
-      fs.rmSync(file);
-    }
-    const departs = async () => (await checkTraces(root, machines, packageScripts(root), (_, ran) => ran(), new Map())).filter(([ok]) => !ok).map(([, , summary, detail]) => `${summary}\n${detail}`);
-    assert.deepEqual(await departs(), []);
-    // A driver that starts elsewhere, or takes the event the spec refuses in the last state of a trace, departs.
-    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":1,"limit":2}');
-    assert.match((await departs()).join(), /^script driver:counter: the program departs[\s\S]*reset/);
-    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":3}');
-    assert.match((await departs()).join(), /^script driver:counter: the program departs[\s\S]*line 4/);
-    // So does a trace the program wrote, at the first line that differs.
-    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":2}');
-    fs.writeFileSync(path.join(root, "test/traces/counter.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":2}\n');
-    assert.match((await departs()).join(), /^test\/traces\/counter\.jsonl: the program departs[\s\S]*line 2/);
+    const domain = await import(path.join(root, "gen/workflow.ts"));
+    const filler = Array.from({ length: 120 }, () => [{ state: domain.initial }, { event: { type: "submit" }, state: { stage: "Pending", tag: 0 } }]);
+    const deepTrace = [
+      { state: domain.initial },
+      { event: { type: "submit" }, state: { stage: "Pending", tag: 0 } },
+      { event: { type: "hold" }, state: { stage: "OnHold", tag: 0 } },
+      { event: { type: "release", code: 2 }, state: { stage: "Pending", tag: 2 } },
+    ];
+    const found = conformanceFound(model, spec, [...filler, deepTrace], [{ w: "sometimesSubmitted", trace: filler[0] }]);
+    assert.deepEqual(found.transitions, ["submit", "hold", "release"]);
+    assert.ok(found.traces.some((t) => t.some((e) => e.type === "release")), "per-transition witness trace must survive the 100-trace cap");
 
-    const quiet = oneRule("quiet", "Wait", "pure val initial: int = 0\npure def stay(n: int): int = n\npure def alwaysZero(n: int): bool = n == 0");
-    const quietSpec = parseSpec(quiet, "spec/quiet.md"), quietModel = await gen(quiet, quietSpec);
-    await conformanceCheck(await import(path.join(quiet, "gen/quiet.ts")), conformanceFound(quietModel, quietSpec, [[{ state: 0 }, { event: { type: "stay" }, state: 0 }]], []),
-      { reset() {}, dispatch: () => "accepted", observe: () => 0 }, { walks: 1, steps: 2 });
+    const plan = planModel(domain, found.events, found.shape, { strategy: "transitions", transitions: found.transitions, seedTraces: found.traces });
+    assert.deepEqual(plan.coverage.transitions, { total: 3, accepted: ["hold", "release", "submit"], refused: ["hold", "release", "submit"], uncovered: [] });
+    assert.deepEqual(plan.prefixForTransition.get("release")?.prefix, [{ type: "submit" }, { type: "hold" }]);
+
+    type Job = { stage: "Draft" | "Pending" | "OnHold"; tag: number };
+    const makeDriver = (bug?: "release-state" | "missing-refusal" | "reread-release") => {
+      const states = new Map<string, Job>();
+      const get = (key: string): Job => states.get(key) ?? { stage: "Draft", tag: 0 };
+      const apply = (key: string, event: { type: string; code?: number }): "accepted" | "refused" => {
+        const cur = get(key);
+        if (event.type === "submit") {
+          if (cur.stage !== "Draft" && bug !== "missing-refusal") return "refused";
+          states.set(key, { ...cur, stage: "Pending" });
+          return "accepted";
+        }
+        if (event.type === "hold") {
+          if (cur.stage !== "Pending") return "refused";
+          states.set(key, { ...cur, stage: "OnHold" });
+          return "accepted";
+        }
+        if (event.type === "release") {
+          if (cur.stage !== "OnHold" || !Number.isSafeInteger(event.code) || (event.code as number) <= 0) return "refused";
+          states.set(key, { stage: "Pending", tag: bug === "release-state" ? 999 : (event.code as number) });
+          return "accepted";
+        }
+        return "refused";
+      };
+      return {
+        reset: () => { states.clear(); },
+        dispatch: (key: string, event: { type: string; code?: number }) => apply(key, event),
+        receive: (key: string, raw: unknown) => {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "refused" as const;
+          const record = raw as Record<string, unknown>;
+          if (record.type === "release" && bug === "reread-release") {
+            const first = record.code;
+            if (!Number.isSafeInteger(first) || (first as number) <= 0) return "refused" as const;
+            const second = record.code;
+            return apply(key, { type: "release", code: second as number });
+          }
+          const parsed = domain.parseEvent(raw);
+          return parsed ? apply(key, parsed) : "refused" as const;
+        },
+        observe: (key: string) => get(key),
+      };
+    };
+
+    const good = await conformanceCheck(domain, found, makeDriver(), { keys: ["a"], walks: 0 });
+    assert.ok(good.plans > 0);
+    assert.deepEqual(good.coverage, { total: 3, accepted: ["hold", "release", "submit"], refused: ["hold", "release", "submit"], uncovered: [] });
+
+    await assert.rejects(conformanceCheck(domain, found, makeDriver("release-state"), { keys: ["a"], walks: 0 }), (error: unknown) =>
+      error instanceof ConformanceError && error.origin.startsWith("model path ") && /should be .*"tag":2.*but the application has .*"tag":999/.test(error.message));
+    await assert.rejects(conformanceCheck(domain, found, makeDriver("missing-refusal"), { keys: ["a"], walks: 0 }), (error: unknown) =>
+      error instanceof ConformanceError && /the spec refuses it, the application accepted it/.test(error.message));
+    await assert.rejects(conformanceCheck(domain, found, makeDriver("reread-release"), { keys: ["a"], walks: 0 }), /probe .*with an extra field and fields that change when read again/);
   });
 
   test("set canonicalization follows tagged variants and preserves list order", async () => {
@@ -544,13 +734,13 @@ export const driver = {
     const root = copyOfProject("spec/index.md", unguarded);
     fs.writeFileSync(path.join(root, "spec/index.proof.dfy"), "lemma overlapsTheSimulation()\n  ensures true\n{\n}\n");
     fs.rmSync(path.join(root, "gen/proof"), { recursive: true, force: true });
-    const first = await run(root);
+    const first = await runIsolated(root);
     assert.ok(fs.existsSync(path.join(root, "gen/traces")), "a simulation that ran leaves its traces until the next check");
     assert.deepEqual(first.results.filter((r) => r.stage === "proof" || r.stage === "types"), [], first.text);
     assert.match(read("gen/proof/index/index.dfy", root), /lemma overlapsTheSimulation/, "the proofs that ran beside the failing simulation finished before the check returned");
     assert.ok(fs.existsSync(path.join(root, "gen/proof/index.log")), first.text);
     fs.rmSync(path.join(root, ".spec-cache"), { recursive: true });
-    const [again, remembered] = [await run(root), await run(root)];
+    const [again, remembered] = [await runIsolated(root), await runIsolated(root)];
     const trace = first.said("always", /./);
     assert.equal(trace?.ok, false, first.text);
     assert.match(trace!.detail, /seed \d+; to simulate again: pnpm exec quint run gen\/index\.run\.qnt .* --seed \d+/);
@@ -635,12 +825,12 @@ export const driver = {
   test("a shared scratch project starts with the tool runs an earlier one kept and runs none of them again, and the copies of the order project carry only the runs it used", async () => {
     const began = Date.now() - 1000;
     const first = shared(fixtures(["door"]));
-    assert.deepEqual((await run(first)).failed, ["review"]);
+    assert.deepEqual((await runIsolated(first)).failed, ["review"]);
     keepRuns(path.join(first, ".spec-cache"), STORE);
     const second = shared(fixtures(["door"]));
     const runs = toolRuns(path.join(first, ".spec-cache")).filter((f) => !unused(first, began).includes(f));
     assert.ok(runs.length > 0 && runs.every((f) => fs.readFileSync(path.join(second, ".spec-cache", f)).equals(fs.readFileSync(path.join(STORE, f)))), runs.join());
-    const again = await run(second);
+    const again = await runIsolated(second);
     assert.deepEqual(again.failed, ["review"], again.text);
     assert.ok(!fs.existsSync(path.join(second, "gen/traces")) && !["gen", "check", "verify", "audit"].some((ran) => fs.existsSync(path.join(second, "gen/proof/door", ran))), again.text);
     assert.deepEqual(unused(pristine, fs.statSync(path.join(pristine, "tsconfig.json")).mtimeMs - 1000), [], "the order project keeps no run older than itself");
@@ -649,7 +839,7 @@ export const driver = {
   test("a formal cache survives a disposable project and keeps changed models fresh", async () => {
     const cache = path.join(scratch({}), "formal-cache");
     const first = fixtures(["door"]);
-    const initial = await withFormalCache(cache, () => run(first));
+    const initial = await withFormalCache(cache, () => runIsolated(first));
     assert.deepEqual(initial.failed, ["review"], initial.text);
     assert.ok(fs.existsSync(path.join(first, "gen/traces")), initial.text);
     const entries = fs.readdirSync(cache);
@@ -664,8 +854,8 @@ export const driver = {
       files["spec/door.md"] = files["spec/door.md"].replace("pure def canMove", "pure def !canMove");
     });
     const [repeated, updated] = await Promise.all([
-      withFormalCache(cache, () => run(same)),
-      withFormalCache(cache, () => run(changed)),
+      withFormalCache(cache, () => runIsolated(same)),
+      withFormalCache(cache, () => runIsolated(changed)),
     ]);
     assert.deepEqual(repeated.results, initial.results);
     assert.ok(!fs.existsSync(primary), "the shared legacy action was reused");
@@ -674,101 +864,33 @@ export const driver = {
     assert.ok(updated.failed.includes("model"), updated.text);
   });
 
-  test("selected simulations warm the ordinary check in another project and reject failed inputs", async () => {
-    const cache = path.join(scratch({}), "formal-cache");
-    const seedParent = scratch({});
-    const sources = {
-      "spec/base.md": ruleSpec("pure val limit = 2"),
-      "spec/limit.md": ruleSpec('import base as B from "./base"\npure val top = B::limit'),
-      "spec/counter.md": ruleSpec('import limit as L from "./limit"\npure val initial: int = 0\npure def canInc(n: int): bool = n < L::top\npure def inc(n: int): int = n + 1\npure def alwaysBounded(n: int): bool = n <= L::top\npure def sometimesFull(n: int): bool = n == L::top'),
-      "spec/other.md": ruleSpec("pure val initial: int = 0\npure def bump(n: int): int = n + 1\npure def alwaysNonnegative(n: int): bool = n >= 0"),
+  test("a new worktree starts with the main worktree's cache, replays its formal stages and says the same, and computes again what a changed input decides", async () => {
+    const main = shared(fixtures(["door"]));
+    const git = (cwd: string, ...args: string[]) => assert.equal(spawnSync("git", ["-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", ...args], { cwd }).status, 0, args.join(" "));
+    fs.writeFileSync(path.join(main, ".gitignore"), ".spec-cache/\ngen/\n");
+    git(main, "init", "-q");
+    git(main, "add", ".");
+    git(main, "commit", "-qm", "door");
+    const initial = await runIsolated(main);
+    assert.deepEqual(initial.failed, ["review"], initial.text);
+    fs.writeFileSync(path.join(main, ".spec-cache/lock"), `${process.pid}\n`);
+    const worktree = (name: string) => {
+      const at = path.join(scratch({}), name);
+      git(main, "worktree", "add", "-q", "--detach", at);
+      return at;
     };
-    const selected = ["other", "counter", "other"];
-    const simulations = (project: string, names = selected) => withFormalCache(cache, () => precomputeSimulations(project, readSpecs(project), names));
-    const prepare = (project: string, names = selected) => withFormalCache(cache, () => prepareSimulationReceipts(project, readSpecs(project), names, seedParent));
-    const invalid = ruleSpec("pure val bad = unknownValue");
-    const first = scratch({ ...sources, "spec/untouched.md": invalid });
-    const { results: cold, seedDirectory: coldSeed, partialDirectory: coldPartial } = await prepare(first);
-    assert.equal(coldPartial, undefined);
-    assert.deepEqual([...new Set(cold.map((row) => row.where))], ["spec/other.md", "spec/counter.md"]);
-    assert.ok(cold.every((row) => row.ok) && cold.some((row) => row.stage === "sometimes"), JSON.stringify(cold));
-    assert.ok(cold.some((row) => row.stage === "replay" && row.where === "spec/counter.md"), JSON.stringify(cold));
-    assert.ok(fs.readdirSync(path.join(first, "gen/traces")).some((dir) => dir.startsWith("counter.")));
-    assert.ok(!fs.existsSync(path.join(first, "gen/counter.ts")), "partial precomputation does not publish generated modules");
-    const receipts = fs.readdirSync(cache);
-    assert.ok(receipts.length > 0 && receipts.every(isActionEntry));
-    assert.ok(coldSeed);
-    const names = fs.readdirSync(coldSeed);
-    assert.equal(names.filter(isActionEntry).length, 4);
-    assert.equal(names.filter((name) => name.startsWith("simulate-")).length, 2);
-    assert.equal(names.length, 6);
-    fs.rmSync(first, { recursive: true, force: true });
-
-    const same = scratch(sources);
-    const warm = await withFormalCache(cache, () => run(same));
-    assert.deepEqual(warm.results.filter(({ stage }) => ["always", "sometimes", "replay"].includes(stage)),
-      [...cold].sort((a, b) => a.where!.localeCompare(b.where!)));
-    assert.ok(!fs.existsSync(path.join(same, "gen/traces")), "ordinary check reused every simulation action");
-    assert.ok(receipts.every((file) => fs.existsSync(path.join(cache, file))));
-
-    const changedSources = { ...sources, "spec/base.md": sources["spec/base.md"].replace("= 2", "= -1") };
-    const changed = scratch(changedSources);
-    const rejected = await prepare(changed);
-    assert.ok(rejected.results.some((row) => row.where === "spec/counter.md" && row.stage === "always" && !row.ok && row.detail.includes("initial")), JSON.stringify(rejected));
-    assert.ok(rejected.results.some((row) => row.where === "spec/other.md" && row.stage === "replay" && row.ok), JSON.stringify(rejected));
-    assert.equal(rejected.seedDirectory, undefined);
-    const partial = rejected.partialDirectory;
-    assert.ok(partial);
-    const partialNames = fs.readdirSync(partial);
-    assert.deepEqual([partialNames.filter(isActionEntry).length, partialNames.filter((name) => name.startsWith("simulate-")).length, partialNames.length], [4, 2, 6]);
-    assert.equal(fs.readdirSync(seedParent).length, 2);
-    fs.rmSync(changed, { recursive: true, force: true });
-
-    const mixed = scratch(changedSources);
-    fs.cpSync(partial, path.join(mixed, ".spec-cache"), { recursive: true });
-    const received = await run(mixed);
-    assert.deepEqual(received.results.filter(({ stage }) => ["always", "sometimes", "replay"].includes(stage)),
-      [...rejected.results].sort((a, b) => a.where!.localeCompare(b.where!)));
-    assert.ok(received.failed.includes("always"), received.text);
-    assert.ok(!fs.existsSync(path.join(mixed, "gen/traces")), "the ordinary check reused the mixed simulation receipts");
-
-    const typecheck = names.find(isActionEntry);
-    assert.ok(typecheck);
-    const legacy = typecheck.replace(/\.zst$/, ".gz");
-    assert.notEqual(legacy, typecheck);
-    fs.writeFileSync(path.join(cache, legacy), gzipSync(zstdDecompressSync(fs.readFileSync(path.join(cache, typecheck)))));
-    fs.rmSync(path.join(cache, typecheck));
-    const warmProducer = scratch(sources);
-    fs.cpSync(coldSeed, path.join(warmProducer, ".spec-cache"), { recursive: true });
-    const prepared = await prepare(warmProducer);
-    assert.deepEqual(prepared.results, cold);
-    const seed = prepared.seedDirectory;
-    assert.ok(seed && seed !== coldSeed);
-    assert.deepEqual(fs.readdirSync(seed).sort(), [...names.filter((name) => name !== typecheck), legacy].sort());
-    assert.deepEqual(fs.readFileSync(path.join(seed, legacy)), fs.readFileSync(path.join(cache, legacy)));
-
-    const compact = scratch(sources);
-    fs.cpSync(seed, path.join(compact, ".spec-cache"), { recursive: true });
-    assert.deepEqual((await run(compact)).results, warm.results);
-    assert.ok(!fs.existsSync(path.join(compact, "gen/traces")), "the ordinary check reused the compact seed");
-
-    const fallback = scratch(sources);
-    const restored = path.join(fallback, ".spec-cache");
-    fs.cpSync(seed, restored, { recursive: true });
-    const damaged = names.find((name) => name.startsWith("simulate-"));
-    assert.ok(damaged);
-    fs.writeFileSync(path.join(restored, damaged), "truncated receipt");
-    assert.deepEqual((await run(fallback)).results, warm.results);
-    assert.ok(fs.existsSync(path.join(fallback, "gen/traces")), "the ordinary check recomputed a damaged result");
-
-    const malformed = scratch({ ...sources, "spec/untouched.md": invalid,
-      "spec/other.md": sources["spec/other.md"].replace("n + 1", "n + 2") });
-    await assert.rejects(simulations(malformed, ["other", "untouched"]), /spec\/untouched.md[^]*unknownValue/);
-    const traces = path.join(malformed, "gen/traces");
-    assert.ok(fs.readdirSync(traces).some((dir) => dir.startsWith("other.inv.probe")), "the already started simulation reached the probe before rejection");
-    assert.ok(!fs.existsSync(path.join(malformed, ".spec-cache/lock")));
-    assert.ok((await simulations(malformed, ["other"])).every((row) => row.ok));
-    await assert.rejects(simulations(same, ["missing"]), /no spec has the module name "missing"/);
+    const same = worktree("same");
+    const repeated = await runIsolated(same);
+    assert.deepEqual(repeated.results, initial.results, repeated.text);
+    assert.ok(!fs.existsSync(path.join(same, "gen/traces")) && !["gen", "check", "verify", "audit"].some((ran) => fs.existsSync(path.join(same, "gen/proof/door", ran))), repeated.text);
+    const spellings = [main, main.replace(/^\/private(?=\/)/, "")];
+    const naming = fs.readdirSync(path.join(same, ".spec-cache")).filter((name) => name.endsWith(".zst"))
+      .filter((name) => spellings.some((spelling) => zstdDecompressSync(fs.readFileSync(path.join(same, ".spec-cache", name))).toString("utf8").includes(spelling)));
+    assert.deepEqual(naming, [], "a remembered result names no checkout's path");
+    const changed = worktree("changed");
+    fs.writeFileSync(path.join(changed, "spec/door.md"), read("spec/door.md", changed).replace("pure def canMove", "pure def !canMove"));
+    const updated = await runIsolated(changed);
+    assert.ok(updated.failed.includes("model"), updated.text);
   });
 
   test("a guard that never refuses its event is reported without failing", async () => {
@@ -786,6 +908,30 @@ export const driver = {
     assert.deepEqual((await run(root)).failed, ["review"]);
     assert.deepEqual((await run(root, "reviews")).failed, []);
     assert.deepEqual((await run(copyOfProject("spec/index.md", (s) => unguarded(reworded(s))), "reviews")).failed, ["always", "review"]);
+  });
+
+  test("without sign-off, a check that passes every other stage records reworded prose, and never a story without rules or an obligation that is simulated only", async () => {
+    const withoutSignOff = (root: string) => { fs.writeFileSync(path.join(root, "vibestack.json"), "{}"); return root; };
+    const ledger = (root: string) => read("spec/lock.json", root);
+    const root = withoutSignOff(copyOfProject("spec/index.md", (s) => s.replace("Every unit costs the same", "Each unit has one price")));
+    const before = ledger(root);
+    const recorded = await run(root);
+    assert.deepEqual(recorded.failed, [], recorded.text);
+    assert.match(recorded.said("review", /^spec\/index\.md: recorded as reconciled: /)?.detail ?? "", /recorded: prose changed\n[\s\S]*Each unit has one price/, recorded.text);
+    const after = ledger(root);
+    assert.notEqual(after, before);
+    assert.equal(recorded.next, "all green");
+    const again = await run(root);
+    assert.deepEqual([again.failed, again.said("review", /^spec\/index\.md: prose and model reconciled/)?.ok, ledger(root)], [[], true, after], again.text);
+    const misconfigured = await run(scratch({ "vibestack.json": JSON.stringify({ signOff: "yes" }), "spec/index.md": "" }));
+    assert.deepEqual([misconfigured.failed, misconfigured.said("model", /^vibestack\.json: signOff must be true or false\n/)?.ok], [["model"], false], misconfigured.text);
+    const accept = await runCli(path.join(project, "vibestack/spec.ts"), root, "accept");
+    assert.deepEqual([accept.status, /^sign-off is off for this project/.test(accept.stdout)], [0, true], accept.stdout + accept.stderr);
+    const unformalized = withoutSignOff(copyOfProject("spec/index.md", (s) => s + "\n### Refunds arrive within three days\n\nNot yet modelled.\n"));
+    const unproved = withoutSignOff(copyOfProject("spec/index.md", notInductive));
+    const [story, proof] = await Promise.all([run(unformalized), run(unproved)]);
+    assert.deepEqual([story.failed, proof.failed], [["review"], ["proof", "review"]], story.text + proof.text);
+    assert.deepEqual([ledger(unformalized), ledger(unproved)], [before, before]);
   });
 
   test("a rule with no formal half is flagged", async () => {
@@ -961,7 +1107,7 @@ pure val choiceValues = Set(${Array.from({ length: 64 }, (_, i) => i).join(", ")
 pure def advance(n: int, choice: int): int = if (n == -1 or (n == 0 and choice == 0)) -1 else n + 1
 pure def alwaysBelowTwentyTwo(n: int): bool = n < 22
 pure def sometimesExit(n: int): bool = n == -1`);
-    const result = await run(root);
+    const result = await runIsolated(root);
     const broken = result.said("always", /a reachable state breaks/);
     assert.ok(broken && !broken.ok, result.text);
     assert.match(broken.detail, /-> state = 22\b/);
@@ -987,46 +1133,6 @@ pure def sometimesMarked(n: int): bool = n == -1`);
     assert.match(broken.detail, /never_sometimesMarked .*--max-samples 200000 --max-steps 20\b/);
     assert.ok(!result.said("sometimes", /is reachable/), result.text);
     assert.ok(result.said("skipped", /^types, proof,/), result.text);
-  });
-
-  test("a deep witness is found in the short sweep before the full search", async () => {
-    const quint = "pure val initial: int = 0\npure def up(n: int): int = n + 1\npure def sometimesLate(n: int): bool = n == 38";
-    const root = oneRule("t", "Counting", quint);
-    const spec = readSpecs(root)[0];
-    const model = await gen(root, spec);
-    const result = await search({ memory: { root, fresh: true, used: new Set() }, model, files: harnessFiles(spec, [spec], model) }, "never_sometimesLate", "step", [20, 40], 180);
-    assert.equal(result.broken, true, result.again);
-    assert.match(result.again, /--max-samples 32 --max-steps 40\b/);
-    assert.equal(result.traces[0]?.at(-1)?.state, 38);
-
-    const rare = oneRule("rare", "Find a rare choice after counting", [
-      "pure val initial: int = 0",
-      "pure def up(n: int): int = n + 1",
-      "pure val tokenValues = 1.to(300)",
-      "pure def canMark(n: int, token: int): bool = n == 38 and token == 1",
-      "pure def mark(n: int, token: int): int = -1",
-      "pure def sometimesMarked(n: int): bool = n == -1",
-    ].join("\n"));
-    const rareModel = await gen(rare, readSpecs(rare)[0]);
-    const found = await search({ memory: { root: rare, fresh: true, used: new Set() }, model: rareModel, files: harnessFiles(readSpecs(rare)[0], readSpecs(rare), rareModel) }, "never_sometimesMarked", "step", [20, 40], 4096);
-    assert.equal(found.broken, true, found.again);
-    assert.match(found.again, /--max-samples 2048 --max-steps 40\b/);
-    assert.equal(found.traces[0]?.at(-1)?.state, -1);
-
-    const lateGuard = oneRule("gate", "Allow completion after counting", [
-      "pure val initial: int = 0",
-      "pure def up(n: int): int = n + 1",
-      "pure def canFinish(n: int): bool = n >= 38",
-      "pure def finish(n: int): int = 0",
-    ].join("\n"));
-    const guardModel = await gen(lateGuard, readSpecs(lateGuard)[0]);
-    const allowed = await search({ memory: { root: lateGuard, fresh: true, used: new Set() }, model: guardModel, files: { ...harnessFiles(readSpecs(lateGuard)[0], readSpecs(lateGuard), guardModel), "gate.guard.run.qnt": { text: guardModel.guardHarness, key: guardModel.guardHarness } }, main: "gate.guard.run.qnt" }, "never_allows_canFinish", "eval_canFinish__1", [20, 40], 180);
-    assert.match(allowed.again, /--step eval_canFinish__1 .* --max-samples 32 --max-steps 40\b/);
-    assert.equal(allowed.broken, true);
-    const trace = allowed.traces[0];
-    assert.deepEqual(trace?.at(-1)?.evaluated, { name: "canFinish", picks: {}, result: true });
-    replay(await import(path.join(lateGuard, "gen/gate.ts")), trace, guardModel);
-    assert.match(allowed.again, /gen\/gate\.guard\.run\.qnt/);
   });
 
   test("shallow and deep goals each supply a journey and receive their independent search", async () => {
@@ -1091,6 +1197,643 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const guide = `pure val eval_witness_canAdvance = (${steps.join(", ")})`;
     const [ordinary, guided] = await Promise.all([emit(source), emit([source[0], guide, ...source.slice(1)])]);
     assert.deepEqual(guided, ordinary);
+  });
+
+  test("hand-written code that changes what it is checked against is refused or flagged", async () => {
+    const { said, text } = await run(copyOfProject("src/ledger.ts", (s) => s.replace(/(\/\/@ ensures)/, "//@ requires true\n$1")));
+    assert.ok(said("proof", /^src-ledger\.ts: .*under 2 \/\/@ requires/), text);
+  });
+
+  test("the application's types and tests are checked, in VibeLang and in the TypeScript beside it, on a Node that loads both; test/ that nothing runs gets Vitest, as `spec init` sets it up", async () => {
+    const never = (wrong: object) => fixtures(["door"], (f) => Object.assign(f, wrong, {
+      "test/never.test.vibe": citing("spec/door.md", "Story: Use the door") + 'import { assert, it } from "@effect/vitest"\nit("never holds", () => { assert.strictEqual(1, 2) })\n',
+    }));
+    const failingRoot = copyOfProject("test/app.test.vibe", (s) => s + "\n" + citing("spec/index.md", "Story: Check out") + 'it("never holds", () => { assert.strictEqual(1, 2) })\n');
+    const manifest = JSON.parse(read("package.json", failingRoot));
+    manifest.scripts.test = `node --input-type=module -e "delete process.env.NO_COLOR; process.env.FORCE_COLOR='1'; process.argv=[process.argv[0],'vitest','run']; await import(new URL('vitest.mjs',import.meta.resolve('vitest/package.json')));"`;
+    fs.writeFileSync(path.join(failingRoot, "package.json"), JSON.stringify(manifest));
+    const plainRoot = never({});
+    const [mistyped, failing, plain, both] = await Promise.all([
+      run(copyOfProject("src/app.vibe", (s) => s + "\nconst wrong: number = \"x\"\n")),
+      run(failingRoot),
+      run(plainRoot),
+      run(never({ "src/wrong.ts": 'export const wrong: number = "x";\n' })),
+    ]);
+    const unfit = "application does not fit the generated contract";
+    assert.equal(mistyped.said("types", /./)?.summary, unfit, mistyped.text);
+    assert.match(stripVTControlCharacters(mistyped.text), /src\/app\.vibe(?:\(\d+,\d+\):|:\d+:\d+ -) error TS2322/);
+    assert.deepEqual(failing.failed, ["tests"], failing.text);
+    // Colored runner output still starts at the failure list and names the failed assertion.
+    assert.ok(failing.said("tests", /^fail\n +⎯+ Failed Tests 1 ⎯+\n[\s\S]*test\/app\.test\.vibe > never holds[\s\S]*expected 1 to equal 2/), failing.text);
+    assert.deepEqual(plain.failed, ["tests", "review"], plain.text);
+    assert.ok(plain.said("tests", /^test\/ had nothing to run it: added "test": "vitest run" to package\.json, and vitest\.config\.ts, as `spec init` does\n$/), plain.text);
+    assert.ok(plain.said("tests", /^fail\n[\s\S]*never holds/), plain.text);
+    const initialized = scratch({});
+    init(initialized, () => {});
+    assert.deepEqual([JSON.parse(read("package.json", plainRoot)).scripts, read("vitest.config.ts", plainRoot)], [{ test: "vitest run" }, read("vitest.config.ts", initialized)]);
+    // Tests and traces are not run on code that does not fit the contract (SPEC.md, "Stages of `pnpm check`").
+    assert.deepEqual(both.failed, ["types", "review"], both.text);
+    assert.equal(both.said("types", /./)?.summary, unfit, both.text);
+    assert.match(stripVTControlCharacters(both.text), /src\/wrong\.ts(?:\(1,14\):|:1:14 -) error TS2322/);
+    assert.ok(both.said("skipped", /^tests, traces and explore: a stage above failed/), both.text);
+    const untyped = copyOfProject();
+    fs.rmSync(path.join(untyped, "tsconfig.json"));
+    assert.ok((await run(untyped)).failed.includes("types"));
+    // One Node floor: what the command refuses below and `init` writes is the major release .nvmrc pins and the root's `engines` names.
+    assert.deepEqual([read(".nvmrc").trim().split(".")[0], JSON.parse(read("package.json")).engines.node], [String(NODE), `>=${NODE}`]);
+  });
+
+  test("a test that reaches only generated code, which the spec proves, is caught: a file that imports nothing else, and a test that reaches nothing else through the helpers it calls; two test files of one runner and language are a note", async () => {
+    const root = copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
+      + "\n" + citing("spec/index.md", "A new order is an empty draft") + 'it("a new order is a draft", () => { assert.strictEqual(initial.status, "Draft") })\n');
+    fs.writeFileSync(path.join(root, "test/draft.test.vibe"), citing("spec/index.md", "A new order is an empty draft") + 'import { assert, it } from "@effect/vitest"\nimport { initial } from "../gen/index.effect.vibe"\nit("a new order is a draft", () => { assert.strictEqual(initial.units, 0) })\n');
+    fs.writeFileSync(path.join(root, "test/mbt-only.test.ts"), citing("spec/index.md", "A new order is an empty draft") + 'import { it } from "vitest";\nimport { planModel } from "vibestack/testing";\nimport * as oracle from "../gen/index.ts";\nit("oracle only", () => { planModel(oracle, []); });\n');
+    const { failed, said, text } = await run(root);
+    assert.deepEqual(failed, ["tests"], text);
+    const line = read("test/app.test.vibe", root).split("\n").length - 1;
+    assert.equal(said("tests", /^3 tests touch only generated code/)?.detail, `      test/app.test.vibe:${line}\n      test/draft.test.vibe: imports nothing but gen/ and test libraries\n      test/mbt-only.test.ts: imports nothing but gen/ and test libraries`, text);
+    assert.equal(said("tests", /^note: test\/app\.test\.vibe, test\/draft\.test\.vibe run in one runner, in one language/)?.ok, true, text);
+  });
+
+  test("a test that cites no story or rule is caught through aliases and namespaces; a citation on it, on the describe around it or in the file's header covers it", async () => {
+    const reaching = 'import { assert, describe, it, it as scenario } from "@effect/vitest"\nimport * as suite from "@effect/vitest"\nimport { OrderBookMemory } from "../src/app.vibe"\n';
+    const tests = "\n" + citing("spec/index.md", "Story: Cancel") + 'describe("cancelling", () => {\n  it("is covered by the describe", () => { assert.ok(OrderBookMemory) })\n})\n' + citing("spec/index.md", "Story: Check out") + 'it("is covered by its own", () => { assert.ok(OrderBookMemory) })\nit("cites nothing", () => { assert.ok(OrderBookMemory) })\nscenario("cites nothing through an alias", () => { assert.ok(OrderBookMemory) })\nsuite.it("cites nothing through a namespace", () => { assert.ok(OrderBookMemory) })\nsuite["it"]("cites nothing through element access", () => { assert.ok(OrderBookMemory) })\n';
+    const [uncited, headed] = await Promise.all([
+      run(copyOfProject("test/more.test.vibe", () => reaching + tests)),
+      run(copyOfProject("test/more.test.vibe", () => citing("spec/index.md", "Story: Change my mind") + reaching + tests)),
+    ]);
+    assert.deepEqual(uncited.failed, ["tests"], uncited.text);
+    const missing = (reaching + tests).split("\n").flatMap((line, i) => line.includes("cites nothing") ? [`      test/more.test.vibe:${i + 1}`] : []);
+    assert.equal(uncited.said("tests", /^4 tests cite no story or rule/)?.detail, missing.join("\n"), uncited.text);
+    assert.deepEqual(headed.failed, [], headed.text);
+  });
+
+  test("a test pass is remembered for what the tests read and a typecheck's for what the compiler read; runner receipts allow reuse but a forged Turbo environment does not; unchecked specs are noted", async () => {
+    const ran = path.join(scratch({}), "ran");
+    const root = fixtures(["door"], (f) => Object.assign(f, {
+      "package.json": JSON.stringify({ scripts: { test: `node -e "require('node:fs').readFileSync('fixtures/reviewed.proof.dfy')" && echo x >> ${JSON.stringify(ran)}` } }),
+      "fixtures/reviewed.proof.dfy": "lemma Reviewed() ensures true {}\n",
+      "src/door.ts": 'import { one } from "../.shared/one.ts";\nexport const door: number = one;\n',
+      ".shared/one.ts": "export const one = 1;\n",
+    }));
+    const runs = () => fs.readFileSync(ran, "utf8").length / 2;
+    const typed = () => fs.readdirSync(path.join(root, ".spec-cache")).filter((f) => f.startsWith("types-")).map((f) => `${f} ${fs.statSync(path.join(root, ".spec-cache", f)).ino}`);
+    const first = await run(root);
+    assert.ok(first.said("tests", /^pass\n$/) && first.said("tests", /^note: no test or driver checks spec\/door\.md;/), first.text);
+    const compiled = typed();
+    await run(root);
+    assert.equal(runs(), 1);
+    fs.appendFileSync(path.join(root, "spec/door.md"), "\nProse that no compiler reads.\n");
+    await run(root);
+    assert.deepEqual([runs(), typed()], [1, compiled], "neither the tests nor the compiler read the prose: they read the generated modules");
+    fs.writeFileSync(path.join(root, ".shared/one.ts"), 'export const one = "1";\n');
+    const mistyped = await run(root);
+    assert.equal(mistyped.said("types", /./)?.ok, false, `a file the compiler read changed, outside what the package's inputs cover\n${mistyped.text}`);
+    fs.writeFileSync(path.join(root, "src/door.ts"), "export const door = 2;\n");
+    await run(root);
+    assert.equal(runs(), 2);
+    fs.mkdirSync(path.join(root, "test"));
+    fs.writeFileSync(path.join(root, "test/door.test.ts"), 'import { test } from "node:test";\nimport { door } from "../src/door.ts";\ntest("uncited", () => { void door; });\n');
+    const turbo = await exec(process.execPath, [path.join(project, "vibestack/spec.ts"), "check", "--json"], root, { ...process.env, TURBO_HASH: "1", npm_lifecycle_event: "check" });
+    const said = answer(turbo.stdout).results.filter((r: Result) => r.stage === "tests").map((r: Result) => [r.ok, r.summary]);
+    assert.deepEqual(said, [[false, "1 tests cite no story or rule: cite the one each serves, fold it into the journey that does, or propose deleting it"],
+      [true, "note: no test or driver checks spec/door.md; a story that leaves the verified core needs a journey that cites it"], [true, "pass"]]);
+    assert.equal(runs(), 3, "a Turbo environment value cannot claim that the test script ran");
+    const receipt = testReceipt(root);
+    fs.mkdirSync(path.dirname(receipt), { recursive: true });
+    fs.writeFileSync(receipt, JSON.stringify({ fingerprint: testInputs(root) }));
+    const reused = await run(root);
+    assert.ok(reused.said("tests", /^pass: the test runner recorded success for these inputs\n$/), reused.text);
+    assert.equal(reused.said("tests", /^1 tests cite no story or rule/)?.ok, false, reused.text);
+    assert.equal(runs(), 3);
+    fs.writeFileSync(path.join(root, "src/door.ts"), "export const door = 3;\n");
+    await run(root);
+    assert.equal(runs(), 4, "a receipt for older source cannot suppress the tests");
+    fs.rmSync(path.join(root, "fixtures/reviewed.proof.dfy"));
+    const missingFixture = await run(root);
+    assert.equal(missingFixture.said("tests", /^fail\n/)?.ok, false, missingFixture.text);
+    const linked = scratch({ "package.json": '{"name":"linked","type":"module","main":"./dist/run.js"}', "dist/run.js": "export default true;" });
+    const consumer = fixtures(["door"]);
+    fs.mkdirSync(path.join(consumer, "node_modules"));
+    fs.symlinkSync(linked, path.join(consumer, "node_modules", "linked"), "dir");
+    fs.writeFileSync(path.join(consumer, "package.json"), JSON.stringify({ dependencies: { linked: `link:${path.relative(consumer, linked)}` },
+      scripts: { test: `node --input-type=module -e "import ok from 'linked'; process.exit(ok ? 0 : 1)"` } }));
+    assert.ok((await run(consumer)).said("tests", /^pass\n$/));
+    fs.writeFileSync(path.join(linked, "dist/run.js"), "export default false;");
+    assert.equal((await run(consumer)).said("tests", /^fail/)?.ok, false, "a passing run cannot mask a change in a linked package's built code");
+    const workspace = scratch({ "tsconfig.json": "{}", "package.json": JSON.stringify({ devDependencies: { kit: "workspace:*" } }),
+      ...Object.fromEntries(["src/a.ts", "test/a.test.ts", "test/drivers/a.ts", "test/traces/a.jsonl", "test/counterexamples/a.json", "test/bombadil.ts", "test/fixtures/p/package.json",
+        "test/fixtures/p/a.ts", "apps/other/package.json", "apps/other/a.ts", "kit/package.json", "kit/a.ts", "kit/spec/a.md", "kit/nested/package.json", "kit/nested/a.ts", "kit/README.md", "kit/fixtures/a.md", "kit/test/a.test.ts", "kit/gen/a.ts", "notes.md", "README.md", "AGENTS.md", "style.css", "gen/a.qnt", "gen/traces/a.b.0/0.itf.json",
+        "generated/stories/.cache/manifest.json", "spec/a.md", "spec/lock.json", "spec/a.proof.dfy", "src/a.proof.dfy"].map((f) => [f, "{}"])) });
+    fs.mkdirSync(path.join(workspace, "node_modules"));
+    fs.symlinkSync("../kit", path.join(workspace, "node_modules/kit"), "dir");
+    const inputs = () => (["tests", "types"] as const).map((read) => testInputs(workspace, "normal", read));
+    const changed = changedBy(workspace, inputs);
+    assert.deepEqual(Object.fromEntries(["src/a.ts", "test/a.test.ts", "test/drivers/a.ts", "test/traces/a.jsonl", "test/counterexamples/a.json", "test/bombadil.ts",
+      "test/fixtures/p/a.ts", "apps/other/a.ts", "kit/a.ts", "kit/package.json", "kit/spec/a.md", "kit/nested/a.ts", "kit/README.md", "kit/fixtures/a.md", "kit/test/a.test.ts", "kit/gen/a.ts",
+      ".DS_Store", "notes.md", "README.md", "AGENTS.md", "style.css", "gen/a.qnt", "gen/traces/a.b.0/0.itf.json", "generated/stories/.cache/manifest.json", "spec/a.md", "spec/lock.json", "spec/a.proof.dfy", "src/a.proof.dfy"].map((f) => [f, changed(f)])), {
+      "src/a.ts": [true, true], "test/a.test.ts": [true, true], "test/drivers/a.ts": [true, true], "test/traces/a.jsonl": [true, false],
+      "test/counterexamples/a.json": [true, false], "test/bombadil.ts": [true, true], "test/fixtures/p/a.ts": [true, true], "apps/other/a.ts": [false, false],
+      "kit/a.ts": [true, true], "kit/package.json": [true, true], "kit/spec/a.md": [false, false], "kit/nested/a.ts": [false, false],
+      "kit/README.md": [false, false], "kit/fixtures/a.md": [true, false], "kit/test/a.test.ts": [false, false], "kit/gen/a.ts": [false, false], ".DS_Store": [false, false],
+      "notes.md": [true, false], "README.md": [false, false], "AGENTS.md": [false, false], "style.css": [true, false], "gen/a.qnt": [false, false],
+      "gen/traces/a.b.0/0.itf.json": [false, false], "generated/stories/.cache/manifest.json": [false, false], "spec/a.md": [false, false], "spec/lock.json": [false, false],
+      "spec/a.proof.dfy": [true, false], "src/a.proof.dfy": [true, false],
+    }, "the tests read the package, its test fixtures, what its workspace dependencies ship to it and the fixtures they keep; the typecheck reads only scripts and JSON, and no traces or counterexamples; neither reads a spec's prose or its Quint copy, the review ledger a check may record, the prose kept for people and agents, the simulations' traces or the stories' bookkeeping");
+    fs.writeFileSync(path.join(workspace, "kit/a.ts"), 'export const fixture = `import "./gen/a.ts"; export * from "./gen/a.ts"`;\n');
+    assert.deepEqual(changed("kit/gen/a.ts"), [false, false], "a dependency's fixture source does not import the generated module it describes");
+    fs.writeFileSync(path.join(workspace, "kit/a.ts"), 'export * from "./gen/a.ts";\n');
+    assert.deepEqual(changed("kit/gen/a.ts"), [true, true], "a dependency's gen/ is read once its code imports it");
+    fs.writeFileSync(path.join(workspace, "kit/package.json"), '{"dependencies":{"linked":"link:../runtime"}}');
+    for (const group of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+      fs.writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ [group]: { kit: "workspace:*" } }));
+      assert.deepEqual(inputs(), [undefined, undefined], `a link reached through ${group} can change independently of the lockfile`);
+    }
+  });
+
+  test("a fingerprint reads what git ignores in the package itself, and of a workspace package depended on only what git tracks or does not ignore and what its manifest or code names", () => {
+    const workspace = scratch({
+      ".gitignore": "captures/\ngenerated/\n*.log\n", "tsconfig.json": "{}",
+      "package.json": JSON.stringify({ scripts: { dev: "vite" }, dependencies: { kit: "workspace:*", loose: "workspace:*" } }),
+      "src/main.ts": 'import "kit";\nimport "loose";\n', "captures/own.json": "{}",
+      "kit/package.json": JSON.stringify({ exports: { ".": "./src/index.ts", "./tokens.css": "./generated/tokens.css" } }),
+      "kit/.gitignore": "src/made.ts\ndata/\n", "kit/src/made.ts": "export const made = 1;\n", "kit/data/table.json": "{}",
+      "kit/src/index.ts": 'export * from "./made.js";\nexport const glob = "**/*.json";\nexport const table = (name: string) => `${import.meta.dirname}/../data/${name}.json`;\n',
+      "kit/generated/tokens.css": "\n", "kit/generated/unused.css": "\n", "kit/captures/shot.json": "{}", "kit/debug.log": "\n", "kit/kept.log": "\n",
+      "loose/package.json": "{}", "loose/a.ts": "export const a = 1;\n", "loose/captures/shot.json": "{}",
+    });
+    assert.equal(spawnSync("git", ["init", "-q"], { cwd: workspace }).status, 0);
+    assert.equal(spawnSync("git", ["add", "-f", "kit/kept.log"], { cwd: workspace }).status, 0);
+    fs.mkdirSync(path.join(workspace, "node_modules"));
+    for (const dependency of ["kit", "loose"]) fs.symlinkSync(`../${dependency}`, path.join(workspace, "node_modules", dependency), "dir");
+    const changed = changedBy(workspace, () => [testInputs(workspace, "normal", "tests"), testInputs(workspace, "normal", "types"), pageInputs(workspace)]);
+    const files = ["captures/own.json", "kit/src/index.ts", "kit/src/made.ts", "kit/data/table.json", "kit/generated/tokens.css", "kit/generated/unused.css", "kit/captures/shot.json", "kit/debug.log",
+      "kit/kept.log", "loose/a.ts", "loose/captures/shot.json"];
+    assert.deepEqual(Object.fromEntries(files.map((f) => [f, changed(f)])), {
+      "captures/own.json": [true, true, true], "kit/src/index.ts": [true, true, true], "kit/src/made.ts": [true, true, true], "kit/data/table.json": [true, true, false],
+      "kit/generated/tokens.css": [true, false, true], "kit/generated/unused.css": [true, false, false], "kit/captures/shot.json": [false, false, false], "kit/debug.log": [false, false, false],
+      "kit/kept.log": [true, false, false], "loose/a.ts": [true, true, true], "loose/captures/shot.json": [false, false, false],
+    }, "a package's own ignored files may be read by its tests by any path; a dependency's are build output and local artifacts, read by a dependent wherever its manifest or the code it loads names them, by a path with any suffix or a template, and a file git tracks is read whatever ignores it");
+    fs.appendFileSync(path.join(workspace, "kit/src/index.ts"), 'export const shots = "captures";\n');
+    assert.deepEqual(changed("kit/captures/shot.json"), [true, true, false], "code that comes to name an ignored directory reads it from then on, in the same process");
+    fs.rmSync(path.join(workspace, ".git"), { recursive: true });
+    assert.deepEqual(changed("kit/captures/shot.json"), [true, true, false], "outside a repository nothing is ignored");
+  });
+
+  test("an exploration is remembered under what its page reads: its code and what that names, what a workspace package it imports or runs offers, the generated modules it imports, and no test, contract, proof, spec or tool it does not run", () => {
+    const workspace = scratch({
+      "app/package.json": JSON.stringify({ scripts: { dev: "vite", serve: "served-cli", copy: "cp ../shared/copied.txt ." }, dependencies: { kit: "workspace:*", served: "workspace:*" }, devDependencies: { unused: "workspace:*" } }),
+      "app/index.html": '<script type="module" src="/src/main.ts"></script>\n',
+      "app/src/main.ts": 'import { b } from "kit";\nimport "../../shared/b.ts";\nimport { a } from "../gen/a.ts";\nexport const page = a + b;\n',
+      "app/gen/b.ts": "export const b = 1;\n", "aliased/package.json": "{}\n", "aliased/src/main.ts": 'import { a } from "@gen/a.ts";\nexport const page = a;\n', "aliased/gen/a.ts": "export const a = 1;\n",
+      "app/src/main.css": '@source "../../kit/scanned";\n',
+      "app/src/a.contract.ts": 'import "unused";\n', "app/src/a.proof.dfy": "lemma A() {}\n", "app/spec/a.md": "# A\n", "app/test/a.test.ts": 'import "unused";\n',
+      "app/vitest.config.ts": 'import "unused";\n', "app/test/bombadil.ts": "export {};\n", "app/gen/a.ts": "export const a = 1;\n", "app/gen/a.qnt": "module a {}\n",
+      "kit/package.json": JSON.stringify({ exports: { ".": "./src/index.ts", "./items/*": { browser: "./parts/item-*.js", default: "./build/items/*.js" } } }),
+      "kit/src/index.ts": 'export * from "./b.ts";\n', "kit/src/b.ts": "export const b = 1;\n",
+      "kit/parts/item-one.js": "export default 1;\n", "kit/parts/item-/nested.txt": "\n",
+      "kit/src/c.ts": "export const c = 1;\n", "kit/README.md": "# Kit\n", "kit/scanned/x.ts": 'import "unused";\n',
+      "served/package.json": JSON.stringify({ bin: { "served-cli": "./cli.js" } }), "served/cli.js": "\n",
+      "unused/package.json": JSON.stringify({ exports: "./index.ts" }), "unused/index.ts": "\n",
+      "shared/b.ts": "export const b = 1;\n", "shared/c.ts": "export const c = 1;\n", "shared/copied.txt": "\n",
+    });
+    fs.mkdirSync(path.join(workspace, "app/node_modules"));
+    for (const dependency of ["kit", "served", "unused"]) fs.symlinkSync(`../../${dependency}`, path.join(workspace, "app/node_modules", dependency), "dir");
+    const page = path.join(workspace, "app");
+    const changed = (file: string, edit = (text: string) => `${text} `) => {
+      const before = pageInputs(page);
+      fs.writeFileSync(path.join(workspace, file), edit(fs.readFileSync(path.join(workspace, file), "utf8")));
+      return pageInputs(page) !== before;
+    };
+    assert.deepEqual({
+      ...Object.fromEntries(["app/src/main.ts", "app/src/main.css", "app/src/a.contract.ts", "app/src/a.proof.dfy", "app/spec/a.md", "app/test/a.test.ts", "app/vitest.config.ts",
+        "app/test/bombadil.ts", "app/gen/a.qnt", "kit/src/b.ts", "kit/src/c.ts", "kit/README.md", "kit/scanned/x.ts", "served/cli.js", "unused/index.ts",
+        "shared/b.ts", "shared/c.ts", "shared/copied.txt"].map((f) => [f, changed(f)])),
+      "kit/parts/item-one.js": changed("kit/parts/item-one.js"),
+      "kit/package.json": changed("kit/package.json", (text) => text.replace('"./items/*"', '"./renamed/*"')),
+      "app/gen/a.ts": changed("app/gen/a.ts"), "app/gen/b.ts": changed("app/gen/b.ts"),
+      "aliased/gen/a.ts": (() => { const before = pageInputs(path.join(workspace, "aliased")); fs.appendFileSync(path.join(workspace, "aliased/gen/a.ts"), " "); return pageInputs(path.join(workspace, "aliased")) !== before; })(),
+    }, {
+      "app/src/main.ts": true, "app/src/main.css": true, "app/src/a.contract.ts": false, "app/src/a.proof.dfy": false, "app/spec/a.md": false, "app/test/a.test.ts": false,
+      "app/vitest.config.ts": false, "app/test/bombadil.ts": true, "app/gen/a.qnt": false, "kit/src/b.ts": true, "kit/src/c.ts": false, "kit/README.md": false,
+      "kit/scanned/x.ts": true, "served/cli.js": true, "unused/index.ts": false, "shared/b.ts": true, "shared/c.ts": false, "shared/copied.txt": true,
+      "kit/parts/item-one.js": true, "kit/package.json": true,
+      "app/gen/a.ts": true, "app/gen/b.ts": false, "aliased/gen/a.ts": true,
+    }, "the page reads its code, the files and directories it names, what the packages it imports or runs export, and the generated modules it imports, or all of them where it names none; not what only its checks read, nor what a file it only scans imports");
+    const enclosing = scratch({
+      "package.json": '{"main":"./entry.js"}', "entry.js": 'export default "first";',
+      "app/package.json": "{}", "app/src/main.ts": 'import value from "../../";',
+      "app/vite.config.ts": 'export default { base: "./" };', "unrelated.txt": "outside the page",
+    });
+    const inner = path.join(enclosing, "app"), source = path.join(inner, "src/main.ts");
+    assert.equal(pageInputs(inner), undefined, "a relative import may read the enclosing package entry");
+    fs.writeFileSync(source, 'export const dir = new URL("../../", import.meta.url);');
+    assert.equal(pageInputs(inner), undefined, "a directory URL may be consumed dynamically");
+    fs.writeFileSync(source, 'import path from "node:path"; const dir = import.meta.dirname; export const parent = path.resolve(dir, "../../..");');
+    assert.equal(pageInputs(inner), undefined, "a computed path may alias the source directory");
+    fs.writeFileSync(source, 'export const valid = (part: string) => ![part].includes("..");');
+    const bounded = pageInputs(inner);
+    assert.ok(bounded, "a public Vite base does not read the directory");
+    fs.appendFileSync(path.join(enclosing, "unrelated.txt"), " unrelated edit");
+    assert.equal(pageInputs(inner), bounded);
+    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'const data = { base: "./" }; export default { plugins: [readDirectory(data.base)] };');
+    assert.equal(pageInputs(inner), undefined, "a plugin can read a directory stored in its own base property");
+    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'const defineConfig = (args) => readDirectory(args.base); export default defineConfig({ base: "./" });');
+    assert.equal(pageInputs(inner), undefined, "a user function can consume its base as a directory");
+    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'import { defineConfig as config } from "vite"; export default config({ base: "./" });');
+    assert.ok(pageInputs(inner), "Vite's own config helper accepts a URL base through an alias");
+    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'export default { base: "./" };');
+    fs.symlinkSync(enclosing, path.join(inner, "outer"), "dir");
+    fs.writeFileSync(path.join(inner, "src/main.css"), '@source "../outer";');
+    assert.equal(pageInputs(inner), undefined, "a symlinked Tailwind source is judged by its physical directory");
+    fs.writeFileSync(path.join(inner, "src/main.css"), '@source "../outer/**/*.html";');
+    assert.equal(pageInputs(inner), undefined, "an explicit Tailwind glob cannot be treated as a missing file");
+    fs.unlinkSync(path.join(inner, "outer"));
+    fs.mkdirSync(path.join(enclosing, "bounded"));
+    fs.symlinkSync(path.join(enclosing, "bounded"), path.join(inner, "outer"), "dir");
+    const retargeted = pageInputs(inner);
+    assert.ok(retargeted);
+    fs.writeFileSync(path.join(enclosing, "bounded/class.html"), '<p class="underline">');
+    assert.notEqual(pageInputs(inner), retargeted);
+    const beforeBuild = pageInputs(page);
+    const build = path.join(workspace, "kit/build");
+    fs.mkdirSync(build);
+    fs.writeFileSync(path.join(build, "sibling.js"), "export default 0;\n");
+    assert.equal(pageInputs(page), beforeBuild, "a sibling of an absent wildcard directory is outside the offered tree");
+    const items = path.join(build, "items");
+    fs.mkdirSync(items);
+    const built = path.join(items, "one.js");
+    fs.writeFileSync(built, "export default 2;\n");
+    assert.notEqual(pageInputs(page), beforeBuild, "an export appearing under a previously absent directory invalidates the exploration");
+    fs.unlinkSync(built);
+    assert.equal(pageInputs(page), beforeBuild);
+    fs.rmdirSync(items);
+    fs.symlinkSync("items", items, "dir");
+    assert.throws(() => pageInputs(page), { code: "ELOOP" });
+    const nested = scratch({ "outside/x.ts": "\n", "project/app/package.json": "{}\n", "project/app/src/main.ts": 'export const sibling = "../../../outside"; export const file = "../../../outside/x.ts";\n' });
+    const [nestedApp, nestedProject, outside] = ["project/app", "project", "outside"].map((dir) => path.join(nested, dir));
+    const unread = pageInputs(nestedApp, "normal", nestedProject);
+    assert.ok(unread, "a sibling directory outside the project is skipped without invalidating the fingerprint");
+    fs.appendFileSync(path.join(outside, "x.ts"), " ");
+    fs.chmodSync(outside, 0);
+    try {
+      assert.equal(pageInputs(nestedApp, "normal", nestedProject), unread, "a directory outside the project that the page's code names is neither read nor listed, as one the user may not list");
+      fs.writeFileSync(path.join(nestedApp, "src/main.ts"), 'export const up = "../../..";\n');
+      assert.equal(pageInputs(nestedApp, "normal", nestedProject), undefined, "an enclosing directory above the project remains unbounded without listing unreadable siblings");
+    } finally {
+      fs.chmodSync(outside, 0o700);
+    }
+  });
+
+  test("a rule whose prose or model changed names the code that cites it, for a person to read again", () => {
+    const root = copyOfProject("spec/index.md", (s) => s.replace("### No more can be removed than the order holds\n", "$&\nNot one more.\n"));
+    const shown = pending(root, readSpecs(root)[0]).filter((p) => p.cited).map(showPending);
+    const line = read("spec/index.md", root).split("\n").indexOf("### No more can be removed than the order holds") + 1;
+    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:19: read them again against it`]);
+    fs.writeFileSync(path.join(root, "test/app.test.vibe"), "\n" + read("test/app.test.vibe", root));
+    assert.deepEqual(pending(root, readSpecs(root)[0]).flatMap((p) => p.cited ?? []), ["test/app.test.vibe:20"]);
+  });
+
+  test("a shell written for a transition the spec has since renamed no longer fits the generated contract", async () => {
+    const { said, next, text } = await run(copyOfProject("spec/index.md", (s) => s.replace(/\b(a|canA)ddItem\b/g, "$1ddItems")));
+    assert.equal(said("types", /./)?.summary, "application does not fit the generated contract", text);
+    assert.match(stripVTControlCharacters(text), /src\/demo\.vibe(?:\(\d+,\d+\):|:\d+:\d+ -) error TS2820: Type '"addItem"' is not assignable/);
+    assert.match(next, /^types \(src\/ and test\/\) is the first ✗: update src\/ and test\/ to the generated contract/);
+  });
+
+  test("every generated module has an Effect adapter, which the compiler accepts inside gen/ with a shell that uses it, for a library, a machine built on it, one built on a machine, one with a sender and one with effects", async () => {
+    const names = ["lamp", "lib", "mailer", "room", "shop", "vault"];
+    const root = scratch({ ...Object.fromEntries(names.map((n) => [`spec/${n}.md`, read(`vibestack/fixtures/${n}.md`)])), "src/desk.vibe": `import { total } from "../gen/lib.effect.vibe"
+import { Machine as Mailer, machine as mailer } from "../gen/mailer.effect.vibe"
+import { add, apply, initial } from "../gen/shop.effect.vibe"
+import { type NotASender, type Rejected, Machine as Vault, decodeSender, machine as vault } from "../gen/vault.effect.vibe"
+
+/** The owner opens the vault, and whoever \`input\` names relabels it. */
+export effect function relabelled(input: unknown, label: string): string!(NotASender | Rejected) {
+  provide vault() {
+    const held = try Vault
+    try held.send({ type: "open" }, "Owner")
+    return (try held.send({ type: "relabel", label }, try decodeSender(input))).label
+  }
+}
+
+/** What sending \`n\` asks of the program, and how many were sent. */
+export effect function posted(n: number) {
+  provide mailer() {
+    const held = try Mailer
+    const did = try held.receive({ type: "send", n })
+    return [did.out.length, (try held.get()).sent] as const
+  }
+}
+
+/** A cart with one line, by the rules and by the transition itself, and what a library makes of it. */
+export effect function filled(sku: string, qty: number) {
+  const cart = try apply(initial, { type: "add", sku, qty })
+  return [cart.count, add(initial, sku, qty).count, total([qty])] as const
+}
+` });
+    const probed = ["mailer", "shop", "vault"];
+    assert.deepEqual(await genAll(root), ["_conformance.ts", "package.json", ...names.flatMap((n) => [`${n}.qnt`, `${n}.run.qnt`, `${n}.ts`, `${n}.effect.vibe`, ...(n === "lib" ? [] : [`${n}.conformance.ts`]), ...(probed.includes(n) ? [`${n}.guard.run.qnt`] : [])])].sort());
+    // gen/package.json names no package, so the compiler has no key to derive for a service: the adapter states its own (EK0903).
+    assert.deepEqual(JSON.parse(read("gen/package.json", root)), { type: "module" });
+    assert.match(read("gen/vault.effect.vibe", root), new RegExp(`^export service Machine \\{\\n  static readonly key = ${JSON.stringify(`${path.basename(root)}/spec/vault.md#Machine`).replace(/[./]/g, "\\$&")}$`, "m"));
+    // A package without a name is told apart by where it sits in its workspace, or by its directory's name: never by
+    // where the checkout is, so the same package generates the same text anywhere.
+    const unnamed = async (dir: string, files: Record<string, string> = {}) => {
+      const at = path.join(scratch({ ...files, [`${dir}/spec/counter.md`]: ruleSpec(COUNTER) }), dir);
+      await genAll(at);
+      return read("gen/counter.effect.vibe", at);
+    };
+    const [one, two, member] = [await unnamed("pkg"), await unnamed("pkg"), await unnamed("packages/x", { "pnpm-workspace.yaml": "" })];
+    assert.equal(one, two);
+    assert.match(one, /key = "pkg\/spec\/counter\.md#Machine"/);
+    assert.match(member, /key = "packages\/x\/spec\/counter\.md#Machine"/);
+    const compiled = await tool("vibelang", ["--noEmit", "-p", "."], root);
+    assert.ok(compiled.ok, compiled.out);
+    const counter = ruleSpec("pure val initial: int = 0\npure def add(n: int): int = n + 1");
+    // Two packages may each have spec/index.md: the package's name is part of its machine's key.
+    const named = (name: string) => scratch({ "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), name }), "spec/index.md": counter, "src/.keep": "" });
+    const first = named("first-machine"), second = named("second-machine");
+    await Promise.all([genAll(first), genAll(second)]);
+    fs.writeFileSync(path.join(first, "src/pair.vibe"), `import { Machine as First, machine as first } from "../gen/index.effect.vibe"
+import { Machine as Second, machine as second } from ${JSON.stringify(path.relative(path.join(first, "src"), path.join(second, "gen/index.effect.vibe")).split(path.sep).join("/"))}
+export effect function independent() {
+  provide first(), second() {
+    const a = try First
+    const b = try Second
+    try a.send({ type: "add" })
+    return [try a.get(), try b.get()]
+  }
+}
+`);
+    const paired = await exec(process.execPath, ["--import", "vibelang/register", "--input-type=module", "-e", 'import assert from "node:assert/strict"; import { Effect } from "effect"; import { independent } from "./src/pair.vibe"; assert.deepEqual(await Effect.runPromise(independent()), [1, 0]);'], first);
+    assert.equal(paired.status, 0, paired.stdout + paired.stderr);
+    const isolated = scratch({ "package.json": PACKAGE["package.json"], "spec/index.md": ruleSpec(`type Item = { n: int }
+type State = { item: Item, kept: Item }
+type Result = { state: State, out: List[Item] }
+pure val initial: State = { item: { n: 0 }, kept: { n: 10 } }
+pure val entryValues = Set({ n: 0 }, { n: 2 })
+pure def canSetItem(s: State, entry: Item): bool = entry.n >= 0
+pure def setItem(s: State, entry: Item): Result = { state: { ...s, item: entry }, out: List(entry) }`), "src/probe.vibe": `import { Machine, machine } from "../gen/index.effect.vibe"
+function refuses(act: () => void): boolean {
+  try { act(); return false } catch (error) { return error instanceof TypeError }
+}
+export effect function probe() {
+  const start = { item: { n: 0 }, kept: { n: 10 } }
+  provide machine(start) {
+    start.item.n = 42
+    const held = try Machine
+    const first = try held.get()
+    const again = try held.get()
+    const before = first.item.n
+    const frozenGet = refuses(() => { first.item.n = 43 })
+    const event = { type: "setItem" as const, entry: { n: 2 } }
+    const after = try held.send(event)
+    const frozenState = refuses(() => { after.state.item.n = 44 })
+    const frozenOut = refuses(() => { after.out[0].n = 45 })
+    event.entry.n = 46
+    const fromChanges = try Stream.runHead(held.changes)
+    const changed = fromChanges._tag === "Some" ? fromChanges.value : undefined
+    const frozenChange = changed !== undefined && refuses(() => { changed.item.n = 47 })
+    const frozenError = held.send({ type: "setItem", entry: { n: -1 } }) catch (error) => refuses(() => { error.state.item.n = 48 })
+    return {
+      before,
+      after: (try held.get()).item.n,
+      sameGet: first === again,
+      sharedBranch: after.state.kept === first.kept,
+      sameChange: changed === after.state,
+      frozen: frozenGet && frozenState && frozenOut && frozenChange && frozenError,
+    }
+  }
+}
+` });
+    await genAll(isolated);
+    const protectedState = await exec(process.execPath, ["--import", "vibelang/register", "--input-type=module", "-e", 'import assert from "node:assert/strict"; import { Effect } from "effect"; import { probe } from "./src/probe.vibe"; assert.deepEqual(await Effect.runPromise(probe()), { before: 0, after: 2, sameGet: true, sharedBranch: true, sameChange: true, frozen: true });'], isolated);
+    assert.equal(protectedState.status, 0, protectedState.stdout + protectedState.stderr);
+  });
+
+  test("a machine that binds a name of its Effect adapter is refused, and a library, which has no such names, may bind it", async () => {
+    const { failed, said, text } = await run(oneRule("t", "A rule", "pure val initial: int = 0\npure def apply(n: int, k: int): int = n + k"));
+    assert.deepEqual(failed, ["model"], text);
+    assert.ok(said("model", /^spec\/t\.md is not a valid model\n\s+spec\/t\.md: `apply` is a name of the generated Effect adapter \(gen\/t\.effect\.vibe\); name the definition otherwise$/), text);
+    const library = oneRule("t", "A rule", "pure def apply(n: int, k: int): int = n + k");
+    await gen(library, parseSpec(library, "spec/t.md"));
+    assert.match(read("gen/t.effect.vibe", library), /^export \{ apply \}$/m);
+  });
+
+  test("Markdown the tools would read differently from a viewer is refused or read as a viewer does", async () => {
+    const cr = await failedStages("spec/index.md", (s) => s.replace("Every unit costs the same", "Every unit costs the same\rpure val sneaky = 1"));
+    assert.deepEqual(cr, ["model"]);
+    // A fence with an info string does not close a quint block, so what follows is still Quint (and here not valid Quint).
+    const fence = await failedStages("spec/index.md", (s) => s.replace("pure val unitPrice = 5", "pure val unitPrice = 5\n```text\nnot quint"));
+    assert.ok(fence.includes("model"), fence.join());
+  });
+
+  test("duplicate story headings are rejected instead of sharing review state", async () => {
+    const text = ruleSpec("pure val first = 1", "First", "Duplicate") + ruleSpec("pure val second = 2", "Second").replace(/^# T\n/, "");
+    const { said, text: result } = await run(scratch({ "spec/duplicate.md": text }));
+    assert.equal(said("model", /duplicate story/)?.ok, false, result);
+  });
+
+  test("a story whose title starts another story's title still needs rules of its own", async () => {
+    const story = "\n## Story: Wrap\n\n> As a shopper, I want my order wrapped.\n\n## Story: Wrap / gifts\n\n### Gifts are wrapped\n\n```quint\npure def lawWrapped(n: int): bool = true\n```\n";
+    const { failed, said, text } = await run(copyOfProject("spec/index.md", (s) => s + story));
+    assert.deepEqual(failed, ["review"], text);
+    assert.ok(said("review", /  Story: Wrap\n\s+story has no rules/), text);
+  });
+
+  test("a machine whose state holds a library's type can be imported under a name", async () => {
+    const root = scratch({
+      "spec/lib.md": ruleSpec("type T = { n: int }\npure def lawZeroIsZero(k: int): bool = k * 0 == 0", "Library", "Library"),
+      "spec/mach.md": ruleSpec('import lib.* from "./lib"\ntype St = { t: T }\npure val initial: St = { t: { n: 0 } }\npure def bump(s: St): St = { t: { n: s.t.n + 1 } }', "Machine", "Machine"),
+      "spec/sys.md": ruleSpec('import mach as M from "./mach"\ntype Sys = { a: M::St }\npure val initial: Sys = { a: M::initial }\npure def go(s: Sys): Sys = { a: M::bump(s.a) }', "System", "System"),
+    });
+    const { failed, said, text } = await run(root);
+    assert.deepEqual(failed, ["review"], text);
+    assert.ok(said("proof", /^sys\.ts: all \d+ obligations proved/), text);
+  });
+
+  test("an imported constant keeps the types declared under its own nested aliases in proofs", async () => {
+    const product = 'import staging as St from "./staging"\npure val launcherName: str = St::noCall.descriptor.name\n'
+      + 'pure def lawNamesLauncher(name: str): bool = (name != "empty") implies launcherName != name';
+    const root = scratch({
+      "spec/runtime.md": ruleSpec("type Abi = Arm64 | X86_64", "Runtime", "Runtime"),
+      "spec/staging.md": ruleSpec('import runtime as R from "./runtime"\ntype NativeRequest = NoNative | NativeFor({ abi: R::Abi })\n'
+        + 'type Launcher = { native: NativeRequest, name: str }\ntype Call = { descriptor: Launcher }\n'
+        + 'pure val noCall: Call = { descriptor: { native: NativeFor({ abi: R::Arm64 }), name: "empty" } }', "Staging", "Staging"),
+      "spec/product.md": ruleSpec(product, "Product", "Product"),
+      "spec/host.md": ruleSpec("type Abi = Linux | Mac", "Host", "Host"),
+      "spec/productWithHost.md": ruleSpec('import host as R from "./host"\n' + product
+        + "\npure val hostAbi: R::Abi = R::Linux", "Product with host", "Product with host"),
+    });
+    const { failed, said, text } = await run(root);
+    assert.deepEqual(failed, ["review"], text);
+    assert.ok(said("proof", /^product\.ts: all \d+ obligations proved/), text);
+    assert.ok(said("proof", /^productWithHost\.ts: all \d+ obligations proved/), text);
+  });
+
+  test("local enums and records keep their Quint types in generated code and proof", async () => {
+    const root = oneRule("choice", "Choose", "type Choice = Left | Right\ntype Pick = { side: Choice, n: int }\npure def read(p: Pick): int = if (p.side == Left) p.n else 0\npure def record(n: int, b: bool): int =\n  val p = { side: if (b) Left else Right, n: n }\n  read(p)\npure def updated(p: Pick): int =\n  val changed = p.with(\"side\", Left)\n  read(changed)\npure def choices(b: bool): List[Choice] = if (b) List(Left) else List(Right)\npure def use(c: Choice): int = if (c == Left) 1 else 2\npure def chosen(b: bool): int =\n  val c = if (b) Left else Right\n  use(c)\npure def lawChosen(b: bool): bool = chosen(b) == (if (b) 1 else 2)");
+    const { failed, text } = await run(root);
+    assert.deepEqual(failed, ["review"], text);
+    const compiled = await tool("tsc", ["--ignoreConfig", "--noEmit", "--target", "es2023", "--module", "nodenext", "--strict", "--skipLibCheck", path.join(root, "gen/choice.ts")], project);
+    assert.ok(compiled.ok, compiled.out);
+    const choice = await import(path.join(root, "gen/choice.ts"));
+    assert.deepEqual([choice.record(7, true), choice.record(7, false), choice.updated({ side: "Right", n: 9 }), choice.choices(true), choice.choices(false)], [7, 0, 9, ["Left"], ["Right"]]);
+    const record = oneRule("recordLocal", "A local record keeps its value", "pure def value(n: int): int =\n  val box = { value: n }\n  box.value");
+    await gen(record, parseSpec(record, "spec/recordLocal.md"));
+    assert.equal((await import(path.join(record, "gen/recordLocal.ts"))).value(7), 7);
+  });
+
+  test("a transition and its guard bind a second state-shaped parameter identically during replay", async () => {
+    const root = oneRule("copy", "Copy", "pure val initial: int = 0\npure def canCopy(n: int, source: int): bool = n <= source\npure def copy(n: int, source: int): int = source\npure def alwaysNonnegative(n: int): bool = n >= 0");
+    const { failed, text } = await run(root);
+    assert.deepEqual(failed, ["review"], text);
+  });
+
+  test("a law over a reachable state is checked beyond the initial state", async () => {
+    const root = fixtures(["lamp"], (f) => { f["spec/lamp.md"] += `\n### No flips\n\n${F}quint\npure def lawZero(l: Lamp): bool = l.flips == 0\n${F}\n`; });
+    const { said, text } = await run(root);
+    assert.equal(said("always", /^the law .* is false/)?.ok, false, text);
+    assert.ok(!text.includes("the simulator could not run"), text);
+  });
+
+  test("a quint block indented inside a list is still part of the model", async () => {
+    const failed = await failedStages("spec/index.md", (s) => s + "\n### Nothing is ever fine\n\n- because:\n\n  ```quint\n  pure def alwaysBogus(o: Order): bool = false\n  ```\n");
+    assert.ok(failed.includes("always"), failed.join());
+  });
+
+}
+
+function eachCheckB() {
+  test("conformance observes scalar states, real program traces, and only demands behavior present in the oracle", async () => {
+    const root = oneRule("counter", "Count", "pure val initial: int = 0\npure def canInc(n: int): bool = n < 2\npure def inc(n: int): int = n + 1\npure def alwaysValid(n: int): bool = 0 <= n and n <= 2");
+    const spec = parseSpec(root, "spec/counter.md");
+    const model = await gen(root, spec);
+    const domain = await import(path.join(root, "gen/counter.ts"));
+    const found = conformanceFound(model, spec, [[{ state: 0 }, { event: { type: "inc" }, state: 1 }, { event: { type: "inc" }, state: 2 }]], []);
+    const states = new Map<string, number>();
+    const counting = {
+      reset: () => states.clear(),
+      dispatch: (key: string) => { const n = states.get(key) ?? 0; if (n === 2) return "refused"; states.set(key, n + 1); return "accepted"; },
+      observe: (key: string) => states.get(key) ?? 0,
+    };
+    await conformanceCheck(domain, found, counting, { walks: 3, steps: 6 });
+    // One counter shared by every key: the failure carries its shrunk trace as data, which replays the same way.
+    let shared = 0;
+    const leaky = { reset: () => { shared = 0; }, dispatch: () => { shared++; return "accepted" as const; }, observe: () => shared };
+    const failure = await conformanceCheck(domain, found, leaky, { walks: 1, steps: 1 }).catch((e: unknown) => e);
+    assert.ok(failure instanceof ConformanceError && failure.trace.length === 1 && /should be 0, but the application has 1/.test(failure.message), String(failure));
+    await assert.rejects(replayTrace(domain, found, leaky, failure.trace), ConformanceError);
+    await replayTrace(domain, found, counting, failure.trace);
+    assert.equal(departure(domain, found, [{ state: 0 }, { event: { type: "inc" }, state: 1 }]), undefined);
+    assert.match(departure(domain, found, [{ event: { type: "inc" } }])?.why ?? "", /no observed state/);
+    fs.mkdirSync(path.join(root, "test/traces"), { recursive: true });
+    fs.writeFileSync(path.join(root, "test/traces/counter.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":1}\n');
+    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":2}');
+    fs.writeFileSync(path.join(root, "driver.mjs"), 'import fs from "node:fs"; import readline from "node:readline"; let n=0; for await (const line of readline.createInterface({input:process.stdin})) { const request=JSON.parse(line), {offset,limit}=JSON.parse(fs.readFileSync("driver.json","utf8")); if (!request.event) n=0; else if (n<limit) n++; console.log(JSON.stringify({state:n+offset})); }');
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({type:"module",scripts:{"driver:counter":`${JSON.stringify(process.execPath)} driver.mjs`}}));
+    const machines = new Map([["counter", { domain, model, found }]]);
+    if (process.platform !== "win32") {
+      const driver = `let state = 0;
+export const options = { keys: ["counter"], walks: 1, steps: 1 };
+export const driver = {
+  reset() { state = 0; },
+  dispatch() { if (state === 2) return "refused"; state++; return "accepted"; },
+  observe() { return state; },
+};`;
+      const file = path.join(root, "test/drivers/counter.ts");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+      const checkDriver = async (source: string) => {
+        fs.writeFileSync(file, source);
+        const kept: boolean[] = [];
+        const [result] = await checkTraces(root, machines, {}, async (_, run, keep) => {
+          const value = await run();
+          kept.push(keep(value));
+          return value;
+        }, new Map());
+        return { result, kept };
+      };
+      const passed = await checkDriver(driver);
+      assert.ok(passed.result[0] && passed.result[2].includes("1 walks of seed 1") && passed.result[2].includes("1/1 transitions accepted, 1/1 refused"), passed.result.join("\n"));
+      assert.deepEqual(passed.kept, [true]);
+      const stopped = await checkDriver(`${driver}\nprocess.on("exit", () => process.kill(process.pid, "SIGKILL"));`);
+      assert.equal(stopped.result[0], false, stopped.result.join("\n"));
+      assert.match(stopped.result[3] ?? "", /did not finish: node was killed by SIGKILL[\s\S]*"summary":"1 model path, 1 walks of seed 1 \(1\/1 transitions accepted, 1\/1 refused\)"/);
+      assert.deepEqual(stopped.kept, [false]);
+      const blank = await checkDriver(driver.replace("reset() { state = 0; }", 'reset() { throw new Error(""); }'));
+      assert.equal(blank.result[0], false, blank.result.join("\n"));
+      assert.match(blank.result[2], /did not get as far as comparing/);
+      assert.match(blank.result[3] ?? "", /the driver failed without an error message/);
+      assert.deepEqual(blank.kept, [false]);
+      const tagged = await checkDriver(driver.replace("reset() { state = 0; }", 'reset() { throw Object.assign(new Error(""), { _tag: "ConfigInvalid", name: "ORIGIN", issue: "missing" }); }'));
+      assert.equal(tagged.result[0], false, tagged.result.join("\n"));
+      assert.match(tagged.result[3] ?? "", /ConfigInvalid: name=ORIGIN, issue=missing/);
+      assert.deepEqual(tagged.kept, [false]);
+      const failedExit = await checkDriver(`${driver}\nprocess.exitCode = 7;`);
+      assert.equal(failedExit.result[0], false, failedExit.result.join("\n"));
+      assert.match(failedExit.result[3] ?? "", /did not finish: exited with status 7/);
+      assert.deepEqual(failedExit.kept, [false]);
+      const disagreement = await checkDriver(driver.replace("return state;", "return state + 1;"));
+      assert.equal(disagreement.result[0], false, disagreement.result.join("\n"));
+      assert.match(disagreement.result[2], /the program departs from the spec/);
+      assert.deepEqual(disagreement.kept, [false]);
+      fs.rmSync(file);
+    }
+    const departs = async () => (await checkTraces(root, machines, packageScripts(root), (_, ran) => ran(), new Map())).filter(([ok]) => !ok).map(([, , summary, detail]) => `${summary}\n${detail}`);
+    assert.deepEqual(await departs(), []);
+    // A driver that starts elsewhere, or takes the event the spec refuses in the last state of a trace, departs.
+    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":1,"limit":2}');
+    assert.match((await departs()).join(), /^script driver:counter: the program departs[\s\S]*reset/);
+    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":3}');
+    assert.match((await departs()).join(), /^script driver:counter: the program departs[\s\S]*line 4/);
+    // So does a trace the program wrote, at the first line that differs.
+    fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":2}');
+    fs.writeFileSync(path.join(root, "test/traces/counter.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":2}\n');
+    assert.match((await departs()).join(), /^test\/traces\/counter\.jsonl: the program departs[\s\S]*line 2/);
+
+    const quiet = oneRule("quiet", "Wait", "pure val initial: int = 0\npure def stay(n: int): int = n\npure def alwaysZero(n: int): bool = n == 0");
+    const quietSpec = parseSpec(quiet, "spec/quiet.md"), quietModel = await gen(quiet, quietSpec);
+    await conformanceCheck(await import(path.join(quiet, "gen/quiet.ts")), conformanceFound(quietModel, quietSpec, [[{ state: 0 }, { event: { type: "stay" }, state: 0 }]], []),
+      { reset() {}, dispatch: () => "accepted", observe: () => 0 }, { walks: 1, steps: 2 });
+  });
+
+  test("lists, nested helpers, an imported library, laws, step rules and the proof ledger work together", async () => {
+    const shop = (edit?: (files: Record<string, string>) => void) => shared(fixtures(["lib", "shop"], edit));
+    const plainRoot = shop();
+    const recorded = shop((f) => { f["src/count.ts"] = 'import { type Cart } from "../gen/shop.ts";\n//@ pure\nexport function count(c: Cart): number {\n  //@ ensures \\result === c.count\n  return c.count;\n}\n'; });
+    const [plain, recording, wrongStep, wrongLaw, importsMachine, circle] = await Promise.all([
+      run(plainRoot),
+      run(recorded, "unproved"),
+      run(shop((f) => { f["spec/shop.md"] = f["spec/shop.md"].replace("count: c.count }", "count: c.count - 1 }"); })),
+      run(shop((f) => { f["spec/lib.md"] = f["spec/lib.md"].replace("total(List(n)) == n", "total(List(n)) == n + 1"); })),
+      run(shop((f) => { f["spec/other.md"] = ruleSpec('import shop.* from "./shop"\npure val two = 2', "Uses a machine", "Other", "Group"); })),
+      run(shop((f) => { f["spec/lib.md"] = f["spec/lib.md"].replace("pure def total", 'import shop.* from "./shop"\npure def total'); })),
+    ]);
+    // The nested helpers (some inside some inside every) agree between Quint and TypeScript, and simulation passes.
+    assert.deepEqual(plain.failed, ["proof", "review"], plain.text);
+    assert.ok(plain.said("proof", /not proved/), plain.text);
+    // `every` reaches Dafny as a quantifier over the members, as `some` does, not as Std.Collections.Seq.All (print.ts, LIST_HELPERS).
+    assert.match(fs.readFileSync(path.join(plainRoot, "gen/proof/shop/shop.dfy"), "utf8"), /\n  !\(\(exists l :: l in c\.lines && !\(\(exists t :: t in l\.tags && \(exists m :: m in c\.lines/);
+    assert.match(read("gen/proof/shop/shop.scaffold.dfy", plainRoot), /^lemma (\w+)_ensures\((\w+): Cart(?:, (\w+): \w+)*\)\n(?:  ensures .*\n)+\{\n  if inv\(\2\)(?: && \w+\(.*\))? \{\n    var after := \1\(\2.*\);\n  \}\n\}$/m, plain.text);
+    // Once the unproved obligations are recorded, only the review is left.
+    // Hand-written code proved against the shop says that it rests on what is simulated only there.
+    assert.match(recording.said("proof", /^spec\/lock\.json: [1-9]\d* added, 0 removed\n/)?.detail ?? "", /^    \+ shop\.ts: /m, recording.text);
+    const accepted = await run(recorded);
+    assert.deepEqual(accepted.failed, ["review"], accepted.text);
+    assert.ok(accepted.said("proof", /^src-count\.ts: all 1 obligations proved for all states and inputs, assuming the obligations that are simulated only \([^)]*\d+ of shop\.ts\)/), accepted.text);
+    // A proof line that relies on what is simulated only lists it.
+    assert.match(accepted.said("proof", /^shop\.ts: \d+ obligations, of which \d+ are simulated only \(accepted\)/)?.detail ?? "", /simulated only, accepted in spec\/lock\.json:\n\s+\w+: /, accepted.text);
+    assert.match(accepted.said("proof", /^src-count\.ts: /)?.detail ?? "", /assumed from the module it is proved against, simulated only there:\n\s+(lib|shop)\.ts: \w+: /, accepted.text);
+    // What was recorded is tied to the text it was recorded for: once the unit's text changes, it no longer counts.
+    fs.appendFileSync(path.join(recorded, "spec/lib.md"), `\n### Two\n\n${F}quint\npure val two = 2\n${F}\n`);
+    const moved = await run(recorded);
+    assert.equal(moved.said("proof", /^shop\.ts: \d+ of \d+ obligations not proved; the \d+ accepted earlier were accepted for another text/)?.ok, false, moved.text);
+    assert.equal(wrongStep.said("always", /^a step breaks/)?.ok, false, wrongStep.text);
+    assert.equal(wrongLaw.said("always", /^the law .* is false for \{"n":/)?.ok, false, wrongLaw.text);
+    assert.ok(importsMachine.said("model", /is imported under a name/), importsMachine.text);
+    assert.ok(circle.said("model", /import each other in a circle/), circle.text);
   });
 
   test("a concrete witness uses the original guards and rules and supplies its steps to replay", async () => {
@@ -1222,496 +1965,6 @@ pure val amountValues = Set(0, 1)`;
     }
   });
 
-  test("hand-written code that changes what it is checked against is refused or flagged", async () => {
-    const { said, text } = await run(copyOfProject("src/ledger.ts", (s) => s.replace(/(\/\/@ ensures)/, "//@ requires true\n$1")));
-    assert.ok(said("proof", /^src-ledger\.ts: .*under 2 \/\/@ requires/), text);
-  });
-
-  test("the application's types and tests are checked, in VibeLang and in the TypeScript beside it, on a Node that loads both; test/ that nothing runs gets Vitest, as `spec init` sets it up", async () => {
-    const never = (wrong: object) => installed(fixtures(["door"], (f) => Object.assign(f, wrong, {
-      "test/never.test.vibe": citing("spec/door.md", "Story: Use the door") + 'import { assert, it } from "@effect/vitest"\nit("never holds", () => { assert.strictEqual(1, 2) })\n',
-    })));
-    const failingRoot = copyOfProject("test/app.test.vibe", (s) => s + "\n" + citing("spec/index.md", "Story: Check out") + 'it("never holds", () => { assert.strictEqual(1, 2) })\n');
-    const manifest = JSON.parse(read("package.json", failingRoot));
-    manifest.scripts.test = `node --input-type=module -e "delete process.env.NO_COLOR; process.env.FORCE_COLOR='1'; process.argv=[process.argv[0],'vitest','run']; await import(new URL('vitest.mjs',import.meta.resolve('vitest/package.json')));"`;
-    fs.writeFileSync(path.join(failingRoot, "package.json"), JSON.stringify(manifest));
-    const plainRoot = never({});
-    const [mistyped, failing, plain, both] = await Promise.all([
-      run(copyOfProject("src/app.vibe", (s) => s + "\nconst wrong: number = \"x\"\n")),
-      run(failingRoot),
-      run(plainRoot),
-      run(never({ "src/wrong.ts": 'export const wrong: number = "x";\n' })),
-    ]);
-    const unfit = "application does not fit the generated contract";
-    assert.equal(mistyped.said("types", /./)?.summary, unfit, mistyped.text);
-    assert.match(stripVTControlCharacters(mistyped.text), /src\/app\.vibe(?:\(\d+,\d+\):|:\d+:\d+ -) error TS2322/);
-    assert.deepEqual(failing.failed, ["tests"], failing.text);
-    // Colored runner output still starts at the failure list and names the failed assertion.
-    assert.ok(failing.said("tests", /^fail\n +⎯+ Failed Tests 1 ⎯+\n[\s\S]*test\/app\.test\.vibe > never holds[\s\S]*expected 1 to equal 2/), failing.text);
-    assert.deepEqual(plain.failed, ["tests", "review"], plain.text);
-    assert.ok(plain.said("tests", /^test\/ had nothing to run it: added "test": "vitest run" to package\.json, and vitest\.config\.ts, as `spec init` does\n$/), plain.text);
-    assert.ok(plain.said("tests", /^fail\n[\s\S]*never holds/), plain.text);
-    const initialized = scratch({});
-    init(initialized, () => {});
-    assert.deepEqual([JSON.parse(read("package.json", plainRoot)).scripts, read("vitest.config.ts", plainRoot)], [{ test: "vitest run" }, read("vitest.config.ts", initialized)]);
-    // Tests and traces are not run on code that does not fit the contract (SPEC.md, "Stages of `pnpm check`").
-    assert.deepEqual(both.failed, ["types", "review"], both.text);
-    assert.equal(both.said("types", /./)?.summary, unfit, both.text);
-    assert.match(stripVTControlCharacters(both.text), /src\/wrong\.ts(?:\(1,14\):|:1:14 -) error TS2322/);
-    assert.ok(both.said("skipped", /^tests, traces and explore: a stage above failed/), both.text);
-    const untyped = copyOfProject();
-    fs.rmSync(path.join(untyped, "tsconfig.json"));
-    assert.ok((await run(untyped)).failed.includes("types"));
-    // One Node floor: what the command refuses below and `init` writes is the major release .nvmrc pins and the root's `engines` names.
-    assert.deepEqual([read(".nvmrc").trim().split(".")[0], JSON.parse(read("package.json")).engines.node], [String(NODE), `>=${NODE}`]);
-  });
-
-  test("a test that reaches only generated code, which the spec proves, is caught: a file that imports nothing else, and a test that reaches nothing else through the helpers it calls; two test files of one runner and language are a note", async () => {
-    const root = copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
-      + "\n" + citing("spec/index.md", "A new order is an empty draft") + 'it("a new order is a draft", () => { assert.strictEqual(initial.status, "Draft") })\n');
-    fs.writeFileSync(path.join(root, "test/draft.test.vibe"), citing("spec/index.md", "A new order is an empty draft") + 'import { assert, it } from "@effect/vitest"\nimport { initial } from "../gen/index.effect.vibe"\nit("a new order is a draft", () => { assert.strictEqual(initial.units, 0) })\n');
-    const { failed, said, text } = await run(root);
-    assert.deepEqual(failed, ["tests"], text);
-    const line = read("test/app.test.vibe", root).split("\n").length - 1;
-    assert.equal(said("tests", /^2 tests touch only generated code/)?.detail, `      test/app.test.vibe:${line}\n      test/draft.test.vibe: imports nothing but gen/ and test libraries`, text);
-    assert.equal(said("tests", /^note: test\/app\.test\.vibe, test\/draft\.test\.vibe run in one runner, in one language/)?.ok, true, text);
-  });
-
-  test("a test that cites no story or rule is caught through aliases and namespaces; a citation on it, on the describe around it or in the file's header covers it", async () => {
-    const reaching = 'import { assert, describe, it, it as scenario } from "@effect/vitest"\nimport * as suite from "@effect/vitest"\nimport { OrderBookMemory } from "../src/app.vibe"\n';
-    const tests = "\n" + citing("spec/index.md", "Story: Cancel") + 'describe("cancelling", () => {\n  it("is covered by the describe", () => { assert.ok(OrderBookMemory) })\n})\n' + citing("spec/index.md", "Story: Check out") + 'it("is covered by its own", () => { assert.ok(OrderBookMemory) })\nit("cites nothing", () => { assert.ok(OrderBookMemory) })\nscenario("cites nothing through an alias", () => { assert.ok(OrderBookMemory) })\nsuite.it("cites nothing through a namespace", () => { assert.ok(OrderBookMemory) })\nsuite["it"]("cites nothing through element access", () => { assert.ok(OrderBookMemory) })\n';
-    const [uncited, headed] = await Promise.all([
-      run(copyOfProject("test/more.test.vibe", () => reaching + tests)),
-      run(copyOfProject("test/more.test.vibe", () => citing("spec/index.md", "Story: Change my mind") + reaching + tests)),
-    ]);
-    assert.deepEqual(uncited.failed, ["tests"], uncited.text);
-    const missing = (reaching + tests).split("\n").flatMap((line, i) => line.includes("cites nothing") ? [`      test/more.test.vibe:${i + 1}`] : []);
-    assert.equal(uncited.said("tests", /^4 tests cite no story or rule/)?.detail, missing.join("\n"), uncited.text);
-    assert.deepEqual(headed.failed, [], headed.text);
-  });
-
-  test("a test pass is remembered for what the tests read and a typecheck's for what the compiler read; runner receipts allow reuse but a forged Turbo environment does not; unchecked specs are noted", async () => {
-    const ran = path.join(scratch({}), "ran");
-    const root = fixtures(["door"], (f) => Object.assign(f, {
-      "package.json": JSON.stringify({ scripts: { test: `node -e "require('node:fs').readFileSync('fixtures/reviewed.proof.dfy')" && echo x >> ${JSON.stringify(ran)}` } }),
-      "fixtures/reviewed.proof.dfy": "lemma Reviewed() ensures true {}\n",
-      "src/door.ts": 'import { one } from "../.shared/one.ts";\nexport const door: number = one;\n',
-      ".shared/one.ts": "export const one = 1;\n",
-    }));
-    const runs = () => fs.readFileSync(ran, "utf8").length / 2;
-    const typed = () => fs.readdirSync(path.join(root, ".spec-cache")).filter((f) => f.startsWith("types-")).map((f) => `${f} ${fs.statSync(path.join(root, ".spec-cache", f)).ino}`);
-    const first = await run(root);
-    assert.ok(first.said("tests", /^pass\n$/) && first.said("tests", /^note: no test or driver checks spec\/door\.md;/), first.text);
-    const compiled = typed();
-    await run(root);
-    assert.equal(runs(), 1);
-    fs.appendFileSync(path.join(root, "spec/door.md"), "\nProse that no compiler reads.\n");
-    await run(root);
-    assert.deepEqual([runs(), typed()], [1, compiled], "neither the tests nor the compiler read the prose: they read the generated modules");
-    fs.writeFileSync(path.join(root, ".shared/one.ts"), 'export const one = "1";\n');
-    const mistyped = await run(root);
-    assert.equal(mistyped.said("types", /./)?.ok, false, `a file the compiler read changed, outside what the package's inputs cover\n${mistyped.text}`);
-    fs.writeFileSync(path.join(root, "src/door.ts"), "export const door = 2;\n");
-    await run(root);
-    assert.equal(runs(), 2);
-    fs.mkdirSync(path.join(root, "test"));
-    fs.writeFileSync(path.join(root, "test/door.test.ts"), 'import { test } from "node:test";\nimport { door } from "../src/door.ts";\ntest("uncited", () => { void door; });\n');
-    const turbo = await exec(process.execPath, [path.join(project, "vibestack/spec.ts"), "check", "--json"], root, { ...process.env, TURBO_HASH: "1", npm_lifecycle_event: "check" });
-    const said = answer(turbo.stdout).results.filter((r: Result) => r.stage === "tests").map((r: Result) => [r.ok, r.summary]);
-    assert.deepEqual(said, [[false, "1 tests cite no story or rule: cite the one each serves, fold it into the journey that does, or propose deleting it"],
-      [true, "note: no test or driver checks spec/door.md; a story that leaves the verified core needs a journey that cites it"], [true, "pass"]]);
-    assert.equal(runs(), 3, "a Turbo environment value cannot claim that the test script ran");
-    const receipt = testReceipt(root);
-    fs.mkdirSync(path.dirname(receipt), { recursive: true });
-    fs.writeFileSync(receipt, JSON.stringify({ fingerprint: testInputs(root) }));
-    const reused = await run(root);
-    assert.ok(reused.said("tests", /^pass: the test runner recorded success for these inputs\n$/), reused.text);
-    assert.equal(reused.said("tests", /^1 tests cite no story or rule/)?.ok, false, reused.text);
-    assert.equal(runs(), 3);
-    fs.writeFileSync(path.join(root, "src/door.ts"), "export const door = 3;\n");
-    await run(root);
-    assert.equal(runs(), 4, "a receipt for older source cannot suppress the tests");
-    fs.rmSync(path.join(root, "fixtures/reviewed.proof.dfy"));
-    const missingFixture = await run(root);
-    assert.equal(missingFixture.said("tests", /^fail\n/)?.ok, false, missingFixture.text);
-    const linked = scratch({ "package.json": '{"name":"linked","type":"module","main":"./dist/run.js"}', "dist/run.js": "export default true;" });
-    const consumer = fixtures(["door"]);
-    fs.mkdirSync(path.join(consumer, "node_modules"));
-    fs.symlinkSync(linked, path.join(consumer, "node_modules", "linked"), "dir");
-    fs.writeFileSync(path.join(consumer, "package.json"), JSON.stringify({ dependencies: { linked: `link:${path.relative(consumer, linked)}` },
-      scripts: { test: `node --input-type=module -e "import ok from 'linked'; process.exit(ok ? 0 : 1)"` } }));
-    assert.ok((await run(consumer)).said("tests", /^pass\n$/));
-    fs.writeFileSync(path.join(linked, "dist/run.js"), "export default false;");
-    assert.equal((await run(consumer)).said("tests", /^fail/)?.ok, false, "a passing run cannot mask a change in a linked package's built code");
-    const workspace = scratch({ "tsconfig.json": "{}", "package.json": JSON.stringify({ devDependencies: { kit: "workspace:*" } }),
-      ...Object.fromEntries(["src/a.ts", "test/a.test.ts", "test/drivers/a.ts", "test/traces/a.jsonl", "test/counterexamples/a.json", "test/bombadil.ts", "test/fixtures/p/package.json",
-        "test/fixtures/p/a.ts", "apps/other/package.json", "apps/other/a.ts", "kit/package.json", "kit/a.ts", "kit/spec/a.md", "kit/nested/package.json", "kit/nested/a.ts", "kit/README.md", "kit/fixtures/a.md", "kit/test/a.test.ts", "kit/gen/a.ts", "notes.md", "README.md", "AGENTS.md", "style.css", "gen/a.qnt", "gen/traces/a.b.0/0.itf.json",
-        "generated/stories/.cache/manifest.json", "spec/a.md", "spec/lock.json", "spec/a.proof.dfy", "src/a.proof.dfy"].map((f) => [f, "{}"])) });
-    fs.mkdirSync(path.join(workspace, "node_modules"));
-    fs.symlinkSync("../kit", path.join(workspace, "node_modules/kit"), "dir");
-    const inputs = () => (["tests", "types"] as const).map((read) => testInputs(workspace, "normal", read));
-    const changed = (file: string) => {
-      const before = inputs();
-      fs.appendFileSync(path.join(workspace, file), " ");
-      return inputs().map((after, i) => after !== before[i]);
-    };
-    assert.deepEqual(Object.fromEntries(["src/a.ts", "test/a.test.ts", "test/drivers/a.ts", "test/traces/a.jsonl", "test/counterexamples/a.json", "test/bombadil.ts",
-      "test/fixtures/p/a.ts", "apps/other/a.ts", "kit/a.ts", "kit/package.json", "kit/spec/a.md", "kit/nested/a.ts", "kit/README.md", "kit/fixtures/a.md", "kit/test/a.test.ts", "kit/gen/a.ts",
-      ".DS_Store", "notes.md", "README.md", "AGENTS.md", "style.css", "gen/a.qnt", "gen/traces/a.b.0/0.itf.json", "generated/stories/.cache/manifest.json", "spec/a.md", "spec/lock.json", "spec/a.proof.dfy", "src/a.proof.dfy"].map((f) => [f, changed(f)])), {
-      "src/a.ts": [true, true], "test/a.test.ts": [true, true], "test/drivers/a.ts": [true, true], "test/traces/a.jsonl": [true, false],
-      "test/counterexamples/a.json": [true, false], "test/bombadil.ts": [true, true], "test/fixtures/p/a.ts": [true, true], "apps/other/a.ts": [false, false],
-      "kit/a.ts": [true, true], "kit/package.json": [true, true], "kit/spec/a.md": [false, false], "kit/nested/a.ts": [false, false],
-      "kit/README.md": [false, false], "kit/fixtures/a.md": [true, false], "kit/test/a.test.ts": [false, false], "kit/gen/a.ts": [false, false], ".DS_Store": [false, false],
-      "notes.md": [true, false], "README.md": [false, false], "AGENTS.md": [false, false], "style.css": [true, false], "gen/a.qnt": [false, false],
-      "gen/traces/a.b.0/0.itf.json": [false, false], "generated/stories/.cache/manifest.json": [false, false], "spec/a.md": [false, false], "spec/lock.json": [true, false],
-      "spec/a.proof.dfy": [true, false], "src/a.proof.dfy": [true, false],
-    }, "the tests read the package, its test fixtures, what its workspace dependencies ship to it and the fixtures they keep; the typecheck reads only scripts and JSON, and no traces or counterexamples; neither reads a spec's prose or its Quint copy, the prose kept for people and agents, the simulations' traces or the stories' bookkeeping");
-    fs.writeFileSync(path.join(workspace, "kit/a.ts"), 'export * from "./gen/a.ts";\n');
-    assert.deepEqual(changed("kit/gen/a.ts"), [true, true], "a dependency's gen/ is read once its code imports it");
-    fs.writeFileSync(path.join(workspace, "kit/package.json"), '{"dependencies":{"linked":"link:../runtime"}}');
-    for (const group of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
-      fs.writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ [group]: { kit: "workspace:*" } }));
-      assert.deepEqual(inputs(), [undefined, undefined], `a link reached through ${group} can change independently of the lockfile`);
-    }
-  });
-
-  test("an exploration is remembered under what its page reads: its code and what that names, what a workspace package it imports or runs offers, the generated modules it imports, and no test, contract, proof, spec or tool it does not run", () => {
-    const workspace = scratch({
-      "app/package.json": JSON.stringify({ scripts: { dev: "vite", serve: "served-cli", copy: "cp ../shared/copied.txt ." }, dependencies: { kit: "workspace:*", served: "workspace:*" }, devDependencies: { unused: "workspace:*" } }),
-      "app/index.html": '<script type="module" src="/src/main.ts"></script>\n',
-      "app/src/main.ts": 'import { b } from "kit";\nimport "../../shared/b.ts";\nimport { a } from "../gen/a.ts";\nexport const page = a + b;\n',
-      "app/gen/b.ts": "export const b = 1;\n", "aliased/package.json": "{}\n", "aliased/src/main.ts": 'import { a } from "@gen/a.ts";\nexport const page = a;\n', "aliased/gen/a.ts": "export const a = 1;\n",
-      "app/src/main.css": '@source "../../kit/scanned";\n',
-      "app/src/a.contract.ts": 'import "unused";\n', "app/src/a.proof.dfy": "lemma A() {}\n", "app/spec/a.md": "# A\n", "app/test/a.test.ts": 'import "unused";\n',
-      "app/vitest.config.ts": 'import "unused";\n', "app/test/bombadil.ts": "export {};\n", "app/gen/a.ts": "export const a = 1;\n", "app/gen/a.qnt": "module a {}\n",
-      "kit/package.json": JSON.stringify({ exports: { ".": "./src/index.ts", "./items/*": { browser: "./parts/item-*.js", default: "./build/items/*.js" } } }),
-      "kit/src/index.ts": 'export * from "./b.ts";\n', "kit/src/b.ts": "export const b = 1;\n",
-      "kit/parts/item-one.js": "export default 1;\n", "kit/parts/item-/nested.txt": "\n",
-      "kit/src/c.ts": "export const c = 1;\n", "kit/README.md": "# Kit\n", "kit/scanned/x.ts": 'import "unused";\n',
-      "served/package.json": JSON.stringify({ bin: { "served-cli": "./cli.js" } }), "served/cli.js": "\n",
-      "unused/package.json": JSON.stringify({ exports: "./index.ts" }), "unused/index.ts": "\n",
-      "shared/b.ts": "export const b = 1;\n", "shared/c.ts": "export const c = 1;\n", "shared/copied.txt": "\n",
-    });
-    fs.mkdirSync(path.join(workspace, "app/node_modules"));
-    for (const dependency of ["kit", "served", "unused"]) fs.symlinkSync(`../../${dependency}`, path.join(workspace, "app/node_modules", dependency), "dir");
-    const page = path.join(workspace, "app");
-    const changed = (file: string, edit = (text: string) => `${text} `) => {
-      const before = pageInputs(page);
-      fs.writeFileSync(path.join(workspace, file), edit(fs.readFileSync(path.join(workspace, file), "utf8")));
-      return pageInputs(page) !== before;
-    };
-    assert.deepEqual({
-      ...Object.fromEntries(["app/src/main.ts", "app/src/main.css", "app/src/a.contract.ts", "app/src/a.proof.dfy", "app/spec/a.md", "app/test/a.test.ts", "app/vitest.config.ts",
-        "app/test/bombadil.ts", "app/gen/a.qnt", "kit/src/b.ts", "kit/src/c.ts", "kit/README.md", "kit/scanned/x.ts", "served/cli.js", "unused/index.ts",
-        "shared/b.ts", "shared/c.ts", "shared/copied.txt"].map((f) => [f, changed(f)])),
-      "kit/parts/item-one.js": changed("kit/parts/item-one.js"),
-      "kit/package.json": changed("kit/package.json", (text) => text.replace('"./items/*"', '"./renamed/*"')),
-      "app/gen/a.ts": changed("app/gen/a.ts"), "app/gen/b.ts": changed("app/gen/b.ts"),
-      "aliased/gen/a.ts": (() => { const before = pageInputs(path.join(workspace, "aliased")); fs.appendFileSync(path.join(workspace, "aliased/gen/a.ts"), " "); return pageInputs(path.join(workspace, "aliased")) !== before; })(),
-    }, {
-      "app/src/main.ts": true, "app/src/main.css": true, "app/src/a.contract.ts": false, "app/src/a.proof.dfy": false, "app/spec/a.md": false, "app/test/a.test.ts": false,
-      "app/vitest.config.ts": false, "app/test/bombadil.ts": true, "app/gen/a.qnt": false, "kit/src/b.ts": true, "kit/src/c.ts": false, "kit/README.md": false,
-      "kit/scanned/x.ts": true, "served/cli.js": true, "unused/index.ts": false, "shared/b.ts": true, "shared/c.ts": false, "shared/copied.txt": true,
-      "kit/parts/item-one.js": true, "kit/package.json": true,
-      "app/gen/a.ts": true, "app/gen/b.ts": false, "aliased/gen/a.ts": true,
-    }, "the page reads its code, the files and directories it names, what the packages it imports or runs export, and the generated modules it imports, or all of them where it names none; not what only its checks read, nor what a file it only scans imports");
-    const enclosing = scratch({
-      "package.json": '{"main":"./entry.js"}', "entry.js": 'export default "first";',
-      "app/package.json": "{}", "app/src/main.ts": 'import value from "../../";',
-      "app/vite.config.ts": 'export default { base: "./" };', "unrelated.txt": "outside the page",
-    });
-    const inner = path.join(enclosing, "app"), source = path.join(inner, "src/main.ts");
-    assert.equal(pageInputs(inner), undefined, "a relative import may read the enclosing package entry");
-    fs.writeFileSync(source, 'export const dir = new URL("../../", import.meta.url);');
-    assert.equal(pageInputs(inner), undefined, "a directory URL may be consumed dynamically");
-    fs.writeFileSync(source, 'import path from "node:path"; const dir = import.meta.dirname; export const parent = path.resolve(dir, "../../..");');
-    assert.equal(pageInputs(inner), undefined, "a computed path may alias the source directory");
-    fs.writeFileSync(source, 'export const valid = (part: string) => ![part].includes("..");');
-    const bounded = pageInputs(inner);
-    assert.ok(bounded, "a public Vite base does not read the directory");
-    fs.appendFileSync(path.join(enclosing, "unrelated.txt"), " unrelated edit");
-    assert.equal(pageInputs(inner), bounded);
-    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'const data = { base: "./" }; export default { plugins: [readDirectory(data.base)] };');
-    assert.equal(pageInputs(inner), undefined, "a plugin can read a directory stored in its own base property");
-    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'const defineConfig = (args) => readDirectory(args.base); export default defineConfig({ base: "./" });');
-    assert.equal(pageInputs(inner), undefined, "a user function can consume its base as a directory");
-    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'import { defineConfig as config } from "vite"; export default config({ base: "./" });');
-    assert.ok(pageInputs(inner), "Vite's own config helper accepts a URL base through an alias");
-    fs.writeFileSync(path.join(inner, "vite.config.ts"), 'export default { base: "./" };');
-    fs.symlinkSync(enclosing, path.join(inner, "outer"), "dir");
-    fs.writeFileSync(path.join(inner, "src/main.css"), '@source "../outer";');
-    assert.equal(pageInputs(inner), undefined, "a symlinked Tailwind source is judged by its physical directory");
-    fs.writeFileSync(path.join(inner, "src/main.css"), '@source "../outer/**/*.html";');
-    assert.equal(pageInputs(inner), undefined, "an explicit Tailwind glob cannot be treated as a missing file");
-    fs.unlinkSync(path.join(inner, "outer"));
-    fs.mkdirSync(path.join(enclosing, "bounded"));
-    fs.symlinkSync(path.join(enclosing, "bounded"), path.join(inner, "outer"), "dir");
-    const retargeted = pageInputs(inner);
-    assert.ok(retargeted);
-    fs.writeFileSync(path.join(enclosing, "bounded/class.html"), '<p class="underline">');
-    assert.notEqual(pageInputs(inner), retargeted);
-    const beforeBuild = pageInputs(page);
-    const build = path.join(workspace, "kit/build");
-    fs.mkdirSync(build);
-    fs.writeFileSync(path.join(build, "sibling.js"), "export default 0;\n");
-    assert.equal(pageInputs(page), beforeBuild, "a sibling of an absent wildcard directory is outside the offered tree");
-    const items = path.join(build, "items");
-    fs.mkdirSync(items);
-    const built = path.join(items, "one.js");
-    fs.writeFileSync(built, "export default 2;\n");
-    assert.notEqual(pageInputs(page), beforeBuild, "an export appearing under a previously absent directory invalidates the exploration");
-    fs.unlinkSync(built);
-    assert.equal(pageInputs(page), beforeBuild);
-    fs.rmdirSync(items);
-    fs.symlinkSync("items", items, "dir");
-    assert.throws(() => pageInputs(page), { code: "ELOOP" });
-  });
-
-  test("a rule whose prose or model changed names the code that cites it, for a person to read again", () => {
-    const root = copyOfProject("spec/index.md", (s) => s.replace("### No more can be removed than the order holds\n", "$&\nNot one more.\n"));
-    const shown = pending(root, readSpecs(root)[0]).filter((p) => p.cited).map(showPending);
-    const line = read("spec/index.md", root).split("\n").indexOf("### No more can be removed than the order holds") + 1;
-    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:19: read them again against it`]);
-    fs.writeFileSync(path.join(root, "test/app.test.vibe"), "\n" + read("test/app.test.vibe", root));
-    assert.deepEqual(pending(root, readSpecs(root)[0]).flatMap((p) => p.cited ?? []), ["test/app.test.vibe:20"]);
-  });
-
-  test("a shell written for a transition the spec has since renamed no longer fits the generated contract", async () => {
-    const { said, next, text } = await run(copyOfProject("spec/index.md", (s) => s.replace(/\b(a|canA)ddItem\b/g, "$1ddItems")));
-    assert.equal(said("types", /./)?.summary, "application does not fit the generated contract", text);
-    assert.match(stripVTControlCharacters(text), /src\/demo\.vibe(?:\(\d+,\d+\):|:\d+:\d+ -) error TS2820: Type '"addItem"' is not assignable/);
-    assert.match(next, /^types \(src\/ and test\/\) is the first ✗: update src\/ and test\/ to the generated contract/);
-  });
-
-  test("every generated module has an Effect adapter, which the compiler accepts inside gen/ with a shell that uses it, for a library, a machine built on it, one built on a machine, one with a sender and one with effects", async () => {
-    const names = ["lamp", "lib", "mailer", "room", "shop", "vault"];
-    const root = scratch({ ...Object.fromEntries(names.map((n) => [`spec/${n}.md`, read(`vibestack/fixtures/${n}.md`)])), "src/desk.vibe": `import { total } from "../gen/lib.effect.vibe"
-import { Machine as Mailer, machine as mailer } from "../gen/mailer.effect.vibe"
-import { add, apply, initial } from "../gen/shop.effect.vibe"
-import { type NotASender, type Rejected, Machine as Vault, decodeSender, machine as vault } from "../gen/vault.effect.vibe"
-
-/** The owner opens the vault, and whoever \`input\` names relabels it. */
-export effect function relabelled(input: unknown, label: string): string!(NotASender | Rejected) {
-  provide vault() {
-    const held = try Vault
-    try held.send({ type: "open" }, "Owner")
-    return (try held.send({ type: "relabel", label }, try decodeSender(input))).label
-  }
-}
-
-/** What sending \`n\` asks of the program, and how many were sent. */
-export effect function posted(n: number) {
-  provide mailer() {
-    const held = try Mailer
-    const did = try held.receive({ type: "send", n })
-    return [did.out.length, (try held.get()).sent] as const
-  }
-}
-
-/** A cart with one line, by the rules and by the transition itself, and what a library makes of it. */
-export effect function filled(sku: string, qty: number) {
-  const cart = try apply(initial, { type: "add", sku, qty })
-  return [cart.count, add(initial, sku, qty).count, total([qty])] as const
-}
-` });
-    const probed = ["mailer", "shop", "vault"];
-    assert.deepEqual(await genAll(root), ["_conformance.ts", "package.json", ...names.flatMap((n) => [`${n}.qnt`, `${n}.run.qnt`, `${n}.ts`, `${n}.effect.vibe`, ...(n === "lib" ? [] : [`${n}.conformance.ts`]), ...(probed.includes(n) ? [`${n}.guard.run.qnt`] : [])])].sort());
-    // gen/package.json names no package, so the compiler has no key to derive for a service: the adapter states its own (EK0903).
-    assert.deepEqual(JSON.parse(read("gen/package.json", root)), { type: "module" });
-    assert.match(read("gen/vault.effect.vibe", root), new RegExp(`^export service Machine \\{\\n  static readonly key = ${JSON.stringify(`${path.basename(root)}/spec/vault.md#Machine`).replace(/[./]/g, "\\$&")}$`, "m"));
-    // A package without a name is told apart by where it sits in its workspace, or by its directory's name: never by
-    // where the checkout is, so the same package generates the same text anywhere.
-    const unnamed = async (dir: string, files: Record<string, string> = {}) => {
-      const at = path.join(scratch({ ...files, [`${dir}/spec/counter.md`]: ruleSpec(COUNTER) }), dir);
-      await genAll(at);
-      return read("gen/counter.effect.vibe", at);
-    };
-    const [one, two, member] = [await unnamed("pkg"), await unnamed("pkg"), await unnamed("packages/x", { "pnpm-workspace.yaml": "" })];
-    assert.equal(one, two);
-    assert.match(one, /key = "pkg\/spec\/counter\.md#Machine"/);
-    assert.match(member, /key = "packages\/x\/spec\/counter\.md#Machine"/);
-    const compiled = await tool("vibelang", ["--noEmit", "-p", "."], root);
-    assert.ok(compiled.ok, compiled.out);
-    const counter = ruleSpec("pure val initial: int = 0\npure def add(n: int): int = n + 1");
-    // Two packages may each have spec/index.md: the package's name is part of its machine's key.
-    const named = (name: string) => scratch({ "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), name }), "spec/index.md": counter, "src/.keep": "" });
-    const first = named("first-machine"), second = named("second-machine");
-    await Promise.all([genAll(first), genAll(second)]);
-    fs.writeFileSync(path.join(first, "src/pair.vibe"), `import { Machine as First, machine as first } from "../gen/index.effect.vibe"
-import { Machine as Second, machine as second } from ${JSON.stringify(path.relative(path.join(first, "src"), path.join(second, "gen/index.effect.vibe")).split(path.sep).join("/"))}
-export effect function independent() {
-  provide first(), second() {
-    const a = try First
-    const b = try Second
-    try a.send({ type: "add" })
-    return [try a.get(), try b.get()]
-  }
-}
-`);
-    const paired = await exec(process.execPath, ["--import", "vibelang/register", "--input-type=module", "-e", 'import assert from "node:assert/strict"; import { Effect } from "effect"; import { independent } from "./src/pair.vibe"; assert.deepEqual(await Effect.runPromise(independent()), [1, 0]);'], first);
-    assert.equal(paired.status, 0, paired.stdout + paired.stderr);
-    const isolated = scratch({ "package.json": PACKAGE["package.json"], "spec/index.md": ruleSpec(`type Item = { n: int }
-type State = { item: Item }
-type Result = { state: State, out: List[Item] }
-pure val initial: State = { item: { n: 0 } }
-pure val entryValues = Set({ n: 0 }, { n: 2 })
-pure def canSetItem(s: State, entry: Item): bool = entry.n >= 0
-pure def setItem(s: State, entry: Item): Result = { state: { item: entry }, out: List(entry) }`), "src/probe.vibe": `import { Machine, machine } from "../gen/index.effect.vibe"
-export effect function probe() {
-  const start = { item: { n: 0 } }
-  provide machine(start) {
-    start.item.n = 42
-    const held = try Machine
-    const first = try held.get()
-    const before = first.item.n
-    first.item.n = 43
-    const event = { type: "setItem" as const, entry: { n: 2 } }
-    const after = try held.send(event)
-    after.state.item.n = 44
-    after.out[0].n = 45
-    event.entry.n = 46
-    try Stream.runHead(Stream.map(held.changes, (state) => { state.item.n = 47; return state }))
-    held.send({ type: "setItem", entry: { n: -1 } }) catch (error) => { error.state.item.n = 48 }
-    return [before, (try held.get()).item.n]
-  }
-}
-` });
-    await genAll(isolated);
-    const protectedState = await exec(process.execPath, ["--import", "vibelang/register", "--input-type=module", "-e", 'import assert from "node:assert/strict"; import { Effect } from "effect"; import { probe } from "./src/probe.vibe"; assert.deepEqual(await Effect.runPromise(probe()), [0, 2]);'], isolated);
-    assert.equal(protectedState.status, 0, protectedState.stdout + protectedState.stderr);
-  });
-
-  test("a machine that binds a name of its Effect adapter is refused, and a library, which has no such names, may bind it", async () => {
-    const { failed, said, text } = await run(oneRule("t", "A rule", "pure val initial: int = 0\npure def apply(n: int, k: int): int = n + k"));
-    assert.deepEqual(failed, ["model"], text);
-    assert.ok(said("model", /^spec\/t\.md is not a valid model\n\s+spec\/t\.md: `apply` is a name of the generated Effect adapter \(gen\/t\.effect\.vibe\); name the definition otherwise$/), text);
-    const library = oneRule("t", "A rule", "pure def apply(n: int, k: int): int = n + k");
-    await gen(library, parseSpec(library, "spec/t.md"));
-    assert.match(read("gen/t.effect.vibe", library), /^export \{ apply \}$/m);
-  });
-
-  test("Markdown the tools would read differently from a viewer is refused or read as a viewer does", async () => {
-    const cr = await failedStages("spec/index.md", (s) => s.replace("Every unit costs the same", "Every unit costs the same\rpure val sneaky = 1"));
-    assert.deepEqual(cr, ["model"]);
-    // A fence with an info string does not close a quint block, so what follows is still Quint (and here not valid Quint).
-    const fence = await failedStages("spec/index.md", (s) => s.replace("pure val unitPrice = 5", "pure val unitPrice = 5\n```text\nnot quint"));
-    assert.ok(fence.includes("model"), fence.join());
-  });
-
-  test("duplicate story headings are rejected instead of sharing review state", async () => {
-    const text = ruleSpec("pure val first = 1", "First", "Duplicate") + ruleSpec("pure val second = 2", "Second").replace(/^# T\n/, "");
-    const { said, text: result } = await run(scratch({ "spec/duplicate.md": text }));
-    assert.equal(said("model", /duplicate story/)?.ok, false, result);
-  });
-
-  test("a story whose title starts another story's title still needs rules of its own", async () => {
-    const story = "\n## Story: Wrap\n\n> As a shopper, I want my order wrapped.\n\n## Story: Wrap / gifts\n\n### Gifts are wrapped\n\n```quint\npure def lawWrapped(n: int): bool = true\n```\n";
-    const { failed, said, text } = await run(copyOfProject("spec/index.md", (s) => s + story));
-    assert.deepEqual(failed, ["review"], text);
-    assert.ok(said("review", /  Story: Wrap\n\s+story has no rules/), text);
-  });
-
-  test("a machine whose state holds a library's type can be imported under a name", async () => {
-    const root = scratch({
-      "spec/lib.md": ruleSpec("type T = { n: int }\npure def lawZeroIsZero(k: int): bool = k * 0 == 0", "Library", "Library"),
-      "spec/mach.md": ruleSpec('import lib.* from "./lib"\ntype St = { t: T }\npure val initial: St = { t: { n: 0 } }\npure def bump(s: St): St = { t: { n: s.t.n + 1 } }', "Machine", "Machine"),
-      "spec/sys.md": ruleSpec('import mach as M from "./mach"\ntype Sys = { a: M::St }\npure val initial: Sys = { a: M::initial }\npure def go(s: Sys): Sys = { a: M::bump(s.a) }', "System", "System"),
-    });
-    const { failed, said, text } = await run(root);
-    assert.deepEqual(failed, ["review"], text);
-    assert.ok(said("proof", /^sys\.ts: all \d+ obligations proved/), text);
-  });
-
-  test("an imported constant keeps the types declared under its own nested aliases in proofs", async () => {
-    const product = 'import staging as St from "./staging"\npure val launcherName: str = St::noCall.descriptor.name\n'
-      + 'pure def lawNamesLauncher(name: str): bool = (name != "empty") implies launcherName != name';
-    const root = scratch({
-      "spec/runtime.md": ruleSpec("type Abi = Arm64 | X86_64", "Runtime", "Runtime"),
-      "spec/staging.md": ruleSpec('import runtime as R from "./runtime"\ntype NativeRequest = NoNative | NativeFor({ abi: R::Abi })\n'
-        + 'type Launcher = { native: NativeRequest, name: str }\ntype Call = { descriptor: Launcher }\n'
-        + 'pure val noCall: Call = { descriptor: { native: NativeFor({ abi: R::Arm64 }), name: "empty" } }', "Staging", "Staging"),
-      "spec/product.md": ruleSpec(product, "Product", "Product"),
-      "spec/host.md": ruleSpec("type Abi = Linux | Mac", "Host", "Host"),
-      "spec/productWithHost.md": ruleSpec('import host as R from "./host"\n' + product
-        + "\npure val hostAbi: R::Abi = R::Linux", "Product with host", "Product with host"),
-    });
-    const { failed, said, text } = await run(root);
-    assert.deepEqual(failed, ["review"], text);
-    assert.ok(said("proof", /^product\.ts: all \d+ obligations proved/), text);
-    assert.ok(said("proof", /^productWithHost\.ts: all \d+ obligations proved/), text);
-  });
-
-  test("local enums and records keep their Quint types in generated code and proof", async () => {
-    const root = oneRule("choice", "Choose", "type Choice = Left | Right\ntype Pick = { side: Choice, n: int }\npure def read(p: Pick): int = if (p.side == Left) p.n else 0\npure def record(n: int, b: bool): int =\n  val p = { side: if (b) Left else Right, n: n }\n  read(p)\npure def updated(p: Pick): int =\n  val changed = p.with(\"side\", Left)\n  read(changed)\npure def choices(b: bool): List[Choice] = if (b) List(Left) else List(Right)\npure def use(c: Choice): int = if (c == Left) 1 else 2\npure def chosen(b: bool): int =\n  val c = if (b) Left else Right\n  use(c)\npure def lawChosen(b: bool): bool = chosen(b) == (if (b) 1 else 2)");
-    const { failed, text } = await run(root);
-    assert.deepEqual(failed, ["review"], text);
-    const compiled = await tool("tsc", ["--ignoreConfig", "--noEmit", "--target", "es2023", "--module", "nodenext", "--strict", "--skipLibCheck", path.join(root, "gen/choice.ts")], project);
-    assert.ok(compiled.ok, compiled.out);
-    const choice = await import(path.join(root, "gen/choice.ts"));
-    assert.deepEqual([choice.record(7, true), choice.record(7, false), choice.updated({ side: "Right", n: 9 }), choice.choices(true), choice.choices(false)], [7, 0, 9, ["Left"], ["Right"]]);
-    const record = oneRule("recordLocal", "A local record keeps its value", "pure def value(n: int): int =\n  val box = { value: n }\n  box.value");
-    await gen(record, parseSpec(record, "spec/recordLocal.md"));
-    assert.equal((await import(path.join(record, "gen/recordLocal.ts"))).value(7), 7);
-  });
-
-  test("a transition and its guard bind a second state-shaped parameter identically during replay", async () => {
-    const root = oneRule("copy", "Copy", "pure val initial: int = 0\npure def canCopy(n: int, source: int): bool = n <= source\npure def copy(n: int, source: int): int = source\npure def alwaysNonnegative(n: int): bool = n >= 0");
-    const { failed, text } = await run(root);
-    assert.deepEqual(failed, ["review"], text);
-  });
-
-  test("a law over a reachable state is checked beyond the initial state", async () => {
-    const root = fixtures(["lamp"], (f) => { f["spec/lamp.md"] += `\n### No flips\n\n${F}quint\npure def lawZero(l: Lamp): bool = l.flips == 0\n${F}\n`; });
-    const { said, text } = await run(root);
-    assert.equal(said("always", /^the law .* is false/)?.ok, false, text);
-    assert.ok(!text.includes("the simulator could not run"), text);
-  });
-
-  test("a quint block indented inside a list is still part of the model", async () => {
-    const failed = await failedStages("spec/index.md", (s) => s + "\n### Nothing is ever fine\n\n- because:\n\n  ```quint\n  pure def alwaysBogus(o: Order): bool = false\n  ```\n");
-    assert.ok(failed.includes("always"), failed.join());
-  });
-
-  test("lists, nested helpers, an imported library, laws, step rules and the proof ledger work together", async () => {
-    const shop = (edit?: (files: Record<string, string>) => void) => shared(fixtures(["lib", "shop"], edit));
-    const plainRoot = shop();
-    const recorded = shop((f) => { f["src/count.ts"] = 'import { type Cart } from "../gen/shop.ts";\n//@ pure\nexport function count(c: Cart): number {\n  //@ ensures \\result === c.count\n  return c.count;\n}\n'; });
-    const [plain, recording, wrongStep, wrongLaw, importsMachine, circle] = await Promise.all([
-      run(plainRoot),
-      run(recorded, "unproved"),
-      run(shop((f) => { f["spec/shop.md"] = f["spec/shop.md"].replace("count: c.count }", "count: c.count - 1 }"); })),
-      run(shop((f) => { f["spec/lib.md"] = f["spec/lib.md"].replace("total(List(n)) == n", "total(List(n)) == n + 1"); })),
-      run(shop((f) => { f["spec/other.md"] = ruleSpec('import shop.* from "./shop"\npure val two = 2', "Uses a machine", "Other", "Group"); })),
-      run(shop((f) => { f["spec/lib.md"] = f["spec/lib.md"].replace("pure def total", 'import shop.* from "./shop"\npure def total'); })),
-    ]);
-    // The nested helpers (some inside some inside every) agree between Quint and TypeScript, and simulation passes.
-    assert.deepEqual(plain.failed, ["proof", "review"], plain.text);
-    assert.ok(plain.said("proof", /not proved/), plain.text);
-    // `every` reaches Dafny as a quantifier over the members, as `some` does, not as Std.Collections.Seq.All (print.ts, LIST_HELPERS).
-    assert.match(fs.readFileSync(path.join(plainRoot, "gen/proof/shop/shop.dfy"), "utf8"), /\n  !\(\(exists l :: l in c\.lines && !\(\(exists t :: t in l\.tags && \(exists m :: m in c\.lines/);
-    assert.match(read("gen/proof/shop/shop.scaffold.dfy", plainRoot), /^lemma (\w+)_ensures\((\w+): Cart(?:, (\w+): \w+)*\)\n(?:  ensures .*\n)+\{\n  if inv\(\2\)(?: && \w+\(.*\))? \{\n    var after := \1\(\2.*\);\n  \}\n\}$/m, plain.text);
-    // Once the unproved obligations are recorded, only the review is left.
-    // Hand-written code proved against the shop says that it rests on what is simulated only there.
-    assert.match(recording.said("proof", /^spec\/lock\.json: [1-9]\d* added, 0 removed\n/)?.detail ?? "", /^    \+ shop\.ts: /m, recording.text);
-    const accepted = await run(recorded);
-    assert.deepEqual(accepted.failed, ["review"], accepted.text);
-    assert.ok(accepted.said("proof", /^src-count\.ts: all 1 obligations proved for all states and inputs, assuming the obligations that are simulated only \([^)]*\d+ of shop\.ts\)/), accepted.text);
-    // A proof line that relies on what is simulated only lists it.
-    assert.match(accepted.said("proof", /^shop\.ts: \d+ obligations, of which \d+ are simulated only \(accepted\)/)?.detail ?? "", /simulated only, accepted in spec\/lock\.json:\n\s+\w+: /, accepted.text);
-    assert.match(accepted.said("proof", /^src-count\.ts: /)?.detail ?? "", /assumed from the module it is proved against, simulated only there:\n\s+(lib|shop)\.ts: \w+: /, accepted.text);
-    // What was recorded is tied to the text it was recorded for: once the unit's text changes, it no longer counts.
-    fs.appendFileSync(path.join(recorded, "spec/lib.md"), `\n### Two\n\n${F}quint\npure val two = 2\n${F}\n`);
-    const moved = await run(recorded);
-    assert.equal(moved.said("proof", /^shop\.ts: \d+ of \d+ obligations not proved; the \d+ accepted earlier were accepted for another text/)?.ok, false, moved.text);
-    assert.equal(wrongStep.said("always", /^a step breaks/)?.ok, false, wrongStep.text);
-    assert.equal(wrongLaw.said("always", /^the law .* is false for \{"n":/)?.ok, false, wrongLaw.text);
-    assert.ok(importsMachine.said("model", /is imported under a name/), importsMachine.text);
-    assert.ok(circle.said("model", /import each other in a circle/), circle.text);
-  });
-
-}
-
-function eachCheckB() {
   test("list helpers are expanded into built-in folds, innermost first, without moving a line or touching strings and comments", () => {
     const out = expandListHelpers("pure def f(xs: List[T]): bool =\n  xs.every(t => t.ps.some(p =>\n    p == t.id))\n// xs.some(note in prose)");
     assert.equal(out.split("\n").length, 4);
@@ -1857,7 +2110,7 @@ function eachCheckB() {
     const [namesake, configured, ownConfig, sneaky, lying, disguised] = await Promise.all([
       run(withFile("src/index.ts", ONE)),
       run(withFile("lemmascript.json", `{"proof-dir":"proofs"}`)),
-      run(tsconfigured),
+      runIsolated(tsconfigured),
       run(copyOfProject("src/ledger.ts", (s) => s.replace("return order.due - order.paid;", "/* x */ //@ assume false\n  return order.paid - order.due;"))),
       run(copyOfProject("src/ledger.ts", (s) => s.replace("\nexport function replay", '\n  import { owed } from "/tmp/lies.ts";\nexport function replay'))),
       run(lookalike),
@@ -1898,6 +2151,8 @@ function eachCheckB() {
     assert.deepEqual(proved.failed, ["review"], proved.text);
     assert.ok(proved.said("proof", /^ticket\.ts: all 3 obligations proved/), proved.text);
     assert.match(fs.readFileSync(path.join(root, "gen/proof/ticket/ticket.dfy"), "utf8"), /lemma \{:axiom\} highest_lawTheHighestIsAtLeastTheStart_ensures/);
+    assert.match(fs.readFileSync(path.join(root, "gen/proof/highest/highest.dfy"), "utf8"), /^module Std\.Collections\.Seq \{$/m);
+    assert.match(fs.readFileSync(path.join(root, "gen/proof/highest.log"), "utf8"), /^Dafny auditor completed with 0 findings$/m);
     // A law its own unit does not prove is not offered.
     assert.equal(unoffered.said("proof", /^ticket\.ts: Dafny could not check it[\s\S]*unresolved identifier: highest_lawTheHighestIsAtLeastTheStart_ensures/)?.ok, false, unoffered.text);
     // That refusal is remembered: checked again, the unit runs neither LemmaScript nor Dafny, and says the same.
@@ -1980,7 +2235,7 @@ function eachCheckB() {
     assert.throws(() => spliced("lemma ProofLib() { }"), /the name is already declared/);
     // Of the library, only what the proof file calls goes in, with everything that uses in turn.
     const withLib = splice(GENERATED_F, { proof: { file: "p.dfy", text: "lemma H(xs: seq<int>) { ProofLib.FilterMember((x: int) => x > 0, xs, 1); }\n" }, axioms: [], lib: read("vibestack/proof/lib.dfy") }).dfy;
-    assert.deepEqual([...withLib.slice(withLib.indexOf("module ProofLib")).matchAll(/^\s*(?:ghost )?(?:lemma|function|predicate) (\w+)/gm)].map((m) => m[1]), ["Filter", "FilterNil", "FilterCons", "FilterMember"]);
+    assert.deepEqual([...withLib.match(/^module ProofLib \{[\s\S]*?^\}/m)![0].matchAll(/^\s*(?:ghost )?(?:lemma|function|predicate) (\w+)/gm)].map((m) => m[1]), ["Filter", "FilterNil", "FilterCons", "FilterMember"]);
   });
 
   test("an obligation that fails is not assumed while the others are checked", async () => {
@@ -2120,287 +2375,6 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
     assert.deepEqual(owned.failed, ["review"], owned.text);
     assert.deepEqual((await import(path.join(deep, "gen/use.ts"))).spent, { tag: "Spent" });
   });
-}
-
-function eachCheck() {
-  before(async () => {
-    for (const file of ["spec/index.md", "src", "test"]) fs.cpSync(path.join(EXAMPLE, file), path.join(pristine, file), { recursive: true });
-    for (const [file, text] of Object.entries(PACKAGE)) fs.writeFileSync(path.join(pristine, file), text);
-    fs.symlinkSync(nodeModules, path.join(pristine, "node_modules"), "dir");
-    for (const spec of readSpecs(pristine)) acceptReviews(pristine, spec);
-    acceptContracts(pristine);
-    const began = Date.now() - 1000;
-    const pristineCheck = await check(pristine);
-    assert.equal(pristineCheck.ok, true, pristineCheck.results.map(show).join("\n"));
-    for (const name of unused(pristine, began)) fs.rmSync(path.join(pristine, ".spec-cache", name));
-  });
-  for (const [shard, tests] of Object.entries(SHARDS)) describe(shard, { concurrency: LANES }, tests);
-
-  test("install creates ignored agent aliases inside the checkout and recreates them on reinstall", () => {
-    const { packageManager, scripts } = JSON.parse(read("package.json"));
-    const hook = "pnpm:devPreinstall";
-    const root = scratch({
-      "package.json": JSON.stringify({ name: "skills", packageManager, scripts: { [hook]: scripts[hook] } }),
-      "vibestack/skill-links.ts": read("vibestack/skill-links.ts"),
-      "AGENTS.md": "Project instructions\n",
-      ".agents/skills/project/SKILL.md": "Project skill\n",
-      ".agents/claude-settings.json": read(".agents/claude-settings.json"),
-    });
-    const home = scratch({ ".agents/skills/personal/SKILL.md": "Personal skill\n" });
-    const cache = process.env.XDG_CACHE_HOME ?? process.env.LOCALAPPDATA
-      ?? path.join(os.homedir(), process.platform === "win32" ? "AppData/Local" : ".cache");
-    const env = { ...process.env, HOME: home, USERPROFILE: home, COREPACK_HOME: process.env.COREPACK_HOME ?? path.join(cache, "node/corepack") };
-    const install = () => {
-      const result = spawnSync("pnpm", ["install", "--offline", "--ignore-workspace"], { cwd: root, encoding: "utf8", env });
-      assert.ifError(result.error);
-      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      return `${result.stdout}\n${result.stderr}`;
-    };
-    const git = (args: string[]) => {
-      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-      assert.ifError(result.error);
-      assert.equal(result.status, 0, result.stdout + result.stderr);
-      return result.stdout.trim().split("\n").filter(Boolean);
-    };
-    install();
-    assert.ok(fs.lstatSync(path.join(root, ".agents/skills/project")).isDirectory());
-    for (const alias of harnessSkillPaths) {
-      assert.equal(fs.realpathSync(path.join(root, alias)), path.join(root, ".agents/skills"));
-      assert.equal(path.isAbsolute(fs.readlinkSync(path.join(root, alias))), false);
-    }
-    assert.equal(fs.readlinkSync(path.join(root, "CLAUDE.md")), "AGENTS.md");
-    assert.equal(fs.realpathSync(path.join(root, ".claude/settings.json")), path.join(root, ".agents/claude-settings.json"));
-    git(["init", "--quiet"]);
-    const generated = ["CLAUDE.md", ".claude/settings.json", ...harnessSkillPaths];
-    assert.deepEqual(git(["check-ignore", "--", ...generated]).sort(), generated.sort());
-    assert.deepEqual(git(["ls-files", "--others", "--exclude-standard", "--", ".agents/skills"]), [".agents/skills/project/SKILL.md"]);
-    for (const alias of [...harnessSkillPaths, "CLAUDE.md", ".claude/settings.json"]) fs.unlinkSync(path.join(root, alias));
-    install();
-    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(root, alias)), path.join(root, ".agents/skills"));
-    assert.equal(read("CLAUDE.md", root), "Project instructions\n");
-
-    const conflict = path.join(root, ".cursor/skills/project");
-    fs.unlinkSync(path.join(root, ".cursor/skills"));
-    fs.mkdirSync(conflict, { recursive: true });
-    fs.writeFileSync(path.join(conflict, "SKILL.md"), "My Cursor skill\n");
-    const redirected = path.join(root, ".t3");
-    fs.unlinkSync(path.join(redirected, "skills"));
-    fs.rmdirSync(redirected);
-    fs.symlinkSync(home, redirected, "dir");
-    const diagnostics = install();
-    assert.ok(diagnostics.includes(conflict));
-    assert.ok(diagnostics.includes(redirected));
-    assert.equal(fs.readFileSync(path.join(conflict, "SKILL.md"), "utf8"), "My Cursor skill\n");
-    assert.equal(read(".agents/skills/project/SKILL.md", root), "Project skill\n");
-    assert.deepEqual(fs.readdirSync(home).filter((name) => name === "skills" || name === ".agents" || harnessSkillPaths.some((alias) => name === alias.split("/")[0])), [".agents"]);
-    assert.equal(read(".agents/skills/personal/SKILL.md", home), "Personal skill\n");
-  });
-
-  test("init exposes every skill, preserves local instructions and refreshes its marked procedure", () => {
-    const root = scratch({ "AGENTS.md": "mine\n", "package.json": `{"scripts":{"check":"mine"}}` });
-    const added = init(root);
-    const agents = path.join(root, "AGENTS.md");
-    const claude = path.join(root, "CLAUDE.md");
-    const expected = `mine\n\n<!-- vibestack:start -->\n${read("AGENTS.md").trim()}\n<!-- vibestack:end -->\n`;
-    assert.equal(fs.readFileSync(agents, "utf8"), expected);
-    const typeReference = "vibestack/reference/typereferences.md";
-    assert.ok(expected.includes(`](${typeReference})`));
-    assert.equal(read(typeReference, root), read(typeReference));
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).scripts, { check: "mine", dev: "spec studio", gen: "spec gen", accept: "spec accept", build: "vibelang", test: "vitest run", postinstall: "spec init" });
-    assert.deepEqual(read(".gitignore", root).trim().split("\n").sort(), [...scaffoldedIgnores].sort());
-    const skills = fs.readdirSync(path.join(project, ".agents/skills"), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-    const skillFiles = filesUnder(project, ".agents/skills").filter((file) => path.basename(file) !== ".DS_Store");
-    assert.deepEqual(filesUnder(root, ".agents/skills"), skillFiles);
-    for (const file of skillFiles) {
-      assert.deepEqual(fs.readFileSync(path.join(root, file)), fs.readFileSync(path.join(project, file)), file);
-    }
-    for (const dir of [project, root]) {
-      for (const name of skills) {
-        const canonical = path.join(dir, `.agents/skills/${name}`);
-        assert.ok(fs.lstatSync(canonical).isDirectory());
-        assert.equal(read(`.agents/skills/${name}/SKILL.md`, dir), read(`.agents/skills/${name}/SKILL.md`));
-      }
-    }
-    for (const relative of harnessSkillPaths) {
-      const alias = path.join(root, relative);
-      assert.ok(!path.isAbsolute(fs.readlinkSync(alias)));
-      assert.equal(fs.realpathSync(alias), path.join(root, ".agents/skills"));
-    }
-    assert.equal(fs.realpathSync(path.join(root, ".claude/settings.json")), path.join(root, ".agents/claude-settings.json"));
-    assert.ok(added.includes("tsconfig.json"), added.join());
-    assert.equal(fs.readlinkSync(claude), "AGENTS.md");
-    assert.equal(fs.readFileSync(claude, "utf8"), expected);
-    assert.deepEqual(init(root), []);
-    fs.unlinkSync(claude);
-    fs.writeFileSync(claude, "@AGENTS.md\r\n");
-    assert.deepEqual(init(root), ["CLAUDE.md (symlink to AGENTS.md)"]);
-    assert.equal(fs.readlinkSync(claude), "AGENTS.md");
-    assert.deepEqual(init(root), []);
-    fs.unlinkSync(claude);
-    fs.writeFileSync(claude, "My existing instructions.\n");
-    init(root);
-    assert.equal(fs.readFileSync(claude, "utf8"), "My existing instructions.\n\n@AGENTS.md\n");
-    assert.equal(fs.readFileSync(agents, "utf8"), expected);
-    assert.deepEqual(init(root), []);
-    fs.writeFileSync(path.join(root, ".agents/skills/sync/SKILL.md"), "My sync instructions.\n");
-    const design = path.join(root, ".agents/skills/design");
-    fs.writeFileSync(path.join(design, "SKILL.md"), "My design instructions.\n");
-    assert.deepEqual(init(root), []);
-    assert.equal(read(".agents/skills/sync/SKILL.md", root), "My sync instructions.\n");
-    assert.equal(read(".agents/skills/design/SKILL.md", root), "My design instructions.\n");
-    fs.writeFileSync(path.join(root, typeReference), "My type reference.\n");
-    assert.deepEqual(init(root), []);
-    assert.equal(read(typeReference, root), "My type reference.\n");
-    const patterns = ".agents/skills/typescript-best-practices/references/patterns.md";
-    const prompt = ".agents/skills/architect/references/runner-prompt.md";
-    fs.writeFileSync(path.join(root, patterns), "My TypeScript examples.\n");
-    fs.unlinkSync(path.join(root, prompt));
-    assert.deepEqual(init(root), [prompt]);
-    assert.equal(read(".agents/skills/typescript-best-practices/references/patterns.md", root), "My TypeScript examples.\n");
-    assert.equal(read(".agents/skills/architect/references/runner-prompt.md", root), read(prompt));
-    const otherProject = scratch({});
-    const occupied = scratch({ [path.dirname(prompt)]: "My Architect references.\n" });
-    fs.mkdirSync(path.join(occupied, path.dirname(path.dirname(patterns))), { recursive: true });
-    fs.symlinkSync(otherProject, path.join(occupied, path.dirname(patterns)), "dir");
-    init(occupied);
-    assert.equal(read(path.dirname(prompt), occupied), "My Architect references.\n");
-    assert.equal(fs.readlinkSync(path.join(occupied, path.dirname(patterns))), otherProject);
-    assert.deepEqual(fs.readdirSync(otherProject), []);
-    assert.equal(read(".agents/skills/architect/SKILL.md", occupied), read(".agents/skills/architect/SKILL.md"));
-    assert.deepEqual(init(occupied), []);
-    for (const directory of [".agents", ".agents/skills", ".claude", ".claude/skills"]) {
-      const redirected = scratch({});
-      const link = path.join(redirected, directory);
-      fs.mkdirSync(path.dirname(link), { recursive: true });
-      fs.symlinkSync(otherProject, link, "dir");
-      init(redirected, () => {});
-      assert.equal(fs.readlinkSync(link), otherProject);
-      assert.deepEqual(fs.readdirSync(otherProject), []);
-    }
-    const legacy = scratch({
-      ".claude/skills/sync/SKILL.md": "My existing sync instructions.\n",
-      ".claude/skills/sync/references/local.txt": "My bundled reference.\n",
-      ".claude/skills/local/SKILL.md": "My local skill.\n",
-      ".claude/skills/LICENSE.local": "My skill license.\n",
-      ".claude/settings.json": "{}\n",
-    });
-    fs.mkdirSync(path.join(legacy, ".agents/skills"), { recursive: true });
-    fs.symlinkSync("../../.claude/skills/sync", path.join(legacy, ".agents/skills/sync"), "dir");
-    fs.mkdirSync(path.join(legacy, ".grok"));
-    fs.symlinkSync("../.claude/skills", path.join(legacy, ".grok/skills"), "dir");
-    init(legacy);
-    assert.ok(fs.lstatSync(path.join(legacy, ".agents/skills/sync")).isDirectory());
-    assert.equal(read(".agents/skills/sync/SKILL.md", legacy), "My existing sync instructions.\n");
-    assert.equal(read(".agents/skills/sync/references/local.txt", legacy), "My bundled reference.\n");
-    assert.equal(read(".agents/skills/local/SKILL.md", legacy), "My local skill.\n");
-    assert.equal(read(".agents/skills/LICENSE.local", legacy), "My skill license.\n");
-    assert.equal(read(".claude/settings.json", legacy), "{}\n");
-    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(legacy, alias)), path.join(legacy, ".agents/skills"));
-    assert.deepEqual(init(legacy), []);
-    const conflicting = scratch({
-      ".agents/skills/sync/SKILL.md": "My canonical skill.\n",
-      ".claude/skills/sync/SKILL.md": "My legacy skill.\n",
-      ".claude/skills/sync/references/local.txt": "My legacy reference.\n",
-    });
-    const warnings: string[] = [];
-    init(conflicting, (message) => warnings.push(message));
-    assert.ok(warnings.some((message) => message.includes("Conflicting legacy skill content")));
-    assert.equal(read(".agents/skills/sync/SKILL.md", conflicting), "My canonical skill.\n");
-    assert.equal(read(".claude/skills/sync/SKILL.md", conflicting), "My legacy skill.\n");
-    assert.equal(read(".agents/skills/sync/references/local.txt", conflicting), "My legacy reference.\n");
-    assert.equal(fs.realpathSync(path.join(conflicting, ".claude/skills/design")), path.join(conflicting, ".agents/skills/design"));
-    assert.deepEqual(init(conflicting, () => {}), []);
-    fs.writeFileSync(path.join(conflicting, ".claude/skills/sync/SKILL.md"), "My canonical skill.\n");
-    init(conflicting);
-    assert.equal(fs.realpathSync(path.join(conflicting, ".claude/skills")), path.join(conflicting, ".agents/skills"));
-    assert.deepEqual(init(conflicting), []);
-    const interrupted = scratch({});
-    fs.mkdirSync(path.join(interrupted, ".agents/skills"), { recursive: true });
-    fs.mkdirSync(path.join(interrupted, ".claude"));
-    fs.symlinkSync("../../.claude/skills/sync", path.join(interrupted, ".agents/skills/sync"), "dir");
-    fs.symlinkSync("../.agents/skills", path.join(interrupted, ".claude/skills"), "dir");
-    init(interrupted);
-    assert.ok(fs.lstatSync(path.join(interrupted, ".agents/skills/sync")).isDirectory());
-    assert.equal(read(".agents/skills/sync/SKILL.md", interrupted), read(".agents/skills/sync/SKILL.md"));
-    assert.equal(fs.realpathSync(path.join(interrupted, ".claude/skills")), path.join(interrupted, ".agents/skills"));
-    assert.deepEqual(init(interrupted), []);
-    const legacyRoot = scratch({ ".claude/skills/local/SKILL.md": "My local skill.\n" });
-    fs.mkdirSync(path.join(legacyRoot, ".agents"));
-    fs.symlinkSync("../.claude/skills", path.join(legacyRoot, ".agents/skills"), "dir");
-    init(legacyRoot);
-    assert.ok(fs.lstatSync(path.join(legacyRoot, ".agents/skills")).isDirectory());
-    assert.equal(read(".agents/skills/local/SKILL.md", legacyRoot), "My local skill.\n");
-    assert.equal(fs.realpathSync(path.join(legacyRoot, ".claude/skills")), path.join(legacyRoot, ".agents/skills"));
-    assert.deepEqual(init(legacyRoot), []);
-    fs.writeFileSync(agents, "before\r\n<!-- vibestack:start -->\r\nold instructions\r\n<!-- vibestack:end -->\r\nafter\r\n");
-    init(root);
-    assert.equal(fs.readFileSync(agents, "utf8"), `before\r\n<!-- vibestack:start -->\r\n${read("AGENTS.md").trim().replace(/\r?\n/g, "\r\n")}\r\n<!-- vibestack:end -->\r\nafter\r\n`);
-    assert.deepEqual(init(root), []);
-    for (const invalid of [
-      "<!-- vibestack:start -->\nincomplete\n",
-      "<!-- vibestack:end -->\n<!-- vibestack:start -->\n",
-      "<!-- vibestack:start -->\n<!-- vibestack:end -->\n<!-- vibestack:start -->\n<!-- vibestack:end -->\n",
-    ]) {
-      fs.writeFileSync(agents, invalid);
-      assert.throws(() => init(root), /repair.*markers/);
-      assert.equal(fs.readFileSync(agents, "utf8"), invalid);
-    }
-  });
-
-  test("init sets a package up for a VibeLang shell: compiler and test runner configuration, scripts, the pinned toolchain with one Effect; what the package already has is kept, and a second run adds nothing", () => {
-    const json = (root: string, file: string) => JSON.parse(read(file, root));
-    const pins: Record<string, string> = { ...json(project, "package.json").dependencies, ...json(project, "package.json").devDependencies };
-    const pinned = (...names: string[]) => Object.fromEntries(names.map((n) => [n, pins[n]]));
-    const [runtime, tooling] = [["effect", "@effect/platform-node", "vibelang-runtime"], ["vibelang", "vibelang-vite", "vite", "vitest", "@effect/vitest", "@types/node", "@antithesishq/bombadil"]];
-    // VibeLang's packages move together, and with one version of Effect: each is pinned exactly.
-    for (const name of [...runtime, ...tooling].filter((n) => n !== "@types/node")) assert.match(pins[name], /^\d+\.\d+\.\d+$/, name);
-    // A workspace's `catalog:` means nothing in the package `init` writes it into.
-    assert.match(pins["@types/node"], /^\^\d+\.\d+\.\d+$/);
-    const one = { "@effect/platform-node-shared": pins["@effect/platform-node"] };
-    const scripts = { dev: "spec studio", check: "spec check", gen: "spec gen", accept: "spec accept", build: "vibelang", test: "vitest run", postinstall: "spec init" };
-
-    const fresh = scratch({ "package.json": '{"name":"fresh"}' });
-    assert.deepEqual([...new Set(init(fresh).filter((file) => !/^\.[^/]+\/skills(?:\/|$)/.test(file)))].sort(), ["SPEC.md", "vibestack/reference/typereferences.md", ".agents/claude-settings.json", ".claude/settings.json", "AGENTS.md (Vibestack instructions)", "CLAUDE.md (symlink to AGENTS.md)",
-      "tsconfig.json", "vitest.config.ts", "spec/index.md", ".gitignore", "package.json scripts: dev, check, gen, accept, build, test", "package.json postinstall: spec init",
-      `package.json VibeLang toolchain: ${[...runtime, ...tooling].join(", ")} (run your package manager's install)`, "package.json packageManager: pnpm@10.24.0", "package.json engines.node: >=26", 'package.json "type": "module"'].sort());
-    assert.deepEqual(json(fresh, "tsconfig.json"), {
-      compilerOptions: { target: "es2023", module: "nodenext", strict: true, skipLibCheck: true, types: ["node"], rootDir: ".", rootDirs: [".", ".vibe/declarations"], outDir: "dist", noEmitOnError: true, rewriteRelativeImportExtensions: true },
-      include: ["src", "test", "gen/*.ts", "gen/*.vibe"], vibe: { sidecarDir: ".vibe/declarations" },
-    });
-    assert.equal(read("vitest.config.ts", fresh), 'import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n');
-    assert.deepEqual(read(".gitignore", fresh).trim().split("\n").sort(), [...scaffoldedIgnores].sort());
-    assert.deepEqual(json(fresh, "package.json"), {
-      name: "fresh", type: "module", packageManager: "pnpm@10.24.0", scripts, engines: { node: `>=${NODE}` },
-      dependencies: pinned(...runtime), devDependencies: pinned(...tooling), pnpm: { overrides: one },
-    });
-    assert.ok(Object.values({ ...json(fresh, "package.json").dependencies, ...json(fresh, "package.json").devDependencies }).every((version) => typeof version === "string" && !/^(catalog|workspace):/.test(version)));
-    assert.deepEqual(init(fresh), []);
-
-    // The placeholder `npm init` writes is no test script; a script, a dependency, an override or an ignored path already there stays.
-    const own = { name: "own", type: "module", scripts: { build: "mine", test: 'echo "Error: no test specified" && exit 1', postinstall: "my-install" }, engines: { node: ">=26" },
-      dependencies: { effect: "mine" }, devDependencies: { vitest: "mine" }, overrides: { "@effect/platform-node-shared": "mine" }, pnpm: { overrides: { other: "mine" } } };
-    const kept = scratch({ "package.json": JSON.stringify(own), "tsconfig.json": "{}\n", "vitest.config.ts": "export default {};\n", ".gitignore": "dist/\n" });
-    const added = init(kept);
-    assert.deepEqual([...new Set(added.filter((a) => /^(package\.json|tsconfig|vitest|\.gitignore)/.test(a)))].sort(), [".gitignore", "package.json scripts: dev, check, gen, accept, test", "package.json postinstall: spec init",
-      `package.json VibeLang toolchain: ${[...runtime, ...tooling].filter((n) => n !== "effect" && n !== "vitest").join(", ")} (run your package manager's install)`, "package.json packageManager: pnpm@10.24.0"].sort());
-    assert.deepEqual([read("tsconfig.json", kept), read("vitest.config.ts", kept)], ["{}\n", "export default {};\n"]);
-    assert.deepEqual(read(".gitignore", kept).trim().split("\n").sort(), [...scaffoldedIgnores].sort());
-    assert.deepEqual(json(kept, "package.json"), {
-      ...own, packageManager: "pnpm@10.24.0", scripts: { ...scripts, build: "mine", postinstall: "spec init && my-install" }, dependencies: { ...pinned(...runtime), effect: "mine" }, devDependencies: { ...pinned(...tooling), vitest: "mine" },
-      pnpm: { overrides: { ...one, other: "mine" } },
-    });
-    assert.deepEqual(init(kept), []);
-    const template = scratch({ "package.json": JSON.stringify({ scripts: { "pnpm:devPreinstall": "node vibestack/skill-links.ts" } }) });
-    init(template);
-    assert.equal(json(template, "package.json").scripts.postinstall, undefined);
-    assert.deepEqual(init(template), []);
-    const customInstall = scratch({ "package.json": JSON.stringify({ scripts: { "pnpm:devPreinstall": "my-preinstall" } }) });
-    init(customInstall);
-    assert.equal(json(customInstall, "package.json").scripts["pnpm:devPreinstall"], "my-preinstall");
-    assert.equal(json(customInstall, "package.json").scripts.postinstall, "spec init");
-    assert.deepEqual(init(customInstall), []);
-  });
 
   test("nested specs link to children and reuse a machine through its directory index", async () => {
     const root = scratch({
@@ -2452,7 +2426,7 @@ function eachCheck() {
     });
     fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
     let mirrored: boolean | undefined;
-    const first = await run(root, "reviews", (r) => { if (["always", "sometimes", "replay"].includes(r.stage)) mirrored ??= fs.existsSync(path.join(root, "apps/app/gen/app.ts")) && read("apps/app/gen/app.ts", root) === read("gen/app.ts", root); });
+    const first = await runIsolated(root, "reviews", (r) => { if (["always", "sometimes", "replay"].includes(r.stage)) mirrored ??= fs.existsSync(path.join(root, "apps/app/gen/app.ts")) && read("apps/app/gen/app.ts", root) === read("gen/app.ts", root); });
     assert.deepEqual(first.failed, [], first.text);
     assert.equal(mirrored, true, "the owner's gen/ is written before any simulation is reported");
     assert.ok(fs.existsSync(path.join(root, "gen/traces")), "and the simulations' traces survive it");
@@ -2465,7 +2439,7 @@ function eachCheck() {
     assert.ok(["area.ts", "own.ts", "app.ts"].every((f) => fs.existsSync(path.join(root, "gen", f))) && !fs.existsSync(path.join(root, "apps/own/gen")));
     const normal = profile("normal");
     for (const [stage, said] of [["types", /^apps\/app: application typechecks/], ["tests", /^apps\/app: pass/], ["traces", /^apps\/app: script driver:app: simulated states and refused events agree with spec\/app\/index\.md/],
-      ["traces", new RegExp(`^apps/app: test/drivers/app\\.ts: ${normal.runs} walks of seed ${normal.seed} agree with spec/app/index\\.md`)],
+      ["traces", new RegExp(`^apps/app: test/drivers/app\\.ts: 1 model path, ${normal.runs} walks of seed ${normal.seed} \\(1/1 transitions accepted, 1/1 refused\\) agree with spec/app/index\\.md`)],
       ["proof", /^apps-app-src-one\.ts: all 1 obligations proved/], ["review", /^apps\/app\/src\/: recorded as reconciled: apps\/app\/src\/one\.ts/]] as const)
       assert.ok(first.said(stage, said), `${stage}\n${first.text}`);
     assert.deepEqual(Object.keys(JSON.parse(read("spec/lock.json", root)).contracts), ["apps/app/src/one.ts"]);
@@ -2503,7 +2477,7 @@ function eachCheck() {
     assert.match(stripVTControlCharacters(mistyped.text), /src\/wrong\.ts(?:\(1,14\):|:1:14 -) error TS2322: Type 'string' is not assignable to type 'number'/);
     says(failing, ["tests"], "tests", /^apps\/app: fail\n[\s\S]*never holds/);
     // The disagreement is saved, shrunk, in the owner, and replayed first from then on.
-    says(departing, ["traces"], "traces", /^apps\/app: test\/drivers\/app\.ts: the program departs from the spec\n[\s\S]*conformance to spec\/app\/index\.md: (journey|walk)[\s\S]*Saved as test\/counterexamples\/app\/[0-9a-f]{12}\.json, which/);
+    says(departing, ["traces"], "traces", /^apps\/app: test\/drivers\/app\.ts: the program departs from the spec\n[\s\S]*conformance to spec\/app\/index\.md: (journey|model path|walk)[\s\S]*Saved as test\/counterexamples\/app\/[0-9a-f]{12}\.json, which/);
     const [saved, ...more] = fs.readdirSync(path.join(leaking, "apps/app/test/counterexamples/app"));
     assert.deepEqual(more, []);
     assert.match(departing.next, new RegExp(`^traces \\(apps/app\\) is the first ✗: it saved the counterexample test/counterexamples/app/${saved}\\. Decide which side is wrong`));
@@ -2646,7 +2620,7 @@ function eachCheck() {
     try {
       await watch.waitFor(() => watch.checks() === 1);
       await new Promise((resolve) => setTimeout(resolve, 3000));
-      assert.equal(watch.checks(), 1, "the driver the check wrote is no change to check again");
+      assert.equal(watch.runs(), 1, "the driver the check wrote is no change to check again");
       fs.appendFileSync(path.join(unwatched, "test/drivers/index.ts"), "// begun\n");
       await watch.waitFor(() => watch.checks() === 2);
     } finally {
@@ -2656,6 +2630,10 @@ function eachCheck() {
     const counted = copyOfProject("test/drivers/index.ts", (s) => `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(ran)}, "x");\n${s}`);
     const driverRuns = async () => { await run(counted); return fs.readFileSync(ran, "utf8").length; };
     assert.deepEqual([await driverRuns(), await driverRuns()], [1, 1]);
+    // Accepting what was just checked reruns nothing that has not changed: the driver's run is remembered, as for a check.
+    const signed = await run(counted, "reviews");
+    assert.deepEqual(signed.failed, [], signed.text);
+    assert.equal(fs.readFileSync(ran, "utf8").length, 1, "accept reuses the driver run the check remembered");
     fs.writeFileSync(path.join(counted, "src/app.vibe"), read("src/app.vibe", counted).replace("{ type Order,", "{ type Event, type Order,").replace("const event = try decodeEvent(input)", "const event = input as Event"));
     assert.deepEqual([await driverRuns(), await driverRuns()], [2, 3]);
   });
@@ -2684,8 +2662,8 @@ function eachCheck() {
   });
 
   test("gzip cache entries still work, truncated entries are recomputed and generated modules run in a CommonJS project", async () => {
-    const root = fixtures(["door"], (f) => { f["package.json"] = '{"type":"commonjs"}'; });
-    const before = await run(root);
+    const root = fixtures(["door"], (f) => Object.assign(f, SIGN_OFF, { "package.json": '{"type":"commonjs"}' }));
+    const before = await runIsolated(root);
     assert.deepEqual(before.failed, ["review"], before.text);
     const cache = path.join(root, ".spec-cache");
     const entries = () => fs.readdirSync(cache).filter((f) => f.endsWith(".json.zst")).sort();
@@ -2697,17 +2675,17 @@ function eachCheck() {
       fs.writeFileSync(legacy, gzipSync(zstdDecompressSync(fs.readFileSync(file))));
       fs.rmSync(file);
     }
-    const legacy = await run(root);
+    const legacy = await runIsolated(root);
     assert.deepEqual(legacy.results, before.results, legacy.text);
     assert.deepEqual(entries(), []);
     for (const entry of initial) {
       fs.writeFileSync(path.join(cache, entry), "{");
       fs.writeFileSync(path.join(cache, entry.replace(/\.zst$/, ".gz")), "{");
     }
-    const after = await run(root);
+    const after = await runIsolated(root);
     assert.deepEqual(after.results, before.results, after.text);
     assert.deepEqual(entries(), initial);
-    for (const entry of entries()) assert.doesNotThrow(() => JSON.parse(zstdDecompressSync(fs.readFileSync(path.join(cache, entry))).toString("utf8")));
+    for (const entry of entries()) for (const line of zstdDecompressSync(fs.readFileSync(path.join(cache, entry))).toString("utf8").split("\n")) assert.doesNotThrow(() => JSON.parse(line));
   });
 
   test("changing an imported definition invalidates model and simulation results", async () => {
@@ -2725,7 +2703,7 @@ function eachCheck() {
   });
 
   test("proof caching follows library changes and the prover's own code, verifies nothing again for a change to the tools that leaves the Dafny alone, and compiler failure waits for proof completion", async () => {
-    const root = toolchain(fixtures(["highest"], (f) => { f["package.json"] = '{"type":"module"}'; }), "quint", "lsc");
+    const root = toolchain(fixtures(["highest"], (f) => Object.assign(f, SIGN_OFF, { "package.json": '{"type":"module"}' })), "quint", "lsc");
     const script = path.join(root, "vibestack/spec.ts");
     const first = await runCli(script, root, "check", "--json");
     const checked = answer(first.stdout);
@@ -2742,6 +2720,10 @@ function eachCheck() {
     assert.ok(answer(rescanned.stdout).results.some((r: Result) => r.stage === "proof" && r.ok), rescanned.stdout + rescanned.stderr);
     assert.notEqual(remembered(), proved, "a change to the prover's code proves again");
     assert.ok(!["gen", "check", "verify", "audit"].some((run) => fs.existsSync(path.join(root, "gen/proof/highest", run))), "a remembered run of LemmaScript or Dafny is not run again");
+    const why = await runCli(script, root, "cache", "why", "--json");
+    const { misses }: { misses: { stage: string; subject: string; changed: { part: string }[] }[] } = JSON.parse(why.stdout);
+    assert.deepEqual(misses.filter((m) => m.stage === "prove").map((m) => [m.subject, m.changed.map((c) => c.part)]), [["highest.ts", ["toolchain.code"]]],
+      "the cache says which part of the proof's key changed: the prover's code");
     const before = remembered();
     const marker = "// A distinct proof-library version for this scratch project.";
     fs.appendFileSync(path.join(root, "vibestack/proof/lib.dfy"), `\n${marker}\n`);
@@ -2802,688 +2784,10 @@ function eachCheck() {
     assert.ok(!fs.existsSync(path.join(root, ".spec-cache/lock")));
   });
 
-  test("a check remembers its results under the code of the tools it loaded, not their comments, and nothing when they changed as it loaded them", async () => {
-    const root = toolchain(scratch({}), "quint");
-    const touch = `fs.appendFileSync(${JSON.stringify(path.join(root, "vibestack/parse.ts"))}, "\\nexport {};\\n");`;
-    const load = `const { entry, store } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))});`;
-    const remember = 'const at = await entry(".", "simulate", ["same"]); store({ root: ".", fresh: false, used: new Set() }, at, 1); console.log(JSON.stringify({ name: at.name, kept: fs.existsSync(at.file) }));';
-    const checked = async (...steps: string[]) => {
-      const r = await exec(process.execPath, ["--input-type=module", "--eval", ['const fs = await import("node:fs");', ...steps].join("\n")], root);
-      assert.equal(r.status, 0, r.stderr);
-      return JSON.parse(r.stdout);
-    };
-    const loaded = await checked(load, touch, remember);
-    assert.equal(loaded.kept, true, "a tool changed after a check loaded it leaves that check's results remembered");
-    assert.notEqual((await checked(load, remember)).name, loaded.name, "under the code that computed them, not the code there now");
-    assert.equal((await checked(touch, load, remember)).kept, false, "a tool changed while a check loaded it leaves nothing remembered");
-    const names = 'console.log(JSON.stringify(Object.fromEntries(await Promise.all(["simulate", "tests", "explore", "action"].map(async (stage) => [stage, (await entry(".", stage, ["same"])).name])))));';
-    const named = async (tool: string, appended = "\nexport {};\n") => {
-      const before = await checked(load, names);
-      fs.appendFileSync(path.join(root, "vibestack", tool), appended);
-      return { before, after: await checked(load, names) };
-    };
-    const reworded = await named("run.ts", "\n\n// A comment, two lines below the code.\n");
-    assert.deepEqual(reworded.after, reworded.before, "rewording a comment in a tool every stage and every run of a tool rests on keys nothing anew");
-    const rerun = await named("run.ts");
-    assert.ok(Object.keys(rerun.before).every((stage) => rerun.after[stage] !== rerun.before[stage]), "a change to its code keys every one anew");
-    for (const tool of ["explore.ts", "stories/emit.ts", "design/tokens.ts", "testing/vitest.ts", "testing/check.ts"]) {
-      const { before, after } = await named(tool);
-      assert.equal(after.simulate, before.simulate, `a simulation is not keyed by ${tool}, which it does not run`);
-      assert.notEqual(after.tests, before.tests, `tests may run any of the tools, ${tool} among them`);
-      assert.equal(after.explore !== before.explore, tool === "explore.ts", `an exploration is keyed by the code that explores, not by ${tool} unless it explores`);
-    }
-    const proving = await named("prove.ts");
-    assert.deepEqual([proving.after.tests !== proving.before.tests, proving.after.explore !== proving.before.explore], [true, false], "an exploration is not keyed by a tool it does not run");
-    for (const tool of ["units.ts", "util.ts", "gen/harness.ts", "testing/profile.ts"]) {
-      const { before, after } = await named(tool);
-      assert.notEqual(after.simulate, before.simulate, `a simulation is keyed by ${tool}, which it runs`);
-    }
-    for (const [page, main] of [["runs", 'import "../../vibestack/spec.ts";\n'], ["plain", "export {};\n"]]) {
-      fs.mkdirSync(path.join(root, page, "src"), { recursive: true });
-      fs.writeFileSync(path.join(root, page, "package.json"), "{}\n");
-      fs.writeFileSync(path.join(root, page, "src/main.ts"), main);
-    }
-    const pages = `const { pageInputs } = await import(${JSON.stringify(path.join(root, "vibestack/explore.ts"))}); console.log(JSON.stringify(["runs", "plain"].map((page) => pageInputs(page))));`;
-    const keys = await checked(pages);
-    fs.appendFileSync(path.join(root, "vibestack/review.ts"), "\n// A comment, two lines below the code.\n");
-    const commented = await checked(pages);
-    fs.appendFileSync(path.join(root, "vibestack/review.ts"), "\nexport {};\n");
-    assert.deepEqual([commented, await checked(pages)].map((after) => after.map((key: string, i: number) => key !== keys[i])), [[false, false], [true, false]],
-      "a page that runs one of the tools reads the code of them all, not their comments, and a page that runs none reads none");
-    fs.renameSync(path.join(root, "vibestack"), path.join(root, "src"));
-    fs.writeFileSync(path.join(root, "package.json"), '{"name":"vibestack","type":"module"}');
-    fs.mkdirSync(path.join(root, "dist"));
-    fs.writeFileSync(path.join(root, "dist/skill-links.js"), 'const alias = import.meta.dirname; export const dir = path.resolve(alias, "../");');
-    fs.writeFileSync(path.join(root, "runs/src/main.ts"), 'import "../../dist/skill-links.js";');
-    const built = await checked('const { pageInputs } = await import("./src/explore.ts"); console.log(JSON.stringify([pageInputs("runs"), typeof pageInputs("plain")]));');
-    assert.deepEqual(built, [null, "string"], "a built tool with a caller-dependent directory is uncacheable and an unrelated page remains cacheable");
-  });
-
-  test("a process that outlives a reinstall of Quint, as watch does, keys what it runs and simulates by the Quint installed now, and remembers its runs again", { skip: process.platform === "win32" }, async () => {
-    const root = toolchain(scratch({}), "lsc");
-    const log = path.join(root, "quint.log");
-    const { directory, manifest, cli } = stockQuint(root, "");
-    const direct = JSON.parse(fs.readFileSync(manifest, "utf8"));
-    fs.writeFileSync(manifest, JSON.stringify({ ...direct, dependencies: { ...direct.dependencies, "quint-dependency": "*" } }));
-    const dependency = path.join(directory, "node_modules/quint-dependency/package.json");
-    fs.mkdirSync(path.dirname(dependency), { recursive: true });
-    fs.writeFileSync(dependency, JSON.stringify({ name: "quint-dependency", version: "1.0.0" }));
-    const source = path.join(path.dirname(dependency), "index.js");
-    fs.writeFileSync(source, "export const version = 1;\n");
-    const manager = path.join(directory, "dist/src/rust/binaryManager.js");
-    fs.writeFileSync(manager, "exports.QUINT_EVALUATOR_VERSION = 'v1';");
-    const native = path.join(root, "quint-home/rust-evaluator-v1/quint_evaluator");
-    fs.mkdirSync(path.dirname(native), { recursive: true });
-    fs.writeFileSync(cli, `
-      const fs = require("node:fs");
-      fs.appendFileSync(${JSON.stringify(log)}, "first\\n");
-      fs.writeFileSync("ir.json", "{}");
-      if (process.argv[2] === "run") {
-        fs.writeFileSync("0.itf.json", "{}");
-        const native = ${JSON.stringify(native)};
-        if (!fs.existsSync(native)) fs.writeFileSync(native, "initial", { mode: 0o755 });
-      }
-    `);
-    const script = [
-      'const fs = await import("node:fs");',
-      `const { act } = await import(${JSON.stringify(path.join(root, "vibestack/action.ts"))});`,
-      `const { entry, steady, remembered } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))});`,
-      'const memory = { root: ".", fresh: false, used: new Set() };',
-      `const runs = async () => { await act(memory, "quint", ["typecheck"], "typed", { "a.qnt": { text: "module a {}", key: "a" } }); return fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n"); };`,
-      'const simulation = async () => (await entry(".", "simulate", ["same"])).name;',
-      'const said = { before: [await runs(), await runs()], simulation: await simulation() };',
-      `fs.writeFileSync(${JSON.stringify(cli)}, fs.readFileSync(${JSON.stringify(cli)}, "utf8").replace('"first', '"second'));`,
-      `fs.writeFileSync(${JSON.stringify(manifest)}, JSON.stringify({ ...JSON.parse(fs.readFileSync(${JSON.stringify(manifest)}, "utf8")), version: "0.0.0-reinstalled" }));`,
-      'const reinstalled = await steady(async () => ({ after: [await runs(), await runs()], reinstalled: await simulation(), proof: (await entry(".", "prove", ["same"])).name }));',
-      `fs.writeFileSync(${JSON.stringify(dependency)}, JSON.stringify({ name: "quint-dependency", version: "1.0.1" }));`,
-      'const dependency = await steady(async () => ({ runs: [await runs(), await runs()], simulation: await simulation(), proof: (await entry(".", "prove", ["same"])).name }));',
-      `fs.writeFileSync(${JSON.stringify(source)}, "export const version = 2;\\n");`,
-      'const patched = await steady(async () => ({ runs: [await runs(), await runs()], simulation: await simulation() }));',
-      `process.env.QUINT_HOME = ${JSON.stringify(path.join(root, "quint-home"))};`,
-      `const native = ${JSON.stringify(native)};`,
-      'const simulate = (schedule, scope = memory, after) => steady(async () => {',
-      '  const key = await entry(".", "simulate", ["native"]);',
-      '  await remembered(scope, key, (child) => act(child, "quint", ["run"], "simulated", {}), (r) => r.ok, schedule);',
-      '  after?.();',
-      `  return { key: key.name, saved: fs.existsSync(key.file), runs: fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n").length };`,
-      '});',
-      'const bootstrap = await simulate(), installed = await simulate(), warm = await simulate();',
-      'const rotate = () => { fs.renameSync(native, native + ".old"); fs.writeFileSync(native, "changed", { mode: 0o755 }); };',
-      'const restore = () => fs.renameSync(native + ".old", native);',
-      'const rotated = await simulate(undefined, memory, rotate).then(() => "", (error) => error.message); restore();',
-      'const restored = await simulate(undefined, memory, () => { rotate(); restore(); }).then(() => "", (error) => error.message);',
-      'const held = await entry(".", "simulate", ["native"]);',
-      'const bytes = fs.readFileSync(held.file);',
-      'const { used } = JSON.parse((await import("node:zlib")).zstdDecompressSync(bytes));',
-      'fs.unlinkSync(held.file);',
-      'for (const name of used) fs.rmSync(".spec-cache/"+name, { force: true });',
-      'const scope = { ...memory, used: new Set() };',
-      'const late = await simulate(async (resume) => { fs.writeFileSync(held.file, bytes); return resume(true); }, scope);',
-      'const retained = used.length > 0 && used.every((name) => scope.used.has(name) && !fs.existsSync(".spec-cache/"+name));',
-      'fs.writeFileSync(native, "replacement"); const replaced = await simulate(); fs.writeFileSync(native, "replacement");',
-      'const identical = await simulate(); process.env.QUINT_HOME = "quint-home";',
-      'console.log(JSON.stringify({ ...said, ...reinstalled, dependency, patched, rotated, restored, late, retained, evaluations: [bootstrap, installed, warm, replaced, identical, await simulate()] }));',
-    ].join("\n");
-    const r = await exec(process.execPath, ["--input-type=module", "--eval", script], root);
-    assert.equal(r.status, 0, r.stderr);
-    const said = JSON.parse(r.stdout);
-    assert.deepEqual(said.before, [["first"], ["first"]], "a run is remembered");
-    assert.deepEqual(said.after, [["first", "second"], ["first", "second"]], "the Quint installed since runs, and its run is remembered");
-    assert.notEqual(said.reinstalled, said.simulation, "a simulation is keyed by the Quint installed now");
-
-    assert.notEqual(said.dependency.simulation, said.reinstalled, "a dependency reinstalled under the same Quint launcher changes the simulation identity");
-    assert.equal(said.dependency.proof, said.proof, "the independent LemmaScript proof stays current");
-    assert.deepEqual(said.dependency.runs, [["first", "second", "second"], ["first", "second", "second"]], "Quint runs again for the changed dependency, once");
-
-    assert.notEqual(said.patched.simulation, said.dependency.simulation, "a same-version change to installed dependency code invalidates the simulation");
-    assert.deepEqual(said.patched.runs, [said.dependency.runs[1].concat("second"), said.dependency.runs[1].concat("second")]);
-
-    const [bootstrap, installed, warm, replaced, identical, relative] = said.evaluations;
-    assert.equal(bootstrap.saved, false, "a simulation that installed its own evaluator is not a receipt for a missing evaluator");
-    assert.equal(installed.saved, true);
-    assert.equal(installed.runs, bootstrap.runs + 1, "the installed evaluator runs once for its own identity");
-    assert.deepEqual(warm, installed);
-    for (const changed of [said.rotated, said.restored]) assert.match(changed, /tool installation changed/);
-    assert.deepEqual(said.late, warm, "a queued simulation reuses an aggregate published before its native work starts");
-    assert.equal(said.retained, true, "the hit retains its action dependencies without recreating them");
-    assert.equal(replaced.runs, warm.runs + 1);
-    assert.notEqual(replaced.key, warm.key, "changing only evaluator bytes changes the simulation identity");
-    assert.deepEqual(identical, replaced, "identical executable bytes still reuse the result");
-    assert.equal(relative.saved, false, "a relative QUINT_HOME resolves in the child's working directory and cannot use the supervisor's evaluator");
-
-    const shims = path.join(scratch({}), "node_modules/.bin");
-    fs.mkdirSync(shims, { recursive: true });
-    for (const tool of ["lsc", "bombadil"]) fs.copyFileSync(path.join(nodeModules, ".bin", tool), path.join(shims, tool));
-    const explorer = path.join(root, "node_modules/@antithesishq/bombadil/package.json");
-    const shipped = fs.readFileSync(path.join(nodeModules, "@antithesishq/bombadil/package.json"), "utf8");
-    fs.unlinkSync(path.join(root, "node_modules/@antithesishq"));
-    fs.mkdirSync(path.dirname(explorer), { recursive: true });
-    const identities = async (version?: string) => {
-      fs.writeFileSync(explorer, JSON.stringify({ ...JSON.parse(shipped), version }));
-      const r = await exec(process.execPath, ["--input-type=module", "--eval", `const { installedPackages } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))});
-        console.log(JSON.stringify([installedPackages(${JSON.stringify(path.join(shims, "lsc"))}, "lemmascript"), installedPackages(${JSON.stringify(path.join(shims, "bombadil"))}, "@antithesishq/bombadil")]));`], root);
-      return r.status === 0 ? JSON.parse(r.stdout) : r.stderr;
-    };
-    const version = JSON.parse(shipped).version;
-    const [lemmascript, bombadil] = await identities(version);
-    assert.ok(lemmascript.some((p: string) => p.startsWith("lemmascript@")), "a launcher whose package is installed only beside these tools is told apart by the package they load");
-    assert.ok(bombadil.includes(`@antithesishq/bombadil@${version}`), JSON.stringify(bombadil));
-    assert.notDeepEqual((await identities("0.0.0-reinstalled"))[1], bombadil, "an exploration is keyed by the Bombadil installed now");
-    assert.match(await identities(), /no @antithesishq\/bombadil with a version is installed/, "and a Bombadil of no version is no key");
-  });
-
-  test("a change to the tools or the prose that leaves the Quint alone runs no Quint again, nor a simulation for prose that only moves the rules, and its results cite the rules where they now are", { skip: process.platform === "win32" }, async () => {
-    const root = toolchain(oneRule("index", "Small", "pure val initial: int = 0\npure def up(n: int): int = n + 1\npure def alwaysSmall(n: int): bool = n < 3"));
-    const log = path.join(root, "quint.log");
-    stockQuint(root, `require("node:fs").appendFileSync(${JSON.stringify(log)}, process.argv[2] + "\\n");`);
-    const checked = async () => {
-      fs.rmSync(log, { force: true });
-      const { stdout } = await runCli(path.join(root, "vibestack/spec.ts"), root, "check", "--json");
-      return { broken: answer(stdout).results.find((r: Result) => r.stage === "always"), ran: [...(fs.existsSync(log) ? read("quint.log", root).trim().split("\n") : []), ...(fs.existsSync(path.join(root, "gen/traces")) ? ["simulate"] : [])] };
-    };
-    const first = await checked();
-    assert.match(first.broken?.summary ?? "", /"Story \/ Small" \(spec\/index\.md:5\)/, JSON.stringify(first.broken));
-    assert.deepEqual([...new Set(first.ran)].sort(), ["simulate", "typecheck"]);
-    assert.deepEqual((await checked()).ran, []);
-    fs.appendFileSync(path.join(root, "vibestack/review.ts"), "\nexport {};\n");
-    const tooled = await checked();
-    assert.deepEqual(tooled, { broken: first.broken, ran: [] });
-    fs.writeFileSync(path.join(root, "spec/index.md"), read("spec/index.md", root).replace("### Small\n", "Prose above the rule.\n\n### Small\n"));
-    const simulations = () => fs.readdirSync(path.join(root, ".spec-cache")).filter((f) => f.startsWith("simulate-")).sort();
-    const simulated = simulations();
-    const generated = read("gen/index.ts", root);
-    const moved = await checked();
-    assert.deepEqual(moved.ran, []);
-    assert.deepEqual(simulations(), simulated, "prose that only moves a rule is no new simulation");
-    assert.equal(read("gen/index.ts", root), generated, "nor new generated code, nor a typecheck, test or exploration keyed by it");
-    assert.match(moved.broken?.summary ?? "", /"Story \/ Small" \(spec\/index\.md:7\)/, JSON.stringify(moved.broken));
-    fs.writeFileSync(path.join(root, "spec/index.md"), read("spec/index.md", root).replace("### Small\n", "### Tiny\n"));
-    const renamed = await checked();
-    assert.equal(simulations().length, simulated.length + 1, "a rule renamed is simulated again");
-    assert.match(renamed.broken?.summary ?? "", /"Story \/ Tiny" \(spec\/index\.md:7\)/, JSON.stringify(renamed.broken));
-  });
-
-  test("a Quint string ends at its next quote, as Quint reads it, and a change inside one is simulated again", async () => {
-    const quint = (b: string) => `pure val b: str = if (1 == 2) "p\\" else "${b}"\npure val initial: int = 0\npure def up(n: int): int = n + 1\npure def alwaysSame(n: int): bool = b == "x // y"`;
-    const root = oneRule("index", "Same", quint("x // y"));
-    const first = await run(root);
-    assert.ok(!first.failed.includes("always"), first.text);
-    fs.writeFileSync(path.join(root, "spec/index.md"), ruleSpec(quint("x // z"), "Same"));
-    const changed = await run(root);
-    assert.equal(changed.said("always", /alwaysSame|"Story \/ Same"/)?.ok, false, changed.text);
-  });
-
-  test("a verifier process that outlives a change to LemmaScript classifies obligations with the installed emitter", { skip: process.platform === "win32" }, async () => {
-    const root = toolchain(scratch({ "package.json": '{"type":"module"}' }), "lsc");
-    const launcher = path.join(root, "node_modules/.bin/lsc");
-    fs.unlinkSync(launcher);
-    fs.writeFileSync(launcher, `#!/bin/sh\nexec "${path.join(nodeModules, ".bin/lsc")}" "$@"\n`, { mode: 0o755 });
-    const helper = path.join(root, "node_modules/.bin/dafny-emit.js");
-    fs.writeFileSync(helper, 'export { DAFNY_HELPER_NAMES } from "./names.mjs";');
-    const names = path.join(path.dirname(helper), "names.mjs");
-    fs.writeFileSync(names, "export const DAFNY_HELPER_NAMES = new Set();");
-    const probe = await exec(process.execPath, ["--input-type=module", "--eval", `
-      import fs from "node:fs";
-      import { prove } from "./vibestack/prove.ts";
-      import { steady } from "./vibestack/cache.ts";
-      const text = ${JSON.stringify(ONE)};
-      const unit = { unit: "one.ts", text, src: true, proofFile: "src/one.proof.dfy", imports: { text: "", lemmas: [] }, rests: [], externs: [], assumed: [], meaning: text };
-      const run = () => steady(() => prove({ root: process.cwd(), fresh: false, used: new Set() }, unit, { axioms: [] }));
-      const first = await run();
-      fs.writeFileSync(${JSON.stringify(names)}, 'export const DAFNY_HELPER_NAMES = new Set(["one_ensures"]);');
-      const next = await run();
-      process.stdout.write(JSON.stringify([first, next].map(({ total, unproved, errors }) => [total, unproved, errors])));
-    `], root);
-    assert.equal(probe.status, 0, probe.stderr);
-    assert.deepEqual(JSON.parse(probe.stdout), [[1, [], []], [0, [], []]]);
-  });
-
-  test("proof and task cache identity follows verifier and compiler bytes rather than installation directories, read again only once they change", { skip: process.platform === "win32" }, async () => {
-    const credentials = { apiUrl: "https://trusted-cache.example", writeToken: "test-only-publisher" };
-    const trusted = { TURBO_API: credentials.apiUrl, TURBO_TOKEN: credentials.writeToken };
-    const cases: [NodeJS.ProcessEnv, string[], string | undefined, NodeJS.ProcessEnv][] = [
-      [{}, [], credentials.apiUrl, trusted],
-      [{}, [], undefined, {}],
-      [{}, [], "https://other-cache.example", {}],
-      [{ TURBO_API: "https://other-cache.example" }, [], credentials.apiUrl, { TURBO_API: "https://other-cache.example" }],
-      [{ TURBO_API: credentials.apiUrl }, [], "https://other-cache.example", trusted],
-      [{ TURBO_TOKEN: "explicit" }, [], credentials.apiUrl, { TURBO_TOKEN: "explicit" }],
-      [{ TURBO_TOKEN: "" }, [], credentials.apiUrl, { TURBO_TOKEN: "" }],
-      [{}, ["--token", "explicit"], credentials.apiUrl, {}],
-      [{}, ["--token=explicit"], credentials.apiUrl, {}],
-      [{}, ["--api", "https://other-cache.example"], credentials.apiUrl, {}],
-      [{}, ["--api=https://other-cache.example"], credentials.apiUrl, {}],
-      [{ TURBO_API: "https://other-cache.example" }, ["--api", credentials.apiUrl], undefined, trusted],
-      [{}, ["--api=https://other-cache.example", `--api=${credentials.apiUrl}`], undefined, trusted],
-      [{}, [`--api=${credentials.apiUrl}`, "--api=https://other-cache.example"], undefined, {}],
-      [{}, ["--", "--api=https://other-cache.example"], credentials.apiUrl, trusted],
-    ];
-    for (const [env, args, declared, expected] of cases) assert.deepEqual(cacheCredentials(env, args, declared, credentials), expected, JSON.stringify({ env, args, declared }));
-    const root = scratch({});
-    const names = ["first", "moved", "changed", "assemblies"];
-    for (const name of names) {
-      const directory = path.join(root, name);
-      fs.mkdirSync(directory);
-      fs.writeFileSync(path.join(directory, "dafny"), "#!/bin/sh\necho >> \"$(dirname \"$0\").asked\"\nprintf '4.11.0\\n'\n", { mode: 0o755 });
-      fs.writeFileSync(path.join(directory, "z3"), `#!/bin/sh\n${name === "changed" ? "# a different solver build\n" : ""}printf 'Z3 version 4.12.1\\n'\n`, { mode: 0o755 });
-      fs.writeFileSync(path.join(directory, "Dafny.dll"), name === "assemblies" ? "another verifier" : "the verifier");
-      fs.writeFileSync(path.join(directory, "System.Private.CoreLib.dll"), "the self-contained runtime");
-      fs.writeFileSync(path.join(directory, "Support.dll"), "a supporting assembly");
-    }
-    const script = `const fs = await import("node:fs"); const { entry, toolchainFingerprint } = await import(${JSON.stringify(path.join(project, "vibestack/cache.ts"))}); const proof = async () => (await entry(".", "prove", ["same obligation"])).name; const tests = (await entry(".", "tests", ["same"])).name; const before = await proof(); const unchanged = await proof(); const file = process.env.REINSTALL; const original = file && fs.existsSync(file) ? fs.readFileSync(file) : undefined; if (file) fs.writeFileSync(file, "the verifier, reinstalled"); const task = await toolchainFingerprint(); const reinstalled = await proof(); if (file) { if (original) fs.writeFileSync(file, original); else fs.rmSync(file); } console.log(JSON.stringify({ proof: before, unchanged, tests, task, reinstalled, restored: await proof() }));`;
-    const said = path.join(root, "cache/vibestack/toolchain.json");
-    const keyed = async (name: string, reinstall?: string) => {
-      const result = await exec(process.execPath, ["--input-type=module", "--eval", script], root,
-        { ...process.env, XDG_CACHE_HOME: path.join(root, "cache"), PATH: `${path.join(root, name)}${path.delimiter}${process.env.PATH ?? ""}`, ...reinstall ? { REINSTALL: reinstall } : {} });
-      assert.equal(result.status, 0, result.stderr);
-      return JSON.parse(result.stdout);
-    };
-    const keys = [];
-    for (const name of names) keys.push(await keyed(name));
-    assert.deepEqual(keys[0], keys[1], "moving the same tools preserves proof and task results");
-    const unavailable = await exec(process.execPath, ["--input-type=module", "--eval", [
-      `const { entry, toolchainFingerprint } = await import(${JSON.stringify(path.join(project, "vibestack/cache.ts"))});`,
-      'const task = await toolchainFingerprint();',
-      'const proof = await entry(".", "prove", ["same obligation"]).then(() => "accepted", (error) => error.message);',
-      'console.log(JSON.stringify({ task, proof }));',
-    ].join("\n")], root, { ...process.env, PATH: path.join(root, "without-verifiers") });
-    assert.equal(unavailable.status, 0, unavailable.stderr);
-    const omitted = JSON.parse(unavailable.stdout);
-    assert.equal(omitted.task.dafny, null);
-    assert.equal(omitted.task.z3, null);
-    assert.notDeepEqual(omitted.task, keys[0].task);
-    assert.match(omitted.proof, /Dafny is not on PATH|the proof stage needs the Z3 solver/);
-    for (const other of keys.slice(2)) {
-      assert.notEqual(keys[0].proof, other.proof, "different verifier bytes invalidate a proof even at the same version");
-      assert.notEqual(keys[0].tests, other.tests, "and tests, which may run proofs");
-      assert.notDeepEqual(keys[0].task, other.task, "different verifier bytes invalidate a task even at the same version");
-    }
-    const asked = () => read("first.asked", root).length;
-    const remembered = JSON.parse(fs.readFileSync(said, "utf8"));
-    const solver = Object.keys(remembered).find((key) => key.startsWith("sha256 ") && key.endsWith(`${path.sep}first${path.sep}z3`))!;
-    fs.writeFileSync(said, JSON.stringify({ ...remembered, [solver]: { ...remembered[solver], value: "f".repeat(64) } }));
-    const before = asked();
-    const warm = await keyed("first");
-    assert.equal(warm.task.z3.digest, "f".repeat(64), "a later process reuses what an earlier one read of an unchanged installation");
-    assert.equal(asked(), before, "and does not ask Dafny its version again");
-    fs.writeFileSync(path.join(root, "first/Dafny.dll"), "the verifieR");
-    fs.writeFileSync(path.join(root, "first/z3"), read("first/z3", root).replace("printf", "printf "));
-    const rewritten = await keyed("first");
-    assert.notEqual(rewritten.proof, keys[0].proof, "a verifier rewritten in place, at the same size, is read again");
-    assert.notEqual(rewritten.task.z3.digest, "f".repeat(64), "and so is a solver");
-    assert.equal(asked(), before + 1, "and Dafny is asked its version again");
-    assert.match(keys[0].task.node.digest, /^[a-f0-9]{64}$/);
-    assert.match(keys[0].task.vibelang.digest, /^[a-f0-9]{64}$/);
-    assert.equal(keys[0].reinstalled, keys[0].proof);
-    for (const file of ["Dafny.dll", "System.Private.CoreLib.dll", "Support.dll", "Added.dll"]) {
-      const watched = await keyed("first", path.join(root, "first", file));
-      assert.equal(watched.unchanged, watched.proof, "an unchanged installation keeps the proof key within one process");
-      assert.notEqual(watched.reinstalled, watched.proof, `a process that outlives a change to ${file}, as watch does, keys by the Dafny installed now`);
-      assert.equal(watched.restored, watched.proof, `restoring ${file}, or removing it when it was added, restores the original proof key`);
-    }
-    const audit = path.join(root, "audit");
-    fs.cpSync(path.join(root, "first"), audit, { recursive: true });
-    fs.writeFileSync(path.join(audit, "dafny"), "#!/bin/sh\nif [ \"$1\" = audit ]; then\n  [ -n \"$REWRITE\" ] && printf x >> \"$(dirname \"$0\")/Dafny.dll\"\n  echo 'Dafny auditor completed'\nelse printf '4.11.0\\n'; fi\n", { mode: 0o755 });
-    const checked = await exec(process.execPath, ["--input-type=module", "--eval", [
-      'const fs = await import("node:fs");',
-      `const { act } = await import(${JSON.stringify(path.join(project, "vibestack/action.ts"))});`,
-      `const { entry, steady, solver, store } = await import(${JSON.stringify(path.join(project, "vibestack/cache.ts"))});`,
-      'const memory = { root: ".", fresh: false, used: new Set() };',
-      'const proof = async () => (await entry(".", "prove", ["same obligation"])).name;',
-      'const outcome = (work) => steady(work).then(() => "certified", (error) => error.message);',
-      'const audit = () => act(memory, "dafny", ["audit", "a.dfy"], "audited", { "a.dfy": { text: "", key: "a" } });',
-      'const kept = async () => { const result = await outcome(audit); return [result, fs.existsSync(".spec-cache") ? fs.readdirSync(".spec-cache").filter((f) => f.startsWith("action-")).length : 0]; };',
-      'let within; const changedDuring = await outcome(async () => { const before = await proof(); fs.writeFileSync("audit/Support.dll", "installed again during the check"); within = [before, await proof()]; });',
-      'const after = await proof();',
-      'process.env.REWRITE = "1";',
-      'const rewritten = await kept();',
-      'delete process.env.REWRITE;',
-      'const keptAfter = await kept();',
-      'const restored = await outcome(async () => { await audit(); const file = "audit/z3"; const original = fs.readFileSync(file); fs.appendFileSync(file, " "); fs.writeFileSync(file, original); });',
-      'const warm = await outcome(async () => { await audit(); fs.appendFileSync("audit/Support.dll", " changed after a warm hit"); });',
-      'const published = await steady(async () => { await proof(); const entries = await Promise.all(Array.from({length: 64}, (_, i) => entry(".", "action", ["batch", String(i)]))); for (const e of entries) store(memory, e, "verified", "dafny"); return entries.filter(e => fs.existsSync(e.file)).length; });',
-      'const choose = () => steady(async () => [(await solver()).version, await proof()]);',
-      'const bundled = "libexec/z3/bin/z3-4.12.1"; fs.mkdirSync("libexec/z3/bin", { recursive: true });',
-      'const install = (v) => { fs.writeFileSync(bundled + ".next", ["#!/bin/sh", "echo Z3 version " + v, ""].join(String.fromCharCode(10)), { mode: 0o755 }); fs.renameSync(bundled + ".next", bundled); };',
-      'const fallback = await choose(); install("4.12.0"); const preferred = await choose(); install("4.12.2"); const replaced = await choose(); fs.unlinkSync(bundled);',
-      'console.log(JSON.stringify({ within, after, changedDuring, restored, warm, published, kept: [rewritten, keptAfter], selected: [fallback, preferred, replaced, await choose()] }));',
-    ].join("\n")], root, { ...process.env, XDG_CACHE_HOME: path.join(root, "cache"), PATH: `${audit}${path.delimiter}${process.env.PATH ?? ""}` });
-    assert.equal(checked.status, 0, checked.stderr);
-    const steadily = JSON.parse(checked.stdout);
-    assert.equal(steadily.within[1], steadily.within[0], "a check reads Dafny's installation once");
-    assert.notEqual(steadily.after, steadily.within[0], "and the next reads it again");
-    assert.equal(steadily.published, 64, "certified native actions are published in bounded batches");
-    for (const changed of [steadily.changedDuring, steadily.restored, steadily.warm]) assert.match(changed, /tool installation changed/);
-    assert.deepEqual(steadily.kept, [["a tool installation changed during this check; run the check again", 0], ["certified", 1]], "a run of Dafny during which it was installed again is not remembered, though its check read the installation before");
-    const selected: [string, string][] = steadily.selected;
-    assert.deepEqual(selected.map(([version]) => version), ["4.12.1", "4.12.0", "4.12.2", "4.12.1"], "a preferred bundled solver is discovered, updated, and removed between checks");
-    assert.equal(new Set(selected.map(([, proof]) => proof)).size, 3, "each installed solver has its own proof identity");
-    assert.deepEqual(selected[0], selected[3], "removing the preferred solver restores the previous proof identity");
-  });
-
-  test("the shared task cache restores artifacts and metadata and refuses unauthorized or oversized writes", async () => {
-    const reader = "reader-".padEnd(48, "r"), writer = "writer-".padEnd(48, "w");
-    const cache = new Miniflare({ telemetry: { enabled: false }, cf: false, enableDevRegistry: false, logRequests: false, workers: [{ config: {
-      name: "cache", compatibilityDate: "2026-11-13",
-      manifest: { mainModule: "cache.mjs", modules: { "cache.mjs": { type: "esm", contents: stripTypeScriptTypes(read("vibestack/remote-cache.ts")) } } },
-      env: {
-        CACHE_BUCKET: { type: "r2", name: "artifacts" },
-        CACHE_READ_TOKEN: { type: "text", value: reader }, CACHE_WRITE_TOKEN: { type: "text", value: writer },
-      },
-    } }] });
-    try {
-      const hash = "0123456789abcdef", payload = "artifact bytes";
-      const request = (method: string, target: string, token = reader, body?: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
-        cache.dispatchFetch(`https://cache.test/v8/artifacts/${target}`, {
-          method, headers: { Authorization: `Bearer ${token}`, ...headers }, ...(body === undefined ? {} : { body }),
-        });
-      for (const token of ["", "wrong-".padEnd(48, "x")]) assert.equal((await request("GET", "status", token)).status, 401);
-      let response = await request("PUT", hash, writer, payload, { "Content-Length": String(payload.length), "x-artifact-duration": "42", "x-artifact-tag": "c2lnbmF0dXJl", "x-artifact-sha": "1".repeat(40) });
-      assert.equal(response.status, 200, await response.text());
-      response = await request("GET", hash);
-      assert.equal(response.status, 200);
-      assert.equal(await response.text(), payload);
-      assert.deepEqual(["x-artifact-duration", "x-artifact-tag", "x-artifact-sha"].map((header) => response.headers.get(header)), ["42", "c2lnbmF0dXJl", "1".repeat(40)]);
-      response = await request("HEAD", hash);
-      assert.equal(response.status, 200);
-      assert.equal(await response.text(), "");
-      assert.equal(response.headers.get("content-length"), String(payload.length));
-      assert.equal((await request("GET", "f".repeat(16))).status, 404);
-      assert.equal((await request("PUT", "e".repeat(16), reader, "x", { "Content-Length": "1" })).status, 403);
-      assert.equal((await request("GET", "not-a-hash")).status, 400);
-      const oversized = new URL(`/v8/artifacts/${"d".repeat(16)}`, await cache.ready);
-      const status = await new Promise<number | undefined>((resolve, reject) => {
-        const failed = (error: Error) => { upload.destroy(); reject(error); };
-        const upload = httpRequest(oversized, { method: "PUT", headers: {
-          Authorization: `Bearer ${writer}`, "Content-Length": String(64 * 1024 * 1024 + 1), Expect: "100-continue",
-        } }, (response) => {
-          response.resume();
-          response.on("error", failed);
-          response.on("end", () => { resolve(response.statusCode); upload.destroy(); });
-        });
-        upload.on("error", failed);
-        // The Worker rejects the declared length before the client sends the body.
-        upload.flushHeaders();
-      });
-      assert.equal(status, 413);
-      assert.equal((await request("POST", "events", reader, "private telemetry")).status, 200);
-      response = await cache.dispatchFetch("https://cache.test/v8/artifacts", {
-        method: "POST", headers: { Authorization: `Bearer ${reader}` }, body: JSON.stringify({ hashes: [hash, "f".repeat(16)] }),
-      });
-      assert.equal(response.status, 200);
-      assert.deepEqual(await response.json(), { [hash]: { size: payload.length, taskDurationMs: 42, tag: "c2lnbmF0dXJl" }, ["f".repeat(16)]: null });
-      const { CACHE_BUCKET: bucket } = await cache.getBindings<{ CACHE_BUCKET: { list(): Promise<{ objects: { key: string }[] }> } }>();
-      assert.deepEqual((await bucket.list()).objects.map((object) => object.key), [`lalalune/vibestack/${hash}`]);
-    } finally {
-      await cache.dispose();
-    }
-  });
-
-  test("a story's text, a definition a rule relies on, here or in an imported spec, and a src contract are each reviewed", () => {
-    const root = copyOfProject();
-    const edit = (file: string, change: (s: string) => string) => fs.writeFileSync(path.join(root, file), change(fs.readFileSync(path.join(root, file), "utf8")));
-    assert.deepEqual(pendingItems(root), []);
-    const original = read("spec/index.md", EXAMPLE);
-    edit("spec/index.md", (s) => s.replace("so that I can buy\n> several things in one go.", "so that I can buy\n> many things at once."));
-    assert.deepEqual(pendingItems(root), ["Story: Fill a draft: story changed"]);
-    edit("spec/index.md", () => original.replace("pure val unitPrice = 5", "pure val unitPrice = 7"));
-    const moved = pendingItems(root);
-    assert.ok(moved.includes("Domain / Unit price and order size: model changed"), moved.join("\n"));
-    assert.ok(moved.includes("Story: Fill a draft / Items can only be added to a draft: model changed through maxUnits, unitPrice (Domain / Unit price and order size)"), moved.join("\n"));
-    assert.ok(moved.includes("Story: Fill a draft / The amount due is always the price of the units: model changed through unitPrice (Domain / Unit price and order size)"), moved.join("\n"));
-    assert.ok(!moved.some((m) => m.startsWith("Story: Check out / A payment never exceeds the balance")), "a rule that does not use the price is not flagged");
-
-    // Across specs: a change to a library definition flags the rules that use it,
-    // through a namespace beside a local namesake, and past a comment that hides a namesake.
-    const libChanged = (root: string, lib: string) => {
-      for (const spec of readSpecs(root)) acceptReviews(root, spec);
-      fs.writeFileSync(path.join(root, "spec/lib.md"), lib);
-      return pendingItems(root);
-    };
-    const flagged = libChanged(fixtures(["lib", "shop"]), read("vibestack/fixtures/lib.md").replace("acc + x)", "x + acc)"));
-    assert.ok(flagged.includes("Story: Fill a cart / A cart holds lines: model changed through total (spec/lib.md: Sums / The total of a list)"), flagged.join("\n"));
-    const names = (quint: string) => ruleSpec(quint, "Identity", "Names", "Rules");
-    const namespaced = libChanged(libAndUse(names("pure def identity(n: int): int = n"), names('import lib as L from "./lib"\npure def identity(n: int): int = 0\npure def lawIdentity(n: int): bool = L::identity(n) == n')),
-      names("pure def identity(n: int): int = n + 0"));
-    assert.ok(namespaced.some((item) => item.includes("model changed through") && item.includes("identity")), namespaced.join("\n"));
-    const lib = ruleSpec("pure def value(n: int): int = n + 1", "Imported", "Names", "Rules");
-    const hidden = libChanged(libAndUse(lib, `# Use\n\n## Rules\n\n### Local\n\n${F}quint\nimport lib.* from "./lib"\n/*\npure def value(n: int): int = 0\n*/\npure def other(n: int): int = n\n${F}\n\n### Uses imported value\n\n${F}quint\npure def lawValue(n: int): bool = value(n) > n\n${F}\n`),
-      lib.replace("n + 1", "n + 2"));
-    assert.ok(hidden.some((item) => item.startsWith("Rules / Uses imported value: model changed through") && item.includes("value")), hidden.join("\n"));
-
-    // The //@ lines of hand-written code: changed, new, and gone, whether the file loses them or is deleted.
-    const contract = () => pendingContracts(root).map((p) => `${p.where}: ${p.status}`);
-    assert.deepEqual(contract(), []);
-    edit("src/ledger.ts", (s) => s.replace("  //@ ensures \\result >= 0\n", ""));
-    fs.writeFileSync(path.join(root, "src/extra.ts"), ONE);
-    assert.deepEqual(contract(), ["src/extra.ts: new contract", "src/ledger.ts: contract changed"]);
-    acceptContracts(root);
-    edit("src/ledger.ts", (s) => s.replace(/^.*\/\/@.*\n/gm, ""));
-    fs.rmSync(path.join(root, "src/extra.ts"));
-    assert.deepEqual(contract(), ["src/extra.ts: contract removed", "src/ledger.ts: contract removed"]);
-  });
-
-  test("source edited by a test cannot be accepted with a proof of its earlier contents", async () => {
-    const changed = ONE.replace("return 1", "return 2");
-    const root = fixtures(["door"], (f) => {
-      f["src/count.ts"] = ONE;
-      f["package.json"] = JSON.stringify({ scripts: { test: "node --test test/change.test.ts" } });
-      f["test/change.test.ts"] = `${citing("spec/door.md", "Story: Use the door")}import fs from "node:fs";\nimport { test } from "node:test";\ntest("an editor changes source", () => fs.writeFileSync("src/count.ts", ${JSON.stringify(changed)}));\n`;
-    });
-    for (const spec of readSpecs(root)) acceptReviews(root, spec);
-    acceptContracts(root);
-    const ledger = fs.readFileSync(path.join(root, "spec/lock.json"), "utf8");
-    const result = await run(root, "reviews");
-    assert.equal(result.said("review", /^sources changed while the check ran; nothing was accepted/)?.ok, false, result.text);
-    assert.equal(fs.readFileSync(path.join(root, "spec/lock.json"), "utf8"), ledger);
-  });
-
-  test("moving an unchanged contract to another function requires review", () => {
-    const text = `${ONE}//@ pure\nexport function two(): number {\n  return 2;\n}\n`;
-    const root = scratch({ "src/count.ts": text });
-    fs.mkdirSync(path.join(root, "spec"));
-    acceptContracts(root);
-    fs.writeFileSync(path.join(root, "src/count.ts"), text.replace("  //@ ensures \\result === 1\n", "").replace("  return 2;", "  //@ ensures \\result === 1\n  return 2;"));
-    assert.deepEqual(pendingContracts(root).map((p) => p.status), ["contract changed"]);
-  });
-
-  test("accept records a changed story and a changed contract, after which nothing is left to reconcile", async () => {
-    const root = copyOfProject("src/ledger.ts", (s) => s.replace("  //@ ensures order.status === \"Paid\" ==> \\result === 0\n", ""));
-    fs.writeFileSync(path.join(root, "spec/index.md"), read("spec/index.md", EXAMPLE).replace("> get my money back.", "> get all my money back."));
-    const before = await run(root);
-    assert.deepEqual(before.failed, ["review"], before.text);
-    assert.ok(before.said("review", /story changed/) && before.said("review", /src\/ledger\.ts\n\s+contract changed/), before.text);
-    assert.match(before.next, /pnpm accept/);
-    await check(root, "reviews");
-    const after = await run(root);
-    assert.deepEqual(after.failed, [], after.text);
-    assert.equal(after.next, "all green");
-    // The total is the `ensures` of the generated Dafny: three remain after the paid-order clause is removed; loop invariants are not counted.
-    assert.ok(after.said("proof", /^src-ledger\.ts: all 3 obligations proved/), after.text);
-  });
-
-  test("a second check is refused, stale locks are taken over, and cache retention preserves recent branches within its budget", async () => {
-    const root = fixtures(["door"]);
-    const lock = path.join(root, ".spec-cache/lock");
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, `${process.pid}\n`);
-    await assert.rejects(check(root), /another check or accept is running in this project \(process \d+\)/);
-    fs.writeFileSync(lock, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
-    const unused = path.join(root, ".spec-cache/000000000000000000000000.json");
-    fs.writeFileSync(unused, "{}");
-    const recent = path.join(root, `.spec-cache/prove-${"1".repeat(24)}.json.gz`);
-    const expired = path.join(root, `.spec-cache/prove-${"2".repeat(24)}.json.gz`);
-    fs.writeFileSync(recent, "{}");
-    fs.writeFileSync(expired, "{}");
-    const old = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
-    fs.utimesSync(expired, old, old);
-    const { failed, text } = await run(root);
-    assert.deepEqual(failed, ["review"], text);
-    assert.ok(!fs.existsSync(lock), "the lock is released");
-    assert.ok(!fs.existsSync(unused), "an unrecognized cache entry is deleted");
-    assert.ok(!fs.existsSync(expired), "an unused entry past retention is deleted");
-    assert.ok(fs.existsSync(recent), "a recent entry from another branch remains reusable");
-    assert.ok(fs.readdirSync(path.dirname(lock)).length > 0, "the entries it used are kept");
-    const newer = path.join(root, `.spec-cache/prove-${"3".repeat(24)}.json.zst`);
-    fs.writeFileSync(newer, "{}");
-    const file = fs.openSync(recent, "r+");
-    fs.ftruncateSync(file, 256 * 2 ** 20);
-    fs.closeSync(file);
-    const earlier = new Date(Date.now() - 60_000);
-    fs.utimesSync(recent, earlier, earlier);
-    const current = new Set(fs.readdirSync(path.dirname(lock)).filter((name) => name !== path.basename(recent) && name !== path.basename(newer)));
-    collectGarbage({ root, fresh: false, used: current });
-    assert.ok(!fs.existsSync(recent), "the oldest unused entry is evicted to fit the byte budget");
-    assert.ok(fs.existsSync(newer), "a newer alternative remains after the budget is satisfied");
-    for (const name of current) assert.ok(fs.existsSync(path.join(path.dirname(lock), name)), "this check's entries are never evicted");
-  });
-
-  test("a rebuilt packaged command can generate a project from the repository root", async () => {
-    const root = oneRule("packaged", "A packaged value", "pure val answer = 42");
-    const staging = scratch(Object.fromEntries(PACKED.map((file) => [file, read(file)])));
-    // Studio's page is built from the workspace packages it shares with every interface.
-    for (const directory of ["vibestack", "packages", "spec"].filter((d) => fs.existsSync(path.join(project, d))))
-      copySources(path.join(project, directory), path.join(staging, directory));
-    copySources(path.join(project, ".agents/skills"), path.join(staging, ".agents/skills"));
-    const lock = path.join(staging, "vibestack/studio/.spec-cache/lock");
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, `${process.pid}\n`);
-    fs.mkdirSync(path.join(staging, "node_modules"));
-    fs.writeFileSync(path.join(staging, "node_modules/should-not-copy"), "dependencies belong to the scratch install\n");
-    const copy = scratch({ ".gitignore": read(".gitignore") });
-    copySources(staging, copy);
-    const fixture = "vibestack/stories/test/fixtures/gen/index.ts";
-    assert.deepEqual(fs.readFileSync(path.join(copy, fixture)), fs.readFileSync(path.join(project, fixture)));
-    assert.ok(!fs.existsSync(path.join(copy, "vibestack/studio/.spec-cache/lock")));
-    assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
-    assert.equal(read("vibestack/gen/typescript.ts", copy), read("vibestack/gen/typescript.ts"));
-    for (const directory of ["vibestack/studio", ...fs.readdirSync(path.join(copy, "packages")).map((name) => `packages/${name}`)])
-      for (const output of ["gen", "dist", "generated", "node_modules", ".spec-cache", ".cache", ".vibe", ".turbo", ".alchemy", ".wrangler", "storybook-static"])
-        assert.ok(!fs.existsSync(path.join(copy, directory, output)), `${directory}/${output} is produced by the scratch build`);
-    const modulesManifest = path.join(nodeModules, ".modules.yaml");
-    assert.ok(fs.existsSync(modulesManifest), "The packaged command selftest needs a pnpm workspace install. Run pnpm install.");
-    const { parse: parseYaml } = await import("yaml");
-    const storeDir = (parseYaml(fs.readFileSync(modulesManifest, "utf8")) as { storeDir?: unknown } | null)?.storeDir;
-    assert.ok(typeof storeDir === "string" && path.isAbsolute(storeDir), `Missing absolute pnpm store path in ${modulesManifest}`);
-    const installEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase().replaceAll("-", "_") !== "npm_config_store_dir"));
-    installEnv.npm_config_store_dir = storeDir;
-    const dependencies = await exec(process.platform === "win32" ? "pnpm.cmd" : "pnpm",
-      ["install", "--offline", "--frozen-lockfile", "--ignore-scripts"], copy, installEnv);
-    assert.equal(dependencies.status, 0, dependencies.stdout + dependencies.stderr);
-    const page = path.join(copy, "vibestack/studio/dist/page");
-    const pageFiles = (directory: string) => fs.readdirSync(directory, { recursive: true, encoding: "utf8" })
-      .filter((file) => fs.statSync(path.join(directory, file)).isFile()).sort()
-      .map((file) => ({ file: file.split(path.sep).join("/"), bytes: fs.readFileSync(path.join(directory, file)) }));
-    const studio = await exec(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["all", "vibestack-studio#build"], copy, { ...process.env, TURBO_CACHE: "local:rw" });
-    assert.equal(studio.status, 0, studio.stdout + studio.stderr);
-    const currentPage = pageFiles(page);
-    const stale = ["assets/stale-bundle.js", "assets/stale-style.css", "removed-public.txt"];
-    for (const file of stale) {
-      fs.mkdirSync(path.dirname(path.join(page, file)), { recursive: true });
-      fs.writeFileSync(path.join(page, file), "obsolete build output\n");
-    }
-    const built = await exec(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["run", "build"], copy, { ...process.env, TURBO_CACHE: "local:rw" });
-    assert.equal(built.status, 0, built.stdout + built.stderr);
-    assert.match(stripVTControlCharacters(built.stdout), /^(?:vibestack-studio:build: |::group::vibestack-studio:build\r?\n)cache hit\b/m);
-    assert.deepEqual(stale.filter((file) => fs.existsSync(path.join(page, file))), stale);
-    const script = path.join(copy, "dist/spec.js");
-    fs.chmodSync(script, 0o755);
-    const generated = await exec(process.platform === "win32" ? process.execPath : script,
-      [...(process.platform === "win32" ? [script] : []), "gen", root], copy);
-    assert.equal(generated.status, 0, generated.stdout + generated.stderr);
-    assert.equal((await import(path.join(root, "gen/packaged.ts"))).answer, 42);
-
-    // pnpm exposes transitive executables as regular shims while keeping their package beside the tool's dependency.
-    const consumer = oneRule("arithmetic", "A value equals itself", "pure def lawIdentity(n: int): bool = n == n");
-    const installed = path.join(consumer, "node_modules/vibestack");
-    const archive = path.join(copy, "toolchain.tgz");
-    const packed = await exec(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["pack", "--config.ignore-scripts=true", "--out", archive], copy);
-    assert.equal(packed.status, 0, packed.stdout + packed.stderr);
-    fs.mkdirSync(installed, { recursive: true });
-    const unpacked = await exec("tar", ["-xzf", archive, "--strip-components", "1", "-C", installed], copy);
-    assert.equal(unpacked.status, 0, unpacked.stdout + unpacked.stderr);
-    assert.deepEqual(pageFiles(path.join(installed, "dist/studio/dist/page")), currentPage);
-    assert.deepEqual(fs.readdirSync(installed, { recursive: true, encoding: "utf8" }).filter((file) => file.split(path.sep).includes("examples")), [], "an application's toolchain carries no example to check");
-    fs.mkdirSync(path.join(installed, "node_modules"));
-    for (const entry of fs.readdirSync(nodeModules).filter((name) => name !== ".bin"))
-      fs.symlinkSync(path.join(nodeModules, entry), path.join(installed, "node_modules", entry), fs.statSync(path.join(nodeModules, entry)).isDirectory() ? "dir" : "file");
-    const binaries = path.join(consumer, "node_modules/.bin");
-    fs.mkdirSync(binaries, { recursive: true });
-    fs.symlinkSync(path.join(nodeModules, ".pnpm"), path.join(consumer, "node_modules/.pnpm"), "dir");
-    for (const dependency of ["@informalsystems", "typescript"])
-      fs.symlinkSync(path.join(nodeModules, dependency), path.join(consumer, "node_modules", dependency), "dir");
-    const quint = process.platform === "win32" ? "quint.cmd" : "quint";
-    fs.symlinkSync(path.join(nodeModules, ".bin", quint), path.join(binaries, quint), "file");
-    const lsc = path.join(nodeModules, "lemmascript/tools/dist/lsc.js");
-    const shim = path.join(binaries, process.platform === "win32" ? "lsc.cmd" : "lsc");
-    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-    fs.writeFileSync(shim, process.platform === "win32" ? `@"${process.execPath}" "${lsc}" %*\r\n` : `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(lsc)} "$@"\n`);
-    fs.chmodSync(shim, 0o755);
-    const scaffold = scratch({});
-    const initialized = await runCli(path.join(installed, "dist/spec.js"), scaffold, "init");
-    assert.equal(initialized.status, 0, initialized.stdout + initialized.stderr);
-    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", "vibestack/reference/typereferences.md"]) {
-      assert.equal(read(file, scaffold), read(file));
-    }
-    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(scaffold, alias)), path.join(scaffold, ".agents/skills"));
-    assert.ok(!fs.existsSync(path.join(installed, ".claude")));
-    assert.ok(!fs.existsSync(path.join(installed, "CLAUDE.md")));
-    const manifest = JSON.parse(read("package.json", scaffold));
-    for (const field of ["dependencies", "devDependencies"])
-      for (const name of Object.keys(manifest[field])) manifest[field][name] = JSON.parse(fs.readFileSync(path.join(nodeModules, name, "package.json"), "utf8")).version;
-    const sourceManifest = JSON.parse(read("package.json"));
-    const dependencyDirectories = Object.keys(sourceManifest.dependencies).map((name) => {
-      const directory = fs.realpathSync(path.join(nodeModules, name));
-      manifest.pnpm.overrides[`${sourceManifest.name}@${sourceManifest.version}>${name}`] = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8")).version;
-      return directory;
-    });
-    dependencyDirectories.push(...Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).map((name) => fs.realpathSync(path.join(nodeModules, name))));
-    const visited = new Set<string>();
-    for (const directory of dependencyDirectories) {
-      if (visited.has(directory)) continue;
-      visited.add(directory);
-      const pkg = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
-      const modules = path.resolve(directory, ...pkg.name.split("/").map(() => ".."));
-      for (const name of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
-        const file = path.join(modules, name, "package.json");
-        if (!fs.existsSync(file) && name in (pkg.optionalDependencies ?? {})) continue;
-        assert.ok(fs.existsSync(file), `${pkg.name}@${pkg.version}: installed dependency ${name} is missing`);
-        const dependency = JSON.parse(fs.readFileSync(file, "utf8"));
-        manifest.pnpm.overrides[`${pkg.name}@${pkg.version}>${name}`] = dependency.name === name ? dependency.version : `npm:${dependency.name}@${dependency.version}`;
-        dependencyDirectories.push(fs.realpathSync(path.dirname(file)));
-      }
-    }
-    manifest.devDependencies.vibestack = `file:${archive}`;
-    fs.writeFileSync(path.join(scaffold, "package.json"), JSON.stringify(manifest));
-    fs.writeFileSync(path.join(scaffold, ".agents/skills/sync/SKILL.md"), "My installed project instructions.\n");
-    for (const alias of [...harnessSkillPaths, "CLAUDE.md", ".claude/settings.json"]) fs.unlinkSync(path.join(scaffold, alias));
-    const reinstalled = await exec(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["install", "--prefer-offline", "--ignore-workspace", `--config.cache-dir=${scratch({})}`], scaffold);
-    assert.equal(reinstalled.status, 0, reinstalled.stdout + reinstalled.stderr);
-    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(scaffold, alias)), path.join(scaffold, ".agents/skills"));
-    assert.equal(fs.readlinkSync(path.join(scaffold, "CLAUDE.md")), "AGENTS.md");
-    assert.equal(fs.realpathSync(path.join(scaffold, ".claude/settings.json")), path.join(scaffold, ".agents/claude-settings.json"));
-    assert.equal(read(".agents/skills/sync/SKILL.md", scaffold), "My installed project instructions.\n");
-    assert.ok(!fs.existsSync(path.join(consumer, "node_modules/lemmascript")));
-    const checked = await runCli(path.join(installed, "dist/spec.js"), consumer, "check", "--json");
-    const proof = answer(checked.stdout).results.find((result: Result) => result.stage === "proof");
-    assert.ok(proof?.ok, checked.stdout + checked.stderr);
-    assert.match(proof.summary, /all 1 obligations proved/);
-
-    const shared = path.join(consumer, ".formal-actions");
-    const api = await exec(process.execPath, ["--input-type=module", "--eval", `
-      import { check, withFormalCache } from "vibestack/formal";
-      const { results } = await withFormalCache(${JSON.stringify(shared)}, () => check(process.cwd()));
-      console.log(JSON.stringify(results.find((result) => result.stage === "proof")));
-    `], consumer);
-    assert.equal(api.status, 0, api.stderr);
-    assert.deepEqual(JSON.parse(api.stdout), proof);
-    assert.ok(fs.readdirSync(shared).some(isActionEntry), "the packed check keeps its formal actions in the caller's shared cache");
-  });
-
-  test("owner generation mirrors the same artifact as the whole tree, into its companions too, and checks its dependency closure", async () => {
+  test("owner generation mirrors the same artifact as the whole tree and checks its dependency closure", async () => {
     const root = toolchain(scratch({
-      "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" } }),
-      "packages/plugin-target/package.json": JSON.stringify({ name: "@repo/target" }),
+      "package.json": PACKAGE["package.json"],
+      "packages/target/package.json": JSON.stringify({ name: "@repo/target" }),
       "packages/other/package.json": JSON.stringify({ name: "@repo/other" }),
       "spec/index.md": "# Project",
       "spec/target/index.md": ruleSpec('import lib.* from "../lib"\npure val targetValue = baseValue'),
@@ -3500,7 +2804,7 @@ function eachCheck() {
     linkDuringGeneration("install-during-full-generation");
     const all = await runCli(script, root, "gen");
     assert.equal(all.status, 0, all.stdout + all.stderr);
-    const target = path.join(root, "packages/plugin-target/gen");
+    const target = path.join(root, "packages/target/gen");
     const outputs = () => fs.readdirSync(target).sort().map((name) => [name, fs.readFileSync(path.join(target, name), "utf8")]);
     const expected = outputs();
     const unrelated = path.join(root, "packages/other/gen/other.ts");
@@ -3537,139 +2841,16 @@ function eachCheck() {
     assert.deepEqual(outputs(), expected);
 
     const mapped = toolchain(scratch({
-      "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" }, specCompanions: { target: ["packages/target-client"] } }),
+      "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" } }),
       "packages/plugin-target/package.json": JSON.stringify({ name: "@repo/target" }),
-      "packages/target-client/package.json": JSON.stringify({ name: "@repo/target-client" }),
       "packages/target/package.json": JSON.stringify({ name: "@repo/conventional" }),
       "spec/index.md": "# Project",
-      "spec/target/index.md": ruleSpec(COUNTER),
+      "spec/target/index.md": ruleSpec("pure val targetValue = 1"),
     }), "quint", "lsc");
     const mappedGen = await runCli(path.join(mapped, "vibestack/spec.ts"), mapped, "gen", "--owner", "target");
     assert.equal(mappedGen.status, 0, mappedGen.stdout + mappedGen.stderr);
     assert.ok(fs.existsSync(path.join(mapped, "packages/plugin-target/gen/target.ts")));
     assert.ok(!fs.existsSync(path.join(mapped, "packages/target/gen")));
-    // SPEC.md, "One spec tree": a companion gets its owner's gen/, and every stage reads its code.
-    assert.equal(fs.readFileSync(path.join(mapped, "packages/target-client/gen/target.ts"), "utf8"), fs.readFileSync(path.join(mapped, "packages/plugin-target/gen/target.ts"), "utf8"));
-    assert.deepEqual(codeDirs(mapped), ["", "packages/plugin-target/", "packages/target-client/"]);
-    // Each package's Effect adapter names its Machine under its own package, so the owner's and the companion's never share a key.
-    assert.match(fs.readFileSync(path.join(mapped, "packages/plugin-target/gen/target.effect.vibe"), "utf8"), /key = "@repo\/target\/spec\/target\/index\.md#Machine"/);
-    assert.match(fs.readFileSync(path.join(mapped, "packages/target-client/gen/target.effect.vibe"), "utf8"), /key = "@repo\/target-client\/spec\/target\/index\.md#Machine"/);
-    // A companion list that is not a map of areas to workspace directories, or that gives a directory two roles, is refused.
-    const declaring = (specCompanions: unknown, specOwners: Record<string, string> = {}) => scratch({ "package.json": JSON.stringify({ name: "@repo/root", specOwners, specCompanions }) });
-    assert.throws(() => specCompanionPaths(declaring(["packages/target-client"]), "target"), /specCompanions must map spec areas to lists of workspace directories/);
-    assert.throws(() => specCompanionPaths(declaring({ target: [] }), "target"), /specCompanions\.target must list workspace directories under apps\/ or packages\//);
-    assert.throws(() => specCompanionPaths(declaring({ target: ["lib/target-client"] }), "target"), /specCompanions\.target must list workspace directories under apps\/ or packages\//);
-    assert.throws(() => specCompanionPaths(declaring({ target: ["packages/shared"], other: ["packages/shared"] }), "target"), /assigns packages\/shared to more than one spec area/);
-    assert.throws(() => specCompanionPaths(declaring({ target: ["packages/plugin-other"] }, { other: "packages/plugin-other" }), "target"), /assigns packages\/plugin-other to more than one spec area or also owns an area/);
-    assert.deepEqual(specCompanionPaths(declaring({ target: ["packages/target-client"] }), "other"), []);
-  });
-
-  test("the command line checks, generates and watches a project directory from its parent", async () => {
-    const script = path.join(project, "vibestack/spec.ts");
-    const cli = (root: string, ...args: string[]) => runCli(script, root, ...args);
-    const oldNode = await exec(process.execPath, ["--import", "data:text/javascript,Object.defineProperty(process.versions,'node',{value:'24.15.0'})", script, "gen"], scratch({}));
-    assert.equal(oldNode.status, 1, oldNode.stdout + oldNode.stderr);
-    assert.match(oldNode.stderr, /spec needs Node 26 or later/);
-    const parent = scratch({});
-    const root = path.join(parent, "a project");
-    fs.mkdirSync(root);
-    const blank = scratch({ "spec/index.md": "" });
-    assert.equal((await cli(blank, "new")).status, 0);
-    assert.match(fs.readFileSync(path.join(blank, "spec/index.md"), "utf8"), /## Story:/);
-    assert.equal((await cli(blank, "new")).status, 1);
-    assert.equal((await cli(blank, "new", "area/child")).status, 0);
-    assert.ok(fs.existsSync(path.join(blank, "spec/area/child/index.md")));
-    assert.equal((await cli(blank, "new", "../escape")).status, 1);
-    fs.writeFileSync(path.join(blank, "spec/conflict.md"), "");
-    assert.equal((await cli(blank, "new", "conflict")).status, 1);
-    assert.equal(fs.existsSync(path.join(blank, "spec/conflict")), false);
-    assert.equal((await cli(root, "new", "Tally")).status, 1);
-    const namedSrc = scratch({});
-    assert.equal((await cli(namedSrc, "new", "src")).status, 0);
-    assert.ok(fs.existsSync(path.join(namedSrc, "spec/src/index.md")), "the unified ledger leaves src available as a spec name");
-    assert.equal((await cli(root, "new", "tally")).status, 0);
-    assert.match((await cli(root, "new", "tally")).stderr, /spec\/tally\/index\.md already exists/);
-    const missing = await cli(root, "accept", "unprovd");
-    assert.equal(missing.status, 1);
-    assert.match(missing.stderr, /not an existing project directory/);
-    assert.equal((await cli(root, "accept", "--unprovd")).status, 2);
-    assert.equal((await cli(root, "check", "--everything")).status, 2);
-    // The starter spec passes every stage but review, and proves without a proof file.
-    const checked = answer((await cli(parent, "check", "a project", "--json")).stdout);
-    assert.deepEqual([...new Set(checked.results.filter((r: Result) => !r.ok).map((r: Result) => r.stage))], ["review"], JSON.stringify(checked, null, 2));
-    for (const stage of ["model", "always", "sometimes", "replay", "proof"]) assert.ok(checked.results.some((r: Result) => r.stage === stage && r.ok), stage);
-    assert.match(checked.next, /pnpm accept/);
-    assert.ok(fs.existsSync(path.join(root, "gen/tally.ts")));
-    assert.ok(!fs.existsSync(path.join(parent, "gen")));
-    const accepted = await cli(parent, "accept", root);
-    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
-    assert.ok(fs.existsSync(path.join(root, "spec/lock.json")));
-    assert.ok(!fs.existsSync(path.join(parent, "spec")));
-    assert.equal((await cli(parent, "gen", root)).status, 0);
-    fs.renameSync(path.join(root, "spec/tally"), path.join(root, "spec/counter"));
-    assert.equal((await cli(parent, "gen", root)).status, 0);
-    assert.ok(fs.existsSync(path.join(root, "gen/counter.ts")));
-    assert.ok(!fs.readdirSync(path.join(root, "gen")).some((file) => file.startsWith("tally.")));
-    fs.renameSync(path.join(root, "spec/counter"), path.join(root, "spec/tally"));
-    const lock = path.join(root, ".spec-cache/lock");
-    fs.writeFileSync(lock, `${process.pid}\n`);
-    const blocked = await cli(parent, "gen", root);
-    assert.equal(blocked.status, 1);
-    assert.match(blocked.stderr, /another check or accept is running/);
-    fs.rmSync(lock);
-    fs.appendFileSync(path.join(root, "spec/tally/index.md"), `\n### Broken\n\n${F}quint\npure def\n${F}\n`);
-    const lenient = await cli(parent, "gen", "--if-valid", root);
-    assert.equal(lenient.status, 0, lenient.stderr);
-    assert.match(lenient.stdout, /^note: gen\/ was not generated/);
-    assert.equal((await cli(parent, "gen", root)).status, 1);
-    assert.equal((await cli(root, "gen")).status, 1);
-    for (const target of ["missing", path.join(root, "spec/tally/index.md")]) {
-      const invalid = await cli(parent, "check", target);
-      assert.equal(invalid.status, 1);
-      assert.match(invalid.stderr, /not an existing project directory/);
-    }
-    assert.equal((await cli(parent, "check", root, parent)).status, 2);
-
-    const watchedRoot = path.join(parent, "watched project");
-    fs.mkdirSync(watchedRoot);
-    assert.equal((await cli(parent, "init", watchedRoot)).status, 0);
-    const { said, checks, waitFor, stop } = watching(watchedRoot, parent);
-    try {
-      await waitFor(() => checks() >= 1);
-      fs.writeFileSync(path.join(watchedRoot, "spec/index.md"), ruleSpec("pure val watchedValue = 1", "Value", "Watched"));
-      const generated = path.join(watchedRoot, "gen/index.ts");
-      await waitFor(() => fs.existsSync(generated) && fs.readFileSync(generated, "utf8").includes("export const watchedValue"));
-      await waitFor(() => checks() >= 2);
-      assert.equal((await import(generated)).watchedValue, 1);
-      assert.ok(!fs.existsSync(path.join(parent, "gen")));
-      const runs = checks();
-      fs.mkdirSync(path.join(watchedRoot, "spec/app"));
-      fs.writeFileSync(path.join(watchedRoot, "spec/app/index.md"), "");
-      await waitFor(() => checks() > runs);
-      fs.mkdirSync(path.join(watchedRoot, "apps/app"), { recursive: true });
-      const manifest = path.join(watchedRoot, "apps/app/package.json");
-      fs.writeFileSync(manifest, '{"name":');
-      await waitFor(() => said.output.includes(`${manifest}: Unexpected end of JSON input`));
-      fs.writeFileSync(manifest, '{"name":"watched-app","type":"module"}');
-      await waitFor(() => said.output.includes("apps/app: skipped: there is no tsconfig.json"));
-      said.output = "";
-      fs.writeFileSync(path.join(watchedRoot, "apps/app/tsconfig.json"), '{"compilerOptions":{"unknownOption":true}}');
-      await waitFor(() => said.output.includes("apps/app: application does not fit the generated contract"));
-      assert.match(said.output, /Unknown compiler option 'unknownOption'/);
-      // Any file a stage reads starts a run, not only a spec, source or configuration: a recorded trace, a page, a stylesheet, and one removed.
-      for (const [file, change] of [["test/traces/index.jsonl", "{}\n"], ["test/traces/index.jsonl", "{}\n{}\n"], ["index.html", "<!doctype html>\n"], ["apps/app/style.css", "a {}\n"], ["index.html", undefined]] as const) {
-        await waitFor(() => said.output.trimEnd().endsWith("Ctrl-C to stop)"));
-        const before = checks();
-        if (change === undefined) fs.rmSync(path.join(watchedRoot, file));
-        else {
-          fs.mkdirSync(path.dirname(path.join(watchedRoot, file)), { recursive: true });
-          fs.writeFileSync(path.join(watchedRoot, file), change);
-        }
-        await waitFor(() => checks() > before);
-      }
-    } finally {
-      await stop();
-    }
   });
 
   test("a fence of any length or kind holds prose, and closes only with its own kind and length", () => {
@@ -3684,16 +2865,22 @@ function eachCheck() {
   const bumpHeader = "lemma bump_ensures(c: C, k: int)\n  ensures (inv(c) ==> canBump(c, k) ==> alwaysNonNegative(bump(c, k)))\n  ensures (inv(c) ==> canBump(c, k) ==> alwaysBumpsNonNegative(bump(c, k)))\n{\n";
   const magic = (proof?: string) => fixtures(["magic"], (f) => { if (proof !== undefined) f["spec/magic.proof.dfy"] = proof; });
 
-  test("a proof file reaches the standard library only by the names the generated code uses, and the tools' library only by its own", () => {
+  test("a proof file reaches Std only by the tools' own Std.Collections.Seq, added where the unit uses it, and the tools' library only by its own", () => {
     const lib = fs.readFileSync(LIB_FILE, "utf8");
     const gen = "function f(xs: seq<int>): bool\n{\n  Std.Collections.Seq.All(xs, (x: int) => x > 0)\n}\n\nlemma f_ensures(xs: seq<int>)\n  ensures (f(xs) == true)\n{\n}\n";
     const header = "lemma f_ensures(xs: seq<int>)\n  ensures (f(xs) == true)\n{\n";
-    const spliced = (body: string) => splice(gen, { proof: { file: "p.dfy", text: `${header}${body}\n}\n` }, axioms: [], lib }).dfy;
-    // Std.Ordinal.TimesIncreasingOnLeft is a false {:axiom}; dafny audit reports it only against the library's own file.
-    assert.throws(() => spliced("  Std.Ordinal.TimesIncreasingOnLeft(0, 0, 0);"), /p\.dfy:4: `Std\.Ordinal\.TimesIncreasingOnLeft` is not allowed[^\n]*\(Std\.Collections\.Seq\.All\)/);
+    const spliced = (body: string) => splice(gen, { proof: { file: "p.dfy", text: `${header}${body}\n}\n` }, axioms: [], lib });
+    assert.throws(() => spliced("  Std.Ordinal.TimesIncreasingOnLeft(0, 0, 0);"), /p\.dfy:4: `Std\.Ordinal\.TimesIncreasingOnLeft` is not allowed: of Dafny's standard library the tools supply only Std\.Collections\.Seq\.Filter, Std\.Collections\.Seq\.FoldLeft, Std\.Collections\.Seq\.All$/);
     assert.throws(() => spliced("  ProofLib.Seq.LemmaFlattenConcat<int>([], []);"), /`ProofLib\.Seq\.LemmaFlattenConcat` is not a lemma or function of vibestack\/proof\/lib\.dfy/);
     assert.throws(() => spliced("  assert (xs).Std.Ordinal == 0;"), /`Std` may only begin a name/);
-    assert.ok(spliced("  assert Std.Collections.Seq.All(xs, (x: int) => x > 0) == f(xs);\n  ProofLib.FilterNil((x: int) => true, []);").includes("ProofLib.FilterNil"));
+    assert.throws(() => splice(gen, { proof: { file: "p.dfy", text: `${header}}\nlemma Std()\n{\n}\n` }, axioms: [] }), /lemma Std: the name is already declared/);
+    const { dfy, regions } = spliced("  assert Std.Collections.Seq.FoldLeft((a: int, x: int) => a + x, 0, xs) >= 0 || true;\n  ProofLib.FilterNil((x: int) => true, []);");
+    assert.ok(dfy.includes("ProofLib.FilterNil"));
+    const module = dfy.split("\n").indexOf("module Std.Collections.Seq {");
+    assert.deepEqual(regions.slice(module, module + 2), [{ def: "Std", generated: false }, { def: "Std", generated: false }]);
+    assert.match([...readVerdict(`p.dfy(${module + 6},0): Error: assertion might not hold\n\nDafny program verifier finished with 1 verified, 1 error\n`, dfy, "p.dfy", regions).errors].join("\n"), /^Std \(p\.dfy:\d+\) does not verify: assertion might not hold: .*; a lemma that is not generated must prove$/);
+    assert.ok(!splice(gen.replaceAll("Std.Collections.Seq.All(xs, (x: int) => x > 0)", "true"), { axioms: [] }).dfy.includes("module Std"));
+    assert.equal(splice(gen, { axioms: [] }).dfy.split("\n").filter((l) => l === "module Std.Collections.Seq {").length, 1);
   });
 
   test("a failure is charged to the definition it is in, by where the tools put each line, not by reading the text back", () => {
@@ -3846,6 +3033,1254 @@ function eachCheck() {
   });
 }
 
+function eachCheck() {
+  before(async () => {
+    for (const file of ["spec/index.md", "src", "test"]) fs.cpSync(path.join(EXAMPLE, file), path.join(pristine, file), { recursive: true });
+    for (const [file, text] of Object.entries(PACKAGE)) fs.writeFileSync(path.join(pristine, file), text);
+    fs.symlinkSync(nodeModules, path.join(pristine, "node_modules"), "dir");
+    for (const spec of readSpecs(pristine)) acceptReviews(pristine, spec);
+    acceptContracts(pristine);
+    const began = Date.now() - 1000;
+    const pristineCheck = await check(pristine);
+    assert.equal(pristineCheck.ok, true, pristineCheck.results.map(show).join("\n"));
+    for (const name of unused(pristine, began)) fs.rmSync(path.join(pristine, ".spec-cache", name));
+  });
+  for (const [shard, tests] of Object.entries(SHARDS)) describe(shard, { concurrency: LANES }, tests);
+
+  test("install creates ignored agent aliases inside the checkout and recreates them on reinstall", () => {
+    const { packageManager, scripts } = JSON.parse(read("package.json"));
+    const hook = "pnpm:devPreinstall";
+    const root = scratch({
+      "package.json": JSON.stringify({ name: "skills", packageManager, scripts: { [hook]: scripts[hook] } }),
+      "vibestack/skill-links.ts": read("vibestack/skill-links.ts"),
+      "AGENTS.md": "Project instructions\n",
+      ".gitignore": `${scaffoldedIgnores.join("\n")}\n`,
+      ".agents/skills/project/SKILL.md": "Project skill\n",
+      ".agents/claude-settings.json": read(".agents/claude-settings.json"),
+    });
+    const home = scratch({ ".agents/skills/personal/SKILL.md": "Personal skill\n" });
+    const cache = process.env.XDG_CACHE_HOME ?? process.env.LOCALAPPDATA
+      ?? path.join(os.homedir(), process.platform === "win32" ? "AppData/Local" : ".cache");
+    const env = { ...process.env, HOME: home, USERPROFILE: home, COREPACK_HOME: process.env.COREPACK_HOME ?? path.join(cache, "node/corepack") };
+    const install = () => {
+      const result = spawnSync("pnpm", ["install", "--offline", "--ignore-workspace"], { cwd: root, encoding: "utf8", env });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      return `${result.stdout}\n${result.stderr}`;
+    };
+    const git = (args: string[]) => {
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      return result.stdout.trim().split("\n").filter(Boolean);
+    };
+    install();
+    assert.ok(fs.lstatSync(path.join(root, ".agents/skills/project")).isDirectory());
+    for (const alias of harnessSkillPaths) {
+      assert.equal(fs.realpathSync(path.join(root, alias)), path.join(root, ".agents/skills"));
+      assert.equal(path.isAbsolute(fs.readlinkSync(path.join(root, alias))), false);
+    }
+    assert.equal(fs.readlinkSync(path.join(root, "CLAUDE.md")), "AGENTS.md");
+    assert.equal(fs.realpathSync(path.join(root, ".claude/settings.json")), path.join(root, ".agents/claude-settings.json"));
+    git(["init", "--quiet"]);
+    const generated = ["CLAUDE.md", ".claude/settings.json", ...harnessSkillPaths];
+    assert.deepEqual(git(["check-ignore", "--", ...generated]).sort(), generated.sort());
+    assert.deepEqual(git(["ls-files", "--others", "--exclude-standard", "--", ".agents/skills"]), [".agents/skills/project/SKILL.md"]);
+    for (const alias of [...harnessSkillPaths, "CLAUDE.md", ".claude/settings.json"]) fs.unlinkSync(path.join(root, alias));
+    install();
+    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(root, alias)), path.join(root, ".agents/skills"));
+    assert.equal(read("CLAUDE.md", root), "Project instructions\n");
+
+    const conflict = path.join(root, ".cursor/skills/project");
+    fs.unlinkSync(path.join(root, ".cursor/skills"));
+    fs.mkdirSync(conflict, { recursive: true });
+    fs.writeFileSync(path.join(conflict, "SKILL.md"), "My Cursor skill\n");
+    const redirected = path.join(root, ".t3");
+    fs.unlinkSync(path.join(redirected, "skills"));
+    fs.rmdirSync(redirected);
+    fs.symlinkSync(home, redirected, "dir");
+    const diagnostics = install();
+    assert.ok(diagnostics.includes(conflict));
+    assert.ok(diagnostics.includes(redirected));
+    assert.equal(fs.readFileSync(path.join(conflict, "SKILL.md"), "utf8"), "My Cursor skill\n");
+    assert.equal(read(".agents/skills/project/SKILL.md", root), "Project skill\n");
+    assert.deepEqual(fs.readdirSync(home).filter((name) => name === "skills" || name === ".agents" || harnessSkillPaths.some((alias) => name === alias.split("/")[0])), [".agents"]);
+    assert.equal(read(".agents/skills/personal/SKILL.md", home), "Personal skill\n");
+  });
+
+  test("init exposes every skill, preserves local instructions and refreshes its marked procedure", () => {
+    const root = scratch({ "AGENTS.md": "mine\n", "package.json": `{"scripts":{"check":"mine"}}` });
+    const added = init(root);
+    const agents = path.join(root, "AGENTS.md");
+    const claude = path.join(root, "CLAUDE.md");
+    const expected = `mine\n\n<!-- vibestack:start -->\n${read("AGENTS.md").trim()}\n<!-- vibestack:end -->\n`;
+    assert.equal(fs.readFileSync(agents, "utf8"), expected);
+    const typeReference = ".agents/skills/typescript-best-practices/references/typereferences.md";
+    assert.ok(expected.includes(`](${typeReference})`));
+    assert.equal(read(typeReference, root), read(typeReference));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).scripts, {
+      check: "mine", "spec:check": "spec check", dev: "spec studio", studio: "spec studio", gen: "spec gen", accept: "spec accept", new: "spec new", build: "vibelang", test: "vitest run", postinstall: "vibestack link",
+    });
+    const ignoreLines = (file: string) => read(".gitignore", file).trim().split("\n").filter((line) => line && !line.startsWith("#")).sort();
+    assert.deepEqual(ignoreLines(root), [...scaffoldedIgnores].sort());
+    const skills = fs.readdirSync(path.join(project, ".agents/skills"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+    const skillFiles = filesUnder(project, ".agents/skills").filter((file) => path.basename(file) !== ".DS_Store");
+    assert.deepEqual(filesUnder(root, ".agents/skills"), skillFiles);
+    for (const file of skillFiles) {
+      assert.deepEqual(fs.readFileSync(path.join(root, file)), fs.readFileSync(path.join(project, file)), file);
+    }
+    for (const dir of [project, root]) {
+      for (const name of skills) {
+        const canonical = path.join(dir, `.agents/skills/${name}`);
+        assert.ok(fs.lstatSync(canonical).isDirectory());
+        assert.equal(read(`.agents/skills/${name}/SKILL.md`, dir), read(`.agents/skills/${name}/SKILL.md`));
+      }
+    }
+    for (const relative of harnessSkillPaths) {
+      const alias = path.join(root, relative);
+      assert.ok(!path.isAbsolute(fs.readlinkSync(alias)));
+      assert.equal(fs.realpathSync(alias), path.join(root, ".agents/skills"));
+    }
+    assert.equal(fs.realpathSync(path.join(root, ".claude/settings.json")), path.join(root, ".agents/claude-settings.json"));
+    assert.ok(added.includes("tsconfig.json"), added.join());
+    assert.equal(fs.readlinkSync(claude), "AGENTS.md");
+    assert.equal(fs.readFileSync(claude, "utf8"), expected);
+    assert.deepEqual(init(root), []);
+    fs.unlinkSync(claude);
+    fs.writeFileSync(claude, "@AGENTS.md\r\n");
+    assert.deepEqual(init(root), ["CLAUDE.md (symlink to AGENTS.md)"]);
+    assert.equal(fs.readlinkSync(claude), "AGENTS.md");
+    assert.deepEqual(init(root), []);
+    fs.unlinkSync(claude);
+    fs.writeFileSync(claude, "My existing instructions.\n");
+    init(root);
+    assert.equal(fs.readFileSync(claude, "utf8"), "My existing instructions.\n\n@AGENTS.md\n");
+    assert.equal(fs.readFileSync(agents, "utf8"), expected);
+    assert.deepEqual(init(root), []);
+    fs.writeFileSync(path.join(root, ".agents/skills/sync/SKILL.md"), "My sync instructions.\n");
+    const design = path.join(root, ".agents/skills/design");
+    fs.writeFileSync(path.join(design, "SKILL.md"), "My design instructions.\n");
+    assert.deepEqual(init(root), []);
+    assert.equal(read(".agents/skills/sync/SKILL.md", root), "My sync instructions.\n");
+    assert.equal(read(".agents/skills/design/SKILL.md", root), "My design instructions.\n");
+    fs.writeFileSync(path.join(root, typeReference), "My type reference.\n");
+    assert.deepEqual(init(root), []);
+    assert.equal(read(typeReference, root), "My type reference.\n");
+    const patterns = ".agents/skills/typescript-best-practices/references/patterns.md";
+    const prompt = ".agents/skills/architect/references/runner-prompt.md";
+    fs.writeFileSync(path.join(root, patterns), "My TypeScript examples.\n");
+    fs.unlinkSync(path.join(root, prompt));
+    assert.deepEqual(init(root), [prompt]);
+    assert.equal(read(".agents/skills/typescript-best-practices/references/patterns.md", root), "My TypeScript examples.\n");
+    assert.equal(read(".agents/skills/architect/references/runner-prompt.md", root), read(prompt));
+    const otherProject = scratch({});
+    const occupied = scratch({ [path.dirname(prompt)]: "My Architect references.\n" });
+    fs.mkdirSync(path.join(occupied, path.dirname(path.dirname(patterns))), { recursive: true });
+    fs.symlinkSync(otherProject, path.join(occupied, path.dirname(patterns)), "dir");
+    init(occupied);
+    assert.equal(read(path.dirname(prompt), occupied), "My Architect references.\n");
+    assert.equal(fs.readlinkSync(path.join(occupied, path.dirname(patterns))), otherProject);
+    assert.deepEqual(fs.readdirSync(otherProject), []);
+    assert.equal(read(".agents/skills/architect/SKILL.md", occupied), read(".agents/skills/architect/SKILL.md"));
+    assert.deepEqual(init(occupied), []);
+    for (const directory of [".agents", ".agents/skills", ".claude", ".claude/skills"]) {
+      const redirected = scratch({});
+      const link = path.join(redirected, directory);
+      fs.mkdirSync(path.dirname(link), { recursive: true });
+      fs.symlinkSync(otherProject, link, "dir");
+      init(redirected, () => {});
+      assert.equal(fs.readlinkSync(link), otherProject);
+      assert.deepEqual(fs.readdirSync(otherProject), []);
+    }
+    const legacy = scratch({
+      ".claude/skills/sync/SKILL.md": "My existing sync instructions.\n",
+      ".claude/skills/sync/references/local.txt": "My bundled reference.\n",
+      ".claude/skills/local/SKILL.md": "My local skill.\n",
+      ".claude/skills/LICENSE.local": "My skill license.\n",
+      ".claude/settings.json": "{}\n",
+    });
+    fs.mkdirSync(path.join(legacy, ".agents/skills"), { recursive: true });
+    fs.symlinkSync("../../.claude/skills/sync", path.join(legacy, ".agents/skills/sync"), "dir");
+    fs.mkdirSync(path.join(legacy, ".grok"));
+    fs.symlinkSync("../.claude/skills", path.join(legacy, ".grok/skills"), "dir");
+    init(legacy);
+    assert.ok(fs.lstatSync(path.join(legacy, ".agents/skills/sync")).isDirectory());
+    assert.equal(read(".agents/skills/sync/SKILL.md", legacy), "My existing sync instructions.\n");
+    assert.equal(read(".agents/skills/sync/references/local.txt", legacy), "My bundled reference.\n");
+    assert.equal(read(".agents/skills/local/SKILL.md", legacy), "My local skill.\n");
+    assert.equal(read(".agents/skills/LICENSE.local", legacy), "My skill license.\n");
+    assert.equal(read(".claude/settings.json", legacy), "{}\n");
+    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(legacy, alias)), path.join(legacy, ".agents/skills"));
+    assert.deepEqual(init(legacy), []);
+    const conflicting = scratch({
+      ".agents/skills/sync/SKILL.md": "My canonical skill.\n",
+      ".claude/skills/sync/SKILL.md": "My legacy skill.\n",
+      ".claude/skills/sync/references/local.txt": "My legacy reference.\n",
+    });
+    const warnings: string[] = [];
+    init(conflicting, (message) => warnings.push(message));
+    assert.ok(warnings.some((message) => message.includes("Conflicting skill content")));
+    assert.equal(read(".agents/skills/sync/SKILL.md", conflicting), "My canonical skill.\n");
+    assert.equal(read(".claude/skills/sync/SKILL.md", conflicting), "My legacy skill.\n");
+    assert.equal(read(".agents/skills/sync/references/local.txt", conflicting), "My legacy reference.\n");
+    assert.equal(fs.realpathSync(path.join(conflicting, ".claude/skills/design")), path.join(conflicting, ".agents/skills/design"));
+    assert.deepEqual(init(conflicting, () => {}), []);
+    fs.writeFileSync(path.join(conflicting, ".claude/skills/sync/SKILL.md"), "My canonical skill.\n");
+    init(conflicting);
+    assert.equal(fs.realpathSync(path.join(conflicting, ".claude/skills")), path.join(conflicting, ".agents/skills"));
+    assert.deepEqual(init(conflicting), []);
+    const interrupted = scratch({});
+    fs.mkdirSync(path.join(interrupted, ".agents/skills"), { recursive: true });
+    fs.mkdirSync(path.join(interrupted, ".claude"));
+    fs.symlinkSync("../../.claude/skills/sync", path.join(interrupted, ".agents/skills/sync"), "dir");
+    fs.symlinkSync("../.agents/skills", path.join(interrupted, ".claude/skills"), "dir");
+    init(interrupted);
+    assert.ok(fs.lstatSync(path.join(interrupted, ".agents/skills/sync")).isDirectory());
+    assert.equal(read(".agents/skills/sync/SKILL.md", interrupted), read(".agents/skills/sync/SKILL.md"));
+    assert.equal(fs.realpathSync(path.join(interrupted, ".claude/skills")), path.join(interrupted, ".agents/skills"));
+    assert.deepEqual(init(interrupted), []);
+    const legacyRoot = scratch({ ".claude/skills/local/SKILL.md": "My local skill.\n" });
+    fs.mkdirSync(path.join(legacyRoot, ".agents"));
+    fs.symlinkSync("../.claude/skills", path.join(legacyRoot, ".agents/skills"), "dir");
+    init(legacyRoot);
+    assert.ok(fs.lstatSync(path.join(legacyRoot, ".agents/skills")).isDirectory());
+    assert.equal(read(".agents/skills/local/SKILL.md", legacyRoot), "My local skill.\n");
+    assert.equal(fs.realpathSync(path.join(legacyRoot, ".claude/skills")), path.join(legacyRoot, ".agents/skills"));
+    assert.deepEqual(init(legacyRoot), []);
+    fs.writeFileSync(agents, "before\r\n<!-- vibestack:start -->\r\nold instructions\r\n<!-- vibestack:end -->\r\nafter\r\n");
+    init(root);
+    assert.equal(fs.readFileSync(agents, "utf8"), `before\r\n<!-- vibestack:start -->\r\n${read("AGENTS.md").trim().replace(/\r?\n/g, "\r\n")}\r\n<!-- vibestack:end -->\r\nafter\r\n`);
+    assert.deepEqual(init(root), []);
+    for (const invalid of [
+      "<!-- vibestack:start -->\nincomplete\n",
+      "<!-- vibestack:end -->\n<!-- vibestack:start -->\n",
+      "<!-- vibestack:start -->\n<!-- vibestack:end -->\n<!-- vibestack:start -->\n<!-- vibestack:end -->\n",
+    ]) {
+      fs.writeFileSync(agents, invalid);
+      assert.throws(() => init(root), /repair.*markers/);
+      assert.equal(fs.readFileSync(agents, "utf8"), invalid);
+    }
+  });
+
+  test("init sets a package up for a VibeLang shell: compiler and test runner configuration, scripts, the pinned toolchain with one Effect; what the package already has is kept, and a second run adds nothing", () => {
+    const json = (root: string, file: string) => JSON.parse(read(file, root));
+    const pkgManifest = json(project, "package.json");
+    const pins: Record<string, string> = { ...pkgManifest.dependencies, ...pkgManifest.peerDependencies, ...pkgManifest.devDependencies };
+    const pinned = (...names: string[]) => Object.fromEntries(names.map((n) => [n, pins[n]]));
+    const [runtime, tooling] = [["effect", "@effect/platform-node", "vibelang-runtime"], ["vibelang", "vibelang-vite", "vite", "vitest", "@effect/vitest", "@types/node", "@antithesishq/bombadil"]];
+    // VibeLang's packages move together, and with one version of Effect: each is pinned exactly.
+    for (const name of [...runtime, ...tooling].filter((n) => n !== "@types/node")) assert.match(pins[name], /^\d+\.\d+\.\d+$/, name);
+    // A workspace's `catalog:` means nothing in the package `init` writes it into.
+    assert.match(pins["@types/node"], /^\^\d+\.\d+\.\d+$/);
+    const one = { "@effect/platform-node-shared": pins["@effect/platform-node"] };
+    const scripts = { dev: "spec studio", studio: "spec studio", check: "spec check", gen: "spec gen", accept: "spec accept", new: "spec new", build: "vibelang", test: "vitest run", postinstall: "vibestack link" };
+    const ignoreLines = (file: string) => read(".gitignore", file).trim().split("\n").filter((line) => line && !line.startsWith("#")).sort();
+
+    const fresh = scratch({ "package.json": '{"name":"fresh"}' });
+    assert.deepEqual([...new Set(init(fresh).filter((file) => !/^\.[^/]+\/skills(?:\/|$)/.test(file)))].sort(), [
+      "SPEC.md", ".agents/.vibestack-manifest.json", ".agents/claude-settings.json", ".claude/settings.json", "AGENTS.md (Vibestack instructions)", "CLAUDE.md",
+      "tsconfig.json", "vitest.config.ts", "spec/index.md", ".gitignore", "package.json scripts: check, gen, accept, new, studio, dev, build, test, postinstall",
+      `package.json VibeLang toolchain: ${[...runtime, ...tooling].join(", ")} (run pnpm install)`, "package.json packageManager: pnpm@10.24.0", "package.json engines.node: >=26", 'package.json "type": "module"',
+    ].sort());
+    assert.deepEqual(json(fresh, "tsconfig.json"), {
+      compilerOptions: { target: "es2023", module: "nodenext", strict: true, skipLibCheck: true, types: ["node"], rootDir: ".", rootDirs: [".", ".vibe/declarations"], outDir: "dist", noEmitOnError: true, rewriteRelativeImportExtensions: true },
+      include: ["src", "test", "gen/*.ts", "gen/*.vibe"], vibe: { sidecarDir: ".vibe/declarations" },
+    });
+    assert.equal(read("vitest.config.ts", fresh), 'import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n');
+    assert.deepEqual(ignoreLines(fresh), [...scaffoldedIgnores].sort());
+    assert.deepEqual(json(fresh, "package.json"), {
+      name: "fresh", type: "module", packageManager: "pnpm@10.24.0", scripts, engines: { node: `>=${NODE}` },
+      dependencies: pinned(...runtime), devDependencies: pinned(...tooling), pnpm: { overrides: one },
+    });
+    assert.ok(Object.values({ ...json(fresh, "package.json").dependencies, ...json(fresh, "package.json").devDependencies }).every((version) => typeof version === "string" && !/^(catalog|workspace):/.test(version)));
+    assert.deepEqual(init(fresh), []);
+
+    // The placeholder `npm init` writes is no test script; a script, a dependency, an override or an ignored path already there stays.
+    const own = { name: "own", type: "module", scripts: { build: "mine", test: 'echo "Error: no test specified" && exit 1', postinstall: "my-install" }, engines: { node: ">=26" },
+      dependencies: { effect: "mine" }, devDependencies: { vitest: "mine" }, overrides: { "@effect/platform-node-shared": "mine" }, pnpm: { overrides: { other: "mine" } } };
+    const kept = scratch({ "package.json": JSON.stringify(own), "tsconfig.json": "{}\n", "vitest.config.ts": "export default {};\n", ".gitignore": "dist/\n" });
+    const added = init(kept, { mode: "vibelang" });
+    assert.deepEqual([...new Set(added.filter((a) => /^(package\.json|tsconfig|vitest|\.gitignore)/.test(a)))].sort(), [
+      ".gitignore", "package.json scripts: check, gen, accept, new, studio, dev, test, postinstall",
+      `package.json VibeLang toolchain: ${[...runtime, ...tooling].filter((n) => n !== "effect" && n !== "vitest").join(", ")} (run pnpm install)`, "package.json packageManager: pnpm@10.24.0",
+    ].sort());
+    assert.deepEqual([read("tsconfig.json", kept), read("vitest.config.ts", kept)], ["{}\n", "export default {};\n"]);
+    assert.deepEqual(new Set(ignoreLines(kept)), new Set(scaffoldedIgnores));
+    assert.deepEqual(json(kept, "package.json"), {
+      ...own, packageManager: "pnpm@10.24.0", scripts: { ...scripts, build: "mine", postinstall: "my-install && vibestack link" }, dependencies: { ...pinned(...runtime), effect: "mine" }, devDependencies: { ...pinned(...tooling), vitest: "mine" },
+      pnpm: { overrides: { ...one, other: "mine" } },
+    });
+    assert.deepEqual(init(kept, { mode: "vibelang" }), []);
+    const template = scratch({ "package.json": JSON.stringify({ scripts: { "pnpm:devPreinstall": "node vibestack/skill-links.ts" } }) });
+    init(template);
+    assert.equal(json(template, "package.json").scripts.postinstall, undefined);
+    assert.deepEqual(init(template), []);
+    const customInstall = scratch({ "package.json": JSON.stringify({ scripts: { "pnpm:devPreinstall": "my-preinstall" } }) });
+    init(customInstall);
+    assert.equal(json(customInstall, "package.json").scripts["pnpm:devPreinstall"], "my-preinstall");
+    assert.equal(json(customInstall, "package.json").scripts.postinstall, "vibestack link");
+    assert.deepEqual(init(customInstall), []);
+    const workspace = scratch({
+      "package.json": JSON.stringify({
+        name: "workspace-root",
+        private: true,
+        type: "module",
+        packageManager: "pnpm@10.24.0",
+        engines: { node: `>=${NODE}` },
+        scripts: { dev: "spec studio", studio: "spec studio", check: "spec check", gen: "spec gen", accept: "spec accept", new: "spec new", test: "vitest run", postinstall: "vibestack link" },
+      }, null, 2) + "\n",
+      "pnpm-workspace.yaml": "packages:\n  - apps/*\ncatalog:\n  vibelang: 0.0.13\n",
+      ".gitignore": "dist/\n",
+      "tsconfig.json": "{}\n",
+      "vitest.config.ts": 'import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n',
+      "spec/index.md": "# Workspace\n",
+    });
+    const templatePkgBefore = read("package.json", workspace);
+    init(workspace);
+    assert.equal(read("package.json", workspace), templatePkgBefore, "workspace root init leaves template package.json intact");
+    assert.equal(json(workspace, "package.json").scripts.build, undefined, "workspace root init does not add a root vibelang build script");
+    assert.equal(read(".agents/skills/bug-review/SKILL.md", workspace), read(".agents/skills/bug-review/SKILL.md"));
+    assert.deepEqual(init(workspace), []);
+  });
+
+  test("a check remembers its results under the code of the tools it loaded, not their comments, a run of a tool under the version of what it holds, and nothing when they changed as it loaded them", async () => {
+    const root = toolchain(scratch({}), "quint");
+    const touch = `fs.appendFileSync(${JSON.stringify(path.join(root, "vibestack/parse.ts"))}, "\\nexport {};\\n");`;
+    const load = `const { entry, store } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))});`;
+    const remember = 'const at = await entry(".", "simulate", "same", { key: "same" }); store({ root: ".", fresh: false, used: new Set() }, at, 1); console.log(JSON.stringify({ name: at.name, kept: fs.existsSync(at.file) }));';
+    const checked = async (...steps: string[]) => {
+      const r = await exec(process.execPath, ["--input-type=module", "--eval", ['const fs = await import("node:fs");', ...steps].join("\n")], root);
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    const loaded = await checked(load, touch, remember);
+    assert.equal(loaded.kept, true, "a tool changed after a check loaded it leaves that check's results remembered");
+    assert.notEqual((await checked(load, remember)).name, loaded.name, "under the code that computed them, not the code there now");
+    assert.equal((await checked(touch, load, remember)).kept, false, "a tool changed while a check loaded it leaves nothing remembered");
+    const names = 'console.log(JSON.stringify(Object.fromEntries(await Promise.all(["simulate", "tests", "explore", "action"].map(async (stage) => [stage, (await entry(".", stage, "same", { key: "same" })).name])))));';
+    const named = async (tool: string, appended = "\nexport {};\n") => {
+      const before = await checked(load, names);
+      fs.appendFileSync(path.join(root, "vibestack", tool), appended);
+      return { before, after: await checked(load, names) };
+    };
+    const reworded = await named("run.ts", "\n\n// A comment, two lines below the code.\n");
+    assert.deepEqual(reworded.after, reworded.before, "rewording a comment in a tool every stage and every run of a tool rests on keys nothing anew");
+    for (const tool of ["run.ts", "action.ts"]) {
+      const rerun = await named(tool);
+      assert.deepEqual(Object.keys(rerun.before).filter((stage) => rerun.after[stage] !== rerun.before[stage]), ["simulate", "tests", "explore"].filter((stage) => tool === "run.ts" || stage !== "explore"),
+        `a change to the code of ${tool} keys anew every stage that runs it, and no run of a tool, which is kept under the version of what it holds`);
+    }
+    const answering = `const { answeringCode } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))}); console.log(JSON.stringify(answeringCode()));`;
+    const rewritten = async (from: string, to: string) => {
+      const before = await checked(answering);
+      const file = path.join(root, "vibestack/run.ts");
+      fs.writeFileSync(file, read("vibestack/run.ts", root).replace(from, to));
+      return before !== await checked(answering);
+    };
+    assert.deepEqual([
+      await rewritten("const SLOTS = availableParallelism();", "const SLOTS = Math.max(1, availableParallelism());"),
+      await rewritten("export const escapeRegex = (text: string) =>", "export const escapeRegex = (text: string): string =>"),
+    ], [false, true], "the code that decides what a kept run holds leaves out how run.ts schedules programs, and not what it makes of their output");
+    const explained = await checked(load, `const { explainMisses } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))});`,
+      'for (const version of ["4.11.0", "4.11.1"]) store({ root: ".", fresh: false, used: new Set() }, await entry(".", "action", "dafny verify a.dfy", { program: JSON.stringify({ dafny: { version, assemblies: "same" }, z3: "4.12.1" }), args: "[]" }), 1);',
+      'console.log(JSON.stringify(explainMisses(".").misses.filter((m) => m.subject === "dafny verify a.dfy").map((m) => m.changed.map((c) => c.part))));');
+    assert.deepEqual(explained, [["program.dafny.version"]], "the cache names the part of a run's key that changed, down to a value inside the verifier's identity");
+    for (const tool of ["explore.ts", "stories/emit.ts", "design/tokens.ts", "testing/vitest.ts", "testing/check.ts"]) {
+      const { before, after } = await named(tool);
+      assert.equal(after.simulate, before.simulate, `a simulation is not keyed by ${tool}, which it does not run`);
+      assert.notEqual(after.tests, before.tests, `tests may run any of the tools, ${tool} among them`);
+      assert.equal(after.explore !== before.explore, tool === "explore.ts", `an exploration is keyed by the code that explores, not by ${tool} unless it explores`);
+    }
+    const proving = await named("prove.ts");
+    assert.deepEqual([proving.after.tests !== proving.before.tests, proving.after.explore !== proving.before.explore], [true, false], "an exploration is not keyed by a tool it does not run");
+    for (const tool of ["units.ts", "util.ts", "gen/harness.ts", "testing/profile.ts"]) {
+      const { before, after } = await named(tool);
+      assert.notEqual(after.simulate, before.simulate, `a simulation is keyed by ${tool}, which it runs`);
+    }
+    for (const [page, main] of [["runs", 'import "../../vibestack/spec.ts";\n'], ["plain", "export {};\n"]]) {
+      fs.mkdirSync(path.join(root, page, "src"), { recursive: true });
+      fs.writeFileSync(path.join(root, page, "package.json"), "{}\n");
+      fs.writeFileSync(path.join(root, page, "src/main.ts"), main);
+    }
+    const pages = `const { pageInputs } = await import(${JSON.stringify(path.join(root, "vibestack/explore.ts"))}); console.log(JSON.stringify(["runs", "plain"].map((page) => pageInputs(page))));`;
+    const keys = await checked(pages);
+    fs.appendFileSync(path.join(root, "vibestack/review.ts"), "\n// A comment, two lines below the code.\n");
+    const commented = await checked(pages);
+    fs.appendFileSync(path.join(root, "vibestack/review.ts"), "\nexport {};\n");
+    assert.deepEqual([commented, await checked(pages)].map((after) => after.map((key: string, i: number) => key !== keys[i])), [[false, false], [true, false]],
+      "a page that runs one of the tools reads the code of them all, not their comments, and a page that runs none reads none");
+    // A project that vendors the tools in vibestack/ builds them into its own dist/, which may be stale: a page reaching
+    // that build does not follow it as page code, and is keyed by every byte of it.
+    fs.writeFileSync(path.join(root, "package.json"), '{"name":"vibestack","type":"module"}');
+    fs.mkdirSync(path.join(root, "dist"));
+    fs.writeFileSync(path.join(root, "dist/skill-links.js"), 'const alias = import.meta.dirname; export const dir = path.resolve(alias, "../");');
+    fs.writeFileSync(path.join(root, "dist/built-only.js"), "export default 1;");
+    fs.writeFileSync(path.join(root, "runs/src/main.ts"), 'import "../../dist/skill-links.js";');
+    const vendored = await checked(`
+      const { pageInputs } = await import("./vibestack/explore.ts");
+      const key = pageInputs("runs");
+      fs.appendFileSync("dist/skill-links.js", "export const b=1;");
+      console.log(JSON.stringify([typeof key, pageInputs("runs") !== key]));
+    `);
+    assert.deepEqual(vendored, ["string", true], "a page reaching a vendored project's build of the tools is cacheable and keyed by the whole build");
+    fs.renameSync(path.join(root, "vibestack"), path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "dist/skill-links.js"), 'const alias = import.meta.dirname; export const dir = path.resolve(alias, "../");');
+    // Where the tools are developed, src/ beside dist/, the build may be stale: it is still not followed as page code,
+    // but the page is keyed by every byte of it.
+    const built = await checked(`
+      const { pageInputs } = await import("./src/explore.ts");
+      const key = pageInputs("runs"), plain = pageInputs("plain");
+      const again = pageInputs("runs");
+      fs.appendFileSync("dist/built-only.js", "export const a=1;");
+      const changedHelper = pageInputs("runs");
+      fs.appendFileSync("dist/skill-links.js", "export const b=2;");
+      const changedEntry = pageInputs("runs");
+      console.log(JSON.stringify([typeof key, key === again, key !== changedHelper, changedEntry !== changedHelper, pageInputs("plain") === plain]));
+    `);
+    assert.deepEqual(built, ["string", true, true, true, true], "a page reaching the built tools is cacheable, keyed by the whole build, and an unrelated page is unaffected by it");
+  });
+
+  test("a process that outlives a reinstall of Quint, as watch does, keys what it runs and simulates by the Quint installed now, and remembers its runs again", { skip: process.platform === "win32" }, async () => {
+    const root = toolchain(scratch({}), "lsc");
+    const log = path.join(root, "quint.log");
+    const { directory, manifest, cli } = stockQuint(root, "");
+    const direct = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    fs.writeFileSync(manifest, JSON.stringify({ ...direct, dependencies: { ...direct.dependencies, "quint-dependency": "*" } }));
+    const dependency = path.join(directory, "node_modules/quint-dependency/package.json");
+    fs.mkdirSync(path.dirname(dependency), { recursive: true });
+    fs.writeFileSync(dependency, JSON.stringify({ name: "quint-dependency", version: "1.0.0" }));
+    const source = path.join(path.dirname(dependency), "index.js");
+    fs.writeFileSync(source, "export const version = 1;\n");
+    const manager = path.join(directory, "dist/src/rust/binaryManager.js");
+    fs.writeFileSync(manager, "exports.QUINT_EVALUATOR_VERSION = 'v1';");
+    const native = path.join(root, "quint-home/rust-evaluator-v1/quint_evaluator");
+    fs.mkdirSync(path.dirname(native), { recursive: true });
+    fs.writeFileSync(cli, `
+      const fs = require("node:fs");
+      fs.appendFileSync(${JSON.stringify(log)}, "first\\n");
+      fs.writeFileSync("ir.json", "{}");
+      if (process.argv[2] === "run") {
+        fs.writeFileSync("0.itf.json", "{}");
+        const native = ${JSON.stringify(native)};
+        if (!fs.existsSync(native)) fs.writeFileSync(native, "initial", { mode: 0o755 });
+      }
+    `);
+    const script = [
+      'const fs = await import("node:fs");',
+      `const { act } = await import(${JSON.stringify(path.join(root, "vibestack/action.ts"))});`,
+      `const { entry, steady, remembered } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))});`,
+      'const memory = { root: ".", fresh: false, used: new Set() };',
+      `const runs = async () => { await act(memory, "quint", ["typecheck"], "typed", { "a.qnt": { text: "module a {}", key: "a" } }); return fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n"); };`,
+      'const simulation = async () => (await entry(".", "simulate", "same", { key: "same" })).name;',
+      'const said = { before: [await runs(), await runs()], simulation: await simulation() };',
+      `fs.writeFileSync(${JSON.stringify(cli)}, fs.readFileSync(${JSON.stringify(cli)}, "utf8").replace('"first', '"second'));`,
+      `fs.writeFileSync(${JSON.stringify(manifest)}, JSON.stringify({ ...JSON.parse(fs.readFileSync(${JSON.stringify(manifest)}, "utf8")), version: "0.0.0-reinstalled" }));`,
+      'const reinstalled = await steady(async () => ({ after: [await runs(), await runs()], reinstalled: await simulation(), proof: (await entry(".", "prove", "same", { key: "same" })).name }));',
+      `fs.writeFileSync(${JSON.stringify(dependency)}, JSON.stringify({ name: "quint-dependency", version: "1.0.1" }));`,
+      'const dependency = await steady(async () => ({ runs: [await runs(), await runs()], simulation: await simulation(), proof: (await entry(".", "prove", "same", { key: "same" })).name }));',
+      `fs.writeFileSync(${JSON.stringify(source)}, "export const version = 2;\\n");`,
+      'const patched = await steady(async () => ({ runs: [await runs(), await runs()], simulation: await simulation() }));',
+      `process.env.QUINT_HOME = ${JSON.stringify(path.join(root, "quint-home"))};`,
+      `const native = ${JSON.stringify(native)};`,
+      'const simulate = (schedule, scope = memory, after) => steady(async () => {',
+      '  const key = await entry(".", "simulate", "native", { key: "native" });',
+      '  await remembered(scope, key, (child) => act(child, "quint", ["run"], "simulated", {}), (r) => r.ok, schedule);',
+      '  after?.();',
+      `  return { key: key.name, saved: fs.existsSync(key.file), runs: fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n").length };`,
+      '});',
+      'const bootstrap = await simulate(), installed = await simulate(), warm = await simulate();',
+      'const rotate = () => { fs.renameSync(native, native + ".old"); fs.writeFileSync(native, "changed", { mode: 0o755 }); };',
+      'const restore = () => fs.renameSync(native + ".old", native);',
+      'const rotated = await simulate(undefined, memory, rotate).then(() => "", (error) => error.message); restore();',
+      'const restored = await simulate(undefined, memory, () => { rotate(); restore(); }).then(() => "", (error) => error.message);',
+      'const held = await entry(".", "simulate", "native", { key: "native" });',
+      'const bytes = fs.readFileSync(held.file);',
+      'const { used } = JSON.parse((await import("node:zlib")).zstdDecompressSync(bytes).toString("utf8").split("\\n")[1]);',
+      'fs.unlinkSync(held.file);',
+      'for (const name of used) fs.rmSync(".spec-cache/"+name, { force: true });',
+      'const scope = { ...memory, used: new Set() };',
+      'const late = await simulate(async (resume) => { fs.writeFileSync(held.file, bytes); return resume(true); }, scope);',
+      'const retained = used.length > 0 && used.every((name) => scope.used.has(name) && !fs.existsSync(".spec-cache/"+name));',
+      'fs.writeFileSync(native, "replacement"); const replaced = await simulate(); fs.writeFileSync(native, "replacement");',
+      'const identical = await simulate(); process.env.QUINT_HOME = "quint-home";',
+      'console.log(JSON.stringify({ ...said, ...reinstalled, dependency, patched, rotated, restored, late, retained, evaluations: [bootstrap, installed, warm, replaced, identical, await simulate()] }));',
+    ].join("\n");
+    const r = await exec(process.execPath, ["--input-type=module", "--eval", script], root);
+    assert.equal(r.status, 0, r.stderr);
+    const said = JSON.parse(r.stdout);
+    assert.deepEqual(said.before, [["first"], ["first"]], "a run is remembered");
+    assert.deepEqual(said.after, [["first", "second"], ["first", "second"]], "the Quint installed since runs, and its run is remembered");
+    assert.notEqual(said.reinstalled, said.simulation, "a simulation is keyed by the Quint installed now");
+
+    assert.notEqual(said.dependency.simulation, said.reinstalled, "a dependency reinstalled under the same Quint launcher changes the simulation identity");
+    assert.equal(said.dependency.proof, said.proof, "the independent LemmaScript proof stays current");
+    assert.deepEqual(said.dependency.runs, [["first", "second", "second"], ["first", "second", "second"]], "Quint runs again for the changed dependency, once");
+
+    assert.notEqual(said.patched.simulation, said.dependency.simulation, "a same-version change to installed dependency code invalidates the simulation");
+    assert.deepEqual(said.patched.runs, [said.dependency.runs[1].concat("second"), said.dependency.runs[1].concat("second")]);
+
+    const [bootstrap, installed, warm, replaced, identical, relative] = said.evaluations;
+    assert.equal(bootstrap.saved, false, "a simulation that installed its own evaluator is not a receipt for a missing evaluator");
+    assert.equal(installed.saved, true);
+    assert.equal(installed.runs, bootstrap.runs + 1, "the installed evaluator runs once for its own identity");
+    assert.deepEqual(warm, installed);
+    for (const changed of [said.rotated, said.restored]) assert.match(changed, /tool installation changed/);
+    assert.deepEqual(said.late, warm, "a queued simulation reuses an aggregate published before its native work starts");
+    assert.equal(said.retained, true, "the hit retains its action dependencies without recreating them");
+    assert.equal(replaced.runs, warm.runs + 1);
+    assert.notEqual(replaced.key, warm.key, "changing only evaluator bytes changes the simulation identity");
+    assert.deepEqual(identical, replaced, "identical executable bytes still reuse the result");
+    assert.equal(relative.saved, false, "a relative QUINT_HOME resolves in the child's working directory and cannot use the supervisor's evaluator");
+
+    const shims = path.join(scratch({}), "node_modules/.bin");
+    fs.mkdirSync(shims, { recursive: true });
+    for (const tool of ["lsc", "bombadil"]) fs.copyFileSync(path.join(nodeModules, ".bin", tool), path.join(shims, tool));
+    const explorer = path.join(root, "node_modules/@antithesishq/bombadil/package.json");
+    const shipped = fs.readFileSync(path.join(nodeModules, "@antithesishq/bombadil/package.json"), "utf8");
+    fs.unlinkSync(path.join(root, "node_modules/@antithesishq"));
+    fs.mkdirSync(path.dirname(explorer), { recursive: true });
+    const identities = async (version?: string) => {
+      fs.writeFileSync(explorer, JSON.stringify({ ...JSON.parse(shipped), version }));
+      const r = await exec(process.execPath, ["--input-type=module", "--eval", `const { installedPackages } = await import(${JSON.stringify(path.join(root, "vibestack/cache.ts"))});
+        console.log(JSON.stringify([installedPackages(${JSON.stringify(path.join(shims, "lsc"))}, "lemmascript"), installedPackages(${JSON.stringify(path.join(shims, "bombadil"))}, "@antithesishq/bombadil")]));`], root);
+      return r.status === 0 ? JSON.parse(r.stdout) : r.stderr;
+    };
+    const version = JSON.parse(shipped).version;
+    const [lemmascript, bombadil] = await identities(version);
+    assert.ok(lemmascript.some((p: string) => p.startsWith("lemmascript@")), "a launcher whose package is installed only beside these tools is told apart by the package they load");
+    assert.ok(bombadil.includes(`@antithesishq/bombadil@${version}`), JSON.stringify(bombadil));
+    assert.notDeepEqual((await identities("0.0.0-reinstalled"))[1], bombadil, "an exploration is keyed by the Bombadil installed now");
+    assert.match(await identities(), /no @antithesishq\/bombadil with a version is installed/, "and a Bombadil of no version is no key");
+  });
+
+  test("a change to the tools or the prose that leaves the Quint alone runs no Quint again, nor a simulation for prose that only moves the rules, and its results cite the rules where they now are", { skip: process.platform === "win32" }, async () => {
+    const root = toolchain(oneRule("index", "Small", "pure val initial: int = 0\npure def up(n: int): int = n + 1\npure def alwaysSmall(n: int): bool = n < 3"));
+    const log = path.join(root, "quint.log");
+    stockQuint(root, `require("node:fs").appendFileSync(${JSON.stringify(log)}, (args.out ? "typecheck" : "compile") + "\\n");`);
+    const checked = async () => {
+      fs.rmSync(log, { force: true });
+      const { stdout } = await runCli(path.join(root, "vibestack/spec.ts"), root, "check", "--json");
+      return { broken: answer(stdout).results.find((r: Result) => r.stage === "always"), ran: [...(fs.existsSync(log) ? read("quint.log", root).trim().split("\n") : []), ...(fs.existsSync(path.join(root, "gen/traces")) ? ["simulate"] : [])] };
+    };
+    const first = await checked();
+    assert.match(first.broken?.summary ?? "", /"Story \/ Small" \(spec\/index\.md:5\)/, JSON.stringify(first.broken));
+    assert.deepEqual([...new Set(first.ran)].sort(), ["compile", "simulate", "typecheck"]);
+    assert.deepEqual((await checked()).ran, []);
+    fs.appendFileSync(path.join(root, "vibestack/review.ts"), "\nexport {};\n");
+    const tooled = await checked();
+    assert.deepEqual(tooled, { broken: first.broken, ran: [] });
+    fs.writeFileSync(path.join(root, "spec/index.md"), read("spec/index.md", root).replace("### Small\n", "Prose above the rule.\n\n### Small\n"));
+    const simulations = () => fs.readdirSync(path.join(root, ".spec-cache")).filter((f) => f.startsWith("simulate-")).sort();
+    const simulated = simulations();
+    const generated = read("gen/index.ts", root);
+    const moved = await checked();
+    assert.deepEqual(moved.ran, []);
+    assert.deepEqual(simulations(), simulated, "prose that only moves a rule is no new simulation");
+    assert.equal(read("gen/index.ts", root), generated, "nor new generated code, nor a typecheck, test or exploration keyed by it");
+    assert.match(moved.broken?.summary ?? "", /"Story \/ Small" \(spec\/index\.md:7\)/, JSON.stringify(moved.broken));
+    fs.writeFileSync(path.join(root, "spec/index.md"), read("spec/index.md", root).replace("### Small\n", "### Tiny\n"));
+    const renamed = await checked();
+    assert.equal(simulations().length, simulated.length + 1, "a rule renamed is simulated again");
+    assert.match(renamed.broken?.summary ?? "", /"Story \/ Tiny" \(spec\/index\.md:7\)/, JSON.stringify(renamed.broken));
+  });
+
+  test("an edit inside a body that leaves a module's signature alone typechecks that module alone, generates what imports it as a fresh generation would and simulates it again; a change to an exported type or effect typechecks it again", { skip: process.platform === "win32" }, async () => {
+    const lib = (price: string) => ruleSpec(`${price}\ntype Size = Small | Large\ntype Item = { size: Size, cost: int }\npure def costOf(i: Item): int = i.cost\npure val sizes: Set[Size] = Set(Small, Large)`, "Price", "Library", "Values");
+    const use = ruleSpec('import lib as L from "./lib"\npure def lawPrice(k: int): bool = L::price(k) == k + 1\npure val iValues: Set[L::Item] = Set({ size: L::Small, cost: 1 }, { size: L::Large, cost: 2 })\npure def lawCost(i: L::Item): bool = L::costOf(i) == i.cost and L::sizes.contains(i.size)', "Price", "Use", "Values");
+    const root = toolchain(libAndUse(lib("pure def price(k: int): int = k + 1"), use));
+    const log = path.join(root, "quint.log");
+    stockQuint(root, `if (args.out) require("node:fs").appendFileSync(${JSON.stringify(log)}, args.input + "\\n");`);
+    const generatedFiles = () => Object.fromEntries(fs.readdirSync(path.join(root, "gen")).filter((f) => f.endsWith(".ts") || f.endsWith(".qnt")).map((f) => [f, read(`gen/${f}`, root)]));
+    const checked = async (price?: string) => {
+      if (price) fs.writeFileSync(path.join(root, "spec/lib.md"), lib(price));
+      fs.rmSync(log, { force: true });
+      const { stdout, stderr } = await runCli(path.join(root, "vibestack/spec.ts"), root, "check", "--json");
+      const results: Result[] = answer(stdout).results;
+      return { typechecked: fs.existsSync(log) ? read("quint.log", root).trim().split("\n").sort() : [], broken: results.filter((r) => !r.ok && r.stage !== "review" && r.stage !== "proof").map((r) => `${r.stage}: ${r.summary}`), text: stdout + stderr };
+    };
+    const first = await checked();
+    assert.deepEqual(first.typechecked, ["lib.qnt", "use.qnt"], first.text);
+    assert.deepEqual(first.broken, [], first.text);
+    const shifted = await checked("pure def price(k: int): int = (k + 2) - 1");
+    assert.deepEqual(shifted.typechecked, ["lib.qnt"], "a body that keeps the signature typechecks only its own module, though every id after it moved");
+    assert.deepEqual(shifted.broken, [], shifted.text);
+    const typedUse = (fresh: boolean) => typecheckAll({ root, fresh, used: new Set() }, readSpecs(root)).get("use")!;
+    fs.rmSync(log, { force: true });
+    const remembered = await typedUse(false);
+    assert.equal(fs.existsSync(log), false, "the typechecks are remembered");
+    assert.deepEqual(remembered, await typedUse(true), "what is remembered of the typecheck of what imports it is what a fresh one gives, though the ids of the types it imports moved");
+    const reused = generatedFiles();
+    fs.rmSync(path.join(root, ".spec-cache"), { recursive: true, force: true });
+    const fresh = await runCli(path.join(root, "vibestack/spec.ts"), root, "gen");
+    assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
+    assert.deepEqual(generatedFiles(), reused, "the remembered typecheck of what imports it generates what a fresh one does");
+    const wrong = await checked("pure def price(k: int): int = k + 2");
+    assert.deepEqual(wrong.typechecked, ["lib.qnt"], wrong.text);
+    assert.ok(wrong.broken.some((b) => /^always: the law "Values \/ Price" \(spec\/use\.md:5\) is false/.test(b)), `what imports it is simulated again: ${wrong.text}`);
+    const effect = await checked("pure def price(k: int): int = 1");
+    assert.deepEqual(effect.typechecked, ["lib.qnt", "use.qnt"], "an effect that no longer reads the parameter typechecks what imports it again");
+    const typed = await checked('pure def price(k: int): str = "one"');
+    assert.ok(typed.typechecked.includes("use.qnt"), typed.text);
+    assert.ok(typed.broken.some((b) => /use/.test(b)), `a type that changed is reported where it is used: ${typed.text}`);
+  });
+
+  test("a Quint string ends at its next quote, as Quint reads it, and a change inside one is simulated again", async () => {
+    const quint = (b: string) => `pure val b: str = if (1 == 2) "p\\" else "${b}"\npure val initial: int = 0\npure def up(n: int): int = n + 1\npure def alwaysSame(n: int): bool = b == "x // y"`;
+    const root = oneRule("index", "Same", quint("x // y"));
+    const first = await run(root);
+    assert.ok(!first.failed.includes("always"), first.text);
+    fs.writeFileSync(path.join(root, "spec/index.md"), ruleSpec(quint("x // z"), "Same"));
+    const changed = await run(root);
+    assert.equal(changed.said("always", /alwaysSame|"Story \/ Same"/)?.ok, false, changed.text);
+  });
+
+  test("a verifier process that outlives a change to LemmaScript classifies obligations with the installed emitter", { skip: process.platform === "win32" }, async () => {
+    const root = toolchain(scratch({ "package.json": '{"type":"module"}' }), "lsc");
+    const launcher = path.join(root, "node_modules/.bin/lsc");
+    fs.unlinkSync(launcher);
+    fs.writeFileSync(launcher, `#!/bin/sh\nexec "${path.join(nodeModules, ".bin/lsc")}" "$@"\n`, { mode: 0o755 });
+    const helper = path.join(root, "node_modules/.bin/dafny-emit.js");
+    fs.writeFileSync(helper, 'export { DAFNY_HELPER_NAMES } from "./names.mjs";');
+    const names = path.join(path.dirname(helper), "names.mjs");
+    fs.writeFileSync(names, "export const DAFNY_HELPER_NAMES = new Set();");
+    const probe = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import fs from "node:fs";
+      import { prove } from "./vibestack/prove.ts";
+      import { steady } from "./vibestack/cache.ts";
+      const text = ${JSON.stringify(ONE)};
+      const unit = { unit: "one.ts", text, src: true, proofFile: "src/one.proof.dfy", imports: { text: "", lemmas: [] }, rests: [], externs: [], assumed: [], meaning: text };
+      const run = () => steady(() => prove({ root: process.cwd(), fresh: false, used: new Set() }, unit, { axioms: [] }));
+      const first = await run();
+      fs.writeFileSync(${JSON.stringify(names)}, 'export const DAFNY_HELPER_NAMES = new Set(["one_ensures"]);');
+      const next = await run();
+      process.stdout.write(JSON.stringify([first, next].map(({ total, unproved, errors }) => [total, unproved, errors])));
+    `], root);
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.deepEqual(JSON.parse(probe.stdout), [[1, [], []], [0, [], []]]);
+  });
+
+  test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 1, code: "57d5f4d03661e86e202c2ae42cc292ebce74fd266db0df10a47817f343b6ad4d" },
+      "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
+  });
+
+  test("proof and task cache identity follows verifier and compiler bytes rather than installation directories, read again only once they change", { skip: process.platform === "win32" }, async () => {
+    const credentials = { apiUrl: "https://trusted-cache.example", writeToken: "test-only-publisher" };
+    const trusted = { TURBO_API: credentials.apiUrl, TURBO_TOKEN: credentials.writeToken };
+    const cases: [NodeJS.ProcessEnv, string[], string | undefined, NodeJS.ProcessEnv][] = [
+      [{}, [], credentials.apiUrl, trusted],
+      [{}, [], undefined, {}],
+      [{}, [], "https://other-cache.example", {}],
+      [{ TURBO_API: "https://other-cache.example" }, [], credentials.apiUrl, { TURBO_API: "https://other-cache.example" }],
+      [{ TURBO_API: credentials.apiUrl }, [], "https://other-cache.example", trusted],
+      [{ TURBO_TOKEN: "explicit" }, [], credentials.apiUrl, { TURBO_TOKEN: "explicit" }],
+      [{ TURBO_TOKEN: "" }, [], credentials.apiUrl, { TURBO_TOKEN: "" }],
+      [{}, ["--token", "explicit"], credentials.apiUrl, {}],
+      [{}, ["--token=explicit"], credentials.apiUrl, {}],
+      [{}, ["--api", "https://other-cache.example"], credentials.apiUrl, {}],
+      [{}, ["--api=https://other-cache.example"], credentials.apiUrl, {}],
+      [{ TURBO_API: "https://other-cache.example" }, ["--api", credentials.apiUrl], undefined, trusted],
+      [{}, ["--api=https://other-cache.example", `--api=${credentials.apiUrl}`], undefined, trusted],
+      [{}, [`--api=${credentials.apiUrl}`, "--api=https://other-cache.example"], undefined, {}],
+      [{}, ["--", "--api=https://other-cache.example"], credentials.apiUrl, trusted],
+    ];
+    for (const [env, args, declared, expected] of cases) assert.deepEqual(cacheCredentials(env, args, declared, credentials), expected, JSON.stringify({ env, args, declared }));
+    const root = scratch({});
+    const names = ["first", "moved", "changed", "assemblies"];
+    for (const name of names) {
+      const directory = path.join(root, name);
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, "dafny"), "#!/bin/sh\necho >> \"$(dirname \"$0\").asked\"\nprintf '4.11.0\\n'\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(directory, "z3"), `#!/bin/sh\n${name === "changed" ? "# a different solver build\n" : ""}printf 'Z3 version 4.12.1\\n'\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(directory, "Dafny.dll"), name === "assemblies" ? "another verifier" : "the verifier");
+      fs.writeFileSync(path.join(directory, "System.Private.CoreLib.dll"), "the self-contained runtime");
+      fs.writeFileSync(path.join(directory, "Support.dll"), "a supporting assembly");
+    }
+    const script = `const fs = await import("node:fs"); const { entry } = await import(${JSON.stringify(path.join(project, "vibestack/cache.ts"))}); const { toolchainFingerprint } = await import(${JSON.stringify(path.join(project, "vibestack/toolchain.ts"))}); const proof = async () => (await entry(".", "prove", "same obligation", { key: "same obligation" })).name; const tests = (await entry(".", "tests", "same", { key: "same" })).name; const before = await proof(); const unchanged = await proof(); const file = process.env.REINSTALL; const original = file && fs.existsSync(file) ? fs.readFileSync(file) : undefined; if (file) fs.writeFileSync(file, "the verifier, reinstalled"); const task = await toolchainFingerprint(); const reinstalled = await proof(); if (file) { if (original) fs.writeFileSync(file, original); else fs.rmSync(file); } console.log(JSON.stringify({ proof: before, unchanged, tests, task, reinstalled, restored: await proof() }));`;
+    const said = path.join(root, "cache/vibestack/toolchain.json");
+    const keyed = async (name: string, reinstall?: string) => {
+      const result = await exec(process.execPath, ["--input-type=module", "--eval", script], root,
+        { ...process.env, XDG_CACHE_HOME: path.join(root, "cache"), PATH: `${path.join(root, name)}${path.delimiter}${process.env.PATH ?? ""}`, ...reinstall ? { REINSTALL: reinstall } : {} });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const keys = [];
+    for (const name of names) keys.push(await keyed(name));
+    assert.deepEqual(keys[0], keys[1], "moving the same tools preserves proof and task results");
+    const unavailable = await exec(process.execPath, ["--input-type=module", "--eval", [
+      `const { entry } = await import(${JSON.stringify(path.join(project, "vibestack/cache.ts"))});`,
+      `const { toolchainFingerprint } = await import(${JSON.stringify(path.join(project, "vibestack/toolchain.ts"))});`,
+      'const task = await toolchainFingerprint();',
+      'const proof = await entry(".", "prove", "same obligation", { key: "same obligation" }).then(() => "accepted", (error) => error.message);',
+      'console.log(JSON.stringify({ task, proof }));',
+    ].join("\n")], root, { ...process.env, PATH: path.join(root, "without-verifiers") });
+    assert.equal(unavailable.status, 0, unavailable.stderr);
+    const omitted = JSON.parse(unavailable.stdout);
+    assert.equal(omitted.task.dafny, null);
+    assert.equal(omitted.task.z3, null);
+    assert.notDeepEqual(omitted.task, keys[0].task);
+    assert.match(omitted.proof, /Dafny is not on PATH|the proof stage needs a Z3 solver/);
+    for (const other of keys.slice(2)) {
+      assert.notEqual(keys[0].proof, other.proof, "different verifier bytes invalidate a proof even at the same version");
+      assert.notEqual(keys[0].tests, other.tests, "and tests, which may run proofs");
+      assert.notDeepEqual(keys[0].task, other.task, "different verifier bytes invalidate a task even at the same version");
+    }
+    const asked = () => read("first.asked", root).length;
+    const remembered = JSON.parse(fs.readFileSync(said, "utf8"));
+    const solver = Object.keys(remembered).find((key) => key.startsWith("sha256 ") && key.endsWith(`${path.sep}first${path.sep}z3`))!;
+    fs.writeFileSync(said, JSON.stringify({ ...remembered, [solver]: { ...remembered[solver], value: "f".repeat(64) } }));
+    const before = asked();
+    const warm = await keyed("first");
+    assert.equal(warm.task.z3.digest, "f".repeat(64), "a later process reuses what an earlier one read of an unchanged installation");
+    assert.equal(asked(), before, "and does not ask Dafny its version again");
+    fs.writeFileSync(path.join(root, "first/Dafny.dll"), "the verifieR");
+    fs.writeFileSync(path.join(root, "first/z3"), read("first/z3", root).replace("printf", "printf "));
+    const rewritten = await keyed("first");
+    assert.notEqual(rewritten.proof, keys[0].proof, "a verifier rewritten in place, at the same size, is read again");
+    assert.notEqual(rewritten.task.z3.digest, "f".repeat(64), "and so is a solver");
+    assert.equal(asked(), before + 1, "and Dafny is asked its version again");
+    assert.match(keys[0].task.node.digest, /^[a-f0-9]{64}$/);
+    assert.match(keys[0].task.vibelang.digest, /^[a-f0-9]{64}$/);
+    assert.equal(keys[0].reinstalled, keys[0].proof);
+    for (const file of ["Dafny.dll", "System.Private.CoreLib.dll", "Support.dll", "Added.dll"]) {
+      const watched = await keyed("first", path.join(root, "first", file));
+      assert.equal(watched.unchanged, watched.proof, "an unchanged installation keeps the proof key within one process");
+      assert.notEqual(watched.reinstalled, watched.proof, `a process that outlives a change to ${file}, as watch does, keys by the Dafny installed now`);
+      assert.equal(watched.restored, watched.proof, `restoring ${file}, or removing it when it was added, restores the original proof key`);
+    }
+    const audit = path.join(root, "audit");
+    fs.cpSync(path.join(root, "first"), audit, { recursive: true });
+    const decoy = path.join(root, "decoy");
+    fs.mkdirSync(decoy);
+    fs.writeFileSync(path.join(decoy, "z3"), "#!/bin/sh\nprintf 'Z3 version 9.9.9\\n'\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(audit, "dafny"), "#!/bin/sh\nif [ \"$1\" = audit ]; then\n  [ -n \"$REWRITE\" ] && printf x >> \"$(dirname \"$0\")/Dafny.dll\"\n  echo 'Dafny auditor completed'\nelse printf '4.11.0\\n'; fi\n", { mode: 0o755 });
+    const checked = await exec(process.execPath, ["--input-type=module", "--eval", [
+      'const fs = await import("node:fs");',
+      `const { act } = await import(${JSON.stringify(path.join(project, "vibestack/action.ts"))});`,
+      `const { entry, steady, solver, store } = await import(${JSON.stringify(path.join(project, "vibestack/cache.ts"))});`,
+      'const memory = { root: ".", fresh: false, used: new Set() };',
+      'const proof = async () => (await entry(".", "prove", "same obligation", { key: "same obligation" })).name;',
+      'const outcome = (work) => steady(work).then(() => "certified", (error) => error.message);',
+      'const audit = () => act(memory, "dafny", ["audit", "a.dfy"], "audited", { "a.dfy": { text: "", key: "a" } });',
+      'const kept = async () => { const result = await outcome(audit); return [result, fs.existsSync(".spec-cache") ? fs.readdirSync(".spec-cache").filter((f) => f.startsWith("action-")).length : 0]; };',
+      'let within; const changedDuring = await outcome(async () => { const before = await proof(); fs.writeFileSync("audit/Support.dll", "installed again during the check"); within = [before, await proof()]; });',
+      'const after = await proof();',
+      'process.env.REWRITE = "1";',
+      'const rewritten = await kept();',
+      'delete process.env.REWRITE;',
+      'const keptAfter = await kept();',
+      'const restored = await outcome(async () => { await audit(); const file = "audit/z3"; const original = fs.readFileSync(file); fs.appendFileSync(file, " "); fs.writeFileSync(file, original); });',
+      'const warm = await outcome(async () => { await audit(); fs.appendFileSync("audit/Support.dll", " changed after a warm hit"); });',
+      'const published = await steady(async () => { await proof(); const entries = await Promise.all(Array.from({length: 64}, (_, i) => entry(".", "action", "batch", { key: String(i) }))); for (const e of entries) store(memory, e, "verified", "dafny"); return entries.filter(e => fs.existsSync(e.file)).length; });',
+      'const choose = () => steady(async () => [(await solver()).version, await proof()]);',
+      'const bundled = "libexec/z3/bin/z3-4.12.1"; fs.mkdirSync("libexec/z3/bin", { recursive: true });',
+      'const install = (v) => { fs.writeFileSync(bundled + ".next", ["#!/bin/sh", "echo Z3 version " + v, ""].join(String.fromCharCode(10)), { mode: 0o755 }); fs.renameSync(bundled + ".next", bundled); };',
+      'const fallback = await choose(); install("4.12.0"); const preferred = await choose(); install("4.12.2"); const replaced = await choose(); fs.unlinkSync(bundled);',
+      'const removed = await choose(); fs.renameSync("audit/z3", "audit/z3.away"); const onPath = await choose(); fs.renameSync("audit/z3.away", "audit/z3");',
+      'console.log(JSON.stringify({ within, after, changedDuring, restored, warm, published, kept: [rewritten, keptAfter], selected: [fallback, preferred, replaced, removed, onPath] }));',
+    ].join("\n")], root, { ...process.env, XDG_CACHE_HOME: path.join(root, "cache"), PATH: [decoy, audit, process.env.PATH ?? ""].join(path.delimiter) });
+    assert.equal(checked.status, 0, checked.stderr);
+    const steadily = JSON.parse(checked.stdout);
+    assert.equal(steadily.within[1], steadily.within[0], "a check reads Dafny's installation once");
+    assert.notEqual(steadily.after, steadily.within[0], "and the next reads it again");
+    assert.equal(steadily.published, 64, "certified native actions are published in bounded batches");
+    for (const changed of [steadily.changedDuring, steadily.restored, steadily.warm]) assert.match(changed, /tool installation changed/);
+    assert.deepEqual(steadily.kept, [["a tool installation changed during this check; run the check again", 0], ["certified", 1]], "a run of Dafny during which it was installed again is not remembered, though its check read the installation before");
+    const selected: [string, string][] = steadily.selected;
+    assert.deepEqual(selected.map(([version]) => version), ["4.12.1", "4.12.0", "4.12.2", "4.12.1", "9.9.9"],
+      "a preferred bundled solver is discovered, updated, and removed between checks, and otherwise the one beside Dafny is taken before the one the PATH finds first, which is taken only when Dafny has none");
+    assert.equal(new Set(selected.map(([, proof]) => proof)).size, 4, "each installed solver has its own proof identity");
+    assert.deepEqual(selected[0], selected[3], "removing the preferred solver restores the previous proof identity");
+  });
+
+  test("the shared task cache restores artifacts and metadata and refuses unauthorized or oversized writes", async () => {
+    const reader = "reader-".padEnd(48, "r"), writer = "writer-".padEnd(48, "w");
+    const cache = new Miniflare({ telemetry: { enabled: false }, cf: false, enableDevRegistry: false, logRequests: false, workers: [{ config: {
+      name: "cache", compatibilityDate: "2026-11-13",
+      manifest: { mainModule: "cache.mjs", modules: { "cache.mjs": { type: "esm", contents: stripTypeScriptTypes(read("vibestack/remote-cache.ts")) } } },
+      env: {
+        CACHE_BUCKET: { type: "r2", name: "artifacts" },
+        CACHE_READ_TOKEN: { type: "text", value: reader }, CACHE_WRITE_TOKEN: { type: "text", value: writer },
+      },
+    } }] });
+    try {
+      const hash = "0123456789abcdef", payload = "artifact bytes";
+      const request = (method: string, target: string, token = reader, body?: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
+        cache.dispatchFetch(`https://cache.test/v8/artifacts/${target}`, {
+          method, headers: { Authorization: `Bearer ${token}`, ...headers }, ...(body === undefined ? {} : { body }),
+        });
+      for (const token of ["", "wrong-".padEnd(48, "x")]) assert.equal((await request("GET", "status", token)).status, 401);
+      let response = await request("PUT", hash, writer, payload, { "Content-Length": String(payload.length), "x-artifact-duration": "42", "x-artifact-tag": "c2lnbmF0dXJl", "x-artifact-sha": "1".repeat(40) });
+      assert.equal(response.status, 200, await response.text());
+      response = await request("GET", hash);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), payload);
+      assert.deepEqual(["x-artifact-duration", "x-artifact-tag", "x-artifact-sha"].map((header) => response.headers.get(header)), ["42", "c2lnbmF0dXJl", "1".repeat(40)]);
+      response = await request("HEAD", hash);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), "");
+      assert.equal(response.headers.get("content-length"), String(payload.length));
+      assert.equal((await request("GET", "f".repeat(16))).status, 404);
+      assert.equal((await request("PUT", "e".repeat(16), reader, "x", { "Content-Length": "1" })).status, 403);
+      assert.equal((await request("GET", "not-a-hash")).status, 400);
+      const oversized = new URL(`/v8/artifacts/${"d".repeat(16)}`, await cache.ready);
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        const failed = (error: Error) => { upload.destroy(); reject(error); };
+        const upload = httpRequest(oversized, { method: "PUT", headers: {
+          Authorization: `Bearer ${writer}`, "Content-Length": String(64 * 1024 * 1024 + 1), Expect: "100-continue",
+        } }, (response) => {
+          response.resume();
+          response.on("error", failed);
+          response.on("end", () => { resolve(response.statusCode); upload.destroy(); });
+        });
+        upload.on("error", failed);
+        // The Worker rejects the declared length before the client sends the body.
+        upload.flushHeaders();
+      });
+      assert.equal(status, 413);
+      assert.equal((await request("POST", "events", reader, "private telemetry")).status, 200);
+      response = await cache.dispatchFetch("https://cache.test/v8/artifacts", {
+        method: "POST", headers: { Authorization: `Bearer ${reader}` }, body: JSON.stringify({ hashes: [hash, "f".repeat(16)] }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { [hash]: { size: payload.length, taskDurationMs: 42, tag: "c2lnbmF0dXJl" }, ["f".repeat(16)]: null });
+      const { CACHE_BUCKET: bucket } = await cache.getBindings<{ CACHE_BUCKET: { list(): Promise<{ objects: { key: string }[] }> } }>();
+      assert.deepEqual((await bucket.list()).objects.map((object) => object.key), [`lalalune/vibestack/${hash}`]);
+    } finally {
+      await cache.dispose();
+    }
+  });
+
+  test("a story's text, a definition a rule relies on, here or in an imported spec, and a src contract are each reviewed", () => {
+    const root = copyOfProject();
+    const edit = (file: string, change: (s: string) => string) => fs.writeFileSync(path.join(root, file), change(fs.readFileSync(path.join(root, file), "utf8")));
+    assert.deepEqual(pendingItems(root), []);
+    const original = read("spec/index.md", EXAMPLE);
+    edit("spec/index.md", (s) => s.replace("so that I can buy\n> several things in one go.", "so that I can buy\n> many things at once."));
+    assert.deepEqual(pendingItems(root), ["Story: Fill a draft: story changed"]);
+    edit("spec/index.md", () => original.replace("pure val unitPrice = 5", "pure val unitPrice = 7"));
+    const moved = pendingItems(root);
+    assert.ok(moved.includes("Domain / Unit price and order size: model changed"), moved.join("\n"));
+    assert.ok(moved.includes("Story: Fill a draft / Items can only be added to a draft: model changed through maxUnits, unitPrice (Domain / Unit price and order size)"), moved.join("\n"));
+    assert.ok(moved.includes("Story: Fill a draft / The amount due is always the price of the units: model changed through unitPrice (Domain / Unit price and order size)"), moved.join("\n"));
+    assert.ok(!moved.some((m) => m.startsWith("Story: Check out / A payment never exceeds the balance")), "a rule that does not use the price is not flagged");
+
+    // Across specs: a change to a library definition flags the rules that use it,
+    // through a namespace beside a local namesake, and past a comment that hides a namesake.
+    const libChanged = (root: string, lib: string) => {
+      for (const spec of readSpecs(root)) acceptReviews(root, spec);
+      fs.writeFileSync(path.join(root, "spec/lib.md"), lib);
+      return pendingItems(root);
+    };
+    const flagged = libChanged(fixtures(["lib", "shop"]), read("vibestack/fixtures/lib.md").replace("acc + x)", "x + acc)"));
+    assert.ok(flagged.includes("Story: Fill a cart / A cart holds lines: model changed through total (spec/lib.md: Sums / The total of a list)"), flagged.join("\n"));
+    const names = (quint: string) => ruleSpec(quint, "Identity", "Names", "Rules");
+    const namespaced = libChanged(libAndUse(names("pure def identity(n: int): int = n"), names('import lib as L from "./lib"\npure def identity(n: int): int = 0\npure def lawIdentity(n: int): bool = L::identity(n) == n')),
+      names("pure def identity(n: int): int = n + 0"));
+    assert.ok(namespaced.some((item) => item.includes("model changed through") && item.includes("identity")), namespaced.join("\n"));
+    const lib = ruleSpec("pure def value(n: int): int = n + 1", "Imported", "Names", "Rules");
+    const hidden = libChanged(libAndUse(lib, `# Use\n\n## Rules\n\n### Local\n\n${F}quint\nimport lib.* from "./lib"\n/*\npure def value(n: int): int = 0\n*/\npure def other(n: int): int = n\n${F}\n\n### Uses imported value\n\n${F}quint\npure def lawValue(n: int): bool = value(n) > n\n${F}\n`),
+      lib.replace("n + 1", "n + 2"));
+    assert.ok(hidden.some((item) => item.startsWith("Rules / Uses imported value: model changed through") && item.includes("value")), hidden.join("\n"));
+
+    // The //@ lines of hand-written code: changed, new, and gone, whether the file loses them or is deleted.
+    const contract = () => pendingContracts(root).map((p) => `${p.where}: ${p.status}`);
+    assert.deepEqual(contract(), []);
+    edit("src/ledger.ts", (s) => s.replace("  //@ ensures \\result >= 0\n", ""));
+    fs.writeFileSync(path.join(root, "src/extra.ts"), ONE);
+    assert.deepEqual(contract(), ["src/extra.ts: new contract", "src/ledger.ts: contract changed"]);
+    acceptContracts(root);
+    edit("src/ledger.ts", (s) => s.replace(/^.*\/\/@.*\n/gm, ""));
+    fs.rmSync(path.join(root, "src/extra.ts"));
+    assert.deepEqual(contract(), ["src/extra.ts: contract removed", "src/ledger.ts: contract removed"]);
+  });
+
+  test("source edited by a test cannot be accepted with a proof of its earlier contents", async () => {
+    const changed = ONE.replace("return 1", "return 2");
+    const root = fixtures(["door"], (f) => {
+      f["src/count.ts"] = ONE;
+      f["package.json"] = JSON.stringify({ scripts: { test: "node --test test/change.test.ts" } });
+      f["test/change.test.ts"] = `${citing("spec/door.md", "Story: Use the door")}import fs from "node:fs";\nimport { test } from "node:test";\ntest("an editor changes source", () => fs.writeFileSync("src/count.ts", ${JSON.stringify(changed)}));\n`;
+    });
+    const ledger = () => (fs.existsSync(path.join(root, "spec/lock.json")) ? fs.readFileSync(path.join(root, "spec/lock.json"), "utf8") : "");
+    const refused = async (accept: false | "reviews" | "unproved", what: string) => {
+      fs.writeFileSync(path.join(root, "src/count.ts"), ONE);
+      const before = ledger();
+      const result = await run(root, accept);
+      assert.deepEqual([result.said("review", /^sources changed while the check ran; nothing was recorded/)?.ok, ledger(), /^a file the check read changed while it ran/.test(result.next)],
+        [false, before, !result.results.some((r) => !r.ok && r.stage !== "review")], `${what}\n${result.text}`);
+    };
+    await refused(false, "a check that records the review itself, without sign-off");
+    for (const spec of readSpecs(root)) acceptReviews(root, spec);
+    acceptContracts(root);
+    await refused("reviews", "a sign-off");
+    fs.writeFileSync(path.join(root, "vibestack.json"), SIGN_OFF["vibestack.json"]);
+    await refused("unproved", "a record of the obligations simulated only, where the project signs off");
+  });
+
+  test("moving an unchanged contract to another function requires review", () => {
+    const text = `${ONE}//@ pure\nexport function two(): number {\n  return 2;\n}\n`;
+    const root = scratch({ "src/count.ts": text });
+    fs.mkdirSync(path.join(root, "spec"));
+    acceptContracts(root);
+    fs.writeFileSync(path.join(root, "src/count.ts"), text.replace("  //@ ensures \\result === 1\n", "").replace("  return 2;", "  //@ ensures \\result === 1\n  return 2;"));
+    assert.deepEqual(pendingContracts(root).map((p) => p.status), ["contract changed"]);
+  });
+
+  test("accept records a changed story and a changed contract, after which nothing is left to reconcile", async () => {
+    const root = copyOfProject("src/ledger.ts", (s) => s.replace("  //@ ensures order.status === \"Paid\" ==> \\result === 0\n", ""));
+    fs.writeFileSync(path.join(root, "spec/index.md"), read("spec/index.md", EXAMPLE).replace("> get my money back.", "> get all my money back."));
+    const before = await run(root);
+    assert.deepEqual(before.failed, ["review"], before.text);
+    assert.ok(before.said("review", /story changed/) && before.said("review", /src\/ledger\.ts\n\s+contract changed/), before.text);
+    assert.match(before.next, /pnpm accept/);
+    await check(root, "reviews");
+    const after = await run(root);
+    assert.deepEqual(after.failed, [], after.text);
+    assert.equal(after.next, "all green");
+    // The total is the `ensures` of the generated Dafny: three remain after the paid-order clause is removed; loop invariants are not counted.
+    assert.ok(after.said("proof", /^src-ledger\.ts: all 3 obligations proved/), after.text);
+  });
+
+  test("a second check is refused, stale locks are taken over, and cache retention preserves recent branches within its budget", async () => {
+    const root = fixtures(["door"]);
+    const lock = path.join(root, ".spec-cache/lock");
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    fs.writeFileSync(lock, `${process.pid}\n`);
+    await assert.rejects(check(root), /another check or accept is running in this project \(process \d+\)/);
+    fs.writeFileSync(lock, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
+    const unused = path.join(root, ".spec-cache/000000000000000000000000.json");
+    fs.writeFileSync(unused, "{}");
+    const recent = path.join(root, `.spec-cache/prove-${"1".repeat(24)}.json.gz`);
+    const expired = path.join(root, `.spec-cache/prove-${"2".repeat(24)}.json.gz`);
+    fs.writeFileSync(recent, "{}");
+    fs.writeFileSync(expired, "{}");
+    const old = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+    fs.utimesSync(expired, old, old);
+    const { failed, text } = await runIsolated(root);
+    assert.deepEqual(failed, ["review"], text);
+    assert.ok(!fs.existsSync(lock), "the lock is released");
+    assert.ok(!fs.existsSync(unused), "an unrecognized cache entry is deleted");
+    assert.ok(!fs.existsSync(expired), "an unused entry past retention is deleted");
+    assert.ok(fs.existsSync(recent), "a recent entry from another branch remains reusable");
+    assert.ok(fs.readdirSync(path.dirname(lock)).length > 0, "the entries it used are kept");
+    const newer = path.join(root, `.spec-cache/prove-${"3".repeat(24)}.json.zst`);
+    fs.writeFileSync(newer, "{}");
+    const file = fs.openSync(recent, "r+");
+    fs.ftruncateSync(file, 256 * 2 ** 20);
+    fs.closeSync(file);
+    const earlier = new Date(Date.now() - 60_000);
+    fs.utimesSync(recent, earlier, earlier);
+    const current = new Set(fs.readdirSync(path.dirname(lock)).filter((name) => name !== path.basename(recent) && name !== path.basename(newer)));
+    collectGarbage({ root, fresh: false, used: current });
+    assert.ok(!fs.existsSync(recent), "the oldest unused entry is evicted to fit the byte budget");
+    assert.ok(fs.existsSync(newer), "a newer alternative remains after the budget is satisfied");
+    for (const name of current) assert.ok(fs.existsSync(path.join(path.dirname(lock), name)), "this check's entries are never evicted");
+    const grow = (file: string, bytes: number) => {
+      const handle = fs.openSync(file, "a");
+      fs.ftruncateSync(handle, bytes);
+      fs.closeSync(handle);
+    };
+    grow(path.join(path.dirname(lock), [...current].find((name) => name.endsWith(".zst"))!), 160 * 2 ** 20);
+    const otherBranch = path.join(root, `.spec-cache/prove-${"4".repeat(24)}.json.zst`);
+    grow(otherBranch, 256 * 2 ** 20);
+    fs.utimesSync(otherBranch, earlier, earlier);
+    collectGarbage({ root, fresh: false, used: current });
+    assert.ok(fs.existsSync(otherBranch), "a check that keeps more keeps three times as much, so another branch's results stay");
+  });
+
+  test("a rebuilt packaged command can generate a project from the repository root", async () => {
+    const root = oneRule("packaged", "A packaged value", "pure val answer = 42");
+    const filterProbe = scratch({
+      "vibestack/studio/.spec-cache/lock": `${process.pid}\n`,
+      "node_modules/should-not-copy": "dependencies belong to the scratch install\n",
+      "gen/index.ts": "export const kept = 1;\n",
+    });
+    const filterOut = scratch({});
+    copySources(filterProbe, filterOut);
+    assert.ok(!fs.existsSync(path.join(filterOut, "vibestack/studio/.spec-cache/lock")));
+    assert.ok(!fs.existsSync(path.join(filterOut, "node_modules")));
+    assert.ok(fs.existsSync(path.join(filterOut, "gen/index.ts")));
+    const copy = scratch(Object.fromEntries([...PACKED, ".gitignore"].map((file) => [file, read(file)])));
+    for (const directory of ["vibestack", "packages", "spec"].filter((d) => fs.existsSync(path.join(project, d))))
+      copySources(path.join(project, directory), path.join(copy, directory));
+    copySources(path.join(project, ".agents/skills"), path.join(copy, ".agents/skills"));
+    const fixture = "vibestack/stories/test/fixtures/gen/index.ts";
+    assert.deepEqual(fs.readFileSync(path.join(copy, fixture)), fs.readFileSync(path.join(project, fixture)));
+    assert.ok(!fs.existsSync(path.join(copy, "vibestack/studio/.spec-cache/lock")));
+    assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
+    assert.equal(read("vibestack/gen/typescript.ts", copy), read("vibestack/gen/typescript.ts"));
+    for (const directory of ["vibestack/studio", ...fs.readdirSync(path.join(copy, "packages")).map((name) => `packages/${name}`)])
+      for (const output of ["gen", "dist", "generated", "node_modules", ".spec-cache", ".cache", ".vibe", ".turbo", ".alchemy", ".wrangler", "storybook-static"])
+        assert.ok(!fs.existsSync(path.join(copy, directory, output)), `${directory}/${output} is produced by the scratch build`);
+    const modulesManifest = path.join(nodeModules, ".modules.yaml");
+    assert.ok(fs.existsSync(modulesManifest), "The packaged command selftest needs a pnpm workspace install. Run pnpm install.");
+    const { parse: parseYaml } = await import("yaml");
+    const storeDir = (parseYaml(fs.readFileSync(modulesManifest, "utf8")) as { storeDir?: unknown } | null)?.storeDir;
+    assert.ok(typeof storeDir === "string" && path.isAbsolute(storeDir), `Missing absolute pnpm store path in ${modulesManifest}`);
+    const installEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase().replaceAll("-", "_") !== "npm_config_store_dir"));
+    installEnv.npm_config_store_dir = storeDir;
+    const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+    const dependencies = await exec(pnpm, ["install", "--offline", "--frozen-lockfile", "--ignore-scripts"], copy, installEnv);
+    assert.equal(dependencies.status, 0, dependencies.stdout + dependencies.stderr);
+    const built = await exec(pnpm, ["run", "build"], copy, { ...process.env, TURBO_CACHE: "local:rw" });
+    assert.equal(built.status, 0, built.stdout + built.stderr);
+
+    const script = path.join(copy, "dist/spec.js");
+    fs.chmodSync(script, 0o755);
+    const generated = await exec(process.platform === "win32" ? process.execPath : script,
+      [...(process.platform === "win32" ? [script] : []), "gen", root], copy);
+    assert.equal(generated.status, 0, generated.stdout + generated.stderr);
+    assert.equal((await import(path.join(root, "gen/packaged.ts"))).answer, 42);
+
+    const consumer = oneRule("arithmetic", "A value equals itself", "pure def lawIdentity(n: int): bool = n == n");
+    const installed = path.join(consumer, "node_modules/vibestack");
+    const archive = path.join(copy, "vibestack.tgz");
+    const packed = await exec(pnpm, ["pack", "--config.ignore-scripts=true", "--out", archive], copy);
+    assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+    fs.mkdirSync(installed, { recursive: true });
+    const unpacked = await exec("tar", ["-xzf", archive, "--strip-components", "1", "-C", installed], copy);
+    assert.equal(unpacked.status, 0, unpacked.stdout + unpacked.stderr);
+    assert.deepEqual(fs.readdirSync(installed, { recursive: true, encoding: "utf8" }).filter((file) => file.split(path.sep).includes("examples")), [], "an application's toolchain carries no example to check");
+
+    fs.mkdirSync(path.join(installed, "node_modules"));
+    for (const entry of fs.readdirSync(nodeModules).filter((name) => name !== ".bin"))
+      fs.symlinkSync(path.join(nodeModules, entry), path.join(installed, "node_modules", entry), fs.statSync(path.join(nodeModules, entry)).isDirectory() ? "dir" : "file");
+    const binaries = path.join(consumer, "node_modules/.bin");
+    fs.mkdirSync(binaries, { recursive: true });
+    fs.symlinkSync(path.join(nodeModules, ".pnpm"), path.join(consumer, "node_modules/.pnpm"), "dir");
+    for (const dependency of ["@informalsystems", "typescript"])
+      fs.symlinkSync(path.join(nodeModules, dependency), path.join(consumer, "node_modules", dependency), "dir");
+    const quint = process.platform === "win32" ? "quint.cmd" : "quint";
+    fs.symlinkSync(path.join(nodeModules, ".bin", quint), path.join(binaries, quint), "file");
+    const lsc = path.join(nodeModules, "lemmascript/tools/dist/lsc.js");
+    const shim = path.join(binaries, process.platform === "win32" ? "lsc.cmd" : "lsc");
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+    fs.writeFileSync(shim, process.platform === "win32" ? `@"${process.execPath}" "${lsc}" %*\r\n` : `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(lsc)} "$@"\n`);
+    fs.chmodSync(shim, 0o755);
+
+    const scaffold = scratch({});
+    const initialized = await runCli(path.join(installed, "dist/spec.js"), scaffold, "init");
+    assert.equal(initialized.status, 0, initialized.stdout + initialized.stderr);
+    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/bug-review/SKILL.md", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", ".agents/skills/typescript-best-practices/references/typereferences.md"]) {
+      assert.equal(read(file, scaffold), read(file));
+    }
+    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(scaffold, alias)), path.join(scaffold, ".agents/skills"));
+    assert.ok(!fs.existsSync(path.join(installed, ".claude")));
+    assert.ok(!fs.existsSync(path.join(installed, "CLAUDE.md")));
+
+    const checked = await runCli(path.join(installed, "dist/spec.js"), consumer, "check", "--json");
+    const proof = answer(checked.stdout).results.find((result: Result) => result.stage === "proof");
+    assert.ok(proof?.ok, checked.stdout + checked.stderr);
+    assert.match(proof.summary, /all 1 obligations proved/);
+
+    const shared = path.join(consumer, ".formal-actions");
+    const api = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import { check, withFormalCache } from "vibestack/formal";
+      const { results } = await withFormalCache(${JSON.stringify(shared)}, () => check(process.cwd()));
+      console.log(JSON.stringify(results.find((result) => result.stage === "proof")));
+    `], consumer);
+    assert.equal(api.status, 0, api.stderr);
+    assert.deepEqual(JSON.parse(api.stdout), proof);
+    assert.ok(fs.readdirSync(shared).some(isActionEntry), "the packed check keeps its formal actions in the caller's shared cache");
+  });
+
+  test("owner generation mirrors the same artifact as the whole tree, into its companions too, and checks its dependency closure", async () => {
+    const root = toolchain(scratch({
+      "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" } }),
+      "packages/plugin-target/package.json": JSON.stringify({ name: "@repo/target" }),
+      "packages/other/package.json": JSON.stringify({ name: "@repo/other" }),
+      "spec/index.md": "# Project",
+      "spec/target/index.md": ruleSpec('import lib.* from "../lib"\npure val targetValue = baseValue'),
+      "spec/lib.md": ruleSpec("pure val baseValue = 1"),
+      "spec/other/index.md": ruleSpec("pure val otherValue = 2"),
+    }), "quint", "lsc");
+    const script = path.join(root, "vibestack/spec.ts");
+    const linkDuringGeneration = (phase: string) => {
+      if (process.platform === "win32") return;
+      const shim = path.join(root, "node_modules/.bin/quint");
+      fs.unlinkSync(shim);
+      fs.writeFileSync(shim, `#!/bin/sh\nln "$0" '${path.join(root, phase)}' 2>/dev/null || true\nexec '${path.join(nodeModules, ".bin/quint")}' "$@"\n`, { mode: 0o755 });
+    };
+    linkDuringGeneration("install-during-full-generation");
+    const all = await runCli(script, root, "gen");
+    assert.equal(all.status, 0, all.stdout + all.stderr);
+    const target = path.join(root, "packages/plugin-target/gen");
+    const outputs = () => fs.readdirSync(target).sort().map((name) => [name, fs.readFileSync(path.join(target, name), "utf8")]);
+    const expected = outputs();
+    const unrelated = path.join(root, "packages/other/gen/other.ts");
+    const before = fs.readFileSync(unrelated, "utf8");
+    fs.rmSync(target, { recursive: true });
+    fs.appendFileSync(path.join(root, "spec/other/index.md"), "\n[Missing](./missing.md)\n");
+    linkDuringGeneration("install-during-owner-generation");
+    const scoped = await runCli(script, root, "gen", "--owner", "target");
+    assert.equal(scoped.status, 0, scoped.stdout + scoped.stderr);
+    assert.deepEqual(outputs(), expected);
+    assert.equal(fs.readFileSync(unrelated, "utf8"), before);
+    const fullCheck = await runCli(script, root, "check");
+    assert.equal(fullCheck.status, 1, fullCheck.stdout + fullCheck.stderr);
+    assert.match(fullCheck.stdout, /spec\/other\/index\.md.*no spec at this path/);
+    fs.writeFileSync(path.join(root, "spec/other/index.md"), ruleSpec('pure val otherValue: int = "invalid"'));
+    fs.appendFileSync(path.join(root, "spec/target/index.md"), "\n[Other](../other)\n");
+    const linked = await runCli(script, root, "gen", "--owner", "target");
+    assert.equal(linked.status, 0, linked.stdout + linked.stderr);
+    assert.deepEqual(outputs(), expected);
+    assert.equal(fs.readFileSync(unrelated, "utf8"), before);
+    const whole = await runCli(script, root, "gen");
+    assert.equal(whole.status, 1, whole.stdout + whole.stderr);
+    assert.match(whole.stderr, /spec\/other\/index\.md/);
+    fs.appendFileSync(path.join(root, "spec/lib.md"), "\n[Missing](./missing.md)\n");
+    const broken = await runCli(script, root, "gen", "--owner", "target");
+    assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+    assert.match(broken.stderr, /spec\/lib\.md.*no spec at this path/);
+    assert.deepEqual(outputs(), expected);
+    fs.writeFileSync(path.join(root, "spec/lib.md"), ruleSpec("pure val baseValue = 2"));
+    fs.writeFileSync(path.join(root, "spec/target/invalid.md"), ruleSpec('pure val invalid: int = "s"'));
+    const invalid = await runCli(script, root, "gen", "--owner", "target");
+    assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr);
+    assert.match(invalid.stderr, /spec\/target\/invalid\.md/);
+    assert.deepEqual(outputs(), expected);
+
+    const mapped = toolchain(scratch({
+      "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" }, specCompanions: { target: ["packages/target-client"] } }),
+      "packages/plugin-target/package.json": JSON.stringify({ name: "@repo/target" }),
+      "packages/target-client/package.json": JSON.stringify({ name: "@repo/target-client" }),
+      "packages/target/package.json": JSON.stringify({ name: "@repo/conventional" }),
+      "spec/index.md": "# Project",
+      "spec/target/index.md": ruleSpec(COUNTER),
+    }), "quint", "lsc");
+    const mappedGen = await runCli(path.join(mapped, "vibestack/spec.ts"), mapped, "gen", "--owner", "target");
+    assert.equal(mappedGen.status, 0, mappedGen.stdout + mappedGen.stderr);
+    assert.ok(fs.existsSync(path.join(mapped, "packages/plugin-target/gen/target.ts")));
+    assert.ok(!fs.existsSync(path.join(mapped, "packages/target/gen")));
+    // SPEC.md, "One spec tree": a companion gets its owner's gen/, and every stage reads its code.
+    assert.equal(fs.readFileSync(path.join(mapped, "packages/target-client/gen/target.ts"), "utf8"), fs.readFileSync(path.join(mapped, "packages/plugin-target/gen/target.ts"), "utf8"));
+    assert.deepEqual(codeDirs(mapped), ["", "packages/plugin-target/", "packages/target-client/"]);
+    // Each package's Effect adapter names its Machine under its own package, so the owner's and the companion's never share a key.
+    assert.match(fs.readFileSync(path.join(mapped, "packages/plugin-target/gen/target.effect.vibe"), "utf8"), /key = "@repo\/target\/spec\/target\/index\.md#Machine"/);
+    assert.match(fs.readFileSync(path.join(mapped, "packages/target-client/gen/target.effect.vibe"), "utf8"), /key = "@repo\/target-client\/spec\/target\/index\.md#Machine"/);
+    // A companion list that is not a map of areas to workspace directories, or that gives a directory two roles, is refused.
+    const declaring = (specCompanions: unknown, specOwners: Record<string, string> = {}) => scratch({ "package.json": JSON.stringify({ name: "@repo/root", specOwners, specCompanions }) });
+    assert.throws(() => specCompanionPaths(declaring(["packages/target-client"]), "target"), /specCompanions must map spec areas to lists of workspace directories/);
+    assert.throws(() => specCompanionPaths(declaring({ target: [] }), "target"), /specCompanions\.target must list workspace directories under apps\/ or packages\//);
+    assert.throws(() => specCompanionPaths(declaring({ target: ["lib/target-client"] }), "target"), /specCompanions\.target must list workspace directories under apps\/ or packages\//);
+    assert.throws(() => specCompanionPaths(declaring({ target: ["packages/shared"], other: ["packages/shared"] }), "target"), /assigns packages\/shared to more than one spec area/);
+    assert.throws(() => specCompanionPaths(declaring({ target: ["packages/plugin-other"] }, { other: "packages/plugin-other" }), "target"), /assigns packages\/plugin-other to more than one spec area or also owns an area/);
+    assert.deepEqual(specCompanionPaths(declaring({ target: ["packages/target-client"] }), "other"), []);
+  });
+
+  test("the command line checks, generates and watches a project directory from its parent", async () => {
+    const script = path.join(project, "vibestack/spec.ts");
+    const cli = (root: string, ...args: string[]) => runCli(script, root, ...args);
+    const oldNode = await exec(process.execPath, ["--import", "data:text/javascript,Object.defineProperty(process.versions,'node',{value:'24.15.0'})", script, "gen"], scratch({}));
+    assert.equal(oldNode.status, 1, oldNode.stdout + oldNode.stderr);
+    assert.match(oldNode.stderr, /spec needs Node 26 or later/);
+    const parent = scratch({});
+    const root = path.join(parent, "a project");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, "vibestack.json"), SIGN_OFF["vibestack.json"]);
+    const blank = scratch({ "spec/index.md": "" });
+    assert.equal((await cli(blank, "new")).status, 0);
+    assert.match(fs.readFileSync(path.join(blank, "spec/index.md"), "utf8"), /## Story:/);
+    assert.equal((await cli(blank, "new")).status, 1);
+    assert.equal((await cli(blank, "new", "area/child")).status, 0);
+    assert.ok(fs.existsSync(path.join(blank, "spec/area/child/index.md")));
+    assert.equal((await cli(blank, "new", "../escape")).status, 1);
+    fs.writeFileSync(path.join(blank, "spec/conflict.md"), "");
+    assert.equal((await cli(blank, "new", "conflict")).status, 1);
+    assert.equal(fs.existsSync(path.join(blank, "spec/conflict")), false);
+    assert.equal((await cli(root, "new", "Tally")).status, 1);
+    const namedSrc = scratch({});
+    assert.equal((await cli(namedSrc, "new", "src")).status, 0);
+    assert.ok(fs.existsSync(path.join(namedSrc, "spec/src/index.md")), "the unified ledger leaves src available as a spec name");
+    assert.equal((await cli(root, "new", "tally")).status, 0);
+    assert.match((await cli(root, "new", "tally")).stderr, /spec\/tally\/index\.md already exists/);
+    const missing = await cli(root, "accept", "unprovd");
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /not an existing project directory/);
+    assert.equal((await cli(root, "accept", "--unprovd")).status, 2);
+    assert.equal((await cli(root, "check", "--everything")).status, 2);
+    // The starter spec passes every stage but review, and proves without a proof file.
+    const checked = answer((await cli(parent, "check", "a project", "--json")).stdout);
+    assert.deepEqual([...new Set(checked.results.filter((r: Result) => !r.ok).map((r: Result) => r.stage))], ["review"], JSON.stringify(checked, null, 2));
+    for (const stage of ["model", "always", "sometimes", "replay", "proof"]) assert.ok(checked.results.some((r: Result) => r.stage === stage && r.ok), stage);
+    assert.match(checked.next, /pnpm accept/);
+    assert.ok(fs.existsSync(path.join(root, "gen/tally.ts")));
+    assert.ok(!fs.existsSync(path.join(parent, "gen")));
+    const accepted = await cli(parent, "accept", root);
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+    assert.ok(fs.existsSync(path.join(root, "spec/lock.json")));
+    assert.ok(!fs.existsSync(path.join(parent, "spec")));
+    assert.equal((await cli(parent, "gen", root)).status, 0);
+    fs.renameSync(path.join(root, "spec/tally"), path.join(root, "spec/counter"));
+    assert.equal((await cli(parent, "gen", root)).status, 0);
+    assert.ok(fs.existsSync(path.join(root, "gen/counter.ts")));
+    assert.ok(!fs.readdirSync(path.join(root, "gen")).some((file) => file.startsWith("tally.")));
+    fs.renameSync(path.join(root, "spec/counter"), path.join(root, "spec/tally"));
+    const lock = path.join(root, ".spec-cache/lock");
+    fs.writeFileSync(lock, `${process.pid}\n`);
+    const blocked = await cli(parent, "gen", root);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /another check or accept is running/);
+    fs.rmSync(lock);
+    fs.appendFileSync(path.join(root, "spec/tally/index.md"), `\n### Broken\n\n${F}quint\npure def\n${F}\n`);
+    const lenient = await cli(parent, "gen", "--if-valid", root);
+    assert.equal(lenient.status, 0, lenient.stderr);
+    assert.match(lenient.stdout, /^note: gen\/ was not generated/);
+    assert.equal((await cli(parent, "gen", root)).status, 1);
+    assert.equal((await cli(root, "gen")).status, 1);
+    for (const target of ["missing", path.join(root, "spec/tally/index.md")]) {
+      const invalid = await cli(parent, "check", target);
+      assert.equal(invalid.status, 1);
+      assert.match(invalid.stderr, /not an existing project directory/);
+    }
+    assert.equal((await cli(parent, "check", root, parent)).status, 2);
+
+    const watchedRoot = path.join(parent, "watched project");
+    fs.mkdirSync(watchedRoot);
+    assert.equal((await cli(parent, "init", watchedRoot)).status, 0);
+    const { said, checks, waitFor, stop } = watching(watchedRoot, parent);
+    try {
+      await waitFor(() => checks() >= 1);
+      fs.writeFileSync(path.join(watchedRoot, "spec/index.md"), watchedSpec("1"));
+      const generated = path.join(watchedRoot, "gen/index.ts");
+      await waitFor(() => fs.existsSync(generated) && fs.readFileSync(generated, "utf8").includes("export const watchedValue"));
+      await waitFor(() => checks() >= 2);
+      assert.equal((await import(generated)).watchedValue, 1);
+      assert.ok(!fs.existsSync(path.join(parent, "gen")));
+      const runs = checks();
+      fs.mkdirSync(path.join(watchedRoot, "spec/app"));
+      fs.writeFileSync(path.join(watchedRoot, "spec/app/index.md"), "");
+      await waitFor(() => checks() > runs);
+      fs.mkdirSync(path.join(watchedRoot, "apps/app"), { recursive: true });
+      const manifest = path.join(watchedRoot, "apps/app/package.json");
+      fs.writeFileSync(manifest, '{"name":');
+      await waitFor(() => said.output.includes(`${manifest}: Unexpected end of JSON input`));
+      fs.writeFileSync(manifest, '{"name":"watched-app","type":"module"}');
+      await waitFor(() => said.output.includes("apps/app: skipped: there is no tsconfig.json"));
+      said.output = "";
+      fs.writeFileSync(path.join(watchedRoot, "apps/app/tsconfig.json"), '{"compilerOptions":{"unknownOption":true}}');
+      await waitFor(() => said.output.includes("apps/app: application does not fit the generated contract"));
+      assert.match(said.output, /Unknown compiler option 'unknownOption'/);
+      // Any file a stage reads starts a run, not only a spec, source or configuration: a recorded trace, a page, a stylesheet, and one removed.
+      for (const [file, change] of [["test/traces/index.jsonl", "{}\n"], ["test/traces/index.jsonl", "{}\n{}\n"], ["index.html", "<!doctype html>\n"], ["apps/app/style.css", "a {}\n"], ["index.html", undefined]] as const) {
+        await waitFor(() => said.output.trimEnd().endsWith("Ctrl-C to stop)"));
+        const before = checks();
+        if (change === undefined) fs.rmSync(path.join(watchedRoot, file));
+        else {
+          fs.mkdirSync(path.dirname(path.join(watchedRoot, file)), { recursive: true });
+          fs.writeFileSync(path.join(watchedRoot, file), change);
+        }
+        await waitFor(() => checks() > before);
+      }
+    } finally {
+      await stop();
+    }
+  });
+
+}
+
 function theCommandLine() {
   test("concurrent verifier installs during simulation and tests retry without duplicating the check JSON stream", { skip: process.platform === "win32" }, async () => {
     for (const changedModel of [false, true]) {
@@ -3908,6 +4343,47 @@ function theCommandLine() {
     }
   });
 
+  const exploreRetried = async (secondRun: string) => {
+    const root = toolchain(oneRule("value", "A value", "pure val answer = 42"), "quint", "lsc");
+    const shim = path.join(root, "node_modules/.bin/quint");
+    fs.unlinkSync(shim);
+    fs.copyFileSync(path.join(nodeModules, ".bin/quint"), shim);
+    const { packageManager } = JSON.parse(read("package.json"));
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ type: "module", packageManager, scripts: { start: "node server.js" } }));
+    fs.writeFileSync(path.join(root, "index.html"), "<!doctype html><html><head><title>Page</title></head><body><button>Go</button></body></html>");
+    fs.writeFileSync(path.join(root, "server.js"), 'import http from "node:http"; import fs from "node:fs";\nconst app = http.createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(fs.readFileSync("index.html")); });\napp.listen(0, "127.0.0.1", () => console.log(`Local: http://localhost:${app.address().port}/`));\n');
+    fs.writeFileSync(path.join(root, "node_modules/.bin/bombadil"), `#!/usr/bin/env node
+const fs = require("node:fs");
+const first = !fs.existsSync("explorations");
+if (first) fs.linkSync("node_modules/.bin/quint", "second-install-quint");
+fs.appendFileSync("explorations", "explored\\n");
+if (!first) { ${secondRun} }
+const actions = fs.readFileSync("explorations", "utf8").split("\\n").length;
+for (let i = 0; i < actions; i++) console.log("00:00.00" + i + " click");
+`, { mode: 0o755 });
+    const retry = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import { main } from "./vibestack/pipeline.ts";
+      await main(["check", "--json"]);
+    `], root, { ...process.env, CHROME: process.execPath });
+    return { retry, explorations: read("explorations", root) };
+  };
+  const exploringPlatform = { skip: !["linux-x64", "linux-arm64", "darwin-arm64"].includes(`${process.platform}-${process.arch}`) };
+
+  test("a verifier install during the exploration retries the check, whose second exploration agrees with the pass already shown", exploringPlatform, async () => {
+    const { retry, explorations } = await exploreRetried("");
+    assert.equal(retry.stderr, "", retry.stdout);
+    assert.equal(explorations, "explored\nexplored\n");
+    const rows = retry.stdout.trimEnd().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(rows.slice(0, -1), rows.at(-1).results);
+    assert.deepEqual(rows.filter((row) => row.stage === "explore").map((row) => [row.ok, row.summary]),
+      [[true, `index.html: 2 actions in ${profile("normal").explore} s broke no property of Bombadil's defaults (pnpm run start)`]]);
+  });
+
+  test("a retried exploration that no longer holds never agrees with the pass already shown", exploringPlatform, async () => {
+    const { retry } = await exploreRetried('console.error("the page broke"); process.exit(1);');
+    assert.match(retry.stderr, /tool installation changed/, retry.stdout);
+  });
+
   test("usage lists every command, check --json prints a line for each result and then the whole answer, and gen runs under the project's lock", async () => {
     const script = path.join(project, "vibestack/spec.ts");
     const root = oneRule("value", "A value", "pure val answer = 42");
@@ -3917,7 +4393,7 @@ function theCommandLine() {
     const bare = await runCli(script, root);
     assert.deepEqual([bare.status, bare.stdout, bare.stderr], [2, "", help.stdout]);
     const lines = (await runCli(script, root, "check", "--json")).stdout.trimEnd().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(Object.keys(lines.at(-1)), ["ok", "results", "next"]);
+    assert.deepEqual(Object.keys(lines.at(-1)), ["ok", "results", "next", "wrote"]);
     assert.deepEqual(lines.slice(0, -1), lines.at(-1).results);
     // A manifest that is not JSON is a result like any other, not an exception on the way to the scripts it names.
     fs.writeFileSync(path.join(root, "package.json"), "{");
@@ -4054,14 +4530,16 @@ function theCommandLine() {
 
   test("init gives a directory without a manifest one", () => {
     const root = scratch({});
-    assert.ok(init(root).includes("package.json scripts: dev, check, gen, accept, build, test"));
-    assert.deepEqual(Object.keys(JSON.parse(read("package.json", root))).sort(), ["dependencies", "devDependencies", "engines", "packageManager", "pnpm", "scripts", "type"]);
+    init(root);
+    const manifest = JSON.parse(read("package.json", root));
+    assert.deepEqual(Object.keys(manifest).sort(), ["dependencies", "devDependencies", "engines", "packageManager", "pnpm", "scripts", "type"]);
+    assert.deepEqual(Object.keys(manifest.scripts).sort(), ["accept", "build", "check", "dev", "gen", "new", "postinstall", "studio", "test"]);
   });
 
   test("an obligation not proved names its rules and leaves a lemma to start from; its acceptance outlives a change of prose and not one of Quint", async () => {
     const root = fixtures(["highest"], (f) => { delete f["spec/highest.proof.dfy"]; });
     const rule = "Running maximum / The highest of a list is at least where it starts";
-    const { results } = await check(root);
+    const { results } = await run(root);
     const unproved = results.find((r) => r.stage === "proof" && !r.ok);
     assert.deepEqual(unproved?.rules, [{ file: "spec/highest.md", key: rule }], results.map(show).join("\n"));
     assert.match(unproved!.detail, /gen\/proof\/highest\/highest\.scaffold\.dfy/);
@@ -4071,7 +4549,7 @@ function theCommandLine() {
     assert.deepEqual(parseProofFile(scaffold, "spec/highest.proof.dfy").map((l) => l.name), ["lawTheHighestIsAtLeastTheStart_ensures"]);
     // A simulated rule's result names it too.
     fs.writeFileSync(path.join(root, "spec/highest.md"), read("spec/highest.md", root).replace(">= start", "> start"));
-    assert.deepEqual((await check(root)).results.find((r) => r.stage === "always" && !r.ok)?.rules, [{ file: "spec/highest.md", key: rule }]);
+    assert.deepEqual((await run(root)).results.find((r) => r.stage === "always" && !r.ok)?.rules, [{ file: "spec/highest.md", key: rule }]);
     fs.writeFileSync(path.join(root, "spec/highest.md"), read("vibestack/fixtures/highest.md"));
     const accepted = await run(root, "unproved");
     assert.ok(accepted.said("proof", /^spec\/lock\.json: 1 added, 0 removed/), accepted.text);
@@ -4197,10 +4675,7 @@ export function useShown(counter: ManagedRuntime.ManagedRuntime<Machine, never>,
 `,
     });
     // Studio depends on react, so its packages, with the tools' own beside them, are the ones a package with a React interface resolves.
-    const modules = path.join(root, "node_modules");
-    fs.mkdirSync(modules);
-    for (const dir of [path.join(project, "vibestack/studio/node_modules"), nodeModules])
-      for (const entry of fs.readdirSync(dir)) if (!fs.existsSync(path.join(modules, entry))) fs.symlinkSync(path.join(dir, entry), path.join(modules, entry));
+    linkReactModules(root);
     // A library has no machine, and so no hook.
     assert.deepEqual((await genAll(root)).filter((f) => f.endsWith(".react.ts")), ["index.react.ts", "vault.react.ts"]);
     const compiled = await tool("vibelang", ["--noEmit", "-p", "."], root);
@@ -4253,12 +4728,322 @@ assert.deepEqual(outcome, ["Rejected", 1, 2]);`], root);
     assert.notEqual(read("apps/plain/gen/plain.ts", tree), plainText);
   });
 
+  test("stored caches decoded frozen states per store and key, invalidates on external changes, and useMachine supports selectors and stable helpers", async () => {
+    const manifest = JSON.stringify({ name: "cached-hooks", type: "module", dependencies: { react: "19" } });
+    const root = scratch({
+      "package.json": manifest,
+      "tsconfig.json": PACKAGE["tsconfig.json"],
+      "spec/board.md": ruleSpec(`type State = { count: int, note: str, tags: List[str] }
+pure val initial: State = { count: 0, note: "", tags: List() }
+pure def canInc(s: State): bool = s.count < 3
+pure def inc(s: State): State = { ...s, count: s.count + 1 }
+pure def rename(s: State, text: str): State = { ...s, note: text }
+pure def tag(s: State, items: List[str]): State = { ...s, tags: items }
+pure def touch(s: State): State = s
+pure def alwaysValid(s: State): bool = 0 <= s.count and s.count <= 3`),
+      "src/hooks.ts": `import type { ManagedRuntime } from "effect";
+import type { Machine } from "../gen/board.effect.vibe";
+import { useMachine, useMachineSelector } from "../gen/board.react.ts";
+
+export function useTyped(runtime: ManagedRuntime.ManagedRuntime<Machine, never>) {
+  const full = useMachine(runtime);
+  const sliced = useMachine(runtime, (s) => ({ count: s?.count ?? -1 }), (a, b) => a.count === b.count);
+  const count = useMachineSelector(runtime, (s) => s?.count);
+  return { full, sliced, count };
+}
+`,
+    });
+    linkReactModules(root);
+    await genAll(root);
+    const compiled = await tool("vibelang", ["--noEmit", "-p", "."], root);
+    assert.ok(compiled.ok, compiled.out);
+    const verified = await exec(process.execPath, ["--import", "vibelang/register", "--input-type=module", "-e", `import assert from "node:assert/strict";
+import { Effect, Layer, ManagedRuntime } from "effect";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import { Window } from "happy-dom";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { Machine, machine, stored } from "./gen/board.effect.vibe";
+import { useMachine, useMachineSelector } from "./gen/board.react.ts";
+
+const backing = new Map();
+let sets = 0;
+let parses = 0;
+const realParse = JSON.parse;
+JSON.parse = (...args) => { parses += 1; return realParse(...args); };
+const store = KeyValueStore.makeStringOnly({
+  get: (key) => Effect.sync(() => backing.get(key)),
+  set: (key, value) => Effect.sync(() => { sets += 1; backing.set(key, value); }),
+  remove: (key) => Effect.sync(() => { backing.delete(key); }),
+  clear: Effect.sync(() => { backing.clear(); }),
+  size: Effect.sync(() => backing.size),
+});
+const layer = stored("board").pipe(Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store)));
+await Effect.runPromise(Effect.gen(function*() {
+  const m = yield* Machine;
+  const s1 = yield* m.send({ type: "inc" });
+  assert.equal(Object.isFrozen(s1), true);
+  assert.equal(sets, 1);
+  const beforeReads = parses;
+  const g1 = yield* m.get();
+  const g2 = yield* m.get();
+  assert.equal(g1, s1);
+  assert.equal(g2, s1);
+  assert.equal(parses, beforeReads);
+  const touched = yield* m.send({ type: "touch" });
+  assert.equal(touched, s1);
+  assert.equal(sets, 1);
+  backing.set("board", JSON.stringify({ count: 2, note: "ext", tags: [] }));
+  const g3 = yield* m.get();
+  assert.deepEqual(g3, { count: 2, note: "ext", tags: [] });
+  assert.equal(Object.isFrozen(g3), true);
+  const afterMiss = parses;
+  assert.ok(afterMiss > beforeReads);
+  const g4 = yield* m.get();
+  assert.equal(g4, g3);
+  assert.equal(parses, afterMiss);
+  backing.delete("board");
+  const g5 = yield* m.get();
+  assert.deepEqual(g5, { count: 0, note: "", tags: [] });
+  assert.equal(Object.isFrozen(g5), true);
+  const setsBeforeEmptyTouch = sets;
+  yield* m.send({ type: "touch" });
+  assert.equal(sets, setsBeforeEmptyTouch + 1);
+  assert.ok(backing.has("board"));
+}).pipe(Effect.provide(layer)));
+// Shallow-frozen start and event payloads still deep-clone and freeze nested mutable arrays; cyclic inputs do not overflow.
+const mutableStartTags = ["a"];
+const shallowStart = Object.freeze({ count: 1, note: "init", tags: mutableStartTags });
+await Effect.runPromise(Effect.gen(function*() {
+  const m = yield* Machine;
+  mutableStartTags.push("mutated-start");
+  const loaded = yield* m.get();
+  assert.deepEqual(loaded.tags, ["a"]);
+  assert.equal(Object.isFrozen(loaded.tags), true);
+  const mutableEventTags = ["x"];
+  const shallowEvent = Object.freeze({ type: "tag", items: mutableEventTags });
+  const tagged = yield* m.send(shallowEvent);
+  mutableEventTags.push("mutated-event");
+  assert.deepEqual(tagged.tags, ["x"]);
+  assert.equal(Object.isFrozen(tagged.tags), true);
+  const cyclic = { type: "touch" };
+  cyclic.self = cyclic;
+  const touchedCyclic = yield* m.send(cyclic);
+  assert.deepEqual(touchedCyclic.tags, ["x"]);
+}).pipe(Effect.provide(machine(shallowStart))));
+// LRU cache cap (128) evicts oldest keys without breaking lookup or failing on >128 distinct keys on one store.
+const lruBacking = new Map();
+const lruStore = KeyValueStore.makeStringOnly({
+  get: (key) => Effect.sync(() => lruBacking.get(key)),
+  set: (key, value) => Effect.sync(() => { lruBacking.set(key, value); }),
+  remove: (key) => Effect.sync(() => { lruBacking.delete(key); }),
+  clear: Effect.sync(() => { lruBacking.clear(); }),
+  size: Effect.sync(() => lruBacking.size),
+});
+const lruLayer = Layer.succeed(KeyValueStore.KeyValueStore, lruStore);
+for (let i = 0; i < 140; i++) {
+  lruBacking.set("k" + i, JSON.stringify({ count: 1, note: "n" + i, tags: [] }));
+  await Effect.runPromise(Effect.gen(function*() {
+    const m = yield* Machine;
+    const s = yield* m.get();
+    assert.equal(s.note, "n" + i);
+  }).pipe(Effect.provide(stored("k" + i).pipe(Layer.provide(lruLayer)))));
+}
+const parsesBeforeEvicted = parses;
+await Effect.runPromise(Effect.gen(function*() {
+  const m = yield* Machine;
+  const s = yield* m.get();
+  assert.equal(s.note, "n0");
+}).pipe(Effect.provide(stored("k0").pipe(Layer.provide(lruLayer)))));
+assert.ok(parses > parsesBeforeEvicted, "oldest key beyond 128-entry LRU cap was evicted");
+JSON.parse = realParse;
+
+const win = new Window();
+Object.assign(globalThis, {
+  window: win,
+  document: win.document,
+  HTMLElement: win.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+});
+const runtime = ManagedRuntime.make(machine());
+const fullRenders = [];
+const countRenders = [];
+const eqRenders = [];
+function Full() {
+  const h = useMachine(runtime);
+  fullRenders.push({ state: h.state, can: h.can, send: h.send, canInc: h.can({ type: "inc" }) });
+  return React.createElement("span", null, h.state?.note ?? "");
+}
+function CountOnly() {
+  const count = useMachineSelector(runtime, (s) => s?.count);
+  countRenders.push(count);
+  return React.createElement("span", null, String(count ?? ""));
+}
+function CustomEq() {
+  const h = useMachine(runtime, (s) => ({ count: s?.count ?? -1 }), (a, b) => a.count === b.count);
+  eqRenders.push({ state: h.state, can: h.can, send: h.send });
+  return React.createElement("span", null, String(h.state.count));
+}
+const container = win.document.createElement("div");
+win.document.body.appendChild(container);
+const rootEl = createRoot(container);
+const settle = async () => { for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve(); }); };
+await act(async () => {
+  rootEl.render(React.createElement(React.Fragment, null, React.createElement(Full), React.createElement(CountOnly), React.createElement(CustomEq)));
+});
+await settle();
+const fullBeforeRename = fullRenders.length;
+const countBeforeRename = countRenders.length;
+const eqBeforeRename = eqRenders.length;
+const firstCan = fullRenders.at(-1).can;
+const firstSend = fullRenders.at(-1).send;
+assert.equal(eqRenders.at(-1).can, firstCan);
+assert.equal(eqRenders.at(-1).send, firstSend);
+assert.equal(firstCan({ type: "inc" }), true);
+await act(async () => { await firstSend({ type: "rename", text: "alpha" }); });
+await settle();
+assert.ok(fullRenders.length > fullBeforeRename);
+assert.equal(countRenders.length, countBeforeRename);
+assert.equal(eqRenders.length, eqBeforeRename);
+assert.equal(fullRenders.at(-1).can, firstCan);
+assert.equal(fullRenders.at(-1).send, firstSend);
+await act(async () => { await firstSend({ type: "inc" }); });
+await settle();
+assert.equal(countRenders.at(-1), 1);
+assert.equal(eqRenders.at(-1).state.count, 1);
+assert.equal(fullRenders.at(-1).can, firstCan);
+assert.equal(fullRenders.at(-1).send, firstSend);
+await act(async () => { await firstSend({ type: "inc" }); await firstSend({ type: "inc" }); });
+await settle();
+assert.equal(firstCan({ type: "inc" }), false);
+assert.equal(fullRenders.at(-1).canInc, false);
+await act(async () => { rootEl.unmount(); });
+// Out-of-band update while unmounted does not flash stale snapshot on remount.
+await runtime.runPromise(Machine.use((m) => m.send({ type: "rename", text: "after-unmount" })));
+const remountNotes = [];
+function Remounted() {
+  const { state } = useMachine(runtime);
+  remountNotes.push(state?.note);
+  return React.createElement("span", null, state?.note ?? "");
+}
+const rootEl2 = createRoot(container);
+await act(async () => { rootEl2.render(React.createElement(Remounted)); });
+await settle();
+assert.equal(remountNotes[0], undefined, "unmounting last subscriber clears stale seen snapshot");
+assert.equal(remountNotes.at(-1), "after-unmount");
+await act(async () => { rootEl2.unmount(); });
+await runtime.dispose();
+await win.close();
+`], root);
+    assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+  });
+
+  test("spec ci precompute-simulations balances shards by LPT weight, supports --weights and --list, and rejects malformed weights", async () => {
+    const specFor = (rules: number) => [
+      "# Model",
+      "## Story: Step",
+      ...Array.from({ length: rules }, (_, i) => `### Rule ${i + 1}\n\`\`\`quint\npure def rule${i}(n: int): bool = n >= ${i}\n\`\`\``),
+    ].join("\n\n");
+    const root = scratch({
+      "package.json": JSON.stringify({ name: "sharded", private: true, type: "module" }),
+      "spec/a.md": specFor(5),
+      "spec/b.md": specFor(3),
+      "spec/c.md": specFor(2),
+      "spec/d.md": specFor(1),
+      "spec/e.md": specFor(1),
+      "weights.json": JSON.stringify({ a: 90, b: 40, c: 35, d: 20, e: 15 }),
+      "bad-weights.json": JSON.stringify({ a: -1 }),
+    });
+    const cli = path.join(project, "vibestack/spec.ts");
+    const listShard = async (shard: number, shards: number, extra: string[] = []) => {
+      const res = await exec(process.execPath, [cli, "ci", "precompute-simulations", "--shard", String(shard), "--shards", String(shards), "--list", ...extra], root);
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      return JSON.parse(res.stdout) as { shard: number; shards: number; totalSpecs: number; estimatedWeight: number; modules: string[] };
+    };
+    const [d1, d2, d3] = await Promise.all([listShard(1, 3), listShard(2, 3), listShard(3, 3)]);
+    assert.deepEqual([d1.totalSpecs, d2.totalSpecs, d3.totalSpecs], [5, 5, 5]);
+    assert.deepEqual([...d1.modules, ...d2.modules, ...d3.modules].sort(), ["a", "b", "c", "d", "e"]);
+    const [w1, w2] = await Promise.all([listShard(1, 2, ["--weights", "weights.json"]), listShard(2, 2, ["--weights", "weights.json"])]);
+    assert.deepEqual(w1.modules, ["a", "e"]);
+    assert.equal(w1.estimatedWeight, 105);
+    assert.deepEqual(w2.modules, ["b", "c", "d"]);
+    assert.equal(w2.estimatedWeight, 95);
+    const bad = await exec(process.execPath, [cli, "ci", "precompute-simulations", "--shard", "1", "--shards", "2", "--list", "--weights", "bad-weights.json"], root);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr + bad.stdout, /positive finite number/);
+  });
+
+  test("tokenize and test rules inspect .tsx files containing JSX text apostrophes and parentheses", async () => {
+    const { tokenize } = await import("./util.ts");
+    const { tests } = await import("./testing/check.ts");
+    const tsx = [
+      'import { it } from "vitest";',
+      'import { step } from "../gen/door.ts";',
+      'it("renders copy", () => { void step; return <div>don\'t (click)</div>; });',
+      "",
+    ].join("\n");
+    assert.ok(tokenize(tsx, "test/ui.browser.test.tsx"), "JSX text apostrophes and parentheses must still tokenize");
+    const root = fixtures(["door"], (f) => Object.assign(f, {
+      "package.json": JSON.stringify({ name: "jsx-check", private: true, type: "module", scripts: { test: "true" } }),
+      "test/ui.browser.test.tsx": tsx,
+    }));
+    const results = await tests(root, "", readSpecs(root), (_key, runTests) => runTests(), "normal", true, false);
+    assert.ok(results.some(([ok, , summary]) => !ok && /1 tests cite no story or rule/.test(summary)), JSON.stringify(results));
+    assert.ok(results.some(([ok, , summary]) => !ok && /1 tests touch only generated code/.test(summary)), JSON.stringify(results));
+  });
+
+  test("spec watch tolerates a transiently malformed package.json and recovers once valid, finding each change by its scans when no watcher reports one", async () => {
+    const root = scratch({
+      "spec/index.md": watchedSpec("1"),
+      "package.json": JSON.stringify({ name: "watch-resilient", private: true, type: "module", scripts: { test: "true" } }),
+    });
+    const manifestPath = path.join(root, "package.json");
+    const original = fs.readFileSync(manifestPath, "utf8");
+    const watch = watching(root, root, true);
+    try {
+      await watch.waitFor(() => watch.checks() === 1);
+      fs.writeFileSync(manifestPath, "{");
+      await watch.waitFor(() => watch.said.output.includes(`${manifestPath}: `));
+      fs.writeFileSync(manifestPath, original);
+      fs.appendFileSync(path.join(root, "spec/index.md"), "\nWatch recovery note.\n");
+      await watch.waitFor(() => watch.checks() >= 2);
+    } finally {
+      await watch.stop();
+    }
+  });
+
+  test("spec watch writes gen/ before it checks, a change to the spec stops a check still running and writes gen/ again, and a spec that is not valid keeps the last good gen/", async () => {
+    const blocking = "node -e \"require('node:fs').writeFileSync('testing', ''); setTimeout(() => {}, 60000)\"";
+    const root = scratch({
+      "spec/index.md": watchedSpec("1"),
+      "package.json": JSON.stringify({ name: "watch-first", private: true, type: "module", scripts: { test: blocking } }),
+    });
+    const testing = path.join(root, "testing");
+    const generated = path.join(root, "gen/index.ts");
+    const watch = watching(root);
+    try {
+      await watch.waitFor(() => fs.existsSync(testing));
+      assert.match(watch.said.output, /^\n--- .+ ---\ngen\/: \d+ files changed \([\d.]+s\)\n/);
+      fs.rmSync(testing);
+      fs.writeFileSync(path.join(root, "spec/index.md"), watchedSpec("2"));
+      await watch.waitFor(() => fs.existsSync(testing) && /watchedValue\b.*\b2\b/.test(fs.readFileSync(generated, "utf8")));
+      assert.match(watch.said.output, /the spec changed: the check stops, and starts again after gen\/\n[\s\S]*\ngen\/: \d+ files changed/);
+      assert.equal(watch.checks(), 0, "the check that read the old spec never reported");
+      fs.writeFileSync(path.join(root, "spec/index.md"), watchedSpec("onn"));
+      await watch.waitFor(() => /✗ model +spec\/index\.md is not a valid model/.test(watch.said.output));
+      assert.match(watch.said.output, /gen\/ is unchanged: /);
+      assert.match(fs.readFileSync(generated, "utf8"), /watchedValue\b.*\b2\b/, "the check after it keeps the last good module too");
+    } finally {
+      await watch.stop();
+    }
+  });
+
   test("init gives a project the repository's guard on what the tools write", () => {
     const json = (root: string, file: string) => JSON.parse(read(file, root));
     const fresh = scratch({});
     init(fresh);
     const { permissions } = json(project, ".agents/claude-settings.json");
-    assert.deepEqual(json(fresh, ".claude/settings.json"), { permissions: { ...permissions, deny: permissions.deny.filter((rule: string) => !rule.includes("/vibestack/")) } });
+    assert.deepEqual(json(fresh, ".claude/settings.json"), { permissions: { ...permissions, deny: permissions.deny.filter((rule: string) => !/\/(?:vibestack|packages\/studio|template|examples)\//.test(rule)) } });
     const own = scratch({ ".claude/settings.json": "{}\n" });
     assert.ok(!init(own).includes(".claude/settings.json"));
     assert.equal(read(".claude/settings.json", own), "{}\n");
@@ -4289,6 +5074,76 @@ assert.deepEqual(outcome, ["Rejected", 1, 2]);`], root);
       await assert.rejects(simulate({ ...harness, model: unanswered, files: harnessFiles(spec, [spec], unanswered) }, "inv", 30, 300, "probe"), said);
       assert.ok(fs.existsSync(path.join(root, "gen/traces/t.inv.probe/t.run.qnt")), "`quint run` says why the evaluator gave no answer");
     }
+  });
+
+  test("the simulator's workers write the IR `quint typecheck` writes, and the traces and verdict `quint run` writes, byte for byte, for each spec of the examples, one after another", async () => {
+    const quint = path.join(nodeModules, ".bin", process.platform === "win32" ? "quint.cmd" : "quint");
+    const examples = fs.readdirSync(path.join(project, EXAMPLES)).filter((e) => fs.existsSync(path.join(project, EXAMPLES, e, "spec")));
+    const apart = (files: Record<string, { text: string }>) => scratch(Object.fromEntries(Object.entries(files).map(([f, { text }]) => [f, text])));
+    const traces = (dir: string, prefix = "") => Object.fromEntries(fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith(".itf.json"))
+      .map((f) => [f.slice(prefix.length), read(f, dir).replace(/"description":"[^"]*","timestamp":\d+/, "")]));
+    const compared = { typechecked: 0, simulated: 0 };
+    for (const example of examples) {
+      const root = scratch({});
+      fs.cpSync(path.join(project, EXAMPLES, example, "spec"), path.join(root, "spec"), { recursive: true });
+      const memory = { root, fresh: true, used: new Set<string>() };
+      const specs = readSpecs(root);
+      const typed = typecheckAll(memory, specs);
+      const models = new Map();
+      for (const spec of specs) {
+        const files = modules(spec, specs);
+        const args = ["typecheck", "--out", "ir.json", `${spec.name}.qnt`];
+        const dir = apart(files);
+        const cli = await exec(quint, args, dir);
+        const worker = await act(memory, "simulator", args, { tempPrefix: "vibestack-typecheck-" }, files);
+        assert.deepEqual([worker.status, worker.files["ir.json"] === read("ir.json", dir)], [cli.status, true], `${example}: ${spec.name}`);
+        compared.typechecked++;
+        const model = generated(root, spec, await typed.get(spec.name)!, models);
+        if (!model.harness.includes("val inv")) continue;
+        const harness = { memory, model, files: harnessFiles(spec, specs, model) };
+        const run = await simulate(harness, "inv", 5, 50);
+        const main = `${model.name}.run.qnt`;
+        const reference = apart(harness.files);
+        const said = await exec(quint, ["run", main, ...run.again.split(` gen/${main} `)[1].split(" "), "--n-traces", "5", "--out-itf", "cli-{seq}.itf.json"], reference);
+        assert.equal(said.status, run.broken ? 1 : 0, `${example}: ${spec.name}: ${said.stderr}`);
+        const written = traces(path.join(root, `gen/traces/${model.name}.inv.step`));
+        assert.ok(Object.keys(written).length > 0, `${example}: ${spec.name}`);
+        assert.deepEqual(written, traces(reference, "cli-"), `${example}: ${spec.name}: ${run.again}`);
+        compared.simulated++;
+      }
+    }
+    assert.ok(compared.typechecked >= examples.length && compared.simulated >= examples.length, JSON.stringify(compared));
+  });
+
+  test("the simulator's workers end with the process that started them, one in the middle of a job too, and one that dies in a job is replaced: that job is not remembered and the next runs", { skip: process.platform === "win32" }, async () => {
+    const root = toolchain(scratch({}));
+    const loads = path.join(root, "loads.log");
+    const crashed = path.join(root, "crashed");
+    stockQuint(root, `const fs = require("node:fs");
+      fs.appendFileSync(${JSON.stringify(loads)}, process.pid + " " + args.input + "\\n");
+      if (args.input === "crash.qnt" && !fs.existsSync(${JSON.stringify(crashed)})) { fs.writeFileSync(${JSON.stringify(crashed)}, ""); process.kill(process.pid, "SIGKILL"); }
+      if (args.input === "hang.qnt") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);`);
+    const script = `
+      const { act } = await import(${JSON.stringify(path.join(root, "vibestack/action.ts"))});
+      const memory = { root: ".", fresh: false, used: new Set() };
+      const typecheck = (name) => act(memory, "simulator", ["typecheck", "--out", "ir.json", name + ".qnt"], { tempPrefix: "vibestack-workers-" }, { [name + ".qnt"]: { text: "module " + name + " { pure val a: int = 1 }", key: name } });
+      const said = [];
+      for (const name of ["crash", "crash", "crash"]) { const r = await typecheck(name); said.push([r.ok, r.stopped !== undefined]); }
+      console.log(JSON.stringify(said));
+      void typecheck("hang");
+      setInterval(() => {}, 1000);
+    `;
+    const parent = spawn(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+    const [line] = await once(parent.stdout.setEncoding("utf8"), "data");
+    assert.deepEqual(JSON.parse(line), [[false, true], [true, false], [true, false]], "the job its worker died in is not remembered, the next runs on a new worker and is remembered");
+    const logged = () => read("loads.log", root).trim().split("\n").map((l) => l.split(" "));
+    while (!logged().some(([, input]) => input === "hang.qnt")) await new Promise((wake) => setTimeout(wake, 50));
+    assert.equal(logged().filter(([, input]) => input === "crash.qnt").length, 2);
+    parent.kill("SIGKILL");
+    await once(parent, "close");
+    const alive = () => [...new Set(logged().map(([pid]) => Number(pid)))].filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+    for (const deadline = Date.now() + 60_000; alive().length && Date.now() < deadline;) await new Promise((wake) => setTimeout(wake, 100));
+    assert.deepEqual(alive(), [], "no worker outlives the process that started it");
   });
 
   test("a verifier retains the CPU used by a helper it has already waited for", { skip: process.platform !== "linux" && process.platform !== "darwin" }, async () => {
@@ -4508,595 +5363,1272 @@ assert.equal((await other).status, 0);
       await until(() => !tools.some(running), () => `${how} left ${tools.filter(running).join(" and ")} running`);
     }
   });
-}
 
-const LANES = Math.min(4, os.availableParallelism());
-const SHARDS = { [toolShards.a]: eachCheckA, [toolShards.b]: eachCheckB };
-describe("the tools", { concurrency: true }, () => {
-  describe("the command line and what a failed proof leaves to start from", { concurrency: LANES }, theCommandLine);
-  describe("each check catches its own kind of mistake", { concurrency: LANES }, eachCheck);
-});
-
-test("the same installed Quint shares verification results across checkouts and distinct launchers and patches keep their own", { skip: process.platform === "win32" }, async () => {
-  const install = (patch: string, fallback?: string) => {
-    const root = toolchain(scratch({}));
-    const modules = path.join(root, "node_modules");
-    const store = path.join(modules, ".pnpm");
-    const locator = `@informalsystems+quint@1.0.0_patch_hash=${patch}/node_modules`;
-    const dir = path.join(store, locator, "@informalsystems/quint");
-    fs.unlinkSync(store);
-    fs.unlinkSync(path.join(modules, "@informalsystems"));
-    fs.mkdirSync(dir, { recursive: true });
-    fs.symlinkSync(path.dirname(dir), path.join(modules, "@informalsystems"));
-    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@informalsystems/quint", version: "1.0.0", bin: "cli.cjs", description: patch, dependencies: { values: "1.0.0" } }));
-    fs.writeFileSync(path.join(dir, "cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("values")));\n');
-    const lookup = fallback ? "secondary/node_modules" : locator;
-    const values = path.join(store, lookup, "values");
-    fs.mkdirSync(values, { recursive: true });
-    fs.writeFileSync(path.join(values, "package.json"), JSON.stringify({ name: "values", version: "1.0.0" }));
-    fs.writeFileSync(path.join(values, "index.js"), `module.exports = ${JSON.stringify(fallback ?? "default")};\n`);
-    const shim = path.join(modules, ".bin/quint");
-    const stock = fs.readFileSync(path.join(nodeModules, ".bin/quint"), "utf8");
-    const search = `${store}/${lookup}:${store}/node_modules`;
-    fs.writeFileSync(shim, stock.replace(/^(  export NODE_PATH=")[^"\r]*("\r?)$/gm, (_line, before: string, after: string) => `${before}${search}:${before.includes("export") ? "$NODE_PATH" : ""}${after}`)
-      .replace(/("\$basedir\/)[^"\r\n]+(" "\$@")/g, `$1../.pnpm/${locator}/@informalsystems/quint/cli.cjs$2`), { mode: 0o755 });
-    return { root, shim, values };
-  };
-  const identity = async (root: string) => {
-    const { installedProgram }: { installedProgram: typeof lookupTool } = await import(path.join(root, "vibestack/cache.ts"));
-    const program = installedProgram(root, "quint");
-    assert.ok(program);
-    return program.id;
-  };
-  const left = install("first");
-  const right = install("first");
-  const expected = await identity(left.root);
-  assert.ok(expected, "a recognized pnpm launcher supplies a reusable identity");
-  assert.equal(await identity(right.root), expected);
-  assert.notEqual(await identity(install("second").root), expected);
-  const launcher = fs.readFileSync(right.shim, "utf8");
-  for (const changed of [launcher.replace("exec node", "exec node --no-warnings"), launcher.replace("/node_modules:$NODE_PATH", "/another-module-path:$NODE_PATH")]) {
-    fs.writeFileSync(right.shim, changed);
-    assert.notEqual(await identity(right.root), expected);
-  }
-  for (const flag of ["NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN"]) {
-    const project = install("first");
-    const directory = path.join(project.root, "node_modules/@informalsystems/quint");
-    const main = path.join(directory, "cli.cjs");
-    if (flag === "NODE_PRESERVE_SYMLINKS") {
-      const manifestFile = path.join(directory, "package.json");
-      const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
-      fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, dependencies: { left: "1.0.0", right: "1.0.0" } }));
-      for (const name of ["left", "right"]) fs.symlinkSync("values", path.join(path.dirname(project.values), name), "dir");
-      fs.writeFileSync(path.join(project.values, "index.js"), "module.exports = {};");
-      fs.writeFileSync(main, 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("left") === require("right")));');
-    } else {
-      fs.mkdirSync(path.join(directory, "code"));
-      fs.writeFileSync(path.join(directory, "code/cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("./local.cjs")));');
-      fs.writeFileSync(path.join(directory, "code/local.cjs"), 'module.exports = "resolved-main";');
-      fs.writeFileSync(path.join(directory, "local.cjs"), 'module.exports = "preserved-main";');
-      fs.unlinkSync(main);
-      fs.symlinkSync("code/cli.cjs", main);
+  test("the same installed Quint shares verification results across checkouts and distinct launchers and patches keep their own", { skip: process.platform === "win32" }, async () => {
+    const install = (patch: string, fallback?: string) => {
+      const root = toolchain(scratch({}));
+      const modules = path.join(root, "node_modules");
+      const store = path.join(modules, ".pnpm");
+      const locator = `@informalsystems+quint@1.0.0_patch_hash=${patch}/node_modules`;
+      const dir = path.join(store, locator, "@informalsystems/quint");
+      fs.unlinkSync(store);
+      fs.unlinkSync(path.join(modules, "@informalsystems"));
+      fs.mkdirSync(dir, { recursive: true });
+      fs.symlinkSync(path.dirname(dir), path.join(modules, "@informalsystems"));
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@informalsystems/quint", version: "1.0.0", bin: "cli.cjs", description: patch, dependencies: { values: "1.0.0" } }));
+      fs.writeFileSync(path.join(dir, "cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("values")));\n');
+      const lookup = fallback ? "secondary/node_modules" : locator;
+      const values = path.join(store, lookup, "values");
+      fs.mkdirSync(values, { recursive: true });
+      fs.writeFileSync(path.join(values, "package.json"), JSON.stringify({ name: "values", version: "1.0.0" }));
+      fs.writeFileSync(path.join(values, "index.js"), `module.exports = ${JSON.stringify(fallback ?? "default")};\n`);
+      const shim = path.join(modules, ".bin/quint");
+      const stock = fs.readFileSync(path.join(nodeModules, ".bin/quint"), "utf8");
+      const search = `${store}/${lookup}:${store}/node_modules`;
+      fs.writeFileSync(shim, stock.replace(/^(  export NODE_PATH=")[^"\r]*("\r?)$/gm, (_line, before: string, after: string) => `${before}${search}:${before.includes("export") ? "$NODE_PATH" : ""}${after}`)
+        .replace(/("\$basedir\/)[^"\r\n]+(" "\$@")/g, `$1../.pnpm/${locator}/@informalsystems/quint/cli.cjs$2`), { mode: 0o755 });
+      return { root, shim, values };
+    };
+    const identity = async (root: string) => {
+      const { installedProgram }: { installedProgram: typeof lookupTool } = await import(path.join(root, "vibestack/cache.ts"));
+      const program = installedProgram(root, "quint");
+      assert.ok(program);
+      return program.id;
+    };
+    const left = install("first");
+    const right = install("first");
+    const expected = await identity(left.root);
+    assert.ok(expected, "a recognized pnpm launcher supplies a reusable identity");
+    assert.equal(await identity(right.root), expected);
+    assert.notEqual(await identity(install("second").root), expected);
+    const launcher = fs.readFileSync(right.shim, "utf8");
+    for (const changed of [launcher.replace("exec node", "exec node --no-warnings"), launcher.replace("/node_modules:$NODE_PATH", "/another-module-path:$NODE_PATH")]) {
+      fs.writeFileSync(right.shim, changed);
+      assert.notEqual(await identity(right.root), expected);
     }
-    const receipts = scratch({});
-    const freshReceipts = scratch({});
-    const child = await exec(process.execPath, ["--input-type=module", "--eval", `
+    for (const flag of ["NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN"]) {
+      const project = install("first");
+      const directory = path.join(project.root, "node_modules/@informalsystems/quint");
+      const main = path.join(directory, "cli.cjs");
+      if (flag === "NODE_PRESERVE_SYMLINKS") {
+        const manifestFile = path.join(directory, "package.json");
+        const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+        fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, dependencies: { left: "1.0.0", right: "1.0.0" } }));
+        for (const name of ["left", "right"]) fs.symlinkSync("values", path.join(path.dirname(project.values), name), "dir");
+        fs.writeFileSync(path.join(project.values, "index.js"), "module.exports = {};");
+        fs.writeFileSync(main, 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("left") === require("right")));');
+      } else {
+        fs.mkdirSync(path.join(directory, "code"));
+        fs.writeFileSync(path.join(directory, "code/cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("./local.cjs")));');
+        fs.writeFileSync(path.join(directory, "code/local.cjs"), 'module.exports = "resolved-main";');
+        fs.writeFileSync(path.join(directory, "local.cjs"), 'module.exports = "preserved-main";');
+        fs.unlinkSync(main);
+        fs.symlinkSync("code/cli.cjs", main);
+      }
+      const receipts = scratch({});
+      const freshReceipts = scratch({});
+      const child = await exec(process.execPath, ["--input-type=module", "--eval", `
+        import assert from "node:assert/strict";
+        import { act } from "./vibestack/action.ts";
+        import { installedProgram, steady, withFormalCache } from "./vibestack/cache.ts";
+        const program = installedProgram(".", "quint");
+        assert.ok(program.id);
+        const run = async cache => JSON.parse((await withFormalCache(cache, () => steady(() => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {})))).files["ir.json"]);
+        assert.equal(await run(${JSON.stringify(receipts)}), ${flag === "NODE_PRESERVE_SYMLINKS" ? 'true' : '"resolved-main"'});
+        process.env[${JSON.stringify(flag)}] = "1";
+        assert.equal(program.unchanged(), false);
+        assert.equal(installedProgram(".", "quint").id, undefined);
+        assert.deepEqual([await run(${JSON.stringify(receipts)}), await run(${JSON.stringify(freshReceipts)})], ${JSON.stringify(flag === "NODE_PRESERVE_SYMLINKS" ? [false, false] : ["preserved-main", "preserved-main"])});
+      `], project.root);
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(toolRuns(receipts).length, 1);
+      assert.deepEqual(toolRuns(freshReceipts), []);
+    }
+    const malformed = install("first");
+    const malformedManifest = path.join(malformed.root, "node_modules/@informalsystems/quint/package.json");
+    const manifest = JSON.parse(fs.readFileSync(malformedManifest, "utf8"));
+    for (const dependency of ["../escape", "/absolute", "@scope/../escape"]) {
+      fs.writeFileSync(malformedManifest, JSON.stringify({ ...manifest, dependencies: { [dependency]: "1.0.0" } }));
+      await assert.rejects(identity(malformed.root), /invalid package dependency/);
+    }
+    fs.writeFileSync(malformedManifest, JSON.stringify({ ...manifest, bin: "../escape.cjs" }));
+    assert.equal(await identity(malformed.root), undefined);
+    const mainVersion = install("first");
+    const loadedVersion = install("second");
+    for (const [project, value] of [[mainVersion, "main"], [loadedVersion, "loaded"]] as const) {
+      const directory = path.join(project.root, "node_modules/@informalsystems/quint");
+      fs.writeFileSync(path.join(directory, "identity.cjs"), `module.exports = ${JSON.stringify(value)};`);
+      fs.writeFileSync(path.join(directory, "cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("@informalsystems/quint/identity.cjs")));');
+      const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+      if (value === "loaded") manifest.version = "2.0.0";
+      fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify(manifest));
+    }
+    fs.unlinkSync(loadedVersion.shim);
+    fs.writeFileSync(path.join(loadedVersion.root, "vibestack/simulator.ts"), `
+  import fs from "node:fs";
+  import { createRequire } from "node:module";
+  import path from "node:path";
+  export const SIMULATOR = import.meta.filename;
+  export const TABLE = "table.json";
+  if (import.meta.main) {
+    process.on("message", ({ cwd }) => {
+      fs.writeFileSync(path.join(cwd, TABLE), JSON.stringify(createRequire(import.meta.url)("@informalsystems/quint/identity.cjs")));
+      process.send({ status: 0 });
+    });
+    process.send({ ready: true });
+  }
+  `);
+    const roles = await exec(process.execPath, ["--input-type=module", "--eval", `
       import assert from "node:assert/strict";
-      import { act } from "./vibestack/action.ts";
-      import { installedProgram, steady, withFormalCache } from "./vibestack/cache.ts";
-      const program = installedProgram(".", "quint");
-      assert.ok(program.id);
-      const run = async cache => JSON.parse((await withFormalCache(cache, () => steady(() => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {})))).files["ir.json"]);
-      assert.equal(await run(${JSON.stringify(receipts)}), ${flag === "NODE_PRESERVE_SYMLINKS" ? 'true' : '"resolved-main"'});
-      process.env[${JSON.stringify(flag)}] = "1";
-      assert.equal(program.unchanged(), false);
-      assert.equal(installedProgram(".", "quint").id, undefined);
-      assert.deepEqual([await run(${JSON.stringify(receipts)}), await run(${JSON.stringify(freshReceipts)})], ${JSON.stringify(flag === "NODE_PRESERVE_SYMLINKS" ? [false, false] : ["preserved-main", "preserved-main"])});
-    `], project.root);
-    assert.equal(child.status, 0, child.stderr);
-    assert.equal(toolRuns(receipts).length, 1);
-    assert.deepEqual(toolRuns(freshReceipts), []);
-  }
-  const malformed = install("first");
-  const malformedManifest = path.join(malformed.root, "node_modules/@informalsystems/quint/package.json");
-  const manifest = JSON.parse(fs.readFileSync(malformedManifest, "utf8"));
-  for (const dependency of ["../escape", "/absolute", "@scope/../escape"]) {
-    fs.writeFileSync(malformedManifest, JSON.stringify({ ...manifest, dependencies: { [dependency]: "1.0.0" } }));
-    await assert.rejects(identity(malformed.root), /invalid package dependency/);
-  }
-  fs.writeFileSync(malformedManifest, JSON.stringify({ ...manifest, bin: "../escape.cjs" }));
-  assert.equal(await identity(malformed.root), undefined);
-  const mainVersion = install("first");
-  const loadedVersion = install("second");
-  for (const [project, value] of [[mainVersion, "main"], [loadedVersion, "loaded"]] as const) {
-    const directory = path.join(project.root, "node_modules/@informalsystems/quint");
-    fs.writeFileSync(path.join(directory, "identity.cjs"), `module.exports = ${JSON.stringify(value)};`);
-    fs.writeFileSync(path.join(directory, "cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(require("@informalsystems/quint/identity.cjs")));');
-    const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
-    if (value === "loaded") manifest.version = "2.0.0";
-    fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify(manifest));
-  }
-  fs.unlinkSync(loadedVersion.shim);
-  fs.writeFileSync(path.join(loadedVersion.root, "vibestack/simulator.ts"), `
-import fs from "node:fs";
-import { createRequire } from "node:module";
-export const SIMULATOR = import.meta.filename;
-export const TABLE = "table.json";
-if (import.meta.main) fs.writeFileSync(TABLE, JSON.stringify(createRequire(import.meta.url)("@informalsystems/quint/identity.cjs")));
-`);
-  const roles = await exec(process.execPath, ["--input-type=module", "--eval", `
-    import assert from "node:assert/strict";
-    import { act } from ${JSON.stringify(path.join(loadedVersion.root, "vibestack/action.ts"))};
-    import { installedProgram } from ${JSON.stringify(path.join(loadedVersion.root, "vibestack/cache.ts"))};
-    assert.equal(installedProgram(${JSON.stringify(mainVersion.root)}, "quint").exe, ${JSON.stringify(mainVersion.shim)});
-    assert.ok(installedProgram(${JSON.stringify(mainVersion.root)}, "quint").id);
-    const memory = { root: ${JSON.stringify(mainVersion.root)}, fresh: false, used: new Set() };
-    const cli = await act(memory, "quint", ["typecheck"], "cli", {});
-    const simulator = await act(memory, "simulator", ["compile"], "simulator", {});
-    assert.deepEqual([JSON.parse(cli.files["ir.json"]), JSON.parse(simulator.files["table.json"])], ["main", "loaded"]);
-  `], mainVersion.root);
-  assert.equal(roles.status, 0, roles.stderr);
-  for (const kind of ["source", "node-options", "require"] as const) {
-    const changed = install("first");
-    const external = path.join(changed.root, kind === "source" ? "external.sh" : "external.cjs");
-    const stock = fs.readFileSync(changed.shim, "utf8");
-    const directive = kind === "source" ? `. ${JSON.stringify(external)}` : `export NODE_OPTIONS="--require ${external}"`;
-    const launcher = kind === "require" ? stock.replace(/^(  exec (?:node|"\$basedir\/node"))  /gm, `$1 --require ${JSON.stringify(external)} `)
-      : stock.replace("#!/bin/sh\n", `#!/bin/sh\n${directive}\n`);
-    fs.writeFileSync(changed.shim, launcher);
-    fs.writeFileSync(path.join(changed.root, "node_modules/@informalsystems/quint/cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(process.env.EXTERNAL_VALUE));\n');
-    const cache = scratch({});
-    for (const value of ["before", "after"]) {
-      fs.writeFileSync(external, kind === "source" ? `export EXTERNAL_VALUE=${value}\n` : `process.env.EXTERNAL_VALUE = ${JSON.stringify(value)};\n`);
+      import { act } from ${JSON.stringify(path.join(loadedVersion.root, "vibestack/action.ts"))};
+      import { installedProgram } from ${JSON.stringify(path.join(loadedVersion.root, "vibestack/cache.ts"))};
+      assert.equal(installedProgram(${JSON.stringify(mainVersion.root)}, "quint").exe, ${JSON.stringify(mainVersion.shim)});
+      assert.ok(installedProgram(${JSON.stringify(mainVersion.root)}, "quint").id);
+      const memory = { root: ${JSON.stringify(mainVersion.root)}, fresh: false, used: new Set() };
+      const cli = await act(memory, "quint", ["typecheck"], "cli", {});
+      const simulator = await act(memory, "simulator", ["compile"], "simulator", {});
+      assert.deepEqual([JSON.parse(cli.files["ir.json"]), JSON.parse(simulator.files["table.json"])], ["main", "loaded"]);
+    `], mainVersion.root);
+    assert.equal(roles.status, 0, roles.stderr);
+    for (const kind of ["source", "node-options", "require"] as const) {
+      const changed = install("first");
+      const external = path.join(changed.root, kind === "source" ? "external.sh" : "external.cjs");
+      const stock = fs.readFileSync(changed.shim, "utf8");
+      const directive = kind === "source" ? `. ${JSON.stringify(external)}` : `export NODE_OPTIONS="--require ${external}"`;
+      const launcher = kind === "require" ? stock.replace(/^(  exec (?:node|"\$basedir\/node"))  /gm, `$1 --require ${JSON.stringify(external)} `)
+        : stock.replace("#!/bin/sh\n", `#!/bin/sh\n${directive}\n`);
+      fs.writeFileSync(changed.shim, launcher);
+      fs.writeFileSync(path.join(changed.root, "node_modules/@informalsystems/quint/cli.cjs"), 'require("node:fs").writeFileSync("ir.json", JSON.stringify(process.env.EXTERNAL_VALUE));\n');
+      const cache = scratch({});
+      for (const value of ["before", "after"]) {
+        fs.writeFileSync(external, kind === "source" ? `export EXTERNAL_VALUE=${value}\n` : `process.env.EXTERNAL_VALUE = ${JSON.stringify(value)};\n`);
+        const child = await exec(process.execPath, ["--input-type=module", "--eval", `
+          import assert from "node:assert/strict";
+          import { act } from "./vibestack/action.ts";
+          import { installedProgram, withFormalCache } from "./vibestack/cache.ts";
+          assert.equal(installedProgram(".", "quint").id, undefined);
+          const result = await withFormalCache(${JSON.stringify(cache)}, () => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {}));
+          console.log(result.files["ir.json"]);
+        `], changed.root);
+        assert.equal(child.status, 0, child.stderr);
+        assert.equal(JSON.parse(child.stdout), value);
+      }
+      assert.deepEqual(toolRuns(cache), [], `${kind} external code always executes afresh`);
+    }
+    const changedInterpreter = install("first");
+    const alternateNode = path.join(changedInterpreter.root, "node_modules/.bin/node");
+    const alternateCache = scratch({});
+    for (const value of ["alternate", "revised"]) {
+      fs.writeFileSync(alternateNode, `#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'require("node:fs").writeFileSync("ir.json", JSON.stringify(${JSON.stringify(value)}))'\n`, { mode: 0o755 });
       const child = await exec(process.execPath, ["--input-type=module", "--eval", `
         import assert from "node:assert/strict";
         import { act } from "./vibestack/action.ts";
         import { installedProgram, withFormalCache } from "./vibestack/cache.ts";
         assert.equal(installedProgram(".", "quint").id, undefined);
-        const result = await withFormalCache(${JSON.stringify(cache)}, () => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {}));
+        const result = await withFormalCache(${JSON.stringify(alternateCache)}, () => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {}));
         console.log(result.files["ir.json"]);
-      `], changed.root);
+      `], changedInterpreter.root);
       assert.equal(child.status, 0, child.stderr);
       assert.equal(JSON.parse(child.stdout), value);
     }
-    assert.deepEqual(toolRuns(cache), [], `${kind} external code always executes afresh`);
-  }
-  const changedInterpreter = install("first");
-  const alternateNode = path.join(changedInterpreter.root, "node_modules/.bin/node");
-  const alternateCache = scratch({});
-  for (const value of ["alternate", "revised"]) {
-    fs.writeFileSync(alternateNode, `#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'require("node:fs").writeFileSync("ir.json", JSON.stringify(${JSON.stringify(value)}))'\n`, { mode: 0o755 });
-    const child = await exec(process.execPath, ["--input-type=module", "--eval", `
-      import assert from "node:assert/strict";
-      import { act } from "./vibestack/action.ts";
-      import { installedProgram, withFormalCache } from "./vibestack/cache.ts";
-      assert.equal(installedProgram(".", "quint").id, undefined);
-      const result = await withFormalCache(${JSON.stringify(alternateCache)}, () => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {}));
-      console.log(result.files["ir.json"]);
-    `], changedInterpreter.root);
-    assert.equal(child.status, 0, child.stderr);
-    assert.equal(JSON.parse(child.stdout), value);
-  }
-  assert.deepEqual(toolRuns(alternateCache), [], "a different selected Node cannot reuse a receipt");
-  const shared = scratch({});
-  for (const [value, bareFile] of [["first", false], ["second", false], ["third", true]] as const) {
-    const { root } = install("first");
-    const hoisted = path.join(root, "node_modules/.pnpm/node_modules");
-    fs.mkdirSync(hoisted);
-    const marker = path.join(hoisted, "marker");
-    if (!bareFile) {
-      fs.mkdirSync(marker);
-      fs.writeFileSync(path.join(marker, "package.json"), '{"name":"marker","version":"1.0.0"}');
+    assert.deepEqual(toolRuns(alternateCache), [], "a different selected Node cannot reuse a receipt");
+    const shared = scratch({});
+    for (const [value, bareFile] of [["first", false], ["second", false], ["third", true]] as const) {
+      const { root } = install("first");
+      const hoisted = path.join(root, "node_modules/.pnpm/node_modules");
+      fs.mkdirSync(hoisted);
+      const marker = path.join(hoisted, "marker");
+      if (!bareFile) {
+        fs.mkdirSync(marker);
+        fs.writeFileSync(path.join(marker, "package.json"), '{"name":"marker","version":"1.0.0"}');
+      }
+      fs.writeFileSync(bareFile ? `${marker}.js` : path.join(marker, "index.js"), `module.exports = ${JSON.stringify(value)};\n`);
+      fs.writeFileSync(path.join(root, "node_modules/@informalsystems/quint/cli.cjs"), 'let value; try { value = require("marker"); } catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error; value = "isolated"; } require("node:fs").writeFileSync("ir.json", JSON.stringify(value));\n');
+      const ordinary = await exec(path.join(root, "node_modules/.bin/quint"), ["typecheck"], root);
+      assert.equal(ordinary.status, 0, ordinary.stderr);
+      assert.equal(JSON.parse(read("ir.json", root)), value);
+      const child = await exec(process.execPath, ["--input-type=module", "--eval", `
+        import { act } from "./vibestack/action.ts";
+        import { withFormalCache } from "./vibestack/cache.ts";
+        const result = await withFormalCache(${JSON.stringify(shared)}, () => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {}));
+        console.log(result.files["ir.json"]);
+      `], root);
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(JSON.parse(child.stdout), "isolated");
     }
-    fs.writeFileSync(bareFile ? `${marker}.js` : path.join(marker, "index.js"), `module.exports = ${JSON.stringify(value)};\n`);
-    fs.writeFileSync(path.join(root, "node_modules/@informalsystems/quint/cli.cjs"), 'let value; try { value = require("marker"); } catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error; value = "isolated"; } require("node:fs").writeFileSync("ir.json", JSON.stringify(value));\n');
-    const ordinary = await exec(path.join(root, "node_modules/.bin/quint"), ["typecheck"], root);
-    assert.equal(ordinary.status, 0, ordinary.stderr);
-    assert.equal(JSON.parse(read("ir.json", root)), value);
-    const child = await exec(process.execPath, ["--input-type=module", "--eval", `
-      import { act } from "./vibestack/action.ts";
-      import { withFormalCache } from "./vibestack/cache.ts";
-      const result = await withFormalCache(${JSON.stringify(shared)}, () => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {}));
-      console.log(result.files["ir.json"]);
-    `], root);
-    assert.equal(child.status, 0, child.stderr);
-    assert.equal(JSON.parse(child.stdout), "isolated");
+    assert.equal(toolRuns(shared).length, 1);
+    const transient = install("first");
+    const implementation = path.join(transient.root, "node_modules/@informalsystems/quint/cli.cjs");
+    fs.writeFileSync(implementation, `const fs = require("node:fs");
+  const original = fs.readFileSync(__filename);
+  try {
+    fs.writeFileSync(__filename, 'require("node:fs").writeFileSync("ir.json", JSON.stringify("transient"));');
+    require("node:child_process").execFileSync(process.execPath, [__filename]);
+  } finally {
+    fs.writeFileSync(__filename, original);
   }
-  assert.equal(toolRuns(shared).length, 1);
-  const transient = install("first");
-  const implementation = path.join(transient.root, "node_modules/@informalsystems/quint/cli.cjs");
-  fs.writeFileSync(implementation, `const fs = require("node:fs");
-const original = fs.readFileSync(__filename);
-try {
-  fs.writeFileSync(__filename, 'require("node:fs").writeFileSync("ir.json", JSON.stringify("transient"));');
-  require("node:child_process").execFileSync(process.execPath, [__filename]);
-} finally {
-  fs.writeFileSync(__filename, original);
-}
-`);
-  const changedDuringRun = await exec(process.execPath, ["--input-type=module", "--eval", `
-    import assert from "node:assert/strict";
-    import fs from "node:fs";
-    import { act } from "./vibestack/action.ts";
-    import { steady } from "./vibestack/cache.ts";
-    const file = "node_modules/@informalsystems/quint/cli.cjs";
-    const original = fs.readFileSync(file);
-    await assert.rejects(steady(() => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {})), /tool installation changed/);
-    assert.equal(JSON.parse(fs.readFileSync("run/ir.json", "utf8")), "transient");
-    assert.deepEqual(fs.readFileSync(file), original);
-  `], transient.root);
-  assert.equal(changedDuringRun.status, 0, changedDuringRun.stderr);
-  assert.deepEqual(toolRuns(path.join(transient.root, ".spec-cache")), [], "a changed implementation executed then restored cannot publish");
-  const publication = await exec(process.execPath, ["--input-type=module", "--eval", `
-    import assert from "node:assert/strict";
-    import fs from "node:fs";
-    import { entry, installedProgram, recall, steady, store } from "./vibestack/cache.ts";
-    const memory = { root: ".", fresh: false, used: new Set() };
-    const [first, next, tainted] = await Promise.all(["first", "next", "tainted"].map(key => entry(".", "action", [key])));
-    const aggregate = await entry(".", "types", ["together"]);
-    const program = installedProgram(".", "quint");
-    const write = to => store(memory, to, to.name, { program, began: performance.now() });
-    await steady(async () => {
-      write(first);
-      assert.ok(fs.existsSync(first.file), "the first completed action survives interruption");
-      write(next);
-      assert.equal(recall(memory, next), next.name, "the check can use its own completed action");
-      store(memory, aggregate, [first.name, next.name]);
-      assert.ok([first, next, aggregate].every(item => fs.existsSync(item.file)), "a stage publishes its verified actions");
-    });
-    await assert.rejects(steady(async () => {
-      write(first);
-      const source = "node_modules/@informalsystems/quint/cli.cjs";
-      const original = fs.readFileSync(source);
-      fs.appendFileSync(source, "export const changed = true;");
-      fs.writeFileSync(source, original);
-      write(tainted);
-    }), /tool installation changed/);
-    assert.equal(fs.existsSync(tainted.file), false, "an edit and restore cannot publish a stale action");
-    assert.equal(recall(memory, first), first.name, "the prior verified action survives");
-    await assert.rejects(steady(async () => {
-      installedProgram(".", "quint");
-      assert.equal(recall(memory, first), first.name);
-      fs.appendFileSync("node_modules/@informalsystems/quint/cli.cjs", " ");
-    }), /tool installation changed/);
-  `], left.root);
-  assert.equal(publication.status, 0, publication.stderr);
-  const results = [];
-  for (const selection of ["left", "right"]) {
-    const project = install("first", selection);
-    const child = await exec(process.execPath, ["--input-type=module", "--eval", `
+  `);
+    const changedDuringRun = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import fs from "node:fs";
+      import { act } from "./vibestack/action.ts";
+      import { steady } from "./vibestack/cache.ts";
+      const file = "node_modules/@informalsystems/quint/cli.cjs";
+      const original = fs.readFileSync(file);
+      await assert.rejects(steady(() => act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {})), /tool installation changed/);
+      assert.equal(JSON.parse(fs.readFileSync("run/ir.json", "utf8")), "transient");
+      assert.deepEqual(fs.readFileSync(file), original);
+    `], transient.root);
+    assert.equal(changedDuringRun.status, 0, changedDuringRun.stderr);
+    assert.deepEqual(toolRuns(path.join(transient.root, ".spec-cache")), [], "a changed implementation executed then restored cannot publish");
+    const publication = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import fs from "node:fs";
+      import { entry, installedProgram, recall, steady, store } from "./vibestack/cache.ts";
+      const memory = { root: ".", fresh: false, used: new Set() };
+      const [first, next, tainted] = await Promise.all(["first", "next", "tainted"].map(key => entry(".", "action", key, { key: key })));
+      const aggregate = await entry(".", "types", "together", { key: "together" });
+      const program = installedProgram(".", "quint");
+      const write = to => store(memory, to, to.name, { program, began: performance.now() });
+      await steady(async () => {
+        write(first);
+        assert.ok(fs.existsSync(first.file), "the first completed action survives interruption");
+        write(next);
+        assert.equal(recall(memory, next), next.name, "the check can use its own completed action");
+        store(memory, aggregate, [first.name, next.name]);
+        assert.ok([first, next, aggregate].every(item => fs.existsSync(item.file)), "a stage publishes its verified actions");
+      });
+      await assert.rejects(steady(async () => {
+        write(first);
+        const source = "node_modules/@informalsystems/quint/cli.cjs";
+        const original = fs.readFileSync(source);
+        fs.appendFileSync(source, "export const changed = true;");
+        fs.writeFileSync(source, original);
+        write(tainted);
+      }), /tool installation changed/);
+      assert.equal(fs.existsSync(tainted.file), false, "an edit and restore cannot publish a stale action");
+      assert.equal(recall(memory, first), first.name, "the prior verified action survives");
+      await assert.rejects(steady(async () => {
+        installedProgram(".", "quint");
+        assert.equal(recall(memory, first), first.name);
+        fs.appendFileSync("node_modules/@informalsystems/quint/cli.cjs", " ");
+      }), /tool installation changed/);
+    `], left.root);
+    assert.equal(publication.status, 0, publication.stderr);
+    const results = [];
+    for (const selection of ["left", "right"]) {
+      const project = install("first", selection);
+      const child = await exec(process.execPath, ["--input-type=module", "--eval", `
+        import fs from "node:fs";
+        import { act } from "./vibestack/action.ts";
+        const run = async () => (await act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {})).files["ir.json"];
+        const first = await run();
+        fs.writeFileSync(${JSON.stringify(path.join(project.values, "index.js"))}, 'module.exports = "revised";');
+        console.log(JSON.stringify([first, await run()]));
+      `], project.root);
+      assert.equal(child.status, 0, child.stderr);
+      results.push([...JSON.parse(child.stdout), toolRuns(path.join(project.root, ".spec-cache"))]);
+    }
+    assert.deepEqual(results, [['"left"', '"revised"', []], ['"right"', '"revised"', []]]);
+    const hosted = install("first");
+    const store = path.join(hosted.root, "node_modules/.pnpm");
+    const modules = path.join(store, "runner@1/node_modules");
+    const runner = path.join(modules, "runner");
+    fs.mkdirSync(runner, { recursive: true });
+    fs.writeFileSync(path.join(runner, "package.json"), '{"name":"runner","version":"1.0.0"}');
+    const provided = path.join(modules, "values");
+    fs.renameSync(hosted.values, provided);
+    const checked = await exec(process.execPath, ["--input-type=module", "--eval", `
       import fs from "node:fs";
       import { act } from "./vibestack/action.ts";
       const run = async () => (await act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {})).files["ir.json"];
-      const first = await run();
-      fs.writeFileSync(${JSON.stringify(path.join(project.values, "index.js"))}, 'module.exports = "revised";');
-      console.log(JSON.stringify([first, await run()]));
-    `], project.root);
-    assert.equal(child.status, 0, child.stderr);
-    results.push([...JSON.parse(child.stdout), toolRuns(path.join(project.root, ".spec-cache"))]);
-  }
-  assert.deepEqual(results, [['"left"', '"revised"', []], ['"right"', '"revised"', []]]);
-  const hosted = install("first");
-  const store = path.join(hosted.root, "node_modules/.pnpm");
-  const modules = path.join(store, "runner@1/node_modules");
-  const runner = path.join(modules, "runner");
-  fs.mkdirSync(runner, { recursive: true });
-  fs.writeFileSync(path.join(runner, "package.json"), '{"name":"runner","version":"1.0.0"}');
-  const provided = path.join(modules, "values");
-  fs.renameSync(hosted.values, provided);
-  const checked = await exec(process.execPath, ["--input-type=module", "--eval", `
-    import fs from "node:fs";
-    import { act } from "./vibestack/action.ts";
-    const run = async () => (await act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck"], "run", {})).files["ir.json"];
-    const values = [await run(), await run()];
-    fs.writeFileSync(${JSON.stringify(path.join(provided, "index.js"))}, 'module.exports = "from host";');
-    console.log(JSON.stringify([...values, await run()]));
-  `], hosted.root, { ...process.env, NODE_PATH: [path.join(runner, "node_modules"), modules, path.join(store, "node_modules")].join(path.delimiter) });
-  assert.equal(checked.status, 0, checked.stderr);
-  assert.deepEqual([JSON.parse(checked.stdout), toolRuns(path.join(hosted.root, ".spec-cache")).length], [['"default"', '"default"', '"from host"'], 0]);
+      const values = [await run(), await run()];
+      fs.writeFileSync(${JSON.stringify(path.join(provided, "index.js"))}, 'module.exports = "from host";');
+      console.log(JSON.stringify([...values, await run()]));
+    `], hosted.root, { ...process.env, NODE_PATH: [path.join(runner, "node_modules"), modules, path.join(store, "node_modules")].join(path.delimiter) });
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.deepEqual([JSON.parse(checked.stdout), toolRuns(path.join(hosted.root, ".spec-cache")).length], [['"default"', '"default"', '"from host"'], 0]);
 
-});
-
-test("check phase timings end a simulation before later definitions finish generating", { skip: process.platform === "win32" }, async () => {
-  const root = toolchain(scratch({
-    "spec/counter.md": ruleSpec("pure val initial: int = 0\npure def bump(n: int): int = n + 1\npure def alwaysPositive(n: int): bool = n > 0"),
-    "spec/definitions.md": ruleSpec("pure val answer: int = 42"),
-  }));
-  stockQuint(root, `if (process.argv[2] === "typecheck" && process.argv[5] === "definitions.qnt") {
-    const fs = require("node:fs");
-    const marker = ${JSON.stringify(path.join(root, "simulation-finished"))};
-    const signal = new Int32Array(new SharedArrayBuffer(4));
-    const deadline = performance.now() + 60_000;
-    while (!fs.existsSync(marker) && performance.now() < deadline) Atomics.wait(signal, 0, 0, 20);
-    if (!fs.existsSync(marker)) throw new Error("no simulation result was saved");
-    Atomics.wait(signal, 0, 0, 300);
-  }`);
-  const child = await exec(process.execPath, ["--input-type=module", "--eval", `
-    import assert from "node:assert/strict";
-    import { channel } from "node:diagnostics_channel";
-    import fs from "node:fs";
-    import path from "node:path";
-    import { check } from "./vibestack/pipeline.ts";
-    const rename = fs.renameSync;
-    fs.renameSync = (from, to) => {
-      rename(from, to);
-      if (/^simulate-.*\\.json\\./.test(path.basename(to))) fs.writeFileSync("simulation-finished", "");
-    };
-    const events = [];
-    channel("vibestack:check:phase").subscribe(event => events.push(event));
-    const result = await check(process.cwd());
-    assert.ok(result.results.some(r => r.ok && r.stage === "model" && r.where === "spec/definitions.md" && r.summary.includes("definitions only")));
-    assert.ok(result.results.some(r => !r.ok && r.stage === "always" && r.where === "spec/counter.md" && r.summary.includes("fix the model")), JSON.stringify(result.results));
-    const time = (phase, event) => events.find(e => e.phase === phase && e.event === event).elapsedMs;
-    assert.ok(time("simulation", "start") <= time("simulation", "end"));
-    assert.ok(time("generation", "end") - time("simulation", "end") >= 200, JSON.stringify(events));
-    events.length = 0;
-    const interrupted = new Error("ordinary generation failure");
-    await assert.rejects(check(process.cwd(), false, () => { throw interrupted; }), error => error === interrupted);
-    assert.deepEqual(events.map(({ phase, event }) => [phase, event]), [["generation", "start"], ["generation", "end"]]);
-  `], root);
-  assert.equal(child.status, 0, child.stdout + child.stderr);
-});
-
-test("a trace integer of 16 or more digits that Quint wrote as a BigNumber decodes to the same integer", () => {
-  const n = (x: number | string) => ({ "#bigint": String(x) });
-  // What quint 0.33.1 writes for the integer 10^15.
-  assert.equal(bigNumberInteger({ s: n(1), e: n(15), c: [n(10)] }), 10n ** 15n);
-  assert.equal(bigNumberInteger({ s: n(-1), e: n(19), c: [n(123456), n(78901234560000)] }), -12345678901234560000n);
-  assert.equal(bigNumberInteger({ s: n(1), e: n(29), c: [n(10), n(0), n(1)] }), 10n ** 29n + 1n);
-  assert.equal(bigNumberInteger({ s: n(1), e: n(0), c: [n(15)] }), undefined, "1.5 is not an integer");
-  assert.equal(bigNumberInteger({ s: n(1), e: n(15), c: [n(10)], d: n(0) }), undefined, "a record with other fields is not a BigNumber");
-});
-
-test("the lint refuses, in a project's own code, a comment that is neither a citation nor a tool directive, an effect hook, a timer, a console call, inline config that would hide one, and one more than a listed file keeps", async () => {
-  const { ESLint } = await import("eslint");
-  const eslint = new ESLint({ cwd: project });
-  const found = async (file: string, lines: string[]) => (await eslint.lintText(lines.join("\n"), { filePath: path.join(project, file) }))[0]!.messages
-    .filter((m) => m.fatal || m.ruleId === "no-console" || m.ruleId?.startsWith("code/")).map((m) => `${m.line} ${m.ruleId ?? "inline config"}`);
-  const spec = readSpecs(project).find((s) => s.file.startsWith("spec/")
-    && s.stories.some((story) => !story.title.includes('"'))
-    && s.rules.some((rule) => !heading(rule).includes('"')));
-  const specFile = spec?.file ?? "spec/app/index.md";
-  const storyHeading = spec?.stories.find((story) => !story.title.includes('"'))?.title ?? "Story: Say hello";
-  const ruleHeading = spec ? heading(spec.rules.find((rule) => !heading(rule).includes('"'))!) : "The number of greetings is never negative";
-  assert.deepEqual(await found("apps/app/src/probe.vibe", [
-    `// ${specFile}, "${storyHeading}"; ${specFile}, "${ruleHeading}"`,
-    `/* ${specFile}, "${storyHeading}" */`,
-    "//@ ghost",
-    `/** @model ${specFile} */`,
-    "/** @throws {never} */",
-    "// a note",
-    "/** What it is. */",
-    "/** What it does. @throws {Error} */",
-    "//@ pure-ish",
-    "useEffect(() => {}, []);",
-    "window.setTimeout(() => {}, 1);",
-    "requestAnimationFrame(() => {});",
-    `console.log("seen");`,
-    "const later = React.useLayoutEffect;",
-    `globalThis["queueMicrotask"](later);`,
-    "// eslint-disable-next-line no-undef -- a global the page defines",
-  ]), ["6 code/comments", "7 code/comments", "8 code/comments", "9 code/comments", "10 code/effects", "11 code/effects", "12 code/effects", "13 no-console", "14 code/effects", "15 code/effects"]);
-  assert.deepEqual([...new Set(await found("apps/app/src/probe.vibe", [
-    "const clock = { setTimeout: () => undefined }",
-    "const capture = { setTimeout: globalThis.setTimeout }",
-    "const { setTimeout: schedule } = globalThis",
-    'const computed = globalThis["setTimeout"]',
-    "const shorthand = { setTimeout }",
-  ]))], ["2 code/effects", "3 code/effects", "4 code/effects", "5 code/effects"]);
-  assert.deepEqual(await found("apps/app/src/probe.vibe", [
-    "module bridge {",
-    "  /**",
-    "   * @throws {Error | TypeError}",
-    "   */",
-    "  export function read() { throw new Error() }",
-    "  /** @throws {This is ordinary prose} */",
-    "  export function readProse() {}",
-    "  /** @throws {never",
-    "   * Ordinary prose on another line} */",
-    "  export function readMultilineProse() {}",
-    "  /** @throws {} */",
-    "  export function readEmpty() {}",
-    "  /** @throws { } */",
-    "  export function readWhitespace() {}",
-    "}",
-  ]), ["6 code/comments", "8 code/comments", "11 code/comments", "13 code/comments"]);
-  const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`]];
-  assert.deepEqual(await Promise.all(hiding.map((lines) => found("apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
-  assert.deepEqual(await found("packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
-  const consoleLines = (count: number) => Array.from({ length: count }, () => 'console.warn("seen");');
-  const logger = "packages/core/src/logger.vibe";
-  assert.deepEqual(await found(logger, consoleLines(3)), []);
-  assert.deepEqual(await found(logger, consoleLines(4)), ["1 code/console", "2 code/console", "3 code/console", "4 code/console"]);
-  const message = async (file: string) => (await eslint.lintText(consoleLines(4).join("\n"), { filePath: path.join(project, file) }))[0]!.messages
-    .filter((m) => m.ruleId === "no-console" || m.ruleId === "code/console").map((m) => m.message);
-  assert.deepEqual(await message(logger), await message("apps/app/src/probe.vibe"));
-  const { default: config } = await import(path.join(project, "eslint.config.js"));
-  const [file, left] = Object.entries(config.find((block: { rules?: Record<string, unknown> }) => block.rules?.["code/comments"]).rules["code/comments"][1].left as Record<string, number>).find(([file]) => file.endsWith(".vibe"))!;
-  const notes = (n: number) => Array.from({ length: n }, () => "// a note");
-  assert.deepEqual([(await found(file, notes(left))).length, (await found(file, notes(left + 1))).length], [0, left + 1]);
-});
-
-test("the barrel lint refuses non-barrel workspace exports, subpath imports, inline disables and stale ratchets", async (context) => {
-  const { ESLint } = await import("eslint");
-  const { default: js } = await import("@eslint/js");
-  const { defineConfig, globalIgnores } = await import("eslint/config");
-  const { default: tseslint } = await import("typescript-eslint");
-  const { default: vibelang } = await import("vibelang/eslint");
-  const { withWorkspaceBarrels } = await import("./eslint.ts");
-
-  const barrelHits = async (eslint: InstanceType<typeof ESLint>, file: string, lines: readonly string[], cwd = project) => {
-    const [res] = await eslint.lintText(lines.join("\n"), { filePath: path.join(cwd, file) });
-    return res!.messages
-      .filter((m) => m.fatal || m.ruleId?.startsWith("barrel/"))
-      .map((m) => `${m.line}:${m.column} ${m.ruleId ?? "fatal"} ${m.message}`);
-  };
-
-  const live = new ESLint({ cwd: project });
-  const allowedImports = [
-    'import { Button } from "@repo/ui";',
-    'import "@repo/ui/styles.css";',
-    'import "@repo/ui/styles.css?inline";',
-    'import tokens from "@repo/design-system/tokens.json" with { type: "json" };',
-    'void import.meta.resolve("@repo/design-system/tokens.json");',
-    'import { project as p } from "vibestack/testing/vitest";',
-    'import { Effect } from "effect";',
-    'import { Schema } from "effect/Schema";',
-    "// eslint-disable-next-line no-undef -- global",
-    "void [Button, tokens, p, Effect, Schema];",
-  ];
-  assert.deepEqual(await barrelHits(live, "apps/app/src/probe.vibe", allowedImports), []);
-  assert.deepEqual(await barrelHits(live, "vibestack/spec.ts", allowedImports), []);
-
-  const appPkg = fs.existsSync(path.join(project, "apps/app/package.json")) ? JSON.parse(read("apps/app/package.json")).name as string : "@repo/design-system";
-  const badImports = [
-    'import { x } from "@repo/ui/client";',
-    'import { b } from "@repo/ui/src/components/Button";',
-    'export { x } from "@repo/ui/internal";',
-    'export * from "@repo/ui/internal";',
-    'void import("@repo/ui/client");',
-    "void import(`@repo/ui/${name}`);",
-    'void import("@repo/ui/" + name);',
-    'require("@repo/ui/client");',
-    'require.resolve("@repo/ui/client");',
-    'import.meta.resolve("@repo/ui/client");',
-    'type T = import("@repo/ui/client").Foo;',
-    'import "@repo/ui/nonexistent.css";',
-    'import "@repo/ui/a/../styles.css";',
-    'import "@repo/ui/";',
-    `import "${appPkg}/src/App";`,
-    'import "vibestack-studio/src/project";',
-  ];
-  for (const target of ["apps/app/src/probe.vibe", "vibestack/spec.ts"]) {
-    const got = await barrelHits(live, target, badImports);
-    assert.equal(got.length, badImports.length, `${target}: ${got.join("\n")}`);
-    assert.ok(got.every((line) => line.includes("barrel/no-subpath-imports")));
-    assert.ok(got.some((line) => line.includes("not a declared static asset export")));
-  }
-
-  const bypasses = [
-    ['// eslint-disable-next-line barrel/no-subpath-imports -- nope', 'import "@repo/ui/client";'],
-    ["/* eslint-disable */", 'import "@repo/ui/client";'],
-    ["/* eslint barrel/no-subpath-imports: off */", 'import "@repo/ui/client";'],
-    ['import "@repo/ui/client"; // eslint-disable-line'],
-  ];
-  for (const target of ["apps/app/src/probe.vibe", "vibestack/spec.ts"]) {
-    const results = await Promise.all(bypasses.map((lines) => barrelHits(live, target, lines)));
-    assert.ok(results.every((msgs) => msgs.length === 1 && msgs[0]!.includes(" fatal ")), `${target}: ${JSON.stringify(results)}`);
-  }
-
-  for (const goodManifest of [
-    '{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./styles.css": "./styles.css", "./tokens.json": { "types": "./tokens.d.ts", "default": "./tokens.json" }, "./internal/*": null } }',
-    '{ "name": "@repo/ui", "exports": "./src/index.ts" }',
-    '{ "name": "@repo/ui", "exports": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } }',
-    '{ "name": "@repo/ui" }',
-  ]) {
-    assert.deepEqual(await barrelHits(live, "packages/ui/package.json", [goodManifest]), [], goodManifest);
-  }
-
-  for (const [badManifest, snippet] of [
-    ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./client": "./src/client.ts" } }', "barrel/exports"],
-    ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./bridges/*": "./src/bridges/*.ts" } }', "wildcard"],
-    ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./fake.css": "./src/client.ts" } }', "non-asset target"],
-    ['{ "name": "@repo/ui", "exports": {} }', "Empty"],
-    ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "import": "./dist/index.js" } }', "subpath map"],
-    ['{ "name": "@repo/ui", "publishConfig": { "exports": { ".": "./dist/index.js", "./client": "./dist/client.js" } } }', "barrel/exports"],
-    ['{\n  "name": "@repo/ui",\n  "exports": { "./client": "./src/client.ts" },\n  "exports": { ".": "./src/index.ts" }\n}', "barrel/exports"],
-    ['{ "name": "@repo/ui", "main": "./src/index.ts", "exports": { "./styles.css": "./styles.css" } }', "asset-only"],
-    ['{\n  "name": "@repo/ui",\n}', "3:1 fatal"],
-  ] as const) {
-    const msgs = await barrelHits(live, "packages/ui/package.json", [badManifest]);
-    assert.ok(msgs.length >= 1 && msgs.some((m) => m.includes(snippet)), `${badManifest} -> ${JSON.stringify(msgs)}`);
-  }
-
-  assert.deepEqual(await barrelHits(live, "package.json", [read("package.json")]), []);
-
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "barrel-lint-")));
-  context.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const writeTmp = (rel: string, body: string) => {
-    const full = path.join(tmp, rel);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, body);
-  };
-  writeTmp("pnpm-workspace.yaml", [
-    "packages: # workspace members",
-    "  - 'packages/*'",
-    "  - !packages/ignored",
-    "  - apps/*",
-    "  - cloud",
-    "  - vendor/eliza",
-    "  - vendor/eliza/packages/*",
-    "catalog:",
-    "  react: ^19.3.1",
-  ].join("\n"));
-  writeTmp("tsconfig.json", JSON.stringify({ compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true }, include: ["apps/**/*.ts"] }));
-  writeTmp("packages/agent/package.json", JSON.stringify({ name: "@elizaos/agent", exports: { ".": "./src/index.ts", "./client": "./src/client.ts", "./bridges/*": "./src/bridges/*.ts" } }));
-  writeTmp("packages/ignored/package.json", JSON.stringify({ name: "@elizaos/ignored", exports: { ".": "./src/index.ts", "./secret": "./src/secret.ts" } }));
-  writeTmp("cloud/package.json", JSON.stringify({ name: "cloud", exports: { "./worker": "./src/worker.ts" } }));
-  writeTmp("vendor/eliza/package.json", JSON.stringify({ name: "vibestack", bin: { spec: "dist/spec.js" }, exports: { "./testing/vitest": "./vibestack/testing/vitest.ts" } }));
-  writeTmp("vendor/eliza/packages/core/package.json", JSON.stringify({ name: "@elizaos/core", exports: { ".": "./src/index.ts", "./protocol": "./src/protocol.ts" } }));
-  writeTmp("apps/web/src/other.ts", 'import "@elizaos/agent/client";\n');
-
-  const scratchEslint = new ESLint({
-    cwd: tmp,
-    overrideConfigFile: true,
-    overrideConfig: withWorkspaceBarrels(
-      defineConfig(
-        globalIgnores(["vendor/**"]),
-        js.configs.recommended,
-        tseslint.configs.recommendedTypeChecked,
-        { languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: tmp } } },
-        { files: ["**/*.vibe"], extends: [tseslint.configs.disableTypeChecked], languageOptions: { parser: vibelang, parserOptions: { projectService: false } } },
-      ),
-      {
-        root: tmp,
-        allowExports: { "packages/agent/package.json": ["./client"] },
-        allowImports: { "apps/web/src/app.vibe": ["@elizaos/agent/client", "@elizaos/core/protocol"] },
-      },
-    ),
+    const corruptProj = install("corrupt-view");
+    const corruptCache = scratch({});
+    const corruptEnv = { ...process.env, XDG_CACHE_HOME: corruptCache };
+    const corruptScript = (arg: string) => `
+      import { act } from "./vibestack/action.ts";
+      const r = await act({ root: ".", fresh: false, used: new Set() }, "quint", ["typecheck", ${JSON.stringify(arg)}], "run", {});
+      console.log(r.files["ir.json"]);
+    `;
+    const corruptFirst = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("a")], corruptProj.root, corruptEnv);
+    assert.equal(corruptFirst.status, 0, corruptFirst.stderr);
+    assert.equal(JSON.parse(corruptFirst.stdout), "default");
+    const corruptPrograms = path.join(corruptCache, "vibestack/programs/1");
+    const corruptViews = fs.readdirSync(corruptPrograms);
+    assert.equal(corruptViews.length, 1);
+    const corruptExtra = path.join(corruptPrograms, corruptViews[0], "packages/1/index.js");
+    fs.writeFileSync(corruptExtra, 'module.exports = "tampered";\n');
+    const corruptSecond = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("b")], corruptProj.root, corruptEnv);
+    assert.equal(corruptSecond.status, 0, corruptSecond.stderr);
+    assert.equal(JSON.parse(corruptSecond.stdout), "default", "corrupt isolated view must recover cleanly on direct act()");
+    const corruptThird = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("c")], corruptProj.root, corruptEnv);
+    assert.equal(corruptThird.status, 0, corruptThird.stderr);
+    assert.equal(JSON.parse(corruptThird.stdout), "default", "subsequent direct act() after recovery must continue succeeding");
   });
 
-  const agentMsgs = await barrelHits(scratchEslint, "packages/agent/package.json", [read("packages/agent/package.json", tmp)], tmp);
-  assert.equal(agentMsgs.length, 1);
-  assert.ok(agentMsgs[0]!.includes("./bridges/*"));
-  const staleExportMsgs = await barrelHits(scratchEslint, "packages/agent/package.json", [JSON.stringify({ name: "@elizaos/agent", exports: { ".": "./src/index.ts" } })], tmp);
-  assert.ok(staleExportMsgs.some((m) => m.includes('Stale allowExports entry "./client"')));
-  assert.equal((await barrelHits(scratchEslint, "cloud/package.json", [read("cloud/package.json", tmp)], tmp)).length, 1);
+  test("check phase timings end a simulation before later definitions finish generating", { skip: process.platform === "win32" }, async () => {
+    const root = toolchain(scratch({
+      "spec/counter.md": ruleSpec("pure val initial: int = 0\npure def bump(n: int): int = n + 1\npure def alwaysPositive(n: int): bool = n > 0"),
+      "spec/definitions.md": ruleSpec("pure val answer: int = 42"),
+    }));
+    stockQuint(root, `if (args.out && args.input === "definitions.qnt") {
+      const fs = require("node:fs");
+      const marker = ${JSON.stringify(path.join(root, "simulation-finished"))};
+      const signal = new Int32Array(new SharedArrayBuffer(4));
+      const deadline = performance.now() + 60_000;
+      while (!fs.existsSync(marker) && performance.now() < deadline) Atomics.wait(signal, 0, 0, 20);
+      if (!fs.existsSync(marker)) throw new Error("no simulation result was saved");
+      Atomics.wait(signal, 0, 0, 300);
+    }`);
+    const child = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import { channel } from "node:diagnostics_channel";
+      import fs from "node:fs";
+      import path from "node:path";
+      import { check } from "./vibestack/pipeline.ts";
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        rename(from, to);
+        if (/^simulate-.*\\.json\\./.test(path.basename(to))) fs.writeFileSync("simulation-finished", "");
+      };
+      const events = [];
+      channel("vibestack:check:phase").subscribe(event => events.push(event));
+      const result = await check(process.cwd());
+      assert.ok(result.results.some(r => r.ok && r.stage === "model" && r.where === "spec/definitions.md" && r.summary.includes("definitions only")));
+      assert.ok(result.results.some(r => !r.ok && r.stage === "always" && r.where === "spec/counter.md" && r.summary.includes("fix the model")), JSON.stringify(result.results));
+      const time = (phase, event) => events.find(e => e.phase === phase && e.event === event).elapsedMs;
+      assert.ok(time("simulation", "start") <= time("simulation", "end"));
+      assert.ok(time("generation", "end") - time("simulation", "end") >= 200, JSON.stringify(events));
+      events.length = 0;
+      const interrupted = new Error("ordinary generation failure");
+      await assert.rejects(check(process.cwd(), false, () => { throw interrupted; }), error => error === interrupted);
+      assert.deepEqual(events.map(({ phase, event }) => [phase, event]), [["generation", "start"], ["generation", "end"]]);
+    `], root);
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+  });
 
-  assert.deepEqual(await barrelHits(scratchEslint, "apps/web/src/app.vibe", [
-    'import "@elizaos/agent/client"',
-    'import "@elizaos/core/protocol"',
-    'import "vibestack/testing/vitest"',
-  ], tmp), []);
-  const newAppMsgs = await barrelHits(scratchEslint, "apps/web/src/app.vibe", [
-    'import "@elizaos/agent/client"',
-    'import "@elizaos/agent/bridges/http"',
-    'import "cloud/worker"',
-  ], tmp);
-  assert.equal(newAppMsgs.length, 3, newAppMsgs.join("\n"));
-  assert.ok(newAppMsgs.some((m) => m.includes('@elizaos/agent/bridges/http')));
-  assert.ok(newAppMsgs.some((m) => m.includes('cloud/worker')));
-  assert.ok(newAppMsgs.some((m) => m.includes('Stale allowImports entry "@elizaos/core/protocol"')));
+  test("a trace integer of 16 or more digits that Quint wrote as a BigNumber decodes to the same integer", () => {
+    const n = (x: number | string) => ({ "#bigint": String(x) });
+    // What quint 0.33.1 writes for the integer 10^15.
+    assert.equal(bigNumberInteger({ s: n(1), e: n(15), c: [n(10)] }), 10n ** 15n);
+    assert.equal(bigNumberInteger({ s: n(-1), e: n(19), c: [n(123456), n(78901234560000)] }), -12345678901234560000n);
+    assert.equal(bigNumberInteger({ s: n(1), e: n(29), c: [n(10), n(0), n(1)] }), 10n ** 29n + 1n);
+    assert.equal(bigNumberInteger({ s: n(1), e: n(0), c: [n(15)] }), undefined, "1.5 is not an integer");
+    assert.equal(bigNumberInteger({ s: n(1), e: n(15), c: [n(10)], d: n(0) }), undefined, "a record with other fields is not a BigNumber");
+  });
 
-  const otherMsgs = await barrelHits(scratchEslint, "apps/web/src/other.ts", ['import "@elizaos/agent/client";'], tmp);
-  assert.equal(otherMsgs.length, 1);
-  assert.ok(otherMsgs[0]!.includes('barrel/no-subpath-imports'));
+  test("the lint refuses, in a project's own code, a comment that is neither a citation nor a tool directive, an effect hook, a timer, a console call, inline config that would hide one, and one more than a listed file keeps", async () => {
+    const { ESLint } = await import("eslint");
+    const eslint = new ESLint({ cwd: project });
+    const found = async (file: string, lines: string[]) => (await eslint.lintText(lines.join("\n"), { filePath: path.join(project, file) }))[0]!.messages
+      .filter((m) => m.fatal || m.ruleId === "no-console" || m.ruleId?.startsWith("code/")).map((m) => `${m.line} ${m.ruleId ?? "inline config"}`);
+    const spec = readSpecs(project).find((s) => s.file.startsWith("spec/")
+      && s.stories.some((story) => !story.title.includes('"'))
+      && s.rules.some((rule) => !heading(rule).includes('"')));
+    const specFile = spec?.file ?? "spec/app/index.md";
+    const storyHeading = spec?.stories.find((story) => !story.title.includes('"'))?.title ?? "Story: Say hello";
+    const ruleHeading = spec ? heading(spec.rules.find((rule) => !heading(rule).includes('"'))!) : "The number of greetings is never negative";
+    assert.deepEqual(await found("apps/app/src/probe.vibe", [
+      `// ${specFile}, "${storyHeading}"; ${specFile}, "${ruleHeading}"`,
+      `/* ${specFile}, "${storyHeading}" */`,
+      "//@ ghost",
+      `/** @model ${specFile} */`,
+      "/** @throws {never} */",
+      "// a note",
+      "/** What it is. */",
+      "/** What it does. @throws {Error} */",
+      "//@ pure-ish",
+      "useEffect(() => {}, []);",
+      "window.setTimeout(() => {}, 1);",
+      "requestAnimationFrame(() => {});",
+      `console.log("seen");`,
+      "const later = React.useLayoutEffect;",
+      `globalThis["queueMicrotask"](later);`,
+      "// eslint-disable-next-line no-undef -- a global the page defines",
+    ]), ["6 code/comments", "7 code/comments", "8 code/comments", "9 code/comments", "10 code/effects", "11 code/effects", "12 code/effects", "13 no-console", "14 code/effects", "15 code/effects"]);
+    const quoted = '"Funded by" lists finalized deposits';
+    const quotedFile = "spec/quoted.md";
+    const quotedCitations = [`// ${quotedFile}, "${quoted}"; ${specFile}, "${ruleHeading}"`, `it('funds (${quotedFile}, "${quoted}")', () => {})`];
+    assert.deepEqual(await found("apps/app/src/probe.vibe", quotedCitations.slice(0, 1)), []);
+    const quotedSpec = parseSpec(project, quotedFile, ruleSpec("pure val funded: bool = true", quoted));
+    assert.deepEqual(quotedCitations.flatMap((line) => fileCitations("test/probe.test.vibe", line)).map((c) => c.heading), [quoted, ruleHeading, quoted]);
+    assert.deepEqual(missingCitations([quotedSpec], fileCitations("test/probe.test.vibe", quotedCitations[1])), []);
+    assert.deepEqual([...new Set(await found("apps/app/src/probe.vibe", [
+      "const clock = { setTimeout: () => undefined }",
+      "const capture = { setTimeout: globalThis.setTimeout }",
+      "const { setTimeout: schedule } = globalThis",
+      'const computed = globalThis["setTimeout"]',
+      "const shorthand = { setTimeout }",
+    ]))], ["2 code/effects", "3 code/effects", "4 code/effects", "5 code/effects"]);
+    assert.deepEqual(await found("apps/app/src/probe.vibe", [
+      "module bridge {",
+      "  /**",
+      "   * @throws {Error | TypeError}",
+      "   */",
+      "  export function read() { throw new Error() }",
+      "  /** @throws {This is ordinary prose} */",
+      "  export function readProse() {}",
+      "  /** @throws {never",
+      "   * Ordinary prose on another line} */",
+      "  export function readMultilineProse() {}",
+      "  /** @throws {} */",
+      "  export function readEmpty() {}",
+      "  /** @throws { } */",
+      "  export function readWhitespace() {}",
+      "}",
+    ]), ["6 code/comments", "8 code/comments", "11 code/comments", "13 code/comments"]);
+    const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`]];
+    assert.deepEqual(await Promise.all(hiding.map((lines) => found("apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
+    assert.deepEqual(await found("packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
+    const consoleLines = (count: number) => Array.from({ length: count }, () => 'console.warn("seen");');
+    const logger = "packages/core/src/logger.vibe";
+    assert.deepEqual(await found(logger, consoleLines(3)), []);
+    assert.deepEqual(await found(logger, consoleLines(4)), ["1 code/console", "2 code/console", "3 code/console", "4 code/console"]);
+    const message = async (file: string) => (await eslint.lintText(consoleLines(4).join("\n"), { filePath: path.join(project, file) }))[0]!.messages
+      .filter((m) => m.ruleId === "no-console" || m.ruleId === "code/console").map((m) => m.message);
+    assert.deepEqual(await message(logger), await message("apps/app/src/probe.vibe"));
+    const { default: config } = await import(path.join(project, "eslint.config.js"));
+    const [file, left] = Object.entries(config.find((block: { rules?: Record<string, unknown> }) => block.rules?.["code/comments"]).rules["code/comments"][1].left as Record<string, number>).find(([file]) => file.endsWith(".vibe"))!;
+    const notes = (n: number) => Array.from({ length: n }, () => "// a note");
+    assert.deepEqual([
+      (await found(file, notes(left))).length,
+      (await found(file, notes(left + 1))).length,
+      (await found(file, notes(left - 1))).length,
+      (await found(file, notes(0))).length,
+    ], [0, left + 1, 1, 1]);
 
-  const flowDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "barrel-flow-")));
-  context.after(() => fs.rmSync(flowDir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(flowDir, "package.json"), JSON.stringify({ name: "root", workspaces: ["packages/*"] }));
-  fs.mkdirSync(path.join(flowDir, "packages/kit"), { recursive: true });
-  fs.writeFileSync(path.join(flowDir, "packages/kit/package.json"), JSON.stringify({ name: "@flow/kit", exports: { ".": "./index.ts", "./sub": "./sub.ts" } }));
-  const fallbackEslint = new ESLint({ cwd: flowDir, overrideConfigFile: true, overrideConfig: withWorkspaceBarrels([], { root: flowDir }) });
-  assert.equal((await barrelHits(fallbackEslint, "packages/kit/package.json", [read("packages/kit/package.json", flowDir)], flowDir)).length, 1);
+    const { default: js } = await import("@eslint/js");
+    const { default: tseslint } = await import("typescript-eslint");
+    const { default: vibelang } = await import("vibelang/eslint");
+    const { vibestackConfig } = await import("./eslint.ts");
+    const presetRoot = scratch({ "package.json": JSON.stringify({ name: "preset-ratchet", type: "module" }) });
+    const presetLint = new ESLint({
+      cwd: presetRoot,
+      overrideConfigFile: true,
+      overrideConfig: vibestackConfig({
+        root: presetRoot,
+        plugins: { js, tseslint, vibelang },
+        commented: { "apps/app/src/ratchet.vibe": 2 },
+        scheduled: { "apps/app/src/ratchet.vibe": 2 },
+      }) as never,
+    });
+    const presetHits = async (lines: readonly string[]) => {
+      const [res] = await presetLint.lintText(lines.join("\n"), { filePath: path.join(presetRoot, "apps/app/src/ratchet.vibe") });
+      return res!.messages.filter((m) => m.ruleId?.startsWith("code/")).map((m) => `${m.ruleId}: ${m.message}`);
+    };
+    assert.deepEqual(await presetHits(["// a", "// b", "setTimeout(() => {}, 1);", "setTimeout(() => {}, 2);"]), []);
+    assert.deepEqual(
+      (await presetHits(["// a", "setTimeout(() => {}, 1);"])).sort(),
+      [
+        'code/comments: Stale commented ratchet (2) for "apps/app/src/ratchet.vibe": 1 remain; lower it to 1 so the ratchet tightens.',
+        'code/effects: Stale scheduled ratchet (2) for "apps/app/src/ratchet.vibe": 1 remain; lower it to 1 so the ratchet tightens.',
+      ],
+    );
+    assert.deepEqual(
+      (await presetHits(["export const ok = 1;"])).sort(),
+      [
+        'code/comments: Stale commented ratchet (2) for "apps/app/src/ratchet.vibe": 0 remain; remove it so the ratchet tightens.',
+        'code/effects: Stale scheduled ratchet (2) for "apps/app/src/ratchet.vibe": 0 remain; remove it so the ratchet tightens.',
+      ],
+    );
+  });
 
-  fs.writeFileSync(path.join(flowDir, "pnpm-workspace.yaml"), 'packages: ["packages/*", "!packages/skip"]\n');
-  fs.mkdirSync(path.join(flowDir, "packages/skip"), { recursive: true });
-  fs.writeFileSync(path.join(flowDir, "packages/skip/package.json"), JSON.stringify({ name: "@flow/skip", exports: { ".": "./index.ts", "./sub": "./sub.ts" } }));
-  const flowEslint = new ESLint({ cwd: flowDir, overrideConfigFile: true, overrideConfig: withWorkspaceBarrels([], { root: flowDir }) });
-  assert.equal((await barrelHits(flowEslint, "apps/a.ts", ['import "@flow/kit/sub"; import "@flow/skip/sub";'], flowDir)).length, 1);
+  test("the lint refuses a module that exports a component and anything else, which Fast Refresh reloads as a whole page", async () => {
+    const { ESLint } = await import("eslint");
+    const { default: js } = await import("@eslint/js");
+    const { default: tseslint } = await import("typescript-eslint");
+    const { default: refresh } = await import("eslint-plugin-react-refresh");
+    const { vibestackConfig } = await import("./eslint.ts");
+    const root = scratch({ "package.json": JSON.stringify({ name: "refresh-probe", type: "module" }) });
+    const lint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: vibestackConfig({ root, plugins: { js, tseslint, refresh }, untyped: ["**"], own: ["apps/**"] }) as never });
+    const hits = async (file: string, lines: readonly string[]) => (await lint.lintText(lines.join("\n"), { filePath: path.join(root, file) }))[0]!.messages
+      .map((m) => `${m.line} ${m.ruleId ?? "fatal"}`);
+    const mixed = ["export const greeting = (name: string) => `Hello, ${name}`;", "export function Greeter() {", "  return <p>{greeting(\"you\")}</p>;", "}"];
+    assert.deepEqual(await hits("apps/app/src/Greeter.tsx", mixed), ["1 react-refresh/only-export-components"]);
+    assert.deepEqual(await hits("apps/app/src/Greeter.tsx", mixed.slice(1).map((line) => line.replace("greeting(\"you\")", "\"Hello\""))), []);
+    assert.deepEqual([await hits("apps/app/test/Greeter.test.tsx", mixed), await hits("tools/page/Greeter.tsx", mixed)], [[], []]);
+  });
 
-  assert.throws(() => withWorkspaceBarrels([], { root: tmp, allowExports: { "packages/agent/package.json": ["."] } }), /never be "."/);
-  assert.throws(() => withWorkspaceBarrels([], { root: tmp, allowExports: { "packages/agent": ["./client"] } }), /package\.json/);
-  assert.throws(() => withWorkspaceBarrels([], { root: tmp, allowImports: { "apps/a.ts": ["@elizaos/agent"] } }), /subpath specifier/);
+  test("the barrel lint refuses non-barrel workspace exports, subpath imports, inline disables and stale ratchets", async (context) => {
+    const { ESLint } = await import("eslint");
+    const { default: js } = await import("@eslint/js");
+    const { defineConfig, globalIgnores } = await import("eslint/config");
+    const { default: tseslint } = await import("typescript-eslint");
+    const { default: vibelang } = await import("vibelang/eslint");
+    const { withWorkspaceBarrels } = await import("./eslint.ts");
+
+    const barrelHits = async (eslint: InstanceType<typeof ESLint>, file: string, lines: readonly string[], cwd = project) => {
+      const [res] = await eslint.lintText(lines.join("\n"), { filePath: path.join(cwd, file) });
+      return res!.messages
+        .filter((m) => m.fatal || m.ruleId?.startsWith("barrel/"))
+        .map((m) => `${m.line}:${m.column} ${m.ruleId ?? "fatal"} ${m.message}`);
+    };
+
+    const live = new ESLint({ cwd: project });
+    const allowedImports = [
+      'import { Button } from "@repo/ui";',
+      'import "@repo/ui/styles.css";',
+      'import "@repo/ui/styles.css?inline";',
+      'import tokens from "@repo/design-system/tokens.json" with { type: "json" };',
+      'void import.meta.resolve("@repo/design-system/tokens.json");',
+      'import { project as p } from "vibestack/testing/vitest";',
+      'import { Effect } from "effect";',
+      'import { Schema } from "effect/Schema";',
+      "// eslint-disable-next-line no-undef -- global",
+      "void [Button, tokens, p, Effect, Schema];",
+    ];
+    assert.deepEqual(await barrelHits(live, "apps/app/src/probe.vibe", allowedImports), []);
+    assert.deepEqual(await barrelHits(live, "vibestack/spec.ts", allowedImports), []);
+
+    const appPkg = fs.existsSync(path.join(project, "apps/app/package.json")) ? JSON.parse(read("apps/app/package.json")).name as string : "@repo/design-system";
+    const badImports = [
+      'import { x } from "@repo/ui/client";',
+      'import { b } from "@repo/ui/src/components/Button";',
+      'export { x } from "@repo/ui/internal";',
+      'export * from "@repo/ui/internal";',
+      'void import("@repo/ui/client");',
+      "void import(`@repo/ui/${name}`);",
+      'void import("@repo/ui/" + name);',
+      'require("@repo/ui/client");',
+      'require.resolve("@repo/ui/client");',
+      'import.meta.resolve("@repo/ui/client");',
+      'type T = import("@repo/ui/client").Foo;',
+      'import "@repo/ui/nonexistent.css";',
+      'import "@repo/ui/a/../styles.css";',
+      'import "@repo/ui/";',
+      `import "${appPkg}/src/App";`,
+    ];
+    const toolWorkspaceImports = [...badImports, 'import "vibestack-studio/src/project";'];
+    for (const [target, imports] of [["apps/app/src/probe.vibe", badImports], ["vibestack/spec.ts", toolWorkspaceImports]] as const) {
+      const got = await barrelHits(live, target, imports);
+      assert.equal(got.length, imports.length, `${target}: ${got.join("\n")}`);
+      assert.ok(got.every((line) => line.includes("barrel/no-subpath-imports")));
+      assert.ok(got.some((line) => line.includes("not a declared static asset export")));
+    }
+
+    const bypasses = [
+      ['// eslint-disable-next-line barrel/no-subpath-imports -- nope', 'import "@repo/ui/client";'],
+      ["/* eslint-disable */", 'import "@repo/ui/client";'],
+      ["/* eslint barrel/no-subpath-imports: off */", 'import "@repo/ui/client";'],
+      ['import "@repo/ui/client"; // eslint-disable-line'],
+    ];
+    for (const target of ["apps/app/src/probe.vibe", "vibestack/spec.ts"]) {
+      const results = await Promise.all(bypasses.map((lines) => barrelHits(live, target, lines)));
+      assert.ok(results.every((msgs) => msgs.length === 1 && msgs[0]!.includes(" fatal ")), `${target}: ${JSON.stringify(results)}`);
+    }
+
+    for (const goodManifest of [
+      '{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./styles.css": "./styles.css", "./tokens.json": { "types": "./tokens.d.ts", "default": "./tokens.json" }, "./internal/*": null } }',
+      '{ "name": "@repo/ui", "exports": "./src/index.ts" }',
+      '{ "name": "@repo/ui", "exports": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } }',
+      '{ "name": "@repo/ui" }',
+    ]) {
+      assert.deepEqual(await barrelHits(live, "packages/ui/package.json", [goodManifest]), [], goodManifest);
+    }
+
+    for (const [badManifest, snippet] of [
+      ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./client": "./src/client.ts" } }', "barrel/exports"],
+      ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./bridges/*": "./src/bridges/*.ts" } }', "wildcard"],
+      ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "./fake.css": "./src/client.ts" } }', "non-asset target"],
+      ['{ "name": "@repo/ui", "exports": {} }', "Empty"],
+      ['{ "name": "@repo/ui", "exports": { ".": "./src/index.ts", "import": "./dist/index.js" } }', "subpath map"],
+      ['{ "name": "@repo/ui", "publishConfig": { "exports": { ".": "./dist/index.js", "./client": "./dist/client.js" } } }', "barrel/exports"],
+      ['{\n  "name": "@repo/ui",\n  "exports": { "./client": "./src/client.ts" },\n  "exports": { ".": "./src/index.ts" }\n}', "barrel/exports"],
+      ['{ "name": "@repo/ui", "main": "./src/index.ts", "exports": { "./styles.css": "./styles.css" } }', "asset-only"],
+      ['{\n  "name": "@repo/ui",\n}', "3:1 fatal"],
+    ] as const) {
+      const msgs = await barrelHits(live, "packages/ui/package.json", [badManifest]);
+      assert.ok(msgs.length >= 1 && msgs.some((m) => m.includes(snippet)), `${badManifest} -> ${JSON.stringify(msgs)}`);
+    }
+
+    assert.deepEqual(await barrelHits(live, "package.json", [read("package.json")]), []);
+
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "barrel-lint-")));
+    context.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const writeTmp = (rel: string, body: string) => {
+      const full = path.join(tmp, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, body);
+    };
+    writeTmp("pnpm-workspace.yaml", [
+      "packages: # workspace members",
+      "  - 'packages/*'",
+      "  - !packages/ignored",
+      "  - apps/*",
+      "  - cloud",
+      "  - vendor/eliza",
+      "  - vendor/eliza/packages/*",
+      "catalog:",
+      "  react: ^19.3.1",
+    ].join("\n"));
+    writeTmp("tsconfig.json", JSON.stringify({ compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true }, include: ["apps/**/*.ts"] }));
+    writeTmp("packages/agent/package.json", JSON.stringify({ name: "@elizaos/agent", exports: { ".": "./src/index.ts", "./client": "./src/client.ts", "./bridges/*": "./src/bridges/*.ts" } }));
+    writeTmp("packages/ignored/package.json", JSON.stringify({ name: "@elizaos/ignored", exports: { ".": "./src/index.ts", "./secret": "./src/secret.ts" } }));
+    writeTmp("cloud/package.json", JSON.stringify({ name: "cloud", exports: { "./worker": "./src/worker.ts" } }));
+    writeTmp("vendor/eliza/package.json", JSON.stringify({ name: "vibestack", bin: { spec: "dist/spec.js" }, exports: { "./testing/vitest": "./vibestack/testing/vitest.ts" } }));
+    writeTmp("vendor/eliza/packages/core/package.json", JSON.stringify({ name: "@elizaos/core", exports: { ".": "./src/index.ts", "./protocol": "./src/protocol.ts" } }));
+    writeTmp("apps/web/src/other.ts", 'import "@elizaos/agent/client";\n');
+
+    const scratchEslint = new ESLint({
+      cwd: tmp,
+      overrideConfigFile: true,
+      overrideConfig: withWorkspaceBarrels(
+        defineConfig(
+          globalIgnores(["vendor/**"]),
+          js.configs.recommended,
+          tseslint.configs.recommendedTypeChecked,
+          { languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: tmp } } },
+          { files: ["**/*.vibe"], extends: [tseslint.configs.disableTypeChecked], languageOptions: { parser: vibelang, parserOptions: { projectService: false } } },
+        ),
+        {
+          root: tmp,
+          allowExports: { "packages/agent/package.json": ["./client"] },
+          allowImports: { "apps/web/src/app.vibe": ["@elizaos/agent/client", "@elizaos/core/protocol"] },
+        },
+      ),
+    });
+
+    const agentMsgs = await barrelHits(scratchEslint, "packages/agent/package.json", [read("packages/agent/package.json", tmp)], tmp);
+    assert.equal(agentMsgs.length, 1);
+    assert.ok(agentMsgs[0]!.includes("./bridges/*"));
+    const staleExportMsgs = await barrelHits(scratchEslint, "packages/agent/package.json", [JSON.stringify({ name: "@elizaos/agent", exports: { ".": "./src/index.ts" } })], tmp);
+    assert.ok(staleExportMsgs.some((m) => m.includes('Stale allowExports entry "./client"')));
+    assert.equal((await barrelHits(scratchEslint, "cloud/package.json", [read("cloud/package.json", tmp)], tmp)).length, 1);
+
+    assert.deepEqual(await barrelHits(scratchEslint, "apps/web/src/app.vibe", [
+      'import "@elizaos/agent/client"',
+      'import "@elizaos/core/protocol"',
+      'import "vibestack/testing/vitest"',
+    ], tmp), []);
+    const newAppMsgs = await barrelHits(scratchEslint, "apps/web/src/app.vibe", [
+      'import "@elizaos/agent/client"',
+      'import "@elizaos/agent/bridges/http"',
+      'import "cloud/worker"',
+    ], tmp);
+    assert.equal(newAppMsgs.length, 3, newAppMsgs.join("\n"));
+    assert.ok(newAppMsgs.some((m) => m.includes('@elizaos/agent/bridges/http')));
+    assert.ok(newAppMsgs.some((m) => m.includes('cloud/worker')));
+    assert.ok(newAppMsgs.some((m) => m.includes('Stale allowImports entry "@elizaos/core/protocol"')));
+
+    const otherMsgs = await barrelHits(scratchEslint, "apps/web/src/other.ts", ['import "@elizaos/agent/client";'], tmp);
+    assert.equal(otherMsgs.length, 1);
+    assert.ok(otherMsgs[0]!.includes('barrel/no-subpath-imports'));
+
+    const flowDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "barrel-flow-")));
+    context.after(() => fs.rmSync(flowDir, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(flowDir, "package.json"), JSON.stringify({ name: "root", workspaces: ["packages/*"] }));
+    fs.mkdirSync(path.join(flowDir, "packages/kit"), { recursive: true });
+    fs.writeFileSync(path.join(flowDir, "packages/kit/package.json"), JSON.stringify({ name: "@flow/kit", exports: { ".": "./index.ts", "./sub": "./sub.ts" } }));
+    const fallbackEslint = new ESLint({ cwd: flowDir, overrideConfigFile: true, overrideConfig: withWorkspaceBarrels([], { root: flowDir }) });
+    assert.equal((await barrelHits(fallbackEslint, "packages/kit/package.json", [read("packages/kit/package.json", flowDir)], flowDir)).length, 1);
+
+    fs.writeFileSync(path.join(flowDir, "pnpm-workspace.yaml"), 'packages: ["packages/*", "!packages/skip"]\n');
+    fs.mkdirSync(path.join(flowDir, "packages/skip"), { recursive: true });
+    fs.writeFileSync(path.join(flowDir, "packages/skip/package.json"), JSON.stringify({ name: "@flow/skip", exports: { ".": "./index.ts", "./sub": "./sub.ts" } }));
+    const flowEslint = new ESLint({ cwd: flowDir, overrideConfigFile: true, overrideConfig: withWorkspaceBarrels([], { root: flowDir }) });
+    assert.equal((await barrelHits(flowEslint, "apps/a.ts", ['import "@flow/kit/sub"; import "@flow/skip/sub";'], flowDir)).length, 1);
+
+    assert.throws(() => withWorkspaceBarrels([], { root: tmp, allowExports: { "packages/agent/package.json": ["."] } }), /never be "."/);
+    assert.throws(() => withWorkspaceBarrels([], { root: tmp, allowExports: { "packages/agent": ["./client"] } }), /package\.json/);
+    assert.throws(() => withWorkspaceBarrels([], { root: tmp, allowImports: { "apps/a.ts": ["@elizaos/agent"] } }), /subpath specifier/);
+  });
+
+  test("vibestack.json spec.exclude, link, upgrade, doctor, conformance and explore commands work end-to-end", async () => {
+    const cli = path.join(project, "vibestack/spec.ts");
+    const brownfield = scratch({
+      "package.json": JSON.stringify({ name: "brownfield", type: "module", scripts: { test: "node -e 0" } }),
+      "tsconfig.json": JSON.stringify({ compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true } }),
+      "spec/models/draft.md": "# Draft model\n\n```quint\nthis is not valid quint\n```\n",
+      "spec/product/notes.md": "# Product notes\n\nBackground context.\n",
+      "spec/index.md": "# App\n\nSee [product notes](./product/notes.md).\n\n## Story: Count\n\n> As a user, I want to count.\n\n### Always nonnegative\n\n```quint\npure val initial: int = 0\npure def canBump(n: int): bool = n < 2\npure def bump(n: int): int = n + 1\npure def alwaysNonNeg(n: int): bool = n >= 0\npure def sometimesTwo(n: int): bool = n == 2\n```\n",
+    });
+    const initRes = await runCli(cli, brownfield, "init", "--mode", "typescript", "--exclude", "models,product", "--yes");
+    assert.equal(initRes.status, 0, initRes.stdout + initRes.stderr);
+    assert.deepEqual(JSON.parse(read("vibestack.json", brownfield)), { mode: "typescript", spec: { exclude: ["models", "product"] } });
+    assert.equal(JSON.parse(read("tsconfig.json", brownfield)).compilerOptions.noEmit, true, "existing tsconfig.json is preserved");
+
+    const pkgBeforeLink = read("package.json", brownfield);
+    for (const alias of [...harnessSkillPaths, "CLAUDE.md"]) fs.unlinkSync(path.join(brownfield, alias));
+    const linkRes = await runCli(cli, brownfield, "link");
+    assert.equal(linkRes.status, 0, linkRes.stdout + linkRes.stderr);
+    assert.equal(read("package.json", brownfield), pkgBeforeLink, "vibestack link never mutates package.json");
+    for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(brownfield, alias)), path.join(brownfield, ".agents/skills"));
+
+    const specs = readSpecs(brownfield);
+    assert.deepEqual(specs.map((s) => s.file), ["spec/index.md"], "excluded directories are skipped and prose links into them are allowed");
+
+    fs.writeFileSync(path.join(brownfield, ".agents/skills/sync/SKILL.md"), "Custom user edit\n");
+    fs.mkdirSync(path.join(brownfield, ".agents/skills/my-custom"), { recursive: true });
+    fs.writeFileSync(path.join(brownfield, ".agents/skills/my-custom/SKILL.md"), "# User custom skill\n");
+    fs.mkdirSync(path.join(brownfield, "node_modules"), { recursive: true });
+    fs.symlinkSync(project, path.join(brownfield, "node_modules/vibestack"), "dir");
+    const obsoleteRel = ".agents/skills/obsolete-skill/SKILL.md";
+    const obsoletePath = path.join(brownfield, obsoleteRel);
+    const obsoleteBody = "# Obsolete upstream skill\n";
+    fs.mkdirSync(path.dirname(obsoletePath), { recursive: true });
+    fs.writeFileSync(obsoletePath, obsoleteBody);
+    const manifestPath = path.join(brownfield, ".agents/.vibestack-manifest.json");
+    const manifestBefore = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { version: string; files: Record<string, string> };
+    manifestBefore.files[obsoleteRel] = createHash("sha256").update(obsoleteBody).digest("hex");
+    fs.writeFileSync(manifestPath, JSON.stringify(manifestBefore, null, 2) + "\n");
+    const upgradeRes = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", project);
+    assert.equal(upgradeRes.status, 0, upgradeRes.stdout + upgradeRes.stderr);
+    assert.equal(read(".agents/skills/sync/SKILL.md", brownfield), "Custom user edit\n");
+    assert.match(upgradeRes.stdout, /removed \(1\):.*\.agents\/skills\/obsolete-skill\/SKILL\.md/, upgradeRes.stdout);
+    assert.doesNotMatch(upgradeRes.stdout, /my-custom/, "consumer custom skills are never treated as managed upstream assets");
+
+    // Repeat upgrade on a catalog workspace preserves "catalog:" in package.json; non-catalog --from rewrites manifests instead of writing file: into catalog.
+    const catalogWs = scratch({
+      "package.json": JSON.stringify({ name: "ws-app", private: true, type: "module", devDependencies: { vibestack: "catalog:" } }, null, 2) + "\n",
+      "pnpm-workspace.yaml": "packages:\n  - apps/*\n\ncatalog:\n  vibestack: ^0.2.0\n",
+      "apps/web/package.json": JSON.stringify({ name: "@ws/web", private: true, devDependencies: { vibestack: "catalog:" } }, null, 2) + "\n",
+    });
+    fs.mkdirSync(path.join(catalogWs, "node_modules"), { recursive: true });
+    fs.symlinkSync(project, path.join(catalogWs, "node_modules/vibestack"), "dir");
+    const repeatUpgrade = await runCli(cli, catalogWs, "upgrade", "^0.2.0", "--dry-run");
+    assert.equal(repeatUpgrade.status, 0, repeatUpgrade.stdout + repeatUpgrade.stderr);
+    assert.doesNotMatch(repeatUpgrade.stdout, /bumped:/, "repeat upgrade at same catalog version does not overwrite catalog: in package.json");
+    assert.equal(JSON.parse(read("package.json", catalogWs)).devDependencies.vibestack, "catalog:");
+    const localUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", project);
+    assert.equal(localUpgrade.status, 0, localUpgrade.stdout + localUpgrade.stderr);
+    assert.match(localUpgrade.stdout, /catalog\.vibestack removed/, localUpgrade.stdout);
+    assert.match(localUpgrade.stdout, /apps\/web\/package\.json devDependencies\.vibestack -> file:/, localUpgrade.stdout);
+    const defaultUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run");
+    assert.equal(defaultUpgrade.status, 0, defaultUpgrade.stdout + defaultUpgrade.stderr);
+    assert.match(defaultUpgrade.stdout, /https:\/\/github\.com\/lalalune\/vibestack\/releases\/latest\/download\/vibestack\.tgz/, defaultUpgrade.stdout);
+    const versionUpgrade = await runCli(cli, catalogWs, "upgrade", "0.2.0", "--dry-run");
+    assert.equal(versionUpgrade.status, 0, versionUpgrade.stdout + versionUpgrade.stderr);
+    assert.match(versionUpgrade.stdout, /https:\/\/github\.com\/lalalune\/vibestack\/releases\/download\/v0\.2\.0\/vibestack-0\.2\.0\.tgz/, versionUpgrade.stdout);
+
+    const doctorRes = await runCli(cli, brownfield, "doctor");
+    assert.equal(doctorRes.status, 0, doctorRes.stdout + doctorRes.stderr);
+    assert.match(doctorRes.stdout, /node/i);
+
+    const conformanceRes = await runCli(cli, brownfield, "conformance", "index");
+    assert.equal(conformanceRes.status, 0, conformanceRes.stdout + conformanceRes.stderr);
+
+    const exploreRes = await runCli(cli, brownfield, "explore");
+    assert.equal(exploreRes.status, 0, exploreRes.stdout + exploreRes.stderr);
+  });
+
+
+  test("worktrees are registered and classed, and clean removes the merged, squashed, cherry-picked and pruned ones and agents' orphans while dirty, locked, recent, gone, fresh, long-lived, stranded, forgotten, main and current ones stay and moved ones are relinked", { skip: process.platform === "win32" }, async () => {
+    const cli = path.join(project, "vibestack/spec.ts");
+    const home = scratch({});
+    const repo = path.join(scratch({}), "repo");
+    const remote = path.join(path.dirname(repo), "origin.git");
+    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|CODEX_|GEMINI|AI_AGENT|GIT_)|^npm_config_store[-_]dir$/i.test(name)));
+    Object.assign(env, { HOME: home, npm_config_store_dir: path.join(home, "pnpm-store"), CODEX_THREAD_ID: "thread-1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
+    const git = (cwd: string, ...args: string[]) => {
+      const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
+      assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const commit = (cwd: string, file: string) => { fs.writeFileSync(path.join(cwd, file), `${file}\n`); git(cwd, "add", file); git(cwd, "commit", "-qm", file); return git(cwd, "rev-parse", "HEAD"); };
+    const vibestack = async (cwd: string, ...args: string[]) => {
+      const r = await exec(process.execPath, [cli, ...args], cwd, env);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return r.stdout;
+    };
+    fs.mkdirSync(repo);
+    git(path.dirname(repo), "init", "-q", "--bare", "-b", "main", remote);
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    fs.writeFileSync(path.join(repo, ".gitignore"), "/.claude/\n");
+    git(repo, "add", ".gitignore");
+    commit(repo, "readme");
+    git(repo, "remote", "add", "origin", remote);
+    git(repo, "push", "-q", "-u", "origin", "main");
+    const at = (name: string) => path.join(repo, ".claude/worktrees", name);
+    for (const name of ["squash", "cherry", "dirty", "locked", "pruned", "gone", "idle", "active", "here", "fresh"]) git(repo, "worktree", "add", "-q", "-b", name, at(name), "main");
+    git(repo, "worktree", "add", "-q", "-b", "release/1", at("release"), "main");
+    git(repo, "worktree", "add", "-q", "--detach", at("stranded"), "main");
+    git(repo, "worktree", "add", "-q", "-b", "forgot", at("forgot"), "main");
+    await vibestack(repo, "worktrees");
+    assert.equal(git(repo, "status", "--porcelain", "--untracked-files=all"), "", "a listing keeps its registry out of git");
+    const added = (await vibestack(repo, "worktrees", "add", "merged", "--purpose", "merge me")).trim();
+    assert.equal(added, path.join(repo, ".worktrees/merged"));
+    assert.notEqual(spawnSync("git", ["rev-parse", "--abbrev-ref", "@{u}"], { cwd: added, env }).status, 0, "an added branch tracks nothing until it is pushed");
+    commit(added, "merged");
+    commit(at("release"), "release");
+    commit(at("squash"), "s1");
+    commit(at("squash"), "s2");
+    const picked = commit(at("cherry"), "c1");
+    const strandedHead = commit(at("stranded"), "stranded");
+    for (const name of ["gone", "idle", "active"]) commit(at(name), name);
+    git(at("gone"), "push", "-q", "-u", "origin", "gone");
+    git(at("idle"), "push", "-q", "-u", "origin", "idle");
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "merged");
+    git(repo, "merge", "-q", "--no-ff", "-m", "release", "release/1");
+    git(repo, "merge", "-q", "--squash", "squash");
+    git(repo, "commit", "-qm", "squash");
+    commit(repo, "later");
+    git(repo, "cherry-pick", picked);
+    git(repo, "push", "-q", "origin", "main", ":gone");
+    git(repo, "fetch", "-q", "--prune");
+    fs.writeFileSync(path.join(at("dirty"), "draft"), "unsaved\n");
+    git(repo, "worktree", "lock", "--reason", "agent at work", at("locked"));
+    fs.rmSync(at("pruned"), { recursive: true });
+    fs.rmSync(at("stranded"), { recursive: true });
+    fs.writeFileSync(path.join(at("forgot"), "draft"), "unsaved\n");
+    fs.rmSync(path.join(repo, ".git/worktrees/forgot"), { recursive: true });
+    const admin = path.join(repo, ".git/worktrees");
+    for (const name of fs.readdirSync(admin)) {
+      const ago = Date.now() - (name === "idle" ? 30 : 0.1) * 24 * 3_600_000;
+      for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(admin, name, file), ago / 1000, ago / 1000));
+    }
+    git(repo, "worktree", "add", "-q", "-b", "recent", at("recent"), "main");
+    const orphan = path.join(home, ".codex/worktrees/abc/repo");
+    const unmounted = path.join(home, ".codex/worktrees/def/repo");
+    const clone = path.join(home, ".codex/worktrees/clone");
+    const unlinked = path.join(home, ".codex/worktrees/ghi/repo");
+    for (const [dir, gitdir] of [[orphan, path.join(home, "deleted/.git/worktrees/repo")], [unmounted, "/Volumes/no-such-disk/repo/.git/worktrees/repo"], [unlinked, path.join(clone, ".git/worktrees/repo")]]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${gitdir}\n`);
+    }
+    fs.mkdirSync(path.join(home, ".codex/worktrees/shell"));
+    git(home, "init", "-q", clone);
+    fs.mkdirSync(path.join(clone, "nested"));
+    fs.writeFileSync(path.join(clone, "nested/.git"), `gitdir: ${path.join(home, "deleted/.git/worktrees/nested")}\n`);
+
+    const classes = async (cwd: string) => Object.fromEntries((JSON.parse(await vibestack(cwd, "worktrees", "--json")).worktrees as { path: string; class: string; detail?: string }[])
+      .map((w) => [path.basename(w.path), w.detail ? `${w.class} ${w.detail}` : w.class]));
+    assert.deepEqual(await classes(at("here")), {
+      repo: "main", merged: "integrated ancestor", squash: "integrated tree", cherry: "integrated cherry", dirty: "dirty", locked: "locked agent at work",
+      pruned: "prunable", gone: "gone", idle: "idle", active: "active", here: "current", recent: "recent", fresh: "active", release: "active",
+      stranded: `stranded \`git branch <name> ${strandedHead}\` keeps its 1 commit`,
+    });
+    const registryFile = path.join(repo, ".worktrees.json");
+    const registry = read(".worktrees.json", repo);
+    assert.equal(git(repo, "status", "--porcelain"), "", "the registry and .worktrees/ are ignored");
+    await vibestack(repo, "worktrees", "note", at("active"), "finish the parser");
+    const entries = (file = registryFile) => JSON.parse(fs.readFileSync(file, "utf8")).worktrees as Record<string, { purpose?: string; createdBy: { agent: string; session?: string }; createdAt: string }>;
+    assert.deepEqual([entries()[added].purpose, entries()[added].createdBy, entries()[at("active")].purpose, entries()[at("squash")].createdBy.agent], ["merge me", { agent: "codex", session: "thread-1" }, "finish the parser", "claude"]);
+    assert.notEqual(read(".worktrees.json", repo), registry);
+    const written = fs.statSync(registryFile).ino;
+    await vibestack(repo, "worktrees", "note", at("active"), "finish the parser");
+    await classes(repo);
+    assert.equal(fs.statSync(registryFile).ino, written, "a run that changes nothing writes nothing");
+
+    const listed = git(repo, "worktree", "list", "--porcelain");
+    const planned = JSON.parse(await vibestack(at("here"), "clean", "--json"));
+    assert.deepEqual(planned.worktrees.filter((w: { does: string }) => w.does === "remove").map((w: { path: string }) => path.basename(w.path)).sort(), ["cherry", "merged", "pruned", "squash"]);
+    assert.deepEqual(planned.orphans.map((o: { path: string }) => o.path), [path.dirname(orphan)]);
+    assert.equal(git(repo, "worktree", "list", "--porcelain"), listed, "a dry run changes nothing");
+    assert.match((await exec(process.execPath, [cli, "doctor"], at("here"), env)).stdout, /worktrees\s+4 stale worktrees/);
+
+    const applied = JSON.parse(await vibestack(at("here"), "clean", "--apply", "--orphans", "--json"));
+    assert.deepEqual(applied.failed, []);
+    const remaining = Object.keys(entries()).map((p) => path.basename(p)).sort();
+    assert.deepEqual(remaining, ["active", "dirty", "fresh", "gone", "here", "idle", "locked", "recent", "release", "stranded"]);
+    assert.deepEqual(git(repo, "branch", "--format=%(refname:short)").split("\n").sort(), ["active", "dirty", "forgot", "fresh", "gone", "here", "idle", "locked", "main", "pruned", "recent", "release/1"]);
+    assert.deepEqual([added, at("squash"), at("cherry"), path.dirname(orphan)].filter((p) => fs.existsSync(p)), []);
+    assert.deepEqual([unmounted, unlinked, path.join(at("forgot"), "draft"), at("dirty"), at("locked"), path.join(home, ".codex/worktrees/shell"), clone].filter((p) => !fs.existsSync(p)), []);
+
+    git(repo, "branch", "rescued", strandedHead);
+    await vibestack(repo, "clean", "--apply", "--idle");
+    assert.equal(fs.existsSync(at("idle")), false);
+    assert.equal(git(repo, "worktree", "list", "--porcelain").includes(at("stranded")), false, "a stranded worktree goes once a branch holds its commits");
+    assert.match(git(repo, "branch", "--list", "idle"), /idle/, "an idle worktree goes, its pushed branch stays");
+
+    const moved = `${repo}-moved`;
+    fs.renameSync(repo, moved);
+    const relinked = JSON.parse(await vibestack(moved, "clean", "--orphans", "--json"));
+    assert.deepEqual([relinked.orphans, relinked.worktrees.filter((w: { class: string }) => w.class === "moved").length], [[], 8], "a moved repository's worktrees are relinked, never orphans");
+    await vibestack(moved, "clean", "--apply", "--orphans");
+    assert.deepEqual([fs.readFileSync(path.join(moved, ".claude/worktrees/forgot/draft"), "utf8"), fs.readFileSync(path.join(moved, ".claude/worktrees/dirty/draft"), "utf8"), entries(path.join(moved, ".worktrees.json"))[path.join(moved, ".claude/worktrees/active")]?.purpose], ["unsaved\n", "unsaved\n", "finish the parser"]);
+    assert.equal(git(moved, "worktree", "list", "--porcelain").includes(repo + path.sep), false);
+  });
+
+  test("custom spec.dir accept/check round-trip with citations, -- separator for --timings, LPT flag validation, and watch no-loop on owner gen/", async () => {
+    const cli = path.join(project, "vibestack/spec.ts");
+    const custom = scratch({
+      "package.json": JSON.stringify({ name: "custom-spec-dir", private: true, type: "module", scripts: { test: "node -e 0" } }),
+      "tsconfig.json": JSON.stringify({ compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true, allowImportingTsExtensions: true } }),
+      "vibestack.json": JSON.stringify({
+        mode: "typescript",
+        spec: { dir: "specs", exclude: ["drafts"] },
+        stages: { explore: "skip" },
+        signOff: true,
+      }),
+      "specs/drafts/ignored.md": "# Ignored\n```quint\nbad quint\n```\n",
+      "specs/drafts/ignored.proof.dfy": "lemma Ignored() {}\n",
+      "specs/index.md": [
+        "# Custom",
+        "",
+        "## Story: Keep score",
+        "",
+        "### Score stays nonnegative",
+        "",
+        "```quint",
+        "pure val initial: int = 0",
+        "pure def canInc(n: int): bool = n < 2",
+        "pure def inc(n: int): int = n + 1",
+        "pure def alwaysNonNeg(n: int): bool = n >= 0",
+        "pure def sometimesTwo(n: int): bool = n == 2",
+        "```",
+        "",
+      ].join("\n"),
+      "src/app.ts": [
+        '// specs/index.md, "Score stays nonnegative"',
+        "export const score = (n: number) => n + 1;",
+        "",
+      ].join("\n"),
+      "test/app.test.ts": [
+        '// specs/index.md, "Story: Keep score"',
+        'import { score } from "../src/app.ts";',
+        'const test = (_name: string, fn: () => void) => fn();',
+        'test("keeps score", () => { if (score(0) !== 1) throw new Error("bad"); });',
+        "",
+      ].join("\n"),
+    });
+
+    const accepted = await runCli(cli, custom, "accept");
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+    assert.ok(fs.existsSync(path.join(custom, "specs/lock.json")), "accept writes lock.json under custom spec.dir");
+
+    const rechecked = await runCli(cli, custom, "check", "--", "--timings");
+    assert.equal(rechecked.status, 0, rechecked.stdout + rechecked.stderr);
+    assert.match(rechecked.stdout, /next: all green/);
+    assert.match(rechecked.stdout, /timings:\n/);
+
+    const badShard = await runCli(cli, custom, "ci", "precompute-simulations", "--shard", "-1", "--shards", "2", "--list");
+    assert.notEqual(badShard.status, 0);
+    assert.match(badShard.stderr + badShard.stdout, /invalid shard parameters/);
+
+    const missingWeights = await runCli(cli, custom, "ci", "precompute-simulations", "--shard", "1", "--shards", "2", "--list", "--weights");
+    assert.notEqual(missingWeights.status, 0);
+    assert.match(missingWeights.stderr + missingWeights.stdout, /requires a value/);
+
+    const watchRoot = scratch({
+      "package.json": JSON.stringify({ name: "watch-owner", private: true, type: "module" }),
+      "vibestack.json": JSON.stringify({ mode: "specs-only" }),
+      "spec/index.md": "# Root\n",
+      "spec/app/index.md": "# App\n\n## Story: Value\n\n### Always one\n\n```quint\npure val one = 1\n```\n",
+      "apps/app/package.json": JSON.stringify({ name: "@watch/app", private: true, type: "module" }),
+    });
+    const watcher = watching(watchRoot);
+    try {
+      await watcher.waitFor(() => watcher.checks() === 1);
+      fs.writeFileSync(path.join(watchRoot, "apps/app/gen/.touch"), "ignored\n");
+      fs.mkdirSync(path.join(watchRoot, "apps/app/.cache"), { recursive: true });
+      fs.writeFileSync(path.join(watchRoot, "apps/app/.cache/tmp.json"), "{}\n");
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      assert.equal(watcher.runs(), 1, "touching owner gen/ or .cache/ must not trigger a spurious watch re-check");
+    } finally {
+      await watcher.stop();
+    }
+
+    const extRoot = scratch({
+      "ext/a/ok.ts": "export const ok = 1;\n",
+      "app/package.json": JSON.stringify({ name: "types-soundness", private: true, type: "module" }),
+      "app/vibestack.json": JSON.stringify({ mode: "typescript", stages: { tests: "skip", explore: "skip" } }),
+      "app/tsconfig.json": JSON.stringify({
+        compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true, allowImportingTsExtensions: true },
+        include: ["src", "*.config.ts", ".shared/**/*.ts", "../ext/**/*.ts"],
+      }),
+      "app/spec/index.md": "# Sound\n\n## Story: Ok\n\n### One\n\n```quint\npure val one = 1\n```\n",
+      "app/src/index.ts": "export const x = 1;\n",
+    });
+    const extApp = path.join(extRoot, "app");
+    const typesWarm1 = await run(extApp);
+    assert.ok(typesWarm1.said("types", /application typechecks/), typesWarm1.text);
+    const srcDir = path.join(extApp, "src");
+    const stampBeforeTransient = watchStamp(srcDir, false);
+    fs.mkdirSync(path.join(srcDir, "__transient__"));
+    assert.notEqual(watchStamp(srcDir, false), stampBeforeTransient, "adding a subdir inside a watched dir must change watchStamp");
+    fs.rmSync(path.join(srcDir, "__transient__"), { recursive: true, force: true });
+    assert.equal(watchStamp(srcDir, false), stampBeforeTransient, "create+delete inside a watched dir must preserve watchStamp");
+    const typesWarm2 = await run(extApp);
+    assert.ok(typesWarm2.said("types", /application typechecks/), typesWarm2.text);
+
+    fs.mkdirSync(path.join(extApp, ".shared"), { recursive: true });
+    fs.writeFileSync(path.join(extApp, ".shared/broken.ts"), 'export const bad: number = "nope";\n');
+    const typesHidden = await run(extApp);
+    assert.ok(typesHidden.results.some((r) => r.stage === "types" && !r.ok), "adding .shared/broken.ts must invalidate types cache");
+    fs.rmSync(path.join(extApp, ".shared"), { recursive: true, force: true });
+
+    const typesRecovered = await run(extApp);
+    assert.ok(typesRecovered.said("types", /application typechecks/), typesRecovered.text);
+
+    fs.mkdirSync(path.join(extRoot, "ext/b"), { recursive: true });
+    fs.writeFileSync(path.join(extRoot, "ext/b/broken.ts"), 'export const bad: number = "nope";\n');
+    const typesExternal = await run(extApp);
+    assert.ok(typesExternal.results.some((r) => r.stage === "types" && !r.ok), "adding ../ext/b/broken.ts must invalidate types cache");
+    fs.rmSync(path.join(extRoot, "ext/b"), { recursive: true, force: true });
+
+    fs.writeFileSync(path.join(extApp, "broken.config.ts"), 'export const bad: number = "nope";\n');
+    const typesShallowFile = await run(extApp);
+    assert.ok(typesShallowFile.results.some((r) => r.stage === "types" && !r.ok), "adding broken.config.ts in a shallow-watched dir must invalidate types cache");
+    fs.rmSync(path.join(extApp, "broken.config.ts"), { force: true });
+
+    const proofFailRoot = scratch({
+      "package.json": JSON.stringify({
+        name: "proof-fail-skips-tests",
+        private: true,
+        type: "module",
+        scripts: { test: 'node -e "require(\'node:fs\').writeFileSync(\'ran-tests.marker\', \'1\')"' },
+      }),
+      "vibestack.json": JSON.stringify({ mode: "typescript", stages: { explore: "skip" } }),
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true, allowImportingTsExtensions: true },
+        include: ["src"],
+      }),
+      "spec/index.md": ruleSpec("pure val initial: int = 0\npure def canInc(n: int): bool = n < 2\npure def inc(n: int): int = n + 1\npure def alwaysNonNeg(n: int): bool = n >= 0"),
+      "src/index.ts": "//@ pure\nexport function broken(n: number): number {\n  //@ ensures \\result > n\n  return n;\n}\n",
+    });
+    const proofFailRes = await runCli(cli, proofFailRoot, "check", "--timings");
+    assert.notEqual(proofFailRes.status, 0);
+    assert.match(proofFailRes.stdout, /skipped\s+tests, traces and explore/);
+    assert.doesNotMatch(proofFailRes.stdout, /timings:[\s\S]*\btests\b/, "failed proof must not emit tests phase timing");
+    assert.equal(fs.existsSync(path.join(proofFailRoot, "ran-tests.marker")), false, "failed proof must not execute test script");
+  });
+
+  test("alchemy helpers, R2 state client, gitignore entries, and doctor preflight", async () => {
+    assert.equal(GITIGNORE_ENTRIES.includes(".alchemy/"), true);
+    assert.equal(GITIGNORE_ENTRIES.includes(".wrangler/"), true);
+
+    const devStage = resolveStage({ cwd: project, env: { USER: "Alice.Dev" } });
+    assert.equal(devStage.kind, "dev");
+    assert.match(devStage.stage, /^dev_alice-dev_/);
+    const testStage = resolveStage({ mode: "test", cwd: project, env: { USER: "Bob" } });
+    assert.equal(testStage.kind, "test");
+    assert.match(testStage.stage, /^test_bob_/);
+    const prStage = resolveStage({ cwd: project, env: { GITHUB_EVENT_NAME: "pull_request", PR_NUMBER: "42" } });
+    assert.deepEqual(prStage, { kind: "preview", stage: "pr-42", pr: 42 });
+    const prodStage = resolveStage({ stage: "prod", cwd: project, env: {} });
+    assert.deepEqual(prodStage, { kind: "production", stage: "production" });
+
+    assert.throws(
+      () => assertStageGuard(prStage, { resourceIds: { db: "prod-db-1" }, productionIds: ["prod-db-1"] }),
+      StageGuardError,
+    );
+    assert.throws(
+      () => assertStageGuard(devStage, { domains: ["https://vibestack.fun/"], productionDomains: ["vibestack.fun"] }),
+      StageGuardError,
+    );
+    assert.doesNotThrow(() => assertStageGuard(prodStage, { domains: ["vibestack.fun"], productionDomains: ["vibestack.fun"] }));
+
+    const assetRoot = scratch({
+      "b.txt": "beta",
+      "a/index.html": "<html>ok</html>",
+      ".DS_Store": "ignored",
+    });
+    const hashed1 = hashAssetDirectory(assetRoot);
+    const hashed2 = hashAssetDirectory(assetRoot);
+    assert.equal(hashed1.hash, hashed2.hash);
+    assert.equal(hashed1.fileCount, 2);
+    assert.equal(hashed1.directory, hashed1.path);
+    fs.writeFileSync(path.join(assetRoot, "b.txt"), "gamma");
+    assert.notEqual(hashAssetDirectory(assetRoot).hash, hashed1.hash);
+
+    let verifyAttempts = 0;
+    let seenRedirect: RequestRedirect | undefined;
+    const verified = await verifyDeploymentEndpoints(
+      "https://example.test",
+      [
+        { path: "/health", expectedStatus: 200, expectedCommitSha: "abc1234", timeoutMs: 25_000, expectJson: (v) => typeof v === "object" && v !== null && (v as { ok?: boolean }).ok === true },
+        { path: "/old", redirect: "manual", expectedStatus: 301, expectedHeaders: { location: /\/new$/ } },
+      ],
+      {
+        maxAttempts: 3,
+        initialDelayMs: 0,
+        sleep: () => Promise.resolve(),
+        fetch: (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          if (url.endsWith("/old")) {
+            seenRedirect = init?.redirect;
+            return Promise.resolve(new Response(null, { status: 301, headers: { location: "/new" } }));
+          }
+          verifyAttempts += 1;
+          if (verifyAttempts === 1) return Promise.resolve(new Response("warming", { status: 503 }));
+          if (verifyAttempts === 2) {
+            return Promise.resolve(new Response(JSON.stringify({ ok: true, commitSha: "stale000" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }));
+          }
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, commitSha: "abc1234deadbeef" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }));
+        },
+      },
+    );
+    assert.equal(verified.ok, true);
+    assert.equal(verifyAttempts, 3);
+    assert.equal(seenRedirect, "manual");
+
+    const tlaRetry = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { verifyDeploymentEndpoints } from ${JSON.stringify(pathToFileURL(path.join(project, "vibestack/alchemy.ts")).href)};
+  let n = 0;
+  const receipt = await verifyDeploymentEndpoints("https://example.test", [{ path: "/health", timeoutMs: 5000 }], {
+    maxAttempts: 2,
+    initialDelayMs: 25,
+    fetch: () => Promise.resolve(new Response(n++ === 0 ? "busy" : "ok", { status: n === 1 ? 503 : 200 })),
+  });
+  console.log(JSON.stringify({ ok: receipt.ok, attempts: receipt.probes[0]?.attempts }));`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(tlaRetry.status, 0, `top-level await retry exited ${String(tlaRetry.status)}: ${tlaRetry.stderr}`);
+    assert.deepEqual(JSON.parse(tlaRetry.stdout.trim()), { ok: true, attempts: 2 });
+
+    interface FakeHyperdriveLookup {
+      readonly [HYPERDRIVE_LOOKUP_TYPE_ID]: true;
+      readonly Type: "Cloudflare.Hyperdrive";
+      readonly LogicalId: string;
+      readonly hyperdriveId: { readonly value: string };
+      readonly name: { readonly value: string };
+      readonly accountId: { readonly value: string };
+      readonly dev: { readonly value: unknown };
+    }
+    const isFakeHyperdriveLookup = (value: unknown): value is FakeHyperdriveLookup =>
+      typeof value === "object" && value !== null && HYPERDRIVE_LOOKUP_TYPE_ID in value;
+    const hdRef = createHyperdriveRef({
+      id: "AppDb",
+      hyperdriveId: "hd-123",
+      accountId: "acct-456",
+      dev: { host: "127.0.0.1", port: 5432 },
+      asOutput: (value) => ({ value }),
+      isConnectionLookup: isFakeHyperdriveLookup,
+    });
+    assert.equal(hdRef.Type, "Cloudflare.Hyperdrive");
+    assert.equal(hdRef.LogicalId, "AppDb");
+    assert.deepEqual(hdRef.hyperdriveId, { value: "hd-123" });
+    assert.deepEqual(hdRef.accountId, { value: "acct-456" });
+    assert.throws(() =>
+      createHyperdriveRef({
+        id: "AppDb",
+        hyperdriveId: "   ",
+        asOutput: (value) => ({ value }),
+        isConnectionLookup: isFakeHyperdriveLookup,
+      }),
+    );
+    assert.throws(() =>
+      createHyperdriveRef({
+        id: "AppDb",
+        hyperdriveId: "hd-123",
+        asOutput: (value) => ({ value }),
+        isConnectionLookup: (_value: unknown): _value is FakeHyperdriveLookup => false,
+      }),
+    );
+
+    const shaMismatch = await verifyDeploymentEndpoints(
+      "https://example.test",
+      [{ path: "/health", expectedStatus: 200, expectJson: (v) => typeof v === "object" && v !== null }],
+      {
+        commitSha: "expected-sha",
+        maxAttempts: 1,
+        throwOnFailure: false,
+        fetch: () => Promise.resolve(new Response(JSON.stringify({ ok: true, commitSha: "wrong-sha" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })),
+      },
+    );
+    assert.equal(shaMismatch.ok, false);
+    assert.match(shaMismatch.probes[0]?.error ?? "", /expected commit SHA "expected-sha"/);
+
+    const r2Store = new Map<string, { text: string; etag: string }>();
+    const s3Client = createR2BucketClient({
+      kind: "s3",
+      accountId: "acct123",
+      bucket: "state-bucket",
+      accessKeyId: "AKIAEXAMPLE",
+      secretAccessKey: "SECRETEXAMPLE",
+      fetch: (input, init) => {
+        assert.ok(init?.signal instanceof AbortSignal);
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        const headers = new Headers(init?.headers);
+        assert.match(headers.get("authorization") ?? "", /^AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE\/\d{8}\/auto\/s3\/aws4_request/);
+        const method = init?.method ?? "GET";
+        const key = decodeURIComponent(url.pathname.replace(/^\/state-bucket\/?/, ""));
+        if (method === "GET" && url.searchParams.get("list-type") === "2") {
+          const prefix = url.searchParams.get("prefix") ?? "";
+          const delimiter = url.searchParams.get("delimiter");
+          const matched = [...r2Store.keys()].filter((k) => k.startsWith(prefix)).sort();
+          if (delimiter) {
+            const children = [...new Set(matched.map((k) => k.slice(prefix.length).split(delimiter)[0]).filter(Boolean))];
+            const body = `<ListBucketResult><IsTruncated>false</IsTruncated>${children.map((c) => `<CommonPrefixes><Prefix>${prefix}${c}${delimiter}</Prefix></CommonPrefixes>`).join("")}</ListBucketResult>`;
+            return Promise.resolve(new Response(body, { status: 200 }));
+          }
+          const body = `<ListBucketResult><IsTruncated>false</IsTruncated>${matched.map((k) => `<Contents><Key>${k.replaceAll("/", "&#x2F;")}</Key></Contents>`).join("")}</ListBucketResult>`;
+          return Promise.resolve(new Response(body, { status: 200 }));
+        }
+        if (method === "PUT") {
+          const existing = r2Store.get(key);
+          if (headers.get("if-none-match") === "*" && existing) return Promise.resolve(new Response("", { status: 412 }));
+          if (headers.get("if-match") && existing?.etag !== headers.get("if-match")) return Promise.resolve(new Response("", { status: 412 }));
+          const text = typeof init?.body === "string" ? init.body : "";
+          const etag = `"v${String(r2Store.size + 1)}"`;
+          r2Store.set(key, { text, etag });
+          return Promise.resolve(new Response("", { status: 200, headers: { etag } }));
+        }
+        if (method === "GET") {
+          const found = r2Store.get(key);
+          if (!found) return Promise.resolve(new Response("", { status: 404 }));
+          return Promise.resolve(new Response(found.text, { status: 200, headers: { etag: found.etag } }));
+        }
+        if (method === "DELETE") {
+          const existing = r2Store.get(key);
+          if (headers.get("if-match") && existing?.etag !== headers.get("if-match")) return Promise.resolve(new Response("", { status: 412 }));
+          r2Store.delete(key);
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        return Promise.resolve(new Response("", { status: 405 }));
+      },
+    });
+    const leaseEtag = await s3Client.write("stack/prod/__lease__.json", '{"token":"a"}', { ifAbsent: true });
+    assert.ok(leaseEtag);
+    assert.equal(await s3Client.write("stack/prod/__lease__.json", '{"token":"b"}', { ifAbsent: true }), undefined);
+    assert.deepEqual(await s3Client.listChildren("stack/"), ["prod"]);
+    assert.deepEqual(await s3Client.listKeys("stack/prod/"), ["stack/prod/__lease__.json"]);
+    assert.equal((await s3Client.read("stack/prod/__lease__.json"))?.version, leaseEtag);
+    await s3Client.delete("stack/prod/__lease__.json", leaseEtag);
+    assert.equal(await s3Client.read("stack/prod/__lease__.json"), undefined);
+
+    const Effect = await import("effect/Effect");
+    const wrappedObjects = makeR2BucketObjects(
+      {
+        kind: "api",
+        accountId: "acct123",
+        bucket: "state-bucket",
+        apiToken: "cf-token",
+        fetch: () => Promise.resolve(new Response(JSON.stringify({ success: true, result: [{ key: "a/b.json" }], result_info: { is_truncated: false } }), { status: 200 })),
+      },
+      {
+        tryPromise: Effect.tryPromise,
+        makeError: ({ message }) => new Error(message),
+      },
+    );
+    assert.deepEqual(await Effect.runPromise(wrappedObjects.listKeys("a/")), ["a/b.json"]);
+
+    const plainRoot = scratch({ "package.json": '{"name":"plain","private":true}\n' });
+    assert.equal(checkAlchemy(plainRoot, {}), undefined);
+    const alchemyRoot = scratch({ "package.json": '{"name":"cf-app","devDependencies":{"alchemy":"2.0.0-beta.85"}}\n', "alchemy.run.ts": "export default {};\n" });
+    const alchemyOffline = checkAlchemy(alchemyRoot, {});
+    assert.equal(alchemyOffline?.name, "alchemy");
+    assert.equal(alchemyOffline?.status, "warn");
+  });
+}
+
+const LANES = Math.min(4, os.availableParallelism());
+const REST_LANES = LANES;
+const SHARDS = { [toolShards.a]: eachCheckA, [toolShards.b]: eachCheckB };
+describe("the tools", { concurrency: true }, () => {
+  describe("the command line and what a failed proof leaves to start from", { concurrency: REST_LANES }, theCommandLine);
+  describe("each check catches its own kind of mistake", { concurrency: REST_LANES }, eachCheck);
 });
+

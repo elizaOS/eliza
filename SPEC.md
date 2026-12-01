@@ -28,7 +28,7 @@ with the reason.
 | `tests` | the package's [tests](AGENTS.md#tests) pass, each cites a story or rule the spec has and reaches past `gen/`, and its drivers import `gen/` as types only | a stage above failed |
 | `traces` | the application, through its drivers, `driver:` programs and recorded traces, agrees with the spec ([Conformance](#conformance)) | a stage above failed |
 | `explore` | Bombadil explores the package's page, served by its `start` or `dev` script, and the properties of `test/bombadil.ts`, or Bombadil's defaults, hold in every state it reaches ([Exploring the page](#exploring-the-page)) | a stage above failed; a `-` line on a platform Bombadil has no executable for |
-| `review` | every story, rule and contract changed since `spec/lock.json` was accepted ([Review](#review)) | never |
+| `review` | every story, rule and contract changed since `spec/lock.json` was recorded; without sign-off a check that passes everything else records it ([Review](#review)) | never |
 
 Types and proofs start once every model is valid, and run while the simulations do; they are reported only if every simulation passed, and otherwise finish unreported before the check returns. Tests, traces and explore wait for all three.
 
@@ -144,7 +144,8 @@ An `eval_witness_<guard>` uses the same transition syntax. Its last transition
 must have the named guard. When an allowance along the path is still missing,
 Quint tries the path from the initial state. A completed path shows each fired
 transition's guard allowed it. The checker replays the path through generated
-TypeScript and runs the usual search for each allowance still missing. A state
+TypeScript, includes the fired events in the conformance inputs, and runs the
+usual search for each allowance still missing. A state
 or step rule broken along the path fails the check.
 
 An `eval_refuse_<guard>` record has one field for each of the guard's
@@ -274,6 +275,22 @@ in `spec/<name>/` and follows its imports and links to check references.
 It compiles the owner's Quint and the Quint it imports, and writes the same
 `gen/` artifact that whole-tree generation writes for that owner. Root
 `pnpm check` still checks the whole tree and owns acceptance.
+
+Projects with non-formal directories under `spec/` or custom package paths
+configure them in `vibestack.json` (or under `package.json#vibestack`, see
+[README.md, "Configuration"](README.md#configuration)):
+
+- **`spec.exclude`**: subdirectories relative to `spec/` (for example
+  `["models", "product"]`) ignored by formal parsing, generation, simulation,
+  proofs, and review. Markdown links pointing into an excluded directory are
+  treated as informational prose links rather than broken formal references.
+- **`spec.owners`**: maps spec area names to package directories when a
+  package's directory differs from `apps/<name>` or `packages/<name>` (for
+  example `{ "assistant": "packages/plugin-assistant" }`). Merged with
+  `package.json#specOwners`.
+- **`spec.dir`**, **`mode`**, **`cacheDir`**, **`stages`**: override the spec
+  root, toolchain mode (`"vibelang"`, `"typescript"`, or `"specs-only"`),
+  cache directory, or stage runners (`types`, `tests`, `explore`).
 
 ### Opaque functions
 
@@ -451,9 +468,18 @@ the state marked.
 
 ### Review
 
-`pnpm accept` records a fingerprint of everything a person has
-reconciled; `review` lists what differs. Each status, and what it
-asks of the agent, is in the [`sync` skill](.agents/skills/sync/SKILL.md).
+`spec/lock.json` holds a fingerprint of everything reconciled; `review`
+lists what differs. Each status, and what it asks of the agent, is in the
+[`sync` skill](.agents/skills/sync/SKILL.md).
+
+Who records it is the project's `signOff` setting ([README,
+Configuration](README.md#configuration)). Off, the default, every `check`
+records what moved once nothing else fails, and lists it, in full, under
+`review` as passing rows: the diff of `spec/lock.json` and of the specs is the
+record. On, each item fails `review` until a person reads it and runs `pnpm
+accept`, which checks again before it records anything, running only what
+changed since the last check; without it,
+`pnpm accept` only says that the check records the review.
 
 | What | Recorded in, under | Fingerprint of |
 |---|---|---|
@@ -479,14 +505,15 @@ keyed by source file, and `unproved` keyed by proof unit. Commit it with the
 specs.
 
 When an accepted simulated-only obligation proves or is removed, `review`
-lists its obsolete exception. `pnpm accept` removes obsolete exceptions
-when it records the spec and contract reviews. Only `pnpm accept unproved`
-can add exceptions.
+lists its obsolete exception. Recording the spec and contract reviews removes
+obsolete exceptions. Only `pnpm accept unproved` can add exceptions, with
+sign-off or without.
 
-Removed spec paths stay in review until their removal is accepted.
+Removed spec paths stay in review until their removal is recorded.
 
-Accept records everything or nothing: only when every other stage passes,
-every story has a rule and every rule has Quint.
+The review is recorded whole or not at all: only when every other stage
+passes, every story has a rule, every rule has Quint, and no source changed
+while the check ran.
 
 ## Using the generated code
 
@@ -522,7 +549,7 @@ line.
   (`machine()`), kept in a store (`stored(key)`) or kept by the shell
   (`machineOver(load, keep)`), of the Effect adapter
   `gen/<name>.effect.vibe`, which use `enabled` and `step`; a React component
-  goes through `useMachine` of `gen/<name>.react.ts`
+  goes through `useMachine` or `useMachineSelector` of `gen/<name>.react.ts`
   ([shell skill](.agents/skills/shell/SKILL.md)).
 - `gen/` is rebuilt by `pnpm gen` and `pnpm check`, and by
   `pnpm install` when every spec is valid.
@@ -535,9 +562,9 @@ spec, in the package whose code it is, with the events the simulator found.
 
 | | Is | Runs |
 |---|---|---|
-| `test/drivers/<name>.ts` | exports `driver` and, if it chooses, `options`, typed by `gen/<name>.conformance.ts`; imports `gen/` as types only | in a Node of its own that runs VibeLang: the saved counterexamples, a journey to each `sometimes` rule, malformed inputs, then random walks |
+| `test/drivers/<name>.ts` | exports `driver` and, if it chooses, `options`, typed by `gen/<name>.conformance.ts`; imports `gen/` as types only | in a Node of its own that runs VibeLang: the saved counterexamples, a journey to each `sometimes` rule, deterministic model-based paths covering reachable modes and accepted/refused transitions, malformed inputs, then random walks |
 | `test/traces/<name>.jsonl` | recorded lines: `{state}` starts, `{event, by?, state?, out?}` steps; at least one state observed | compared line by line |
-| `driver:<name>` script | a program, in any language, that answers each `{}` (reset) or `{event, by?}` line with one `{state, out?}` line | on the simulated traces |
+| `driver:<name>` script | a program, in any language, that answers each `{}` (reset) or `{event, by?}` line with one `{state, out?}` line | on deterministic model-based paths and the simulated traces |
 
 `<name>` is the module's name in the root's `gen/`, and the paths are the
 package's own: an owner of `spec/agent/cart.md` writes
@@ -545,6 +572,7 @@ package's own: an owner of `spec/agent/cart.md` writes
 `test/traces/agent__cart.jsonl` or names its script `driver:agent__cart`, all in
 the owner's directory. `vibestack/examples/order/test/drivers/index.ts` is a worked
 driver; `effectDriver` from `vibestack/testing` builds one from a `Layer`.
+Run conformance standalone with `pnpm exec spec conformance [<module>] [--nightly]`.
 
 A `Driver` has `reset`, `dispatch` (sends an event through the
 application's own entry point and returns `"accepted"` or `"refused"`),
@@ -555,9 +583,13 @@ unknown type, a field of `1.5` or `2^53`, or a field missing, each of which
 must be refused and change nothing; and with an extra field and fields that
 change when read again, which must do what the clean event does. `options`
 are `view` (what of the state `observe` shows), `keys` (the entities walks
-interleave), `walks` (at most this many; `0` for a slow driver) and `steps`.
+interleave), `walks` (at most this many; `0` for a slow driver, which still runs
+the journeys and deterministic model-based paths), `steps`, `paths` (`"transitions"`
+by default, `"shortest"`, `"simple"`, or `false` to skip generated model paths) and
+`stateKey` (an optional state abstraction for path planning).
 The walks use the fixed normal or nightly profile
-([budgets](CONTRIBUTING.md#seeds-and-budgets)).
+([budgets](CONTRIBUTING.md#seeds-and-budgets)). The passing summary reports how
+many transitions the real application accepted and refused.
 
 - **A disagreement is saved.** A journey or walk that disagrees is shrunk
   and written to `test/counterexamples/<name>/<hash>.json`, which every
@@ -595,8 +627,9 @@ under `src/`.
   uncaught exception or unhandled rejection, no console error, no HTTP
   error), and export a property for each rule the page must keep, citing
   it as a test does. The types come from `@antithesishq/bombadil`, which
-  `spec init` adds. Without the file, the defaults are checked.
-  `vibestack/examples/fullstack/test/bombadil.ts` is a worked one.
+  `vibestack init` adds. Without the file, the defaults are checked.
+  `vibestack/examples/fullstack/test/bombadil.ts` is a worked one. Run exploration
+  standalone with `pnpm exec spec explore [--nightly]`.
 - **A broken property is saved.** The run is kept in
   `test/__traces__/bombadil`, which is not committed;
   `pnpm exec bombadil browser inspect test/__traces__/bombadil` shows each
@@ -607,8 +640,10 @@ under `src/`.
   installed Bombadil and the packages it loads, or the script: the package's
   files but its tests and their configuration, drivers, traces,
   counterexamples, contracts, proofs and `spec/`; each file and directory its
-  code or scripts name by a path; what each workspace package its code
-  imports, or its scripts run, exports; and the generated modules it imports,
+  code or scripts name by a path, inside the project or a workspace package
+  the page reads; what each workspace package its code
+  imports, or its scripts run, exports, or, where it exports nothing, what
+  it holds that git does not ignore or that its code names; and the generated modules it imports,
   or all of them where its code names none. A page that runs the tools, as
   Studio's does, reads the code of them all. The nightly check always
   explores afresh.
@@ -628,7 +663,11 @@ under `src/`.
   `.spec-cache/` under what it reads, the Quint of the spec and of everything
   it imports without its prose, comments and layout, and the Quint installed,
   so a change to the prose or to the tools that leaves the Quint alone runs no
-  Quint again; each run of Dafny on a proof, likewise, under the Dafny it
+  Quint again. A typecheck is kept under the spec's own Quint and only the
+  signature of each spec it imports: its declarations without their bodies,
+  with the types and effects Quint inferred for them. An edit inside a body
+  that leaves the signature alone typechecks only the spec edited, and every
+  spec that imports it is still simulated and proved again. Each run of Dafny on a proof, likewise, under the Dafny it
   checks and the Dafny and Z3 installed. Each
   simulation result, a failing one too (its seed is fixed), and each passing
   proof result is kept beside them, under a fingerprint of the spec's Quint
@@ -639,11 +678,11 @@ under `src/`.
   configurations it extends, every file outside `node_modules` the compile
   read, the lock file and the compiler's bytes. A test pass is kept under the
   files its tests read, which are the package's but its specs' Markdown and
-  their Quint in `gen/`, the simulations' traces and the agent and reader
-  prose at its top: a test reads the generated modules, so a prose edit
-  runs no test again. A driver's passing run is kept under those files and the
+  their Quint in `gen/`, the review ledger `spec/lock.json`, the simulations'
+  traces and the agent and reader prose at its top: a test reads the generated
+  modules, so a prose edit, or a check recording it, runs no test again. A driver's passing run is kept under those files and the
   events the simulator found; a failure, and a `driver:` program, run every
-  time.
+  time. A test or driver run during which those files changed is not kept.
   The specs are simulated at once.
 - **The spec covers the rules, not the plumbing.** Chat, HTTP and storage stay
   hand-written around the generated core, as `vibestack/examples/dashboard/src/notify.vibe`

@@ -1,10 +1,36 @@
 {
   "name": "vibestack-studio",
-  "private": true,
+  "version": "0.2.1",
+  "private": false,
+  "description": "Standalone Vibestack Studio UI and server for Vibestack specs.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lalalune/vibestack.git",
+    "directory": "vibestack/studio"
+  },
+  "homepage": "https://github.com/lalalune/vibestack#readme",
+  "bugs": "https://github.com/lalalune/vibestack/issues",
+  "keywords": [
+    "vibestack",
+    "studio",
+    "formal-verification",
+    "quint",
+    "specification",
+    "state-machine"
+  ],
   "type": "module",
   "engines": {
     "node": ">=26"
   },
+  "bin": {
+    "vibestack-studio": "./dist/server.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "start": "node --import vibelang/register test/served.vibe",
     "check": "node ../spec.ts check",
@@ -12,15 +38,11 @@
     "accept": "node ../spec.ts accept",
     "typecheck": "vibelang --noEmit -p .",
     "test": "vitest run",
-    "build": "vite build",
+    "build": "node scripts/build.mjs",
     "dev": "node --watch node_modules/vite/bin/vite.js build --watch --configLoader native"
   },
-  "dependencies": {
-    "@effect/platform-node": "4.1.1",
-    "effect": "4.1.1",
-    "vibelang-runtime": "0.0.13"
-  },
   "devDependencies": {
+    "@effect/platform-node": "4.1.1",
     "@effect/vitest": "4.1.1",
     "@repo/design-system": "workspace:*",
     "@repo/ui": "workspace:*",
@@ -29,10 +51,15 @@
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "effect": "4.1.1",
+    "esbuild": "catalog:",
     "playwright": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "tailwindcss": "catalog:",
+    "vibelang": "0.0.13",
+    "vibelang-runtime": "0.0.13",
+    "vibelang-vite": "0.0.13",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

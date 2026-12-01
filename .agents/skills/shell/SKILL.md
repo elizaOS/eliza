@@ -111,13 +111,15 @@ control is offered exactly when its event is. It keeps in `useState` only
 what the spec does not own, such as an open menu or a draft in a text box.
 
 In a package that depends on `react`, `gen/<name>.react.ts` exports, for each
-state machine, `useMachine(runtime)` over a `ManagedRuntime` that provides
-`Machine`. It returns `{ state, cause, can(event[, by]), send(event[, by]) }`:
-`state` is undefined until the machine has published one, `cause` is what
-stopped it (such as a `stored` layer that could not read its key), `can` is
-`enabled` in that state, and `send` resolves with the `Exit` of
-`Machine.send`. Offer a control exactly when `can` holds; never hand-write a
-hook over `changes`.
+state machine, `useMachine(runtime)` and `useMachine(runtime, select, equals?)`
+(plus `useMachineSelector(runtime, select, equals?)`) over a `ManagedRuntime`
+that provides `Machine`. `useMachine` returns `{ state, cause, can(event[, by]), send(event[, by]) }`:
+`state` is undefined until the machine has published one (or the selected slice
+when `select` is given, re-rendering only when `equals` says it changed),
+`cause` is what stopped it (such as a `stored` layer that could not read its
+key), `can` and `send` are cached per runtime (`can` checks `enabled`, and
+`send` resolves with the `Exit` of `Machine.send`). Offer a control exactly
+when `can` holds; never hand-write a hook over `changes`.
 
 Style with Tailwind utilities on the project's tokens, compose shadcn/ui
 components before writing one, and follow the
@@ -129,12 +131,26 @@ not the studio, which prints the `http://localhost` address it serves at:
 must hold in every state the page reaches goes in `test/bombadil.ts`
 ([SPEC.md, "Exploring the page"](../../../SPEC.md#exploring-the-page)).
 
+`pnpm dev` serves on `localhost` only. To try the page on a phone, a
+scaffolded project's `pnpm cli device` builds what the app uses, serves it
+with Vite on the local network, and prints its address and a QR code; the
+phone, on the same Wi-Fi, reloads each component as it is saved, as the
+browser does. A project without that command (an example, or one scaffolded
+before it) gets the same from `pnpm exec vite --host` in the app's
+directory, after `pnpm build` of what it uses. While either runs, anyone on
+that network can open the server and read the project's files through it.
+A module that exports a component exports nothing else, or Fast Refresh
+reloads the whole page: the lint's `react-refresh/only-export-components`
+says so.
+
 ## Building, running and testing
 
 | | Command | Does |
 |---|---|---|
+| develop | `pnpm dev` | writes `gen/`, then serves the app with Vite beside Studio; a saved spec change rewrites only the `gen/` files whose text changed, which Vite serves without a rebuild, while the check runs again behind it; a spec that is not valid keeps its last good modules (`spec watch` does the same without Studio) |
 | check | `pnpm check` | `types` checks `src/`, `test/` and `gen/` with `vibelang --noEmit -p .` |
 | build | `pnpm build` (`vibelang`) | checks, and writes JavaScript to `dist/`, as `dist/src/…` and `dist/gen/…` |
+| develop | `node --watch --import vibelang/register src/main.vibe` | runs `src/main.vibe` from source, no build, and restarts it when a module it imports changes; a path it resolves against its own file then starts from `src/`, not `dist/src/` |
 | run | `pnpm build && node dist/src/main.js` | runs the built `src/main.vibe` |
 | explore | `pnpm check` | the `explore` stage serves the page and checks `test/bombadil.ts` with Bombadil in Chromium |
 | test | `pnpm test` (`vitest run`) | `test/**/*.test.vibe`, written with `@effect/vitest`, and the property tests of `src/**/*.schema.*` and `*.contract.*`; compiled as they load, no build first ([AGENTS.md, "Tests"](../../../AGENTS.md#tests)) |
@@ -146,6 +162,6 @@ must hold in every state the page reaches goes in `test/bombadil.ts`
 | `devDependencies` | `vibelang`, `vibelang-vite`, `vite`, `vitest`, `@effect/vitest`, `@types/node` |
 
 VibeLang's packages move together, and with one version of Effect: pin them
-exactly, at the versions in the tools' own `package.json`, which `spec init`
-adds. The compiler writes declarations for other tools under `.vibe/`, even
+exactly, at the versions `vibestack init` adds and `vibestack upgrade` keeps
+aligned. The compiler writes declarations for other tools under `.vibe/`, even
 when it only checks: keep it out of Git, like `dist/`.

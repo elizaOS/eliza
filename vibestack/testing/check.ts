@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import type * as TS from "typescript";
 import { InstallationChanged } from "../installed.ts";
 import { isStd, type Spec } from "../parse.ts";
-import { exec } from "../run.ts";
+import { exec, relativeTo } from "../run.ts";
 import { citations, companions, fileCitations, HAS_CITATION, indent, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageScripts, testInputs, testReceipt, tokenize, tsApi, type Citation, type Remember, type Reported } from "../util.ts";
 import type { TestProfile } from "./profile.ts";
 
@@ -13,10 +13,11 @@ export const VITEST_CONFIG = `import { project } from "vibestack/testing/vitest"
 
 /**
  * The tests stage of one of `codeDirs`: the rules its tests are held to, then its own `test` script, run in its
- * directory. A pass is remembered until something the tests read changes; in a `check` that Turborepo runs, which
+ * directory. A pass is remembered until something the tests read changes, and not at all when it changed while they ran,
+ * as a test that writes the code does; in a `check` that Turborepo runs, which
  * waits for the package's `test`, the script has just run and is not run again.
  */
-export async function tests(checking: string, dir: string, specs: Spec[], remember: Remember, mode: TestProfile = "normal", fresh = false): Promise<Reported<"tests">[]> {
+export async function tests(checking: string, dir: string, specs: Spec[], remember: Remember, mode: TestProfile = "normal", fresh = false, autoVitest = true): Promise<Reported<"tests">[]> {
   const said: Reported<"tests">[] = [];
   const root = path.join(checking, dir);
   try {
@@ -31,7 +32,7 @@ export async function tests(checking: string, dir: string, specs: Spec[], rememb
     // Vitest, as `spec init` sets it up; the placeholder `npm init` writes is no script.
     const scripts = packageScripts(root);
     let script = /no test specified/.test(scripts.test ?? "") ? undefined : scripts.test;
-    if (!script && fs.existsSync(path.join(root, "test"))) {
+    if (!script && autoVitest && fs.existsSync(path.join(root, "test"))) {
       said.push([true, "tests", addVitest(root)]);
       script = "vitest run";
     }
@@ -48,18 +49,18 @@ export async function tests(checking: string, dir: string, specs: Spec[], rememb
     }
     const runTests = async (): Promise<Reported<"tests">> => {
       const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-      // The root that is checking: spec.ts refuses a check of it, or of a package below it, started from these tests.
-      const t = await exec(manager.name, ["run", "test", ...(mode === "nightly" ? ["--mode", "nightly"] : [])], root, { ...env, SPEC_TESTS: fs.realpathSync(checking) });
+      const nightlyArgs = mode === "nightly" ? [...(manager.name === "npm" ? ["--"] : []), "--mode", "nightly"] : [];
+      const t = await exec(manager.name, ["run", "test", ...nightlyArgs], root, { ...env, SPEC_TESTS: fs.realpathSync(checking) });
       const ok = t.status === 0 && !t.stopped;
       // From the runner's list of failures, Vitest's or Node's, at most 200 lines of it; else the end of what it said.
-      const stdout = stripVTControlCharacters(t.stdout), stderr = stripVTControlCharacters(t.stderr);
+      const stdout = relativeTo(checking, stripVTControlCharacters(t.stdout)), stderr = relativeTo(checking, stripVTControlCharacters(t.stderr));
       const lines = `${stdout}${stderr}`.split("\n");
       const first = lines.findIndex((l) => /✖ failing tests:|⎯.*Failed (?:Suites|Tests) \d+/.test(l));
       const shown = first < 0 ? stdout.split("\n").slice(-80).join("\n") + stderr
         : [...lines.slice(first, first + 200), ...lines.length > first + 200 ? [`… ${lines.length - first - 200} more lines`] : []].join("\n");
       return [ok, "tests", ok ? "pass" : "fail", indent((shown + (t.stopped ? `\n${t.stopped}` : "")).trim()), `${manager.name} run test`];
     };
-    said.push(await (fingerprint === undefined ? runTests() : remember(fingerprint, runTests, ([ok]) => ok)));
+    said.push(await (fingerprint === undefined ? runTests() : remember(fingerprint, runTests, ([ok]) => ok && testInputs(root, mode) === fingerprint)));
   } catch (e) {
     if (e instanceof InstallationChanged) throw e;
     said.push([false, "tests", (e as Error).message]);
@@ -79,7 +80,7 @@ function addVitest(root: string): string {
 /** What a module import reaches: generated code, a test library, or anything else (the shell, a service, a helper). */
 const reaches = (quoted: string) => {
   const module = quoted.replace(/^["'`]|["'`]$/g, "");
-  return /(?:^|\/)gen\//.test(module) ? "gen" : /^(?:vitest|@vitest\/.+|@effect\/vitest|effect(?:\/.+)?|node:test|node:assert(?:\/strict)?|assert|@testing-library\/.+)$/.test(module) ? "library" : "outside";
+  return /(?:^|\/)gen\//.test(module) ? "gen" : /^(?:vitest|@vitest\/.+|@effect\/vitest|effect(?:\/.+)?|node:test|node:assert(?:\/strict)?|assert|@testing-library\/.+|vibestack\/testing(?:\/.+)?)$/.test(module) ? "library" : "outside";
 };
 
 /**
@@ -88,8 +89,8 @@ const reaches = (quoted: string) => {
  * it calls in the same file; it is covered by a citation in it, on the `describe` or layer around it, or in the
  * file's header. Nothing, if the file cannot be read as tokens.
  */
-function readTests(text: string): { generated: boolean; tests: { line: number; generatedOnly: boolean; cited: boolean }[] } | undefined {
-  const tokens = tokenize(text);
+function readTests(text: string, file?: string): { generated: boolean; tests: { line: number; generatedOnly: boolean; cited: boolean }[] } | undefined {
+  const tokens = tokenize(text, file);
   if (!tokens) return undefined;
   const word = (i: number) => /^[A-Za-z_$][\w$]*$/.test(tokens[i]?.text ?? "");
   const closing = new Int32Array(tokens.length).fill(-1);
@@ -122,27 +123,32 @@ function readTests(text: string): { generated: boolean; tests: { line: number; g
   for (const s of statements) {
     let i = s.from;
     if (tokens[i].text === "import" && tokens[i + 1]?.text !== "(") {
-      if (tokens[i + 1].text === "type") continue;
+      if (tokens[i + 1]?.text === "type") continue;
       let fromAt = -1;
       for (let j = i + 1; j <= s.to; j++) if (tokens[j].text === "from") { fromAt = j; break; }
-      const module = tokens[fromAt < 0 ? i + 1 : fromAt + 1].text;
+      const module = tokens[fromAt < 0 ? i + 1 : fromAt + 1]?.text;
+      if (!module) continue;
       if (/^["'](?:vitest|@effect\/vitest|node:test)["']$/.test(module)) {
-        if (tokens[i + 1]?.text === "*" && tokens[i + 2]?.text === "as") runnerNamespaces.add(tokens[i + 3].text);
+        if (tokens[i + 1]?.text === "*" && tokens[i + 2]?.text === "as" && tokens[i + 3]) runnerNamespaces.add(tokens[i + 3].text);
         else if (word(i + 1)) runners.add(tokens[i + 1].text);
-        for (let j = i + 1; j < fromAt; j++) if (["it", "test"].includes(tokens[j].text) && tokens[j - 1]?.text !== "type")
-          runners.add(tokens[j + 1]?.text === "as" ? tokens[j + 2].text : tokens[j].text);
+        for (let j = i + 1; j < fromAt; j++) if (["it", "test"].includes(tokens[j].text) && tokens[j - 1]?.text !== "type") {
+          const local = tokens[j + 1]?.text === "as" ? tokens[j + 2]?.text : tokens[j].text;
+          if (local) runners.add(local);
+        }
       }
       for (let j = i + 1; j < (fromAt < 0 ? i : fromAt); j++)
-        if (word(j) && !["type", "as"].includes(tokens[j].text) && tokens[j - 1].text !== "type" && tokens[j + 1]?.text !== "as") bound.set(tokens[j].text, reaches(module));
+        if (word(j) && !["type", "as"].includes(tokens[j].text) && tokens[j - 1]?.text !== "type" && tokens[j + 1]?.text !== "as") bound.set(tokens[j].text, reaches(module));
       if (fromAt < 0) bound.set(`import ${module}`, reaches(module));
       continue;
     }
     header = Math.min(header, tokens[s.from].pos);
-    while (["export", "default", "declare", "async", "effect"].includes(tokens[i].text)) i++;
-    const declares = ["function", "class"].includes(tokens[i].text) ? [tokens[i + 1].text === "*" ? i + 2 : i + 1]
+    while (i < tokens.length && ["export", "default", "declare", "async", "effect"].includes(tokens[i].text)) i++;
+    if (i >= tokens.length) continue;
+    const end = close(i + 1);
+    const declares = ["function", "class"].includes(tokens[i].text) ? [tokens[i + 1]?.text === "*" ? i + 2 : i + 1]
       : !["const", "let", "var"].includes(tokens[i].text) ? [] : word(i + 1) ? [i + 1]
-      : ["{", "["].includes(tokens[i + 1]?.text) ? Array.from({ length: close(i + 1) - i - 2 }, (_, k) => i + 2 + k).filter(word) : [];
-    for (const d of declares) helpers.set(tokens[d].text, s);
+      : ["{", "["].includes(tokens[i + 1]?.text) && end > i + 1 ? Array.from({ length: end - i - 2 }, (_, k) => i + 2 + k).filter(word) : [];
+    for (const d of declares) if (d < tokens.length) helpers.set(tokens[d].text, s);
   }
   const blocks: { from: number; to: number }[] = [];
   tokens.forEach((t, i) => {
@@ -158,10 +164,14 @@ function readTests(text: string): { generated: boolean; tests: { line: number; g
     blocks.push({ from: i, to });
   });
   const ranges = [...statements, ...blocks];
+  const innerCache = new Map<object, number>();
   /** Where the code of a statement or test that comes before the first test inside it ends. */
   const inner = (r: { from: number; to: number }) => {
-    let end = r.to + 1;
+    let end = innerCache.get(r);
+    if (end !== undefined) return end;
+    end = r.to + 1;
     for (const b of blocks) if (b !== r && b.from >= r.from && b.to <= r.to && b.from < end) end = b.from;
+    innerCache.set(r, end);
     return end;
   };
   const textOf = (from: number, to: number) => text.slice(tokens[from].pos, to < tokens.length ? tokens[to].pos : text.length);
@@ -178,6 +188,33 @@ function readTests(text: string): { generated: boolean; tests: { line: number; g
     }
     return false;
   };
+  const collectSpan = (from: number, to: number, named: Set<string>, onHelper: (helper: { from: number; to: number }) => void) => {
+    if (outsideNamed(from, to)) named.add("import()");
+    for (let i = from; i < to; i++) {
+      if (!word(i)) continue;
+      const name = tokens[i].text;
+      named.add(name);
+      const helper = helpers.get(name);
+      if (helper) onHelper(helper);
+    }
+  };
+  const helperSummary = new Map<object, Set<string>>();
+  const summarizeHelper = (h: { from: number; to: number }): Set<string> => {
+    const cached = helperSummary.get(h);
+    if (cached) return cached;
+    const named = new Set<string>();
+    const seen = new Set<object>([h]);
+    const walk = (from: number, to: number) => collectSpan(from, to, named, (child) => {
+      if (seen.has(child)) return;
+      seen.add(child);
+      const sub = helperSummary.get(child);
+      if (sub) for (const item of sub) named.add(item);
+      else walk(child.from, child.to + 1);
+    });
+    walk(h.from, h.to + 1);
+    helperSummary.set(h, named);
+    return named;
+  };
   const imported = [...bound.values()];
   return {
     generated: imported.includes("gen") && !imported.includes("outside") && !outsideNamed(0, tokens.length),
@@ -186,17 +223,11 @@ function readTests(text: string): { generated: boolean; tests: { line: number; g
       // The names the test reaches, through the helpers of the file it calls.
       const named = new Set<string>();
       const seen = new Set<object>();
-      const visit = (from: number, to: number) => {
-        if (outsideNamed(from, to)) named.add("import()");
-        for (let i = from; i < to; i++) {
-          const helper = word(i) && helpers.get(tokens[i].text);
-          if (word(i)) named.add(tokens[i].text);
-          if (helper && !seen.has(helper)) {
-            seen.add(helper);
-            visit(helper.from, helper.to + 1);
-          }
-        }
-      };
+      const visit = (from: number, to: number) => collectSpan(from, to, named, (helper) => {
+        if (seen.has(helper)) return;
+        seen.add(helper);
+        for (const item of summarizeHelper(helper)) named.add(item);
+      });
       visit(b.from, b.to + 1);
       for (const r of around) visit(r.from, inner(r));
       const kinds = [...named].map((n) => n === "import()" ? "outside" : bound.get(n));
@@ -220,7 +251,7 @@ function testRules(checking: string, dir: string, specs: Spec[], testEntries: re
   const uncited: string[] = [];
   const said: Reported<"tests">[] = [];
   for (const [file, text] of testEntries) {
-    const read = readTests(text);
+    const read = readTests(text, file);
     if (read?.generated) generatedOnly.push(`${dir}${file}: imports nothing but gen/ and test libraries`);
     for (const t of read?.tests ?? []) {
       if (t.generatedOnly && !read!.generated) generatedOnly.push(`${dir}${file}:${t.line}`);
@@ -271,13 +302,19 @@ function driverImports(root: string, entries: readonly (readonly [string, string
   const ts = tsApi();
   const config = ts.findConfigFile(root, ts.sys.fileExists);
   const options = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    ...config ? ts.getParsedCommandLineOfConfigFile(config, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} })?.options : {} };
+    ...config ? ts.getParsedCommandLineOfConfigFile(config, {}, { ...ts.sys, readDirectory: () => [], onUnRecoverableConfigFileDiagnostic() {} })?.options : {} };
   const cache = ts.createModuleResolutionCache(root, (file) => file, options);
   return entries.flatMap(([file, text]) => {
     const source = ts.createSourceFile(path.resolve(root, file), text, ts.ScriptTarget.Latest, true);
-    const host = ts.createCompilerHost({ noResolve: true, noLib: true });
-    host.getSourceFile = (name) => name === source.fileName ? source : undefined;
-    const checker = ts.createProgram([source.fileName], { noResolve: true, noLib: true }, host).getTypeChecker();
+    let checker: TS.TypeChecker | undefined;
+    const getChecker = () => {
+      if (!checker) {
+        const host = ts.createCompilerHost({ noResolve: true, noLib: true });
+        host.getSourceFile = (name) => name === source.fileName ? source : undefined;
+        checker = ts.createProgram([source.fileName], { noResolve: true, noLib: true }, host).getTypeChecker();
+      }
+      return checker;
+    };
     const moduleName = (node: TS.Node | undefined, seen = new Set<TS.Symbol>()): string | undefined => {
       if (!node) return undefined;
       if (ts.isStringLiteralLike(node)) return node.text;
@@ -291,7 +328,7 @@ function driverImports(root: string, entries: readonly (readonly [string, string
         for (const span of node.templateSpans) { const value = moduleName(span.expression, seen); if (value === undefined) return undefined; out += value + span.literal.text; }
         return out;
       }
-      const symbol = ts.isIdentifier(node) ? checker.getSymbolAtLocation(node) : undefined;
+      const symbol = ts.isIdentifier(node) ? getChecker().getSymbolAtLocation(node) : undefined;
       const declaration = symbol?.valueDeclaration;
       if (!symbol || seen.has(symbol) || !declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return undefined;
       return moduleName(declaration.initializer, new Set([...seen, symbol]));
