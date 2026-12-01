@@ -1,5 +1,6 @@
 // spec/maps/screen/index.md, "Story: Search for a place"; spec/maps/screen/index.md, "Story: Get directions"; spec/maps/screen/index.md, "Story: Navigate"; spec/maps/screen/index.md, "Story: Look at a place"; spec/maps/screen/index.md, "Story: Let the agent help with Maps"; spec/maps/screen/places.md, "Story: Keep my saved places"
 import { assert, it } from "@effect/vitest"
+import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { savedPlaces } from "../src/client/saved-places.vibe"
 import {
@@ -35,12 +36,14 @@ const route = {
   ],
 }
 
+const alternative = { ...route, id: "route-2", attribution: "Alternate route contributors", durationSeconds: 750, traffic: "live" as const }
+
 const answers: Readonly<Record<string, unknown>> = {
   "/api/v1/user": { success: true, data: owner },
   "/api/v1/maps/capabilities": coverage,
   "/api/v1/maps/places/search": { providerId: provider, attribution: "OpenStreetMap contributors", places: [place(false)] },
   "/api/v1/maps/places/details": { providerId: provider, attribution: "OpenStreetMap contributors", place: place(true) },
-  "/api/v1/maps/routes": { providerId: provider, attribution: "OpenStreetMap contributors", routes: [route] },
+  "/api/v1/maps/routes": { providerId: provider, attribution: "OpenStreetMap contributors", routes: [route, alternative] },
 }
 
 interface Asked {
@@ -148,7 +151,7 @@ effect function reacting(): ScreenMachine!!Around {
     }
   }
 
-  machine = { ...inner, send: (event) => Effect.tap(inner.send(event), (moved) => within(carry(moved.out))) }
+  machine = { ...inner, send: (event, isCurrent) => Effect.tap(inner.send(event, isCurrent), (moved) => within(carry(moved.out))) }
   return machine
 }
 
@@ -167,16 +170,25 @@ it.live('Search for a place, get directions and navigate, and let the agent read
   const store = KeyValueStore.layerMemory
   const services = Layer.mergeAll(hostOf(phone), atlasLayer, mapsReads, mapsHandoff, MapsCredits.machine())
   provide Layer.provideMerge(services, store) {
-    const earlier = try savedPlaces("maps/saved-earlier")
-    try Effect.orDie(earlier.save({ label: "Home", coordinate: start }))
+    const earlierKey = "maps/saved-earlier"
+    const earlier = try savedPlaces(earlierKey)
+    const home = try Effect.orDie(earlier.save({ label: "Home", coordinate: start }))
+    const library = try Effect.orDie(earlier.save({ label: "Library", coordinate: { latitude: 37.78, longitude: -122.40 } }))
+    const legacy = JSON.stringify({ version: 1, items: [home,
+      { ...home, label: undefined }, { ...home, label: "Invalid coordinate", coordinate: null },
+      { ...home, label: "Out of range", coordinate: { latitude: 91, longitude: 181 } }, library,
+    ] })
+    const kv = try KeyValueStore.KeyValueStore
+    try Effect.orDie(kv.set(earlierKey, legacy))
     const screen = try reacting()
     provide Layer.succeed(MapsScreen.Machine, screen) {
       const [restored] = try restoredSavedPlaces()
       try sent(restored)
-      const adopted = try until((s) => s.saved.length === 1 && s.keepable)
-      const kv = try KeyValueStore.KeyValueStore
-      const keptHome = try Effect.orDie(kv.get("maps/saved"))
-      try Effect.try(() => assert.deepStrictEqual([adopted.saved.map((s) => s.name), keptHome?.includes("\"Home\"")], [["Home"], true]))
+      const adopted = try until((s) => s.saved.length === 2 && s.keepable)
+      const [reloaded] = try restoredSavedPlaces()
+      const oldBytes = try Effect.orDie(kv.get(earlierKey))
+      try Effect.try(() => assert.deepStrictEqual([adopted.saved.map((s) => s.name), reloaded, oldBytes],
+        [["Home", "Library"], { type: "restoreSaved", saved: adopted.saved }, legacy]))
 
       const handoff = try MapsHandoff
       try handoff.hand("ferry")
@@ -200,6 +212,11 @@ it.live('Search for a place, get directions and navigate, and let the agent read
       const operation = { type: "maps_read_selected" as const, target: { kind: selected.kind, id: selected.id, revision: selected.revision } }
       const stale = try mapsReadSelected({ ...operation, target: { ...operation.target, revision: String(Number(selected.revision) + 1) } }, () => Promise.resolve(true))
       const declined = try mapsReadSelected(operation, () => Promise.resolve(false))
+      let ownerChecks = 0
+      const withdrawn = try mapsReadSelected(operation, () => Promise.resolve(++ownerChecks === 1))
+      const afterWithdrawal = try screen.get()
+      try Effect.try(() => assert.deepStrictEqual([ownerChecks, withdrawn, afterWithdrawal.question, afterWithdrawal.telling.id],
+        [2, { kind: "refused", code: NOT_DISPATCHED }, "NoQuestion", 0]))
       const read = try mapsReadSelected(operation, () => Promise.resolve(true))
       try Effect.try(() => assert.deepStrictEqual([selected.kind, stale.kind, declined.kind, read], ["map-place", "refused", "refused", {
         kind: "applied",
@@ -217,27 +234,78 @@ it.live('Search for a place, get directions and navigate, and let the agent read
         [routed.trip.origin, routed.trip.turns, phone.asked.find((a) => a.path === "/api/v1/maps/routes")?.body],
         ["MyLocation", 2, { from: start, to: ferry, mode: "drive" }],
       ))
+      const live = try mapsSelected()
+      if (live === undefined) return try Effect.die("Maps shows no route to the agent")
+      const liveRead = try mapsReadSelected({ type: "maps_read_selected", target: live }, () => Promise.resolve(true))
+      try Effect.try(() => assert.deepStrictEqual([live.kind, liveRead], ["map-route", { kind: "refused", code: NOT_DISPATCHED }]))
+
+      const startPlace = adopted.saved[0]?.place
+      if (startPlace === undefined) return try Effect.die("The saved origin was not restored")
+      try sent({ type: "startFrom", place: startPlace, lat: 37_774_900, lng: -122_419_400 })
+      const explicit = try until((s) => s.trip.route !== routed.trip.route && s.trip.plan.status === "Loaded")
+      const chosenOrigin = try mapsSelected()
+      if (chosenOrigin === undefined) return try Effect.die("Maps shows no route from the chosen origin")
+      const explicitRead = try mapsReadSelected({ type: "maps_read_selected", target: chosenOrigin }, () => Promise.resolve(true))
+      try Effect.try(() => assert.deepStrictEqual([explicit.trip.origin, chosenOrigin.kind, explicitRead], ["SomePlace", "map-route", {
+        kind: "applied",
+        result: {
+          kind: "maps_read_selected", version: 1, target: chosenOrigin,
+          fields: {
+            kind: "map-route", providerId: provider, providerRevision: "2026-11", attribution: "OpenStreetMap contributors",
+            from: start, to: ferry, mode: "drive", distanceMeters: 3200, durationSeconds: 600, traffic: "none",
+          },
+        },
+      }]))
+
+      let selectionChecks = 0
+      const changed = try mapsReadSelected({ type: "maps_read_selected", target: chosenOrigin }, async () => {
+        if (++selectionChecks === 2) await runPromise(screen.send({ type: "chooseRoute", index: 1, turns: 2 }))
+        return true
+      })
+      const afterChange = try screen.get()
+      try Effect.try(() => assert.deepStrictEqual([changed, afterChange.chosen, afterChange.question, afterChange.telling.id],
+        [{ kind: "refused", code: NOT_DISPATCHED }, 1, "NoQuestion", explicit.asked + 1]))
+      const shownAlternative = try mapsSelected()
+      if (shownAlternative === undefined) return try Effect.die("Maps shows no chosen alternative")
+      const alternativeRead = try mapsReadSelected({ type: "maps_read_selected", target: shownAlternative }, () => Promise.resolve(true))
+      try Effect.try(() => assert.deepStrictEqual(alternativeRead, {
+        kind: "applied",
+        result: {
+          kind: "maps_read_selected", version: 1, target: shownAlternative,
+          fields: {
+            kind: "map-route", providerId: alternative.providerId, providerRevision: "2026-11", attribution: alternative.attribution,
+            from: start, to: ferry, mode: "drive", distanceMeters: 3200, durationSeconds: alternative.durationSeconds, traffic: alternative.traffic,
+          },
+        },
+      }))
 
       try sent({ type: "startGuidance" })
       try until((s) => s.trip.guidance === "Going" && s.trip.service === "Running")
       try Queue.offer(phone.fixes, { kind: "started" })
+      try sent({ type: "agentReroute", precise: true, ageMs: 0, accuracy: 8 })
+      const rerouted = try until((s) => s.trip.route !== explicit.trip.route && s.trip.plan.status === "Loaded")
+      const liveAgain = try mapsSelected()
+      if (liveAgain === undefined) return try Effect.die("Maps shows no reroute to the agent")
+      const rerouteRead = try mapsReadSelected({ type: "maps_read_selected", target: liveAgain }, () => Promise.resolve(true))
+      try Effect.try(() => assert.deepStrictEqual([rerouted.trip.origin, liveAgain.kind, rerouteRead],
+        ["SomePlace", "map-route", { kind: "refused", code: NOT_DISPATCHED }]))
       try Queue.offer(phone.fixes, { kind: "fix", lat: 37_795_500, lng: -122_393_700, accuracy: 8, precise: true, taken: try Clock.currentTimeMillis })
       const arrived = try until((s) => s.trip.guidance === "Arrived" && s.link.locator === "Nobody")
       try sent({ type: "endGuidance" })
       const ended = try until((s) => s.trip.guidance === "Stopped" && s.directions)
       try Effect.try(() => assert.deepStrictEqual(
-        [arrived.trip.journey, ended.trip.route === routed.trip.route, phone.guided.filter((line) => line.startsWith("start") || line.startsWith("stop"))],
+        [arrived.trip.journey, ended.trip.route === rerouted.trip.route, phone.guided.filter((line) => line.startsWith("start") || line.startsWith("stop"))],
         [1, true, ["start 1: Navigating to Ferry Building", "stop 1"]],
       ))
 
       try sent({ type: "goBack" })
       try until((s) => !s.directions && s.place === ferryPlace)
       try sent({ type: "namePlace", name: "Ferry" })
-      const saved = try until((s) => s.saved.length === 2 && s.notice === "PlaceSaved")
+      const saved = try until((s) => s.saved.length === 3 && s.notice === "PlaceSaved")
       const kept = try Effect.orDie(kv.get("maps/saved"))
       try Effect.try(() => assert.deepStrictEqual(
         [saved.saved.map((s) => s.name), kept?.includes("Ferry Building"), kept?.includes("415"), kept?.includes("ferrybuilding")],
-        [["Home", "Ferry"], true, false, false],
+        [["Home", "Library", "Ferry"], true, false, false],
       ))
       for (const follower of followers) try Fiber.interrupt(follower)
     }

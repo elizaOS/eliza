@@ -3,7 +3,6 @@ import { NOT_DISPATCHED, type DeviceOperation, type OperationResultOf, readResul
 import * as Screen from "../../gen/maps__screen.effect.vibe"
 import { readable, shown } from "../../gen/maps__screen.effect.vibe"
 import type { Maps as State } from "../../gen/maps__screen.effect.vibe"
-import type { Travel } from "../../gen/maps__screen__navigation.effect.vibe"
 import { Atlas, type AtlasStore } from "./atlas.vibe"
 import { degreesOf } from "./geometry.vibe"
 import { MapsScreenHost } from "./host.vibe"
@@ -24,7 +23,6 @@ export interface MapsSelected {
 }
 
 const refused = { kind: "refused", code: NOT_DISPATCHED } as const
-const modes: Partial<Record<Travel, "drive" | "walk" | "bicycle">> = { Drive: "drive", Walk: "walk", Bicycle: "bicycle" }
 
 export function selectedOf(state: State, inFront: boolean, store: AtlasStore): MapsSelected | undefined {
   const what = shown(state, inFront)
@@ -32,9 +30,13 @@ export function selectedOf(state: State, inFront: boolean, store: AtlasStore): M
   return { kind: what === "ShowsRoute" ? "map-route" : "map-place", id: store.handleOf(state.place), revision: String(state.review.revision) }
 }
 
-export effect function mapsSelected(): (MapsSelected | undefined)!!(MapsScreenHost | Screen.Machine | Atlas) {
+effect function mapsInFront(): boolean!!MapsScreenHost {
   const host = try MapsScreenHost
-  const front = (try host.pageShown()) && (try host.mapsShown())
+  return (try host.pageShown()) && (try host.mapsShown())
+}
+
+export effect function mapsSelected(): (MapsSelected | undefined)!!(MapsScreenHost | Screen.Machine | Atlas) {
+  const front = try mapsInFront()
   return selectedOf(try (try Screen.Machine).get(), front, try Atlas)
 }
 
@@ -44,47 +46,58 @@ function point(at: { readonly lat: number; readonly lng: number }) {
 }
 
 // spec/maps/screen/index.md, "No place reaches the agent without the owner's approval of that place"
-function readOf(state: State, operation: MapsReadSelected, store: AtlasStore): Read | undefined {
-  const spot = store.spot(state.place)
+function readOf(state: State, place: number, operation: MapsReadSelected, store: AtlasStore): Read | undefined {
+  const spot = store.spot(place)
   const coverage = coverageOf(state, store)
   if (spot === undefined || spot.google || coverage === undefined || !coverage.available) return undefined
-  const provider = { providerId: spot.providerId === "" ? coverage.providerId : spot.providerId, providerRevision: coverage.revision, attribution: coverage.attribution }
   if (operation.target.kind === "map-place") {
-    const label = (state.saved.find((entry) => entry.place === state.place)?.name ?? spot.name).trim().slice(0, 300)
+    const provider = { providerId: spot.providerId === "" ? coverage.providerId : spot.providerId, providerRevision: coverage.revision, attribution: coverage.attribution }
+    const label = (state.saved.find((entry) => entry.place === place)?.name ?? spot.name).trim().slice(0, 300)
     return readResult<"maps_read_selected">(operation, { kind: "maps_read_selected", version: 1, target: operation.target, fields: { kind: "map-place", ...provider, label, coordinate: point(spot.at) } })
   }
   const way = store.way(state.trip.route, state.chosen)
-  const mode = modes[state.trip.travel]
-  const from = way?.line[0]
-  const to = way?.line.at(-1)
-  if (way === undefined || mode === undefined || from === undefined || to === undefined) return undefined
+  if (way === undefined || way.mode === "transit" || (way.origin !== "SomePlace" && way.origin !== "Coordinates")) return undefined
+  const from = way.line[0]
+  const to = way.line.at(-1)
+  if (from === undefined || to === undefined) return undefined
   return readResult<"maps_read_selected">(operation, {
     kind: "maps_read_selected", version: 1, target: operation.target,
-    fields: { kind: "map-route", ...provider, from: point(from), to: point(to), mode, distanceMeters: way.meters, durationSeconds: way.seconds, traffic: "none" },
+    fields: {
+      kind: "map-route", providerId: way.providerId, attribution: way.attribution, providerRevision: coverage.revision,
+      from: point(from), to: point(to), mode: way.mode, distanceMeters: way.meters, durationSeconds: way.seconds, traffic: way.traffic,
+    },
   })
 }
 
-const taken = (sent: unknown!unknown) => Effect.match(sent, { onFailure: () => false, onSuccess: () => true })
-
 export effect function mapsReadSelected(operation: MapsReadSelected, current: () => Promise<boolean>): MapsReadOutcome!!(MapsScreenHost | MapsReads | Screen.Machine | Atlas) {
-  const allowed = tryPromise(current) catch () => false
-  if (!allowed) return refused
+  const authority = orElseSucceed(tryPromise(current), () => false)
+  if (!(try authority)) return refused
   const screen = try Screen.Machine
   const reads = try MapsReads
   const store = try Atlas
   const seen = try mapsSelected()
   const target = operation.target
   if (seen === undefined || seen.kind !== target.kind || seen.id !== target.id || seen.revision !== target.revision) return refused
-  if (!(try taken(screen.send({ type: "askToRead", revision: Number(target.revision) })))) return refused
-  const ticket = (try screen.get()).asked
-  try reads.hold(ticket)
-  if (!(try taken(screen.send({ type: "approve" })))) {
-    try reads.release(ticket)
-    try ignore(screen.send({ type: "decline" }))
+  const revision = Number(target.revision)
+  const asked = screen.send({ type: "askToRead", revision }) catch () => undefined
+  if (asked === undefined) return refused
+  const ticket = asked.state.asked
+  const ownsQuestion = (state: State) => state.question === "ReadPlace" && state.asked === ticket
+  const reviewing = (state: State) => ownsQuestion(state) && state.review.revision === revision
+  if (!(try authority) || !(try mapsInFront())) {
+    try ignore(screen.send({ type: "decline" }, ownsQuestion))
     return refused
   }
-  const read = readOf(try screen.get(), operation, store)
-  try ignore(screen.send({ type: "answerTell", ticket, confirmed: read !== undefined, known: true }))
-  try reads.release(ticket)
-  return read === undefined ? refused : { kind: "applied", result: read }
+  return try ensuring(effect {
+    try reads.hold(ticket)
+    const approved = screen.send({ type: "approve" }, reviewing) catch () => undefined
+    const told = approved?.out.find((entry) => entry.tag === "TellAgent" && entry.ticket === ticket)
+    if (approved === undefined || told?.tag !== "TellAgent") {
+      try ignore(screen.send({ type: "decline" }, ownsQuestion))
+      return refused
+    }
+    const read = readOf(approved.state, told.place, operation, store)
+    try ignore(screen.send({ type: "answerTell", ticket, confirmed: read !== undefined, known: true }))
+    return read === undefined ? refused : { kind: "applied" as const, result: read }
+  }, reads.release(ticket))
 }

@@ -14,6 +14,7 @@ import type { Effect as CreditsOut, Event as CreditsEv } from "../../gen/maps__s
 import { bandOf, judged } from "../../gen/maps__screen__navigation.effect.vibe"
 import type { Offer, Origin, Travel } from "../../gen/maps__screen__navigation.effect.vibe"
 import { type Saved, maxSaved } from "../../gen/maps__screen__places.effect.vibe"
+import { Coordinate } from "../client/contracts.vibe"
 import { Atlas, type AtlasStore, type Coverage, type Spot, type Way, withoutDetails } from "./atlas.vibe"
 import { type MapView, type Point, coordinateOf, creditedArea, measured, meters, normalizedView, pointOf, viewWithin } from "./geometry.vibe"
 import { MapsHandoff } from "./handoff.vibe"
@@ -227,7 +228,8 @@ effect function planned(ticket: number, origin: Origin, travel: Travel, place: n
       .filter((route) => route.geometry.length > 0)
       .slice(0, 3)
       .map((route) => ({
-        meters: Math.round(route.distanceMeters), seconds: Math.round(route.durationSeconds), line: route.geometry.map(pointOf), live: route.traffic === "live",
+        providerId: route.providerId, attribution: route.attribution, mode: route.mode, traffic: route.traffic,
+        origin, meters: Math.round(route.distanceMeters), seconds: Math.round(route.durationSeconds), line: route.geometry.map(pointOf), live: route.traffic === "live",
         turns: route.steps.map((step) => ({ instruction: step.instruction, at: pointOf(step.coordinate), meters: Math.round(step.distanceMeters), ...(step.maneuver === undefined ? {} : { maneuver: step.maneuver }) })),
       }))
     const first = ways[0]
@@ -354,25 +356,22 @@ function keptIn(text: string): ReadonlyArray<KeptPlace> | undefined {
   return kept.length === list.length ? kept : undefined
 }
 
-function earlierKept(item: unknown): KeptPlace | "skipped" | undefined {
-  if (!isRecord(item) || typeof item.label !== "string" || !isRecord(item.coordinate)) return undefined
-  const { latitude, longitude } = item.coordinate
-  if (typeof latitude !== "number" || typeof longitude !== "number") return undefined
+const isCoordinate = Schema.is(Coordinate)
+
+function earlierKept(item: unknown): KeptPlace | undefined {
+  if (!isRecord(item) || typeof item.label !== "string" || !isCoordinate(item.coordinate)) return undefined
   const providerId = optionalText(item.providerId) ?? ""
   const id = optionalText(item.providerPlaceId) ?? ""
   const name = item.label.trim()
-  const at = pointOf({ latitude, longitude })
-  if (isGoogleProvider(providerId) || !isName(name) || !isPoint(at)) return "skipped"
-  return { name, spot: { name, category: "", at, providerId, id, google: false } }
+  if (isGoogleProvider(providerId) || !isName(name)) return undefined
+  return { name, spot: { name, category: "", at: pointOf(item.coordinate), providerId, id, google: false } }
 }
 
 // spec/maps/screen/places.md, "A phone updated from the earlier Maps client keeps its saved places"
 function earlierKeptIn(text: string): ReadonlyArray<KeptPlace> {
   const data = parsed(text)
   if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.items)) return []
-  const read: ReadonlyArray<KeptPlace | "skipped" | undefined> = data.items.map(earlierKept)
-  if (read.includes(undefined)) return []
-  return read.filter((entry): entry is KeptPlace => entry !== undefined && entry !== "skipped")
+  return data.items.map(earlierKept).filter((entry) => entry !== undefined)
 }
 
 function savedOf(store: AtlasStore, kept: ReadonlyArray<KeptPlace>): Saved[] {
