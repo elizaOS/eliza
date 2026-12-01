@@ -1,0 +1,66 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
+// Covers detectPii and SecretSwapSession for private key blocks whose END marker is missing; the harness is deterministic and in-process.
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { detectPii, SecretSwapSession } from "../src/index.vibe"
+
+const rsaBody = [
+  "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7",
+  "wJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJ",
+].join("\n")
+
+const openSshBody = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB"
+
+it.effect('detectPii keeps a private key block that ends without its END marker (spec/core/secretSession.md, "Every new secret has one stable placeholder in its session")', effect () => {
+  const unterminated = `-----BEGIN RSA PRIVATE KEY-----\n${rsaBody}\n`
+  assert.deepStrictEqual(
+    detectPii(unterminated).map((m) => [m.kind, m.value]),
+    [["private-key", unterminated]],
+  )
+
+  const pgpUnterminated = `-----BEGIN PGP PRIVATE KEY BLOCK-----\n${rsaBody}`
+  assert.deepStrictEqual(
+    detectPii(pgpUnterminated).map((m) => [m.kind, m.value]),
+    [["pgp-private-key", pgpUnterminated]],
+  )
+
+  // A block that lacks its END marker ends at the next block, so each key keeps its own span.
+  const twoOpenBlocks = [
+    "-----BEGIN PRIVATE KEY-----",
+    rsaBody,
+    "-----BEGIN OPENSSH PRIVATE KEY-----",
+    openSshBody,
+  ].join("\n")
+  assert.deepStrictEqual(
+    detectPii(twoOpenBlocks).map((m) => [m.kind, m.value]),
+    [
+      ["private-key", `-----BEGIN PRIVATE KEY-----\n${rsaBody}\n`],
+      ["private-key", `-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}`],
+    ],
+  )
+
+  // An END marker still closes the block; trailing prose is not key material.
+  const closedWithTrailing = `-----BEGIN EC PRIVATE KEY-----\n${openSshBody}\n-----END EC PRIVATE KEY-----\nsaved to ~/.ssh/id_ec`
+  assert.deepStrictEqual(
+    detectPii(closedWithTrailing).map((m) => [m.kind, m.value]),
+    [["private-key", `-----BEGIN EC PRIVATE KEY-----\n${openSshBody}\n-----END EC PRIVATE KEY-----`]],
+  )
+
+  // Prose that only mentions the marker is not key material.
+  assert.deepStrictEqual(
+    detectPii("the file starts with the -----BEGIN marker line and nothing else"),
+    [],
+  )
+})
+
+it.effect('SecretSwapSession swaps and restores a private key block that ends without its END marker (spec/core/secretSession.md, "Every new secret has one stable placeholder in its session")', effect () => {
+  const session = new SecretSwapSession()
+  const input = `deploy key:\n-----BEGIN RSA PRIVATE KEY-----\n${rsaBody}`
+  const swapped = try Effect.try(() => session.substituteText(input))
+  assert.strictEqual(swapped.includes(rsaBody.split("\n")[0] ?? ""), false, swapped)
+  assert.strictEqual(swapped.startsWith("deploy key:\n"), true, swapped)
+  assert.strictEqual(try Effect.try(() => session.restoreText(swapped)), input)
+
+  // The same session reuses the placeholder for the same key material.
+  assert.strictEqual(try Effect.try(() => session.substituteText(input)), swapped)
+})
