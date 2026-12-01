@@ -81,7 +81,6 @@ import { openAiJsonPost, openAiPost, resolveAllowKeyless } from "./transport.vib
 
 const CEREBRAS_STREAM_IDLE_TIMEOUT_MS = 60000
 const DEFAULT_HTTP_TIMEOUT_MS = 120000
-const MAX_STREAM_TEXT_BYTES = 4194304
 const MAX_GENERATE_RETRIES = 3
 const MAX_STREAM_START_RETRIES = 5
 
@@ -387,9 +386,6 @@ effect function processStreamFrame(args: {
           { code: "STRUCTURED_OUTPUT_STALLED", context: { consecutiveWhitespace: progress.consecutiveWhitespace } },
         )
       }
-    }
-    if (state.text.length + delta.length > MAX_STREAM_TEXT_BYTES) {
-      throw new OpenAiFailure({ reason: "OpenAI exceeded the response text budget.", retryable: false })
     }
     state.text += delta
     if (!needsSchema) {

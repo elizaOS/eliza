@@ -53,7 +53,9 @@ pure def lawCerebrasBlocksUnoverriddenMedia(operation: OpenAiOperation): bool =
 ### An attempt can change upstream only before publishing any output
 
 Provider parsing, a bounded timeout, and response-schema normalization
-are shell responsibilities. Report a first visible text or tool event as
+are shell responsibilities. The stream parser checks each event's size
+and preserves the text from valid events through the terminal reply.
+Report a first visible text or tool event as
 progress before exposing it. Before this boundary a retryable failure may
 select one eligible fallback. An output-size failure, invalid response
 shape, provider terminal rejection, or failure after visible progress

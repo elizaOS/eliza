@@ -152,6 +152,35 @@ it('Return the OpenAI token report from one workflow request and preserve an exp
   }
 })
 
+it('Deliver a long OpenAI stream with its terminal usage (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
+  const row = "X" + " ".repeat(128) + "\n"
+  const rows = 32_264
+  const completionTokens = 96_792
+  const server = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    for (let start = 0; start < rows; start += 128) {
+      const content = row.repeat(Math.min(128, rows - start))
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`)
+    }
+    const usage = { prompt_tokens: 7, completion_tokens: completionTokens, total_tokens: 7 + completionTokens }
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage })}\n\n`)
+    res.end("data: [DONE]\n\n")
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint, OPENAI_LARGE_MODEL: "gpt-5.5" })
+    const handler = plugin.models?.[ModelType.TEXT_LARGE] as (runtime: IAgentRuntime, params: unknown) => Promise<TextStreamResult>
+    const streamed = await handler(runtime, { prompt: "Print the file.", stream: true })
+    assert.isTrue(await streamed.text === row.repeat(rows))
+    assert.deepStrictEqual(await streamed.usage, { promptTokens: 7, completionTokens, totalTokens: 7 + completionTokens })
+    assert.strictEqual(await streamed.finishReason, "stop")
+    assert.strictEqual(server.requests.length, 1)
+    const request = server.requests[0]?.json
+    assert.deepStrictEqual([request?.model, request?.max_tokens, request?.max_completion_tokens], ["gpt-5.5", undefined, undefined])
+  } finally {
+    await server.stop()
+  }
+})
+
 it('OpenAI & Cerebras prompt-cache usage, omitted content on tool_calls, normalized ToolCall shape, and batch-uniform wire strict gating work end to end (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "Tools are sent strict only when every tool in the request is strict"; spec/openai/index.md, "Reported usage carries the cached prompt tokens the provider reports")', async () => {
   let callIndex = 0
   const srv = await startOpenAiTestServer((req, res) => {
