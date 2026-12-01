@@ -271,7 +271,7 @@ jobs:
   resolve-telegram-environment-authority:
     name: Resolve protected Telegram configuration authority
     needs: [bind-telegram-release-attempt, validate-deploy-source]
-    if: ${{ inputs.provision_v4_cartesia != true && inputs.provision_speech_secrets != true && (always() && needs.bind-telegram-release-attempt.result == 'success' && needs.validate-deploy-source.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'staging') }}
+    if: ${{ inputs.provision_v4_cartesia != true && inputs.provision_speech_secrets != true && (always() && needs.bind-telegram-release-attempt.result == 'success' && needs.validate-deploy-source.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'staging' && inputs.telegram_authority_canary == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     # Keep Environment-only receipt authority and staging binding verification
