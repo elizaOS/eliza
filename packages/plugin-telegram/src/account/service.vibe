@@ -6,7 +6,7 @@ import { revokedCodes, type AccountUpdate, type IncomingUpdate, type SignInAnswe
 
 module files {
   import { randomUUID } from "node:crypto"
-  import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+  import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
   import { dirname } from "node:path"
 
   /** @throws {never} */
@@ -26,7 +26,9 @@ module files {
 
   export async function keepSession(file: string, session: string): Promise<void> {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    await writeFile(file, session, { encoding: "utf8", mode: 0o600 })
+    const draft = `${file}.next`
+    await writeFile(draft, session, { encoding: "utf8", mode: 0o600 })
+    await rename(draft, file)
   }
 
   export async function wipeSession(file: string): Promise<void> {
