@@ -332,7 +332,9 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       try accounts.withToken(accountId, (account) => call(account, "conversations.mark", { channel, ts }, Done))
       const cache = cacheOf(accountId)
       const counted = cache.counts.get(channel)
-      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs: counted?.latestTs ?? ts, dirty: false, at: try Clock.currentTimeMillis })
+      const dirty = counted === undefined || slackTsMicros(counted.latestTs) > slackTsMicros(ts)
+      const latestTs = counted !== undefined && slackTsMicros(counted.latestTs) >= slackTsMicros(ts) ? counted.latestTs : ts
+      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty, at: try Clock.currentTimeMillis })
       cache.threadReplies.delete(channel)
     },
     users: effect (accountId, query) => {
