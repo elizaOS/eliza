@@ -348,3 +348,19 @@ lemma reschedule_ensures(s: Alarms, id: int, nextFireAt: int, now: int)
     MapPreservesUnique(s.items, reschedule(s, id, nextFireAt, now).items);
   }
 }
+
+lemma rezone_ensures(s: Alarms, id: int, fireAt: int, now: int)
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> alwaysValidAlarmTimes(rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> alwaysUniqueIds(rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> alwaysBoundedCount(rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> alwaysDisabledAlarmNeverRings(rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> alwaysRingingOnlyWhenEnabled(rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> alwaysSnoozedHasFutureTarget(rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> stepUndoRestoresDeleted(s, "rezone", rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> stepTriggerOnlyAtOrAfterDue(s, "rezone", rezone(s, id, fireAt, now)))
+  ensures (inv(s) ==> canRezone(s, id, fireAt, now) ==> stepDismissOneOffDisables(s, "rezone", rezone(s, id, fireAt, now)))
+{
+  if inv(s) && canRezone(s, id, fireAt, now) {
+    MapPreservesUnique(s.items, rezone(s, id, fireAt, now).items);
+  }
+}

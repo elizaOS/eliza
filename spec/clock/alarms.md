@@ -283,13 +283,31 @@ pure def reschedule(s: Alarms, id: int, nextFireAt: int, now: int): Alarms =
       else { ...a, fireAt: nextFireAt }) }
 ```
 
+### An alarm waiting to ring moves to its wall time in the agent's new time zone
+
+An alarm is set for a time of day. When the agent's time zone changes, it
+works out again when each waiting alarm next rings where it now is.
+A ringing or snoozed alarm keeps its time, and one whose time has already
+come rings. A time of day the clocks skip that night rings as much later as
+they skip, as Android's alarm scheduler and the phone ring it.
+
+```quint
+pure def canRezone(s: Alarms, id: int, fireAt: int, now: int): bool =
+  hasAlarm(s.items, id) and alarmOf(s.items, id).enabled and alarmOf(s.items, id).phase == Idle
+    and now >= 0 and alarmOf(s.items, id).fireAt > now and fireAt > now
+    and fireAt != alarmOf(s.items, id).fireAt
+
+pure def rezone(s: Alarms, id: int, fireAt: int, now: int): Alarms =
+  { ...s, items: s.items.listMap(a => if (a.id != id) a else { ...a, fireAt: fireAt }) }
+```
+
 ### The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends
 
 A ringing alarm's next instant is the end of its ten minutes; an enabled
 alarm's is its scheduled or snoozed time; a deletion held for Undo ends at
 its window. Zero means there is nothing to wake for. At each wake the agent
 sends, at the time it woke, every event the rules then allow among
-`trigger`, `autoSilence`, `commitDelete` and `reschedule`.
+`trigger`, `autoSilence`, `commitDelete`, `reschedule` and `rezone`.
 
 ```quint
 pure def earlierWake(a: int, b: int): int =

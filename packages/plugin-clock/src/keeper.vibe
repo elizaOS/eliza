@@ -1,6 +1,6 @@
-// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/alarms.md, "The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends"; spec/clock/alarms.md, "A ringing alarm that goes unanswered for ten minutes auto-silences and is marked missed"; spec/clock/timers.md, "Reopening after a restart finishes elapsed running timers and updates live remaining times"
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/alarms.md, "The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends"; spec/clock/alarms.md, "A ringing alarm that goes unanswered for ten minutes auto-silences and is marked missed"; spec/clock/timers.md, "Reopening after a restart finishes elapsed running timers and updates live remaining times"; spec/clock/alarms.md, "An alarm waiting to ring moves to its wall time in the agent's new time zone"
 import { alarmEvent, deviceZone, nextAlarmAt, timerEvent, worldEvent, type AlarmIntent, type ClockSnapshot, type Moment, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
-import { canAutoSilence, canCommitDelete, canReschedule, canTrigger, decodeState as decodeAlarms, machineOver as alarmsOver, nextWake, type Alarms, type Event as AlarmEvent } from "../gen/clock__alarms.effect.vibe"
+import { canAutoSilence, canCommitDelete, canReschedule, canRezone, canTrigger, decodeState as decodeAlarms, machineOver as alarmsOver, nextWake, type Alarms, type Event as AlarmEvent } from "../gen/clock__alarms.effect.vibe"
 import { canFinish, decodeState as decodeTimers, machineOver as timersOver, nextTimerWake, type Event as TimerEvent, type Timers } from "../gen/clock__timers.effect.vibe"
 import { decodeState as decodeWorld, machineOver as worldOver, type Event as WorldEvent } from "../gen/clock__world.effect.vibe"
 import { adoptEarlierClock, emptyClock } from "./adopt.vibe"
@@ -146,6 +146,10 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     for (const alarm of (try alarms.get()).items) {
       const next = nextAlarmAt(alarm.hour, alarm.minute, alarm.daysMask, at.now, at.zone)
       if (canReschedule(try alarms.get(), alarm.id, next, at.now)) try sendAlarm({ type: "reschedule", id: alarm.id, nextFireAt: next, now: at.now })
+    }
+    for (const alarm of (try alarms.get()).items) {
+      const next = nextAlarmAt(alarm.hour, alarm.minute, alarm.daysMask, at.now, at.zone)
+      if (canRezone(try alarms.get(), alarm.id, next, at.now)) try sendAlarm({ type: "rezone", id: alarm.id, fireAt: next, now: at.now })
     }
     for (const timer of (try timers.get()).items) {
       if (canFinish(try timers.get(), timer.id, at.now)) try sendTimer({ type: "finish", id: timer.id, now: at.now })

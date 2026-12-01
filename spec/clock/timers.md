@@ -141,6 +141,10 @@ pure def addTime(s: Timers, id: int, deltaMs: int, at: int): Timers =
 
 ### A running timer finishes only at or after its end time, and dismissing or resetting returns it to ready
 
+A finished timer rings until the owner dismisses, resets, extends or removes
+it: unlike an alarm, it never silences itself, as the phone's own timer
+alert does not.
+
 ```quint
 pure val weight_finish = 5
 
