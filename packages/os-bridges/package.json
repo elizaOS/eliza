@@ -16,6 +16,12 @@
       "types": "./dist/src/index.d.ts",
       "import": "./dist/src/index.js",
       "default": "./dist/src/index.js"
+    },
+    "./launcher-react": {
+      "eliza-source": "./src/launcher-react.ts",
+      "types": "./dist/src/launcher-react.d.ts",
+      "import": "./dist/src/launcher-react.js",
+      "default": "./dist/src/launcher-react.js"
     }
   },
   "publishConfig": {
@@ -24,6 +30,11 @@
         "types": "./dist/src/index.d.ts",
         "import": "./dist/src/index.js",
         "default": "./dist/src/index.js"
+      },
+      "./launcher-react": {
+        "types": "./dist/src/launcher-react.d.ts",
+        "import": "./dist/src/launcher-react.js",
+        "default": "./dist/src/launcher-react.js"
       }
     }
   },
