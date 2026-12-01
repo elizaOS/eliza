@@ -49,7 +49,7 @@ on:
           - staging
           - production
       provision_v4_cartesia:
-        description: Qualify and bind only the existing stage-matched v4 Cartesia credential
+        description: Retired. Use Provision Eliza v4 Cartesia binding on staging or main.
         required: false
         default: false
         type: boolean
@@ -123,81 +123,17 @@ permissions:
   actions: read
 
 jobs:
-  bind-v4-cartesia:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.provision_v4_cartesia == true && inputs.provision_speech_secrets != true && ((github.ref_name == 'staging-v3' && inputs.environment == 'staging') || (github.ref_name == 'main-v3' && inputs.environment == 'production')) }}
+  retired-v4-cartesia:
+    name: Reject retired v4 Cartesia provisioning
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.provision_v4_cartesia == true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: ${{ inputs.environment }}
-    concurrency: eliza-cloud-v4-release-${{ inputs.environment }}
+    timeout-minutes: 1
     permissions: {}
     steps:
-      - name: Verify the target identity, synthesize a short audio response and bind only Cartesia
-        env:
-          TARGET_STAGE: ${{ inputs.environment }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CARTESIA_API_KEY: ${{ secrets.CARTESIA_API_KEY }}
+      - name: Direct operators to the canonical Cartesia workflow
         run: |
-          node --input-type=module <<'JS'
-          import { writeFile } from "node:fs/promises"
-          const { TARGET_STAGE: stage, CLOUDFLARE_API_TOKEN: token, CARTESIA_API_KEY: cartesia, GITHUB_REF_NAME: ref } = process.env
-          const staging = stage === "staging"
-          if (!token || !cartesia || !(staging ? ref === "staging-v3" : stage === "production" && ref === "main-v3")) throw new Error("Invalid protected source")
-          const worker = staging ? "eliza-cloud-api-staging" : "eliza-cloud-v4-api-prod"
-          const digest = staging ? "361e897ec1cbe3a3fea822c49e2778c81c335362697a3183116c549655960414" : "866806440aa4a19caa3ab3233d08f6f5d396f439382ff38f98c6315d055e81a2"
-          const hyperdrive = staging ? "328267e25f574e6a8c210804769b39e7" : "32b979608df74c76a1dc9d838b34ff1b"
-          const scripts = "https://api.cloudflare.com/client/v4/accounts/23cf6feaeaa541f6a0675053c33da768/workers/scripts/"
-          const legacy = staging ? "eliza-cloud-speech-staging" : "eliza-cloud-api-prod"
-          async function cf(path, options = {}, script = worker) {
-            const response = await fetch(scripts + script + "/" + path, { ...options, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, redirect: "error", signal: AbortSignal.timeout(20000) })
-            if (!response.ok) throw new Error("Cloudflare target verification failed (" + response.status + ")")
-            const body = await response.json()
-            if (!body.success) throw new Error("Invalid Cloudflare response")
-            return body.result
-          }
-          async function activeVersion(script) {
-            const deployments = (await cf("deployments", {}, script)).deployments.sort((a,b) => b.created_on.localeCompare(a.created_on))
-            const active = deployments[0]?.versions
-            if (active?.length !== 1 || active[0].percentage !== 100) throw new Error("No unique active v4 version")
-            return active[0].version_id
-          }
-          async function current() {
-            const version = await activeVersion(worker)
-            const { resources } = await cf("versions/" + version)
-            const bindings = resources.bindings
-            for (const [name, text] of [["CLOUD_ENVIRONMENT", stage], ["CLOUD_IDENTITY_DIGEST", digest]]) {
-              if (!bindings.some(b => b.name === name && b.type === "plain_text" && b.text === text)) throw new Error("v4 deployment identity mismatch")
-            }
-            if (!bindings.some(b => b.name === "HYPERDRIVE" && b.type === "hyperdrive" && b.id === hyperdrive)) throw new Error("v4 database binding mismatch")
-            return { version, names: bindings.filter(b => b.type === "secret_text").map(b => b.name).sort() }
-          }
-          const legacyVersion = await activeVersion(legacy)
-          if (!(await cf("secrets", {}, legacy)).some(b => b.name === "CARTESIA_API_KEY" && b.type === "secret_text")) throw new Error("Existing legacy speech binding is missing")
-          const before = await current()
-          const audio = await fetch("https://api.cartesia.ai/tts/bytes", {
-            method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
-            headers: { "x-api-key": cartesia, "cartesia-version": "2025-04-16", "content-type": "application/json" },
-            body: JSON.stringify({ model_id: "sonic-3.6", transcript: "Ready.", voice: { mode: "id", id: "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4" }, output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 16000 } })
-          })
-          if (!audio.ok) throw new Error("Cartesia speech qualification failed (" + audio.status + ")")
-          const wav = Buffer.from(await audio.arrayBuffer())
-          if (wav.length < 45 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") throw new Error("No synthesized WAV audio")
-          if ((await current()).version !== before.version) throw new Error("The v4 serving version changed during qualification")
-          await cf("secrets", { method: "PUT", body: JSON.stringify({ type: "secret_text", name: "CARTESIA_API_KEY", text: cartesia }) })
-          let after = await current()
-          for (let attempt = 0; after.version === before.version && attempt < 10; attempt++) {
-            await new Promise(resolve => setTimeout(resolve, 1000))
-            after = await current()
-          }
-          if (after.version === before.version) throw new Error("The new immutable binding version has not become active")
-          if (await activeVersion(legacy) !== legacyVersion) throw new Error("The legacy deployment changed during verification")
-          if (JSON.stringify(after.names) !== JSON.stringify([...new Set([...before.names, "CARTESIA_API_KEY"])].sort())) throw new Error("Unexpected protected binding inventory")
-          await writeFile(process.env.RUNNER_TEMP + "/speech-binding.json", JSON.stringify({ stage, worker, digest, hyperdrive, version: after.version, legacy, legacyVersion, run: process.env.GITHUB_RUN_ID, sha: process.env.GITHUB_SHA, audioBytes: wav.length }))
-          JS
-      - name: Retain the protected binding qualification
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: eliza-cloud-v4-${{ inputs.environment }}-speech-binding
-          path: ${{ runner.temp }}/speech-binding.json
+          echo "::error::Cartesia provisioning has moved to Provision Eliza v4 Cartesia binding on staging and main."
+          exit 1
 
   provision-staging-speech-secrets:
     name: Provision existing staging speech secrets
