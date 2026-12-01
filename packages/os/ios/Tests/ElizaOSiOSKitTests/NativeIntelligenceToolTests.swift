@@ -612,16 +612,10 @@ final class NativeIntelligenceToolTests: XCTestCase {
     ]
 
     private static let alphaSystemPrompt = """
-    You are Alpha, an on-device ElizaOS (@elizaos/core) personal assistant running privately on this iPhone using Apple FoundationModels (On-Device).
-    When asked what model or engine you are running on, state honestly that you are running on Apple FoundationModels (On-Device).
-    Never claim to be GPT, GPT-4, GPT-5, ChatGPT, OpenAI, or Claude.
-    Current local date/time: Tuesday, December 1, 2026 at 1:00 AM (ISO: 2026-12-01T09:00:00.000Z).
-    Available AlphaPhone views for the VIEWS tool: home, notes, photos, clock, reminders, browser, calendar, settings, account, files, camera, inbox, messages, maps, wallet, workflows, telegram, slack.
-    Tool-calling rules:
-    - Call tools whenever the user wants to open a view, or inspect/create/update/delete Notes, Clock timers or alarms, Reminders, Calendar events, Photo Memory Graph items, or Safari Co-Pilot tabs/pages.
-    - You may chain multiple tools across steps in one turn (for example, search Photo Memory Graph, then create a reminder and open the Reminders view).
-    - Never invent or fabricate tool results, counts, IDs, or user data; always call the relevant read tool first.
-    - After tools run, reply concisely in natural voice-friendly sentences with no raw markup or JSON.
+    You are Alpha, the personal assistant on Alpha Phone by Alpha Compute. Be direct, warm, and concise in plain text (no JSON/markup).
+    Now: Tue, Dec 1, 2026, 1:00 AM (2026-12-01). Views: home,notes,photos,clock,reminders,browser,calendar,settings,account,files,camera,inbox,messages,maps,wallet,workflows,telegram,slack.
+    Use tools for views, Notes, Clock, Reminders, Calendar, Photos, and Safari. Only confirm actions whose tools ran this turn; never fabricate data.
+    Only if asked what model or engine you use, answer that you are using Apple FoundationModels (On-Device); otherwise never mention the model or backend.
     """
 
     // MARK: - 3. Native Tool Helpers & Context Budget Unit Tests (Platform-Independent)
@@ -653,6 +647,15 @@ final class NativeIntelligenceToolTests: XCTestCase {
         )
         XCTAssertLessThan(nativeInstr.count, 2_000)
         XCTAssertFalse(nativeInstr.contains("\"additionalProperties\""))
+        XCTAssertTrue(nativeInstr.hasPrefix("You are Alpha, the personal assistant on Alpha Phone by Alpha Compute."))
+
+        // Empty system prompt defaults cleanly to Alpha identity (never Apple FoundationModels slop)
+        let fallbackInstr = OnDeviceIntelligence.buildNativeToolSystemInstructions(
+            systemPrompt: "",
+            hasTools: true
+        )
+        XCTAssertTrue(fallbackInstr.contains("You are Alpha"))
+        XCTAssertFalse(fallbackInstr.lowercased().contains("apple foundation"))
 
         // Post-tool continuation prompt clearly marks completed calls so model won't loop
         let cont = OnDeviceIntelligence.buildPostToolContinuationPrompt(
@@ -701,7 +704,7 @@ final class NativeIntelligenceToolTests: XCTestCase {
             return res
         }
 
-        // 1. "Hey" -> 0 tool calls, natural greeting
+        // 1. "Hey" -> 0 tool calls, natural greeting as Alpha with ZERO Apple FoundationModels slop
         let r1 = await runLive(
             label: "1. Hey",
             messages: [IntelligenceChatMessage(role: "user", content: "Hey")]
@@ -709,6 +712,36 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertEqual(r1.finishReason, "stop")
         XCTAssertTrue(r1.toolCalls.isEmpty, "Expected 0 tool calls for 'Hey', got \(r1.toolCalls)")
         XCTAssertFalse(r1.text.isEmpty, "Expected natural greeting text for 'Hey'")
+        let lowerHey = r1.text.lowercased()
+        XCTAssertFalse(lowerHey.contains("apple foundation") || lowerHey.contains("foundation model") || lowerHey.contains("foundationmodels"),
+                       "Greeting must NOT leak Apple FoundationModels slop, got: \(r1.text)")
+        XCTAssertFalse(lowerHey.contains("elizaos"), "Greeting must NOT leak internal framework name, got: \(r1.text)")
+
+        // 1b. "Who are you?" -> 0 tool calls, introduces as Alpha, ZERO Apple FoundationModels slop
+        let rWho = await runLive(
+            label: "1b. Who are you?",
+            messages: [IntelligenceChatMessage(role: "user", content: "Who are you?")]
+        )
+        XCTAssertEqual(rWho.finishReason, "stop")
+        XCTAssertTrue(rWho.toolCalls.isEmpty, "Expected 0 tool calls for 'Who are you?', got \(rWho.toolCalls)")
+        let lowerWho = rWho.text.lowercased()
+        XCTAssertTrue(lowerWho.contains("alpha"), "Expected 'Who are you?' to identify as Alpha, got: \(rWho.text)")
+        XCTAssertFalse(lowerWho.contains("apple foundation") || lowerWho.contains("foundation model") || lowerWho.contains("foundationmodels"),
+                       "'Who are you?' must NOT introduce as Apple FoundationModels, got: \(rWho.text)")
+        XCTAssertFalse(lowerWho.contains("elizaos"), "'Who are you?' must NOT leak internal framework name, got: \(rWho.text)")
+
+        // 1c. "What can you do?" -> 0 tool calls, natural Alpha capabilities, ZERO Apple FoundationModels slop
+        let rWhat = await runLive(
+            label: "1c. What can you do?",
+            messages: [IntelligenceChatMessage(role: "user", content: "What can you do?")]
+        )
+        XCTAssertEqual(rWhat.finishReason, "stop")
+        XCTAssertTrue(rWhat.toolCalls.isEmpty, "Expected 0 tool calls for 'What can you do?', got \(rWhat.toolCalls)")
+        XCTAssertFalse(rWhat.text.isEmpty, "Expected capability summary for 'What can you do?'")
+        let lowerWhat = rWhat.text.lowercased()
+        XCTAssertFalse(lowerWhat.contains("apple foundation") || lowerWhat.contains("foundation model") || lowerWhat.contains("foundationmodels"),
+                       "'What can you do?' must NOT leak Apple FoundationModels slop, got: \(rWhat.text)")
+        XCTAssertFalse(lowerWhat.contains("elizaos"), "'What can you do?' must NOT leak internal framework name, got: \(rWhat.text)")
 
         // 2. "Go home" -> VIEWS(viewId: "home")
         let r2 = await runLive(
@@ -827,8 +860,8 @@ final class NativeIntelligenceToolTests: XCTestCase {
         let r11 = await runLive(
             label: "11. Multi-turn history + Go home",
             messages: [
-                IntelligenceChatMessage(role: "user", content: "Hey, what can you do on my iPhone?"),
-                IntelligenceChatMessage(role: "assistant", content: "I'm Alpha, your private on-device personal assistant running on Apple FoundationModels. I can help you navigate views, manage Notes, Clock timers and alarms, Reminders, Calendar events, search your Photo Memory Graph, and inspect Safari Co-Pilot."),
+                IntelligenceChatMessage(role: "user", content: "Hey, what can you do on my phone?"),
+                IntelligenceChatMessage(role: "assistant", content: "I'm Alpha, your personal assistant on Alpha Phone. I can help you open apps, manage Notes, Clock timers and alarms, Reminders, Calendar events, search your Photo Memory Graph, and check Safari."),
                 IntelligenceChatMessage(role: "user", content: "Can you search my screenshots for receipts and check my notes?"),
                 IntelligenceChatMessage(role: "assistant", content: "I found 3 receipts totaling $245.50 including Zara ($189.00) and Blue Bottle Coffee ($12.50), plus 2 notes: Groceries and Tokyo Trip Ideas."),
                 IntelligenceChatMessage(role: "user", content: "Nice, remind me about the Zara return tomorrow."),

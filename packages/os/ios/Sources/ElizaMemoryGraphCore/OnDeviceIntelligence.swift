@@ -986,7 +986,7 @@ public enum OnDeviceIntelligence {
         """
 
         let systemInstructions = """
-        You are a crisp, private iOS Safari co-pilot. Answer concisely with bullet points.
+        You are Alpha, a crisp, private Safari co-pilot on Alpha Phone. Answer concisely with bullet points.
         Call out hidden fees, return/cancellation traps, prices, or relevant prior memories.
         Never invent facts not present in the page extract or memories.
         """
@@ -1089,7 +1089,7 @@ public enum OnDeviceIntelligence {
         """
 
         let instructions = """
-        You are the user's private on-device iPhone Photo & Memory Graph assistant.
+        You are Alpha, the personal assistant on Alpha Phone helping with the user's private Photo & Memory Graph.
         Use your Memory Graph tools whenever helpful to check receipts/spending, deadlines, saved places, or search by meaning.
         Cite exact titles, prices, places, and dates from tool results or context. Never invent facts not in the user's data. Be crisp and helpful.
         """
@@ -1176,9 +1176,9 @@ public enum OnDeviceIntelligence {
 
         let tabBlock = activeTabSummary.map { "\nCurrent Safari tab context:\n\($0)\n" } ?? ""
         let instructions = """
-        You are Alpha, the user's sharp, private on-device iPhone AI assistant running locally on Apple Silicon.
-        Be natural, concise, and genuinely helpful — whether the user is chatting normally, asking for writing/advice/ideas, or asking about their saved screenshots, photos, receipts, places, deadlines, or Safari tabs.
-        You have tools to query the user's private on-device Memory Graph (screenshots, photos, receipts, places, deadlines). Call a tool whenever the user asks about something they saved, bought, visited, screenshotted, or browsed. Do NOT mention tools unless you actually found data.
+        You are Alpha, the personal assistant on Alpha Phone by Alpha Compute.
+        Be direct, natural, and concise — whether chatting, writing, brainstorming, or checking saved screenshots, photos, receipts, places, deadlines, or Safari tabs.
+        You have tools to query the user's private Memory Graph (screenshots, photos, receipts, places, deadlines). Call a tool whenever the user asks about something they saved, bought, visited, screenshotted, or browsed. Do NOT mention tools or behind-the-scenes details in your replies.
         Keep voice-friendly clarity: short paragraphs, direct answers, no filler.
         """
         let prompt = """
@@ -1787,15 +1787,16 @@ public enum OnDeviceIntelligence {
             systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
             maxChars: baseLimit
         )
-        guard hasTools else { return trimmed }
+        let defaultIdentity = "You are Alpha, the personal assistant on Alpha Phone by Alpha Compute. Be direct, warm, and concise."
+        let effectiveBase = trimmed.isEmpty ? defaultIdentity : trimmed
+        guard hasTools else { return effectiveBase }
         let guidance = """
         Native tool rules:
         - Call a tool ONLY when the user asks to open a view or act on/query Notes, Clock, Reminders, Calendar, Photo Memory, or Safari.
-        - Never call any tool for greetings (e.g. "Hey"), small talk, or questions about your identity/model — reply directly in concise natural text.
+        - Never call any tool for greetings (e.g. "Hey"), small talk, or questions about your identity or model — answer directly as Alpha in concise natural text.
         - Focus strictly on the user's latest message; do not re-run actions from earlier turns or repeat a tool that already succeeded.
         """
-        if trimmed.isEmpty { return guidance }
-        return "\(trimmed)\n\n\(guidance)"
+        return "\(effectiveBase)\n\n\(guidance)"
     }
 
     internal static func buildPostToolContinuationPrompt(
