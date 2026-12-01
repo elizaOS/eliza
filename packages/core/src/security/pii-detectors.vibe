@@ -303,8 +303,6 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "private-key",
-    // As for the PGP block above, a key whose END marker never arrives (truncated
-    // or streamed input) runs to the end of the text so its body stays protected.
     pattern:
       /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:(?!-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)[\s\S])+?(?:-----END (?:[A-Z]+ )?PRIVATE KEY-----|(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)|$)|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)/g,
   },
