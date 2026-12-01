@@ -11,10 +11,27 @@ export * as CalendarPresentation from "../../gen/calendar__screen__presentation.
 export * as CalendarReminderReopen from "../../gen/calendar__screen__reminderReopen.effect.vibe"
 export * as CalendarPermission from "../../gen/core__permission.effect.vibe"
 
-export { useMachine as useCalendarScreen } from "../../gen/calendar__screen.react.ts"
-export { useMachine as useCalendarEditor } from "../../gen/calendar__screen__editor.react.ts"
-export { useMachine as useCalendarDeletions } from "../../gen/calendar__screen__deletions.react.ts"
-export { useMachine as useCalendarAgentChanges } from "../../gen/calendar__screen__agent.react.ts"
-export { useMachine as useCalendarLink } from "../../gen/calendar__screen__link.react.ts"
-export { useMachine as useCalendarSharing } from "../../gen/calendar__screen__sharing.react.ts"
-export { useMachine as useCalendarReminderReopen } from "../../gen/calendar__screen__reminderReopen.react.ts"
+module renderer {
+  export async function loadCalendarScreenHooks() {
+    const [screen, editor, deletions, agent, link, sharing, reminderReopen] = await Promise.all([
+      import("../../gen/calendar__screen.react.ts"),
+      import("../../gen/calendar__screen__editor.react.ts"),
+      import("../../gen/calendar__screen__deletions.react.ts"),
+      import("../../gen/calendar__screen__agent.react.ts"),
+      import("../../gen/calendar__screen__link.react.ts"),
+      import("../../gen/calendar__screen__sharing.react.ts"),
+      import("../../gen/calendar__screen__reminderReopen.react.ts"),
+    ])
+    return {
+      useCalendarScreen: screen.useMachine,
+      useCalendarEditor: editor.useMachine,
+      useCalendarDeletions: deletions.useMachine,
+      useCalendarAgentChanges: agent.useMachine,
+      useCalendarLink: link.useMachine,
+      useCalendarSharing: sharing.useMachine,
+      useCalendarReminderReopen: reminderReopen.useMachine,
+    }
+  }
+}
+import { loadCalendarScreenHooks } from renderer
+export { loadCalendarScreenHooks }
