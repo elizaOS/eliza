@@ -65,7 +65,13 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
     handler: (input) => answer(effect { return try account.signIn(try step(input)) }),
   })
   return [
-    { method: "GET", path: `${telegramAccountRoot}/status`, handler: () => answer(account.status()) },
+    {
+      method: "GET", path: `${telegramAccountRoot}/status`,
+      handler: () => answer(effect {
+        try account.restore()
+        return try account.status()
+      }),
+    },
     signIn("phone", effect (input) => ({ kind: "phone", phone: (try bodyOf(PhoneBody, input, "phone")).phone })),
     signIn("resend", effect (input) => { try bodyOf(Empty, input, "resend"); return { kind: "resend" } }),
     signIn("code", effect (input) => ({ kind: "code", code: (try bodyOf(CodeBody, input, "code")).code })),

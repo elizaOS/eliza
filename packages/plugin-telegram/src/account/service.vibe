@@ -230,7 +230,9 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         try publish({ kind: "chats" })
         return
       }
-      case "revoked": try revoke(); return
+      case "revoked":
+        fork.detached revoke()
+        return
     }
   }
 
@@ -259,7 +261,6 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   }
 
   effect function carry(effects: readonly AccountEffect[]): void!! {
-    const now = try Clock.currentTimeMillis
     for (const effect of effects) {
       switch (effect.tag) {
         case "SendPhoneCode": {
@@ -332,7 +333,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           break
       }
     }
-    if (effects.length > 0 && now >= 0) try announce()
+    if (effects.length > 0) try announce()
   }
 
   effect function answered(
@@ -460,8 +461,6 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     effect mute(chat, muted) {
       const until = try changed((api, signal) => api.mute(chat, muted ? forever : 0, signal), chat)
       if (isFailed(until)) return { outcome: until.failed.code === "UNREACHABLE" ? "unknown" : "not-delivered", chat, muteUntil: 0 } satisfies Muted
-      const moved = notices.send({ type: "chatSettingsChanged", chat, isMuted: until > 0, isArchived: false }) catch () => undefined
-      if (moved !== undefined && muted) try notice([{ tag: "WithdrawChat", chat }], "", "")
       return { outcome: "delivered", chat, muteUntil: until } satisfies Muted
     },
     resolve: (name) => guarded((api, signal) => api.resolve(name, signal)),
