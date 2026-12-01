@@ -3,8 +3,9 @@ import { assert, it } from "@effect/vitest"
 import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { savedPlaces } from "../src/client/saved-places.vibe"
+import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
-  Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
+  Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
   atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, restoredSavedPlaces,
 } from "../src/screen/index.vibe"
 
@@ -251,6 +252,19 @@ it.live(`Search for a place, get directions and navigate, and let the agent read
       const afterWithdrawal = try screen.get()
       try checked([ownerChecks, withdrawn, afterWithdrawal.question, afterWithdrawal.telling.id],
         [2, { kind: "refused", code: NOT_DISPATCHED }, "NoQuestion", 0])
+      const checking = try Deferred.make<void>()
+      const authority = try Deferred.make<boolean>()
+      let calls = 0
+      const pending = fork mapsReadSelected(operation, async () => {
+        if (++calls === 1) return true
+        await runPromise(Deferred.succeed(checking, undefined))
+        return runPromise(Deferred.await(authority))
+      })
+      try Effect.orDie(Effect.timeout(Deferred.await(checking), "3 seconds"))
+      try Fiber.interrupt(pending)
+      try Deferred.succeed(authority, false)
+      const cleared = try screen.get()
+      try checked([cleared.question, try (try MapsReads).holds(cleared.asked)], ["NoQuestion", false])
       const read = try mapsReadSelected(operation, () => Promise.resolve(true))
       try checked([selected.kind, stale.kind, declined.kind, read], ["map-place", "refused", "refused", {
         kind: "applied",
@@ -472,3 +486,58 @@ it.live('Use my location: the owner is told why before the device asks, and a ro
     try checked([explaining.link.location.grant, phone.opened, located.missedFix, atlas.snapshot().here?.approximate], ["Unasked", ["asked for location"], false, true])
   }
 }, 15_000)
+
+it.live('Reject an unsupported agent travel mode before planning another mode (spec/maps/screen/index.md, "Directions are asked for a way of travelling the provider offers, and another way asks again from the same start")', effect () => {
+  const phone = try phoneOf()
+  provide running(phone, () => undefined) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((state) => !state.trip.away && state.link.provider !== 0)
+    const relay = try mapsScreenRelay()
+    const resident = relay.current()
+    if (resident === undefined) return try Effect.die("Maps has no active account")
+    const delivered = try Deferred.make<Readonly<Record<string, unknown>>>()
+    let offered = false
+    effect function request(body: Readonly<Record<string, unknown>>) {
+      if (body.phase === "result") {
+        try Deferred.succeed(delivered, body)
+        return { protocol: 1, request: null }
+      }
+      if (body.phase !== "poll") return { protocol: 1, request: null }
+      if (offered) return try Effect.never
+      offered = true
+      return { protocol: 1, request: {
+        id: "43245000-1234-4234-8234-123456789012",
+        expiresAt: (try Clock.currentTimeMillis) + 10000,
+        operation: { kind: "start", request: { destination: ferryRef, travelMode: "bicycle" } },
+      } }
+    }
+    const reply = try withMapsNavigationRelay(relay, request, "fixture", Effect.orDie(Effect.timeout(Deferred.await(delivered), "3 seconds")))
+    if (reply.status !== undefined) {
+      try fixAt(phone, start)
+      try until((state) => state.trip.plan.status === "Loaded")
+    }
+    const calls = phone.asked.filter((entry) => entry.path === "/api/v1/maps/routes")
+    try checked([reply.failed, reply.status, calls.map((entry) => entry.body)], [{ code: "MAPS_UNSUPPORTED_REGION", message: "Cloud Maps does not plan bicycle routes." }, undefined, []])
+    try sent({ type: "changeAccount", account: 2 })
+    try until((state) => state.link.account === 2 && state.link.provider !== 0)
+    const retired = relay.execute(resident, { kind: "select", place: ferryRef }) catch (failure) => failure.code
+    try checked([retired, (try (try MapsScreen.Machine).get()).place], ["MAPS_PROVIDER_CHANGED", 0])
+  }
+})
+
+it.live('Keep the Google source on a relayed Cloud card (spec/maps/screen/connection.md, "Story: Serve Maps through my cloud account")', effect () => {
+  const phone = try phoneOf()
+  const googleCoverage = { ...coverage, providerId: "eliza-cloud-google", sources: { ...coverage.sources, data: "Google Maps" } }
+  provide running(phone, (path) => path === "/api/v1/maps/capabilities" ? ok(googleCoverage)
+    : path === "/api/v1/maps/places/details" ? { status: 404, body: { error: "not_found" } } : undefined) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((state) => !state.trip.away && state.link.google)
+    const relay = try mapsScreenRelay()
+    const resident = relay.current()
+    if (resident === undefined) return try Effect.die("Maps has no active account")
+    const selected = try Effect.orDie(relay.execute(resident, { kind: "select", place: { ...ferryRef, provider: "eliza-cloud" } }))
+    const shown = try (try MapsScreen.Machine).get()
+    const spot = (try Atlas).spot(shown.place)
+    try checked([selected.state, spot?.providerId, spot?.google], ["selected", "eliza-cloud-google", true])
+  }
+})
