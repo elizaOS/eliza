@@ -282,9 +282,17 @@ it.live(`Search for a place, get directions and navigate, and let the agent read
         ["MyLocation", 2, { from: start, to: ferry, mode: "drive" }],
       )
       const live = try mapsSelected()
-      if (live === undefined) return try Effect.die("Maps shows no route to the agent")
+      if (live === undefined) return try Effect.die("Maps shows no destination to the agent")
       const liveRead = try mapsReadSelected({ type: "maps_read_selected", target: live }, () => Promise.resolve(true))
-      try checked([live.kind, liveRead], ["map-route", { kind: "refused", code: NOT_DISPATCHED }])
+      const privateRoute = try mapsReadSelected({ type: "maps_read_selected", target: { ...live, kind: "map-route" } }, () => Promise.resolve(true))
+      const liveDestination = {
+        kind: "applied" as const,
+        result: {
+          kind: "maps_read_selected" as const, version: 1 as const, target: live,
+          fields: { kind: "map-place" as const, providerId: provider, providerRevision: "2026-11", attribution: "OpenStreetMap contributors", label: "Ferry Building", coordinate: ferry },
+        },
+      }
+      try checked([live.kind, liveRead, privateRoute], ["map-place", liveDestination, { kind: "refused", code: NOT_DISPATCHED }])
 
       const startPlace = adopted.saved[0]?.place
       if (startPlace === undefined) return try Effect.die("The saved origin was not restored")
@@ -332,10 +340,11 @@ it.live(`Search for a place, get directions and navigate, and let the agent read
       try sent({ type: "agentReroute", precise: true, ageMs: 0, accuracy: 8 })
       const rerouted = try until((s) => s.trip.route !== explicit.trip.route && s.trip.plan.status === "Loaded")
       const liveAgain = try mapsSelected()
-      if (liveAgain === undefined) return try Effect.die("Maps shows no reroute to the agent")
+      if (liveAgain === undefined) return try Effect.die("Maps shows no reroute destination to the agent")
       const rerouteRead = try mapsReadSelected({ type: "maps_read_selected", target: liveAgain }, () => Promise.resolve(true))
-      try checked([rerouted.trip.origin, liveAgain.kind, rerouteRead],
-        ["SomePlace", "map-route", { kind: "refused", code: NOT_DISPATCHED }])
+      const privateReroute = try mapsReadSelected({ type: "maps_read_selected", target: { ...liveAgain, kind: "map-route" } }, () => Promise.resolve(true))
+      try checked([rerouted.trip.origin, liveAgain.kind, rerouteRead, privateReroute],
+        ["SomePlace", "map-place", { ...liveDestination, result: { ...liveDestination.result, target: liveAgain } }, { kind: "refused", code: NOT_DISPATCHED }])
       try Queue.offer(phone.fixes, { kind: "fix", lat: 37_795_500, lng: -122_393_700, accuracy: 8, precise: true, taken: try Clock.currentTimeMillis })
       const arrived = try until((s) => s.trip.guidance === "Arrived" && s.link.locator === "Nobody")
       try sent({ type: "endGuidance" })

@@ -1764,9 +1764,10 @@ only when what is shown changes: the place, its route, the route chosen,
 the directions, or the agent's question. The handle is `maps_` and a random id: it is
 never a provider's place id, so the agent never sends it to the cloud as
 one, and a request whose only place is the handle goes back to the agent's
-planner to name the place. A route is named by its destination; a search is
-never readable. Outside Maps, or with the phone locked over it, nothing is
-shown.
+planner to name the place. A route is named by its destination. A route that
+used a phone location or transit gives the agent only a place handle for the
+destination. A search is never readable. Outside Maps, or with the phone
+locked over it, nothing is shown.
 
 ```quint
 type Shown = ShowsNothing | ShowsPlace | ShowsRoute | ShowsSearch
