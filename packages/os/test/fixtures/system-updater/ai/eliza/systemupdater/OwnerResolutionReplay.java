@@ -66,7 +66,36 @@ public final class OwnerResolutionReplay {
         require(retained.phase == UpdateJournal.Phase.SOURCE_RETAINED && retained.targetBuild.equals(request.target)
                 && retained.packageSha256.equals(request.digest), "recovery discarded the applied identity");
         require(!request.matches(pending.rebootIntent(true, true), request.device), "restart replay admitted");
-        Files.writeString(Path.of(args[2]), new JSONObject().put("verified", true).put("recovered", retained.phase.name()).toString());
+
+        Path data = Files.createDirectories(Path.of(args[0]));
+        Files.writeString(data.resolve("journal.json"), new JSONObject().put("schema", 2).put("phase", intent.phase.name())
+                .put("source", intent.sourceBuild).put("target", intent.targetBuild).put("sha256", intent.packageSha256)
+                .put("boot", intent.intentBoot).put("targetTimestamp", intent.targetTimestamp).toString());
+        JournalStore store = new JournalStore(data.toFile());
+        store.write(intent, retained);
+        String source = request.device.installed();
+        UpdateJournal saved = new JournalStore(data.toFile()).read().reconcile(source, "boot-24");
+        UpdateJournal replacement = saved.download(source, request.replacement.fingerprint(), request.replacement.digest());
+        store.write(saved, replacement);
+        store.write(replacement, replacement.cancelUnapplied());
+        UpdateJournal reopened = new JournalStore(data.toFile()).read();
+        require(reopened.recoveredCandidate(source, request.target, request.digest), "withdrawal lost after offer churn");
+        require(!reopened.recoveredCandidate(source, request.target, request.replacement.digest())
+                && !reopened.recoveredCandidate(request.replacement.fingerprint(), request.target, request.digest),
+                "withdrawal crossed package or baseline");
+        try {
+            reopened.download(source, request.target, request.digest);
+            throw new AssertionError("recovered update applied again after offer churn");
+        } catch (IllegalStateException refused) { }
+
+        String next = request.replacement.fingerprint(), digest = request.replacement.digest();
+        UpdateJournal advanced = reopened.download(source, next, digest).verified(source, next, digest, request.replacement.timestamp())
+                .applyIntent("boot-24", true).applying("boot-24").completedApply("boot-24", true, 0)
+                .rebootIntent(true, true).reconcile(next, "boot-25");
+        require(advanced.phase == UpdateJournal.Phase.COMPLETE && advanced.recovered.isEmpty(),
+                "different authorized update did not clear the retained baseline");
+        Files.writeString(Path.of(args[2]), new JSONObject().put("verified", true)
+                .put("recovered", retained.phase.name()).put("newer", advanced.phase.name()).toString());
     }
 
     private static void require(boolean passed, String message) {

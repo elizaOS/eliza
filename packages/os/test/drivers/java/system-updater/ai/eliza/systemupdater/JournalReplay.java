@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class JournalReplay {
@@ -227,8 +228,14 @@ public final class JournalReplay {
     private JSONObject state() {
         StringBuilder phase = new StringBuilder();
         for (String word : journal.phase.name().split("_")) phase.append(word.charAt(0)).append(word.substring(1).toLowerCase(Locale.ROOT));
+        JSONArray recovered = new JSONArray();
+        for (UpdateJournal.RecoveredCandidate candidate : journal.recovered) {
+            recovered.put(new JSONObject().put("source", candidate.source()).put("target", candidate.target())
+                    .put("digest", digests.getOrDefault(candidate.digest(), candidate.digest())));
+        }
         return new JSONObject().put("phase", phase.toString()).put("source", journal.sourceBuild).put("target", journal.targetBuild)
                 .put("digest", digests.getOrDefault(journal.packageSha256, journal.packageSha256))
-                .put("intentBoot", journal.intentBoot).put("applyCalls", engineCalls).put("restartHold", restartHold).put("withdrawn", withdrawn);
+                .put("intentBoot", journal.intentBoot).put("applyCalls", engineCalls).put("restartHold", restartHold)
+                .put("withdrawn", withdrawn).put("recovered", recovered);
     }
 }

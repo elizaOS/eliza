@@ -233,8 +233,12 @@ final class UpdateRunner {
             }
             if (current.phase == UpdateJournal.Phase.IDLE || current.phase == UpdateJournal.Phase.COMPLETE
                     || current.phase == UpdateJournal.Phase.SOURCE_RETAINED) {
-                UpdateJournal next = current.download(android.os.Build.FINGERPRINT,
-                        candidate.fingerprint, candidate.sha256);
+                String installed = android.os.Build.FINGERPRINT;
+                if (current.recoveredCandidate(installed, candidate.fingerprint, candidate.sha256)) {
+                    finish(run, "The release owner withdrew this update. The current build stays active.");
+                    return;
+                }
+                UpdateJournal next = current.download(installed, candidate.fingerprint, candidate.sha256);
                 store.write(current, next); current = next;
             }
             if (!current.targetBuild.equals(candidate.fingerprint)

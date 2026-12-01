@@ -38,6 +38,8 @@ module node {
   const SOURCES = [
     "test/fixtures/system-updater/android/os/Build.java",
     "test/fixtures/system-updater/android/os/SystemClock.java",
+    "test/drivers/java/media-checks/android-stubs/android/util/AtomicFile.java",
+    "aosp/system-updater/src/ai/eliza/systemupdater/JournalStore.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/OwnerResolution.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/UpdateCache.java",
@@ -138,6 +140,6 @@ it.effect('The issuer and native updater bind a signed owner decision to one app
   const noFinalLf = try exit(reviewAppliedCandidateChallenge(bytes.slice(0, -1), 1796000000))
   try Effect.try(() => assert.deepStrictEqual(
     { action: decoded.action, boot: decoded.boot, successorTime: decoded.successor?.timestamp, expired: expired._tag, noFinalLf: noFinalLf._tag, java },
-    { action: "finish-superseded", boot: "boot-23", successorTime: 1796000100, expired: "Failure", noFinalLf: "Failure", java: { verified: true, recovered: "SOURCE_RETAINED" } },
+    { action: "finish-superseded", boot: "boot-23", successorTime: 1796000100, expired: "Failure", noFinalLf: "Failure", java: { verified: true, recovered: "SOURCE_RETAINED", newer: "COMPLETE" } },
   ))
 }, 180_000)
