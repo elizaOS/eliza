@@ -1,0 +1,16 @@
+eliza-os-applied-candidate-resolution/v1
+finish-superseded
+alpha_stallion_phone
+stallion
+0123456789abcdef
+boot-23
+Alpha/alpha_stallion_phone/stallion:17/CP2A.260605.016/alpha.1:user/release-keys
+Alpha/alpha_stallion_phone/stallion:17/CP2A.260605.016/alpha.2:user/release-keys
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+1796000000
+UPDATED_NEED_REBOOT
+Alpha/alpha_stallion_phone/stallion:17/CP2A.260605.016/alpha.3:user/release-keys
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+1796000100
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+1796000300

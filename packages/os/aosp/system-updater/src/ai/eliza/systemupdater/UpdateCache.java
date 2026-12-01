@@ -41,6 +41,7 @@ final class UpdateCache {
             case APPLY_INTENT:
             case APPLYING:
             case REBOOT_INTENT:
+            case RECOVERY_INTENT:
             case UNKNOWN:
                 return;
             case FAILED:

@@ -281,7 +281,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const prefix = "wallet-requests-v3\n"
     try Effect.try(() => assert.deepStrictEqual([requested.status, untouched.startsWith(prefix)], [200, true]))
     const payload = untouched.slice(prefix.length)
-    const keptDesk = JSON.parse(payload)
+    const keptDesk = try Effect.try(() => JSON.parse(payload))
     try sync(() => files.writeDesk(`wallet-requests-v2\n${JSON.stringify({ ...keptDesk, waiting: keptDesk.waiting.map((row: object) => ({ ...row, chain: undefined })) })}`))
     const chainless = (try walletModule(launched(files, chain))).plugin.routes ?? []
     const beforeChains = {

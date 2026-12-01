@@ -3,11 +3,8 @@ import type { Driver, Options } from "../../gen/os__update__updater.conformance.
 import type { SystemUpdate } from "../../gen/os__update__updater.ts";
 import { jvmDriver } from "./jvm-adapter.ts";
 
-type Journal = Omit<SystemUpdate, "restartHold">;
+export const driver: Driver<SystemUpdate> & AsyncDisposable = jvmDriver("ai.eliza.systemupdater.JournalReplay");
 
-export const driver: Driver<Journal> & AsyncDisposable = jvmDriver("ai.eliza.systemupdater.JournalReplay");
-
-export const options: Options<Journal> = {
+export const options: Options<SystemUpdate> = {
   keys: ["device"],
-  view: ({ phase, source, target, digest, intentBoot, applyCalls }) => ({ phase, source, target, digest, intentBoot, applyCalls }),
 };

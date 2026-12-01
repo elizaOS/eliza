@@ -105,6 +105,7 @@ function permittedChatRoute(limits: typeof limitsSchema.Type | undefined, baseUr
     max_price: { prompt: priced.maximumPromptPer1K / 1000, completion: priced.maximumCompletionPer1K / 1000, request: 0, image: 0 } } }
 }
 
+/** @public */
 export function missingPublicSupplierLimits(encoded: string | undefined, settings: EnvironmentProfile): readonly string[] {
   const config = Option.getOrUndefined(readLimits(encoded))
   if (!config) return ["valid public exposure limits"]

@@ -21973,18 +21973,6 @@
           ]
         },
         {
-          "name": "isTtsDebugEnabled",
-          "typeOnly": false,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/tts-debug.ts",
-              "line": 36,
-              "kind": "FunctionDeclaration",
-              "signature": "(): boolean"
-            }
-          ]
-        },
-        {
           "name": "isValidCharacter",
           "typeOnly": false,
           "declarations": [
@@ -46066,30 +46054,6 @@
               "line": 32,
               "kind": "FunctionDeclaration",
               "signature": "(rawUrl: string): URL | null"
-            }
-          ]
-        },
-        {
-          "name": "ttsDebug",
-          "typeOnly": false,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/tts-debug.ts",
-              "line": 107,
-              "kind": "FunctionDeclaration",
-              "signature": "(phase: string, detail?: Record<string, unknown>): void"
-            }
-          ]
-        },
-        {
-          "name": "ttsDebugTextPreview",
-          "typeOnly": false,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/tts-debug.ts",
-              "line": 69,
-              "kind": "FunctionDeclaration",
-              "signature": "(text: string, maxChars?: number): string"
             }
           ]
         },
@@ -222592,6 +222556,58 @@
               "line": 65,
               "kind": "FunctionDeclaration",
               "signature": "(runtime: IAgentRuntime, rule: DirectActionRoutingRule): void"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "v4TtsDebugRetirement": {
+    "specification": "spec/core/protocols.md",
+    "decision": "v4-one-debug-log-level",
+    "reason": "Retired v4 TTS debug trace helpers and their ELIZA_TTS_DEBUG / VITE_ELIZA_TTS_DEBUG flags (#40960): runtime diagnostics follow the shared debug log level, and no current source calls the helpers.",
+    "historicalExports": [
+      {
+        "entry": ".",
+        "export": {
+          "name": "isTtsDebugEnabled",
+          "typeOnly": false,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/tts-debug.ts",
+              "line": 36,
+              "kind": "FunctionDeclaration",
+              "signature": "(): boolean"
+            }
+          ]
+        }
+      },
+      {
+        "entry": ".",
+        "export": {
+          "name": "ttsDebug",
+          "typeOnly": false,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/tts-debug.ts",
+              "line": 107,
+              "kind": "FunctionDeclaration",
+              "signature": "(phase: string, detail?: Record<string, unknown>): void"
+            }
+          ]
+        }
+      },
+      {
+        "entry": ".",
+        "export": {
+          "name": "ttsDebugTextPreview",
+          "typeOnly": false,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/tts-debug.ts",
+              "line": 69,
+              "kind": "FunctionDeclaration",
+              "signature": "(text: string, maxChars?: number): string"
             }
           ]
         }
