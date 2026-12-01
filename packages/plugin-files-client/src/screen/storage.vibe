@@ -406,18 +406,24 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
       const item = items[0]
       const at = item === undefined ? Option.none<FileSpot>() : try spotOf(item.id)
       if (item === undefined || Option.isNone(at)) return { type: "finished", ticket, done, failed: items.map((one) => one.id) }
-      if (folder === 0) {
-        const { volume, path } = at.value
-        const read = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path: parentOf(path) }))
-        const entry = read.status === "ready" ? read.entries?.find((one) => one.path === path) : undefined
-        const active = try (try Browser.Machine).get()
-        if (entry === undefined || entry.directory || entry.name !== item.name || Math.trunc(entry.modified) !== item.revision
-          || Math.trunc(entry.size) !== item.bytes || !active.open || !Browser.allowed(active) || active.change.attempt.id !== ticket
-          || !(try host.filesShown()) || !(try host.pageShown()))
-          return { type: "finished", ticket, done, failed: [item.id] }
-      }
       const expected = joinPath(parentOf(at.value.path), name)
+      const browser = try Browser.Machine
+      const current = effect {
+        const active = try browser.get()
+        return active.open && Browser.allowed(active) && !active.trash && active.change.attempt.id === ticket
+          && active.change.attempt.outcome === "Sent" && (folder === 0 || Browser.here(active) === folder)
+          && (try host.filesShown()) && (try host.pageShown())
+      }
       const requested = effect {
+        if (!(try current)) return "Refused" as const
+        if (folder === 0) {
+          const { volume, path } = at.value
+          const read = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: parentOf(path) })) catch () => undefined
+          if (read === undefined) return "Unknown" as const
+          const entry = read.status === "ready" ? read.entries?.find((one) => one.path === path) : undefined
+          if (entry === undefined || entry.directory || entry.name !== item.name || Math.trunc(entry.modified) !== item.revision
+            || Math.trunc(entry.size) !== item.bytes || !(try current)) return "Refused" as const
+        }
         const reply = storageCall("storageRename", (plugin) => plugin.storageRename({ volume: at.value.volume, path: at.value.path, name })) catch () => undefined
         if (reply === undefined) return "Unknown" as const
         if (reply.status !== "ready") return "Refused" as const

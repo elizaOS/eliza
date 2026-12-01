@@ -247,7 +247,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
   const paths = () => [...storage.files.keys()].sort()
   const writing = try Deferred.make<void>()
   const release = try Deferred.make<void>()
-  let pause = false
+  let paused: { readonly writing: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> } | undefined
   let refuse = false
   const bindings = Layer.effect(KeyValueStore.KeyValueStore, effect {
     const store = try KeyValueStore.KeyValueStore
@@ -256,10 +256,11 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
         refuse = false
         throw new KeyValueStore.KeyValueStoreError({ message: "The store is full", method: "set", key })
       }
-      if (key === handlesKey && pause) {
-        pause = false
-        try Deferred.succeed(writing, undefined)
-        try Deferred.await(release)
+      if (key === handlesKey && paused !== undefined) {
+        const held = paused
+        paused = undefined
+        try Deferred.succeed(held.writing, undefined)
+        try Deferred.await(held.release)
       }
       try store.set(key, value)
     } }
@@ -335,7 +336,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const oldDestination = try numbered.of({ volume: "primary", path: renamed })
     const nowhere = { folder: 0, path: [], names: [] }
     assert.deepEqual(try approvedFileAction({ ticket: 7, act: "Naming", file: lease, folder: downloads, name: "lease 2026.pdf", dest: nowhere }, true), { ran: false, outcome: "Refused" })
-    pause = true
+    paused = { writing, release }
     const renaming = try fork approvedFileAction({ ticket: 8, act: "Naming", file: lease, folder: downloads, name: "lease 2026.pdf", dest: nowhere }, false)
     try Deferred.await(writing)
     const unpublished = Option.getOrUndefined(try numbered.spot(lease.id))?.path
@@ -373,6 +374,22 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const openedAgain = try recent.send({ type: "reached", ticket: reaching.ticket, ok: selected?.status === "selected", ended: selected?.status === "missing" }, "Phone")
     assert.deepEqual([(try now()).items.find((item) => item.name === "lease 2026.pdf")?.id, selected?.status, openedAgain.out, restored.retired, restored.other],
       [lease.id, "selected", [{ tag: "Open", key: row.key, grant: row.grant }], Option.none(), Option.some(otherSpot)])
+    const shown = (try now()).items.find((item) => item.id === lease.id)
+    if (shown === undefined) throw new Missing({ what: "the renamed lease is not listed" })
+    const blockedWrite = try Deferred.make<void>()
+    const finishWrite = try Deferred.make<void>()
+    paused = { writing: blockedWrite, release: finishWrite }
+    const saving = try fork numbered.of({ volume: "primary", path: "Documents/new-handle.txt" })
+    try Deferred.await(blockedWrite)
+    const late = try fork approvedFileAction({ ticket: 12, act: "Naming", file: shown, folder: downloads, name: "late.pdf", dest: nowhere }, false)
+    try Stream.runHead(Stream.filter(files.changes, (state) => state.change.approval === 12 && state.change.attempt.outcome === "Sent"))
+    screen.files = false
+    try files.send({ type: "leave" }, "Phone")
+    try Deferred.succeed(finishWrite, undefined)
+    try join saving
+    assert.deepEqual([try join late, storage.renames, storage.files.has(renamed)], [{ ran: true, outcome: "Refused" }, 1, true])
+    screen.files = true
+    try files.send({ type: "enter" }, "Phone")
     const reviewed = () => storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: "primary", paths: [renamed] }))
     const before = (try reviewed()).reviewed ?? []
     const changed = storage.files.get(renamed)
