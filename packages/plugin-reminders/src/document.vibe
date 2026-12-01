@@ -114,8 +114,14 @@ export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZo
   return second === first || utcOffsetAt(second, timeZone) !== secondOffset ? first : second
 }
 
-export function dueInstant(item: ReminderItem | undefined, timeZone: string): number | null {
+function dueInstant(item: ReminderItem | undefined, timeZone: string): number | null {
   return item === undefined || item.dueDate === null ? null : civilToEpochMs(item.dueDate, item.dueMinute, timeZone)
+}
+
+export function alertInstant(item: ReminderItem | undefined, timeZone: string): number | null {
+  if (item === undefined || item.alertMinutes === null) return null
+  const due = dueInstant(item, timeZone)
+  return due === null ? null : due - item.alertMinutes * 60_000
 }
 
 export function advanceDueDate(dueDate: string, recurrence: ReminderRecurrence): string | null {
@@ -360,7 +366,7 @@ export interface AgentTaskRow {
 export const reminderTaskKind = "personal-assistant.reminder"
 
 export function needsTask(item: ReminderItem, now: number, timeZone: string): boolean {
-  return !item.completed && item.agentTaskId === null && item.alertMinutes !== null && (dueInstant(item, timeZone) ?? now) > now
+  return !item.completed && item.agentTaskId === null && (alertInstant(item, timeZone) ?? now) > now
 }
 
 function metadataText(task: AgentTaskRow, key: string): string | undefined {

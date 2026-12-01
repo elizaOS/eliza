@@ -2,7 +2,7 @@
 import type { ScheduledTasksApi, VerbRequest } from "@elizaos/agent-host"
 import { taskSteps } from "../gen/reminders__lists.effect.vibe"
 import type { ReminderItem } from "@elizaos/plugin-reminders-client"
-import { dueInstant, isoOf, needsTask, reconcileAgentTasks, reminderTaskKind, updateItem, type ItemPatch } from "./document.vibe"
+import { alertInstant, isoOf, needsTask, reconcileAgentTasks, reminderTaskKind, updateItem, type ItemPatch } from "./document.vibe"
 import type { RemindersStore, RemindersUnavailable } from "./store.vibe"
 
 export type ReminderTasks = Pick<ScheduledTasksApi, "create" | "get" | "list" | "applyVerb">
@@ -80,9 +80,9 @@ effect function retitle(tasks: ReminderTasks, taskId: string, before: ReminderIt
 export effect function followTask(book: Book, before: ReminderItem | undefined, after: ReminderItem | undefined, schedule = true): Followed!RemindersUnavailable {
   const tasks = book.tasks()
   const taskId = after?.agentTaskId ?? before?.agentTaskId ?? null
-  const fireAtMs = schedule ? dueInstant(after, book.timeZone) : null
+  const fireAtMs = schedule ? alertInstant(after, book.timeZone) : null
   const steps = taskSteps(after !== undefined, fireAtMs !== null, after?.completed ?? false, before?.completed ?? false,
-    before !== undefined && fireAtMs !== dueInstant(before, book.timeZone), taskId !== null)
+    before !== undefined && fireAtMs !== alertInstant(before, book.timeZone), taskId !== null)
   if (tasks === undefined) return { item: after, followed: steps.every((step) => step === "MakeTask") }
   if (taskId !== null && !steps.includes("DismissTask") && !steps.includes("MoveTask")) try retitle(tasks, taskId, before, after)
   for (const step of steps) {

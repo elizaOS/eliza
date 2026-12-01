@@ -165,7 +165,7 @@ effect function patchRoute(book: Book, id: string, body: Params): Answer!Reminde
     notifiedAtMs: reschedule || body.notifiedAtMs === null ? null : count(body, "notifiedAtMs"),
   })
   if (updated === undefined) return missing("reminder_not_found")
-  return try taskAnswer(book, try followTask(book, before, updated, !reschedule || alertMinutes !== null))
+  return try taskAnswer(book, try followTask(book, before, updated))
 }
 
 effect function reopenRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
