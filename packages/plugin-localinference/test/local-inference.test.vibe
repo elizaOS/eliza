@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { LaunchDocument } from "@elizaos/agent"
-import type { LocalRoute } from "@elizaos/agent-host"
+import type { LocalRoute, ModuleContext } from "@elizaos/agent-host"
 import { AgentRuntime, BGE_SMALL_VECTOR_SPACE, getEmbeddingVectorSpace, ModelType } from "@elizaos/core"
 import { HttpClient } from "effect/http"
 import { modelOf } from "../gen/localInference__models.effect.vibe"
@@ -10,7 +10,7 @@ import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe
 import { embedText } from "../src/embeddings.vibe"
 import { EngineFailed, InferenceEngine, type InstalledModel } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
-import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
+import { localInferenceModule, localInferencePlugin, localInferenceProvider, speechScopePath } from "../src/plugin.vibe"
 import { localInferenceRoutes } from "../src/routes.vibe"
 import {
   bootstrapStreamedSpeech, cancelReply, publishReply, speechOutput,
@@ -45,7 +45,7 @@ effect function holdLoad(name: string) {
 
 function fakeEngine() {
   const calls: string[] = []
-  const controls = { pooling: "ClsPooling" as "ClsPooling" | "MeanPooling", failLoad: false, holdLoad: undefined as LoadHold | undefined }
+  const controls = { pooling: "ClsPooling" as "ClsPooling" | "MeanPooling", transcription: true, failLoad: false, holdLoad: undefined as LoadHold | undefined }
   const engine: InferenceEngine.Shape = {
     effect load(model: InstalledModel) {
       calls.push(`load ${model.model.name} ${model.files.length}`)
@@ -63,7 +63,7 @@ function fakeEngine() {
       calls.push(`embed ${model.model.name} ${text}`)
       return { values: Array.from({ length: 384 }, (_, index) => index === 0 ? 3 : index === 1 ? 4 : 0), space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 384, pooling: controls.pooling } }
     },
-    effect speechReady() { return { synthesis: true, transcription: true } },
+    effect speechReady() { return { synthesis: true, transcription: controls.transcription } },
     effect synthesize(text: string) {
       calls.push(`speak ${text}`)
       return { sampleRate: 24000, samples: new Float32Array([0, 0.5, -0.5]) }
@@ -228,7 +228,7 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
   }
 })
 
-it.effect(`Embed with the assigned model in its vector space and serve speech on the device (spec/localInference/textAndEmbeddings.md, "Story: Answer from the model I chose"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"; spec/localInference/textAndEmbeddings.md, "Vectors are compared only within one vector space"; spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device")`, effect () => {
+it.effect(`Embed with the assigned model in its vector space and serve speech on the device (spec/localInference/textAndEmbeddings.md, "Story: Answer from the model I chose"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"; spec/localInference/textAndEmbeddings.md, "Vectors are compared only within one vector space"; spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device"; spec/localInference/speechRoute.md, "The speech scope names whom this launch serves only while the device's recognizer is ready")`, effect () => {
   const published = hub()
   const { engine, calls, controls } = fakeEngine()
   provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
@@ -265,6 +265,19 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     assert.strictEqual(heard, "heard 8 samples at 16000")
     assert.includeMembers(calls, ["warm bge-small-en-v1.5", "speak Your keys are on the hook."])
     try promise(() => Promise.resolve(plugin.dispose?.()))
+
+    const hosted = try localInferenceModule(engine)({ launch, stateDirectory: state, epoch: 4, runtime } as unknown as ModuleContext)
+    const scope = hosted.plugin.routes?.find((route) => route.path === speechScopePath && route.method === "GET")
+    const askScope = () => promise(async () => await scope!.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal }))
+    const listening = try askScope()
+    controls.transcription = false
+    const deaf = try askScope()
+    controls.transcription = true
+    try promise(() => Promise.resolve(hosted.plugin.dispose?.(runtime)))
+    assert.deepStrictEqual([listening, deaf], [
+      { status: 200, body: { epoch: 4, agentId: String(runtime.agentId), userId: "local", organizationId: "device" } },
+      { status: 503, body: { error: "LOCAL_SPEECH_UNAVAILABLE" } },
+    ])
 
     const withoutEmbeddings = try localInferencePlugin(engine, { launch: { ...launch, embeddings: "none" }, stateDirectory: state }, testCatalog)
     const plain = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))

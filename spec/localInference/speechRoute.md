@@ -179,3 +179,28 @@ pure def sometimesALimitKeepsTheCloudOff(s: SpeechRouting): bool =
 pure def sometimesCancelledWithoutAHold(s: SpeechRouting): bool = s.ending == TurnCancelled and s.hold == NoSpeechHold and s.turns >= 1
 pure def sometimesARefusedRequestDoesNotFallBack(s: SpeechRouting): bool = s.ending == FailedOn({ route: CloudRoute })
 ```
+
+## Story: Listen on this device only while its recognizer is ready
+
+> As the owner's device, I want to know before I open the microphone that
+> this launch's agent can transcribe on the device, so that an utterance is
+> never cut off because no recognizer was there.
+
+### The speech scope names whom this launch serves only while the device's recognizer is ready
+
+`GET /api/local-inference/speech/scope` (Root) answers what
+[`GET /api/scope`](../agent/host/process.md) answers, `{epoch, agentId,
+userId, organizationId}`, only while the inference engine reports that it
+can transcribe; when it cannot, or when the launch serves no one, it answers 503 `LOCAL_SPEECH_UNAVAILABLE`. A launch whose
+agent runs no inference engine has no such route, so the device refuses
+before it listens.
+
+```quint
+type SpeechScope = SpeechScoped | SpeechUnavailable
+pure def speechScope(served: bool, transcriptionReady: bool): SpeechScope =
+  if (served and transcriptionReady) SpeechScoped else SpeechUnavailable
+pure val servedValues = Set(true, false)
+pure val transcriptionReadyValues = Set(true, false)
+pure def lawAnUnreadyRecognizerScopesNothing(served: bool): bool = speechScope(served, false) == SpeechUnavailable
+pure def lawALaunchServingNoOneScopesNoSpeech(transcriptionReady: bool): bool = speechScope(false, transcriptionReady) == SpeechUnavailable
+```

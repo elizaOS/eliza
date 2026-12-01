@@ -9,6 +9,6 @@ export {
   AssignmentsUnreadable, DownloadFailed, Rejected, openLocalModels, slotNamed, slotNames,
   type LocalModelsApi, type ModelView, type ModelsView, type SlotName,
 } from "./models.vibe"
-export { localInferenceModule, localInferencePlugin, localInferencePluginName, localInferenceProvider } from "./plugin.vibe"
+export { localInferenceModule, localInferencePlugin, localInferencePluginName, localInferenceProvider, speechScopePath } from "./plugin.vibe"
 export { endOfTurnPath, localInferenceRoutes } from "./routes.vibe"
 export { SpeechInputRefused, speakLocally, transcribeLocally } from "./speech.vibe"
