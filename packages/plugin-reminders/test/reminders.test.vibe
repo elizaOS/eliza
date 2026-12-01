@@ -490,3 +490,56 @@ it.effect("An invalid written due time leaves reminders and their scheduled task
     cleared: [200, null, true, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
   }))
 })
+
+it.effect("An impossible civil due date is refused instead of rolling into the next month (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () =>
+  effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const dueTime = "9am"
+  const impossible = "2026-02-30"
+  const items = "/api/reminders/items"
+  const results = try tryPromise(async () => {
+    await run({ op: "create", title: "Leap day", dueDate: "2028-02-29", dueTime })
+    const leap = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items).find((item) => item.title === "Leap day")
+    if (leap === undefined) throw new Error("Missing leap day reminder")
+    const beforeInvalid = JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const routeEdit = await phone.call("PATCH", `${items}/${leap.id}`, { title: "Changed from the phone", dueDate: impossible, dueTime, expectedRevision: leap.revision })
+    const chatEdit = await run({ op: "update", id: leap.id, newTitle: "Changed from chat", dueDate: impossible, dueTime })
+    const routeCreate = await phone.call("POST", items, { title: "Invalid calendar", dueDate: impossible, time: dueTime, alertMinutes: 0 })
+    const february30 = await run({ op: "create", title: "Thirty", dueDate: impossible, dueTime })
+    const february29 = await run({ op: "create", title: "Not a leap year", dueDate: "2026-02-29", dueTime })
+    const april31 = await run({ op: "create", title: "Thirty-one", dueDate: "2026-04-31", dueTime })
+    const loose = await run({ op: "create", title: "Loose rollover", dueDate: "2026-2-30", dueTime })
+    const expanded = await run({ op: "create", title: "Expanded rollover", dueDate: "+002026-02-30T09:00:00Z", dueTime })
+    const numericRoute = await phone.call("POST", items, { title: "Slash rollover", due: "02/30/2026", time: dueTime, alertMinutes: 0 })
+    const invalidKept = beforeInvalid === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const completed = await phone.call("POST", `${items}/${leap.id}/complete`, {})
+    const before = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const routeReopen = await phone.call("POST", `${items}/${leap.id}/reopen`, { dueDate: impossible, dueTime, expectedRevision: itemOf(completed).revision })
+    const after = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const rolled = await run({ op: "create", title: "Rolled", dueDate: "2026-03-02", dueTime })
+    const reopened = await phone.call("POST", `${items}/${leap.id}/reopen`, { dueDate: "2028-02-29", dueTime, expectedRevision: itemOf(completed).revision })
+    const reopenedItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reopened.body.item))
+    const early = await phone.call("POST", items, { title: "Crosses into supported civil year", dueDate: "1969-12-31T23:30:00-07:00", dueTime, alertMinutes: 0 })
+    const offset = await phone.call("POST", items, { title: "Offset day", dueDate: "2026-12-05t00:30:00+0200", dueTime, alertMinutes: 0 })
+    const legacy = await phone.call("POST", items, { title: "Legacy day", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
+    const due = (reply: Awaited<ReturnType<typeof phone.call>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reply.body.item))?.dueDate
+    return {
+      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success],
+      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error], [numericRoute.status, numericRoute.body.error]],
+      kept: [invalidKept, JSON.stringify(after) === JSON.stringify(before)],
+      valid: [rolled?.success, reopened.status, reopenedItem?.dueDate ?? null, reopenedItem?.dueMinute ?? null],
+      instants: [[early.status, due(early)], [offset.status, due(offset)], [legacy.status, due(legacy)]],
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    chat: [false, false, false, false, false, false],
+    api: [[400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"]],
+    kept: [true, true],
+    valid: [true, 200, "2028-02-29", 9 * 60],
+    instants: [[201, "1970-01-01"], [201, "2026-12-04"], [201, "2026-12-04"]],
+  }))
+})

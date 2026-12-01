@@ -1,6 +1,61 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
 import { assert, describe, it } from "@effect/vitest"
-import { pinVideoCaption } from "../src/index.vibe"
+import { AgentRuntime } from "@elizaos/core"
+import { pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
+
+module node {
+  import dns from "node:dns"
+  import { EventEmitter } from "node:events"
+  import { mkdtemp, rm, writeFile } from "node:fs/promises"
+  import { IncomingMessage } from "node:http"
+  import https from "node:https"
+  import { syncBuiltinESMExports } from "node:module"
+  import { Socket } from "node:net"
+  import { tmpdir } from "node:os"
+  import { delimiter, join } from "node:path"
+
+  export async function usingOversizedAudio(run: (requests: readonly string[]) => Promise<void>): Promise<void> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-video-fixture-"))
+    const { PATH: previousPath } = process.env
+    const lookup = dns.promises.lookup
+    const request = https.request
+    const connect = Socket.prototype.connect
+    const host = "audio-fixture.test"
+    const requests: string[] = []
+    const body = JSON.stringify({ id: "fixture", title: "Offline video", formats: [{ protocol: "https", acodec: "opus", vcodec: "none", url: `https://${host}/clip` }] })
+    try {
+      await writeFile(join(directory, "yt-dlp"), `#!/usr/bin/env node\nif (!process.argv.includes("--skip-download")) process.exit(1);\nprocess.stdout.write(${JSON.stringify(body)});\n`, { mode: 0o700 })
+      process.env.PATH = `${directory}${delimiter}${previousPath ?? ""}`
+      Reflect.set(Socket.prototype, "connect", () => { throw new Error("The video fixture cannot open external sockets") })
+      Reflect.set(dns.promises, "lookup", async (name: string) => {
+        if (name !== host) throw new Error("Unexpected video fixture DNS lookup")
+        return [{ address: "93.184.216.34", family: 4 }]
+      })
+      Reflect.set(https, "request", (options: https.RequestOptions, receive: (message: IncomingMessage) => void) => {
+        if (options.hostname !== host || options.path !== "/clip" || typeof options.lookup !== "function") throw new Error("Unexpected video fixture request")
+        return Object.assign(new EventEmitter(), { end: () => {
+          requests.push(options.path ?? "")
+          const response = new IncomingMessage(new Socket())
+          response.statusCode = 200
+          response.headers = { "content-length": "268435457", "content-type": "audio/ogg" }
+          receive(response)
+          response.push(null)
+        } })
+      })
+      syncBuiltinESMExports()
+      await run(requests)
+    } finally {
+      Reflect.set(Socket.prototype, "connect", connect)
+      Reflect.set(dns.promises, "lookup", lookup)
+      Reflect.set(https, "request", request)
+      syncBuiltinESMExports()
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+}
+import { usingOversizedAudio } from node
 
 const timedText = (language: string, ext: string) => ({ ext, url: `https://www.youtube.com/api/timedtext?lang=${language}&fmt=${ext}` })
 const asrUrl = "https://www.youtube.com/api/timedtext?kind=asr&lang=en&fmt=json3"
@@ -25,5 +80,16 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       { sourceUrl: asrUrl, formatKind: "JsonCaptions" },
       { sourceUrl: "", formatKind: "ExtractAudio" },
     ])
+  })
+
+  it('Read captionless audio through the bounded media guard (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio")', async () => {
+    await usingOversizedAudio(async (requests) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false })
+      const service = await VideoService.start(runtime)
+      try {
+        const result = await service.transcribe("https://www.youtube.com/watch?v=fixture").catch((failure: unknown) => failure)
+        assert.deepStrictEqual([requests, result instanceof VideoFailure && result.reason], [["/clip"], "Video media could not be downloaded."])
+      } finally { await runtime.stop() }
+    })
   })
 })
