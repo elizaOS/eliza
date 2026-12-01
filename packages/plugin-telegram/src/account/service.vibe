@@ -15,17 +15,26 @@ module files {
   }
 
   const cleanupMarker = "telegram-cleanup-owed-v1"
+  const cleanupFile = (file: string) => `${file}.cleanup`
   const draftUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
   export type LocalSession = { readonly kind: "Missing" | "CleanupOwed" | "Unreadable" } | { readonly kind: "Held"; readonly session: string }
 
-  export async function readSession(file: string): Promise<LocalSession> {
+  async function localFile(file: string): Promise<LocalSession> {
     try {
       const text = (await readFile(file, "utf8")).trim()
-      if (text === "") return { kind: "Missing" }
       return text === cleanupMarker ? { kind: "CleanupOwed" } : { kind: "Held", session: text }
     } catch (error) {
       return { kind: typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT" ? "Missing" : "Unreadable" }
     }
+  }
+
+  export async function readSession(file: string): Promise<LocalSession> {
+    const intent = await localFile(cleanupFile(file))
+    if (intent.kind === "CleanupOwed") return intent
+    const stored = await localFile(file)
+    if (stored.kind === "CleanupOwed") return stored
+    if (intent.kind !== "Missing") return { kind: "Unreadable" }
+    return stored.kind === "Held" && stored.session === "" ? { kind: "Missing" } : stored
   }
 
   export async function keepSession(file: string, session: string): Promise<void> {
@@ -43,21 +52,32 @@ module files {
     try { await parent.sync() } finally { await parent.close() }
   }
 
-  export function markSessionCleanup(file: string, alreadyMarked: boolean): Promise<void> {
-    return alreadyMarked ? syncSessionDirectory(file) : keepSession(file, cleanupMarker)
+  export async function markSessionCleanup(file: string, alreadyMarked: boolean): Promise<void> {
+    if (alreadyMarked) {
+      await syncSessionDirectory(file)
+      return
+    }
+    try {
+      await keepSession(cleanupFile(file), cleanupMarker)
+    } catch {
+      await keepSession(file, cleanupMarker)
+    }
   }
 
   export async function wipeSession(file: string): Promise<void> {
     const directory = dirname(file)
-    const prefix = `${basename(file)}.`
+    const legacyDraft = `${basename(file)}.next`
+    const prefixes = [file, cleanupFile(file)].map((name) => `${basename(name)}.`)
     const suffix = ".next"
     for (const entry of await readdir(directory)) {
-      if (entry === `${prefix}next` || (entry.startsWith(prefix) && entry.endsWith(suffix) && draftUuid.test(entry.slice(prefix.length, -suffix.length)))) {
+      if (entry === legacyDraft || (entry.endsWith(suffix) && prefixes.some((prefix) => entry.startsWith(prefix) && draftUuid.test(entry.slice(prefix.length, -suffix.length))))) {
         await rm(join(directory, entry), { force: true })
       }
     }
     await syncSessionDirectory(file)
     await rm(file, { force: true })
+    await syncSessionDirectory(file)
+    await rm(cleanupFile(file), { force: true })
     await syncSessionDirectory(file)
   }
 }
@@ -112,6 +132,7 @@ const notConfigured = new TelegramAccountRefused({ status: 503, code: "TELEGRAM_
 const notSignedIn = new TelegramAccountRefused({ status: 409, code: "TELEGRAM_SIGNED_OUT", message: "The Telegram account is not signed in." })
 const notNow = (step: string) => new TelegramAccountRefused({ status: 409, code: "TELEGRAM_STEP_REFUSED", message: `Telegram sign-in cannot take ${step} now.` })
 const cleanupPending = new TelegramAccountRefused({ status: 503, code: "TELEGRAM_SESSION_CLEANUP_PENDING", message: "Telegram could not finish removing its local session. Try again." })
+const cleanupNotRecorded = new TelegramAccountRefused({ status: 503, code: "TELEGRAM_SESSION_CLEANUP_NOT_RECORDED", message: "Telegram could not save sign-out for restart. Try signing out again." })
 
 const floodCodes: ReadonlySet<string> = new Set(["FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "PASSWORD_TOO_FRESH"])
 const phoneCodes: ReadonlySet<string> = new Set(["PHONE_NUMBER_INVALID", "PHONE_NUMBER_BANNED", "PHONE_NUMBER_UNOCCUPIED", "PHONE_NUMBER_FLOOD"])
@@ -414,12 +435,13 @@ function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, c
     })),
     finishLogout: (ticket: number, remote: boolean) => Effect.uninterruptible(permit.withPermits(1)(effect {
       const wiping = try account.get()
-      if (wiping.ticket !== ticket || wiping.work !== "LoggingOut") return
+      if (wiping.ticket !== ticket || wiping.work !== "LoggingOut") return true
       try clear()
       const stored = try read()
-      if (!(try recordCleanup(stored.kind === "CleanupOwed"))) return
+      if (!(try recordCleanup(stored.kind === "CleanupOwed"))) return false
       if (remote) call((api) => api.logOut()) catch () => undefined
       if (try removeLocalSession()) account.send({ type: "loggedOut", ticket }) catch () => undefined
+      return true
     })),
   }
 }
@@ -449,7 +471,8 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     Effect.try(() => host.publish({ kind: "status", status: shown })) catch () => undefined
   }
 
-  effect function carry(effects: readonly AccountEffect[]): void!! {
+  effect function carry(effects: readonly AccountEffect[]): boolean!! {
+    let cleanupRecorded = true
     for (const effect of effects) {
       switch (effect.tag) {
         case "SendPhoneCode": {
@@ -515,7 +538,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           break
         }
         case "LogOutRemote":
-          try sessions.finishLogout(effect.ticket, true)
+          cleanupRecorded = try sessions.finishLogout(effect.ticket, true)
           break
         case "WipeLocal": {
           const wiping = try account.get()
@@ -534,6 +557,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       }
     }
     if (effects.length > 0) try announce()
+    return cleanupRecorded
   }
 
   effect function answered(
@@ -612,13 +636,14 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     },
     effect signOut() {
       const current = try account.get()
-      if (current.work === "LoggingOut") try sessions.finishLogout(current.ticket, current.stage === "SignedOut" && current.trouble === "Fine")
+      let recorded: boolean
+      if (current.work === "LoggingOut") recorded = try sessions.finishLogout(current.ticket, current.stage === "SignedOut" && current.trouble === "Fine")
       else {
         const moved = (account.send({ type: "signOut" }) catch effect () => { throw notSignedIn })
-        try carry(moved.out)
+        recorded = try carry(moved.out)
       }
       const shown = try status()
-      if (shown.auth.work === "LoggingOut") throw cleanupPending
+      if (shown.auth.work === "LoggingOut") throw (recorded ? cleanupPending : cleanupNotRecorded)
       return shown
     },
     effect restore() {

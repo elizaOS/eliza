@@ -237,7 +237,10 @@ pure def backToPhone(s: Auth): Moved =
 
 A revocation applies only to the credential revision that reported it. A
 later sign-in has its own revision. Sign-in stays closed until local cleanup
-finishes. Explicit sign-out also waits for its remote request to end.
+finishes. On restart, a saved cleanup record takes priority over restoring a
+session. If the host cannot save the record, sign-out reports a persistence
+error. After saving the record, explicit sign-out waits for its remote
+request to end.
 
 ```quint
 pure val credentialRevValues = Set(0, 1, 2, 3)

@@ -13,6 +13,9 @@ module host {
   /** @throws {never} */
   export function scratch(): string { return mkdtempSync(join(tmpdir(), "telegram-account-")) }
   export function sessionFile(dir: string): string { return join(dir, "telegram", "account-session") }
+  export function cleanupFile(dir: string): string { return `${sessionFile(dir)}.cleanup` }
+  /** @throws {never} */
+  export function hasCleanup(dir: string): boolean { return existsSync(cleanupFile(dir)) }
   /** @throws {never} */
   export function sessionMode(dir: string): number | undefined {
     const file = sessionFile(dir)
@@ -45,7 +48,7 @@ module host {
   /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
 }
-import { abandonSessionDrafts, forget, holdFile, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
+import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
 
 const stories = {
   signIn: 'spec/telegram/account.md, "Story: Sign in to my Telegram user account"',
@@ -303,20 +306,23 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const drafts = abandonSessionDrafts(dir)
     const unblockSession = holdFile(sessionFile(dir))
     try {
-      assert.strictEqual(await refusal(phone.signOut()), 503)
-      assert.deepStrictEqual([(await run(phone.status())).auth.work, fake.loggedOut], ["LoggingOut", 1])
+      try {
+        const unblockIntent = holdFile(cleanupFile(dir))
+        try {
+          const failure = await runPromise(Effect.flip(phone.signOut()))
+          assert.include(failure, { status: 503, code: "TELEGRAM_SESSION_CLEANUP_NOT_RECORDED" })
+          assert.deepStrictEqual([(await run(phone.status())).auth.work, fake.loggedOut], ["LoggingOut", 1])
+        } finally { unblockIntent() }
+
+        const pending = await runPromise(Effect.flip(phone.signOut()))
+        assert.include(pending, { status: 503, code: "TELEGRAM_SESSION_CLEANUP_PENDING" })
+        assert.deepStrictEqual([(await run(phone.status())).auth.work, hasCleanup(dir), fake.loggedOut], ["LoggingOut", true, 2])
+      } finally { await agent.stop() }
     } finally { unblockSession() }
 
     const unblock = holdFile(keptFile(dir))
     try {
-      try {
-        assert.strictEqual(await refusal(phone.signOut()), 503)
-        const held = await run(phone.status())
-        assert.deepStrictEqual([held.auth.stage, held.auth.work, sessionMode(dir), fake.loggedOut], ["SignedOut", "LoggingOut", 0o600, 2])
-        assert.isFalse(sessionText(dir) === sessionBeforeCleanup)
-        assert.strictEqual(await refusal(phone.sendPhone("+99966100001")), 503)
-      } finally { await agent.stop() }
-
+      assert.isTrue(sessionText(dir) === sessionBeforeCleanup)
       const requestsBeforeRestart = [...fake.asked]
       const restarted = await startAgent(dir, fake)
       try {
@@ -330,11 +336,27 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
 
     const recovered = await startAgent(dir, fake)
     try {
-      assert.deepStrictEqual([(await run(recovered.phone.status())).auth.stage, sessionMode(dir), drafts()], ["SignedOut", undefined, [false, false, true]])
+      assert.deepStrictEqual([(await run(recovered.phone.status())).auth.stage, sessionMode(dir), hasCleanup(dir), drafts()], ["SignedOut", undefined, false, [false, false, true]])
       assert.strictEqual((await run(recovered.phone.sendPhone("+99966100001"))).auth.stage, "CodePending")
       await run(recovered.phone.verifyCode("11111"))
       assert.strictEqual((await run(recovered.phone.checkPassword("cloud-pass"))).auth.stage, "Authenticated")
-    } finally { await recovered.stop() }
+    } catch (error) { await recovered.stop(); throw error }
+
+    const unblockIntent = holdFile(cleanupFile(dir))
+    const unblockCache = holdFile(keptFile(dir))
+    try {
+      try {
+        assert.include(await runPromise(Effect.flip(recovered.phone.signOut())), { status: 503, code: "TELEGRAM_SESSION_CLEANUP_PENDING" })
+        assert.strictEqual(sessionText(dir), "telegram-cleanup-owed-v1")
+      } finally { await recovered.stop() }
+    } finally {
+      unblockIntent()
+      unblockCache()
+    }
+    const reopened = await startAgent(dir, fake)
+    try {
+      assert.deepStrictEqual([(await run(reopened.phone.status())).auth.stage, sessionMode(dir), hasCleanup(dir)], ["SignedOut", undefined, false])
+    } finally { await reopened.stop() }
   }), sync(() => forget(dir)))
 })
 
