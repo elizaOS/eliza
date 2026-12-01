@@ -22,6 +22,8 @@ export interface Decision {
   readonly told: Told
 }
 
+type SendReceipt = { readonly proposal: number; readonly message: number }
+
 export interface TelegramAgent {
   pending(): Proposals!!
   propose(chat: string, text: string): Proposal!(ProposalRefused | TelegramAccountRefused)
@@ -41,7 +43,6 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
   const kept = try Ref.make(unasked)
   const agent = try agentOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const titles = try Ref.make<ReadonlyMap<number, string>>(new Map())
-  const started = try Ref.make<ReadonlyMap<number, number>>(new Map())
   const nextId = try Ref.make(0)
 
   try account.onSession(effect (signedIn) => {
@@ -59,27 +60,26 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
     return { id: state.pending.id, chat: state.pending.chat, title, text: state.pending.text, revision: state.pending.revision }
   }
 
-  effect function carry(effects: readonly AgentEffect[]): Told!! {
+  effect function carry(effects: readonly AgentEffect[], receipt?: SendReceipt): Told!! {
     let last: Told = "Untold"
     for (const effect of effects) {
       switch (effect.tag) {
         case "SendText": {
-          const at = Math.floor((try Clock.currentTimeMillis) / 1000)
-          try Ref.update(started, (map) => new Map([...map, [effect.id, at]]))
-          const sent = account.send(effect.chat, effect.text, `telegram-proposal:${effect.id}`, 0) catch () => ({ outcome: "unknown" as const })
+          const observed: { message?: number } = {}
+          const sent = account.send(effect.chat, effect.text, `telegram-proposal:${effect.id}`, 0, (message) => { observed.message = message }) catch () => ({ outcome: "unknown" as const })
           const answer = agent.send({ type: "answered", id: effect.id, ok: sent.outcome === "delivered", known: sent.outcome !== "unknown" }, "Network") catch () => undefined
           if (answer !== undefined) last = try carry(answer.out)
-          if (sent.outcome === "unknown") {
+          if (answer !== undefined && sent.outcome === "unknown") {
             const back = agent.send({ type: "readBackSend" }, "Agent") catch () => undefined
-            if (back !== undefined) last = try carry(back.out)
+            if (back !== undefined) last = try carry(back.out, observed.message === undefined ? undefined : { proposal: effect.id, message: observed.message })
           }
           break
         }
         case "ReadBack": {
-          const since = (try Ref.get(started)).get(effect.id) ?? 0
-          const state = try agent.get()
-          const found = account.findSent(effect.chat, state.carrying.text, since) catch () => undefined
-          const answer = agent.send({ type: "readBackAnswered", ticket: effect.ticket, ok: found !== undefined, found: found === true }, "Network") catch () => undefined
+          const evidence = receipt?.proposal === effect.id
+            ? { tag: "ExactSendReceipt" as const, message: receipt.message }
+            : { tag: "NoExactSendReceipt" as const }
+          const answer = agent.send({ type: "readBackAnswered", ticket: effect.ticket, evidence }, "Network") catch () => undefined
           if (answer !== undefined) last = try carry(answer.out)
           break
         }

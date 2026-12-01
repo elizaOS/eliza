@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
 module fake {
   import { createHash, pbkdf2Sync, randomBytes } from "node:crypto"
-  import { IntermediatePacketCodec, Long, type tl, type RpcCallMiddleware, type TelegramTransport } from "@mtcute/core"
+  import { IntermediatePacketCodec, Long, tl, type RpcCallMiddleware, type TelegramTransport } from "@mtcute/core"
   import type { ChatKind } from "@elizaos/plugin-telegram-client"
 
   interface Chat {
@@ -42,6 +42,7 @@ module fake {
   type NetworkManager = Parameters<RpcCallMiddleware>[0]["manager"]
 
   type QrReply = { readonly kind: "offer"; readonly lifetimeSeconds: number } | { readonly kind: "expired" }
+  type LostSend = "without-message" | "without-receipt" | "with-receipt" | "internal-error"
 
   export interface FakeTelegram {
     readonly transport: TelegramTransport
@@ -51,11 +52,12 @@ module fake {
     readonly asked: Map<string, number>
     deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
     holdNextChatList(): { readonly started: Promise<void>; finish(): void }
+    holdNextSendAnswer(): { readonly started: Promise<void>; finish(): void }
     revokeSessions(): void
     scanQr(): void
     readonly qrExpiryAnswered: Promise<void>
     floodNextSend(seconds: number): void
-    loseNextSendAnswer(): void
+    loseNextSendAnswer(loss?: LostSend): void
     setOffline(offline: boolean): void
   }
 
@@ -154,11 +156,12 @@ module fake {
     let pts = 10
     let loggedOut = 0
     let floodSeconds = 0
-    let loseAnswer = false
+    let loseAnswer: LostSend | undefined
     let offline = false
     let pending: { phone: string; hash: string; qr?: NetworkManager; scanned: boolean } | undefined
     let srp: { b: bigint; B: bigint; v: bigint; salt1: Uint8Array; salt2: Uint8Array; id: Long } | undefined
     let heldList: { readonly started: () => void; readonly finished: Promise<void> } | undefined
+    let heldSend: typeof heldList
 
     const now = () => Math.floor(Date.now() / 1000)
     const chatOf = (key: string) => chats.find((chat) => chat.key === key)
@@ -408,16 +411,26 @@ module fake {
           const chat = chatOf(key)
           if (chat === undefined && !people.some((p) => `user:${p.id}` === key)) return rpcError(400, "PEER_ID_INVALID")
           if (chat?.kind === "BroadcastChannel") return rpcError(403, "CHAT_WRITE_FORBIDDEN")
+          const loss = loseAnswer
+          loseAnswer = undefined
+          if (loss === "without-message") return rpcError(400, "TIMEOUT")
           const reply = request.replyTo?._ === "inputReplyToMessage" ? request.replyTo.replyToMsgId : undefined
           const created: Stored = { id: nextId++, chat: key, ...(key.startsWith("user:") ? {} : { from: `user:${ownerId}` }), date: now(), text: request.message, out: true, mentioned: false, ...(reply === undefined ? {} : { replyTo: reply }) }
           messages.push(created)
           sent.push({ chat: key, text: request.message })
           const updates = wrap([{ _: "updateMessageID", id: created.id, randomId: request.randomId }, updateOf(created)])
           push(updates, manager)
-          if (loseAnswer) {
-            loseAnswer = false
+          if (heldSend !== undefined) {
+            const held = heldSend
+            heldSend = undefined
+            held.started()
+            await held.finished
+            manager.params.onUpdate(updates, false)
             return rpcError(400, "TIMEOUT")
           }
+          if (loss === "with-receipt") manager.params.onUpdate(updates, false)
+          if (loss === "internal-error") throw new tl.RpcError(500, "INTERNAL")
+          if (loss !== undefined) return rpcError(400, "TIMEOUT")
           return updates
         }
         case "messages.editMessage": {
@@ -494,6 +507,12 @@ module fake {
         heldList = { started: started.resolve, finished: finished.promise }
         return { started: started.promise, finish: () => finished.resolve() }
       },
+      holdNextSendAnswer() {
+        const started = Promise.withResolvers<void>()
+        const finished = Promise.withResolvers<void>()
+        heldSend = { started: started.resolve, finished: finished.promise }
+        return { started: started.promise, finish: () => finished.resolve() }
+      },
       revokeSessions() {
         for (const session of sessions.values()) session.revoked = true
         live.clear()
@@ -505,7 +524,7 @@ module fake {
       },
       qrExpiryAnswered: expiry.promise,
       floodNextSend(seconds) { floodSeconds = seconds },
-      loseNextSendAnswer() { loseAnswer = true },
+      loseNextSendAnswer(loss = "without-receipt") { loseAnswer = loss },
       setOffline(on) { offline = on },
     }
   }
