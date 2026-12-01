@@ -4,7 +4,7 @@ import { utcDayStart, realtimeSpeechPerDay } from "../../gen/cloud__billing__pla
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { openGrantMonths } from "../../src/billing/allowance.vibe"
 import { addCredits } from "../../src/billing/funds.vibe"
-import { checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
+import { accountUsable, checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
 import { operate } from "../../src/operator/admin.vibe"
 import { loadInferenceGrant } from "../../src/services/inference-admission.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
@@ -200,10 +200,13 @@ describe("WP5 Inference: chat completions", () => {
     const directRevoked = try cloud.inside(operate(directRevocation))
     const directAgain = try cloud.inside(operate(directRevocation))
     const independent = try sql(cloud, "SELECT revoked FROM grants WHERE id=$1 AND organization_id=$2", [directGrantId, retired.organizationId])
+    try cloud.inside(operate(["account", "delete", "--user", other.user.id, "--confirmed-with-owner"]))
+    const deleting = try cloud.call("/api/v1/billing/limits", { headers: otherHeaders })
     try check(() => {
       assert.deepStrictEqual(pending, Array(2).fill({ kind: "done", lines: ["assignment pending verified sign-in"] }))
       assert.deepStrictEqual(invalid.map((error) => error._tag), Array(3).fill("OperatorUsageInvalid"))
       assert.deepStrictEqual([otherLimits.complimentaryCompute, retiredLimits.complimentaryCompute, limits.grant, limits.allowance, limits.sponsoredInference], [undefined, undefined, null, null, true])
+      assert.deepStrictEqual([accountUsable(otherLimits), accountUsable(limits), accountUsable(ended), deleting.status], [false, true, false, 401])
       assert.deepStrictEqual(limits.complimentaryCompute, { priceMicros: 0, effectiveUntil: null })
       assert.deepStrictEqual([limits.plan, limits.subscription, issued, repeated], [{ key: "free", source: "free", effectiveUntil: null }, null,
         { kind: "done", lines: [grantId] }, issued])
@@ -746,7 +749,7 @@ module node {
 
 import { workerChatJourney } from node
 
-it.live(`Worker streams complete frames and settles the original hold, and a Workers AI call the caller left uncapped is sent the model's configured maximum (spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/services/inference.md, "A request is admitted only for a live caller under any applicable plan limit, held under the policy's lane at its quote, and otherwise refused well formed"; spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported")`, () => effect {
+it.live(`Worker streams complete frames and settles the original hold, and a Workers AI call the caller left uncapped is sent the model's configured maximum (spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/services/inference.md, "A chat request needs a live caller and must pass its applicable rate and funding checks before dispatch"; spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported")`, () => effect {
   const got = try tryPromise(() => workerChatJourney((profile, organization, databaseUrl) =>
     runPromise(Effect.provide(fundWorkerChat(profile, organization), storeLayer({ kind: "pg", url: databaseUrl })))))
   const answer = { status: 200, content: replyText, models: ["test-chat"], usage: 0, errors: 0, done: 1, terminal: true, complete: true }

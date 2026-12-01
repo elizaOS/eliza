@@ -48,9 +48,10 @@ pure def lawAPathIsRefused(u: BaseUrl): bool = u.hasPath implies not(originAccep
 
 ### Every call reads the credential when it is sent
 
-The client holds a getter, not a credential. Each call reads it once, just
-before sending, and sends `Authorization: Bearer <credential>`; a credential
-that is replaced is sent on the next call by the same client.
+The client reads its credential getter once just before sending each call.
+It sends `Authorization: Bearer <credential>` when the getter returns a
+nonempty credential and omits the header otherwise. The next call from the
+same client uses any replacement credential.
 
 ```quint
 type HttpMethod = Get | Post | Patch | Delete

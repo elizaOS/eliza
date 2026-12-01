@@ -156,20 +156,30 @@ function normalizeMcpCommand(command: string): string {
   return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
 }
 
+function shortOptionCluster(arg: string, valueFlagLetters: string): string {
+  const letters = /^-([A-Za-z]+)/.exec(arg)?.[1] ?? ""
+  const valueAt = [...letters].findIndex((letter) => valueFlagLetters.includes(letter))
+  return valueAt === -1 ? letters : letters.slice(0, valueAt + 1)
+}
+
 function hasBlockedFlag(
   args: string[],
   blockedFlags: ReadonlySet<string>,
+  valueFlagLetters: string,
 ): string | null {
   for (const arg of args) {
     const trimmed = arg.trim()
+    const shortCluster = shortOptionCluster(trimmed, valueFlagLetters)
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) {
         return flag
       }
       if (
         /^-[A-Za-z]$/.test(flag)
-        && trimmed.startsWith(flag)
-        && trimmed.length > flag.length
+        && (
+          (trimmed.startsWith(flag) && trimmed.length > flag.length)
+          || shortCluster.includes(flag[1])
+        )
       ) {
         return flag
       }
@@ -202,15 +212,26 @@ function hasBlockedFlagPrefix(
   return null
 }
 
-function firstRemoteUrlPositionalArg(args: string[]): string | null {
+function collectRemoteUrlArgs(args: string[]): string[] {
+  const urls: string[] = []
   for (const arg of args) {
     const trimmed = arg.trim()
-    if (!trimmed || trimmed === "--" || trimmed.startsWith("-")) continue
+    if (!trimmed || trimmed === "--") continue
+    if (trimmed.startsWith("-")) {
+      const eqIndex = trimmed.indexOf("=")
+      if (eqIndex !== -1) {
+        const value = trimmed.slice(eqIndex + 1).trim()
+        if (/^https?:\/\//i.test(value)) {
+          urls.push(value)
+        }
+      }
+      continue
+    }
     if (/^https?:\/\//i.test(trimmed)) {
-      return trimmed
+      urls.push(trimmed)
     }
   }
-  return null
+  return urls
 }
 
 effect function resolveMcpRemoteUrlRejection(rawUrl: string) {
@@ -288,19 +309,19 @@ effect function validateMcpServerConfig(
       }
       const args = config.args as string[]
       if (INTERPRETER_MCP_COMMANDS.has(normalizedCommand)) {
-        const blocked = hasBlockedFlag(args, BLOCKED_INTERPRETER_FLAGS)
+        const blocked = hasBlockedFlag(args, BLOCKED_INTERPRETER_FLAGS, "WXC")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
       }
       if (PACKAGE_RUNNER_MCP_COMMANDS.has(normalizedCommand)) {
-        const blocked = hasBlockedFlag(args, BLOCKED_PACKAGE_RUNNER_FLAGS)
+        const blocked = hasBlockedFlag(args, BLOCKED_PACKAGE_RUNNER_FLAGS, "")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
       }
       if (CONTAINER_MCP_COMMANDS.has(normalizedCommand)) {
-        const blocked = hasBlockedFlag(args, BLOCKED_CONTAINER_FLAGS)
+        const blocked = hasBlockedFlag(args, BLOCKED_CONTAINER_FLAGS, "")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
@@ -310,7 +331,7 @@ effect function validateMcpServerConfig(
         if (subcommand && BLOCKED_DENO_SUBCOMMANDS.has(subcommand)) {
           return `Subcommand "${subcommand}" is not allowed for deno MCP servers`
         }
-        const blockedDenoFlag = hasBlockedFlag(args, BLOCKED_DENO_FLAGS)
+        const blockedDenoFlag = hasBlockedFlag(args, BLOCKED_DENO_FLAGS, "")
         if (blockedDenoFlag) {
           return `Flag "${blockedDenoFlag}" is not allowed for deno MCP servers`
         }
@@ -321,8 +342,7 @@ effect function validateMcpServerConfig(
         if (blockedDenoFlagPrefix) {
           return `Flag "${blockedDenoFlagPrefix}" is not allowed for deno MCP servers`
         }
-        const remoteUrlArg = firstRemoteUrlPositionalArg(args)
-        if (remoteUrlArg) {
+        for (const remoteUrlArg of collectRemoteUrlArgs(args)) {
           const urlRejection = try resolveMcpRemoteUrlRejection(remoteUrlArg)
           if (urlRejection) return urlRejection
         }

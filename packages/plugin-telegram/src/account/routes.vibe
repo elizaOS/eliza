@@ -1,0 +1,182 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
+import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import { FilterWire, PeerKeyWire, telegramAccountRoot } from "@elizaos/plugin-telegram-client"
+import type { ProposalRefused, TelegramAgent } from "./agent.vibe"
+import type { SignInStep, TelegramAccount, TelegramAccountRefused } from "./service.vibe"
+
+const strict = { onExcessProperty: "error" } as const
+const Chat = PeerKeyWire
+const Positive = Schema.Int.check(Schema.isGreaterThan(0))
+const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096))
+const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+
+const PhoneBody = Schema.Struct({ phone: Schema.String.check(Schema.isPattern(/^\+?[0-9 ()-]{5,24}$/)) })
+const CodeBody = Schema.Struct({ code: Schema.String.check(Schema.isPattern(/^[0-9]{3,8}$/)) })
+const PasswordBody = Schema.Struct({ password: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)) })
+const Empty = Schema.Struct({})
+const SendBody = Schema.Struct({ chat: Chat, text: Text, key: Key, replyTo: Schema.optionalKey(Positive) })
+const EditBody = Schema.Struct({ chat: Chat, message: Positive, text: Text })
+const DeleteBody = Schema.Struct({ chat: Chat, messages: Schema.Array(Positive).check(Schema.isMinLength(1), Schema.isMaxLength(100)) })
+const ReactBody = Schema.Struct({ chat: Chat, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
+const ReadBody = Schema.Struct({ chat: Chat, upTo: Positive })
+const MuteBody = Schema.Struct({ chat: Chat, muted: Schema.Boolean })
+const FrontBody = Schema.Struct({ chat: Schema.Union([Chat, Schema.Literal("")]) })
+const ApproveBody = Schema.Struct({ id: Positive, revision: Positive })
+const DeclineBody = Schema.Struct({ id: Positive })
+
+error RouteRefused { status: number; code: string; message: string }
+
+type Reply = { readonly status: number; readonly body: object }
+
+const invalid = (what: string) => new RouteRefused({ status: 400, code: "TELEGRAM_INVALID_REQUEST", message: `The ${what} request is not well formed.` })
+
+effect function bodyOf<A, I>(schema: Schema.Codec<A, I>, input: RouteInput, what: string): A!RouteRefused {
+  return (Schema.decodeUnknownEffect(schema, strict)(input.body ?? {}) catch effect () => { throw invalid(what) })
+}
+
+function queryText(input: RouteInput, key: string): string {
+  return input.query.get(key)?.trim() ?? ""
+}
+
+effect function chatQuery(input: RouteInput, key: string, required: boolean): string!RouteRefused {
+  const chat = queryText(input, key)
+  if (chat === "" && !required) return ""
+  return (Schema.decodeUnknownEffect(Chat)(chat) catch effect () => { throw invalid(key) })
+}
+
+effect function limitQuery(input: RouteInput): number!RouteRefused {
+  const text = queryText(input, "limit")
+  if (text === "") return 25
+  const limit = Number(text)
+  if (!/^[1-9][0-9]{0,2}$/.test(text) || limit > 100) throw invalid("limit")
+  return limit
+}
+
+function answer<A extends object>(work: A!(RouteRefused | TelegramAccountRefused | ProposalRefused)): Promise<Reply> {
+  return runPromise(Effect.match(work, {
+    onFailure: (failure) => ({ status: failure.status, body: { error: { code: failure.code, message: failure.message } } }),
+    onSuccess: (body) => ({ status: 200, body }),
+  }))
+}
+
+export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramAgent): LocalRoute[] {
+  const signIn = (path: string, step: (input: RouteInput) => SignInStep!RouteRefused): LocalRoute => ({
+    method: "POST", path: `${telegramAccountRoot}/sign-in/${path}`, maxBodyBytes: 1024,
+    handler: (input) => answer(effect { return try account.signIn(try step(input)) }),
+  })
+  return [
+    {
+      method: "GET", path: `${telegramAccountRoot}/status`,
+      handler: () => answer(effect {
+        try account.restore()
+        return try account.status()
+      }),
+    },
+    signIn("phone", effect (input) => ({ kind: "phone", phone: (try bodyOf(PhoneBody, input, "phone")).phone })),
+    signIn("resend", effect (input) => { try bodyOf(Empty, input, "resend"); return { kind: "resend" } }),
+    signIn("code", effect (input) => ({ kind: "code", code: (try bodyOf(CodeBody, input, "code")).code })),
+    signIn("password", effect (input) => ({ kind: "password", password: (try bodyOf(PasswordBody, input, "password")).password })),
+    signIn("qr", effect (input) => { try bodyOf(Empty, input, "QR"); return { kind: "qr" } }),
+    signIn("back", effect (input) => { try bodyOf(Empty, input, "back"); return { kind: "back" } }),
+    { method: "POST", path: `${telegramAccountRoot}/sign-out`, maxBodyBytes: 64, handler: () => answer(account.signOut()) },
+    {
+      method: "GET", path: `${telegramAccountRoot}/chats`,
+      handler: (input) => answer(effect {
+        const filterText = queryText(input, "filter")
+        const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(FilterWire)(filterText) catch effect () => { throw invalid("filter") })
+        const folderText = queryText(input, "folder")
+        const folderId = folderText === "" ? 0 : Number(folderText)
+        if (filter === "folder" && (!Number.isSafeInteger(folderId) || folderId <= 0)) throw invalid("folder")
+        return try account.chats({ filter, folderId, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
+      }),
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/history`,
+      handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), queryText(input, "cursor").slice(0, 256), try limitQuery(input)) }),
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/search`,
+      handler: (input) => answer(effect {
+        const text = queryText(input, "query").slice(0, 256)
+        if (text === "") throw invalid("search")
+        return try account.search(text, try chatQuery(input, "chat", false), queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/send`, maxBodyBytes: 16_384,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(SendBody, input, "send")
+        return try account.send(body.chat, body.text, body.key, body.replyTo ?? 0)
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/edit`, maxBodyBytes: 16_384,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(EditBody, input, "edit")
+        return try account.edit(body.chat, body.message, body.text)
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/delete`, maxBodyBytes: 4096,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(DeleteBody, input, "delete")
+        return try account.remove(body.chat, body.messages)
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/react`, maxBodyBytes: 1024,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(ReactBody, input, "react")
+        return try account.react(body.chat, body.message, body.emoji)
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/read`, maxBodyBytes: 1024,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(ReadBody, input, "read")
+        return try account.markRead(body.chat, body.upTo)
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/mute`, maxBodyBytes: 1024,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(MuteBody, input, "mute")
+        return try account.mute(body.chat, body.muted)
+      }),
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/resolve`,
+      handler: (input) => answer(effect {
+        const name = queryText(input, "name").slice(0, 64)
+        if (name === "") throw invalid("resolve")
+        const found = try account.resolve(name)
+        if (found === undefined) throw new RouteRefused({ status: 404, code: "TELEGRAM_NOT_FOUND", message: "No Telegram user has that name." })
+        return found.person
+      }),
+    },
+    { method: "GET", path: `${telegramAccountRoot}/contacts`, handler: () => answer(effect { return [...(try account.contacts())] }) },
+    {
+      method: "POST", path: `${telegramAccountRoot}/front`, maxBodyBytes: 256,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(FrontBody, input, "front chat")
+        try account.front(body.chat)
+        return { chat: body.chat }
+      }),
+    },
+    { method: "GET", path: `${telegramAccountRoot}/proposals`, handler: () => answer(agent.pending()) },
+    {
+      method: "POST", path: `${telegramAccountRoot}/proposals/approve`, maxBodyBytes: 256,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(ApproveBody, input, "approve")
+        return try agent.approve(body.id, body.revision)
+      }),
+    },
+    {
+      method: "POST", path: `${telegramAccountRoot}/proposals/decline`, maxBodyBytes: 256,
+      handler: (input) => answer(effect {
+        const body = try bodyOf(DeclineBody, input, "decline")
+        return try agent.decline(body.id)
+      }),
+    },
+  ]
+}

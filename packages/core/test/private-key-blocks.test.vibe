@@ -1,0 +1,105 @@
+/**
+ * Covers the private-key spans of `detectPii` for blocks that end without their END
+ * marker: the span must cover the key material and stop where the key material stops,
+ * leaving trailing prose, follow-up questions, and neighbouring blocks outside. The
+ * detectors and `SecretSwapSession` run for real (deterministic, no mocks).
+ * spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work";
+ * spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
+ */
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { detectPii, SecretSwapSession } from "../src/index.vibe"
+
+const rsaBody = [
+  "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7",
+  "wJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJ",
+].join("\n")
+
+const openSshBody = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB"
+
+const spans = (text: string) => detectPii(text).map((m) => [m.kind, m.value])
+
+it.effect('detectPii keeps a private key block that ends without its END marker (spec/core/secretSession.md, "Every new secret has one stable placeholder in its session")', effect () => {
+  const rsaUnterminated = `-----BEGIN RSA PRIVATE KEY-----\n${rsaBody}\n`
+  assert.deepStrictEqual(spans(rsaUnterminated), [["private-key", rsaUnterminated.trimEnd()]])
+
+  const pgpUnterminated = `-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2.4\n\n${rsaBody}\n=FroM`
+  assert.deepStrictEqual(spans(pgpUnterminated), [["pgp-private-key", pgpUnterminated]])
+
+  const twoOpenBlocks = [
+    "-----BEGIN PRIVATE KEY-----",
+    rsaBody,
+    "-----BEGIN OPENSSH PRIVATE KEY-----",
+    openSshBody,
+  ].join("\n")
+  assert.deepStrictEqual(spans(twoOpenBlocks), [
+    ["private-key", `-----BEGIN PRIVATE KEY-----\n${rsaBody}`],
+    ["private-key", `-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}`],
+  ])
+
+  const crlfOpen = `-----BEGIN PRIVATE KEY-----\r\n${rsaBody}\r\n`
+  assert.deepStrictEqual(spans(crlfOpen), [["private-key", `-----BEGIN PRIVATE KEY-----\r\n${rsaBody}`]])
+
+  const encryptedPemHeaders = `-----BEGIN PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0123456789ABCDEF\n\n${rsaBody}`
+  assert.deepStrictEqual(spans(encryptedPemHeaders), [["private-key", encryptedPemHeaders]])
+})
+
+it.effect("detectPii stops an unterminated private key span where the key material stops", effect () => {
+  const questionThenKey = `can you check why ssh rejects this key?\n-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}\n${openSshBody}`
+  assert.deepStrictEqual(spans(questionThenKey), [
+    ["private-key", `-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}\n${openSshBody}`],
+  ])
+
+  const keyThenBlankLineThenQuestion = `-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}\n${openSshBody}\n\nWhy does this key fail to load on build-7?`
+  assert.deepStrictEqual(spans(keyThenBlankLineThenQuestion), [
+    ["private-key", `-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}\n${openSshBody}`],
+  ])
+
+  const keyThenQuestion = `-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}\nWhy does this key fail to load on build-7?`
+  assert.deepStrictEqual(spans(keyThenQuestion), [
+    ["private-key", `-----BEGIN OPENSSH PRIVATE KEY-----\n${openSshBody}`],
+  ])
+
+  const openThenProseThenClosed = [
+    "-----BEGIN RSA PRIVATE KEY-----",
+    rsaBody,
+    "the first key is for staging",
+    "-----BEGIN EC PRIVATE KEY-----",
+    openSshBody,
+    "-----END EC PRIVATE KEY-----",
+  ].join("\n")
+  assert.deepStrictEqual(spans(openThenProseThenClosed), [
+    ["private-key", `-----BEGIN RSA PRIVATE KEY-----\n${rsaBody}`],
+    ["private-key", `-----BEGIN EC PRIVATE KEY-----\n${openSshBody}\n-----END EC PRIVATE KEY-----`],
+  ])
+
+  const closedWithTrailingProse = `-----BEGIN EC PRIVATE KEY-----\n${openSshBody}\n-----END EC PRIVATE KEY-----\nsaved to ~/.ssh/id_ec`
+  assert.deepStrictEqual(spans(closedWithTrailingProse), [
+    ["private-key", `-----BEGIN EC PRIVATE KEY-----\n${openSshBody}\n-----END EC PRIVATE KEY-----`],
+  ])
+})
+
+it.effect("detectPii leaves a BEGIN marker with no key data alone", effect () => {
+  const markerInsideSentence =
+    "the file starts with -----BEGIN PRIVATE KEY-----, then the base64 body, then the END line. My deploy host is build-7 and the job id is 4471. Why does openssl say no start line?"
+  assert.deepStrictEqual(spans(markerInsideSentence), [])
+
+  const markerThenProse = "-----BEGIN RSA PRIVATE KEY-----\ncopy the rest from the vault"
+  assert.deepStrictEqual(spans(markerThenProse), [])
+
+  assert.deepStrictEqual(spans("the file starts with the -----BEGIN marker line and nothing else"), [])
+
+  const headerLikeProse = `-----BEGIN OPENSSH PRIVATE KEY-----\n${"Host: build-7\r\n\r\n".repeat(40)}why does this fail?`
+  assert.deepStrictEqual(spans(headerLikeProse), [])
+})
+
+it.effect('SecretSwapSession swaps and restores a private key block that ends without its END marker (spec/core/secretSession.md, "Every new secret has one stable placeholder in its session")', effect () => {
+  const session = new SecretSwapSession()
+  const input = `deploy key:\n-----BEGIN RSA PRIVATE KEY-----\n${rsaBody}\nsaved to ~/.ssh/id_rsa`
+  const swapped = try Effect.try(() => session.substituteText(input))
+  assert.strictEqual(swapped.includes(rsaBody.split("\n")[0] ?? ""), false, swapped)
+  assert.strictEqual(swapped.startsWith("deploy key:\n"), true, swapped)
+  assert.strictEqual(swapped.endsWith("\nsaved to ~/.ssh/id_rsa"), true, swapped)
+  assert.strictEqual(try Effect.try(() => session.restoreText(swapped)), input)
+  assert.strictEqual(try Effect.try(() => session.substituteText(input)), swapped)
+})

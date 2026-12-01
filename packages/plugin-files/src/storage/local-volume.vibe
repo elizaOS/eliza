@@ -31,6 +31,11 @@ function journalIds(files: readonly string[]): string[] {
   return files.filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -".json".length)).filter((id) => localTrashId.test(id))
 }
 
+function nonTrashPath(raw: string): string | undefined {
+  const path = validPath(raw)
+  return path !== undefined && path.split("/")[0] !== TRASH ? path : undefined
+}
+
 export function localVolume(root: string, name = "Internal storage") {
   return Layer.effect(FilesVolume, effect {
     const fs = try FileSystem.FileSystem
@@ -272,14 +277,16 @@ export function localVolume(root: string, name = "Internal storage") {
         return target
       },
       effect rename(path, newName) {
-        const source = validPath(path)
+        const source = nonTrashPath(path)
         const valid = validName(newName)
         const target = source === undefined || valid === undefined ? undefined : joinPath(parentOf(source), valid)
-        const sourceFound = source !== undefined && (try entry(source)) !== undefined
+        const sourceLinked = source !== undefined && (try promise(() => linked(at(source))))
+        const sourceFound = source !== undefined && !sourceLinked && (try entry(source)) !== undefined
         const targetIsLink = target !== undefined && (try promise(() => linked(at(target))))
         const targetExists = target !== undefined && (try exists(at(target)))
-        const targetSameFile = targetExists && source !== undefined && target !== undefined && (try identity(source)) === (try identity(target))
-        const facts = { nameValid: valid !== undefined && !valid.startsWith("."), sourceFound, targetIsLink, targetExists, targetSameFile, renamed: false }
+        const sourceIdentity = sourceFound ? try identity(source) : undefined
+        const targetSameFile = targetExists && sourceIdentity !== undefined && target !== undefined && sourceIdentity === (try identity(target))
+        const facts = { nameValid: source !== undefined && !sourceLinked && valid !== undefined && !valid.startsWith("."), sourceFound, targetIsLink, targetExists, targetSameFile, renamed: false }
         if (renameOutcome({ ...facts, renamed: true }) !== "Renamed" || source === undefined || target === undefined) {
           const outcome = renameOutcome(facts)
           throw refused(outcome === "Collision" ? "exists" : outcome === "RenameMissing" ? "missing" : outcome === "RenameInvalid" ? "invalid" : "failed", "The file was not renamed")

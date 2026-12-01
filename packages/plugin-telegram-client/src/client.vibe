@@ -1,0 +1,115 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
+import {
+  AccountEventWire, ChangeWire, ChatPageWire, DecisionWire, MessagePageWire, MuteWire, PersonWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire,
+  type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status,
+} from "./wire.schema.vibe"
+
+export const telegramAccountRoot = "/api/telegram/account"
+export const telegramAccountEvent = "telegram:account"
+export const telegramAccountFeed = "module"
+
+export interface TelegramAccountReply {
+  readonly status: number
+  readonly body: unknown
+}
+
+export interface TelegramAccountTransport {
+  request(method: "GET" | "POST", path: string, body?: unknown): TelegramAccountReply!TelegramAccountUnreachable
+}
+
+export error TelegramAccountUnreachable { reason: string }
+export error TelegramAccountRefused { status: number; code: string; message: string }
+export error TelegramAccountInvalid { path: string }
+
+export type TelegramAccountFailure = TelegramAccountUnreachable | TelegramAccountRefused | TelegramAccountInvalid
+
+schema RefusalReason { readonly code: string; readonly message: string }
+schema Refusal { readonly error: RefusalReason }
+const decodeRefusal = Schema.decodeUnknownOption(Refusal)
+
+function query(entries: Readonly<Record<string, string | number | undefined>>): string {
+  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [[name, String(value)]])
+  return pairs.length === 0 ? "" : `?${new URLSearchParams(pairs).toString()}`
+}
+
+export interface ChatQuery {
+  readonly filter?: ChatFilter
+  readonly folderId?: number
+  readonly query?: string
+  readonly cursor?: string
+  readonly limit?: number
+}
+
+export interface TelegramAccountClient {
+  status(): Status!TelegramAccountFailure
+  sendPhone(phone: string): Status!TelegramAccountFailure
+  resendCode(): Status!TelegramAccountFailure
+  verifyCode(code: string): Status!TelegramAccountFailure
+  checkPassword(password: string): Status!TelegramAccountFailure
+  qr(): Status!TelegramAccountFailure
+  backToPhone(): Status!TelegramAccountFailure
+  signOut(): Status!TelegramAccountFailure
+  chats(query: ChatQuery): ChatPage!TelegramAccountFailure
+  history(chat: string, cursor?: string, limit?: number): MessagePage!TelegramAccountFailure
+  search(text: string, chat?: string, cursor?: string, limit?: number): SearchPage!TelegramAccountFailure
+  send(chat: string, text: string, key: string, replyTo?: number): Change!TelegramAccountFailure
+  edit(chat: string, message: number, text: string): Change!TelegramAccountFailure
+  remove(chat: string, messages: readonly number[]): Change!TelegramAccountFailure
+  react(chat: string, message: number, emoji: string): Change!TelegramAccountFailure
+  markRead(chat: string, upTo: number): Marked!TelegramAccountFailure
+  mute(chat: string, muted: boolean): Muted!TelegramAccountFailure
+  resolve(name: string): Person!TelegramAccountFailure
+  contacts(): (readonly Person[])!TelegramAccountFailure
+  front(chat: string): void!TelegramAccountFailure
+  proposals(): Proposals!TelegramAccountFailure
+  approve(id: number, revision: number): typeof DecisionWire.Type!TelegramAccountFailure
+  decline(id: number): typeof DecisionWire.Type!TelegramAccountFailure
+}
+
+export function telegramAccountClient(transport: TelegramAccountTransport): TelegramAccountClient {
+  effect function call<A, I>(schema: Schema.Codec<A, I>, method: "GET" | "POST", path: string, body?: unknown): A!TelegramAccountFailure {
+    const reply = try transport.request(method, `${telegramAccountRoot}${path}`, body)
+    if (reply.status < 200 || reply.status >= 300) {
+      const refusal = decodeRefusal(reply.body)
+      throw new TelegramAccountRefused({ status: reply.status, code: Option.isSome(refusal) ? refusal.value.error.code : "TELEGRAM_REFUSED", message: Option.isSome(refusal) ? refusal.value.error.message : "" })
+    }
+    return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
+  }
+  const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
+  return {
+    status: () => call(StatusWire, "GET", "/status"),
+    sendPhone: (phone) => status("/sign-in/phone", { phone }),
+    resendCode: () => status("/sign-in/resend"),
+    verifyCode: (code) => status("/sign-in/code", { code }),
+    checkPassword: (password) => status("/sign-in/password", { password }),
+    qr: () => status("/sign-in/qr"),
+    backToPhone: () => status("/sign-in/back"),
+    signOut: () => status("/sign-out"),
+    chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
+    history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
+    search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
+    send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
+    edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message, text }),
+    remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
+    react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
+    markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
+    mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
+    resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
+    contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
+    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
+    proposals: () => call(ProposalsWire, "GET", "/proposals"),
+    approve: (id, revision) => call(DecisionWire, "POST", "/proposals/approve", { id, revision }),
+    decline: (id) => call(DecisionWire, "POST", "/proposals/decline", { id }),
+  }
+}
+
+const ModuleFrame = Schema.Struct({ stream: Schema.Literal(telegramAccountEvent), payload: Schema.Unknown })
+
+export function readAccountEvent(frame: unknown): AccountEvent | undefined {
+  const event = Schema.decodeUnknownOption(ModuleFrame)(frame)
+  return Option.isSome(event) ? Option.getOrUndefined(Schema.decodeUnknownOption(AccountEventWire)(event.value.payload)) : undefined
+}
+
+export function telegramChatDeepLink(chat: string): string {
+  return `/telegram/chats/${chat}`
+}

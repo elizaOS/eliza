@@ -37,25 +37,28 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 
 ### A request needs an active account and sufficient funding for its quote
 
-Only a signed-in caller is served, and the deployment checks funding against
-the quote before contacting a provider. A standalone deployment reserves a
-hold covering the quote in its ledger and marks it dispatched before making
-the call. A cache-backed deployment reads account standing and its funding
-lane from the cached grant and requires an active funding lease. An
-account-funded call reserves a hold covering the quote against that lease.
-An active complimentary grant can sponsor inference with the deployment as
-the payer, using no organization allowance or credits. Both lanes record
-the [shared dispatch receipt](./shared/metering.md) before making the call.
-The cache-backed ledger reconciles actual usage asynchronously. For
-account-funded calls, a paid period uses its remaining
-[allowance](./billing/allowance.md) before the account's
-[funded credits](./billing/funds.md). Other readable plans use funded
-credits. An `Idempotency-Key` UUID or the request ID identifies the chat
-within its organization. A repeated key
-returns `409 already_dispatched` without sending or charging another call. The chat
+The deployment authenticates the caller and checks funding against the
+quote before contacting a provider. Read-only Workers check cached funding,
+limits and replay state in one read. Eligible requests can reach the provider
+concurrently. Their responses finish independently of account validation and
+usage recording.
+
+A database-backed deployment reserves a hold covering the quote in its ledger and
+marks it dispatched before making the call. A Worker with durable reservations
+reads the cached grant and requires an active funding lease. An account-funded
+call reserves a hold covering the quote against that lease. An active
+complimentary grant can sponsor inference with the deployment as payer, using
+no organization allowance or credits. Both durable funding lanes record the
+[shared dispatch receipt](./shared/metering.md) before making the call. The
+ledger reconciles actual usage asynchronously. For account-funded calls, a paid
+period uses its remaining [allowance](./billing/allowance.md) before the
+account's [funded credits](./billing/funds.md). Other readable plans use funded
+credits. An `Idempotency-Key` UUID or the request ID identifies the chat within
+its organization. A repeated key returns `409 already_dispatched` once
+admission can see its replay record. The chat
 request is bounded to 256 KiB and a listed model and prompt are priced before
-the hold is reserved. Model prices and reported token counts follow the
-[model catalog](./services/models.md).
+dispatch. The hold model below describes reservation-backed admission. Model
+prices and reported token counts follow the [model catalog](./services/models.md).
 
 ```quint
 pure def mayDispatchFundedRequest(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
@@ -75,9 +78,10 @@ with one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
 refusal and is charged nothing. A truncated or unreadable stream sends one
 error frame and then `[DONE]`.
-A call that was never dispatched releases its hold uncharged. A durable
-dispatch with a confirmed unsent request settles at zero. The original hold
-settles once. A finished answer or failed provider exchange settles at the
+On deployments that reserve a hold, a call that was never dispatched releases
+the hold uncharged. A durable dispatch with a confirmed unsent request settles
+at zero. The original hold settles once. A finished answer or failed provider
+exchange settles at the
 billed cost when usable counts were reported, or at the quote when no usable
 report arrived. A caller disconnect releases the provider connection and is
 billed the greater of quoted and reported input tokens, plus the output
@@ -309,8 +313,8 @@ deployment from a Worker").
 
 The Cloud binds consent to the signed-in account and its current credential,
 and consumes the consent once to admit a bounded speech window. An approved
-complimentary account can exceed the daily speech cap. Each window still
-counts toward the day and has two funded provider receipts. Signing out or
+complimentary account can exceed the daily speech cap. A recorded window
+counts toward the day and records the cost of both provider directions. Signing out or
 revoking that device credential prevents an unopened window from starting. Provider connections open only after the
 relay consumes the window credential. A session reaches its deadline,
 closes on request, and cannot open again.
@@ -325,8 +329,9 @@ pure def canOpenCloudSpeech(credentialMatches: bool, windowOpen: bool, alreadyOp
 
 ### A speech window bounds the audio and text sent to providers
 
-The service reserves funds at the deployment's reviewed provider rate before
-admitting the window. A window allows at most sixty seconds of 16 kHz mono
+A window checks both directional quotes at the reviewed provider rates.
+Reservation-backed deployments hold the funds at admission. Read-only Workers
+check observed funding at admission and record usage after the window ends. A window allows at most sixty seconds of 16 kHz mono
 PCM16, 4,096 text characters and eight MiB of generated audio. The relay
 records the PCM and text attempted with the providers. The metering owner
 settles a confirmed outcome as measured and an uncertain one at its quote.
@@ -347,8 +352,8 @@ pure def cloudSpeechUsageFits(pcmBytes: int, textCharacters: int, outputBytes: i
 The service parses the upload and prepares the provider's multipart body
 before entering the funded-call path. A preparation failure returns a typed
 unavailable answer without reserving funding or contacting a provider. A
-prepared call still needs the current authenticated account, a fresh hold
-and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
+prepared call still needs an eligible account. Reservation-backed admission
+also requires a fresh hold and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
 starts when the service runs the prepared provider request.
 
 Discovered during boundary review: building the multipart body after marking

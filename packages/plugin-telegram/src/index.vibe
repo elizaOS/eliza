@@ -165,3 +165,12 @@ class TelegramConnector extends Service {
 
 export const telegramPlugin: Plugin = { name: "@elizaos/plugin-telegram", description: "Telegram connector", services: [TelegramConnector] }
 export default telegramPlugin
+
+export {
+  configuredTelegramApi, telegramAccountModule, telegramAccountModuleName, telegramAccountModuleWith, telegramAccountServiceType, type TelegramAccountOptions,
+} from "./account/module.vibe"
+export {
+  telegramAccountProviderName, telegramContext, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName,
+} from "./account/agent.vibe"
+export { mtcuteTelegram, type TelegramApp } from "./account/mtproto.vibe"
+export { troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type IncomingUpdate, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./account/api.vibe"

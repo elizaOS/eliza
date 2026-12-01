@@ -1,0 +1,125 @@
+# Slack accounts
+
+The owner's own Slack accounts, held by the agent: one account in each
+workspace the owner signs in to, beside the bot installation of
+[Slack](./index.md). The agent asks Slack for user scopes only, through
+OAuth 2 with PKCE, keeps the user token and its refresh token where only it
+can read them, and never writes either to a log. A workspace is named by
+its team, so the account in a workspace is found by the team and never by a
+fixed name.
+
+The device takes part in one step: it opens Slack's consent page at the
+address the agent built, and hands the code and state Slack returned to the
+agent. The model counts nonces, teams, users and credentials as numbers;
+a credential is the revision of the token pair kept for a workspace.
+
+## Story: Connect my Slack account in each of my workspaces
+
+> As the owner, I want to sign in to Slack once per workspace, from my
+> device, so that the agent can read and write as me in each workspace I
+> chose, and nowhere else.
+
+### A sign-in waits ten minutes for its code, and only a pending sign-in's code is exchanged, once
+
+The agent starts a sign-in with a new nonce, sent to Slack as the state
+of the consent page. When the device returns a code, its state must name
+a sign-in that is still pending and less than ten minutes old; the agent
+then exchanges the code once and the sign-in stops being pending, so the
+same state returned again is refused. A sign-in older than ten minutes is
+dropped when the next one starts. At most eight sign-ins wait at once.
+
+```quint
+type SlackTokenKind = SlackUserToken | SlackBotToken | SlackAppToken
+type SlackAccounts = { waiting: Set[int], startedAt: int -> int, exchanging: Set[int], spent: Set[int], teams: Set[int], userOf: int -> int, credentialOf: int -> int, credentials: int }
+type SlackAccountsEffect = ExchangeSlackCode({ nonce: int }) | RevokeSlackToken({ team: int, credential: int })
+type SlackAccountsStep = { state: SlackAccounts, out: List[SlackAccountsEffect] }
+pure val slackSignInSeconds = 600
+pure val slackSignInsWaiting = 8
+pure val initial: SlackAccounts = { waiting: Set(), startedAt: Map(), exchanging: Set(), spent: Set(), teams: Set(), userOf: Map(), credentialOf: Map(), credentials: 0 }
+pure val nonceValues = Set(1, 2)
+pure val atValues = Set(0, 1, 700)
+pure val teamValues = Set(1, 2)
+pure val userValues = Set(1, 2)
+pure val credentialValues = Set(1, 2, 3)
+pure val weight_codeReturned = 3
+pure val weight_granted = 3
+pure def slackSignInLive(s: SlackAccounts, nonce: int, at: int): bool = s.waiting.contains(nonce) and s.startedAt.keys().contains(nonce) and s.startedAt.get(nonce) <= at and at < s.startedAt.get(nonce) + slackSignInSeconds
+pure def slackLiveSignIns(s: SlackAccounts, at: int): Set[int] = s.waiting.filter(n => s.startedAt.keys().contains(n) and at < s.startedAt.get(n) + slackSignInSeconds)
+pure def canBeginSignIn(s: SlackAccounts, nonce: int, at: int): bool = nonce > 0 and at >= 0 and not(s.spent.contains(nonce)) and not(s.exchanging.contains(nonce)) and not(s.waiting.contains(nonce)) and slackLiveSignIns(s, at).size() < slackSignInsWaiting
+pure def beginSignIn(s: SlackAccounts, nonce: int, at: int): SlackAccounts = { ...s, waiting: slackLiveSignIns(s, at).union(Set(nonce)), startedAt: s.startedAt.put(nonce, at) }
+pure def canCodeReturned(s: SlackAccounts, nonce: int, at: int): bool = slackSignInLive(s, nonce, at)
+pure def codeReturned(s: SlackAccounts, nonce: int, at: int): SlackAccountsStep = { state: { ...s, waiting: s.waiting.exclude(Set(nonce)), exchanging: s.exchanging.union(Set(nonce)), spent: s.spent.union(Set(nonce)) }, out: List(ExchangeSlackCode({ nonce: nonce })) }
+pure def canExchangeFailed(s: SlackAccounts, nonce: int): bool = s.exchanging.contains(nonce)
+pure def exchangeFailed(s: SlackAccounts, nonce: int): SlackAccounts = { ...s, exchanging: s.exchanging.exclude(Set(nonce)) }
+pure def stepSlackExchangesOnlyAPendingSignInOnce(before: SlackAccounts, after: SlackAccounts, out: List[SlackAccountsEffect]): bool = out.every(e => match e { | ExchangeSlackCode(x) => before.waiting.contains(x.nonce) and not(before.spent.contains(x.nonce)) and after.spent.contains(x.nonce) and not(after.waiting.contains(x.nonce)) | RevokeSlackToken(r) => before.teams.contains(r.team) and before.credentialOf.getOr(r.team, 0) == r.credential and not(after.teams.contains(r.team)) })
+pure def alwaysSlackSpentSignInsStaySpent(s: SlackAccounts): bool = s.exchanging.subseteq(s.spent) and s.waiting.forall(n => not(s.spent.contains(n)))
+pure def sometimesSlackCodeExchanging(s: SlackAccounts): bool = s.exchanging.size() > 0
+```
+
+### Only a user token connects a workspace, as one account per team
+
+The exchange answers with the team, the user and the token Slack issued.
+A user token (`xoxp-` or `xoxe.xoxp-`) connects that team's account: a new
+team adds an account, and the team already connected gets the new token in
+place of the old one, so a workspace never holds two accounts. A bot or
+app token connects nothing, and its sign-in ends as refused. Every
+connected workspace has a user and a credential, and a credential is
+never reused: credentials are counted up from zero.
+
+```quint
+pure def canGranted(s: SlackAccounts, nonce: int, team: int, user: int, kind: SlackTokenKind): bool = s.exchanging.contains(nonce) and team > 0 and user > 0 and kind == SlackUserToken
+pure def granted(s: SlackAccounts, nonce: int, team: int, user: int, kind: SlackTokenKind): SlackAccounts = { ...s, exchanging: s.exchanging.exclude(Set(nonce)), teams: s.teams.union(Set(team)), userOf: s.userOf.put(team, user), credentialOf: s.credentialOf.put(team, s.credentials + 1), credentials: s.credentials + 1 }
+pure def canGrantRefused(s: SlackAccounts, nonce: int, kind: SlackTokenKind): bool = s.exchanging.contains(nonce) and kind != SlackUserToken
+pure def grantRefused(s: SlackAccounts, nonce: int, kind: SlackTokenKind): SlackAccounts = { ...s, exchanging: s.exchanging.exclude(Set(nonce)) }
+pure def slackHolds(s: SlackAccounts, team: int): bool = s.teams.contains(team) and s.userOf.keys().contains(team) and s.credentialOf.keys().contains(team) and s.userOf.get(team) > 0 and s.credentialOf.get(team) > 0 and s.credentialOf.get(team) <= s.credentials
+pure def alwaysSlackConnectedWorkspacesHoldACredential(s: SlackAccounts): bool = s.credentials >= 0 and s.teams.forall(team => slackHolds(s, team))
+pure def stepSlackConnectsOnlyByAUserGrant(before: SlackAccounts, via: str, after: SlackAccounts): bool = after.teams.subseteq(before.teams) or via == "granted"
+pure def stepSlackCredentialsOnlyGrow(before: SlackAccounts, after: SlackAccounts): bool = after.credentials >= before.credentials
+pure def sometimesSlackTwoWorkspaces(s: SlackAccounts): bool = s.teams.size() >= 2
+pure val eval_witness_sometimesSlackTwoWorkspaces = (("beginSignIn", 1, 0), ("codeReturned", 1, 1), ("granted", 1, 1, 1, SlackUserToken), ("beginSignIn", 2, 1), ("codeReturned", 2, 1), ("granted", 2, 2, 1, SlackUserToken))
+```
+
+### A rotated token replaces the credential it was refreshed from, and nothing else
+
+Slack's user tokens expire and are refreshed with the refresh token kept
+beside them, which Slack rotates. A refreshed pair replaces the
+workspace's credential only when the refresh started from the credential
+still held, so a refresh that raced a newer sign-in changes nothing.
+
+```quint
+pure def canRotated(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
+pure def rotated(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, credentialOf: s.credentialOf.put(team, s.credentials + 1), credentials: s.credentials + 1 }
+pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => s.credentialOf.keys().contains(team) and s.credentialOf.get(team) >= 2)
+```
+
+### Signing out revokes the token, and a revoked or expired token ends its account
+
+Signing out of a workspace removes the held account before asking Slack
+to revoke its access token. It sends no refresh request and reports
+whether Slack confirmed revocation. A sign-out for an older credential
+leaves the replacement account connected. When Slack answers that the token was revoked
+or expired, or refuses its refresh token, the account of that credential
+ends without another call to Slack; an answer about an older credential
+changes nothing. A rate limit, an unreachable Slack and an answer from the
+host's relays rather than Slack end nothing.
+
+```quint
+pure def canSignOut(s: SlackAccounts, team: int, credential: int): bool = canRotated(s, team, credential)
+pure def signOut(s: SlackAccounts, team: int, credential: int): SlackAccountsStep = { state: { ...s, teams: s.teams.exclude(Set(team)) }, out: List(RevokeSlackToken({ team: team, credential: credential })) }
+pure def canCredentialEnded(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
+pure def credentialEnded(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, teams: s.teams.exclude(Set(team)) }
+pure def sometimesSlackSignedOutAgain(s: SlackAccounts): bool = s.teams.size() == 0 and s.credentials > 0
+```
+
+### Slack's agent actions are offered exactly while a workspace is connected
+
+The agent's actions that list, read, search and send Slack messages, and
+its note of the connected workspaces, exist for a turn only while at
+least one workspace is connected. Signing out of the last workspace, or
+the end of its token, takes them away.
+
+```quint
+pure def slackActionsOffered(s: SlackAccounts): bool = s.teams.size() > 0
+pure def stepSlackActionsLeaveWithTheLastWorkspace(before: SlackAccounts, after: SlackAccounts): bool = after.teams.size() == 0 implies not(slackActionsOffered(after))
+pure def sometimesSlackActionsOffered(s: SlackAccounts): bool = slackActionsOffered(s)
+```

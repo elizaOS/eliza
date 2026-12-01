@@ -34,6 +34,7 @@ import {
   fileEffectReceipt,
   fileMutationResult,
   isAbsolutePath,
+  isUncPath,
   pathRelative,
   redactShellText,
   sha256Hex,
@@ -229,7 +230,7 @@ function globToRegExp(pattern: string): RegExp {
 
 function unsafeGlobPattern(pattern: string): string | undefined {
   if (pattern.includes("\0")) return "glob pattern contains NUL byte"
-  if (isAbsolutePath(pattern)) return "glob pattern must be relative"
+  if (isAbsolutePath(pattern) || isUncPath(pattern) || /^[A-Za-z]:/.test(pattern)) return "glob pattern must be relative"
   if (pattern.split(/[\\/]/).includes("..")) return "glob pattern cannot traverse parent directories"
   return undefined
 }

@@ -2,6 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { openStt, openTts, prepareTranscription, synthesize, timedFrames } from "../src/providers/speech.vibe"
 import { FetchHttpClient } from "effect/http"
+import { refused as accessRefusal } from "../src/http/refusal.vibe"
 import { Deployment, deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { startFakeServer } from "./support/fakes.ts"
 import { pcmChunkBytes, speechFake, spokenTranscript, synthesizedAudio } from "./support/fake-speech.ts"
@@ -19,6 +20,12 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
       const settings = (try Deployment).settings.speech
       if (settings === undefined) return undefined
       const synthesis = { text: "Hello there", voiceId: "voice-1", modelId: "model-1", format: "mp3" as const, speed: 1, applyTextNormalization: "auto" as const }
+      const expired = Effect.fail(accessRefusal("AuthenticationRequired", "CredentialUnknown"))
+      const deniedRaw = try failureTag(synthesize(settings, synthesis, false, expired))
+      const deniedTimed = try failureTag(synthesize(settings, synthesis, true, expired))
+      const deniedUpload = try prepareTranscription(settings, { audio: new Uint8Array([5]), mimeType: "audio/wav" })
+      const deniedStt = try failureTag(deniedUpload(expired))
+      const beforeProviderStart = { refusals: [deniedRaw, deniedTimed, deniedStt], requests: fake.synthesized.length + fake.transcribed.length }
       const audio = Array.from(try Stream.runCollect(try synthesize(settings, synthesis, false)), (chunk) => [...chunk]).flat()
       const timed = Array.from(try Stream.runCollect(timedFrames(try synthesize(settings, { ...synthesis, previousText: "Before" }, true))))
       const heard = try Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2, 3, 4]), mimeType: "audio/wav", languageCode: "en-US" }), (start) => start(Effect.void))
@@ -41,6 +48,7 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
       try sync(() => fake.scriptRealtime({ kind: "refuse", status: 401 }))
       const badOpen = try failureTag(openStt())
       return {
+        beforeProviderStart,
         audio,
         timed: timed.map((frame) => frame.alignment?.characters.join("")),
         heard,
@@ -62,6 +70,7 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
       },
       {
         result: {
+          beforeProviderStart: { refusals: ["Refused", "Refused", "Refused"], requests: 0 },
           audio: Array.from(synthesizedAudio),
           timed: ["Hello ", "there"],
           heard: { transcript: spokenTranscript, durationMs: 2_500, words: spokenTranscript.split(" ").map((word, index) => ({ text: word, startMs: index * 400, endMs: index * 400 + 300 })) },

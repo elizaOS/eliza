@@ -1,0 +1,164 @@
+// spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/guardedStream.md, "Appending and releasing conserve every source character"
+import { assert, it } from "@effect/vitest"
+import { GuardedStreamScanner, PII_DETECTORS, PseudonymSession, SecretSwapSession, detectPii } from "../src/index.vibe"
+
+interface Sample {
+  readonly label: string
+  readonly kind: string
+  readonly text: string
+  readonly core?: string
+}
+
+const rsaBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7wJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJ"
+
+const githubToken = ["ghp", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("")
+const slackToken = [
+  "xoxb",
+  "-AbCdEfGhIjKlMnOpQrStUvWxYz",
+  "-AbCdEfGhIjKlMnOpQrStUvWxYz",
+  "-AbCdEfGhIjKlMnOpQrStUvWxYz",
+].join("")
+
+const samples: Sample[] = [
+  { label: "openai key", kind: "openai-key", text: "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUv" },
+  { label: "anthropic key", kind: "anthropic-key", text: "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-aBcDeFgHiJkLmNoPqRsTuVwXyZ" },
+  { label: "github token", kind: "github-token", text: githubToken },
+  { label: "stripe key", kind: "stripe-key", text: "sk_test_AbCdEfGhIjKlMnOpQrStUvWxYz0123" },
+  { label: "slack token", kind: "slack-token", text: slackToken },
+  { label: "aws access key", kind: "aws-access-key", text: "AKIAIOSFODNN7EXAMPLE" },
+  { label: "google api key", kind: "google-api-key", text: "AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz0123456" },
+  { label: "google refresh token", kind: "google-oauth-refresh-token", text: "1//0gAbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmnopqrstuv" },
+  { label: "telegram bot token", kind: "telegram-bot-token", text: "1234567890:AAEAbCdEfGhIjKlMnOpQrStUvWxYz012345" },
+  {
+    label: "slack webhook",
+    kind: "slack-webhook-url",
+    text: "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
+  },
+  { label: "stripe webhook secret", kind: "stripe-webhook-secret", text: "whsec_AbCdEfGhIjKlMnOpQrStUvWxYz012345" },
+  {
+    label: "jwt",
+    kind: "jwt",
+    text: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+  },
+  { label: "hex secret", kind: "hex-secret", text: "0x9f2c7e5a1b3d4f6a8c0e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f0a2c4e6b8d0f1a" },
+  {
+    label: "basic auth header",
+    kind: "basic-auth-header",
+    text: "Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQxMjM0",
+    core: "dXNlcm5hbWU6cGFzc3dvcmQxMjM0",
+  },
+  {
+    label: "url credentials",
+    kind: "url-credentials",
+    text: "https://alice:S3cretPass@files.example.com/report.pdf",
+    core: "alice:S3cretPass",
+  },
+  {
+    label: "pkcs8 private key",
+    kind: "private-key",
+    text: `-----BEGIN PRIVATE KEY-----\n${rsaBody}\n-----END PRIVATE KEY-----`,
+    core: rsaBody,
+  },
+  {
+    label: "unterminated private key before the next block",
+    kind: "private-key",
+    text: `-----BEGIN RSA PRIVATE KEY-----\n${rsaBody}\n-----BEGIN EC PRIVATE KEY-----\n${rsaBody}\n-----END EC PRIVATE KEY-----`,
+    core: rsaBody,
+  },
+  {
+    label: "pgp private key",
+    kind: "pgp-private-key",
+    text: `-----BEGIN PGP PRIVATE KEY BLOCK-----\n${rsaBody}\n-----END PGP PRIVATE KEY BLOCK-----`,
+    core: rsaBody,
+  },
+  { label: "wif private key", kind: "wif-private-key", text: "5HpjE2Hs7vjU4SN3YyPQCdhzCu92WoEeuE6PWNuiPyTu3ESGnzn" },
+  { label: "seed phrase", kind: "seed-phrase", text: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" },
+  { label: "credit card", kind: "credit-card", text: "4111 1111 1111 1111" },
+  { label: "ssn", kind: "ssn", text: "123-45-6789" },
+  { label: "iban", kind: "iban", text: "DE89370400440532013000" },
+  { label: "email", kind: "email", text: "alice.johnson@example.com" },
+  { label: "phone", kind: "phone", text: "+1 (415) 555-0134" },
+  { label: "mac address", kind: "mac-address", text: "01:23:45:67:89:ab" },
+  { label: "ipv4", kind: "ipv4", text: "192.168.1.25" },
+]
+
+const FRAGMENT_LENGTH = 8
+const CHAR_BY_CHAR_LIMIT = 120
+
+const framed = (sample: Sample) => `Here it is:\n${sample.text}\nthanks`
+
+const scan = (chunks: string[]) => effect {
+  const scanner = new GuardedStreamScanner({ secretSession: new SecretSwapSession({ stableKey: "guarded-stream-chunk-splits" }), piiSession: new PseudonymSession() })
+  let safe = ""
+  let visible = ""
+  for (const chunk of chunks) {
+    const output = try Effect.try(() => scanner.push(chunk))
+    safe += output.safe
+    visible += output.visible
+  }
+  const tail = try Effect.try(() => scanner.flush())
+  return { safe: safe + tail.safe, visible: visible + tail.visible }
+}
+
+const tokenChunks = (text: string) => text.split(/(?<=\s)/).filter((part) => part.length > 0)
+
+const charChunks = (text: string) => Array.from(text)
+
+const fragments = (value: string) => {
+  const parts: string[] = []
+  for (let start = 0; start + FRAGMENT_LENGTH <= value.length; start += 1) {
+    parts.push(value.slice(start, start + FRAGMENT_LENGTH))
+  }
+  return parts
+}
+
+const personalKinds = new Set(["email", "phone", "credit-card", "ssn", "iban", "mac-address"])
+
+const assertNoFragmentReleased = (safe: string, sensitive: string[]) => {
+  for (const value of sensitive) {
+    assert.strictEqual(safe.includes(value), false, `whole sensitive value reached the safe output: ${safe}`)
+    for (const fragment of fragments(value)) {
+      assert.strictEqual(safe.includes(fragment), false, `fragment "${fragment}" reached the safe output: ${safe}`)
+    }
+  }
+}
+
+const chunkings = (text: string) => {
+  const plans: { name: string, chunks: string[] }[] = []
+  for (let cut = 1; cut < text.length; cut += 1) {
+    plans.push({ name: `split at ${cut}`, chunks: [text.slice(0, cut), text.slice(cut)] })
+  }
+  plans.push({ name: "token boundaries", chunks: tokenChunks(text) })
+  if (text.length <= CHAR_BY_CHAR_LIMIT) plans.push({ name: "character by character", chunks: charChunks(text) })
+  return plans
+}
+
+it.effect("GuardedStreamScanner releases no fragment of a detected value at any chunk boundary (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
+  const exercised = new Set(samples.map((sample) => sample.kind))
+  for (const detector of PII_DETECTORS) {
+    assert.strictEqual(exercised.has(detector.kind), true, `no sample streams the "${detector.kind}" detector`)
+  }
+
+  let plansChecked = 0
+
+  for (const sample of samples) {
+    const text = framed(sample)
+    const matches = try Effect.try(() => detectPii(text))
+    const kinds = matches.map((match) => match.kind)
+    assert.strictEqual(kinds.includes(sample.kind), true, `${sample.label}: detectPii must classify the whole text before streaming it (${JSON.stringify(kinds)})`)
+
+    for (const plan of chunkings(text)) {
+      const output = try scan(plan.chunks)
+      const sensitive = sample.core ? [sample.core] : matches.map((match) => match.value)
+      assertNoFragmentReleased(output.safe, sensitive)
+      assert.strictEqual(output.safe.includes("__ELIZA_"), true, `${sample.label}, ${plan.name}: no placeholder was emitted (${JSON.stringify(output.safe)})`)
+
+      if (personalKinds.has(sample.kind)) {
+        assert.strictEqual(output.visible, text, `${sample.label}, ${plan.name}: the visible output must restore the personal detail`)
+      }
+      plansChecked += 1
+    }
+  }
+
+  assert.isAtLeast(plansChecked, 1500)
+})

@@ -4,6 +4,7 @@ import type { RateClass } from "../billing/plans.vibe"
 import type { Deployment } from "@elizaos/cloud"
 import type { CachedInference } from "../services/inference-metering.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
+import type { PreparedSynthesis } from "../services/speech.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { Store } from "../store/connection.vibe"
 import { refused, type Refused } from "./refusal.vibe"
@@ -17,6 +18,7 @@ export type CloudContext = Store | Deployment | HttpClient.HttpClient
 
 export interface RouteContext {
   readonly credentialIssued?: (token: string) => void
+  readonly synthesis?: PreparedSynthesis
   readonly compute?: InferenceRuntime
   readonly inference?: CachedInference
   readonly inferenceCache?: InferenceCache
@@ -111,7 +113,7 @@ export function baseType(contentType: string): string {
   return (contentType.split(";")[0] ?? "").trim().toLowerCase()
 }
 
-export effect function jsonBody<A>(context: RouteContext, schema: Schema.Codec<A>): A!Refused {
+export effect function jsonBody<A>(context: Pick<RouteContext, "request">, schema: Schema.Codec<A>): A!Refused {
   if (baseType(context.request.headers["content-type"] ?? "") !== "application/json") throw refused("InvalidRequest")
   const raw = context.request.json catch effect () => { throw refused("InvalidRequest") }
   return Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })(raw) catch effect () => { throw refused("InvalidRequest") }

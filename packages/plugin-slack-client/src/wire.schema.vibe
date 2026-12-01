@@ -1,0 +1,81 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+const Text = Schema.String
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+export const SlackSectionName = Schema.Literals(["all", "unread", "mentions", "channels", "direct"])
+export const SlackConversationKind = Schema.Literals(["channel", "private", "direct", "group"])
+
+export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, teamName: Text, userId: Text, userName: Text })
+export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
+export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
+export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
+export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
+
+export const SlackConversationWire = Schema.Struct({
+  id: Text, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
+  counted: Schema.Boolean, unread: Count, unreadAtLeast: Schema.Boolean, mentions: Count, threadReplies: Count, muted: Schema.Boolean,
+})
+export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(Text) })
+
+export const SlackReactionWire = Schema.Struct({ name: Text, count: Count, mine: Schema.Boolean })
+export const SlackMessageWire = Schema.Struct({
+  ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), replyCount: Count, latestReply: Schema.optionalKey(Text),
+  reactions: Schema.Array(SlackReactionWire), edited: Schema.Boolean, own: Schema.Boolean,
+})
+export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(Text) })
+export const SlackUserWire = Schema.Struct({ id: Text, name: Text, realName: Text })
+export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire) })
+export const SlackSearchWire = Schema.Struct({
+  matches: Schema.Array(Schema.Struct({ channel: Text, channelName: Text, ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: Text })),
+  total: Count,
+})
+
+export const SlackSendWire = Schema.Struct({ channel: Text, text: Text, threadTs: Schema.optionalKey(Text), broadcast: Schema.optionalKey(Schema.Boolean) })
+export const SlackEditWire = Schema.Struct({ channel: Text, ts: Text, text: Text })
+export const SlackDeleteWire = Schema.Struct({ channel: Text, ts: Text })
+export const SlackReactWire = Schema.Struct({ channel: Text, ts: Text, name: Text, add: Schema.Boolean })
+export const SlackMarkWire = Schema.Struct({ ts: Text })
+export const SlackMuteWire = Schema.Struct({ muted: Schema.Boolean })
+export const SlackOpenDirectWire = Schema.Struct({ user: Text })
+export const SlackOpenedWire = Schema.Struct({ channel: Text })
+export const SlackFrontWire = Schema.Struct({ accountId: Schema.optionalKey(Text), channel: Schema.optionalKey(Text) })
+
+export const SlackSendOutcomeWire = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("sent"), ts: Text }),
+  Schema.Struct({ kind: Schema.Literal("not_sent"), reason: Text }),
+  Schema.Struct({ kind: Schema.Literal("unconfirmed") }),
+])
+
+export const SlackDraftPhase = Schema.Literals(["open", "posting", "sent", "not_sent", "unconfirmed", "declined"])
+export const SlackDraftWire = Schema.Struct({
+  id: Text, accountId: Text, teamName: Text, channel: Text, destination: Text, threadTs: Schema.optionalKey(Text),
+  text: Text, revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), phase: SlackDraftPhase, ts: Schema.optionalKey(Text),
+})
+export const SlackDraftsWire = Schema.Struct({ drafts: Schema.Array(SlackDraftWire) })
+export const SlackReviseWire = Schema.Struct({ text: Text })
+export const SlackApproveWire = Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) })
+
+export const SlackActivityWire = Schema.Struct({
+  sequence: Count, kind: Schema.Literals(["message", "accounts", "counts", "draft"]), accountId: Text,
+  channel: Schema.optionalKey(Text), ts: Schema.optionalKey(Text), notice: Schema.optionalKey(Schema.Literals(["direct", "mention", "thread"])),
+})
+export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
+
+export const SlackFailureWire = Schema.Struct({ error: Schema.Struct({ code: Text, message: Text }) })
+
+export type SlackSectionName = typeof SlackSectionName.Type
+export type SlackConversationKind = typeof SlackConversationKind.Type
+export type SlackAccountView = typeof SlackAccountWire.Type
+export type SlackAccountsView = typeof SlackAccountsWire.Type
+export type SlackSignInStart = typeof SlackSignInStartWire.Type
+export type SlackConversationView = typeof SlackConversationWire.Type
+export type SlackConversationsPage = typeof SlackConversationsWire.Type
+export type SlackMessageView = typeof SlackMessageWire.Type
+export type SlackMessagesPage = typeof SlackMessagesWire.Type
+export type SlackUserView = typeof SlackUserWire.Type
+export type SlackSearchPage = typeof SlackSearchWire.Type
+export type SlackSendRequest = typeof SlackSendWire.Type
+export type SlackSendOutcome = typeof SlackSendOutcomeWire.Type
+export type SlackDraftView = typeof SlackDraftWire.Type
+export type SlackActivityView = typeof SlackActivityWire.Type
+export type SlackActivityPage = typeof SlackActivityPageWire.Type

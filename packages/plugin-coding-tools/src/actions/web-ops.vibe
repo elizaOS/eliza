@@ -45,7 +45,8 @@ function decodeHtmlEntity(entity: string): string {
     if (!validScalar || UNASSIGNED_C1_CODES.has(code)) return `&${entity};`
     return code === 0xa0 ? " " : String.fromCodePoint(code)
   }
-  return NAMED_ENTITIES[entity.toLowerCase()] ?? `&${entity};`
+  const key = entity.toLowerCase()
+  return Object.hasOwn(NAMED_ENTITIES, key) ? NAMED_ENTITIES[key] : `&${entity};`
 }
 
 function normalizeWhitespace(text: string): string {

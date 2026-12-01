@@ -87,6 +87,8 @@
     "notes": ["packages/plugin-notes-client"],
     "os": ["packages/os-bridges"],
     "reminders": ["packages/plugin-reminders-client"],
+    "slack": ["packages/plugin-slack-client"],
+    "telegram": ["packages/plugin-telegram-client"],
     "wallet": ["packages/plugin-wallet-client"],
     "workflow": ["packages/plugin-workflow-client", "packages/plugin-workflow-worker"]
   },

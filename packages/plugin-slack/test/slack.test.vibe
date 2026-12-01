@@ -1,8 +1,12 @@
-// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
 import { assert, describe, it } from "@effect/vitest"
 import { webApi } from "@slack/bolt"
 import { ChannelType, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
-import { createSlackInbound, decodeSlackText, slackConversationOf, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
+import { FetchHttpClient } from "effect/http"
+import { SlackAccountsWire, SlackDraftWire, slackAgent, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
+import { createSlackInbound, decodeSlackText, slackConversationOf, slackModuleWith, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
+import { startFakeSlack } from "./fake-slack.ts"
+import { act, call, decoded, hostFor, keptAccounts, offered, serve } from "./slack-host.ts"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -175,4 +179,141 @@ describe("Know how much of a Slack send reached the provider (spec/slack/index.m
     api.close()
     assert.deepStrictEqual({ post, kept: api.kept }, { post: "accepted", kept: ["agent reply"] })
   }, 20_000)
+})
+
+const everyAction = ["SLACK_LIST_CONVERSATIONS", "SLACK_READ_MESSAGES", "SLACK_SEARCH_MESSAGES", "SLACK_SEND_MESSAGE"]
+
+async function refused(work: unknown!SlackAgentFailed): Promise<string> {
+  return (await Effect.runPromise(Effect.flip(work))).code
+}
+
+describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
+  it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try Effect.try(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis" })(host.context)
+    const routes = built.plugin.routes ?? []
+    const actions = built.plugin.actions ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = <A>(work: A!SlackAgentFailed) => Effect.runPromise(work)
+    const noticed = (count: number) => effect {
+      for (let waited = 0; waited < 250 && host.notices.length < count; waited++) try sleep("20 millis")
+    }
+
+    try promise(async () => {
+      assert.deepEqual(await run(agent.accounts()), { accounts: [], signIn: "available" })
+      assert.deepEqual(await offered(actions, host.runtime), [])
+
+      const started = await run(agent.startSignIn())
+      const authorize = new URL(started.authorizeUrl)
+      assert.equal(authorize.origin + authorize.pathname, slack.authorize)
+      assert.equal(authorize.searchParams.get("scope"), null)
+      assert.ok(authorize.searchParams.get("user_scope")?.split(",").includes("chat:write"))
+      assert.equal(authorize.searchParams.get("code_challenge_method"), "S256")
+      const code = slack.consent(authorize.searchParams.get("code_challenge") ?? "", authorize.searchParams.get("redirect_uri") ?? "")
+      assert.deepEqual(await run(agent.finishSignIn(code, started.state)), { accountId: "T1", teamId: "T1", teamName: "Acme", userId: "UOWNER", userName: "ana" })
+      assert.equal(await refused(agent.finishSignIn(code, started.state)), "SLACK_SIGN_IN_UNKNOWN")
+      assert.deepEqual(await offered(actions, host.runtime), everyAction)
+      assert.deepEqual(host.connectors.get("T1")?.capabilities, ["send_message", "read_messages", "search_messages"])
+      const kept = keptAccounts(host)
+      assert.ok(kept.startsWith("sealed:v1:") && !kept.includes("xoxp"))
+
+      const unread = await run(agent.conversations("T1", "unread", ""))
+      assert.deepEqual(unread.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 2, 1]])
+      assert.deepEqual((await run(agent.conversations("T1", "direct", ""))).conversations.map((c) => c.id), ["DBOB"])
+      assert.deepEqual((await run(agent.conversations("T1", "all", "bob stone"))).conversations.map((c) => c.id), ["DBOB"])
+      assert.deepEqual([(await run(agent.info("T1", "DBOB"))).title, (await run(agent.info("T1", "DBOB"))).unread], ["Bob Stone", 2])
+
+      const thread = await run(agent.replies("T1", "CGENERAL", "1700000200.000000"))
+      assert.deepEqual(thread.messages.map((m) => [m.userName, m.text, m.own]), [["Cat Reyes", "launch thread", false], ["Bob Stone", "ok", false], ["Ana Owner", "count me in", true]])
+      assert.equal((await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", thread: "1700000200.000000", limit: 10 }))?.success, true)
+
+      slack.limitNext("chat.postMessage")
+      const draft = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { person: "bob", text: "On my way" }))?.values?.slackDraft)
+      assert.deepEqual([draft.destination, draft.text, draft.phase, draft.revision], ["Bob Stone", "On my way", "open", 1])
+      assert.equal(slack.messages("DBOB").some((message) => message.text === "On my way"), false)
+      await run(agent.revise(draft.id, "On my way, 5 minutes"))
+      assert.equal(await refused(agent.approve(draft.id, 1)), "SLACK_DRAFT_STALE")
+      assert.equal((await run(agent.approve(draft.id, 2))).phase, "sent")
+      assert.deepEqual(slack.messages("DBOB").filter((message) => message.text.startsWith("On my way")).map((message) => message.text), ["On my way, 5 minutes"])
+      assert.equal(await refused(agent.approve(draft.id, 2)), "SLACK_DRAFT_STALE")
+
+      slack.loseNextAnswerOf("chat.postMessage")
+      const lost = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "posted though unanswered" }))?.values?.slackDraft)
+      assert.equal((await run(agent.approve(lost.id, 1))).phase, "sent")
+      assert.equal(slack.messages("CGENERAL").filter((message) => message.text === "posted though unanswered").length, 1)
+
+      slack.loseNextAnswerOf("chat.postMessage")
+      assert.equal((await run(agent.send("T1", { channel: "CDESIGN", text: "Q3 & Q4 look good" }))).kind, "sent")
+      assert.equal(slack.messages("CDESIGN").filter((message) => message.text === "Q3 & Q4 look good").length, 1)
+
+      slack.refuseMailbox(true)
+      slack.post("UBOB", "DBOB", "lunch?")
+    })
+
+    try noticed(1)
+    try promise(async () => {
+      assert.deepEqual(host.notices.map((notice) => [notice.title, notice.body, notice.priority]), [["Bob Stone", "lunch?", "high"]])
+      assert.deepEqual((await run(agent.accounts())).accounts.map((account) => account.accountId), ["T1"])
+      slack.refuseMailbox(false)
+      slack.post("UBOB", "CGENERAL", "<@UOWNER> please review the deck")
+      slack.post("UCAT", "CGENERAL", "a reply you took part in", "1700000200.000000")
+      slack.post("UBOB", "CDESIGN", "nothing for you here")
+    })
+
+    try noticed(3)
+    try promise(async () => {
+      assert.deepEqual(host.notices.map((notice) => [notice.title, notice.body]), [
+        ["Bob Stone", "lunch?"],
+        ["Bob Stone in #general", "<@UOWNER> please review the deck"],
+        ["Cat Reyes replied in a thread in #general", "a reply you took part in"],
+      ])
+      const activity = await run(agent.activity(0))
+      assert.ok(activity.events.some((event) => event.kind === "message" && event.notice === "direct"))
+      assert.ok((await run(agent.activity(999_999_999_999_999))).events.some((event) => event.kind === "message" && event.notice === "direct"))
+
+      slack.expireAccess()
+      const rotated = await run(agent.history("T1", "DBOB"))
+      assert.ok(rotated.messages.some((message) => message.text === "On my way, 5 minutes"))
+      assert.equal(slack.calls.filter((method) => method === "oauth.v2.access").length, 2)
+
+      const unsent = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "never sent" }))?.values?.slackDraft)
+      const remote = slack.holdNextRevocation()
+      const signingOut = run(agent.signOut("T1"))
+      await remote.started
+      try {
+        assert.equal((await run(agent.approve(unsent.id, 1))).phase, "not_sent")
+        assert.deepEqual((await run(agent.accounts())).accounts, [])
+        assert.deepEqual(await offered(actions, host.runtime), [])
+        assert.equal(host.connectors.has("T1"), false)
+
+        const again = await run(agent.startSignIn())
+        const asked = new URL(again.authorizeUrl)
+        await run(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), again.state))
+      } finally {
+        remote.finish()
+        assert.equal(await signingOut, true)
+      }
+      assert.deepEqual((await run(agent.accounts())).accounts.map((account) => account.accountId), ["T1"])
+      assert.deepEqual(await offered(actions, host.runtime), everyAction)
+    })
+
+    const restarted = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis" })(host.context)
+    const restartedRoutes = restarted.plugin.routes ?? []
+    try promise(async () => {
+      assert.deepEqual(decoded(SlackAccountsWire, (await call(restartedRoutes, "GET", "/api/slack/accounts")).body).accounts.map((account) => account.accountId), ["T1"])
+      slack.revokeAll()
+      assert.equal(await refused(agent.history("T1", "DBOB")), "token_revoked")
+      assert.deepEqual((await run(agent.accounts())).accounts, [])
+      assert.deepEqual(await offered(actions, host.runtime), [])
+      assert.equal(host.notices.at(-1)?.title, "Slack signed out of Acme")
+    })
+    for (let waited = 0; waited < 250; waited++) {
+      const left = try promise(async () => decoded(SlackAccountsWire, (await call(restartedRoutes, "GET", "/api/slack/accounts")).body).accounts.length)
+      if (left === 0) break
+      try sleep("20 millis")
+    }
+  }))
 })

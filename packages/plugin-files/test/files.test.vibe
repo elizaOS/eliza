@@ -93,7 +93,7 @@ function fakeDevice(answer: (paths: readonly string[], call: number) => readonly
   return { plugin, calls: () => calls }
 }
 
-it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperations.md, "Story: Act only on the file revision I reviewed"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row")', effect () => {
+it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperations.md, "Story: Act only on the file revision I reviewed"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened")', effect () => {
   provide NodeServices.layer {
     try scoped(effect {
       const { root, fs, at } = try storage({ "Download/lease.pdf": "lease", "Download/memo.txt": "memo", "Download/keep.txt": "keep", "Archive/lease.pdf": "older" })
@@ -120,10 +120,20 @@ it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperatio
           assert.equal(unconfirmed.status, "confirmation-required")
         })
         const again = try volume.trash({ paths: ["Download/lease (1).pdf"] })
+        const renameTrashRoot = try Effect.flip(volume.rename(".Trash-files", "hijacked-trash"))
+        const renameTrashInfo = try Effect.flip(volume.rename(`.Trash-files/info/${again[0].to}.json`, "corrupted.json"))
+        try fs.symlink(at("Download/keep.txt"), at("Download/link.txt"))
+        const renameSymlink = try Effect.flip(volume.rename("Download/link.txt", "renamed-link.txt"))
+        try fs.remove(at("Download/link.txt"))
+        const renamedKeep = try volume.rename("Download/keep.txt", "kept.txt")
         try TestClock.adjust("31 days")
         const expired = try volume.trashList()
         try check(() => {
           assert.equal(again[0].status, "trashed")
+          assert.equal(renameTrashRoot.status, "invalid")
+          assert.equal(renameTrashInfo.status, "invalid")
+          assert.equal(renameSymlink.status, "invalid")
+          assert.equal(renamedKeep, "Download/kept.txt")
           assert.deepEqual(expired, [])
         })
         assert.equal(try fs.exists(at(`.Trash-files/info/${again[0].to}.json`)), false)
