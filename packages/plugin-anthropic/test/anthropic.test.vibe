@@ -4,6 +4,7 @@ import {
   EventType,
   MAX_WELL_FORMED_VISITS,
   ModelType,
+  MODEL_USAGE_RESULT,
   isAuthError,
   isInsufficientCreditsError,
   isModelProviderFallbackError,
@@ -142,6 +143,31 @@ function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: u
   if (validate) obj.validate = validate
   return obj
 }
+
+
+it('Return only complete reported Anthropic workflow usage from the same response (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {
+  let complete = true
+  const server = await startAnthropicServer((_captured, _req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      content: [{ type: "text", text: "Done." }], stop_reason: "end_turn",
+      usage: complete ? { input_tokens: 7, output_tokens: 11, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 } : undefined,
+    }))
+  })
+  try {
+    const runtime = makeRuntime(server.baseUrl)
+    const ordinary = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37 })
+    const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    complete = false
+    const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    assert.deepStrictEqual([ordinary, counted.text, counted.usage, missing.text, missing.usage, server.requests.length], [
+      "Done.", "Done.", { promptTokens: 15, completionTokens: 11, totalTokens: 26, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 },
+      "Done.", undefined, 3,
+    ])
+  } finally {
+    await server.close()
+  }
+})
 
 describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
   it('emits ephemeral cache_control on system block and final tool entry, emits MODEL_USED, and returns cache token usage (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {

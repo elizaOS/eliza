@@ -4,6 +4,8 @@ import {
   isPermanentQuotaError,
   logger,
   ModelType,
+  MODEL_PROVIDER_ATTEMPTS,
+  MODEL_USAGE_RESULT,
   providerRetryAfterMs,
   type GenerateTextParams,
   type GenerateTextResult,
@@ -727,12 +729,13 @@ effect function runEndpointWithRetries(args: {
   cerebras: boolean
   maxRetries: number
   lease: ModelAttemptLease | undefined
+  noteWireStart: () => void
   model: Machine.Shape
 }) {
   const {
     runtime, params, modelType, target, fallbackTarget, runAttempt, requestedModel,
     selectedPrimaryModel, configuredFallbackModel, normalizedTools, preparedFormat,
-    wantsStream, needsSchema, cerebras, maxRetries, lease, model,
+    wantsStream, needsSchema, cerebras, maxRetries, lease, noteWireStart, model,
   } = args
   const targetCooldowns = runtimeRateLimitCooldowns(runtime, target.specEndpoint.address, target.apiKey)
   const heldFallback = runAttempt === "PrimaryOpenAi"
@@ -816,6 +819,7 @@ effect function runEndpointWithRetries(args: {
     const attemptEffect: (StreamContinuation | FullAnswer)!(OpenAiFailure | ElizaError) = wantsStream
       ? openStreamingAttempt({ ...attemptBase, cerebrasMode: cerebras && !target.isOpenRouter })
       : runCompleteAttempt({ ...attemptBase, effectiveMaxTokens })
+    noteWireStart()
     const single = try Effect.exit(attemptEffect)
     if (Exit.isSuccess(single)) return single.value
     if (Cause.hasInterruptsOnly(single.cause)) return try Effect.failCause(single.cause)
@@ -835,7 +839,7 @@ effect function runEndpointWithRetries(args: {
       return try Effect.failCause(single.cause)
     }
     const transient = isTransientProviderError(err)
-    const canRetryNow = mayRetryOpenAi(
+    const canRetryNow = params[MODEL_USAGE_RESULT] !== true && mayRetryOpenAi(
       { resetAt: 0, attempts: localAttempt, attemptLimit: maxRetries },
       Date.now(),
       transient,
@@ -865,6 +869,14 @@ effect function executeTextRequest(
   modelType: ModelTypeName,
   resolveTierModel: (runtime: IAgentRuntime) => string,
 ) {
+  const usageRequested = params[MODEL_USAGE_RESULT] === true
+  const usageAttempt = usageRequested ? params[MODEL_PROVIDER_ATTEMPTS]?.at(-1) : undefined
+  if (usageAttempt !== undefined) usageAttempt.requestUnsent = true
+  let mayHaveUsedTokens = false
+  const noteWireStart = () => {
+    mayHaveUsedTokens = true
+    if (usageAttempt !== undefined) usageAttempt.requestUnsent = false
+  }
   const cerebras = isCerebrasMode(runtime)
   const needsConfidential = getBooleanSetting(runtime, "OPENAI_CONFIDENTIAL", false)
   const needsSchema = params.responseSchema !== undefined
@@ -975,6 +987,7 @@ effect function executeTextRequest(
         cerebras,
         maxRetries,
         lease,
+        noteWireStart,
         model,
       }))
       if (Exit.isSuccess(attemptResult)) return attemptResult.value
@@ -984,7 +997,7 @@ effect function executeTextRequest(
       }
       const err = Cause.squash(attemptResult.cause)
       const status = readErrorStatus(err)
-      const retryableForFallback = !isPermanentQuotaError(err)
+      const retryableForFallback = (!usageRequested || !mayHaveUsedTokens) && !isPermanentQuotaError(err)
         && !isModelAttemptIdleTimeout(err)
         && ((err instanceof OpenAiFailure && err.retryable)
           || status === 429
@@ -1028,7 +1041,7 @@ function createTextHandler(modelType: ModelTypeName, resolveTierModel: (runtime:
         providerMetadata: answer.providerMetadata,
       }
     }
-    if (!answer.hasToolsOrNative) {
+    if (!answer.hasToolsOrNative && params[MODEL_USAGE_RESULT] !== true) {
       return answer.text
     }
     const reasoningParts = answer.reasoning ? cerebrasReasoningContent(answer.reasoning, answer.modelName) : []
