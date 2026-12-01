@@ -4,7 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import {
   LauncherUpdate, LauncherUpdatePage, type LauncherActivations, type LauncherClock, LauncherPageHost, type LauncherUpdates, type ManifestFormat, type UpdateNames, carryLauncherPage, carryLauncherUpdate, followLauncherPage,
-  launcherActivations, launcherClock, observeLauncher, phoneLauncherUpdates, scheduleLauncherUpdates, updateNames,
+  followLauncher, launcherActivations, launcherClock, observeLauncher, phoneLauncherUpdates, scheduleLauncherUpdates, updateNames,
 } from "../src/index.vibe"
 
 module android {
@@ -40,13 +40,14 @@ module android {
     answers: { activationId: string; ready: boolean }[]
     continued: string[]
     heard: Map<string, () => void>
+    refused: Set<string>
   }
 
   /** @throws {never} */
   export function phone(): Phone {
     return {
       permission: "supported", channel: {}, checks: 0, checkHeld: false, installs: [], installAnswer: undefined, opened: 0,
-      state: { idle: true }, stateUnreadable: false, answers: [], continued: [], heard: new Map(),
+      state: { idle: true }, stateUnreadable: false, answers: [], continued: [], heard: new Map(), refused: new Set(),
     }
   }
 
@@ -81,6 +82,7 @@ module android {
         return Promise.resolve({ status: "opened" })
       },
       addListener: (event, heard) => {
+        if (device.refused.has(event)) return Promise.reject(new Error(`${event} is not told by this build`))
         device.heard.set(event, heard)
         return Promise.resolve({ remove: () => Promise.resolve(void device.heard.delete(event)) })
       },
@@ -341,6 +343,65 @@ it.effect("A check that never answers is unreadable after a minute, and a restar
   } |> Effect.provide(%, KeyValueStore.layerMemory)
 })
 
+function fillable(full: { names: boolean }) {
+  return Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const store = try KeyValueStore.KeyValueStore
+    return {
+      ...store,
+      set: (key: string, value: string | Uint8Array) => full.names && key === "names@1"
+        ? Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "The store is full", method: "set", key })) : store.set(key, value),
+    }
+  }) |> Layer.provide(%, KeyValueStore.layerMemory)
+}
+
+it.effect("A launcher that cannot keep its signing root at launch takes it up once it can, and is offered its update (spec/os/launcherUpdate/index.md, \"Story: Keep the offer that fits this phone\")", () => {
+  const device = phone()
+  const full = { names: true }
+  publish(device, [release(2, signer)])
+  return effect {
+    // spec/os/launcherUpdate/index.md, "The installed version never goes down, the signing root never changes, and a phone past its first 30 seconds is never starting again"
+    try observeLauncher()
+    const unkept = try updates()
+    full.names = false
+    try observeLauncher()
+    try send({ type: "show", visible: true })
+    try send({ type: "checkNow" })
+    const offered = try updates()
+    assert.deepStrictEqual({
+      unkept: { installed: unkept.installed, signer: unkept.signer },
+      offered: { installed: offered.installed, signer: offered.signer, applies: LauncherUpdate.applies(offered) },
+    }, {
+      unkept: { installed: 0, signer: 0 },
+      offered: { installed: 1, signer: 1, applies: true },
+    })
+  } |> Effect.provide(%, launcher(device) |> Layer.provideMerge(%, fillable(full)))
+})
+
+it.effect("A phone still starting is read again once its first 30 seconds have passed, and again each time the launcher comes back to the front (spec/os/launcherUpdate/index.md, \"Story: Allow automatic updates\")", () => {
+  const device = phone()
+  device.permission = "starting"
+  return effect {
+    const returns = try Queue.unbounded<void>()
+    try Effect.forkScoped(followLauncher(Stream.fromQueue(returns)))
+    try settle()
+    // spec/os/launcherUpdate/index.md, "Android's install permission is unsupported, required, starting or supported"
+    const starting = (try updates()).permission
+    device.permission = "supported"
+    try later(30_000)
+    const within = (try updates()).permission
+    try later(1_000)
+    const woken = (try updates()).permission
+    device.permission = "permission-required"
+    try later(10 * minute)
+    const unasked = (try updates()).permission
+    try Queue.offer(returns, undefined)
+    try settle()
+    assert.deepStrictEqual({ starting, within, woken, unasked, returned: (try updates()).permission }, {
+      starting: "Starting", within: "Starting", woken: "Supported", unasked: "Supported", returned: "Required",
+    })
+  } |> Effect.scoped(%) |> Effect.provide(%, launcher(device) |> Layer.provideMerge(%, KeyValueStore.layerMemory))
+})
+
 function paging(device: Phone, host: Host) {
   return reactingPage
     |> Layer.provideMerge(%, Layer.mergeAll(launcherActivations, pageHost(host)))
@@ -397,30 +458,34 @@ it.effect("An open page answers Android ready once, holds with Continue update w
   } |> Effect.scoped(%) |> Effect.provide(%, paging(device, host))
 })
 
-it.effect("A page refuses an update during a recording and, once the manual update fails, tells the owner to finish first; a page that cannot read the update holds (spec/os/launcherUpdate/page.md, \"A page is ready for an update only with no voice turn, connection step, call or recording under way, and for a hands-off update only while the phone is still idle\"; spec/os/launcherUpdate/page.md, \"A page that cannot read the update state holds rather than mount\")", () => {
+it.effect("A page refuses an update during a recording and, once the manual update fails, tells the owner to finish first; a page that cannot read the update holds; a build that never tells of a settled update is still followed, and leaves no listener behind (spec/os/launcherUpdate/page.md, \"A page is ready for an update only with no voice turn, connection step, call or recording under way, and for a hands-off update only while the phone is still idle\"; spec/os/launcherUpdate/page.md, \"A page that cannot read the update state holds rather than mount\")", () => {
   const device = phone()
   const host: Host = { saved: true, saves: 0, reconnects: 0, told: [] }
   device.stateUnreadable = true
+  device.refused.add("updateSettled")
   return effect {
-    try Effect.forkScoped(followLauncherPage(Stream.never))
-    try settle()
-    const unreadable = (try page()).mount
-    device.stateUnreadable = false
-    try later(1_000)
-    const mounted = (try page()).mount
-    // spec/os/launcherUpdate/page.md, "No page is ready for an update while it is recording"
-    try send({ type: "observeActivity", activity: { ...quiet, recording: true } })
-    device.state = { pending: true, phase: "preparing", activationId: "a3", bridgeId: "b3" }
-    tell(device, "updateReady")
-    try settle()
-    const refused = (try page()).reply
-    // spec/os/launcherUpdate/page.md, "The refusal is explained only for a manual update this page itself refused"
-    device.state = { activationId: "a3", bridgeId: "b3", outcome: "failed", idle: true }
-    tell(device, "updateSettled")
-    try settle()
-    assert.deepStrictEqual({ unreadable, mounted, refused, answers: device.answers, told: host.told, reconnects: host.reconnects }, {
-      unreadable: "Holding", mounted: "Mounted", refused: "Refused",
-      answers: [{ activationId: "a3", ready: false }], told: ["Finish your changes, then try updating again."], reconnects: 0,
+    const followed = effect {
+      try Effect.forkScoped(followLauncherPage(Stream.never))
+      try settle()
+      const unreadable = (try page()).mount
+      device.stateUnreadable = false
+      try later(1_000)
+      const mounted = (try page()).mount
+      // spec/os/launcherUpdate/page.md, "No page is ready for an update while it is recording"
+      try send({ type: "observeActivity", activity: { ...quiet, recording: true } })
+      device.state = { pending: true, phase: "preparing", activationId: "a3", bridgeId: "b3" }
+      tell(device, "updateReady")
+      try settle()
+      const refused = (try page()).reply
+      // spec/os/launcherUpdate/page.md, "The refusal is explained only for a manual update this page itself refused"
+      device.state = { activationId: "a3", bridgeId: "b3", outcome: "failed", idle: true }
+      try later(1_000)
+      return { unreadable, mounted, refused, listening: [...device.heard.keys()] }
+    } |> Effect.scoped(%)
+    const seen = try followed
+    assert.deepStrictEqual({ ...seen, answers: device.answers, told: host.told, reconnects: host.reconnects, after: [...device.heard.keys()] }, {
+      unreadable: "Holding", mounted: "Mounted", refused: "Refused", listening: ["updateReady"],
+      answers: [{ activationId: "a3", ready: false }], told: ["Finish your changes, then try updating again."], reconnects: 0, after: [],
     })
-  } |> Effect.scoped(%) |> Effect.provide(%, paging(device, host))
+  } |> Effect.provide(%, paging(device, host))
 })
