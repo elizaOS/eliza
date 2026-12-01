@@ -1223,8 +1223,8 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const appState = "s".repeat(43)
       const redirectUrl = `${registration.connectReturn}?state=${appState}`
       const requested = { side: "owner", capabilities: ["google.gmail.triage", "google.calendar.read"], redirectUrl }
-      // requestedScopes orders the scopes it offers by the spec's scope table (calendar.readonly before calendar.events).
-      const offered = [...scopeFor("google.basic_identity"), "https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", ...scopeFor("google.gmail.triage")]
+      // requestedScopes orders the scopes it offers by the spec's scope table (calendar.calendarlist.readonly before calendar.events).
+      const offered = [...scopeFor("google.basic_identity"), "https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events", ...scopeFor("google.gmail.triage")]
       const granted = [scopeFor("google.basic_identity")[0] ?? "", scopeFor("google.gmail.triage")[0] ?? ""]
       const issued = (answer: { readonly body: unknown }) => answer.body as { readonly authUrl: string; readonly appReturn?: number }
       const visitLocal = (url: string) => tryPromise(() => visit(url))
@@ -3674,28 +3674,41 @@ function calendarRefusal(body: unknown): ReadonlyArray<unknown> {
 describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)", () => {
   const calendarBase = "/api/v1/eliza/google/calendar"
 
-  it.live("Calendar connects ask for calendar.readonly beside calendar.events, because Google serves calendarList to a calendar.events-only grant with 403 (#40973)", () => scoped(effect {
+  it.live("Calendar connects ask for calendar.calendarlist.readonly beside calendar.events, because Google serves calendarList to a calendar.events-only grant with 403 (#40973)", () => scoped(effect {
     const eventsOnly = "https://www.googleapis.com/auth/calendar.events"
-    const readonly = "https://www.googleapis.com/auth/calendar.readonly"
+    const calendarList = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
     try check(() => {
-      assert.deepStrictEqual(scopeFor("google.calendar.read"), [eventsOnly, readonly])
-      assert.deepStrictEqual(scopeFor("google.calendar.write"), [eventsOnly, readonly])
+      assert.deepStrictEqual(scopeFor("google.calendar.read"), [eventsOnly, calendarList])
+      assert.deepStrictEqual(scopeFor("google.calendar.write"), [eventsOnly, calendarList])
     })
+    // A grant recorded before the list scope existed keeps calendar.events but holds no calendar capability: status
+    // reports that, and the calendar routes refuse before asking Google instead of relaying its 403 as a 503.
     const stale = try calendarSetup("calendar-events-only@example.com", [...scopeFor("google.basic_identity"), eventsOnly])
-    const current = try calendarSetup("calendar-readonly@example.com")
-    try Effect.try(() => {
-      seedCalendar(current.google, { id: "own@example.com", summary: "Own", accessRole: "owner", primary: true, timeZone: "Europe/Berlin" })
-      seedCalendar(current.google, { id: "team@example.com", summary: "Team", accessRole: "reader", timeZone: "UTC" })
-    })
+    const current = try calendarSetup("calendar-list@example.com")
+    const [staleStatus, currentStatus] = try all([
+      stale.cloud.call("/api/v1/eliza/google/status", { headers: stale.headers }),
+      current.cloud.call("/api/v1/eliza/google/status", { headers: current.headers }),
+    ], { concurrency: "unbounded" })
+    const before = stale.cloud.fakes.seen.length
     const [refused, listed] = try all([
       stale.cloud.call(`${calendarBase}/calendars`, { headers: stale.headers }),
       current.cloud.call(`${calendarBase}/calendars`, { headers: current.headers }),
     ], { concurrency: "unbounded" })
+    // The refused call refreshes the due access token but reaches no Google Calendar endpoint.
+    const googleCalendarCalls = stale.cloud.fakes.seen.slice(before).filter(({ path }) => path.startsWith("/google/api/calendar/v3")).map(({ method, path }) => [method, path])
     const rows = listed.body as ReadonlyArray<{ readonly calendarId: string; readonly accessRole: string; readonly write: boolean }>
+    const granted = (body: unknown) => {
+      const status = body as { readonly connected: boolean; readonly grantedCapabilities: ReadonlyArray<string>; readonly grantedScopes: ReadonlyArray<string> }
+      return [status.connected, status.grantedCapabilities, status.grantedScopes]
+    }
     try check(() => assert.deepStrictEqual({
-      refused: [refused.status, calendarRefusal(refused.body)], listed: [listed.status, rows.map((row) => [row.calendarId, row.accessRole, row.write])]
+      stale: [refused.status, calendarRefusal(refused.body), granted(staleStatus.body), googleCalendarCalls],
+      current: granted(currentStatus.body),
+      listed: [listed.status, rows.map((row) => [row.calendarId, row.accessRole, row.write])]
     }, {
-      refused: [503, ["provider_unavailable", undefined, undefined]], listed: [200, [["own@example.com", "owner", true], ["team@example.com", "reader", false]]]
+      stale: [403, ["access_denied", "capability_missing", undefined], [true, ["google.basic_identity"], [...scopeFor("google.basic_identity"), eventsOnly]], []],
+      current: [true, ["google.basic_identity", "google.calendar.read", "google.calendar.write"], [...scopeFor("google.basic_identity"), eventsOnly, calendarList]],
+      listed: [200, [["own@example.com", "owner", true], ["team@example.com", "reader", false]]]
     }))
   }))
 

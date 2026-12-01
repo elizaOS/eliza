@@ -4,8 +4,9 @@ import { bearerGrant, switched, unauthenticated, type FakeCalendar, type FakeEve
 
 const base = "/api/calendar/v3";
 // Google's scope matrix: calendarList (the only way to enumerate a user's calendars) is served to
-// `calendar.readonly`/`calendar` alone, event reads also accept `calendar.events`, writes need it.
-const listScopes: ReadonlyArray<string> = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar"];
+// `calendar.calendarlist.readonly`/`calendar.readonly`/`calendar` alone, event reads also accept
+// `calendar.events`, writes need it.
+const listScopes: ReadonlyArray<string> = ["https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar"];
 const eventReadScopes: ReadonlyArray<string> = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
 const eventWriteScopes: ReadonlyArray<string> = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
 const admits = (grant: FakeGrant, scopes: ReadonlyArray<string>): boolean => grant.scopes.some((scope) => scopes.includes(scope));
