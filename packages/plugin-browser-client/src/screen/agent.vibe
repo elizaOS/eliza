@@ -1,0 +1,91 @@
+// spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/index.md, "The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time"; spec/browser/screen/index.md, "The agent gives its tab up when it is done"; spec/browser/screen/index.md, "A page the owner's whole message asked for opens at once, typed or spoken, and any other page waits for the owner's Open"
+import type { DeviceOperation } from "@elizaos/agent"
+import * as Tabs from "../../gen/browser__screen.effect.vibe"
+import * as Page from "../../gen/browser__screen__address.effect.vibe"
+import { BrowserScreenHost } from "./host.vibe"
+import { factsOf, pageOf, tellPage, tellTabs } from "./jobs.vibe"
+import { BrowserPages } from "./pages.vibe"
+
+export interface AgentPage {
+  readonly operation: Extract<DeviceOperation, { readonly type: "browser_navigate" }>
+  readonly atOnce: boolean
+}
+
+export interface AskedPage extends AgentPage {
+  readonly current: boolean!!
+}
+
+export service Reviewing {
+  get(): AskedPage | undefined
+  set(page: AskedPage | undefined): void
+  subscribe(listener: () => void): () => void
+}
+
+export const reviewing: Layer.Layer<Reviewing> = Layer.sync(Reviewing, () => {
+  let held: AskedPage | undefined
+  const listeners = new Set<() => void>()
+  return {
+    get: () => held,
+    set(page: AskedPage | undefined) {
+      held = page
+      for (const listener of [...listeners]) listener()
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+})
+
+const steadyWait = 5000
+
+export function agentMayOpen(url: string): boolean {
+  const facts = factsOf(url)
+  return URL.parse(url)?.protocol === "https:" && !facts.userInfo && Page.verdict(facts) === "Open"
+}
+
+effect function opened(url: string, current: boolean): boolean!!(Tabs.Machine | BrowserPages | BrowserScreenHost) {
+  if (!current || !agentMayOpen(url)) return false
+  const facts = factsOf(url)
+  const screen = try BrowserScreenHost
+  const tabs = try Tabs.Machine
+  const steady = try race(Stream.runHead(Stream.filter(tabs.changes, Tabs.steady)), Effect.as(sleep(steadyWait), Option.none()))
+  if (Option.isNone(steady) || !(try screen.inFront())) return false
+  const before = try tabs.get()
+  if (!Tabs.canAgentOpen(before, true, facts.userInfo) || !(try tellTabs({ type: "agentOpen", secure: true, userInfo: facts.userInfo }))) return false
+  const tab = before.issued + 1
+  if (!Page.canSubmit(try pageOf(tab), facts)) return false
+  try (try BrowserPages).aim(tab, facts.href)
+  if (!(try tellPage(tab, { type: "submit", facts }))) return false
+  if (!(try tellTabs({ type: "agentDone" }))) return false
+  if (!(try tellTabs({ type: "pick", tab }))) return false
+  try screen.lowerAssistant()
+  return true
+}
+
+export effect function openAgentPage(page: AskedPage): boolean!!(Reviewing | Tabs.Machine | BrowserPages | BrowserScreenHost) {
+  const card = try Reviewing
+  const held = agentMayOpen(page.operation.url)
+  card.set(held && !page.atOnce ? page : undefined)
+  if (!held || !page.atOnce) return held
+  return try opened(page.operation.url, try page.current)
+}
+
+export const approve: boolean!!(Reviewing | Tabs.Machine | BrowserPages | BrowserScreenHost) = effect {
+  const card = try Reviewing
+  const held = card.get()
+  card.set(undefined)
+  if (held === undefined) return false
+  return try opened(held.operation.url, try held.current)
+}
+
+export effect function openApproved(url: string, current: () => Promise<boolean>): boolean!!(Tabs.Machine | BrowserPages | BrowserScreenHost) {
+  if (!(try promise(current))) return false
+  const screen = try BrowserScreenHost
+  if (!(try screen.inFront()) && !(try screen.showBrowser(true))) return false
+  return try opened(url, true)
+}
+
+export const decline: void!!Reviewing = effect {
+  (try Reviewing).set(undefined)
+}

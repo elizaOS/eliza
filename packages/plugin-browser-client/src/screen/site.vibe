@@ -1,0 +1,90 @@
+// spec/browser/screen/site.md, "Clearing a site's data needs a loaded site, and runs one at a time"; spec/browser/screen/site.md, "Cleared data remembers the site that was cleared; a clearing that fails changes nothing"
+import type { BrowserPageBinding } from "@elizaos/os-bridges"
+import * as Tabs from "../../gen/browser__screen.effect.vibe"
+import * as Site from "../../gen/browser__screen__site.effect.vibe"
+import { BrowserScreenHost, BrowserTabHost, hosted } from "./host.vibe"
+import { browserInFront, browserTabId } from "./jobs.vibe"
+import { type BrowserJob, answer, contained } from "./job.vibe"
+
+export type SitePage = BrowserPageBinding & { readonly host: string }
+type Clearing = SitePage & { readonly ticket: number }
+
+export service SiteRows {
+  origin(host: string): number!!
+  prepare(clearing: Clearing): void!!
+  take(ticket: number): (Clearing | undefined)!!
+}
+
+export const siteRows: Layer.Layer<SiteRows> = Layer.effect(SiteRows, effect {
+  const origins = new Map<string, number>()
+  let offered: Clearing | undefined
+  return {
+    origin: (host: string) => sync(() => {
+      const known = origins.get(host)
+      if (known !== undefined) return known
+      const next = origins.size + 1
+      origins.set(host, next)
+      return next
+    }),
+    prepare: (clearing: Clearing) => sync(() => { offered = clearing }),
+    take: (ticket: number) => sync(() => {
+      if (offered?.ticket !== ticket) return undefined
+      const clearing = offered
+      offered = undefined
+      return clearing
+    }),
+  }
+})
+
+export effect function siteShown(): (SitePage | undefined)!!(Tabs.Machine | BrowserTabHost) {
+  const tabs = try (try Tabs.Machine).get()
+  const host = try BrowserTabHost
+  if (Option.isNone(host.plugin)) return undefined
+  const id = browserTabId(tabs.selected)
+  const binding = host.session.pageBinding(id)
+  const info = host.session.info(id)
+  const url = binding === undefined ? undefined : URL.parse(binding.url)
+  if (binding === undefined || url === null || url === undefined || url.hostname === "" || (info?.error ?? "") !== "") return undefined
+  return { ...binding, host: url.hostname }
+}
+
+effect function stillShown(reviewed: SitePage): boolean!!(Tabs.Machine | BrowserTabHost | BrowserScreenHost) {
+  if (!(try browserInFront())) return false
+  const shown = try siteShown()
+  return shown?.id === reviewed.id && shown.url === reviewed.url && shown.navigation === reviewed.navigation && shown.revision === reviewed.revision
+}
+
+export effect function clearSiteShown(reviewed: SitePage): boolean!!(Site.Machine | SiteRows | Tabs.Machine | BrowserTabHost | BrowserScreenHost) {
+  if (!(try stillShown(reviewed))) {
+    try (try BrowserScreenHost).say("The page changed. Review the site again before clearing its data.", true)
+    return false
+  }
+  const machine = try Site.Machine
+  const site = try SiteRows
+  const origin = try site.origin(reviewed.host)
+  const s = try machine.get()
+  if (!Site.canClearSite(s, origin, true)) return false
+  try site.prepare({ ticket: s.clear + 1, ...reviewed })
+  return try contained(machine.send({ type: "clearSite", origin, loaded: true }))
+}
+
+effect function clearing(ticket: number): Site.Event!!(SiteRows | BrowserTabHost | Tabs.Machine | BrowserScreenHost) {
+  const failed: Site.Event = { type: "cleared", ticket, ok: false }
+  const asked = try (try SiteRows).take(ticket)
+  if (asked === undefined || !(try stillShown(asked))) return failed
+  const guard = (try BrowserTabHost).session.guard(asked)
+  const cleared = effect {
+    const result = try hosted("clearSiteData", (plugin) => plugin.clearSiteData(guard))
+    return result.site || asked.host
+  } catch () => undefined
+  try (try BrowserScreenHost).say(cleared === undefined ? `Could not clear data for ${asked.host}.` : `Cleared ${cleared}`, cleared === undefined)
+  return cleared === undefined ? failed : { type: "cleared", ticket, ok: true }
+}
+
+export type SiteNeeds = SiteRows | BrowserTabHost | Tabs.Machine | BrowserScreenHost
+
+export function siteJob(fx: Site.Effect): BrowserJob<Site.Event, SiteNeeds> {
+  return match (fx) {
+    when { tag: "Clear", let ticket }: answer("clear site", clearing(ticket), { type: "cleared", ticket, ok: false } as Site.Event);
+  }
+}
