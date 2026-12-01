@@ -11,7 +11,7 @@ export type ProviderExposure = {
   uniqueSettlement: boolean;
   actualProviderUsd?: () => number | undefined;
 } & ({ maximumUsd: number; operation?: never } | { operation: string; maximumUsd?: never });
-interface Demand {
+export interface InferenceExposureDemand {
   owner: string;
   payer: string;
   provider: string;
@@ -69,8 +69,41 @@ function unavailable(): never {
     retryAfterSeconds: 1,
   });
 }
-/** Allocate only after closing the response. An isolate losing its RAM cannot recover and spend the same assigned permit. */
-export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
+async function allocate(
+  demand: InferenceExposureDemand,
+  stage: string,
+): Promise<Assigned | undefined> {
+  const day = Math.floor(Date.now() / exposureDayMs),
+    permit = crypto.randomUUID();
+  const reply = await send(day, { ...demand, action: "issue", permit });
+  if (reply.status !== 201) return;
+  const ack: unknown = await reply.json();
+  if (
+    !ack ||
+    typeof ack !== "object" ||
+    !("permit" in ack) ||
+    ack.permit !== permit ||
+    !("endsAt" in ack) ||
+    typeof ack.endsAt !== "number" ||
+    !Number.isSafeInteger(ack.endsAt) ||
+    ack.endsAt > demand.validUntil ||
+    !("maximumMicros" in ack) ||
+    typeof ack.maximumMicros !== "number" ||
+    !Number.isSafeInteger(ack.maximumMicros) ||
+    ack.maximumMicros <= 0 ||
+    ack.maximumMicros > 1_000_000_000_000 ||
+    (demand.maximumMicros !== undefined && ack.maximumMicros !== demand.maximumMicros)
+  )
+    return;
+  const made = { stage, day, permit, endsAt: ack.endsAt, maximumMicros: ack.maximumMicros };
+  if (made.endsAt <= Date.now()) {
+    await closeAssigned(made, { kind: "unused" });
+    return;
+  }
+  return made;
+}
+
+function slot(demand: InferenceExposureDemand, stage: string): string {
   if (
     !demand.operation &&
     (demand.maximumMicros === undefined ||
@@ -79,9 +112,7 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
       demand.maximumMicros > 1_000_000_000_000)
   )
     return unavailable();
-  const now = Date.now();
-  const stage = inferenceStorePrefix();
-  const key = JSON.stringify([
+  return JSON.stringify([
     stage,
     demand.owner,
     demand.payer,
@@ -90,6 +121,45 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
     demand.provider,
     demand.operation ?? null,
   ]);
+}
+
+async function prepare(demand: InferenceExposureDemand, stage: string, key: string): Promise<void> {
+  if (allocating.has(key) || demand.validUntil <= Date.now()) return;
+  const existing = permits.get(key);
+  if (existing) {
+    if (existing.endsAt > Date.now()) return;
+    permits.delete(key);
+    await closeAssigned(existing, { kind: "unused" });
+  }
+  if (permits.size + allocating.size >= maxLocalPermits) {
+    for (const [k, item] of permits) {
+      if (item.endsAt > Date.now()) continue;
+      permits.delete(k);
+      if (item.stage === stage) await closeAssigned(item, { kind: "unused" });
+    }
+    if (permits.size + allocating.size >= maxLocalPermits) return;
+  }
+  if (allocating.has(key) || permits.has(key)) return;
+  allocating.add(key);
+  try {
+    const made = await allocate(demand, stage);
+    if (made) permits.set(key, made);
+  } finally {
+    allocating.delete(key);
+  }
+}
+
+/** Called by the account refresh after delivery to populate the originating isolate's ready slot. */
+export function prepareInferenceExposure(demand: InferenceExposureDemand): Promise<void> {
+  const stage = inferenceStorePrefix();
+  return prepare(demand, stage, slot(demand, stage));
+}
+
+/** Allocate only after closing the response. An isolate losing its RAM cannot recover and spend the same assigned permit. */
+export function takeInferenceExposure(demand: InferenceExposureDemand, lifetime: Lifetime) {
+  const stage = inferenceStorePrefix();
+  const key = slot(demand, stage);
+  const now = Date.now();
   let assigned = permits.get(key);
   if (assigned) {
     permits.delete(key);
@@ -99,51 +169,7 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
       assigned = undefined;
     }
   }
-  afterInferenceBody(lifetime, async () => {
-    if (allocating.has(key) || permits.has(key) || demand.validUntil <= Date.now()) return;
-    if (permits.size + allocating.size >= maxLocalPermits) {
-      for (const [k, item] of permits) {
-        if (item.endsAt > Date.now()) continue;
-        permits.delete(k);
-        if (item.stage === stage) await closeAssigned(item, { kind: "unused" });
-      }
-      if (permits.size + allocating.size >= maxLocalPermits) return;
-    }
-    if (allocating.has(key) || permits.has(key)) return;
-    allocating.add(key);
-    try {
-      const day = Math.floor(Date.now() / exposureDayMs),
-        permit = crypto.randomUUID();
-      const reply = await send(day, { ...demand, action: "issue", permit });
-      if (reply.status !== 201) return;
-      const ack: unknown = await reply.json();
-      if (
-        !ack ||
-        typeof ack !== "object" ||
-        !("permit" in ack) ||
-        ack.permit !== permit ||
-        !("endsAt" in ack) ||
-        typeof ack.endsAt !== "number" ||
-        !Number.isSafeInteger(ack.endsAt) ||
-        ack.endsAt > demand.validUntil ||
-        !("maximumMicros" in ack) ||
-        typeof ack.maximumMicros !== "number" ||
-        !Number.isSafeInteger(ack.maximumMicros) ||
-        ack.maximumMicros <= 0 ||
-        ack.maximumMicros > 1_000_000_000_000 ||
-        (demand.maximumMicros !== undefined && ack.maximumMicros !== demand.maximumMicros)
-      )
-        return;
-      const made = { stage, day, permit, endsAt: ack.endsAt, maximumMicros: ack.maximumMicros };
-      if (made.endsAt <= Date.now()) {
-        await closeAssigned(made, { kind: "unused" });
-        return;
-      }
-      permits.set(key, made);
-    } finally {
-      allocating.delete(key);
-    }
-  });
+  afterInferenceBody(lifetime, () => prepare(demand, stage, key));
   if (!assigned) return unavailable();
   const token = assigned;
   let started = false;

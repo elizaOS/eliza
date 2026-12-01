@@ -8,7 +8,18 @@ import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runWithCloudBindings } from "@elizaos/cloud-shared/lib/runtime/cloud-bindings";
+import {
+  runWithCloudBindings,
+  runWithCloudBindingsAsync,
+} from "@elizaos/cloud-shared/lib/runtime/cloud-bindings";
+import {
+  prepareInferenceExposure,
+  takeInferenceExposure,
+} from "@elizaos/cloud-shared/lib/services/inference-exposure";
+import {
+  afterInferenceBody,
+  withInferenceBody,
+} from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import {
   type InferenceAdmissionLease,
   type InferenceAdmissionZeroReleaseReceipt,
@@ -562,10 +573,76 @@ describe("Miniflare Durable Object integration", () => {
       });
     expect((await report(81, 81)).status).toBe(409);
     expect((await report(8, 8)).status).toBe(204);
-    expect(
-      (await submit(make("release-after-small-collection", "two", 300))).status,
-    ).toBe(201);
+    const fullyBacked = make("release-after-small-collection", "two", 300);
+    expect((await submit(fullyBacked)).status).toBe(201);
     expect((await submit(make("unreported-owner", "two", 1))).status).toBe(429);
+    expect(
+      (
+        await submit({
+          action: "close",
+          permit: fullyBacked.permit,
+          outcome: { kind: "unused" },
+        })
+      ).status,
+    ).toBe(204);
+    let writes = 0;
+    const store = {
+      getByName(name: string) {
+        return {
+          async fetch(request: Request) {
+            writes++;
+            const result = await post(
+              "/public-inference-exposure",
+              await request.json(),
+              name,
+            );
+            return new Response(
+              result.status === 204 ? null : await result.text(),
+              { status: result.status },
+            );
+          },
+        };
+      },
+    };
+    const demand = make("ordinary-refresh", "two", 20);
+    await runWithCloudBindingsAsync(
+      { ENVIRONMENT: "physical-prewarm", INFERENCE_ADMISSION_GATES: store },
+      async () => {
+        await Promise.all([
+          prepareInferenceExposure(demand),
+          prepareInferenceExposure(demand),
+        ]);
+        await prepareInferenceExposure(demand);
+        expect(writes).toBe(1);
+        const pending: Promise<unknown>[] = [];
+        const lifetime = {
+          waitUntil(p: Promise<unknown>) {
+            pending.push(p);
+          },
+        };
+        const response = await withInferenceBody(
+          lifetime,
+          new AbortController().signal,
+          async () => {
+            const ready = takeInferenceExposure(demand, lifetime);
+            ready.beforeStart();
+            expect(() => ready.beforeStart()).toThrow();
+            afterInferenceBody(lifetime, () =>
+              ready.close({
+                kind: "confirmed",
+                providerUsd: 0.000002,
+                collectedUsd: 0.000002,
+              }),
+            );
+            return new Response("delivered");
+          },
+        );
+        expect(writes).toBe(1);
+        expect(await response.text()).toBe("delivered");
+        await Promise.all(pending);
+        expect(writes).toBe(3);
+      },
+    );
     expect(
       (
         await submit({
