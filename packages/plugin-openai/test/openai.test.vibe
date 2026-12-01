@@ -5,6 +5,7 @@ import {
   ElizaError,
   EventType,
   ModelType,
+  MODEL_USAGE_RESULT,
   runWithStreamingContext,
   type GenerateTextResult,
   type IAgentRuntime,
@@ -126,6 +127,31 @@ function makeRuntime(
     },
   } as unknown as IAgentRuntime
 }
+
+
+it('Return the OpenAI token report from one workflow request and preserve an explicit cap (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings")', async () => {
+  const server = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      choices: [{ message: { content: "Done." }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 7, completion_tokens: 11, total_tokens: 18 },
+    }))
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint })
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<string | GenerateTextResult>
+    const ordinary = await handler(runtime, { prompt: "Read." })
+    const counted = await handler(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as GenerateTextResult
+    const countedRequest = server.requests[1]?.json
+    assert.deepStrictEqual([ordinary, counted.text, counted.usage, server.requests.length], [
+      "Done.", "Done.", { promptTokens: 7, completionTokens: 11, totalTokens: 18 }, 2,
+    ])
+    assert.strictEqual(countedRequest?.max_completion_tokens ?? countedRequest?.max_tokens, 37)
+    assert.isFalse("includeUsage" in (countedRequest ?? {}))
+  } finally {
+    await server.stop()
+  }
+})
 
 it('OpenAI & Cerebras prompt-cache usage, omitted content on tool_calls, normalized ToolCall shape, and batch-uniform wire strict gating work end to end (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "Tools are sent strict only when every tool in the request is strict"; spec/openai/index.md, "Reported usage carries the cached prompt tokens the provider reports")', async () => {
   let callIndex = 0

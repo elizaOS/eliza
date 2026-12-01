@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { activityLabel, parseLaunch, startAgent } from "@elizaos/agent-host"
-import { computeNextCronRunAtMs, ContextRegistry, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
+import { assertModelOutputComplete, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
@@ -181,7 +181,7 @@ interface Phone {
   notes: readonly { readonly id: string; readonly title: string; readonly text: string }[]
 }
 
-effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string, opts?: WorkflowDraftOptions) => string | undefined; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly earlier?: EarlierStore } = {}) {
+effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string, opts?: WorkflowDraftOptions) => string | undefined; readonly providerDraft?: WorkflowHost["draft"]; readonly providerDraftWithUsage?: WorkflowHost["draftWithUsage"]; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly earlier?: EarlierStore } = {}) {
   const db = try acquireRelease(promise(() => openDatabase()), (opened) => promise(() => opened.close()))
   const earlier = options.earlier
   if (earlier !== undefined) try promise(() => writeEarlierStore(db.sql as WorkflowSql, earlier))
@@ -201,10 +201,11 @@ effect function harness(options: { readonly phone?: Phone; readonly draft?: (pro
   const draft = options.draft
   const host: WorkflowHost = {
     sql: db.sql as WorkflowSql, owner, agentId: "agent", origin: "agent:test", worker: options.worker ?? try inProcessWorkerPort(), device: port,
-    draft: draft === undefined ? undefined : (prompt, opts) => Effect.suspend(() => {
+    draft: options.providerDraft ?? (draft === undefined ? undefined : (prompt, opts) => Effect.suspend(() => {
       const text = draft(prompt, opts)
       return text === undefined ? Effect.never : succeed(text)
-    }), nativeDigests: options.native, google: options.google,
+    })), ...(options.providerDraftWithUsage === undefined ? {} : { draftWithUsage: options.providerDraftWithUsage }),
+    nativeDigests: options.native, google: options.google,
     notify: (notice) => sync(() => { notices.push(notice) }),
     scheduler: {
       set: (key, dueAt, metadata) => sync(() => { wakeups.set(key, { dueAt, metadata }) }),
@@ -1237,13 +1238,28 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
 })
 
 it.live('Bound workflow budgets, compact oversized context, execute parallel DAG waves and keep prompt prefixes cache-stable (spec/workflow/budget.md, "Story: Bound workflow tokens, model calls and cost across multi-step runs"; spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
-  const seenCalls: { readonly prompt: string; readonly modelClass: string | undefined; readonly purpose: string | undefined; readonly maxTokens: number | undefined }[] = []
-  const rig = try harness({
-    draft: (prompt, opts) => {
-      seenCalls.push({ prompt, modelClass: opts?.modelClass, purpose: opts?.purpose, maxTokens: opts?.maxTokens })
-      return `ok:${seenCalls.length}`
+  const seenCalls: { readonly prompt: string; readonly modelClass: string; readonly maxTokens: number | undefined; readonly includeUsage: boolean | undefined }[] = []
+  let usageMode: "normal" | "overshoot" | "incomplete" | "missing" = "normal"
+  const providerRuntime = {
+    ...chatRuntime(),
+    async useModel(modelClass: string, params: { readonly prompt: string; readonly maxTokens?: number; readonly [MODEL_USAGE_RESULT]?: boolean }) {
+      seenCalls.push({ prompt: params.prompt, modelClass, maxTokens: params.maxTokens, includeUsage: params[MODEL_USAGE_RESULT] })
+      const text = `ok:${seenCalls.length}`
+      if (!params[MODEL_USAGE_RESULT] || usageMode === "missing") return text
+      const usage = usageMode === "overshoot" || usageMode === "incomplete"
+        ? { promptTokens: 500, completionTokens: 20_000, totalTokens: 20_500 }
+        : { promptTokens: 4_000, completionTokens: 100, totalTokens: 4_100 }
+      if (usageMode === "incomplete") assertModelOutputComplete({ finishReason: "length", provider: "workflow test model", usage })
+      return { text, usage }
     },
-  })
+  } as unknown as IAgentRuntime
+  const provider = runtimeWorkflowHost(providerRuntime)
+  const rig = try harness({ providerDraft: provider.draft, providerDraftWithUsage: provider.draftWithUsage })
+  const waitForWorker = effect (id: string) => {
+    const done = try rig.service.settle(id)
+    try check(() => assert.isTrue(done.finished, `Workflow ${id} should settle`))
+    return try rig.client.receipt(id, done.workflowId)
+  }
 
   const parallelSpec = manual("Parallel DAG", [
     { id: "root", kind: "Read", operation: "supplied_text", text: "alpha data" },
@@ -1253,7 +1269,7 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   ])
   const { receipt: dagReceipt } = try saved(rig, parallelSpec)
   const dagRun = try rig.client.run(dagReceipt.workflowId, dagReceipt.versionId, () => succeed(undefined))
-  const dagDone = try settled(rig.client, dagRun)
+  const dagDone = try waitForWorker(dagRun.id)
   const dagStored = try rig.service.runOf(dagDone.id)
 
   const bigText = "HEAD-MARKER " + "x".repeat(15_500) + " TAIL-MARKER"
@@ -1263,7 +1279,7 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   ])
   const { receipt: compactReceipt } = try saved(rig, compactSpec)
   const compactRun = try rig.client.run(compactReceipt.workflowId, compactReceipt.versionId, () => succeed(undefined))
-  const compactDone = try settled(rig.client, compactRun)
+  const compactDone = try waitForWorker(compactRun.id)
   const compactStored = try rig.service.runOf(compactDone.id)
 
   const explicitCallAt = seenCalls.length
@@ -1272,8 +1288,9 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
     submissionId: "77777777-7777-4777-8777-777777777777",
     expectedVersionId: compactReceipt.versionId,
   })
-  const explicitDone = try settled(rig.client, { id: explicitBudget.execution.id, workflowId: compactReceipt.workflowId })
-  const explicitLimit = seenCalls[explicitCallAt]?.maxTokens
+  const explicitDone = try waitForWorker(explicitBudget.execution.id)
+  const explicitCall = seenCalls[explicitCallAt]
+  const explicitUsage = (try rig.service.runOf(explicitDone.id)).budget
 
   const costCallAt = seenCalls.length
   const costBudget = try rig.service.run(compactReceipt.workflowId, {
@@ -1281,15 +1298,41 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
     submissionId: "76767676-7676-4676-8767-767676767676",
     expectedVersionId: compactReceipt.versionId,
   })
-  const costDone = try settled(rig.client, { id: costBudget.execution.id, workflowId: compactReceipt.workflowId })
-  const costLimit = seenCalls[costCallAt]?.maxTokens
+  const costDone = try waitForWorker(costBudget.execution.id)
+  const costCall = seenCalls[costCallAt]
+  const costUsage = (try rig.service.runOf(costDone.id)).budget
+
+  const checkWave = effect (mode: typeof usageMode, submissionId: string, maxRunTokens = 10_000) => {
+    usageMode = mode
+    const firstCall = seenCalls.length
+    const sent = try rig.service.run(dagReceipt.workflowId, {
+      input: { budget: { maxRunTokens } }, submissionId, expectedVersionId: dagReceipt.versionId,
+    })
+    const done = try waitForWorker(sent.execution.id)
+    const stored = try rig.service.runOf(done.id)
+    return { providerCalls: seenCalls.length - firstCall, budget: stored.budget }
+  }
+  const remaining = try checkWave("normal", "71717171-7171-4171-8171-717171717171", 20_000)
+  const overshoot = try checkWave("overshoot", "74747474-7474-4474-8474-747474747474")
+  const incomplete = try checkWave("incomplete", "76767676-7676-4676-8676-767676767676")
+  const unknown = try checkWave("missing", "73737373-7373-4373-8373-737373737373")
+  usageMode = "normal"
+
+  const callsBeforeRefusals = seenCalls.length
+  const promptBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxStepTokens: 1 } },
+    submissionId: "75757575-7575-4575-8757-757575757575",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const promptDone = try waitForWorker(promptBudget.execution.id)
 
   const overBudget = try rig.service.run(dagReceipt.workflowId, {
-    input: { budget: { maxRunTokens: 10000, maxStepTokens: 10000, maxModelCalls: 1, maxCostMicros: 500000 } },
+    input: { budget: { maxModelCalls: 1 } },
     submissionId: "88888888-8888-4888-8888-888888888888",
     expectedVersionId: dagReceipt.versionId,
   })
-  const overDone = try settled(rig.client, { id: overBudget.execution.id, workflowId: dagReceipt.workflowId })
+  const overDone = try waitForWorker(overBudget.execution.id)
+  const callsAfterRefusals = seenCalls.length
 
   const batchGenSource = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
@@ -1304,7 +1347,7 @@ export default async function (ctx: WorkflowContext) {
   const genRec = (genSaved as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
   try rig.client.reviewGenerated(genRec.workflowId, genRec.versionId, genRec.sourceDigest)
   const genRun = try rig.client.run(genRec.workflowId, genRec.versionId, () => succeed(undefined))
-  const genDone = try settled(rig.client, genRun)
+  const genDone = try waitForWorker(genRun.id)
 
   const runtime = chatRuntime()
   workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
@@ -1318,6 +1361,8 @@ export default async function (ctx: WorkflowContext) {
   const shortDraftCalls = seenCalls.slice(0, 3)
   const bigDraftCall = seenCalls[3]
 
+  try provider.draftWithUsage!("Explicit caller limit", { maxTokens: 37 })
+
   const paramNames = (workflowAction.parameters ?? []).map((p) => p.name)
   const paramsSorted = paramNames.every((name, i) => i === 0 || paramNames[i - 1]! < name)
   const inputOpenObject = workflowAction.parameters?.find((p) => p.name === "input")?.schema.additionalProperties === true
@@ -1325,8 +1370,17 @@ export default async function (ctx: WorkflowContext) {
     dagStatus: dagDone.status,
     dagModelCalls: dagStored.budget?.modelCallsUsed,
     draftsUseFullCompletionCapacity: shortDraftCalls.every((call) => call.maxTokens === undefined),
-    explicitBudgetUsed: explicitDone.status === "finished" && explicitLimit !== undefined && explicitLimit > 4096 && explicitLimit < 10_000,
-    ownerCostLimitUsed: costDone.status === "finished" && costLimit !== undefined && costLimit > 0 && costLimit < 4096,
+    tokenBudgetLeavesCompletionUncapped: explicitDone.status === "finished" && explicitCall?.includeUsage === true && explicitCall.maxTokens === undefined,
+    costBudgetLeavesCompletionUncapped: costDone.status === "finished" && costCall?.includeUsage === true && costCall.maxTokens === undefined,
+    tokensSettled: explicitUsage?.tokensUsed,
+    estimatedCostSettled: costUsage?.costMicrosUsed,
+    remaining: [remaining.providerCalls, remaining.budget?.tokensUsed, remaining.budget?.phase],
+    overshoot: [overshoot.providerCalls, overshoot.budget?.tokensUsed, overshoot.budget?.phase],
+    incomplete: [incomplete.providerCalls, incomplete.budget?.tokensUsed, incomplete.budget?.phase],
+    unknown: [unknown.providerCalls, unknown.budget?.modelCallsUsed, unknown.budget?.phase],
+    explicitCallerLimit: seenCalls.at(-1)?.maxTokens,
+    promptAboveBudgetFailed: promptDone.status === "failed" && (promptDone.error ?? "").includes("budget"),
+    refusedCallsReachedProvider: callsAfterRefusals - callsBeforeRefusals,
     dagAllFastTier: shortDraftCalls.every((call) => call.modelClass === "TEXT_SMALL" && call.prompt.startsWith(WORKFLOW_MODEL_DRAFT_STATIC_PREFIX)),
     compactStatus: compactDone.status,
     compactCount: compactStored.compactedSteps,
@@ -1342,8 +1396,17 @@ export default async function (ctx: WorkflowContext) {
     dagStatus: "finished",
     dagModelCalls: 3,
     draftsUseFullCompletionCapacity: true,
-    explicitBudgetUsed: true,
-    ownerCostLimitUsed: true,
+    tokenBudgetLeavesCompletionUncapped: true,
+    costBudgetLeavesCompletionUncapped: true,
+    tokensSettled: 4_100,
+    estimatedCostSettled: 12_300,
+    remaining: [3, 12_300, "BudgetOpen"],
+    overshoot: [1, 20_500, "BudgetExhausted"],
+    incomplete: [1, 20_500, "BudgetExhausted"],
+    unknown: [1, 1, "BudgetUsageUnknown"],
+    explicitCallerLimit: 37,
+    promptAboveBudgetFailed: true,
+    refusedCallsReachedProvider: 0,
     dagAllFastTier: true,
     compactStatus: "finished",
     compactCount: 1,
@@ -1356,4 +1419,31 @@ export default async function (ctx: WorkflowContext) {
     actionOpt: [true, true, true, true, true, "replace-data", "WORKFLOW list [ok]"],
     providerOpt: [false, true, true],
   }))
+})
+
+it.live('Recover an unsettled workflow usage reservation on restart (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution")', effect () => {
+  const began = try Deferred.make<void>()
+  let sent = 0
+  const rig = try harness({ draft: () => "Ordinary draft", providerDraftWithUsage: effect () => {
+    sent += 1
+    try Deferred.succeed(began, undefined)
+    return try Effect.never
+  } })
+  const spec = manual("Budgeted restart", [
+    { id: "text", kind: "Read", operation: "supplied_text", text: "One line" },
+    { id: "draft", kind: "Write", operation: "model_draft", source: "text", instruction: "Summarize" },
+  ])
+  const { receipt } = try saved(rig, spec)
+  const run = try rig.service.run(receipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000 } }, submissionId: "72727272-7272-4272-8272-727272727272", expectedVersionId: receipt.versionId,
+  })
+  try Deferred.await(began)
+  const pending = (try rig.service.runOf(run.execution.id)).budget
+  try rig.service.stop()
+  const restarted = try openWorkflows(rig.host)
+  try addFinalizer(() => restarted.stop())
+  try restarted.start()
+  const recovered = (try restarted.runOf(run.execution.id)).budget
+  try check(() => assert.deepStrictEqual([pending?.phase, pending?.modelCallsUsed, recovered?.phase, recovered?.modelCallsUsed, sent],
+    ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 1]))
 })

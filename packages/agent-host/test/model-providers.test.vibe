@@ -1,7 +1,7 @@
 // spec/agent/models/binding.md, "No text handler is ever served by a model on the device"; spec/agent/models/binding.md, "Only a network failure, an outage or a provider issue is retried, and a rate limit ends the call for its turn to re-send once"; spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text"; spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"; spec/agent/models/binding.md, "A key is held only in the slot of the backend it was given for, and only as a bearer credential that slot accepts"; spec/agent/models/binding.md, "A rate limit holds the account for the provider's whole retry time, and for at most 4 s on a Cerebras own-key endpoint"; spec/agent/models/binding.md, "A tool call the provider could not parse, or a streamed answer silent for a minute, ends the call without a retry"; spec/agent/models/binding.md, "A call sends an output cap only when its caller names one, and a thinking hint sets the reasoning effort only on a model that documents it"; spec/agent/models/binding.md, "A Qwen call on a Cerebras route sends the prompt cache key its caller names, and no call invents one"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
 import { assert, it } from "@effect/vitest"
 import { FetchHttpClient } from "effect/http"
-import { AgentRuntime, ModelType, type GenerateTextParams, type GenerateTextResult, type JSONSchema } from "@elizaos/core"
+import { AgentRuntime, ModelType, MODEL_USAGE_RESULT, type GenerateTextParams, type GenerateTextResult, type JSONSchema } from "@elizaos/core"
 import { allowanceExhausted, answerJson, cachedText, dropped, echoImages, gateway, insufficientCredits, providerUnavailable, rateLimited, refusal, requestFault, text, textWithoutEof, toolCalls, unavailable, type CloudFake } from "./support/cloud-fake.ts"
 import { parseLaunch } from "../src/host/launch.vibe"
 import { bindModels } from "../src/models/binding.vibe"
@@ -486,6 +486,46 @@ it.effect('A Cerebras own-key call, or a Cloud call for a model Cloud serves on 
     try offered(cloudOther.runtime, [restore, calculate]),
   ]
   assert.deepStrictEqual(sent, [[undefined, undefined], [true, true], [undefined, true], [undefined, undefined], [true, true], [undefined, undefined], [undefined, true]])
+})
+
+
+it.effect('Read workflow usage from the same Cloud response without adding a completion limit (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const { runtime } = try cloudAgent(cloud)
+  try Effect.sync(() => cloud.route("POST", "/api/v1/chat/completions", answerJson({
+    choices: [{ message: { role: "assistant", content: "Done." }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 7, completion_tokens: 11, total_tokens: 18 },
+  })))
+  const ordinary = try host("ordinary workflow text", () => runtime.useModel(ModelType.TEXT_LARGE, { prompt: "Read." }))
+  const counted = try host("workflow usage", () => runtime.useModel<typeof ModelType.TEXT_LARGE, GenerateTextResult>(
+    ModelType.TEXT_LARGE, { prompt: "Read.", [MODEL_USAGE_RESULT]: true },
+  ))
+  const sent = cloud.calls.filter((call) => call.path.endsWith("/chat/completions")).map((call) => call.body as Record<string, unknown>)
+  assert.deepStrictEqual([ordinary, counted.text, counted.usage, sent.length], [
+    "Done.", "Done.", { promptTokens: 7, completionTokens: 11, totalTokens: 18 }, 2,
+  ])
+  assert.isTrue(sent.every((body) => !("includeUsage" in body) && !("max_tokens" in body) && !("max_completion_tokens" in body)))
+
+  const interrupted = try cloudFake(deviceKey)
+  const uncounted = try refusedCloudAgent(interrupted)
+  try Effect.sync(() => interrupted.script(unavailable(1), text("Unexpected second request.")))
+  const refused = try refusalOf(uncounted.runtime, { prompt: "Do not duplicate a billed request.", [MODEL_USAGE_RESULT]: true })
+  assert.deepStrictEqual([refused?.status, completions(interrupted)], [503, 1])
+
+  const held = try cloudFake(deviceKey)
+  const heldRuntime = try modelRuntime(runtime.agentId)
+  try Effect.try(() => heldRuntime.registerDatabaseAdapter(runtime.adapter))
+  const halted = try cloudAgent(held, { runtime: heldRuntime })
+  const now = Date.now()
+  const priorCall = try halted.binding.startCall("TextSmall", now)
+  assert.strictEqual(typeof priorCall, "number")
+  try halted.binding.refuseCall(typeof priorCall === "number" ? priorCall : -1, now, { tag: "CloudRateLimited", retryAt: now + 60_000 })
+  const usage = { promptTokens: 3, completionTokens: 5, totalTokens: 8 }
+  halted.runtime.registerModel(ModelType.TEXT_SMALL, async () => ({ text: "Fallback", usage }), "fixture-fallback", 0)
+  const fallback = try host("fallback after a local hold", () => halted.runtime.useModel<typeof ModelType.TEXT_SMALL, GenerateTextResult>(
+    ModelType.TEXT_SMALL, { prompt: "Read.", [MODEL_USAGE_RESULT]: true },
+  ))
+  assert.deepStrictEqual([fallback.text, fallback.usage, completions(held)], ["Fallback", usage, 0])
 })
 
 it.effect('An own-key overload or timeout is a provider issue and is retried, and a validation refusal ends the call (spec/agent/models/binding.md, "Only a network failure, an outage or a provider issue is retried, and a rate limit ends the call for its turn to re-send once")', effect () => {

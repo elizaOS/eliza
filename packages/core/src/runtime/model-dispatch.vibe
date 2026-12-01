@@ -45,6 +45,7 @@ import {
   type GenerateTextParams,
   getModelFallbackChain,
   MODEL_PROVIDER_ATTEMPTS,
+  MODEL_USAGE_RESULT,
   type ModelAttemptContext,
   type ModelHandler,
   type ModelParamsMap,
@@ -1057,6 +1058,7 @@ interface DispatchRun {
   readonly requestedProvider: string | undefined
   readonly resolvedModels: ResolvedModelRegistration[]
   readonly providerAttempts: ModelProviderAttempt[]
+  readonly usageRequested: boolean
   readonly providerStarted: (() => void) | undefined
   readonly exhaustedProviders: Set<string>
   readonly confidentialOperation: ConfidentialInferenceOperation
@@ -1158,6 +1160,7 @@ effect function dispatchModel(
     lookupCaller,
     ...registrations,
     providerAttempts: [],
+    usageRequested: (params as GenerateTextParams | undefined)?.[MODEL_USAGE_RESULT] === true,
     providerStarted,
     exhaustedProviders: new Set(),
     confidentialOperation: new ConfidentialInferenceOperation(),
@@ -1671,6 +1674,7 @@ effect function admitModelParams(run: DispatchRun, attempt: Attempt, modelParams
   attempt.modelParams = modelParams
   attempt.promptContent = promptContent
   if (isPlainObject(modelParams)) {
+    if (run.usageRequested) Object.defineProperty(modelParams, MODEL_USAGE_RESULT, { value: true })
     Object.defineProperty(modelParams, MODEL_PROVIDER_ATTEMPTS, {
       value: run.providerAttempts,
       enumerable: false,
@@ -2261,6 +2265,7 @@ effect function afterFailedAttempt(run: DispatchRun, attempt: Attempt, error: un
   const nextModel = nextModelIndex >= 0 ? run.resolvedModels[nextModelIndex] : undefined
   if (
     run.requestedProvider !== undefined
+    || (handlerStartedAt !== null && run.usageRequested && attempt.providerAttempt?.requestUnsent !== true)
     || !nextModel
     || run.startedOutput
     || !isModelProviderFallbackError(error, run.requestedModelKey)

@@ -2,6 +2,8 @@
 import {
   ElizaError,
   ModelType,
+  MODEL_PROVIDER_ATTEMPTS,
+  MODEL_USAGE_RESULT,
   assertModelOutputComplete,
   createPreparedModelRequestGuard,
   logger,
@@ -260,6 +262,7 @@ effect function requestAnthropicHttp(options: {
   method: "GET" | "POST"
   serializedBody?: string
   signal: AbortSignal | undefined
+  noteUsageDispatch?: () => void
 }): Response!(AnthropicFailed | ElizaError) {
   const { url } = options
   const oauthToken =
@@ -268,15 +271,17 @@ effect function requestAnthropicHttp(options: {
 
   const performRequest = (reqHeaders: Record<string, string>) =>
     tryPromise({
-      try: (signal) =>
-        anthropicFetch(
+      try: (signal) => {
+        options.noteUsageDispatch?.()
+        return anthropicFetch(
           url,
           reqHeaders,
           options.serializedBody,
           options.method,
           options.signal ? AbortSignal.any([signal, options.signal]) : signal,
           HTTP_TIMEOUT_MS,
-        ),
+        )
+      },
       catch: (cause) =>
         new AnthropicFailed({
           reason: "The Anthropic endpoint could not be reached.",
@@ -303,14 +308,14 @@ effect function requestAnthropicHttp(options: {
       const resetTs = response.headers.get("anthropic-ratelimit-unified-5h-reset")
       const resetMs = resetTs ? Number.parseInt(resetTs, 10) * 1000 : Date.now() + 60_000
       reportClaudeOAuthRateLimited(oauthToken.accountId, resetMs, "429 unified")
-      try retryWithFallbackToken(try exit(getClaudeOAuthTokenAsyncEffect({ exclude: [oauthToken.accountId] })))
+      if (options.noteUsageDispatch === undefined) try retryWithFallbackToken(try exit(getClaudeOAuthTokenAsyncEffect({ exclude: [oauthToken.accountId] })))
     } else if (response.status === 401) {
       if (oauthToken.accountId) {
         reportClaudeOAuthInvalid(oauthToken.accountId, "401 from Anthropic")
-        try retryWithFallbackToken(try exit(getClaudeOAuthTokenAsyncEffect({ exclude: [oauthToken.accountId] })))
+        if (options.noteUsageDispatch === undefined) try retryWithFallbackToken(try exit(getClaudeOAuthTokenAsyncEffect({ exclude: [oauthToken.accountId] })))
       } else {
         clearTokenCache()
-        try retryWithFallbackToken(try exit(getClaudeOAuthTokenEffect()))
+        if (options.noteUsageDispatch === undefined) try retryWithFallbackToken(try exit(getClaudeOAuthTokenEffect()))
       }
     }
   }
@@ -325,6 +330,7 @@ effect function dispatchAnthropicHttp(options: {
   serializedBody: string
   guard: PreparedModelRequestGuard
   signal: AbortSignal | undefined
+  noteUsageDispatch?: () => void
 }): Response!(AnthropicFailed | ElizaError) {
   const url = `${options.baseUrl}/messages`
   try Effect.try({
@@ -337,7 +343,7 @@ effect function dispatchAnthropicHttp(options: {
 
   const response = try requestAnthropicHttp({
     url, auth: options.auth, apiKey: options.apiKey, method: "POST",
-    serializedBody: options.serializedBody, signal: options.signal,
+    serializedBody: options.serializedBody, signal: options.signal, noteUsageDispatch: options.noteUsageDispatch,
   })
   if (!response.ok) throw try parseAnthropicHttpError(response, url)
   return response
@@ -857,6 +863,12 @@ effect function inference(
   modelSize: ModelSize,
   modelType: ModelTypeName,
 ) {
+  const usageRequested = params[MODEL_USAGE_RESULT] === true
+  const usageAttempt = usageRequested ? params[MODEL_PROVIDER_ATTEMPTS]?.at(-1) : undefined
+  if (usageAttempt !== undefined) usageAttempt.requestUnsent = true
+  const noteUsageDispatch = usageRequested ? () => {
+    if (usageAttempt !== undefined) usageAttempt.requestUnsent = false
+  } : undefined
   const operationName = `${String(modelType)} request using ${modelName}`
   const providerOptions = try readProviderOptionsEffect(params.providerOptions)
   const parsedTools = enforceAnthropicStrictToolBudget(try readToolSetEffect(params.tools))
@@ -950,6 +962,7 @@ effect function inference(
     if (transport === "CliWhole" || transport === "CliStream") {
       const cliPrompt = toWellFormedUnicode(params.prompt ?? "")
       const cliSystem = systemPrompt !== undefined ? toWellFormedUnicode(systemPrompt) : undefined
+      noteUsageDispatch?.()
       if (transport === "CliStream") {
         const response = try openCliStreamEffect({
           prompt: cliPrompt,
@@ -1018,6 +1031,7 @@ effect function inference(
         serializedBody,
         guard,
         signal: params.signal,
+        noteUsageDispatch,
       }) catch effect (cause) => {
         throw formatModelError(operationName, cause)
       }
@@ -1032,29 +1046,27 @@ effect function inference(
       })
     }
 
-    const reply = executeWithRetry(
-      operationName,
-      () =>
-        effect {
-          const response = try dispatchAnthropicHttp({
-            baseUrl,
-            auth: httpAuth,
-            apiKey,
-            serializedBody,
-            guard,
-            signal: params.signal,
-          })
-          return try decodeAnswerJson(response)
-        },
-      undefined,
-      params.signal,
-    ) catch effect (cause) => {
+    const send = () => effect {
+      const response = try dispatchAnthropicHttp({
+        baseUrl, auth: httpAuth, apiKey, serializedBody, guard, signal: params.signal, noteUsageDispatch,
+      })
+      return try decodeAnswerJson(response)
+    }
+    const reply = (usageRequested ? send() : executeWithRetry(operationName, send, undefined, params.signal)) catch effect (cause) => {
       throw formatModelError(operationName, cause)
     }
 
     const normalizedUsage = reply.usage
       ? emitModelUsageEvent(runtime, modelType, reply.usage, modelName)
       : undefined
+    const cachedInput = usageRequested
+      ? (reply.usage?.cache_read_input_tokens ?? 0) + (reply.usage?.cache_creation_input_tokens ?? 0)
+      : 0
+    const usage = normalizedUsage === undefined || cachedInput === 0 ? normalizedUsage : {
+      ...normalizedUsage,
+      promptTokens: normalizedUsage.promptTokens + cachedInput,
+      totalTokens: normalizedUsage.totalTokens + cachedInput,
+    }
 
     const text = reply.content
       .flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : []))
@@ -1077,7 +1089,7 @@ effect function inference(
       finishReason: reply.stop_reason,
       modelName,
       maxTokens,
-      usage: normalizedUsage,
+      usage,
       phase: snapshot.phase,
       incompleteReason: "Anthropic ended without a complete response.",
     })
@@ -1086,18 +1098,18 @@ effect function inference(
       throw formatModelError(operationName, cause.cause ?? cause)
     }
 
-    if (!params.stream && !shouldReturnNative) {
+    if (!params.stream && !shouldReturnNative && !usageRequested) {
       return text
     }
 
-    if (!params.stream && shouldReturnNative) {
+    if (!params.stream) {
       return {
         kind: "native",
         result: {
           text,
           toolCalls,
           finishReason: reply.stop_reason ?? undefined,
-          usage: normalizedUsage,
+          usage,
           providerMetadata: { modelName },
         } satisfies GenerateTextResult,
       } as const
