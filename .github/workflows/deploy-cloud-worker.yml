@@ -198,15 +198,21 @@ jobs:
         run: |
           if [[ "$ELIZA_CLOUD_PRIVATE_BOOTSTRAP" != true ]]; then
             name="eliza-cloud-v4-$CLOUD_ENVIRONMENT-speech-binding"
-            run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$name" -F per_page=100 --jq 'first(.artifacts[] | select(.expired == false) | .workflow_run.id)')
-            [[ $run =~ ^[0-9]+$ ]]
-            expected_branch=$([[ "$CLOUD_ENVIRONMENT" == staging ]] && echo staging-v3 || echo main-v3)
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg branch "$expected_branch" --arg repo "$GITHUB_REPOSITORY" '
-              .path == ".github/workflows/cloud-cf-deploy.yml" and .head_repository.full_name == $repo and .head_branch == $branch and .event == "workflow_dispatch" and .conclusion == "success"
-            ' >/dev/null
-            gh run download "$run" -n "$name" -D "$RUNNER_TEMP/v4-speech-binding"
-            jq -e --arg run "$run" --arg stage "$CLOUD_ENVIRONMENT" --arg digest "$DATABASE_IDENTITY" '
-              .run == $run and .stage == $stage and .digest == $digest and .audioBytes > 44
+            native_branch=$([[ "$CLOUD_ENVIRONMENT" == staging ]] && echo staging-v3 || echo main-v3)
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$name" -F per_page=100 |
+              jq -r --arg native "$native_branch" --arg release "$GITHUB_REF_NAME" '.artifacts[] | select(.expired == false and (.workflow_run.head_branch == $native or .workflow_run.head_branch == $release)) | .workflow_run.id' > "$RUNNER_TEMP/speech-candidate-runs"
+            qualified_run=
+            while read -r run; do
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -r --arg native "$native_branch" --arg release "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+                select(.head_repository.full_name == $repo and .conclusion == "success") |
+                select((.path == ".github/workflows/cloud-cf-deploy.yml" and .head_branch == $native and .event == "workflow_dispatch") or
+                  (.path == ".github/workflows/deploy-cloud-worker.yml" and .head_branch == $release and (.event == "push" or .event == "workflow_dispatch"))) | .head_sha')
+              if [[ -n "$sha" ]]; then qualified_run=$run; break; fi
+            done < "$RUNNER_TEMP/speech-candidate-runs"
+            [[ $qualified_run =~ ^[0-9]+$ ]]
+            gh run download "$qualified_run" -n "$name" -D "$RUNNER_TEMP/v4-speech-binding"
+            jq -e --arg run "$qualified_run" --arg sha "$sha" --arg stage "$CLOUD_ENVIRONMENT" --arg digest "$DATABASE_IDENTITY" '
+              .run == $run and .sha == $sha and .stage == $stage and .digest == $digest and .audioBytes > 44
             ' "$RUNNER_TEMP/v4-speech-binding/speech-binding.json" >/dev/null
           fi
           node --input-type=module <<'JS'
@@ -338,7 +344,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'JS'
-          import { writeFile } from "node:fs/promises"
+          import { readFile, writeFile } from "node:fs/promises"
           const { CLOUD_ENVIRONMENT: stage, CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env
           const staging = stage === "staging"
           const worker = staging ? "eliza-cloud-api-staging" : "eliza-cloud-v4-api-prod"
@@ -390,6 +396,17 @@ jobs:
               if (!legacy.ok || !/^[a-f0-9]{40}$/.test((await legacy.json()).commit ?? "")) throw new Error(`Legacy API unavailable on ${origin}`)
             }
           }
+          if (!bootstrap) {
+            const file = process.env.RUNNER_TEMP + "/v4-speech-binding/speech-binding.json"
+            const prior = JSON.parse(await readFile(file, "utf8"))
+            const previous = deployments[1]?.versions
+            if (prior.version !== version && !(previous?.length === 1 && previous[0].percentage === 100 && previous[0].version_id === prior.version)) throw new Error("The release did not directly replace its speech-qualified version")
+            for (const [name, text] of [["CLOUD_ENVIRONMENT", stage], ["CLOUD_IDENTITY_DIGEST", prior.digest]]) {
+              if (!uploaded.resources.bindings.some(b => b.name === name && b.type === "plain_text" && b.text === text)) throw new Error("The serving speech deployment identity changed")
+            }
+            if (!uploaded.resources.bindings.some(b => b.name === "HYPERDRIVE" && b.type === "hyperdrive" && b.id === prior.hyperdrive)) throw new Error("The serving speech database changed")
+            await writeFile(file, JSON.stringify({ ...prior, qualifiedRun: prior.qualifiedRun ?? prior.run, qualifiedVersion: prior.qualifiedVersion ?? prior.version, version, run: process.env.GITHUB_RUN_ID, sha: process.env.GITHUB_SHA }))
+          }
           await writeFile(process.env.RUNNER_TEMP + "/v4-deployment.json", JSON.stringify({ stage, worker, origins: bootstrap ? [] : origins, version, privateBootstrap: bootstrap, sha: process.env.GITHUB_SHA }))
           JS
       - name: Retain the immutable v4 release record
@@ -398,3 +415,10 @@ jobs:
         with:
           name: eliza-cloud-v4-${{ env.CLOUD_ENVIRONMENT }}-deployment
           path: ${{ runner.temp }}/v4-deployment.json
+      - name: Retain the verified speech binding for the next release
+        if: steps.alchemy.outputs.deployed == 'true' && env.ELIZA_CLOUD_PRIVATE_BOOTSTRAP != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: eliza-cloud-v4-${{ env.CLOUD_ENVIRONMENT }}-speech-binding
+          path: ${{ runner.temp }}/v4-speech-binding/speech-binding.json
+          if-no-files-found: error
