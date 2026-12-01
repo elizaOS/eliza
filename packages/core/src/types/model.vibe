@@ -297,7 +297,6 @@ export interface ModelProviderAttempt {
   modelType: string
   provider: string
   handler: object
-  /** A tracked handler sets this while its generation request is still local. */
   requestUnsent?: boolean
   error?: unknown
 }
