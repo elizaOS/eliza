@@ -61,7 +61,7 @@ export async function call(routes: readonly LocalRoute[], method: string, target
     const found = pattern.exec(url.pathname);
     if (found === null) continue;
     const parameters = new Map(names.map((name, index) => [name, decodeURIComponent(found[index + 1] ?? "")]));
-    const answer = await route.handler({ parameters, query: new Map(url.searchParams), headers: new Map(), body, signal: new AbortController().signal });
+    const answer = await route.handler({ parameters, query: new Map(new URLSearchParams(url.search.slice(1).replaceAll("+", "%2B"))), headers: new Map(), body, signal: new AbortController().signal });
     return answer instanceof Response ? { status: answer.status, body: (await answer.json()) as unknown } : answer;
   }
   throw new Error(`no route ${method} ${target}`);

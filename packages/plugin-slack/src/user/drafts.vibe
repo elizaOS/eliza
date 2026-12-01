@@ -43,7 +43,6 @@ effect function reviewedModel(): ReviewedMachine.Shape!! {
 
 export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackDraftView) => void!!): SlackDrafts {
   const drafts = new Map<string, Draft>()
-  let made = 0
 
   effect function view(id: string, draft: Draft): SlackDraftView!! {
     const state = try draft.machine.get()
@@ -75,8 +74,7 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
 
   return {
     create: effect (request) => {
-      made += 1
-      const id = `slack-draft-${made}`
+      const id = `slack-draft-${crypto.randomUUID()}`
       const machine = try reviewedModel()
       const draft: Draft = { request, machine, text: request.text }
       drafts.set(id, draft)

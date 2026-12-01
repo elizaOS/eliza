@@ -223,6 +223,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const unread = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(unread.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 2, 1]])
       assert.deepEqual((await run(agent.conversations("T1", "direct", ""))).conversations.map((c) => c.id), ["DBOB"])
+      assert.deepEqual((await run(agent.conversations("T1", "all", "bob stone"))).conversations.map((c) => c.id), ["DBOB"])
       assert.deepEqual([(await run(agent.info("T1", "DBOB"))).title, (await run(agent.info("T1", "DBOB"))).unread], ["Bob Stone", 2])
 
       const thread = await run(agent.replies("T1", "CGENERAL", "1700000200.000000"))
