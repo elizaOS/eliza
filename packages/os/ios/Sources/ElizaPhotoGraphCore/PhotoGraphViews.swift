@@ -88,10 +88,14 @@ public final class PhotoGraphViewModel: ObservableObject {
     public func reloadAsync() async {
         if !didRunTitleRepair {
             didRunTitleRepair = true
-            Task.detached(priority: .utility) {
+            Task.detached(priority: .background) {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !ScreenshotScanner.shared.isScanningActive else { return }
                 _ = try? await MemoryGraphDatabase.shared.repairChromeTitlesIfNeeded()
-                _ = try? await MemoryGraphDatabase.shared.backfillMissingEmbeddings(limit: 800)
-                await PlaceGeofenceEngine.shared.reverseGeocodeEXIFClusters(database: .shared, maxClusters: 12)
+                guard !ScreenshotScanner.shared.isScanningActive else { return }
+                _ = try? await MemoryGraphDatabase.shared.backfillMissingEmbeddings(limit: 400)
+                guard !ScreenshotScanner.shared.isScanningActive else { return }
+                await PlaceGeofenceEngine.shared.reverseGeocodeEXIFClusters(database: .shared, maxClusters: 8)
             }
         }
         let fetched: [MemoryRecord]

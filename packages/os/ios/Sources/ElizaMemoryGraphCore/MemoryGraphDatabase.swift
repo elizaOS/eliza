@@ -413,13 +413,30 @@ public actor MemoryGraphDatabase {
 
     @discardableResult
     public func repairChromeTitlesIfNeeded() throws -> Int {
-        let records = try list(sources: [.screenshot, .photo], limit: 2000)
-        var repaired = 0
-        for rec in records {
-            guard !rec.rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  OnDeviceIntelligence.looksLikeChromeTitle(rec.title) else {
-                continue
+        // Fast SQLite pre-filter: only load records with short/numeric/chrome-like titles (avoid deserializing thousands of clean rows).
+        let handle = try ensureOpen()
+        let sql = """
+        SELECT * FROM memory_records
+        WHERE source IN ('screenshot', 'photo')
+          AND length(trim(raw_text)) >= 6
+          AND (length(title) <= 22 OR title LIKE '%:%' OR title LIKE '%5G%' OR title LIKE '%LTE%' OR title LIKE '%•%')
+        ORDER BY captured_at DESC
+        LIMIT 200;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            return 0
+        }
+        defer { sqlite3_finalize(stmt) }
+        var candidates: [MemoryRecord] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let rec = decodeRow(stmt) {
+                candidates.append(rec)
             }
+        }
+        var toUpdate: [MemoryRecord] = []
+        for rec in candidates {
+            guard OnDeviceIntelligence.looksLikeChromeTitle(rec.title) else { continue }
             let reextracted = OnDeviceIntelligence.extractHeuristically(
                 text: rec.rawText,
                 titleHint: nil,
@@ -430,7 +447,7 @@ public actor MemoryGraphDatabase {
                   !OnDeviceIntelligence.looksLikeChromeTitle(reextracted.title) else {
                 continue
             }
-            let updated = MemoryRecord(
+            toUpdate.append(MemoryRecord(
                 id: rec.id,
                 source: rec.source,
                 kind: reextracted.kind,
@@ -451,14 +468,23 @@ public actor MemoryGraphDatabase {
                 capturedAt: rec.capturedAt,
                 createdAt: rec.createdAt,
                 pinned: rec.pinned
-            )
-            try upsertSilent(updated)
-            repaired += 1
+            ))
         }
-        if repaired > 0 {
+        if !toUpdate.isEmpty {
+            try execute("BEGIN IMMEDIATE;")
+            do {
+                for updated in toUpdate {
+                    try upsertRecordRow(handle: handle, record: updated)
+                    try refreshFTS(handle: handle, record: updated)
+                }
+                try execute("COMMIT;")
+            } catch {
+                _ = try? execute("ROLLBACK;")
+                throw error
+            }
             postDidChangeNotification()
         }
-        return repaired
+        return toUpdate.count
     }
 
     private func upsertSilent(_ record: MemoryRecord) throws {
@@ -804,12 +830,10 @@ public actor MemoryGraphDatabase {
         return results
     }
 
-    @discardableResult
-    public func backfillMissingEmbeddings(limit: Int = 600) throws -> Int {
-        guard SemanticVectorEngine.isAvailable else { return 0 }
+    public func fetchRecordsMissingEmbeddings(limit: Int = 40) throws -> [(id: String, text: String)] {
         let handle = try ensureOpen()
         let sql = """
-        SELECT m.*
+        SELECT m.id, m.title, m.summary, COALESCE(m.place_name, ''), COALESCE(m.merchant, ''), COALESCE(m.amount_text, ''), substr(m.raw_text, 1, 320)
         FROM memory_records m
         LEFT JOIN memory_vectors v ON v.id = m.id
         WHERE v.id IS NULL OR v.text_embedding IS NULL
@@ -818,37 +842,71 @@ public actor MemoryGraphDatabase {
         """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            return 0
+            return []
         }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_int(stmt, 1, Int32(limit))
-        var pending: [MemoryRecord] = []
+        var rows: [(id: String, text: String)] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            if let rec = decodeRow(stmt) {
-                pending.append(rec)
-            }
+            guard let id = columnText(stmt, 0) else { continue }
+            let parts = [
+                columnText(stmt, 1) ?? "",
+                columnText(stmt, 2) ?? "",
+                columnText(stmt, 3) ?? "",
+                columnText(stmt, 4) ?? "",
+                columnText(stmt, 5) ?? "",
+                columnText(stmt, 6) ?? ""
+            ].filter { !$0.isEmpty }
+            rows.append((id, parts.joined(separator: " ")))
         }
-        guard !pending.isEmpty else { return 0 }
+        return rows
+    }
 
-        var count = 0
+    public func saveEmbeddingsBatch(_ entries: [(id: String, embedding: Data)]) throws {
+        guard !entries.isEmpty else { return }
+        let handle = try ensureOpen()
         try execute("BEGIN IMMEDIATE;")
         do {
-            for rec in pending {
-                if let emb = SemanticVectorEngine.embed(text: SemanticVectorEngine.embeddingText(for: rec)) {
-                    try upsertVectorRow(
-                        handle: handle,
-                        vector: MemoryVectorEntry(id: rec.id, textEmbedding: emb),
-                        aiEnriched: false
-                    )
-                    count += 1
-                }
+            for entry in entries {
+                try upsertVectorRow(
+                    handle: handle,
+                    vector: MemoryVectorEntry(id: entry.id, textEmbedding: entry.embedding),
+                    aiEnriched: false
+                )
             }
             try execute("COMMIT;")
         } catch {
             _ = try? execute("ROLLBACK;")
             throw error
         }
-        return count
+    }
+
+    @discardableResult
+    public nonisolated func backfillMissingEmbeddings(limit: Int = 300) async throws -> Int {
+        guard SemanticVectorEngine.isAvailable else { return 0 }
+        var totalUpdated = 0
+        let chunkSize = 30
+        while totalUpdated < limit {
+            if Task.isCancelled { break }
+            let remaining = min(chunkSize, limit - totalUpdated)
+            let pending = try await fetchRecordsMissingEmbeddings(limit: remaining)
+            if pending.isEmpty { break }
+            // Compute NLEmbedding vectors OUTSIDE the database actor so UI reads never block!
+            let computed: [(id: String, embedding: Data)] = await Task.detached(priority: .utility) {
+                pending.compactMap { item in
+                    guard let emb = SemanticVectorEngine.embed(text: item.text) else { return nil }
+                    return (item.id, emb)
+                }
+            }.value
+            if !computed.isEmpty {
+                try await saveEmbeddingsBatch(computed)
+                totalUpdated += computed.count
+            } else {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        return totalUpdated
     }
 
     public func recordsNeedingAIEnrichment(limit: Int = 25) throws -> [MemoryRecord] {
@@ -920,8 +978,35 @@ public actor MemoryGraphDatabase {
     public func computeInsights() throws -> MemoryGraphInsights {
         let handle = try ensureOpen()
         let baseStats = try stats()
-        let spending = try spendingSummary()
-        let deadlines = try upcomingDeadlines(withinDays: 30)
+
+        var receiptCount = 0
+        var totalSpend: Double = 0
+        var recStmt: OpaquePointer?
+        if sqlite3_prepare_v2(handle, "SELECT amount_text FROM memory_records WHERE kind = 'receipt';", -1, &recStmt, nil) == SQLITE_OK,
+           let recStmt {
+            defer { sqlite3_finalize(recStmt) }
+            while sqlite3_step(recStmt) == SQLITE_ROW {
+                receiptCount += 1
+                if let amtStr = columnText(recStmt, 0),
+                   let val = SemanticVectorEngine.parseDollarAmount(from: amtStr) {
+                    totalSpend += val
+                }
+            }
+        }
+
+        let now = Date().addingTimeInterval(-86_400).timeIntervalSince1970
+        let horizon = Date().addingTimeInterval(30 * 86_400).timeIntervalSince1970
+        var upcomingDeadlinesCount = 0
+        var dlStmt: OpaquePointer?
+        if sqlite3_prepare_v2(handle, "SELECT COUNT(*) FROM memory_records WHERE deadline_at IS NOT NULL AND deadline_at >= ? AND deadline_at <= ?;", -1, &dlStmt, nil) == SQLITE_OK,
+           let dlStmt {
+            defer { sqlite3_finalize(dlStmt) }
+            sqlite3_bind_double(dlStmt, 1, now)
+            sqlite3_bind_double(dlStmt, 2, horizon)
+            if sqlite3_step(dlStmt) == SQLITE_ROW {
+                upcomingDeadlinesCount = Int(sqlite3_column_int64(dlStmt, 0))
+            }
+        }
 
         var geoCount = 0
         var geoStmt: OpaquePointer?
@@ -963,12 +1048,12 @@ public actor MemoryGraphDatabase {
 
         return MemoryGraphInsights(
             totalCount: baseStats.totalCount,
-            receiptCount: spending.receiptCount,
-            totalSpendAmount: spending.totalAmount,
-            totalSpendFormatted: spending.formattedTotal,
+            receiptCount: receiptCount,
+            totalSpendAmount: totalSpend,
+            totalSpendFormatted: SemanticVectorEngine.formatCurrency(totalSpend),
             placesCount: baseStats.placesCount,
             geoPlacesCount: geoCount,
-            upcomingDeadlinesCount: deadlines.count,
+            upcomingDeadlinesCount: upcomingDeadlinesCount,
             visualIndexedCount: visualCount,
             vectorIndexedCount: vectorCount,
             appleIntelligenceAvailable: fmAvailable,

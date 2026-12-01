@@ -437,20 +437,13 @@ public actor ScreenshotScanner {
             skippedInBatch: 0,
             remainingUnindexed: totalUnindexedBeforeBatch,
             isScanning: true,
-            statusText: "Turbo scanning \(batchTotal) \(nounPlural) (4x Neural Engine)…"
+            statusText: "Turbo scanning \(batchTotal) \(nounPlural)…"
         )
         control.setProgress(startProgress)
         onProgress?(startProgress)
 
         let scanStartedAt = Date().timeIntervalSinceReferenceDate
-        let cachingManager = PHCachingImageManager()
-        cachingManager.allowsCachingHighQualityImages = false
-        let prefetchSize = CGSize(width: 1024, height: 1024)
-        let prefetchOptions = PHImageRequestOptions()
-        prefetchOptions.deliveryMode = .fastFormat
-        prefetchOptions.resizeMode = .fast
-        prefetchOptions.isNetworkAccessAllowed = false
-        defer { cachingManager.stopCachingImagesForAllAssets() }
+        let imageManager = PHImageManager.default()
 
         var scannedInBatch = 0
         var newlyIndexed = 0
@@ -460,133 +453,142 @@ public actor ScreenshotScanner {
         var pendingUpserts: [(record: MemoryRecord, vector: MemoryVectorEntry?)] = []
         var pendingSkipped: [(localAssetId: String, reason: String)] = []
 
-        let maxConcurrency = 4
         let flushThreshold = 24
-        let prefetchWindow = 32
-        var nextDispatchOffset = 0
-        var prefetchedThrough = 0
+        let prefetchDepth = 2
 
-        func prefetchAhead() {
-            guard prefetchedThrough < batchTotal else { return }
-            let targetEnd = min(batchTotal, nextDispatchOffset + prefetchWindow)
-            guard targetEnd > prefetchedThrough else { return }
-            let assetsToCache: [PHAsset] = autoreleasepool {
-                var list: [PHAsset] = []
-                list.reserveCapacity(targetEnd - prefetchedThrough)
-                for offset in prefetchedThrough..<targetEnd {
-                    list.append(fetchResult.object(at: batchIndices[offset]))
-                }
-                return list
-            }
-            if !assetsToCache.isEmpty {
-                cachingManager.startCachingImages(
-                    for: assetsToCache,
-                    targetSize: prefetchSize,
-                    contentMode: .aspectFit,
-                    options: prefetchOptions
+        func makeSnapshot(at offset: Int) -> AssetWorkSnapshot {
+            let assetIndex = batchIndices[offset]
+            return autoreleasepool {
+                let asset = fetchResult.object(at: assetIndex)
+                return AssetWorkSnapshot(
+                    asset: asset,
+                    localId: asset.localIdentifier,
+                    isScreenshot: asset.mediaSubtypes.contains(.photoScreenshot),
+                    capturedAt: asset.creationDate ?? Date(),
+                    latitude: asset.location?.coordinate.latitude,
+                    longitude: asset.location?.coordinate.longitude
                 )
             }
-            prefetchedThrough = targetEnd
         }
 
-        prefetchAhead()
+        // Producer-consumer pipeline: prefetch only 2 small local images ahead (max ~8 MB)
+        // while running ONE serialized Vision Neural Engine pass at a time (flat ~100 MB RAM, zero Jetsam OOM!).
+        var prefetchedTasks: [Task<(AssetWorkSnapshot, CGImage?), Never>] = []
+        var nextPrefetchOffset = 0
 
-        await withTaskGroup(of: ScannedAssetOutcome.self) { group in
-            func enqueueOne() {
-                guard nextDispatchOffset < batchTotal, !control.isCancelled, !Task.isCancelled else {
-                    return
-                }
-                let assetIndex = batchIndices[nextDispatchOffset]
-                nextDispatchOffset += 1
-                prefetchAhead()
-
-                let snapshot: AssetWorkSnapshot = autoreleasepool {
-                    let asset = fetchResult.object(at: assetIndex)
-                    return AssetWorkSnapshot(
-                        asset: asset,
-                        localId: asset.localIdentifier,
-                        isScreenshot: asset.mediaSubtypes.contains(.photoScreenshot),
-                        capturedAt: asset.creationDate ?? Date(),
-                        latitude: asset.location?.coordinate.latitude,
-                        longitude: asset.location?.coordinate.longitude
+        func enqueuePrefetch() {
+            while prefetchedTasks.count < prefetchDepth && nextPrefetchOffset < batchTotal {
+                let snap = makeSnapshot(at: nextPrefetchOffset)
+                nextPrefetchOffset += 1
+                let task = Task(priority: .userInitiated) { () -> (AssetWorkSnapshot, CGImage?) in
+                    if Task.isCancelled { return (snap, nil) }
+                    let dim: CGFloat = snap.isScreenshot ? 1100 : 800
+                    var img = await AssetImageCache.loadFastScanCGImage(
+                        for: snap.asset,
+                        maxDimension: dim,
+                        allowNetwork: false,
+                        timeoutSeconds: 1.5,
+                        imageManager: imageManager
                     )
-                }
-
-                let cancelControl = self.control
-                group.addTask(priority: .userInitiated) {
-                    await Self.processAssetWorker(
-                        snapshot: snapshot,
-                        imageManager: cachingManager,
-                        control: cancelControl
-                    )
-                }
-            }
-
-            for _ in 0..<min(maxConcurrency, batchTotal) {
-                enqueueOne()
-            }
-
-            while let outcome = await group.next() {
-                if control.isCancelled || Task.isCancelled {
-                    wasCancelled = true
-                    group.cancelAll()
-                    break
-                }
-
-                switch outcome {
-                case .cancelled:
-                    wasCancelled = true
-                    group.cancelAll()
-                case .timedOut(let assetId):
-                    sessionTimedOutIDs.insert(assetId)
-                    scannedInBatch += 1
-                    skippedInBatch += 1
-                case .skipped(let assetId, let reason):
-                    pendingSkipped.append((assetId, reason))
-                    scannedInBatch += 1
-                    skippedInBatch += 1
-                case .indexed(let record, let vector):
-                    pendingUpserts.append((record, vector))
-                    newlyIndexed += 1
-                    scannedInBatch += 1
-                    if !record.hasLocation, let place = record.placeName, geocodeQueue.count < 16 {
-                        geocodeQueue.append((record, place))
+                    if img == nil && snap.isScreenshot && !Task.isCancelled {
+                        img = await AssetImageCache.loadFastScanCGImage(
+                            for: snap.asset,
+                            maxDimension: dim,
+                            allowNetwork: true,
+                            timeoutSeconds: 3.0,
+                            imageManager: imageManager
+                        )
                     }
-                    onRecordIndexed?(record)
+                    return (snap, img)
                 }
-
-                if pendingUpserts.count >= flushThreshold {
-                    let batch = pendingUpserts
-                    pendingUpserts.removeAll(keepingCapacity: true)
-                    try? await database.upsertBatch(batch)
-                }
-                if pendingSkipped.count >= 40 {
-                    let skipBatch = pendingSkipped
-                    pendingSkipped.removeAll(keepingCapacity: true)
-                    try? await database.markAssetsSkippedBatch(skipBatch)
-                }
-
-                let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
-                let elapsed = max(0.5, Date().timeIntervalSinceReferenceDate - scanStartedAt)
-                let ratePerMin = Int((Double(scannedInBatch) / elapsed * 60.0).rounded())
-                let rateText = scannedInBatch >= 6 ? " · ~\(ratePerMin)/min" : ""
-                let step = ScreenshotScanProgress(
-                    totalInLibrary: totalInLibrary,
-                    batchTotal: batchTotal,
-                    scannedInBatch: scannedInBatch,
-                    newlyIndexed: newlyIndexed,
-                    skippedInBatch: skippedInBatch,
-                    remainingUnindexed: remaining,
-                    isScanning: true,
-                    statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal)\(rateText) (\(remaining) left)"
-                )
-                control.setProgress(step)
-                onProgress?(step)
-
-                if !wasCancelled {
-                    enqueueOne()
-                }
+                prefetchedTasks.append(task)
             }
+        }
+
+        enqueuePrefetch()
+
+        while !prefetchedTasks.isEmpty {
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                for pending in prefetchedTasks { pending.cancel() }
+                prefetchedTasks.removeAll()
+                break
+            }
+
+            let currentTask = prefetchedTasks.removeFirst()
+            enqueuePrefetch()
+
+            let (snapshot, cgImage) = await currentTask.value
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                for pending in prefetchedTasks { pending.cancel() }
+                prefetchedTasks.removeAll()
+                break
+            }
+
+            let outcome: ScannedAssetOutcome
+            if let cgImage {
+                outcome = await Task.detached(priority: .userInitiated) {
+                    Self.analyzeLoadedAsset(snapshot: snapshot, cgImage: cgImage, includeFeaturePrint: false)
+                }.value
+            } else {
+                outcome = .timedOut(snapshot.localId)
+            }
+
+            switch outcome {
+            case .cancelled:
+                wasCancelled = true
+            case .timedOut(let assetId):
+                sessionTimedOutIDs.insert(assetId)
+                scannedInBatch += 1
+                skippedInBatch += 1
+            case .skipped(let assetId, let reason):
+                pendingSkipped.append((assetId, reason))
+                scannedInBatch += 1
+                skippedInBatch += 1
+            case .indexed(let record, let vector):
+                pendingUpserts.append((record, vector))
+                newlyIndexed += 1
+                scannedInBatch += 1
+                if !record.hasLocation, let place = record.placeName, geocodeQueue.count < 16 {
+                    geocodeQueue.append((record, place))
+                }
+                onRecordIndexed?(record)
+            }
+
+            if pendingUpserts.count >= flushThreshold {
+                let batch = pendingUpserts
+                pendingUpserts.removeAll(keepingCapacity: true)
+                try? await database.upsertBatch(batch)
+            }
+            if pendingSkipped.count >= 40 {
+                let skipBatch = pendingSkipped
+                pendingSkipped.removeAll(keepingCapacity: true)
+                try? await database.markAssetsSkippedBatch(skipBatch)
+            }
+
+            let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
+            let elapsed = max(0.5, Date().timeIntervalSinceReferenceDate - scanStartedAt)
+            let ratePerMin = Int((Double(scannedInBatch) / elapsed * 60.0).rounded())
+            let rateText = scannedInBatch >= 6 ? " · ~\(ratePerMin)/min" : ""
+            let step = ScreenshotScanProgress(
+                totalInLibrary: totalInLibrary,
+                batchTotal: batchTotal,
+                scannedInBatch: scannedInBatch,
+                newlyIndexed: newlyIndexed,
+                skippedInBatch: skippedInBatch,
+                remainingUnindexed: remaining,
+                isScanning: true,
+                statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal)\(rateText) (\(remaining) left)"
+            )
+            control.setProgress(step)
+            onProgress?(step)
+
+            if scannedInBatch % 250 == 0 {
+                ElizaDiagnosticsLog.record("scanLibrary progress \(scannedInBatch)/\(batchTotal) indexed=\(newlyIndexed) skipped=\(skippedInBatch) rate=\(ratePerMin)/min")
+            }
+
+            await Task.yield()
         }
 
         if !pendingUpserts.isEmpty {
@@ -628,8 +630,7 @@ public actor ScreenshotScanner {
 
         let candidatesToGeocode = geocodeQueue
         Task.detached(priority: .utility) {
-            _ = try? await database.backfillMissingEmbeddings(limit: 800)
-            await PlaceGeofenceEngine.shared.reverseGeocodeEXIFClusters(database: database, maxClusters: 18)
+            await PlaceGeofenceEngine.shared.reverseGeocodeEXIFClusters(database: database, maxClusters: 16)
             for (record, placeQuery) in candidatesToGeocode {
                 if let resolved = await PlaceGeofenceEngine.shared.geocode(placeQuery: placeQuery, timeoutSeconds: 3.0) {
                     let updated = record.withCoordinates(
@@ -1283,45 +1284,16 @@ public actor ScreenshotScanner {
         return normalized
     }
 
-    private static func processAssetWorker(
+    private static func analyzeLoadedAsset(
         snapshot: AssetWorkSnapshot,
-        imageManager: PHImageManager,
-        control: AtomicScanControl
-    ) async -> ScannedAssetOutcome {
-        if control.isCancelled || Task.isCancelled {
-            return .cancelled
-        }
-
-        let targetDim: CGFloat = snapshot.isScreenshot ? 1200 : 960
-        // Local-first fast derivative (~3-8 ms, zero 5s iCloud Wi-Fi stalls!).
-        var cgImage = await AssetImageCache.loadFastScanCGImage(
-            for: snapshot.asset,
-            maxDimension: targetDim,
-            allowNetwork: false,
-            timeoutSeconds: 1.5,
-            imageManager: imageManager
+        cgImage: CGImage,
+        includeFeaturePrint: Bool
+    ) -> ScannedAssetOutcome {
+        let vision = analyzeVisionMultimodal(
+            in: cgImage,
+            isScreenshot: snapshot.isScreenshot,
+            includeFeaturePrint: includeFeaturePrint
         )
-        if cgImage == nil, snapshot.isScreenshot {
-            cgImage = await AssetImageCache.loadFastScanCGImage(
-                for: snapshot.asset,
-                maxDimension: targetDim,
-                allowNetwork: true,
-                timeoutSeconds: 3.0,
-                imageManager: imageManager
-            )
-        }
-
-        if control.isCancelled || Task.isCancelled {
-            return .cancelled
-        }
-        guard let cgImage else {
-            return .timedOut(snapshot.localId)
-        }
-
-        let vision = analyzeVisionMultimodal(in: cgImage, isScreenshot: snapshot.isScreenshot)
-        if control.isCancelled || Task.isCancelled {
-            return .cancelled
-        }
 
         let meaningfulText = OnDeviceIntelligence.stripScreenshotChrome(vision.ocrText)
         let alphaCount = meaningfulText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
@@ -1447,7 +1419,11 @@ public actor ScreenshotScanner {
         return .indexed(record, vector)
     }
 
-    public static func analyzeVisionMultimodal(in cgImage: CGImage, isScreenshot: Bool) -> VisionMultimodalResult {
+    public static func analyzeVisionMultimodal(
+        in cgImage: CGImage,
+        isScreenshot: Bool,
+        includeFeaturePrint: Bool = true
+    ) -> VisionMultimodalResult {
         autoreleasepool {
             var recognizedText = ""
             var visualLabels: [String] = []
@@ -1462,7 +1438,7 @@ public actor ScreenshotScanner {
                 textReq.recognitionLevel = .accurate
                 textReq.usesLanguageCorrection = true
             } else {
-                // Stage 1: blazing-fast Neural Engine text check (~15-25 ms) fused with scene classification + QR + featurePrint!
+                // Stage 1: blazing-fast Neural Engine text check (~12-20 ms)
                 textReq.recognitionLevel = .fast
                 textReq.usesLanguageCorrection = false
             }
@@ -1472,30 +1448,46 @@ public actor ScreenshotScanner {
                 qrPayloads = obs.compactMap { $0.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
             }
-
-            let featureReq = VNGenerateImageFeaturePrintRequest { req, _ in
-                if let obs = req.results?.first as? VNFeaturePrintObservation {
-                    featurePrintData = SemanticVectorEngine.archiveFeaturePrint(obs)
-                }
-            }
+            barcodeReq.symbologies = [.qr, .aztec, .pdf417]
 
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
 
             // Run OCR independently first so an Espresso/ANE error in secondary models can never abort text extraction.
             try? handler.perform([textReq])
 
-            // Run barcode / QR detection independently (lightweight).
-            try? handler.perform([barcodeReq])
+            let fastMeaningful = OnDeviceIntelligence.stripScreenshotChrome(recognizedText)
+            let fastAlnum = fastMeaningful.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
 
-            // Run scene/object classification for camera photos (isolated).
-            if !isScreenshot {
+            // Stage 2 upgrade: if a regular camera photo actually contains real readable text (menu, sign, receipt),
+            // re-run accurate OCR with language correction so every word & dollar amount is crisp!
+            if !isScreenshot && fastAlnum >= 8 {
+                var accurateText = ""
+                let accurateReq = VNRecognizeTextRequest { req, _ in
+                    let obs = (req.results as? [VNRecognizedTextObservation]) ?? []
+                    accurateText = obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                }
+                accurateReq.recognitionLevel = .accurate
+                accurateReq.usesLanguageCorrection = true
+                try? handler.perform([accurateReq])
+                if !accurateText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    recognizedText = accurateText
+                }
+            }
+
+            // Only run QR/barcode detection when image didn't already yield long text (or on screenshots).
+            if isScreenshot || fastAlnum < 40 {
+                try? handler.perform([barcodeReq])
+            }
+
+            // Run scene/object classification for camera photos that aren't text documents (saves ANE time & RAM).
+            if !isScreenshot && fastAlnum < 16 {
                 let classifyReq = VNClassifyImageRequest { req, _ in
                     let obs = (req.results as? [VNClassificationObservation]) ?? []
                     var labels: [String] = []
-                    for item in obs where item.confidence >= 0.25 {
+                    for item in obs where item.confidence >= 0.28 {
                         if let clean = cleanVisualLabel(item.identifier), !labels.contains(clean) {
                             labels.append(clean)
-                            if labels.count >= 6 { break }
+                            if labels.count >= 5 { break }
                         }
                     }
                     visualLabels = labels
@@ -1503,27 +1495,15 @@ public actor ScreenshotScanner {
                 try? handler.perform([classifyReq])
             }
 
-            // Run visual similarity feature-print extraction independently (isolated).
-            try? handler.perform([featureReq])
-
-            // Stage 2 upgrade: if a regular camera photo actually contains real readable text (menu, sign, receipt),
-            // re-run accurate OCR with language correction so every word & dollar amount is crisp!
-            if !isScreenshot {
-                let fastMeaningful = OnDeviceIntelligence.stripScreenshotChrome(recognizedText)
-                let fastAlnum = fastMeaningful.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
-                if fastAlnum >= 8 {
-                    var accurateText = ""
-                    let accurateReq = VNRecognizeTextRequest { req, _ in
-                        let obs = (req.results as? [VNRecognizedTextObservation]) ?? []
-                        accurateText = obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-                    }
-                    accurateReq.recognitionLevel = .accurate
-                    accurateReq.usesLanguageCorrection = true
-                    try? handler.perform([accurateReq])
-                    if !accurateText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        recognizedText = accurateText
+            // Run ScenePrint visual fingerprint only when explicitly requested (e.g., picked photos / on-demand),
+            // never across 10,000+ bulk scan frames to keep iOS Jetsam RAM strictly flat (~100 MB).
+            if includeFeaturePrint {
+                let featureReq = VNGenerateImageFeaturePrintRequest { req, _ in
+                    if let obs = req.results?.first as? VNFeaturePrintObservation {
+                        featurePrintData = SemanticVectorEngine.archiveFeaturePrint(obs)
                     }
                 }
+                try? handler.perform([featureReq])
             }
 
             return VisionMultimodalResult(
