@@ -36,7 +36,6 @@ export interface Chain {
   close(): Promise<void>;
 }
 
-const chainId = 31337n;
 const baseFee = 1_000_000_000n;
 const tip = 1_000_000_000n;
 const transferGas = 21_000n;
@@ -53,7 +52,7 @@ export function signedHash(raw: string): string {
 }
 
 /** @throws {never} */
-export async function startChain(): Promise<Chain> {
+export async function startChain(chainId = 31337n): Promise<Chain> {
   const token = Wallet.createRandom().address;
   const balances = new Map<string, bigint>();
   const held = new Map<string, bigint>();
@@ -130,11 +129,15 @@ export async function startChain(): Promise<Chain> {
   const view = (request: unknown): Answer => {
     const to = typeof request === "object" && request !== null && "to" in request ? String(request.to) : "";
     const data = typeof request === "object" && request !== null && "data" in request ? String(request.data) : "";
-    if (to.toLowerCase() !== token.toLowerCase()) return { result: "0x" };
+    const fundedToken = to.toLowerCase() === token.toLowerCase();
+    if (!fundedToken && chainId !== 1n) return { result: "0x" };
     const method = erc20.getFunction(data.slice(0, 10))?.name;
     if (method === "symbol") return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
     if (method === "decimals") return { result: erc20.encodeFunctionResult("decimals", [6]) };
-    if (method === "balanceOf") return { result: erc20.encodeFunctionResult("balanceOf", [tokens(String(erc20.decodeFunctionData("balanceOf", data)[0]))]) };
+    if (method === "balanceOf") {
+      const [account] = erc20.decodeFunctionData("balanceOf", data);
+      return { result: erc20.encodeFunctionResult("balanceOf", [fundedToken ? tokens(String(account)) : 0n]) };
+    }
     return { error: { code: 3, message: "execution reverted" } };
   };
   const node = (call: Call): Answer => {

@@ -12,7 +12,7 @@ import {
   nativeImportPreviewExpiresAt, nativeImportPreviewLifetime, recoverNativeImport, reviewedSenderMatches, stored as storedCustody,
   useNativeImportPreview, walletAccountHeld, walletServes, type Custody, type ImportPreview,
 } from "../gen/wallet__custody.effect.vibe"
-import { Machine as DeskMachine, requestAccount, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
+import { Machine as DeskMachine, requestAccount, requestChainMatches, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
 import { Machine, atMostAtomic, machine, parseState, validAtomicAmount, walletObservationMatches, type WalletFamily, type WalletIntent, type WalletRun } from "../gen/wallet.effect.vibe"
 import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type TransferQuote, type WalletAsset } from "./chain.vibe"
 import { canonicalEvmAddress, evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from "./evm.vibe"
@@ -156,7 +156,8 @@ effect function allowed<A, E>(sent: A!E, reason: string): A!WalletRefused {
 }
 
 const requestsKey = "requests"
-const requestsVersion = "wallet-requests-v2\n"
+const requestsVersion = "wallet-requests-v3\n"
+const sendersVersion = "wallet-requests-v2\n"
 const LegacyDeskRow = Schema.Record(Schema.String, Schema.Unknown)
 schema LegacyDeskEnvelope {
   readonly waiting: readonly LegacyDeskRow[]
@@ -171,12 +172,13 @@ const readableDesk = Layer.effect(KeyValueStore.KeyValueStore, effect {
     const raw = try store.get(key)
     if (key !== requestsKey || raw === undefined) return raw
     if (raw.startsWith(requestsVersion)) return raw.slice(requestsVersion.length)
-    const parsed = Effect.try((): unknown => JSON.parse(raw)) catch () => undefined
+    const keptSenders = raw.startsWith(sendersVersion)
+    const parsed = Effect.try((): unknown => JSON.parse(keptSenders ? raw.slice(sendersVersion.length) : raw)) catch () => undefined
     const envelope = Option.getOrUndefined(decodeRequestEnvelope(parsed))
-    if (envelope === undefined || envelope.waiting.some((row) => "sender" in row)) {
+    if (envelope === undefined || envelope.waiting.some((row) => "chain" in row || ("sender" in row) !== keptSenders)) {
       throw new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "The wallet request desk has an unrecognized format." })
     }
-    const waiting = envelope.waiting.map((row) => ({ ...row, sender: { tag: "PrimaryAccount" } }))
+    const waiting = envelope.waiting.map((row) => ({ sender: { tag: "PrimaryAccount" }, ...row, chain: { tag: "LegacyChain" } }))
     return JSON.stringify({ ...envelope, waiting })
   }
   return KeyValueStore.makeStringOnly({
@@ -532,7 +534,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     const chain = try reader(net, address)
     const terms = try ensuring(termsOf(net, chain, input.token, input.recipient, input.amount), sync(() => chain.close()))
     const after = try allowed(desk.send({
-      type: "ask", family: net.family, assetId: assetId(terms.facts.asset), symbol: terms.facts.symbol,
+      type: "ask", family: net.family, chainId: net.chainId, assetId: assetId(terms.facts.asset), symbol: terms.facts.symbol,
       sender: { tag: "ExactAccount", address }, recipient: terms.transfer.recipient, amount: terms.amount, asker,
     }), "The desk is full: decide the requests that wait first.")
     const kept = after.waiting.find((request) => request.id === after.issued)
@@ -540,8 +542,8 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     return rowOf(kept, state)
   }
 
-  effect function intentOf(request: TransferRequest) {
-    const binding = [host.agentId, host.ownerId, String(request.id), request.family, request.assetId, request.recipient, request.amount]
+  effect function intentOf(request: TransferRequest, chainId: string) {
+    const binding = [host.agentId, host.ownerId, String(request.id), request.family, chainId, request.assetId, request.recipient, request.amount]
     if (request.sender.tag === "ExactAccount") binding.push(request.sender.address)
     return try checked(() => walletDigest(binding), "The request has no identity.")
   }
@@ -570,12 +572,15 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       try present()
       const state = try serving()
       const request = try waiting(id)
-      const intentId = try intentOf(request)
+      const net = try planOf(request.family)
+      if (!requestChainMatches(request.chain, net.chainId)) {
+        throw new WalletRefused({ reason: "This request belongs to another or unknown network. Decline it and make a new request." })
+      }
+      const intentId = try intentOf(request, net.chainId)
       if (try reserved(intentId)) {
         try leave(id)
         throw new WalletRefused({ reason: "That request was already decided." })
       }
-      const net = try planOf(request.family)
       const chain = try signer(net, requestAccount(request.sender, accountOf(state, net.family)))
       return try ensuring(effect {
         if (!chain.supportsSigning) throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
