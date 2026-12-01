@@ -321,7 +321,7 @@ export function completeItem(document: RemindersSnapshot, now: number, id: strin
     case "AdvanceToNext": {
       const advanced: ReminderItem = {
         ...existing, ...(history === undefined ? {} : { history }), dueDate: next?.dueDate ?? existing.dueDate, subtasks: existing.subtasks.map((sub) => ({ ...sub, done: false })),
-        completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: null, revision: existing.revision + 1, updatedAtMs: now,
+        completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, revision: existing.revision + 1, updatedAtMs: now,
       }
       return settled(advanced, advanced)
     }

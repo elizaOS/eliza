@@ -46,7 +46,7 @@ effect function answered(tasks: ReminderTasks, taskId: string, request: VerbRequ
   } catch () => "refused" as const
 }
 
-effect function makeTask(book: Book, tasks: ReminderTasks, item: ReminderItem, fireAtMs: number): ReminderItem!RemindersUnavailable {
+effect function makeTask(book: Book, tasks: ReminderTasks, item: ReminderItem, fireAtMs: number): Followed!RemindersUnavailable {
   const created = tryPromise(() => tasks.create({
     kind: reminderTaskKind,
     ownerVisible: true,
@@ -55,7 +55,7 @@ effect function makeTask(book: Book, tasks: ReminderTasks, item: ReminderItem, f
     metadata: { title: item.title, body: item.notes, reminderId: item.id, listId: item.listId, priority: item.priority },
     idempotencyKey: `reminders:${item.id}:${item.revision}`,
   })) catch () => undefined
-  return (try patchItem(book, item.id, { agentTaskId: created?.task.taskId ?? null })) ?? item
+  return { item: (try patchItem(book, item.id, { agentTaskId: created?.task.taskId ?? null })) ?? item, followed: created !== undefined }
 }
 
 export effect function followTask(book: Book, before: ReminderItem | undefined, after: ReminderItem | undefined, schedule = true): Followed!RemindersUnavailable {
@@ -66,7 +66,7 @@ export effect function followTask(book: Book, before: ReminderItem | undefined, 
   const steps = taskSteps(after !== undefined, fireAtMs !== null, after?.completed ?? false, before?.completed ?? false,
     before !== undefined && fireAtMs !== dueInstant(before, book.timeZone), taskId !== null)
   for (const step of steps) {
-    if (step === "MakeTask" && after !== undefined && fireAtMs !== null) return { item: try makeTask(book, tasks, after, fireAtMs), followed: true }
+    if (step === "MakeTask" && after !== undefined && fireAtMs !== null) return try makeTask(book, tasks, after, fireAtMs)
     if (taskId === null) break
     if (step === "DismissTask") {
       const detached = after === undefined ? undefined : (try patchItem(book, after.id, { agentTaskId: null })) ?? after
@@ -85,7 +85,7 @@ export effect function followTask(book: Book, before: ReminderItem | undefined, 
       if (answer === "refused" && (try answered(tasks, taskId, dismiss, "Dismissed")) === "refused") {
         return { item: (try patchItem(book, after.id, { agentTaskId: taskId })) ?? after, followed: false }
       }
-      return { item: try makeTask(book, tasks, detached, fireAtMs), followed: true }
+      return try makeTask(book, tasks, detached, fireAtMs)
     }
   }
   return { item: after, followed: true }

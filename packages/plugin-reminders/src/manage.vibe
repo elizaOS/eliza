@@ -273,7 +273,9 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
       dueMinute: dueMinuteOf(params) ?? null, alertMinutes: count(params, "alertMinutes") ?? null, recurrence: recurrenceOf(params.recurrence),
       priority: priorityOf(params.priority), flagged: flag(params, "flagged"), subtasks: subtasksOf(params.subtasks) ?? [],
     }))
-    const item = (try followTask(book, undefined, created)).item ?? created
+    const followed = try followTask(book, undefined, created)
+    const item = followed.item ?? created
+    if (!followed.followed) return refused(`Added reminder "${item.title}", but its scheduled task could not be made, so it will not alert.`, { op, item })
     return { success: true, text: `Added reminder "${item.title}"${dueSummary(item, now, book.timeZone)}.`, data: { op, item } }
   }
   const target = reminderNamed(try book.store.read(), params)

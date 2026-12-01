@@ -257,8 +257,9 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
         recurrence: recurrenceOf(body.recurrence), priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks) ?? [],
         agentTaskId: text(body, "agentTaskId") ?? null,
       }))
-      const { item } = try followTask(book, undefined, created)
-      return try withSnapshot(book, 201, { item })
+      const followed = try followTask(book, undefined, created)
+      if (!followed.followed) return conflict("scheduled_task_not_made")
+      return try withSnapshot(book, 201, { item: followed.item })
     }) },
     { method: "PATCH", path: `${items}/{id}`, handler: (input) => answer(patchRoute(book, idOf(input), bodyOf(input))) },
     { method: "DELETE", path: `${items}/{id}`, handler: (input) => answer(effect {

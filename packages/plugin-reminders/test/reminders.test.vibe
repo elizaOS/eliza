@@ -120,6 +120,12 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     const statusAfterReopen = scheduled.tasks.get(itemOf(reopened).agentTaskId ?? "")?.status
     const stale = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { title: "Buy oat milk", expectedRevision: 1 })
     const deletedList = await phone.call("DELETE", `/api/reminders/lists/${listId}?mode=reassign`)
+    const tasksBeforeRepeating = scheduled.tasks.size
+    const repeating = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Water the plants", dueDate: "2026-12-01", dueMinute: 8 * 60, alertMinutes: 0, recurrence: "daily" }))
+    const repeatingTaskAtCreate = scheduled.tasks.get(repeating.agentTaskId ?? "")?.trigger
+    const advanced = await phone.call("POST", `/api/reminders/items/${repeating.id}/complete`, {})
+    const reread = await phone.call("GET", "/api/reminders")
+    const watering = (reread.body as unknown as RemindersSnapshot).items.filter((entry) => entry.title === "Water the plants")
     return {
       created: { status: created.status, listId: item.listId, dueDate: item.dueDate, hasTask: item.agentTaskId !== null, firesAt: taskAtCreate?.trigger },
       moved: { status: moved.status, firesAt: taskAfterMove?.trigger, sameTask: itemOf(moved).agentTaskId === item.agentTaskId },
@@ -127,6 +133,11 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
       reopened: { status: reopened.status, completed: itemOf(reopened).completed, task: statusAfterReopen },
       stale: stale.status,
       deletedList: { status: deletedList.status, movedTo: snapshotOf(deletedList).items.find((entry) => entry.id === item.id)?.listId },
+      repeating: {
+        task: repeating.agentTaskId, firesAt: repeatingTaskAtCreate, completed: advanced.status, reread: reread.status,
+        kept: watering.map((entry) => ({ dueDate: entry.dueDate, completed: entry.completed, task: entry.agentTaskId })),
+        movedTo: scheduled.tasks.get(repeating.agentTaskId ?? "")?.trigger, newTasks: scheduled.tasks.size - tasksBeforeRepeating,
+      },
       tasks: scheduled.tasks.size,
       saved: (savedDocument(dir) as RemindersSnapshot).items.map((entry) => entry.title),
     }
@@ -138,8 +149,13 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     reopened: { status: 200, completed: false, task: "Scheduled" },
     stale: 409,
     deletedList: { status: 200, movedTo: "default" },
-    tasks: 1,
-    saved: ["Buy milk"],
+    repeating: {
+      task: "task-2", firesAt: { kind: "once", atIso: "2026-12-01T13:00:00.000Z" }, completed: 200, reread: 200,
+      kept: [{ dueDate: "2026-12-02", completed: false, task: "task-2" }],
+      movedTo: { kind: "once", atIso: "2026-12-02T13:00:00.000Z" }, newTasks: 1,
+    },
+    tasks: 2,
+    saved: ["Buy milk", "Water the plants"],
   }))
 })
 
