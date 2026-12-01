@@ -36,13 +36,17 @@ export function flag(params: Params, key: string): boolean | undefined {
   return typeof value === "boolean" ? value : undefined
 }
 
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
 export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined {
   if (params.dueDate === null) return null
   const raw = text(params, "dueDate") ?? text(params, "due")
   if (raw === undefined) return undefined
   const today = civilDateIn(now, timeZone)
   const relative: Readonly<Record<string, string>> = { today, tomorrow: addCivilDays(today, 1), "next week": addCivilDays(today, 7) }
-  const named = relative[raw.toLowerCase()]
+  const named = own(relative, raw.toLowerCase())
   if (named !== undefined) return named
   if (parseCivilDate(raw) !== undefined) return raw
   const instant = Date.parse(raw)
@@ -116,7 +120,7 @@ export function dueSummary(item: ReminderItem, now: number, timeZone: string): s
 }
 
 function query(snapshot: RemindersSnapshot, params: Params, now: number, timeZone: string): ReminderItem[] {
-  const view = views[(text(params, "view") ?? text(params, "filter") ?? "all").toLowerCase()] ?? "AllView"
+  const view = own(views, (text(params, "view") ?? text(params, "filter") ?? "all").toLowerCase()) ?? "AllView"
   const search = text(params, "query")?.toLowerCase()
   const named = text(params, "listId") ?? text(params, "list") ?? text(params, "listName")
   const list = named === undefined ? undefined : listNamed(snapshot, { listName: named })
@@ -134,7 +138,7 @@ const opNames: Readonly<Record<string, ManageOp>> = {
 export const manageOps = Object.keys(opNames)
 
 function receipted(result: ActionResult, op: string, now: number): ActionResult {
-  const kind = opNames[op]
+  const kind = own(opNames, op)
   const data = paramsOf(result.data)
   const item = paramsOf(data.item)
   const list = paramsOf(data.list)
@@ -256,7 +260,7 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
 effect function manage(book: Book, params: Params): ActionResult!RemindersUnavailable {
   try reconcile(book)
   const op = (text(params, "op") ?? text(params, "action") ?? "list").toLowerCase()
-  if (opNames[op] === undefined) return refused(`Unknown reminders action "${op}".`)
+  if (own(opNames, op) === undefined) return refused(`Unknown reminders action "${op}".`)
   if (op === "create_list" || op === "rename_list" || op === "delete_list") return try listOp(book, op, params)
   const now = try book.store.now()
   if (op === "list" || op === "query") {
