@@ -2,7 +2,7 @@
 
 The owner's Clock: [Alarms](./alarms.md), [Timers](./timers.md),
 [Stopwatch](./stopwatch.md) and [World Clock](./world.md), with the
-[Undo](./undo.md) window an alarm's deletion is held in.
+[Undo](../core/undo.md) window an alarm's deletion is held in.
 
 The agent keeps the alarms, timers and world cities, one copy of each, under
 its state directory, and the owner changes them from the device's Clock
@@ -178,7 +178,22 @@ pure def alwaysMutedOnlyWhenRinging(s: ClockView): bool =
 ### Every tab, sheet, ringing priority, and muted state is reachable
 
 ```quint
+pure def sometimesAlarmsTab(s: ClockView): bool = s.tab == Alarms
+pure val eval_witness_sometimesAlarmsTab = (("selectTab", Timers), ("selectTab", Alarms))
+
+pure def sometimesTimersTab(s: ClockView): bool = s.tab == Timers
+pure val eval_witness_sometimesTimersTab = ("selectTab", Timers)
+
+pure def sometimesStopwatchTab(s: ClockView): bool = s.tab == Stopwatch
+pure val eval_witness_sometimesStopwatchTab = ("selectTab", Stopwatch)
+
 pure def sometimesWorldTab(s: ClockView): bool = s.tab == World
+
+pure def sometimesNoSheet(s: ClockView): bool = s.sheet == NoSheet
+pure val eval_witness_sometimesNoSheet = (("openSheet", NewAlarm), "closeSheet")
+
+pure def sometimesNewAlarm(s: ClockView): bool = s.tab == Alarms and s.sheet == NewAlarm
+pure val eval_witness_sometimesNewAlarm = ("openSheet", NewAlarm)
 
 pure def sometimesEditingAlarm(s: ClockView): bool =
   val sh = s.sheet
@@ -186,6 +201,12 @@ pure def sometimesEditingAlarm(s: ClockView): bool =
     | EditAlarm(e) => e.alarmId > 0
     | _ => false
   }
+
+pure def sometimesNewTimer(s: ClockView): bool = s.tab == Timers and s.sheet == NewTimer
+pure val eval_witness_sometimesNewTimer = (("selectTab", Timers), ("openSheet", NewTimer))
+
+pure def sometimesAddCity(s: ClockView): bool = s.tab == World and s.sheet == AddCity
+pure val eval_witness_sometimesAddCity = (("selectTab", World), ("openSheet", AddCity))
 
 pure def sometimesAlarmPriorityOverTimer(s: ClockView): bool =
   s.ringingAlarm > 0 and s.ringingTimer > 0 and activeAlert(s) == AlarmRing({ id: s.ringingAlarm })
