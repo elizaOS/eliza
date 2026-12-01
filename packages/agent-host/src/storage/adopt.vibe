@@ -1,0 +1,729 @@
+// spec/agent/storage/database.md, "Story: Keep what an earlier agent on this device stored"; spec/agent/storage/database.md, "An earlier store is brought in only for the account that owned it"; spec/agent/storage/database.md, "An earlier store is brought in once, into an empty store, in at most three launches"; spec/agent/storage/database.md, "Within a launch, a failed bringing-in is tried three times, one and then four seconds apart"; spec/agent/storage/database.md, "An earlier store is read into memory and never opened or written where it is"; spec/agent/storage/database.md, "What is brought in never acts on its own: every task is paused, a task past its time is marked missed, and earlier grants are left out"
+module node {
+  import { randomUUID } from "node:crypto"
+  import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+  import { basename, dirname, isAbsolute, join } from "node:path"
+  import { PGlite } from "@electric-sql/pglite"
+  import { vector } from "@electric-sql/pglite/vector"
+  import { logger } from "@elizaos/core"
+  import { Effect } from "effect"
+  import {
+    bringingOf, broughtTaskOf, isEarlierOwner, maxEarlierStoreBytes, maxStoppedLaunches, retryDelayMs, startOf, triesPerLaunch,
+    type Bringing,
+  } from "../../gen/agent__storage__database.ts"
+
+  export const earlierStoreMarkerKey = "legacy-v121-import:v1"
+  export const earlierStoreRecordFile = "earlier-import.json"
+  export const broughtTaskTag = "earlier-import"
+  export const earlierStoreDirSetting = "ELIZA_EARLIER_STORE_DIR"
+  export const earlierStoreOwnerSetting = "ELIZA_EARLIER_STORE_OWNER"
+
+  const scratchPrefix = ".earlier-import-"
+  const broughtTaskPrefix = "earlier-import:"
+  const batchSize = 200
+
+  interface SqlQueryable {
+    query<Row = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: readonly Row[] }>
+  }
+
+  interface EarlierDatabase extends SqlQueryable {
+    close(): Promise<void>
+  }
+
+  type EarlierStoreOpener = (image: Blob) => Promise<EarlierDatabase>
+
+  interface EarlierAccount {
+    readonly userId: string
+    readonly organizationId: string
+  }
+
+  interface TargetStore {
+    getConnection(): Promise<unknown>
+    transaction<A>(callback: (tx: TargetStore) => Promise<A>): Promise<A>
+  }
+
+  interface BroughtCounts {
+    readonly worlds: number
+    readonly rooms: number
+    readonly entities: number
+    readonly participants: number
+    readonly memories: number
+    readonly tasks: number
+    readonly relationships: number
+    readonly components: number
+  }
+
+  type SkipReason = "not_the_owner" | "no_earlier_store" | "already_imported" | "store_in_use" | "gave_up"
+    | "held_after_stopped_launches" | "no_adapter" | "multi_agent_ambiguous"
+
+  type AdoptionResult =
+    | { readonly status: "skipped"; readonly reason: SkipReason }
+    | { readonly status: "imported"; readonly sourceAgentId: string | null; readonly targetAgentId: string; readonly counts: BroughtCounts }
+    | { readonly status: "failed"; readonly error: string }
+
+  interface AdoptionOptions {
+    readonly earlierStoreDir: string | undefined
+    readonly owner: EarlierAccount | undefined
+    readonly account: EarlierAccount | undefined
+    readonly stateDirectory: string
+    readonly agentId: string
+    readonly conversationWorldId?: string
+    readonly adapter: unknown
+    readonly open?: EarlierStoreOpener
+    readonly now?: () => number
+    readonly wait?: (ms: number) => Promise<void>
+  }
+
+  interface RecordCounts {
+    readonly attempts: number
+    readonly stopped: number
+    readonly lastStopAt: number
+  }
+
+  interface AdoptionRecord extends RecordCounts {
+    readonly startedAt: number | null
+    readonly outcome: AdoptionResult | { readonly status: "started" }
+    readonly at: number
+  }
+
+  interface ReadRecord extends RecordCounts {
+    readonly startedAt: number | null
+    readonly settled: boolean
+  }
+
+  const skipOf: Record<Exclude<Bringing, "BringIn">, SkipReason> = {
+    NotTheOwner: "not_the_owner",
+    NoEarlierStore: "no_earlier_store",
+    AlreadyBroughtIn: "already_imported",
+    StoreInUse: "store_in_use",
+    GaveUp: "gave_up",
+  }
+
+  interface RecordWrite {
+    readonly key: string
+    readonly data: unknown
+    readonly createdAt: number
+    readonly tableName: string | null
+  }
+
+  type Row = Record<string, unknown>
+  type Remap = (id: string | null) => string | null
+
+  interface Prepared {
+    readonly sourceAgentId: string | null
+    readonly worlds: readonly RecordWrite[]
+    readonly rooms: readonly RecordWrite[]
+    readonly entities: readonly RecordWrite[]
+    readonly participants: readonly RecordWrite[]
+    readonly memories: readonly RecordWrite[]
+    readonly tasks: readonly RecordWrite[]
+    readonly relationships: readonly RecordWrite[]
+    readonly components: readonly RecordWrite[]
+  }
+
+  function keepableText(value: string): string {
+    let out = ""
+    for (let index = 0; index < value.length; index += 1) {
+      const code = value.charCodeAt(index)
+      if (code === 0) continue
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          out += value.slice(index, index + 2)
+          index += 1
+        }
+        continue
+      }
+      if (code >= 0xdc00 && code <= 0xdfff) continue
+      out += value[index] ?? ""
+    }
+    return out
+  }
+
+  function keepableJson(value: unknown): unknown {
+    if (typeof value === "string") return keepableText(value)
+    if (typeof value === "number") return Number.isFinite(value) ? value : null
+    if (typeof value === "boolean" || value === null) return value
+    if (value instanceof Date) return value.toISOString()
+    if (Array.isArray(value)) return value.map((item) => item === undefined ? null : keepableJson(item))
+    if (typeof value === "object") {
+      const cleaned: Record<string, unknown> = {}
+      for (const [key, entry] of Object.entries(value)) {
+        if (entry !== undefined) cleaned[keepableText(key)] = keepableJson(entry)
+      }
+      return cleaned
+    }
+    return null
+  }
+
+  function plain(value: unknown): Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {}
+  }
+
+  function parsed(value: unknown): unknown {
+    if (typeof value !== "string") return value
+    try { return JSON.parse(value) }
+    catch { return value }
+  }
+
+  const kept = (value: unknown) => plain(keepableJson(parsed(value ?? {})))
+  const text = (value: unknown): string | null => typeof value === "string" ? value : null
+
+  function epochMs(value: unknown, fallback: number): number {
+    if (value instanceof Date) {
+      const ms = value.getTime()
+      return Number.isFinite(ms) ? Math.trunc(ms) : fallback
+    }
+    if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value)
+    if (typeof value === "string" && value.trim() !== "") {
+      const at = Date.parse(value)
+      if (Number.isFinite(at)) return Math.trunc(at)
+      const numeric = Number(value)
+      if (Number.isFinite(numeric)) return Math.trunc(numeric)
+    }
+    return fallback
+  }
+
+  function texts(value: unknown): string[] {
+    return Array.isArray(value) ? value.flatMap((item) => typeof item === "string" ? [keepableText(item)] : []) : []
+  }
+
+  function isQueryable(value: unknown): value is SqlQueryable {
+    return typeof value === "object" && value !== null && "query" in value && typeof value.query === "function"
+  }
+
+  function isTargetStore(value: unknown): value is TargetStore {
+    return typeof value === "object" && value !== null
+      && "getConnection" in value && typeof value.getConnection === "function"
+      && "transaction" in value && typeof value.transaction === "function"
+  }
+
+  const encoder = new TextEncoder()
+
+  function tarHeader(name: string, size: number, type: "0" | "5"): Uint8Array<ArrayBuffer> {
+    const header = new Uint8Array(512)
+    const put = (offset: number, length: number, value: string) => { header.set(encoder.encode(value).subarray(0, length), offset) }
+    const cut = encoder.encode(name).length > 100 ? name.lastIndexOf("/", 155) : -1
+    if (cut > 0 && encoder.encode(name.slice(cut + 1)).length > 100) throw new Error("An earlier store path is too long to read")
+    put(0, 100, cut > 0 ? name.slice(cut + 1) : name)
+    put(100, 8, type === "5" ? "0000755\0" : "0000644\0")
+    put(108, 8, "0000000\0")
+    put(116, 8, "0000000\0")
+    put(124, 12, `${size.toString(8).padStart(11, "0")}\0`)
+    put(136, 12, "00000000000\0")
+    put(148, 8, "        ")
+    put(156, 1, type)
+    put(257, 6, "ustar\0")
+    put(263, 2, "00")
+    if (cut > 0) put(345, 155, name.slice(0, cut))
+    const sum = header.reduce((total, byte) => total + byte, 0)
+    put(148, 8, `${sum.toString(8).padStart(6, "0")}\0 `)
+    return header
+  }
+
+  interface StoreEntry {
+    readonly name: string
+    readonly full: string
+    readonly kind: "0" | "5"
+  }
+
+  async function listEntries(directory: string, relative: string, into: StoreEntry[]): Promise<number> {
+    const entries = (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    let bytes = 0
+    for (const entry of entries) {
+      const name = relative === "" ? entry.name : `${relative}/${entry.name}`
+      if (name === "postmaster.pid") continue
+      const full = join(directory, entry.name)
+      if (entry.isDirectory()) {
+        into.push({ name, full, kind: "5" })
+        bytes += await listEntries(full, name, into)
+      } else if (entry.isFile()) {
+        into.push({ name, full, kind: "0" })
+        bytes += (await lstat(full)).size
+      }
+    }
+    return bytes
+  }
+
+  async function storeImage(sourceDir: string): Promise<Blob | "too_large"> {
+    const entries: StoreEntry[] = []
+    if (await listEntries(sourceDir, "", entries) > maxEarlierStoreBytes) return "too_large"
+    const chunks: Uint8Array<ArrayBuffer>[] = []
+    let bytes = 0
+    for (const entry of entries) {
+      if (entry.kind === "5") {
+        chunks.push(tarHeader(`/${entry.name}`, 0, "5"))
+        continue
+      }
+      const data = new Uint8Array(await readFile(entry.full))
+      bytes += data.byteLength
+      if (bytes > maxEarlierStoreBytes) return "too_large"
+      chunks.push(tarHeader(`/${entry.name}`, data.byteLength, "0"), data)
+      const padding = (512 - (data.byteLength % 512)) % 512
+      if (padding > 0) chunks.push(new Uint8Array(padding))
+    }
+    chunks.push(new Uint8Array(1024))
+    return new Blob(chunks)
+  }
+
+  async function isEarlierWorkspaceStore(sourceDir: string | undefined): Promise<boolean> {
+    const directory = sourceDir?.trim()
+    if (!directory || !isAbsolute(directory) || directory.includes("\0")) return false
+    const workspace = dirname(directory)
+    const eliza = dirname(workspace)
+    if (basename(directory) !== ".elizadb" || basename(workspace) !== "workspace" || basename(eliza) !== ".eliza") return false
+    for (const step of [eliza, workspace, directory]) {
+      const status = await lstat(step).catch(() => undefined)
+      if (status === undefined || !status.isDirectory()) return false
+    }
+    return true
+  }
+
+  async function sweepScratch(stateDirectory: string): Promise<void> {
+    for (const name of await readdir(stateDirectory).catch(() => [] as string[])) {
+      if (name.startsWith(scratchPrefix)) await rm(join(stateDirectory, name), { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+
+  async function readRecord(stateDirectory: string): Promise<ReadRecord> {
+    const raw = await readFile(join(stateDirectory, earlierStoreRecordFile), "utf8").catch(() => undefined)
+    const record = plain(raw === undefined ? {} : parsed(raw))
+    const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0
+    const outcome = plain(record.outcome)
+    return {
+      attempts: count(record.attempts),
+      stopped: count(record.stopped),
+      lastStopAt: count(record.lastStopAt),
+      startedAt: typeof record.startedAt === "number" && Number.isSafeInteger(record.startedAt) ? record.startedAt : null,
+      settled: outcome.status === "imported" || (outcome.status === "skipped" && outcome.reason === "gave_up"),
+    }
+  }
+
+  async function writeRecord(stateDirectory: string, record: AdoptionRecord): Promise<void> {
+    await mkdir(stateDirectory, { recursive: true, mode: 0o700 })
+    const target = join(stateDirectory, earlierStoreRecordFile)
+    const staged = `${target}.next`
+    await writeFile(staged, JSON.stringify(record), { mode: 0o600 })
+    await rename(staged, target)
+  }
+
+  function ownedBy(owner: EarlierAccount | undefined, account: EarlierAccount | undefined): boolean {
+    return owner !== undefined && account !== undefined && isEarlierOwner(
+      owner.userId.toLowerCase(), owner.organizationId.toLowerCase(), account.userId.toLowerCase(), account.organizationId.toLowerCase())
+  }
+
+  /** @throws {never} */
+  export function earlierOwnerOf(value: string | undefined): EarlierAccount | undefined {
+    if (value === undefined) return undefined
+    const { userId, organizationId } = plain(parsed(value))
+    return typeof userId === "string" && userId.trim() !== "" && typeof organizationId === "string" && organizationId.trim() !== ""
+      ? { userId, organizationId } : undefined
+  }
+
+  async function columns(db: SqlQueryable, table: string): Promise<Set<string>> {
+    const found = await db.query<{ readonly column_name: string }>(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1", [table])
+    return new Set(found.rows.map((row) => row.column_name))
+  }
+
+  async function exists(db: SqlQueryable, table: string): Promise<boolean> {
+    const found = await db.query<{ readonly exists: boolean }>("SELECT to_regclass($1) IS NOT NULL AS exists", [`public.${table}`])
+    return found.rows[0]?.exists === true
+  }
+
+  async function sourceAgent(db: SqlQueryable): Promise<{ readonly agentId: string | null } | "ambiguous"> {
+    const active = new Set<string>()
+    for (const table of ["worlds", "rooms", "entities", "memories", "tasks", "relationships", "components", "cache"]) {
+      if (!await exists(db, table) || !(await columns(db, table)).has("agent_id")) continue
+      const found = await db.query<{ readonly agent_id: string }>(`SELECT DISTINCT agent_id::text AS agent_id FROM "${table}" WHERE agent_id IS NOT NULL`)
+      for (const row of found.rows) if (row.agent_id) active.add(row.agent_id)
+    }
+    if (active.size > 1) return "ambiguous"
+    if (active.size === 1) return { agentId: [...active][0] ?? null }
+    if (!await exists(db, "agents")) return { agentId: null }
+    const agents = await db.query<{ readonly id: string }>("SELECT id::text AS id FROM agents")
+    return agents.rows.length > 1 ? "ambiguous" : { agentId: agents.rows[0]?.id ?? null }
+  }
+
+  async function selected(db: SqlQueryable, table: string, wanted: readonly (readonly [string, string, string])[], order = ""): Promise<readonly Row[]> {
+    if (!await exists(db, table)) return []
+    const present = await columns(db, table)
+    const list = wanted.map(([column, expression, missing]) => `${present.has(column) ? expression : missing} AS "${column}"`).join(", ")
+    return (await db.query<Row>(`SELECT ${list} FROM ${table}${order}`)).rows
+  }
+
+  const uuid = (column: string) => [column, `${column}::text`, "NULL::text"] as const
+  const json = (column: string, missing = "'{}'::jsonb") => [column, `"${column}"`, missing] as const
+  const created = ["created_at", "created_at", "NULL"] as const
+
+  function isConversationRoom(row: Row, metadata: Record<string, unknown>): boolean {
+    const source = (text(row.source) ?? "").trim().toLowerCase()
+    if (["client_chat", "web", "device", "conversation_fork_pending"].includes(source)) return true
+    const channel = text(row.channel_id)
+    if (channel?.startsWith("web-conv-") === true) return true
+    return metadata.webConversation !== undefined || metadata.deviceConversation !== undefined
+  }
+
+  function deviceConversationOf(row: Row, metadata: Record<string, unknown>, createdAt: number, latestAt: number, seq: number): Record<string, unknown> {
+    const existing = plain(metadata.deviceConversation)
+    if (typeof existing.id === "string" && typeof existing.createdAt === "number" && typeof existing.updatedAt === "number") return existing
+    const web = plain(metadata.webConversation)
+    const channel = text(row.channel_id)
+    const suffix = channel?.startsWith("web-conv-") === true ? channel.slice("web-conv-".length).trim() : ""
+    const id = typeof web.conversationId === "string" && web.conversationId.trim() !== "" ? keepableText(web.conversationId.trim())
+      : suffix !== "" ? keepableText(suffix) : String(row.id)
+    const pending = metadata.conversationForkPending === true || row.source === "conversation_fork_pending"
+    return { id, createdAt: Math.max(0, createdAt), updatedAt: Math.max(0, createdAt, latestAt), seq, publication: pending ? "ForkPending" : "Published" }
+  }
+
+  async function earlierWorlds(db: SqlQueryable, agentId: string, nowMs: number): Promise<RecordWrite[]> {
+    const rows = await selected(db, "worlds", [["id", "id::text", "NULL::text"], ["name", "name", "NULL::text"], json("metadata", "NULL::jsonb"), uuid("message_server_id"), created])
+    return rows.flatMap((row): RecordWrite[] => {
+      const id = text(row.id)
+      if (!id) return []
+      const data: Record<string, unknown> = { id, agentId, name: keepableText(text(row.name) ?? "") }
+      const server = text(row.message_server_id)
+      if (server) data.messageServerId = server
+      if (row.metadata !== null && row.metadata !== undefined) {
+        const { roles: _roles, ownership: _ownership, ...rest } = kept(row.metadata)
+        data.metadata = rest
+      }
+      return [{ key: id, data, createdAt: epochMs(row.created_at, nowMs), tableName: null }]
+    })
+  }
+
+  async function earlierMemoryRows(db: SqlQueryable, nowMs: number): Promise<{ readonly rows: readonly Row[]; readonly latestByRoom: Map<string, number> }> {
+    const rows = (await selected(db, "memories", [
+      ["id", "id::text", "NULL::text"], ["type", "type", "'messages'::text"], created, ["content", "content", "'{}'::json"],
+      uuid("entity_id"), uuid("agent_id"), uuid("room_id"), uuid("world_id"), ["unique", '"unique"', "true"], json("metadata"),
+    ])).filter((row) => text(row.id))
+    const latestByRoom = new Map<string, number>()
+    for (const row of rows) {
+      const room = text(row.room_id)
+      if (room && (text(row.type) ?? "messages") === "messages") {
+        const at = epochMs(row.created_at, nowMs)
+        if (at > (latestByRoom.get(room) ?? 0)) latestByRoom.set(room, at)
+      }
+    }
+    return { rows, latestByRoom }
+  }
+
+  async function earlierRooms(db: SqlQueryable, agentId: string, conversationWorldId: string | undefined, latestByRoom: ReadonlyMap<string, number>, nowMs: number) {
+    const rows = await selected(db, "rooms", [
+      ["id", "id::text", "NULL::text"], ["source", "source", "NULL::text"], ["type", "type", "NULL::text"], uuid("message_server_id"),
+      ["connector_server_id", "connector_server_id", "NULL::text"], uuid("world_id"), ["name", "name", "NULL::text"], json("metadata", "NULL::jsonb"),
+      ["channel_id", "channel_id", "NULL::text"], created,
+    ], " ORDER BY 10 ASC NULLS LAST, 1 ASC")
+    const rooms: RecordWrite[] = []
+    const remapped = new Map<string, { readonly from: string | null; readonly to: string }>()
+    let seq = 0
+    for (const row of rows) {
+      const id = text(row.id)
+      if (!id) continue
+      const createdAt = epochMs(row.created_at, nowMs)
+      const metadata = kept(row.metadata)
+      let worldId = text(row.world_id) ?? undefined
+      if (conversationWorldId !== undefined && isConversationRoom(row, metadata)) {
+        seq += 1
+        metadata.deviceConversation = deviceConversationOf(row, metadata, createdAt, latestByRoom.get(id) ?? createdAt, seq)
+        if (worldId !== conversationWorldId) {
+          if (worldId !== undefined) metadata.importedFromWorldId = worldId
+          remapped.set(id, { from: text(row.world_id), to: conversationWorldId })
+          worldId = conversationWorldId
+        }
+      }
+      const data: Record<string, unknown> = { id, agentId, source: keepableText(text(row.source) ?? "device"), type: keepableText(text(row.type) ?? "DM") }
+      if (worldId) data.worldId = worldId
+      const name = text(row.name)
+      if (name !== null) data.name = keepableText(name)
+      const channel = text(row.channel_id)
+      if (channel !== null) data.channelId = keepableText(channel)
+      const connector = text(row.connector_server_id)
+      if (connector !== null) data.serverId = keepableText(connector)
+      const server = text(row.message_server_id)
+      if (server) data.messageServerId = server
+      if (Object.keys(metadata).length > 0) data.metadata = metadata
+      rooms.push({ key: id, data, createdAt, tableName: null })
+    }
+    return { rooms, remapped }
+  }
+
+  async function earlierEntities(db: SqlQueryable, agentId: string, remap: Remap, nowMs: number): Promise<RecordWrite[]> {
+    const rows = await selected(db, "entities", [["id", "id::text", "NULL::text"], ["names", "names", "ARRAY[]::text[]"], json("metadata"), created])
+    return rows.flatMap((row): RecordWrite[] => {
+      const id = text(row.id)
+      if (!id) return []
+      const entityId = remap(id) ?? id
+      return [{ key: entityId, data: { id: entityId, agentId, names: texts(row.names), metadata: kept(row.metadata) }, createdAt: epochMs(row.created_at, nowMs), tableName: null }]
+    })
+  }
+
+  async function earlierParticipants(db: SqlQueryable, remap: Remap, nowMs: number): Promise<RecordWrite[]> {
+    const rows = await selected(db, "participants", [uuid("id"), uuid("entity_id"), uuid("room_id"), ["room_state", "room_state", "NULL::text"], created])
+    const seen = new Set<string>()
+    return rows.flatMap((row): RecordWrite[] => {
+      const room = text(row.room_id)
+      const entity = text(row.entity_id)
+      if (!room || !entity) return []
+      const entityId = remap(entity) ?? entity
+      const key = JSON.stringify([room, entityId])
+      if (seen.has(key)) return []
+      seen.add(key)
+      const state = text(row.room_state)
+      return [{
+        key, data: { id: text(row.id) ?? randomUUID(), entityId, roomId: room, userState: state === "FOLLOWED" || state === "MUTED" ? state : null },
+        createdAt: epochMs(row.created_at, nowMs), tableName: null,
+      }]
+    })
+  }
+
+  function earlierTaskTime(tags: readonly string[], metadata: Record<string, unknown>, lastAt: number): number | undefined {
+    for (const candidate of [metadata.dueAt, metadata.scheduledAt, metadata.nextRunAt, plain(metadata.trigger).atIso]) {
+      if (candidate === undefined || candidate === null) continue
+      const at = epochMs(candidate, Number.NaN)
+      if (Number.isFinite(at)) return at
+    }
+    const interval = metadata.updateInterval
+    return tags.includes("repeat") && typeof interval === "number" && Number.isFinite(interval) && interval > 0
+      ? epochMs(metadata.lastRunAt ?? metadata.updatedAt, lastAt) + interval : undefined
+  }
+
+  async function earlierTasks(db: SqlQueryable, agentId: string, remap: Remap, nowMs: number): Promise<RecordWrite[]> {
+    const rows = await selected(db, "tasks", [
+      ["id", "id::text", "NULL::text"], ["name", "name", "NULL::text"], ["description", "description", "NULL::text"], uuid("room_id"), uuid("world_id"),
+      uuid("entity_id"), ["tags", "tags", "ARRAY[]::text[]"], json("metadata"), created, ["updated_at", "updated_at", "NULL"],
+    ])
+    return rows.flatMap((row): RecordWrite[] => {
+      const id = text(row.id)
+      if (!id) return []
+      const createdAt = epochMs(row.created_at, nowMs)
+      const name = keepableText(text(row.name) ?? "")
+      const tags = texts(row.tags)
+      const metadata = kept(row.metadata)
+      const updatedAt = row.updated_at !== null && row.updated_at !== undefined ? epochMs(row.updated_at, createdAt) : undefined
+      const dueAt = earlierTaskTime(tags, metadata, updatedAt ?? createdAt)
+      const data: Record<string, unknown> = {
+        id, name: `${broughtTaskPrefix}${name}`, agentId, tags: [broughtTaskTag], createdAt,
+        metadata: { paused: true, earlierImport: { name, tags, metadata, ...(dueAt === undefined ? {} : { dueAt }), state: broughtTaskOf(dueAt !== undefined, dueAt ?? 0, nowMs) } },
+      }
+      const description = text(row.description)
+      if (description !== null) data.description = keepableText(description)
+      const room = text(row.room_id)
+      if (room) data.roomId = room
+      const world = text(row.world_id)
+      if (world) data.worldId = world
+      const entity = text(row.entity_id)
+      if (entity) data.entityId = remap(entity) ?? entity
+      if (updatedAt !== undefined) data.updatedAt = updatedAt
+      return [{ key: id, data, createdAt, tableName: null }]
+    })
+  }
+
+  async function earlierRelationships(db: SqlQueryable, agentId: string, remap: Remap, nowMs: number): Promise<RecordWrite[]> {
+    const rows = await selected(db, "relationships", [["id", "id::text", "NULL::text"], uuid("source_entity_id"), uuid("target_entity_id"), ["tags", "tags", "ARRAY[]::text[]"], json("metadata"), created])
+    return rows.flatMap((row): RecordWrite[] => {
+      const id = text(row.id)
+      const source = text(row.source_entity_id)
+      const target = text(row.target_entity_id)
+      if (!id || !source || !target) return []
+      const createdAt = epochMs(row.created_at, nowMs)
+      return [{
+        key: id, createdAt, tableName: null,
+        data: {
+          id, sourceEntityId: remap(source) ?? source, targetEntityId: remap(target) ?? target, agentId,
+          tags: texts(row.tags), metadata: kept(row.metadata), createdAt: new Date(createdAt).toISOString(),
+        },
+      }]
+    })
+  }
+
+  async function earlierComponents(db: SqlQueryable, agentId: string, remap: Remap, nowMs: number): Promise<RecordWrite[]> {
+    const rows = await selected(db, "components", [
+      ["id", "id::text", "NULL::text"], uuid("entity_id"), uuid("room_id"), uuid("world_id"), uuid("source_entity_id"), ["type", "type", "NULL::text"], json("data"), created,
+    ])
+    return rows.flatMap((row): RecordWrite[] => {
+      const id = text(row.id)
+      const entity = text(row.entity_id)
+      const room = text(row.room_id)
+      const type = text(row.type)
+      if (!id || !entity || !room || !type) return []
+      const createdAt = epochMs(row.created_at, nowMs)
+      const data: Record<string, unknown> = { id, entityId: remap(entity) ?? entity, agentId, roomId: room, type: keepableText(type), data: kept(row.data), createdAt }
+      const world = text(row.world_id)
+      if (world) data.worldId = world
+      const source = text(row.source_entity_id)
+      if (source) data.sourceEntityId = remap(source) ?? source
+      return [{ key: id, data, createdAt, tableName: null }]
+    })
+  }
+
+  async function prepare(db: SqlQueryable, agentId: string, conversationWorldId: string | undefined, nowMs: number): Promise<Prepared | "ambiguous"> {
+    const source = await sourceAgent(db)
+    if (source === "ambiguous") return source
+    const sourceAgentId = source.agentId
+    const remap: Remap = (id) => id === null ? null : sourceAgentId !== null && id === sourceAgentId ? agentId : id
+    const worlds = await earlierWorlds(db, agentId, nowMs)
+    const raw = await earlierMemoryRows(db, nowMs)
+    const { rooms, remapped } = await earlierRooms(db, agentId, conversationWorldId, raw.latestByRoom, nowMs)
+    const entities = await earlierEntities(db, agentId, remap, nowMs)
+    const participants = await earlierParticipants(db, remap, nowMs)
+    const memories = raw.rows.map((row): RecordWrite => {
+      const id = String(row.id)
+      const type = text(row.type)?.trim()
+      const createdAt = epochMs(row.created_at, nowMs)
+      const room = text(row.room_id)
+      const world = text(row.world_id)
+      const moved = room ? remapped.get(room) : undefined
+      const worldId = moved !== undefined && (world === null || world === moved.from) ? moved.to : world ?? undefined
+      const data: Record<string, unknown> = {
+        id, agentId, entityId: remap(text(row.entity_id)) ?? agentId, content: kept(row.content), createdAt,
+        unique: row.unique === undefined || row.unique === null ? true : Boolean(row.unique), metadata: kept(row.metadata),
+      }
+      if (room) data.roomId = room
+      if (worldId) data.worldId = worldId
+      return { key: id, data, createdAt, tableName: type ? keepableText(type) : "memories" }
+    })
+    const tasks = await earlierTasks(db, agentId, remap, nowMs)
+    const relationships = await earlierRelationships(db, agentId, remap, nowMs)
+    const components = await earlierComponents(db, agentId, remap, nowMs)
+    return { sourceAgentId, worlds, rooms, entities, participants, memories, tasks, relationships, components }
+  }
+
+  async function eligibility(conn: SqlQueryable, conversationWorldId: string | undefined): Promise<{ readonly marked: boolean; readonly populated: boolean }> {
+    const status = await conn.query<{ readonly marked: boolean; readonly populated: boolean }>(
+      `SELECT
+         EXISTS(SELECT 1 FROM device_records WHERE collection = 'cache' AND key = $1) AS marked,
+         EXISTS(SELECT 1 FROM device_records WHERE collection IN ('memories', 'rooms')
+           OR (collection = 'worlds' AND key IS DISTINCT FROM $2)) AS populated`,
+      [earlierStoreMarkerKey, conversationWorldId ?? null],
+    )
+    return { marked: status.rows[0]?.marked === true, populated: status.rows[0]?.populated === true }
+  }
+
+  async function writeBatch(conn: SqlQueryable, collection: string, rows: readonly RecordWrite[]): Promise<void> {
+    for (let offset = 0; offset < rows.length; offset += batchSize) {
+      await conn.query(
+        `INSERT INTO device_records (collection, key, data, created_at, table_name)
+         SELECT $1, key, data, "createdAt", "tableName"
+         FROM jsonb_to_recordset($2::jsonb) AS item(key text, data jsonb, "createdAt" bigint, "tableName" text)
+         ON CONFLICT (collection, key) DO NOTHING`,
+        [collection, JSON.stringify(rows.slice(offset, offset + batchSize))],
+      )
+    }
+  }
+
+  function failureOf(error: unknown): string {
+    if (!(error instanceof Error)) return "Error"
+    const code = "code" in error ? error.code : undefined
+    return typeof code === "string" && /^[A-Za-z0-9_]{1,32}$/.test(code) ? `${error.name}:${code}` : error.name
+  }
+
+  const openInMemory: EarlierStoreOpener = (image) => PGlite.create({ loadDataDir: image, extensions: { vector } })
+  const pause = (ms: number) => Effect.runPromise(Effect.sleep(ms))
+
+  async function bringIn(options: AdoptionOptions, target: TargetStore, sourceDir: string, nowMs: number): Promise<AdoptionResult> {
+    const image = await storeImage(sourceDir)
+    if (image === "too_large") return { status: "failed", error: "source_too_large" }
+    const earlier = await (options.open ?? openInMemory)(image)
+    try {
+      const prepared = await prepare(earlier, options.agentId, options.conversationWorldId, nowMs)
+      if (prepared === "ambiguous") return { status: "skipped", reason: "multi_agent_ambiguous" }
+      const counts: BroughtCounts = {
+        worlds: prepared.worlds.length, rooms: prepared.rooms.length, entities: prepared.entities.length, participants: prepared.participants.length,
+        memories: prepared.memories.length, tasks: prepared.tasks.length, relationships: prepared.relationships.length, components: prepared.components.length,
+      }
+      const marker: RecordWrite = {
+        key: earlierStoreMarkerKey, createdAt: nowMs, tableName: null,
+        data: { value: { version: 2, importedAt: nowMs, sourceAgentId: prepared.sourceAgentId, targetAgentId: options.agentId, counts } },
+      }
+      return await target.transaction(async (tx): Promise<AdoptionResult> => {
+        const conn = await tx.getConnection()
+        if (!isQueryable(conn)) return { status: "skipped", reason: "no_adapter" }
+        const inside = await eligibility(conn, options.conversationWorldId)
+        if (inside.marked) return { status: "skipped", reason: "already_imported" }
+        if (inside.populated) return { status: "skipped", reason: "store_in_use" }
+        for (const [collection, rows] of [
+          ["worlds", prepared.worlds], ["rooms", prepared.rooms], ["entities", prepared.entities], ["participants", prepared.participants],
+          ["memories", prepared.memories], ["tasks", prepared.tasks], ["relationships", prepared.relationships], ["components", prepared.components], ["cache", [marker]],
+        ] as const) await writeBatch(conn, collection, rows)
+        return { status: "imported", sourceAgentId: prepared.sourceAgentId, targetAgentId: options.agentId, counts }
+      })
+    } finally {
+      await earlier.close().catch(() => undefined)
+    }
+  }
+
+  async function decideAndBringIn(options: AdoptionOptions, nowMs: number, counts: RecordCounts): Promise<{ readonly result: AdoptionResult; readonly kept: RecordCounts }> {
+    const skipped = (reason: SkipReason) => ({ result: { status: "skipped", reason } as const, kept: counts })
+    const storeHeld = await isEarlierWorkspaceStore(options.earlierStoreDir)
+    if (!storeHeld) return skipped(skipOf.NoEarlierStore)
+    const target = options.adapter
+    if (!isTargetStore(target)) return skipped("no_adapter")
+    const sourceDir = options.earlierStoreDir?.trim() ?? ""
+    try {
+      const conn = await target.getConnection()
+      if (!isQueryable(conn)) return skipped("no_adapter")
+      const before = await eligibility(conn, options.conversationWorldId)
+      const bringing = bringingOf(true, storeHeld, before.marked, before.populated, counts.attempts)
+      if (bringing !== "BringIn") return skipped(skipOf[bringing])
+      if (startOf(counts.stopped, nowMs - counts.lastStopAt) === "HeldForADay") return skipped("held_after_stopped_launches")
+      const started: RecordCounts = counts.stopped >= maxStoppedLaunches ? { ...counts, stopped: 0 } : counts
+      await writeRecord(options.stateDirectory, { ...started, startedAt: nowMs, outcome: { status: "started" }, at: nowMs })
+      const finished: RecordCounts = { ...started, attempts: started.attempts + 1, stopped: 0 }
+      for (let failures = 1; ; failures += 1) {
+        try {
+          return { result: await bringIn(options, target, sourceDir, nowMs), kept: finished }
+        } catch (error) {
+          if (failures >= triesPerLaunch) return { result: { status: "failed", error: failureOf(error) }, kept: finished }
+          await (options.wait ?? pause)(retryDelayMs(failures))
+        }
+      }
+    } catch (error) {
+      return { result: { status: "failed", error: failureOf(error) }, kept: counts }
+    }
+  }
+
+  const settledEarlier = (result: AdoptionResult) => result.status === "skipped" && (result.reason === "already_imported" || result.reason === "gave_up")
+
+  /** @throws {never} */
+  export async function adoptEarlierStore(options: AdoptionOptions): Promise<AdoptionResult> {
+    await sweepScratch(options.stateDirectory)
+    if (options.earlierStoreDir === undefined) return { status: "skipped", reason: skipOf.NoEarlierStore }
+    const nowMs = (options.now ?? Date.now)()
+    const record = await readRecord(options.stateDirectory).catch((): ReadRecord => ({ attempts: 0, stopped: 0, lastStopAt: 0, startedAt: null, settled: false }))
+    const counts: RecordCounts = record.startedAt === null ? record : { attempts: record.attempts, stopped: record.stopped + 1, lastStopAt: record.startedAt }
+    const { result, kept: next } = ownedBy(options.owner, options.account)
+      ? await decideAndBringIn(options, nowMs, counts)
+      : { result: { status: "skipped", reason: skipOf.NotTheOwner } as const, kept: counts }
+    if (result.status === "imported" || record.startedAt !== null || !(record.settled || settledEarlier(result))) {
+      await writeRecord(options.stateDirectory, { ...next, startedAt: null, outcome: result, at: nowMs }).catch(() => undefined)
+    }
+    if (result.status !== "imported") logger.warn({ src: "agent:earlier-store", outcome: result }, "The earlier store was not brought in")
+    return result
+  }
+}
+import { adoptEarlierStore, earlierOwnerOf, earlierStoreDirSetting, earlierStoreOwnerSetting } from node
+export {
+  adoptEarlierStore, broughtTaskTag, earlierStoreDirSetting, earlierStoreMarkerKey, earlierStoreOwnerSetting, earlierStoreRecordFile,
+} from node
+
+import type { AgentModule, ModuleFactory } from "../host/module.vibe"
+
+export const earlierStoreModuleName = "@elizaos/agent/earlier-store"
+
+export const earlierStoreModule: ModuleFactory<never> = effect ({ launch, stateDirectory, conversationOwner }) => {
+  const environment = launch.environment ?? {}
+  return {
+    name: earlierStoreModuleName,
+    plugin: {
+      name: earlierStoreModuleName,
+      description: "Brings in the store an earlier agent on this device kept, once and only for its owner, before the agent is ready",
+      init: async (_config, runtime) => {
+        await adoptEarlierStore({
+          earlierStoreDir: environment[earlierStoreDirSetting], owner: earlierOwnerOf(environment[earlierStoreOwnerSetting]), account: launch.account,
+          stateDirectory, agentId: String(runtime.agentId), conversationWorldId: conversationOwner?.world, adapter: runtime.adapter,
+        })
+      },
+    },
+  } satisfies AgentModule
+}

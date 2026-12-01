@@ -12,6 +12,7 @@ import { openPromptTriggers } from "../schedule/triggers.vibe"
 import { tasksModule, tasksModuleName } from "../tasks/module.vibe"
 import { surfaceModule, surfaceModuleName } from "../tasks/surface-channel.vibe"
 import { viewsModule, viewsModuleName } from "../views/module.vibe"
+import { earlierStoreModule, earlierStoreModuleName } from "../storage/adopt.vibe"
 
 export const builtinModuleFactories: ReadonlyMap<string, ModuleFactory<never>> = new Map<string, ModuleFactory<never>>([
   [basicActionsModuleName, basicActionsModule],
@@ -28,6 +29,7 @@ export const builtinModuleFactories: ReadonlyMap<string, ModuleFactory<never>> =
     return openPromptTriggers(runtime, conversationOwner, conversationNews)
   })],
   [viewsModuleName, viewsModule],
+  [earlierStoreModuleName, earlierStoreModule],
 ])
 
 export interface BundledEntry {

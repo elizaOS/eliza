@@ -32,6 +32,7 @@ module's actions and routes exist only when the load list names it:
 | `scheduled-tasks` | `/api/scheduled-tasks` ([scheduled tasks](../schedule/scheduledTasks.md)) |
 | `tasks` | `/api/tasks`, the owner's interactive task ([tasks](../tasks/index.md)) |
 | `surface` | `/api/surface` ([surface channel](../surfaceChannel.md)) |
+| `earlier-store` | Nothing it can call: at start it brings in the store an earlier agent on this device kept, once and only for its owner, when the launch's `environment` names it ([device database](../storage/database.md)) |
 
 A name that is neither one of these nor a bundled package refuses boot. A bundled
 package whose plugin needs a device service only the host supplies (local
@@ -52,7 +53,7 @@ type ProcessValue = PlainSetting | DeviceCredential | LaunchToken | SealingKey
 type ProductStep = WithoutProduct | ProductPending({ name: str }) | ProductRegistered({ name: str })
 type PluginPlan = { phase: PlanPhase, bundled: Set[str], privacyOn: bool, product: ProductStep, order: List[str], next: int, allowed: Set[str], actions: Set[str], moduleRoutes: Set[str], productRoutes: Set[str], worker: WorkerState, workerEnv: Set[ProcessValue], workerRuns: int }
 pure val initial: PluginPlan = { phase: Choosing, bundled: Set(), privacyOn: false, product: WithoutProduct, order: List(), next: 0, allowed: Set(), actions: Set(), moduleRoutes: Set(), productRoutes: Set(), worker: NoWorker, workerEnv: Set(), workerRuns: 0 }
-pure val builtinModules = Set("@elizaos/agent/basic-actions", "@elizaos/agent/approvals", "@elizaos/agent/notifications", "@elizaos/agent/views", "@elizaos/agent/device-actions", "@elizaos/agent/reply-draft", "@elizaos/agent/triggers", "@elizaos/agent/scheduled-tasks", "@elizaos/agent/tasks", "@elizaos/agent/surface")
+pure val builtinModules = Set("@elizaos/agent/basic-actions", "@elizaos/agent/approvals", "@elizaos/agent/notifications", "@elizaos/agent/views", "@elizaos/agent/device-actions", "@elizaos/agent/reply-draft", "@elizaos/agent/triggers", "@elizaos/agent/scheduled-tasks", "@elizaos/agent/tasks", "@elizaos/agent/surface", "@elizaos/agent/earlier-store")
 pure val calculateAction: AP::ActionDecl = { name: "CALCULATE", subactions: List(), minRole: Z::User }
 pure val proposeDeviceAction: AP::ActionDecl = { name: "PROPOSE_DEVICE_ACTION", subactions: List(), minRole: Z::Owner }
 pure def available(bundled: Set[str]): Set[str] = bundled.union(builtinModules)

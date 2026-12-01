@@ -9,7 +9,9 @@ methods stay in `storage/*.vibe`; this spec holds the decisions. Sources:
 `plugins/plugin-sql/src/pglite/manager.ts` (lock, corruption, close),
 `pglite/migrated-snapshot.ts` (snapshot), `packages/agent/src/runtime/logs-retention-service.ts`
 and `memory-retention.ts` (retention). A store of an older Eliza is never
-read or migrated: the v4 store uses a new directory name. There is no export.
+opened or migrated in place: the v4 store uses a new directory name, and an
+older store is only read, once and only for its owner, into a new empty
+store when the launch names it (below). There is no export.
 
 ## Story: Keep one agent identity for my data across restarts
 
@@ -332,4 +334,149 @@ pure def sometimesSweepTrimsAYoungRow(s: Store): bool = {
   val sw = s.sweep
   match sw { | SweepRunning(r) => r.targets.some(row => row.at >= r.now - ageLimitMs(s.launch.retention)) | SweepIdle => false }
 }
+```
+
+## Story: Keep what an earlier agent on this device stored
+
+> As the owner, I want my agent to start after an update with the
+> conversations, memories and tasks an earlier agent on this device kept
+> for me, brought in for my account only, and with the earlier store left
+> exactly as it was.
+
+An earlier Eliza on the device kept its PGlite store in
+`.eliza/workspace/.elizadb`. A host that knows where it is, and which
+account last used it, names both in the launch's `environment`:
+`ELIZA_EARLIER_STORE_DIR` (the absolute path of that directory) and
+`ELIZA_EARLIER_STORE_OWNER` (`{"userId", "organizationId"}` as JSON). The
+`@elizaos/agent/earlier-store` module ([profile](../plugins/profile.md))
+then brings it in when the agent starts and before it is ready, and the
+agent never fails to start because of it. What it found is logged and
+recorded in `earlier-import.json` in the state directory: brought in with
+the counts, not the owner, no earlier store, the store in use, given up, or
+failed with the kind of error only, never its text.
+
+### An earlier store is brought in only for the account that owned it
+
+The owner the launch names must have both a user and an organization, and
+they must be the launch's signed-in account, compared without case; every
+other account, and a launch with no account, starts without it. Only a
+directory named `.elizadb` inside `workspace` inside `.eliza`, each a real
+directory and not a link, is ever a source, so the earlier agent's vault
+beside it is never read.
+
+```quint
+pure def isEarlierOwner(ownerUser: str, ownerOrganization: str, user: str, organization: str): bool =
+  ownerUser != "" and ownerOrganization != "" and ownerUser == user and ownerOrganization == organization
+pure val ownerUserValues = Set("", "u1", "u2")
+pure val ownerOrganizationValues = Set("", "o1", "o2")
+pure val userValues = Set("", "u1", "u2")
+pure val organizationValues = Set("", "o1", "o2")
+pure def lawAnotherAccountIsNeverTheOwner(ownerUser: str, ownerOrganization: str, user: str, organization: str): bool =
+  (user != ownerUser or organization != ownerOrganization) implies not(isEarlierOwner(ownerUser, ownerOrganization, user, organization))
+pure def lawAnUnknownOwnerOwnsNothing(user: str, organization: str): bool =
+  not(isEarlierOwner("", "", user, organization)) and not(isEarlierOwner(user, "", user, organization))
+```
+
+### An earlier store is brought in once, into an empty store, in at most three launches
+
+The agent's store holds a marker once the earlier store is in, written in
+the same transaction as everything brought in, so it is never brought in
+twice. It is brought in only while the agent's store holds no memory, no
+room and no world but the conversation world the agent makes at every
+start, so nothing written since is mixed with it. Each launch that reaches
+the end of its tries counts an attempt; after three, it is not tried again.
+A launch stopped part way is not an attempt: it is counted as stopped, and
+after three stopped launches in a row the next waits a day after the last
+before it is tried again, with the count of stopped launches started over,
+so a store that keeps the agent from starting stops it at most three times
+a day and is never given up for it. Once the record says brought in or
+given up, no later launch writes over it.
+
+```quint
+type Bringing = BringIn | NotTheOwner | NoEarlierStore | AlreadyBroughtIn | StoreInUse | GaveUp
+pure val maxImportAttempts: int = 3
+pure def bringingOf(isOwner: bool, storeHeld: bool, marked: bool, populated: bool, attempts: int): Bringing =
+  if (not(isOwner)) NotTheOwner
+  else if (not(storeHeld)) NoEarlierStore
+  else if (marked) AlreadyBroughtIn
+  else if (populated) StoreInUse
+  else if (attempts >= maxImportAttempts) GaveUp
+  else BringIn
+pure val isOwnerValues = Set(true, false)
+pure val storeHeldValues = Set(true, false)
+pure val markedValues = Set(true, false)
+pure val populatedValues = Set(true, false)
+pure val attemptsValues = Set(0, 2, 3, 4)
+pure def lawOnlyTheOwnerIsBroughtIn(storeHeld: bool, marked: bool, populated: bool, attempts: int): bool =
+  bringingOf(false, storeHeld, marked, populated, attempts) == NotTheOwner
+pure def lawItIsBroughtInOnceIntoAnEmptyStore(isOwner: bool, storeHeld: bool, marked: bool, populated: bool, attempts: int): bool =
+  bringingOf(isOwner, storeHeld, marked, populated, attempts) == BringIn implies (isOwner and storeHeld and not(marked) and not(populated))
+pure def lawAttemptsAreBounded(isOwner: bool, storeHeld: bool, marked: bool, populated: bool, attempts: int): bool =
+  attempts >= maxImportAttempts implies bringingOf(isOwner, storeHeld, marked, populated, attempts) != BringIn
+type Start = TryNow | HeldForADay
+pure val maxStoppedLaunches: int = 3
+pure val stoppedHoldMs: int = 86400000
+pure def startOf(stopped: int, sinceLastStopMs: int): Start =
+  if (stopped >= maxStoppedLaunches and sinceLastStopMs < stoppedHoldMs) HeldForADay else TryNow
+pure val stoppedValues = Set(0, 2, 3, 4)
+pure val sinceLastStopMsValues = Set(0, 3600000, 86399999, 86400000)
+pure def lawStoppedLaunchesNeverEndTheImport(stopped: int, sinceLastStopMs: int): bool =
+  sinceLastStopMs >= stoppedHoldMs implies startOf(stopped, sinceLastStopMs) == TryNow
+pure def lawThreeStoppedLaunchesWaitADay(stopped: int, sinceLastStopMs: int): bool =
+  (stopped >= maxStoppedLaunches and sinceLastStopMs < stoppedHoldMs) implies startOf(stopped, sinceLastStopMs) == HeldForADay
+```
+
+### Within a launch, a failed bringing-in is tried three times, one and then four seconds apart
+
+A store that is briefly busy, or a read that fails, is tried again in the
+same launch, after one second and then after four; the third failure ends
+the attempt, and the agent starts with its own store.
+
+```quint
+pure val triesPerLaunch: int = 3
+pure def retryDelayMs(failures: int): int = if (failures <= 1) 1000 else 4000
+pure val failuresValues = Set(0, 1, 2, 3)
+pure def lawARetryWaitsAtMostFourSeconds(failures: int): bool =
+  retryDelayMs(failures) >= 1000 and retryDelayMs(failures) <= 4000
+```
+
+### An earlier store is read into memory and never opened or written where it is
+
+The earlier store's files are read, never opened or written, into an image
+in memory, from which the earlier database is opened in memory, so a
+stopped launch leaves nothing behind; the image is let go as soon as the
+database is open. A store whose files add up to more than 192 MiB is not
+read, and the attempt is recorded as failed: opening holds about three to
+four times the store in memory. Copies of an earlier store that a host
+left in the state directory as `.earlier-import-*` are removed at every
+start, before the earlier store is looked for.
+
+```quint
+pure val maxEarlierStoreBytes: int = 201326592
+```
+
+### What is brought in never acts on its own: every task is paused, a task past its time is marked missed, and earlier grants are left out
+
+The earlier agent's tasks carried its reminders, triggers and workflows,
+with their times and repeats. Each is brought in paused, under a name and
+tag no scheduler reads, with its earlier name, tags and time kept beside
+it, so that nothing it did fires in a burst or under the new agent's
+permissions; a task whose time had passed is marked missed, and none is
+run. The roles and ownership the earlier worlds granted are left out. The
+earlier agent's cache and logs are not brought in, and neither are its
+embeddings, which another model may have made, so the memories brought in
+are kept as history without embeddings. A conversation room of the earlier
+device chat moves into the agent's conversation world, so it is listed with
+the device's conversations. A store that holds the data of more than one
+agent is not brought in.
+
+```quint
+type BroughtTask = Paused | Missed
+pure def broughtTaskOf(timed: bool, dueAt: int, now: int): BroughtTask =
+  if (timed and dueAt <= now) Missed else Paused
+pure val dueAtValues = Set(0, 50000, 300000)
+pure def lawATaskPastItsTimeIsMissed(dueAt: int, now: int): bool =
+  dueAt <= now implies broughtTaskOf(true, dueAt, now) == Missed
+pure def lawAnUntimedTaskIsPaused(dueAt: int, now: int): bool =
+  broughtTaskOf(false, dueAt, now) == Paused
 ```

@@ -41,4 +41,5 @@ export {
   type AuthorizedTaskGoal, type TaskActuator, type TaskCleanupReason, type TaskDispatchContext, type TaskGoalAuthorizer,
   type TaskModulePorts, type TaskPresentation, type TaskPresentationPorts,
 } from "./tasks/module.vibe"
+export { earlierStoreDirSetting, earlierStoreModuleName, earlierStoreOwnerSetting } from "./storage/adopt.vibe"
 export { runAgentCli, type AgentCli, type ResidentHost } from "./cli.vibe"
