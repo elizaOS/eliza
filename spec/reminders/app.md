@@ -23,8 +23,8 @@ List 1 is always the default non-deletable Reminders list.
 
 ```quint
 import read as R from "../core/read"
-import attempt as A from "./kit/attempt"
-import undo as U from "./kit/undo"
+import attempt as A from "../core/attempt"
+import undo as U from "../core/undo"
 import recurrence.* from "./recurrence"
 
 type SmartView = TodayView | ScheduledView | AllView | FlaggedView | OverdueView | CompletedView

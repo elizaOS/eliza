@@ -2,7 +2,7 @@
 
 The owner's Clock: [Alarms](./alarms.md), [Timers](./timers.md),
 [Stopwatch](./stopwatch.md) and [World Clock](./world.md), with the
-[Undo](./undo.md) window an alarm's deletion is held in.
+[Undo](../core/undo.md) window an alarm's deletion is held in.
 
 The agent keeps the alarms, timers and world cities, one copy of each, under
 its state directory, and the owner changes them from the device's Clock
