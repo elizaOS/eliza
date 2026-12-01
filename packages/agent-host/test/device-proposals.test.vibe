@@ -395,7 +395,7 @@ it.live(`The device tool an Alpha phone is sent states each rule once, names no 
   })
 }, 120_000)
 
-it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools and cache key of the phone's first turn, its device tool included (spec/agent/conversation/planning.md, "A warm-up sends the planner's tools and system prompt once with a one-token cap, at most once every four minutes, and stores and shows nothing")`, effect () => {
+it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools and cache key of the phone's first turn, its device tool included (spec/agent/conversation/planning.md, "A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
     launch: { backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" }, callerRole: "owner", hostContextRevision: 1, load: [deviceActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", proposeTool] },
@@ -407,15 +407,15 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
   const warmed = try host("warm up", () => phone.call("POST", "/api/turns/warm"))
   for (let waited = 0; waited < 5_000 && sentModelCalls(cloud).length === 0; waited += 20) try Effect.sleep(20)
   const answered = try host("first turn", () => firstTurn(phone, "Hi"))
-  const [warm, turn] = sentModelCalls(cloud) as unknown as readonly { messages: readonly unknown[]; tools?: readonly { function: { name: string } }[]; prompt_cache_key?: string; max_tokens?: number }[]
+  const [warm, turn] = sentModelCalls(cloud) as unknown as readonly { messages: readonly unknown[]; tools?: readonly { function: { name: string } }[]; prompt_cache_key?: string; max_tokens?: number; max_completion_tokens?: number }[]
   try Effect.try(() => assert.deepStrictEqual({
     warmed: warmed.status, answered,
     sameSystem: JSON.stringify(warm?.messages[0]) === JSON.stringify(turn?.messages[0]),
     sameTools: JSON.stringify(warm?.tools) === JSON.stringify(turn?.tools),
     deviceTool: warm?.tools?.some(({ function: { name } }) => name === proposeTool),
     sameKey: warm?.prompt_cache_key !== undefined && warm.prompt_cache_key === turn?.prompt_cache_key,
-    caps: [warm?.max_tokens, turn?.max_tokens],
-  }, { warmed: 202, answered: 200, sameSystem: true, sameTools: true, deviceTool: true, sameKey: true, caps: [1, undefined] }))
+    caps: [warm?.max_tokens, warm?.max_completion_tokens, turn?.max_tokens, turn?.max_completion_tokens],
+  }, { warmed: 202, answered: 200, sameSystem: true, sameTools: true, deviceTool: true, sameKey: true, caps: [undefined, undefined, undefined, undefined] }))
 }, 120_000)
 
 it(`A Browser open grounded as asked carries the owner's message only on a phone that negotiated opening it at once, and that capability binds no other operation or family (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {

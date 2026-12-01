@@ -1,0 +1,78 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { NotificationService, Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+import { ModuleRefused, showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
+import { clockActions, clockContext, clockProvider } from "./agent.vibe"
+import { openClockKeeper, type ClockKeeper, type ClockNotices } from "./keeper.vibe"
+import { clockRoutes } from "./routes.vibe"
+
+export const clockModuleName = "@elizaos/plugin-clock"
+export const clockServiceType = "clock"
+export const clockStateUpdatedEvent = "clock:state-updated"
+
+export interface ClockModuleOptions {
+  readonly stateDirectory?: string
+  readonly earlierSnapshot?: string
+  readonly now?: number!!
+  readonly zone?: () => string
+}
+
+function noticesOf(runtime: IAgentRuntime): ClockNotices {
+  const service = () => {
+    const found = runtime.getService(NotificationService.serviceType)
+    return found instanceof NotificationService ? found : undefined
+  }
+  return {
+    post: (key, notice) => ignore(tryPromise(async () => service()?.notify({
+      title: notice.title, body: notice.body, category: "reminder", priority: "urgent", source: "clock", groupKey: key,
+      deepLink: "/clock", data: { ownerType: "clock", kind: notice.kind, id: notice.id },
+    }))),
+    withdraw: (key) => ignore(tryPromise(async () => service()?.markReadByGroupKey(key))),
+  }
+}
+
+function keeperServiceClass(keeper: ClockKeeper): ServiceClass {
+  return class ClockService extends Service {
+    static override serviceType = clockServiceType
+    override capabilityDescription = "The owner's alarms, timers and world clock, kept by the agent"
+    static override start(runtime: IAgentRuntime): Promise<Service> {
+      return Promise.resolve(new ClockService(runtime))
+    }
+    override stop(): Promise<void> {
+      return runPromise(keeper.close())
+    }
+  }
+}
+
+export function clockModuleWith(options: ClockModuleOptions = {}): ModuleFactory<FileSystem.FileSystem | Path.Path> {
+  return effect (context) => {
+    const runtime = context.runtime
+    const publishEvent = context.publishEvent
+    const keeper = openClockKeeper({
+      directory: `${options.stateDirectory ?? context.stateDirectory}/clock`,
+      earlierSnapshot: options.earlierSnapshot,
+      now: options.now,
+      zone: options.zone ?? (() => context.timeZone),
+      notices: noticesOf(runtime),
+      changed: publishEvent === undefined ? undefined : () => ignore(Effect.try(() => publishEvent(clockStateUpdatedEvent, {}))),
+    }) catch effect (failure) => { throw new ModuleRefused({ module: clockModuleName, reason: `Clock could not open its kept state: ${failure._tag}` }) }
+    const actions = clockActions(keeper)
+    for (const action of actions) showsApp(action, clockContext.id)
+    return {
+      name: clockModuleName,
+      plugin: {
+        name: clockModuleName,
+        description: "The owner's Clock, kept by the agent: alarms, timers and world clock, their routes for the device, the agent's Clock actions and context, and notices of what rings",
+        contexts: [clockContext.id],
+        init: async (_config, started) => {
+          started.contexts.tryRegister(clockContext)
+        },
+        services: [keeperServiceClass(keeper)],
+        actions,
+        providers: [clockProvider(keeper)],
+        routes: clockRoutes(keeper),
+      },
+    } satisfies AgentModule
+  }
+}
+
+export const clockModule: ModuleFactory<FileSystem.FileSystem | Path.Path> = clockModuleWith()

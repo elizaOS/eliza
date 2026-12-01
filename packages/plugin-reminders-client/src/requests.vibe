@@ -1,0 +1,66 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"
+import { HttpClientRequest } from "effect/http"
+import { ReminderItemAnswer, ReminderListAnswer, RemindersRefusal, RemindersSnapshot, type ReminderItem, type ReminderList, type ReminderListRemoval } from "./wire.schema.vibe"
+
+export const remindersRoutePrefix = "/api/reminders"
+
+const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(id)}${verb === "" ? "" : `/${verb}`}`
+const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(id)}`
+
+export type ReminderItemFields = Partial<Omit<ReminderItem, "agentTaskId" | "revision" | "createdAtMs" | "updatedAtMs" | "history">>
+export type ReminderListFields = Partial<Pick<ReminderList, "id" | "name" | "color" | "icon">>
+
+export type ReminderWrite =
+  | { readonly kind: "createItem"; readonly item: ReminderItemFields & { readonly title: string }; readonly createOnly?: boolean }
+  | { readonly kind: "updateItem"; readonly id: string; readonly item: ReminderItemFields & { readonly expectedRevision?: number; readonly rescheduleCompleted?: boolean } }
+  | { readonly kind: "completeItem"; readonly id: string }
+  | { readonly kind: "reopenItem"; readonly id: string; readonly reviewed?: { readonly expectedRevision: number; readonly dueDate: string; readonly dueMinute: number } }
+  | { readonly kind: "snoozeItem"; readonly id: string; readonly snoozedUntilMs?: number; readonly minutes?: number; readonly expectedRevision?: number }
+  | { readonly kind: "restoreItem"; readonly id: string; readonly item?: ReminderItem }
+  | { readonly kind: "deleteItem"; readonly id: string }
+  | { readonly kind: "createList"; readonly list: ReminderListFields & { readonly name: string } }
+  | { readonly kind: "updateList"; readonly id: string; readonly list: ReminderListFields }
+  | { readonly kind: "deleteList"; readonly id: string; readonly removal: ReminderListRemoval }
+
+export function readRemindersRequest(): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.get(remindersRoutePrefix)
+}
+
+function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?: object): HttpClientRequest.HttpClientRequest {
+  const marked = HttpClientRequest.setHeader(request, "idempotency-key", key)
+  return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
+}
+
+export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
+  switch (write.kind) {
+    case "createItem":
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, ...(write.createOnly === true ? { createOnly: true } : {}) })
+    case "updateItem":
+      return keyed(HttpClientRequest.patch(itemPath(write.id)), key, write.item)
+    case "completeItem":
+      return keyed(HttpClientRequest.post(itemPath(write.id, "complete")), key, {})
+    case "reopenItem":
+      return keyed(HttpClientRequest.post(itemPath(write.id, "reopen")), key, write.reviewed ?? {})
+    case "snoozeItem":
+      return keyed(HttpClientRequest.post(itemPath(write.id, "snooze")), key, {
+        ...(write.snoozedUntilMs === undefined ? {} : { snoozedUntilMs: write.snoozedUntilMs }),
+        ...(write.minutes === undefined ? {} : { minutes: write.minutes }),
+        ...(write.expectedRevision === undefined ? {} : { expectedRevision: write.expectedRevision }),
+      })
+    case "restoreItem":
+      return keyed(HttpClientRequest.post(itemPath(write.id, "restore")), key, write.item === undefined ? {} : { item: write.item })
+    case "deleteItem":
+      return keyed(HttpClientRequest.delete(itemPath(write.id)), key)
+    case "createList":
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, write.list)
+    case "updateList":
+      return keyed(HttpClientRequest.patch(listPath(write.id)), key, write.list)
+    case "deleteList":
+      return keyed(HttpClientRequest.delete(listPath(write.id), { urlParams: { mode: write.removal } }), key)
+  }
+}
+
+export const decodeRemindersSnapshot = Schema.decodeUnknownEffect(RemindersSnapshot)
+export const decodeReminderItemAnswer = Schema.decodeUnknownEffect(ReminderItemAnswer)
+export const decodeReminderListAnswer = Schema.decodeUnknownEffect(ReminderListAnswer)
+export const decodeRemindersRefusal = Schema.decodeUnknownOption(RemindersRefusal)

@@ -1,17 +1,15 @@
 // spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
-module node {
-  import { randomUUID } from "node:crypto"
-
-  /** @throws {never} */
-  export function nextDraftId(): string {
-    return randomUUID()
-  }
-}
-import { nextDraftId } from node
 import type { SlackDraftView } from "@elizaos/plugin-slack-client"
 import { Machine as ReviewedMachine, machine as reviewedMachine, type Event as ReviewedEvent, type SlackSendPhase } from "../../gen/slack__reviewedSend.effect.vibe"
 import { slackTsMicros } from "./web.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
+
+module node {
+  import { randomUUID } from "node:crypto"
+  /** @throws {never} */
+  export function freshDraftId(): string { return `slack-draft-${randomUUID()}` }
+}
+import { freshDraftId } from node
 
 export error SlackDraftRefused { code: string; message: string }
 
@@ -83,7 +81,7 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
 
   return {
     create: effect (request) => {
-      const id = `slack-draft-${nextDraftId()}`
+      const id = freshDraftId()
       const machine = try reviewedModel()
       const draft: Draft = { request, machine, text: request.text }
       drafts.set(id, draft)

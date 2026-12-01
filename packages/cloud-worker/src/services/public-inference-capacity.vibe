@@ -1,0 +1,218 @@
+// spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"
+import { providerCapacityRemaining } from "../../gen/cloud__shared__metering.effect.vibe"
+import { planRpm } from "../billing/plans.vibe"
+import { deviceKeyPerMinute } from "../http/request-auth.vibe"
+import { refused, type Refused } from "../http/refusal.vibe"
+import { newId } from "../shared/sealing.vibe"
+import { Store, toInt, type Tx } from "../store/connection.vibe"
+import { cachedGrantExpiry, type ObservedInferenceGrant } from "./inference-admission.vibe"
+import type { DeferInference } from "./inference-runtime.vibe"
+
+const money = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000_000_000_000 }))
+const limitsSchema = Schema.Struct({
+  globalMicros: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5_000_000 })),
+  accountMicros: money,
+  providers: Schema.Record(Schema.String, money),
+  maximumPerCallMicros: Schema.Record(Schema.String, Schema.Record(Schema.String, money)),
+  pcmBatchMicrosPerSecond: Schema.optionalKey(money),
+  reportedTokenPrices: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({ inputPer1K: money, outputPer1K: money, router: Schema.optionalKey(Schema.Struct({ endpoint: Schema.NonEmptyString, maximumPromptPer1K: money, maximumCompletionPer1K: money })) }))))
+})
+const readLimits = Schema.decodeUnknownOption(Schema.fromJsonString(limitsSchema))
+const day = 86_400_000
+const minute = 60_000
+const maximumClaims = 4
+const maximumSlots = 512
+
+export interface PublicInferenceOperation {
+  readonly provider: string
+  readonly operation: string
+  readonly pcmSeconds?: number
+}
+
+interface Dimension {
+  readonly end: number
+  readonly scope: string
+  readonly ceiling: number
+  readonly units: number
+  readonly financial: boolean
+}
+
+interface LocalPermits {
+  readonly end: number
+  available: string[]
+  pending: boolean
+}
+
+export interface PublicInferencePermit {
+  readonly id: string
+  reportTokens(usage: unknown): void
+}
+
+const supplierTokens = Schema.decodeUnknownOption(Schema.Struct({
+  prompt_tokens: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  completion_tokens: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+}))
+
+export effect function reconcilePublicPermit(tx: Tx, id: string, captured: number, upper?: number) {
+  const [prior] = try tx.query("SELECT * FROM public_inference_permits WHERE id=$1 FOR UPDATE", [id])
+  if (!prior || !Array.isArray(prior.scopes)) return
+  const maximum = toInt(prior.maximum)
+  const known = toInt(prior.cost_upper)
+  const paid = toInt(prior.captured) + captured
+  const cost = upper === undefined || upper > maximum ? known : Math.min(upper, known)
+  const released = maximum - Math.max(0, cost - paid)
+  const delta = released - toInt(prior.released)
+  if (delta > 0) try tx.query("UPDATE public_inference_capacity SET reserved=reserved-$1 WHERE period_end=$2 AND scope=ANY($3::text[])", [delta, prior.period_end, prior.scopes])
+  try tx.query("UPDATE public_inference_permits SET cost_upper=$2, captured=$3, released=$4 WHERE id=$1", [id, cost, paid, released])
+}
+
+effect function returnUnusedCapacity(ids: ReadonlyArray<string>) {
+  const store = try Store
+  try store.transaction(effect (tx) => {
+    for (const id of ids) try reconcilePublicPermit(tx, id, 0, 0)
+  })
+}
+
+export interface PublicInferenceCapacity {
+  chatRoute(baseUrl: string, operation: PublicInferenceOperation): Refused | Readonly<Record<string, unknown>>
+  take(grant: ObservedInferenceGrant, operation: PublicInferenceOperation, now: number, defer: DeferInference): Refused | PublicInferencePermit
+}
+
+const standalone = new WeakSet<object>()
+export function requirePublicInferenceCapacity(env: object): void {
+  standalone.add(env)
+}
+
+export effect function sweepPublicInferenceCapacity(env: object, now: number) {
+  if (!standalone.has(env)) return
+  const store = try Store
+  try store.transaction(effect (tx) => {
+    try tx.query("DELETE FROM public_inference_permits WHERE period_end <= $1", [now - day])
+    try tx.query("DELETE FROM public_inference_capacity WHERE period_end <= $1", [now - day])
+  })
+}
+
+type ScopeConfig = { readonly PUBLIC_INFERENCE_EXPOSURE_LIMITS?: string }
+const stages = new Map<string, Map<string, LocalPermits>>()
+const parsedLimits = new WeakMap<object, typeof limitsSchema.Type | undefined>()
+
+effect function reserveCapacity(dimensions: ReadonlyArray<Dimension>, until: number, requested: number) {
+  const store = try Store
+  return try store.transaction(effect (tx) => {
+    const ends = dimensions.map((d) => d.end)
+    const scopes = dimensions.map((d) => d.scope)
+    try tx.query("INSERT INTO public_inference_capacity (period_end, scope) SELECT period_end, scope FROM unnest($1::bigint[], $2::text[]) AS d(period_end, scope) ORDER BY period_end, scope ON CONFLICT DO NOTHING", [ends, scopes])
+    const rows = try tx.query("SELECT c.period_end, c.scope, c.reserved FROM public_inference_capacity c JOIN unnest($1::bigint[], $2::text[]) AS d(period_end, scope) USING (period_end, scope) ORDER BY c.period_end, c.scope FOR UPDATE OF c", [ends, scopes])
+    if (rows.length !== dimensions.length || Date.now() >= until) return [] as string[]
+    let count = requested
+    for (const dimension of dimensions) {
+      const row = rows.find((r) => r.scope === dimension.scope && toInt(r.period_end) === dimension.end)
+      if (!row) return [] as string[]
+      count = Math.min(count, providerCapacityRemaining(dimension.ceiling, toInt(row.reserved), dimension.units))
+    }
+    if (count < 1) return [] as string[]
+    try tx.query("UPDATE public_inference_capacity c SET reserved = c.reserved + d.units FROM unnest($1::bigint[], $2::text[], $3::bigint[]) AS d(period_end, scope, units) WHERE c.period_end=d.period_end AND c.scope=d.scope", [ends, scopes, dimensions.map((d) => count * d.units)])
+    const ids = Array.from({ length: count }, () => newId())
+    const spend = dimensions[0]
+    if (!spend) throw refused("ServiceUnavailable")
+    try tx.query("INSERT INTO public_inference_permits (id, period_end, scopes, maximum, cost_upper) SELECT id, $2, $3, $4, $4 FROM unnest($1::uuid[]) AS d(id)", [ids, spend.end, dimensions.filter((d) => d.financial).map((d) => d.scope), spend.units])
+    return ids as string[]
+  })
+}
+
+export function publicInferenceCapacity(env: ScopeConfig, deployment: string, run: <A, E>(work: A!E!Store) => Promise<A>): PublicInferenceCapacity | undefined {
+  if (!standalone.has(env)) return undefined
+  if (!parsedLimits.has(env)) parsedLimits.set(env, Option.getOrUndefined(readLimits(env.PUBLIC_INFERENCE_EXPOSURE_LIMITS)))
+  const limits = parsedLimits.get(env)
+  const namespace = deployment + "/" + (env.PUBLIC_INFERENCE_EXPOSURE_LIMITS ?? "")
+  const slots = stages.get(namespace) ?? new Map<string, LocalPermits>()
+  stages.set(namespace, slots)
+  return { chatRoute(baseUrl, operation) {
+    if (baseUrl === "https://api.openai.com/v1") return { service_tier: "default" }
+    if (baseUrl !== "https://openrouter.ai/api/v1") return {}
+    const tariffs = limits?.reportedTokenPrices?.[operation.provider]?.[operation.operation]
+    const priced = tariffs?.router
+    if (!tariffs || !priced || priced.maximumPromptPer1K > tariffs.inputPer1K || priced.maximumCompletionPer1K > tariffs.outputPer1K) return refused("ServiceUnavailable")
+    return { provider: { only: [priced.endpoint], allow_fallbacks: false, require_parameters: true,
+      max_price: { prompt: priced.maximumPromptPer1K / 1000, completion: priced.maximumCompletionPer1K / 1000, request: 0, image: 0 } } }
+  }, take(grant, operation, now, defer) {
+    const daily = (Math.floor(now / day) + 1) * day
+    const until = Math.min(cachedGrantExpiry(grant), grant.checkedAt + minute, daily)
+    const retry = () => refused("ServiceUnavailable", "NoReason", now + 1000)
+    const providerCap = limits?.providers[operation.provider]
+    const maximum = limits?.maximumPerCallMicros[operation.provider]?.[operation.operation]
+    if (!limits || typeof providerCap !== "number" || typeof maximum !== "number" || now < grant.checkedAt || now >= until) return retry()
+    const cost = operation.pcmSeconds === undefined || limits.pcmBatchMicrosPerSecond === undefined ? maximum :
+      Math.pow(2, Math.ceil(Math.log2(operation.pcmSeconds))) * limits.pcmBatchMicrosPerSecond
+    if (!Number.isSafeInteger(cost) || cost < 1 || cost > maximum) return retry()
+    const owner = grant.caller
+    const keyId = owner.kind === "deviceKey" ? owner.grantKey : owner.sessionKey
+    const rateEnd = (Math.floor(now / minute) + 1) * minute
+    const rateClass = operation.operation.startsWith("chat/") ? "CompletionsRequests" : "StandardRequests"
+    const dimensions: Dimension[] = [
+      { end: daily, scope: "stage", ceiling: limits.globalMicros, units: cost, financial: true },
+      { end: daily, scope: "provider/" + operation.provider, ceiling: providerCap, units: cost, financial: true },
+      { end: daily, scope: "org/" + owner.organizationId, ceiling: limits.accountMicros, units: cost, financial: true },
+      { end: daily, scope: "user/" + owner.userId, ceiling: limits.accountMicros, units: cost, financial: true },
+    ]
+    const rpm = planRpm(grant.planKey, rateClass)
+    for (const end of until <= rateEnd ? [rateEnd] : [rateEnd, rateEnd + minute]) {
+      if (owner.kind === "deviceKey") dimensions.push({ end, scope: "device/" + keyId, ceiling: deviceKeyPerMinute, units: 1, financial: false })
+      if (!grant.complimentaryCompute && rpm > 0) dimensions.push({ end, scope: rateClass + "/" + owner.organizationId, ceiling: rpm, units: 1, financial: false })
+    }
+    const key = JSON.stringify([keyId, owner.userId, owner.organizationId, operation.provider, operation.operation, cost, grant.planKey, grant.complimentaryCompute === true])
+    const retire = (entry: LocalPermits) => {
+      const unused = entry.available.splice(0)
+      if (unused.length) defer(() => run(returnUnusedCapacity(unused)))
+    }
+    let held = slots.get(key)
+    if (!held || held.end <= now) {
+      if (held) retire(held)
+      slots.delete(key)
+      if (slots.size >= maximumSlots) {
+        for (const [name, entry] of slots) {
+          if (entry.end > now) continue
+          retire(entry)
+          slots.delete(name)
+        }
+      }
+      for (const [name, entry] of slots) {
+        if (slots.size < maximumSlots) break
+        retire(entry)
+        slots.delete(name)
+      }
+      held = { end: until, available: [], pending: false }
+      slots.set(key, held)
+    }
+    const slot = held
+    const acquired = slot.available.pop()
+    if (slot.available.length <= 1 && !slot.pending) {
+      slot.pending = true
+      const requested = maximumClaims - slot.available.length
+      defer(async () => {
+        try {
+          if (Date.now() >= slot.end) return
+          const issued = await run(reserveCapacity(dimensions, slot.end, requested))
+          if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(...issued)
+          else if (issued.length) await run(returnUnusedCapacity(issued))
+        } catch (cause) {
+          await run(annotateLogs(logWarning("public inference permits could not be issued"), { provider: operation.provider, operation: operation.operation, failure: String(cause) }))
+        } finally {
+          slot.pending = false
+        }
+      })
+    }
+    if (acquired === undefined) return retry()
+    const tariffs = limits.reportedTokenPrices?.[operation.provider]?.[operation.operation]
+    return { id: acquired, reportTokens(raw) {
+      const usage = Option.getOrUndefined(supplierTokens(raw))
+      if (!tariffs || !usage) return
+      const upper = Math.ceil((usage.prompt_tokens * tariffs.inputPer1K + usage.completion_tokens * tariffs.outputPer1K) / 1000)
+      if (!Number.isSafeInteger(upper) || upper < 0 || upper > cost) return
+      defer(() => run(effect {
+        const store = try Store
+        try store.transaction((tx) => reconcilePublicPermit(tx, acquired, 0, upper))
+      }))
+    } }
+  } }
+}

@@ -300,6 +300,8 @@ if (import.meta.main) {
     [
       "packages/plugin-calendar",
       "packages/plugin-calendar-client",
+      "packages/plugin-clock",
+      "packages/plugin-clock-client",
       "packages/plugin-files",
       "packages/plugin-files-client",
       "packages/plugin-inbox",
@@ -338,6 +340,7 @@ if (import.meta.main) {
       "packages/plugin-pty",
       "packages/plugin-relationships",
       "packages/plugin-reminders",
+      "packages/plugin-reminders-client",
       "packages/plugin-scheduling",
       "packages/plugin-slack",
       "packages/plugin-sql",

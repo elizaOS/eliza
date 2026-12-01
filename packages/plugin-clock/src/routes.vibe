@@ -1,0 +1,35 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import { AlarmIntent, TimerIntent, WorldIntent, clockRoot, type ClockSnapshot } from "@elizaos/plugin-clock-client"
+import { ClockUnsaved, type ClockChangeRefused, type ClockKeeper } from "./keeper.vibe"
+
+error RouteRefused { status: number; code: string; message: string }
+
+type Reply = { readonly status: number; readonly body: object }
+
+function answer(work: ClockSnapshot!(RouteRefused | ClockChangeRefused)): Promise<Reply> {
+  const kept = Effect.catchDefect(work, (defect) => defect instanceof ClockUnsaved ? fail(defect) : die(defect))
+  return runPromise(Effect.match(kept, {
+    onFailure: (failure) => failure._tag === "RouteRefused"
+      ? { status: failure.status, body: { error: { code: failure.code, message: failure.message } } }
+      : failure._tag === "ClockUnsaved"
+      ? { status: 503, body: { error: { code: "CLOCK_UNAVAILABLE", message: "Clock could not save; nothing changed." } } }
+      : { status: 409, body: { error: { code: "CLOCK_REFUSED", message: `Clock's rules do not allow ${failure.event} for this ${failure.kind} now.` } } },
+    onSuccess: (body) => ({ status: 200, body }),
+  }))
+}
+
+effect function intentOf<A, I>(schema: Schema.Codec<A, I>, input: RouteInput) {
+  return Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })(input.body ?? {}) catch effect () => {
+    throw new RouteRefused({ status: 400, code: "CLOCK_INVALID_REQUEST", message: "The Clock request is not well formed." })
+  }
+}
+
+export function clockRoutes(keeper: ClockKeeper): LocalRoute[] {
+  return [
+    { method: "GET", path: clockRoot, handler: () => answer(keeper.snapshot()) },
+    { method: "POST", path: `${clockRoot}/alarms`, maxBodyBytes: 4096, handler: (input) => answer(effect { return try keeper.alarm(try intentOf(AlarmIntent, input)) }) },
+    { method: "POST", path: `${clockRoot}/timers`, maxBodyBytes: 4096, handler: (input) => answer(effect { return try keeper.timer(try intentOf(TimerIntent, input)) }) },
+    { method: "POST", path: `${clockRoot}/world`, maxBodyBytes: 1024, handler: (input) => answer(effect { return try keeper.world(try intentOf(WorldIntent, input)) }) },
+  ]
+}

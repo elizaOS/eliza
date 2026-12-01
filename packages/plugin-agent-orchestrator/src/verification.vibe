@@ -368,7 +368,6 @@ export effect function runIndependentVerification(args: {
     kind: "EvalAcceptanceJudge",
     systemPrefix,
     userPayload,
-    maxTokens: 384,
     runtime: args.runtime,
     env: args.env,
   })

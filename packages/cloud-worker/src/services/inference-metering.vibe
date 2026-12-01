@@ -1,7 +1,7 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
 import { admission, apply, deploymentFunded, dispatchedTimeout, initial, reservedFor, reservedTimeout, sponsorshipFits } from "../../gen/cloud__shared__metering.effect.vibe"
 import { synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
-import { refused, type Refused } from "../http/refusal.vibe"
+import { refused, Refused } from "../http/refusal.vibe"
 import type { Signed } from "../http/request-auth.vibe"
 import type { RouteContext } from "../http/routes.vibe"
 import { activateFundingLease, applyFundingReceipt, applyMapsFundingReturn, dispatchSynthesisRepeat, dispatchWhileStanding, fenceFundingLease, fundingLeaseLifetime, fundingLeaseRenewalLead, issueFundingLease, recordDeliveredUsage, releaseFundingLease, renderHoldKey, renewFundingLease, reserve, settle, type FundingLease, type HoldKey, type MapsFundingRequired, type MapsFundingReturn, type Settlement } from "../shared/metering.vibe"
@@ -11,14 +11,25 @@ import { Store, toInt, toText } from "../store/connection.vibe"
 import { cachedGrantRefusal, type ObservedInferenceGrant } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, legacyInferenceReplayKey, type InferenceCache } from "./inference-cache.vibe"
 
+import type { PublicInferenceCapacity, PublicInferenceOperation, PublicInferencePermit } from "./public-inference-capacity.vibe"
+
 export interface CachedInference {
   readonly grant: ObservedInferenceGrant
   readonly cache: InferenceCache
   readonly readOnly?: {
     readonly defer: (work: () => Promise<void>) => void
     readonly replay?: string
+    readonly capacity?: PublicInferenceCapacity
+    permit?: PublicInferencePermit
   }
   readonly background: (work: void!{ readonly _tag: string }!Store) => void
+}
+
+export effect function takeProviderCapacity(access: CachedInference | undefined, operation: PublicInferenceOperation) {
+  if (!access?.readOnly?.capacity) return
+  const permit = access.readOnly.capacity.take(access.grant, operation, try Clock.currentTimeMillis, access.readOnly.defer)
+  if (permit instanceof Refused) throw permit
+  access.readOnly.permit = permit
 }
 
 const recordCompletedReceipt = `
@@ -298,6 +309,7 @@ const Outcome = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("release") }), Schema.Struct({ kind: Schema.Literal("unknown") })
 ])
 const Receipt = Schema.Struct({
+  publicPermitId: Schema.optionalKey(Schema.String),
   owner: Schema.Struct({ organizationId: Schema.String, userId: Schema.String }),
   key: Schema.Struct({
     service: Schema.Literals(["MeteredInference", "MeteredSpeech"]), caller: Schema.String, requestId: Schema.String,
@@ -605,7 +617,7 @@ effect function flushOne(cache: InferenceCache, key: string, now: number) {
     throw refused("ServiceUnavailable", "NoReason", now + 1000)
   }
   if (receipt.reservation === undefined) {
-    try recordDeliveredUsage(receipt.owner, receipt.key, receipt.quote, receipt.lane, receipt.at, settlement, now)
+    try recordDeliveredUsage(receipt.owner, receipt.key, receipt.quote, receipt.lane, receipt.at, settlement, now, receipt.publicPermitId)
   } else {
     const reservation = receipt.reservation
     const projected = receipt.projected
@@ -682,7 +694,7 @@ export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, q
     readOnly.defer(async () => {
       const replay = outcome.kind === "release" || (outcome.kind === "known" && outcome.actual === 0) ? "free" : "chargeable"
       const recorded = await cache.command(["EVAL", recordCompletedReceipt, 2, receiptKey(cache, receipt.key), queueKey(cache),
-        replay, receipt.encoded, JSON.stringify(outcome), at, receipt.key])
+        replay, readOnly.permit ? JSON.stringify({ ...JSON.parse(receipt.encoded), publicPermitId: readOnly.permit.id }) : receipt.encoded, JSON.stringify(outcome), at, receipt.key])
       if (recorded === 1) access.background(flushOne(cache, receipt.key, at))
       else if (recorded !== 0) throw new Error("invalid usage receipt acknowledgement")
     })

@@ -1206,6 +1206,24 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   const compactDone = try settled(rig.client, compactRun)
   const compactStored = try rig.service.runOf(compactDone.id)
 
+  const explicitCallAt = seenCalls.length
+  const explicitBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000, maxStepTokens: 10_000, maxModelCalls: 1, maxCostMicros: 500_000 } },
+    submissionId: "77777777-7777-4777-8777-777777777777",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const explicitDone = try settled(rig.client, { id: explicitBudget.execution.id, workflowId: compactReceipt.workflowId })
+  const explicitLimit = seenCalls[explicitCallAt]?.maxTokens
+
+  const costCallAt = seenCalls.length
+  const costBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxCostMicros: 20_000 } },
+    submissionId: "76767676-7676-4676-8767-767676767676",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const costDone = try settled(rig.client, { id: costBudget.execution.id, workflowId: compactReceipt.workflowId })
+  const costLimit = seenCalls[costCallAt]?.maxTokens
+
   const overBudget = try rig.service.run(dagReceipt.workflowId, {
     input: { budget: { maxRunTokens: 10000, maxStepTokens: 10000, maxModelCalls: 1, maxCostMicros: 500000 } },
     submissionId: "88888888-8888-4888-8888-888888888888",
@@ -1246,7 +1264,9 @@ export default async function (ctx: WorkflowContext) {
   try check(() => assert.deepStrictEqual({
     dagStatus: dagDone.status,
     dagModelCalls: dagStored.budget?.modelCallsUsed,
-    draftsBounded: seenCalls.filter((call) => call.purpose === "step_draft").every((call) => call.maxTokens !== undefined && call.maxTokens >= 1 && call.maxTokens <= 4096),
+    draftsUseFullCompletionCapacity: shortDraftCalls.every((call) => call.maxTokens === undefined),
+    explicitBudgetUsed: explicitDone.status === "finished" && explicitLimit !== undefined && explicitLimit > 4096 && explicitLimit < 10_000,
+    ownerCostLimitUsed: costDone.status === "finished" && costLimit !== undefined && costLimit > 0 && costLimit < 4096,
     dagAllFastTier: shortDraftCalls.every((call) => call.modelClass === "TEXT_SMALL" && call.prompt.startsWith(WORKFLOW_MODEL_DRAFT_STATIC_PREFIX)),
     compactStatus: compactDone.status,
     compactCount: compactStored.compactedSteps,
@@ -1261,7 +1281,9 @@ export default async function (ctx: WorkflowContext) {
   }, {
     dagStatus: "finished",
     dagModelCalls: 3,
-    draftsBounded: true,
+    draftsUseFullCompletionCapacity: true,
+    explicitBudgetUsed: true,
+    ownerCostLimitUsed: true,
     dagAllFastTier: true,
     compactStatus: "finished",
     compactCount: 1,
