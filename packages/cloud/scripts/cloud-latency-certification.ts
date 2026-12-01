@@ -40,9 +40,9 @@ import {
   withVerifiedDeployment,
 } from "./latency-certification-provenance.ts";
 
-const STAGING_BASE_URL = "https://api-staging.eliza.app";
+const STAGING_BASE_URL = "https://api-v3-staging.eliza.app";
 const CEREBRAS_BASE_URL = "https://api.cerebras.ai";
-const STAGING_WORKER = "eliza-cloud-api-staging";
+const STAGING_WORKER = "eliza-cloud-v3-api-staging";
 const EXPECTED_PAIRED_RECORDS = 44;
 const SHA_PATTERN = /^[a-f0-9]{40}$/;
 const TRACE_ID_PATTERN = /^[0-9a-f]{32}$/;

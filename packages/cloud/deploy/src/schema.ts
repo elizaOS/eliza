@@ -677,6 +677,7 @@ function checkComponents(
   const gateOwner = context.durableObjectTransfers?.[ADMISSION_GATE_CLASS];
   if (
     components.admission?.workerName &&
+    gateOwner !== undefined &&
     gateOwner !== components.admission.workerName
   ) {
     check.fail(

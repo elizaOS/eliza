@@ -1154,6 +1154,54 @@ jobs:
       - name: Record production authorization
         run: echo "production environment authorized for this run"
 
+  deploy-isolated-staging-api:
+    name: Release the isolated v3 staging API
+    needs: [validate-deploy-source, admit-staging]
+    if: ${{ always() && github.ref == 'refs/heads/staging-v3' && github.event_name == 'workflow_dispatch' && inputs.environment == 'staging' && inputs.provision_v4_cartesia != true && inputs.provision_speech_secrets != true && inputs.telegram_authority_canary != true && needs.validate-deploy-source.result == 'success' && needs.admit-staging.outputs.should_deploy == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+    permissions:
+      contents: read
+    concurrency:
+      group: cloud-cf-release-v6-staging
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.4.2"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run build:core
+      - name: Qualify the manifest, guarded release and production bundle
+        run: |
+          bun test packages/cloud/scripts/isolated-staging-api.test.ts
+          bun run --cwd packages/cloud/api typecheck
+      - name: Verify protected route ownership and deploy only the v3 staging API
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGING_SESSION_EXCHANGE_FIXTURE_API_KEY: ${{ secrets.STAGING_SESSION_EXCHANGE_FIXTURE_API_KEY }}
+          ELIZA_V3_INFERENCE_REDIS_URL: ${{ secrets.ELIZA_V3_INFERENCE_REDIS_URL }}
+          ELIZA_V3_INFERENCE_REDIS_TOKEN: ${{ secrets.ELIZA_V3_INFERENCE_REDIS_TOKEN }}
+          CARTESIA_STT_USD_PER_CREDIT: ${{ vars.CARTESIA_STT_USD_PER_CREDIT || secrets.CARTESIA_STT_USD_PER_CREDIT }}
+          CARTESIA_API_KEY: ${{ secrets.CARTESIA_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          DEEPGRAM_API_KEY: ${{ secrets.DEEPGRAM_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          INFERENCE_AUTH_PROBE_TOKEN: ${{ secrets.INFERENCE_AUTH_PROBE_TOKEN }}
+          ELIZA_SERVICE_JWT_SECRET: ${{ secrets.ELIZA_SERVICE_JWT_SECRET }}
+          STEWARD_JWT_SECRET: ${{ secrets.STEWARD_JWT_SECRET }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+        run: bun packages/cloud/scripts/isolated-staging-api.mjs
+
   release:
     name: Mutate and verify Cloud CF release
     needs:
@@ -1165,7 +1213,7 @@ jobs:
         validate-staging-certification,
         authorize-production,
       ]
-    if: ${{ inputs.provision_v4_cartesia != true && inputs.provision_speech_secrets != true && (always() && github.event_name != 'pull_request' && inputs.telegram_authority_canary != true && needs.bind-telegram-release-attempt.result == 'success' && (((github.event_name == 'workflow_dispatch' && inputs.environment == 'production') || github.ref == 'refs/heads/main-v3') && needs.resolve-telegram-environment-authority.result == 'skipped' && (needs.validate-deploy-source.result == 'success' || needs.validate-deploy-source.result == 'skipped') && needs.validate-staging-certification.result == 'success' && needs.authorize-production.result == 'success' || !((github.event_name == 'workflow_dispatch' && inputs.environment == 'production') || github.ref == 'refs/heads/main-v3') && needs.resolve-telegram-environment-authority.result == 'success' && needs.admit-staging.outputs.should_deploy == 'true')) }}
+    if: ${{ github.ref == 'refs/heads/main-v3' && inputs.provision_v4_cartesia != true && inputs.provision_speech_secrets != true && (always() && github.event_name != 'pull_request' && inputs.telegram_authority_canary != true && needs.bind-telegram-release-attempt.result == 'success' && (((github.event_name == 'workflow_dispatch' && inputs.environment == 'production') || github.ref == 'refs/heads/main-v3') && needs.resolve-telegram-environment-authority.result == 'skipped' && (needs.validate-deploy-source.result == 'success' || needs.validate-deploy-source.result == 'skipped') && needs.validate-staging-certification.result == 'success' && needs.authorize-production.result == 'success' || !((github.event_name == 'workflow_dispatch' && inputs.environment == 'production') || github.ref == 'refs/heads/main-v3') && needs.resolve-telegram-environment-authority.result == 'success' && needs.admit-staging.outputs.should_deploy == 'true')) }}
     # One critical section for migrate + API + Pages + routing proof.
     # `queue: max` is GitHub's production-deploy contract: up to 100 approved
     # releases wait instead of the default one-pending eviction. FIFO is by

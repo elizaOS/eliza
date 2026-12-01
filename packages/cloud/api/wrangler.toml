@@ -554,11 +554,12 @@ TUNNEL_AUTH_KEY_COST_USD = "0.01"
 # =============================================================================
 
 [env.staging]
-# Staging owns declarative lifecycle after the accepted admission transfer.
+# This Worker creates new local namespaces. General admission stays in the existing admission Worker.
 migrations = []
 compatibility_flags = ["nodejs_compat", "enable_request_signal"]
-name = "eliza-cloud-api-staging"
+name = "eliza-cloud-v3-api-staging"
 workers_dev = false
+preview_urls = false
 
 # Use the explicitly measured region, rather than infer placement from the
 # provider HTTP endpoint. The September 13 control/target/restore probes kept
@@ -566,31 +567,17 @@ workers_dev = false
 # warm pre-dispatch time fell from 3.6-3.8s to 0.83s. Staging improved similarly.
 # Revalidate live inference and agent-proxy flows when upstream locations change.
 placement = { mode = "targeted", region = "gcp:us-west2" }
-routes = [
-  # Canonical browser hosts belong to the eliza-app Pages project. Pages
-  # Functions proxy /api and auth protocol paths to this Worker.
-  { pattern = "api-staging.eliza.app/*", zone_name = "eliza.app" },
-  { pattern = "*.cloud-staging.eliza.app/*", zone_name = "eliza.app" },
-  { pattern = "blob-staging.eliza.app/*", zone_name = "eliza.app" },
-  { pattern = "plugins-staging.eliza.app/*", zone_name = "eliza.app" },
-  { pattern = "relay-staging.eliza.app/*", zone_name = "eliza.app" },
-  { pattern = "x402-staging.eliza.app/*", zone_name = "eliza.app" },
-  { pattern = "*.sites-staging.eliza.app/*", zone_name = "eliza.app" },
-  # Legacy names remain routed only so this Worker can issue deterministic 308s
-  # while clients, bookmarks, and webhooks transition to the canonical zone.
-  { pattern = "staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "app-staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "api-staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "*.staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "*.tunnel-staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "*.sites-staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "blob-staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "plugins.staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "relay-staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-  { pattern = "x402-staging.elizacloud.ai/*", zone_name = "elizacloud.ai" },
-]
+# The legacy API has one staging route. Public Pages and the standalone v4 Worker keep their own hosts.
+routes = [{ pattern = "api-v3-staging.eliza.app/*", zone_name = "eliza.app" }]
+
+[env.staging.triggers]
+crons = []
 
 # Complete staging override: exports is inherited as one map, not merged.
+[env.staging.exports.PublicInferenceExposure]
+type = "durable-object"
+storage = "sqlite"
+
 [env.staging.exports.AuthenticationState]
 type = "durable-object"
 storage = "sqlite"
@@ -620,11 +607,6 @@ storage = "sqlite"
 [env.staging.exports.SharedRuntimeConversation]
 type = "durable-object"
 storage = "sqlite"
-
-[env.staging.exports.InferenceAdmissionGate]
-type = "durable-object"
-state = "transferred"
-transferred_to = "eliza-cloud-admission-staging"
 
 [env.staging.exports.AnonymousChatGate]
 type = "durable-object"
@@ -671,7 +653,7 @@ LOGIN_API_URL = "https://login-staging.eliza.app"
 # Signed Twilio callbacks and media-stream URLs must use the externally routed
 # HTTPS origin, never a request-derived host. Keep this committed so any
 # Wrangler deployment preserves inbound voice instead of failing closed.
-TWILIO_PUBLIC_URL = "https://api-staging.eliza.app"
+TWILIO_PUBLIC_URL = "https://api-v3-staging.eliza.app"
 # Capture every staging turn while validating voice and cross-channel routing.
 # Rows remain compact and exclude prompt/response text.
 SHARED_TURN_TRACES_ENABLED = "true"
@@ -703,8 +685,8 @@ CLEF_DECISIONS_ENABLED = "true"
 # creates no APP_DEPLOY job. Resume with the qualified Apps worker and effect gate.
 APPS_DEPLOY_ENABLED = "0"
 NEXT_PUBLIC_APP_URL = "https://cloud-staging.eliza.app"
-NEXT_PUBLIC_API_URL = "https://api-staging.eliza.app"
-ELIZA_CLOUD_URL = "https://api-staging.eliza.app"
+NEXT_PUBLIC_API_URL = "https://api-v3-staging.eliza.app"
+ELIZA_CLOUD_URL = "https://api-v3-staging.eliza.app"
 ELIZA_FRONTEND_HOST_SUFFIX = "sites-staging.eliza.app"
 # OpenID Connect provider (Eliza Cloud as the OP for Eliza Hub). Committed vars,
 # not secrets: the issuer string is byte-compared by every relying party, so it
@@ -718,11 +700,11 @@ ELIZA_FRONTEND_HOST_SUFFIX = "sites-staging.eliza.app"
 # `build:web` env blocks in .github/workflows/cloud-cf-deploy.yml carry it, and
 # `packages/cloud/shared/src/lib/oidc/config.test.ts` fails if the two drift.
 OIDC_ENABLED = "true"
-OIDC_ISSUER_URL = "https://api-staging.eliza.app"
+OIDC_ISSUER_URL = "https://api-v3-staging.eliza.app"
 # Subscription entitlement `iss`: the exact API origin native clients pin for
 # this environment (Alpha Phone staging authority). A var, not a secret, so a
 # missing secret push cannot silently change the issuer.
-ELIZA_ENTITLEMENT_ISSUER = "https://api-staging.eliza.app"
+ELIZA_ENTITLEMENT_ISSUER = "https://api-v3-staging.eliza.app"
 # Preserve the published client contract; other deployments select their own audience.
 ELIZA_ENTITLEMENT_AUDIENCE = "eliza-alpha-phone"
 # Per-tenant `magicLinkBaseUrl` (set in Steward Neon `tenant_configs.email_config`)
@@ -751,7 +733,7 @@ ELIZA_ONBOARDING_APP_URL = "https://cloud-staging.eliza.app"
 # Canonical login and OIDC continuation origin. Onboarding itself uses the
 # hosted app URL above; authentication remains owned by staging.eliza.app.
 # The staging homepage is part of the host-aware eliza-app Pages artifact at
-# https://staging.eliza.app and proxies to https://api-staging.eliza.app, so staging
+# https://staging.eliza.app and proxies to https://api-v3-staging.eliza.app, so staging
 # continuation tokens land on a bundle that redeems them against the STAGING
 # API. Before that this had to stay unpinned (prod-only homepage would freeze
 # staging tokens into a prod redemption endpoint - #18197); the interim live
@@ -829,7 +811,7 @@ VOICE_SPEECH_RELAY_ENABLED = "true"
 # Enable only with the matching backend/client retirement protocol release.
 VOICE_SPEECH_RETIREMENT_PROOF_ENABLED = "true"
 VOICE_REALTIME_CARTESIA_VOICE_ID = "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4"
-VOICE_REALTIME_ELIZA_ENDPOINT = "https://api-staging.eliza.app"
+VOICE_REALTIME_ELIZA_ENDPOINT = "https://api-v3-staging.eliza.app"
 VOICE_REALTIME_ELIZA_MODEL = "qwen-3.8-27b"
 # Fish is promoted only by the environment-scoped deploy variable after its
 # credentials exist; the committed default remains safe for local deploys.
@@ -896,6 +878,10 @@ class_name = "SpeechRelayCoordinator"
 [[env.staging.durable_objects.bindings]]
 name = "SHARED_RUNTIME_CONVERSATIONS"
 class_name = "SharedRuntimeConversation"
+
+[[env.staging.durable_objects.bindings]]
+name = "PUBLIC_INFERENCE_EXPOSURES"
+class_name = "PublicInferenceExposure"
 
 [[env.staging.durable_objects.bindings]]
 name = "INFERENCE_ADMISSION_GATES"

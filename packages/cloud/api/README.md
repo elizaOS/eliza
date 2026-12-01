@@ -105,6 +105,23 @@ and index scores. Its update callbacks must be pure because version conflicts
 retry them. Missing selected bindings fail closed. Other Redis domains remain
 separate migration work.
 
+## Public v3 staging API
+
+The protected `staging-v3` release serves `api-v3-staging.eliza.app` from
+`eliza-cloud-v3-api-staging`. A new Worker starts without routes, preview
+URLs or schedules. The job verifies the existing zone, API route owners,
+stage storage and admission bindings before attaching its single route.
+General admission keeps its existing external Worker. The staging API owns
+the UTC-day public capacity pool through `PUBLIC_INFERENCE_EXPOSURES`.
+It then checks the exact deployed revision and the protected stage account.
+The API-only result qualifies this API. The separate production release
+still requires its existing staging API and Pages certification.
+
+The protected staging environment supplies `ELIZA_V3_INFERENCE_REDIS_URL`
+and `ELIZA_V3_INFERENCE_REDIS_TOKEN` for the dedicated read-only inference
+projection and its background updates. General cache and account facilities
+use their existing bindings.
+
 ## Development
 
 Speech-only clients can use `/api/v1/voice/speech/consent`, `/session`, `/ws`,

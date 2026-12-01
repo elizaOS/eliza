@@ -2,82 +2,18 @@
   "id": "eliza",
   "environments": {
     "staging": {
-      "workerName": "eliza-cloud-api-staging",
+      "workerName": "eliza-cloud-v3-api-staging",
       "accountId": "23cf6feaeaa541f6a0675053c33da768",
       "routes": [
         {
-          "pattern": "api-staging.eliza.app/*",
+          "pattern": "api-v3-staging.eliza.app/*",
           "zone": "eliza.app"
-        },
-        {
-          "pattern": "*.cloud-staging.eliza.app/*",
-          "zone": "eliza.app"
-        },
-        {
-          "pattern": "blob-staging.eliza.app/*",
-          "zone": "eliza.app"
-        },
-        {
-          "pattern": "plugins-staging.eliza.app/*",
-          "zone": "eliza.app"
-        },
-        {
-          "pattern": "relay-staging.eliza.app/*",
-          "zone": "eliza.app"
-        },
-        {
-          "pattern": "x402-staging.eliza.app/*",
-          "zone": "eliza.app"
-        },
-        {
-          "pattern": "*.sites-staging.eliza.app/*",
-          "zone": "eliza.app"
-        },
-        {
-          "pattern": "staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "app-staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "api-staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "*.staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "*.tunnel-staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "*.sites-staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "blob-staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "plugins.staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "relay-staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
-        },
-        {
-          "pattern": "x402-staging.elizacloud.ai/*",
-          "zone": "elizacloud.ai"
         }
       ],
       "origins": {
         "web": "https://staging.eliza.app",
         "app": "https://cloud-staging.eliza.app",
-        "api": "https://api-staging.eliza.app"
+        "api": "https://api-v3-staging.eliza.app"
       },
       "tenantId": "elizacloud-staging",
       "serviceName": "Eliza Cloud",
@@ -86,7 +22,7 @@
       "mailFrom": "noreply@eliza.app",
       "billingUrl": "https://cloud.eliza.app/cloud/billing",
       "entitlement": {
-        "issuer": "https://api-staging.eliza.app",
+        "issuer": "https://api-v3-staging.eliza.app",
         "audience": "eliza-alpha-phone"
       },
       "resources": {
@@ -104,12 +40,9 @@
         "mode": "targeted",
         "region": "gcp:us-west2"
       },
-      "durableObjectTransfers": {
-        "InferenceAdmissionGate": "eliza-cloud-admission-staging"
-      },
       "vars": {
         "LOGIN_API_URL": "https://login-staging.eliza.app",
-        "TWILIO_PUBLIC_URL": "https://api-staging.eliza.app",
+        "TWILIO_PUBLIC_URL": "https://api-v3-staging.eliza.app",
         "SHARED_TURN_TRACES_ENABLED": "true",
         "SHARED_TURN_TRACES_SAMPLE": "1",
         "PERSONAL_DELIVERY_PROJECTION_READ_ENABLED": "false",
@@ -121,7 +54,7 @@
         "APPS_DEPLOY_ENABLED": "0",
         "ELIZA_FRONTEND_HOST_SUFFIX": "sites-staging.eliza.app",
         "OIDC_ENABLED": "true",
-        "OIDC_ISSUER_URL": "https://api-staging.eliza.app",
+        "OIDC_ISSUER_URL": "https://api-v3-staging.eliza.app",
         "ELIZA_CLOUD_AGENT_BASE_DOMAIN": "cloud-staging.eliza.app",
         "AGENT_ROUTER_ORIGIN_HOST": "eliza-staging-1.eliza.app",
         "ELIZA_APP_URL": "https://cloud-staging.eliza.app",
@@ -167,7 +100,7 @@
         "VOICE_SPEECH_RELAY_ENABLED": "true",
         "VOICE_SPEECH_RETIREMENT_PROOF_ENABLED": "true",
         "VOICE_REALTIME_CARTESIA_VOICE_ID": "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4",
-        "VOICE_REALTIME_ELIZA_ENDPOINT": "https://api-staging.eliza.app",
+        "VOICE_REALTIME_ELIZA_ENDPOINT": "https://api-v3-staging.eliza.app",
         "VOICE_REALTIME_ELIZA_MODEL": "qwen-3.8-27b",
         "ELIZA_TTS_FISH_ENABLED": "false",
         "FISH_AUDIO_DATA_GOVERNANCE_APPROVED": "false",

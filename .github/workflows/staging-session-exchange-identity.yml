@@ -87,7 +87,7 @@ jobs:
             const operator = STEWARD_PLATFORM_KEYS?.split(',', 1)[0]?.trim();
             if (!EXPECTED_DIGEST || (!email && !wallet) || !FIXTURE_KEY || !operator) return 'not requested';
             const get = (url, headers) => fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
-            const cloud = await get('https://api-staging.eliza.app/api/v1/user', { Authorization: `Bearer ${FIXTURE_KEY}` });
+            const cloud = await get('https://api-v3-staging.eliza.app/api/v1/user', { Authorization: `Bearer ${FIXTURE_KEY}` });
             if (!cloud.ok) return 'fixture unavailable';
             const { data: user } = await cloud.json();
             const subject = user?.steward_user_id;
