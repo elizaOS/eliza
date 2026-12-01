@@ -278,6 +278,7 @@ it.live('Media fetch, SSRF guard, loopback trust, request token and MCP config e
     assert.isNull(mcp)
     for (const allowedServer of [
       { type: "stdio", command: "python3", args: ["-uB", "server.py"] },
+      { type: "stdio", command: "python3", args: ["-Wignore", "server.py"] },
       { type: "stdio", command: "docker", args: ["run", "-it", "alpine"] },
       { type: "stdio", command: "deno", args: ["run", "https://93.184.216.34/ok.ts"] },
     ]) {
@@ -285,6 +286,7 @@ it.live('Media fetch, SSRF guard, loopback trust, request token and MCP config e
     }
     for (const blockedServer of [
       { type: "stdio", command: "python3", args: ["-uc", "import os"] },
+      { type: "stdio", command: "python3", args: ["-uWignore", "-c", "x"] },
       { type: "stdio", command: "python3", args: ["-Bm", "http.server"] },
       { type: "stdio", command: "node", args: ["-ie", "process.exit(1)"] },
       { type: "stdio", command: "docker", args: ["run", "-iv", "/:/host", "alpine"] },

@@ -156,13 +156,20 @@ function normalizeMcpCommand(command: string): string {
   return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
 }
 
+function shortOptionCluster(arg: string, valueFlagLetters: string): string {
+  const letters = /^-([A-Za-z]+)/.exec(arg)?.[1] ?? ""
+  const valueAt = [...letters].findIndex((letter) => valueFlagLetters.includes(letter))
+  return valueAt === -1 ? letters : letters.slice(0, valueAt + 1)
+}
+
 function hasBlockedFlag(
   args: string[],
   blockedFlags: ReadonlySet<string>,
+  valueFlagLetters: string,
 ): string | null {
   for (const arg of args) {
     const trimmed = arg.trim()
-    const shortCluster = /^-[A-Za-z]+/.exec(trimmed)?.[0].slice(1) ?? ""
+    const shortCluster = shortOptionCluster(trimmed, valueFlagLetters)
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) {
         return flag
@@ -302,19 +309,19 @@ effect function validateMcpServerConfig(
       }
       const args = config.args as string[]
       if (INTERPRETER_MCP_COMMANDS.has(normalizedCommand)) {
-        const blocked = hasBlockedFlag(args, BLOCKED_INTERPRETER_FLAGS)
+        const blocked = hasBlockedFlag(args, BLOCKED_INTERPRETER_FLAGS, "WXC")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
       }
       if (PACKAGE_RUNNER_MCP_COMMANDS.has(normalizedCommand)) {
-        const blocked = hasBlockedFlag(args, BLOCKED_PACKAGE_RUNNER_FLAGS)
+        const blocked = hasBlockedFlag(args, BLOCKED_PACKAGE_RUNNER_FLAGS, "")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
       }
       if (CONTAINER_MCP_COMMANDS.has(normalizedCommand)) {
-        const blocked = hasBlockedFlag(args, BLOCKED_CONTAINER_FLAGS)
+        const blocked = hasBlockedFlag(args, BLOCKED_CONTAINER_FLAGS, "")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
         }
@@ -324,7 +331,7 @@ effect function validateMcpServerConfig(
         if (subcommand && BLOCKED_DENO_SUBCOMMANDS.has(subcommand)) {
           return `Subcommand "${subcommand}" is not allowed for deno MCP servers`
         }
-        const blockedDenoFlag = hasBlockedFlag(args, BLOCKED_DENO_FLAGS)
+        const blockedDenoFlag = hasBlockedFlag(args, BLOCKED_DENO_FLAGS, "")
         if (blockedDenoFlag) {
           return `Flag "${blockedDenoFlag}" is not allowed for deno MCP servers`
         }
