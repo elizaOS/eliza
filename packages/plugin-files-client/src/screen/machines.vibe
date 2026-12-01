@@ -1,4 +1,4 @@
-// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Arrange and filter what I see"; spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/change.md, "Story: Change my files"; spec/files/screen/destination.md, "Story: Choose a destination"; spec/files/screen/search.md, "Story: Filter what I see"; spec/files/screen/recent.md, "Story: Find what I opened lately"; spec/files/screen/trash.md, "Story: Delete into the Trash"; spec/files/screen/preview.md, "Story: Look at a file"; spec/files/screen/scan.md, "Story: Arrange the pages"; spec/files/screen/scanDraft.md, "Story: Keep the scan as I work"; spec/files/screen/scanText.md, "Story: Use the text on my pages"; spec/files/screen/correction.md, "Story: Correct a page's edges"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned"
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Arrange and filter what I see"; spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/change.md, "Story: Change my files"; spec/files/screen/destination.md, "Story: Choose a destination"; spec/files/screen/search.md, "Story: Filter what I see"; spec/files/screen/recent.md, "Story: Find what I opened lately"; spec/files/screen/trash.md, "Story: Delete into the Trash"; spec/files/screen/preview.md, "Story: Look at a file"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned"
 import * as FilesBrowsing from "../../gen/files__screen.effect.vibe"
 import { compareFileNames, nameContains } from "./items.vibe"
 
@@ -9,10 +9,6 @@ export * as FilesSearch from "../../gen/files__screen__search.effect.vibe"
 export * as FilesRecent from "../../gen/files__screen__recent.effect.vibe"
 export * as FilesTrash from "../../gen/files__screen__trash.effect.vibe"
 export * as FilesPreview from "../../gen/files__screen__preview.effect.vibe"
-export * as FilesScan from "../../gen/files__screen__scan.effect.vibe"
-export * as FilesScanDraft from "../../gen/files__screen__scanDraft.effect.vibe"
-export * as FilesScanText from "../../gen/files__screen__scanText.effect.vibe"
-export * as FilesCorrection from "../../gen/files__screen__correction.effect.vibe"
 export * as FilesItems from "../../gen/files__screen__shared.effect.vibe"
 
 // spec/files/screen/index.md, "A name matches a text when the phone's comparison says it contains it; every name contains the empty text and itself"
@@ -22,21 +18,17 @@ FilesBrowsing.opaque.nameBefore = (first: string, second: string) => compareFile
 
 module renderer {
   export async function loadFilesScreenHooks() {
-    const [browsing, recent, trash, preview, scan, correction] = await Promise.all([
+    const [browsing, recent, trash, preview] = await Promise.all([
       import("../../gen/files__screen.react.ts"),
       import("../../gen/files__screen__recent.react.ts"),
       import("../../gen/files__screen__trash.react.ts"),
       import("../../gen/files__screen__preview.react.ts"),
-      import("../../gen/files__screen__scan.react.ts"),
-      import("../../gen/files__screen__correction.react.ts"),
     ])
     return {
       useFilesBrowsing: browsing.useMachine,
       useFilesRecent: recent.useMachine,
       useFilesTrash: trash.useMachine,
       useFilesPreview: preview.useMachine,
-      useFilesScan: scan.useMachine,
-      useFilesCorrection: correction.useMachine,
     }
   }
 }

@@ -1,42 +1,331 @@
-// spec/files/screen/index.md, "The agent sets the owner's filter on Files on screen, and is told how many it found; otherwise it is told it failed"; spec/files/screen/index.md, "An approved filter for a named folder goes to that folder before it searches"; spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"
-import type { Effect as FilesEffect } from "../../gen/files__screen.effect.vibe"
-import { everything, type Filter } from "../../gen/files__screen__search.effect.vibe"
-import type { Kind } from "../../gen/files__screen__shared.effect.vibe"
-import { filterTime, type FilesFilter, type FilterKind } from "../storage/model.vibe"
+// spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"
+import * as Browser from "../../gen/files__screen.effect.vibe"
+import type { Action, Event, Offer } from "../../gen/files__screen.effect.vibe"
+import { type Place, nowhere } from "../../gen/files__screen__change.effect.vibe"
+import * as Shown from "../../gen/files__screen__preview.effect.vibe"
+import { type Filter, type Where, everything } from "../../gen/files__screen__search.effect.vibe"
+import type { Item, Kind } from "../../gen/files__screen__shared.effect.vibe"
+import type { FilesAgentOperation } from "../contract.vibe"
+import { filterTime, parentOf, type FilterKind } from "../storage/model.vibe"
+import { FilesAnswers, type FileReview, type FilesReceipt, type FilesTold, type ReviewedTarget } from "./answers.vibe"
+import { FileHandles, type FileSpot } from "./handles.vibe"
+import { FilesScreenHost, storageCall } from "./host.vibe"
+import { itemChildrenOf, itemKindOf } from "./items.vibe"
+import { trailOf } from "./storage.vibe"
 
 export type FileActionRefusal = "FILES_NOT_SHOWN" | "FILES_SEARCH_INCOMPLETE" | "FILES_UNSUPPORTED" | "FILES_UNCHANGED"
 export type FileActionResult = { readonly kind: "applied" } | { readonly kind: "refused"; readonly code: FileActionRefusal }
+
 export type FileActionReport =
   | { readonly kind: "Filter"; readonly count: number; readonly complete: boolean }
   | { readonly kind: "Move" | "Trash"; readonly done: number; readonly requested: number }
 
-export type FilesTold = Pick<Extract<FilesEffect, { tag: "Tell" }>, "ok" | "items" | "complete">
-export type FilesReceipt = Pick<Extract<FilesEffect, { tag: "Receipt" }>, "ran" | "outcome"> & { readonly done?: number }
+export interface FilesCall {
+  readonly attemptId: number
+  readonly operationId: string
+}
 
-export const fileActionApplied: FileActionResult = { kind: "applied" }
-export const fileActionRefused = (code: FileActionRefusal): FileActionResult => ({ kind: "refused", code })
-
+const applied: FileActionResult = { kind: "applied" }
+const notShown: FileActionResult = { kind: "refused", code: "FILES_NOT_SHOWN" }
+const incomplete: FileActionResult = { kind: "refused", code: "FILES_SEARCH_INCOMPLETE" }
+const unsupported: FileActionResult = { kind: "refused", code: "FILES_UNSUPPORTED" }
+const unchanged: FileActionResult = { kind: "refused", code: "FILES_UNCHANGED" }
+const primary = "primary"
 const screenKinds: Readonly<Record<FilterKind, Kind>> = {
   image: "Image", video: "Video", audio: "Audio", document: "Document", pdf: "Pdf", folder: "Folder",
 }
 
-export function screenFilterOf(filter: FilesFilter): Filter | undefined {
-  const first = filter.from === undefined ? everything.from : Math.max(everything.from, filterTime(filter.from))
-  const last = filter.to === undefined ? everything.to : filterTime(filter.to, true)
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return undefined
-  const kind = filter.kind === undefined ? undefined : screenKinds[filter.kind]
-  return { text: filter.text ?? "", kind: kind ?? "Other", anyKind: kind === undefined, from: first, to: last }
+type Needs = FilesAnswers | Browser.Machine | Shown.Machine | FileHandles | FilesScreenHost
+
+effect function asked(request: number, event: Event, by: Browser.Actor): FilesTold!!(FilesAnswers | Browser.Machine) {
+  const answers = try FilesAnswers
+  const waiting = try answers.expect(request)
+  const sent = try exit((try Browser.Machine).send(event, by))
+  if (Exit.isFailure(sent)) try answers.tell(request, { ok: false, items: [], complete: false })
+  const outcome = try ensuring(Effect.timeoutOption(Deferred.await(waiting), "30 seconds"), answers.dropTold(request))
+  return Option.getOrElse(outcome, () => ({ ok: false, items: [], complete: false }))
 }
 
-export function filterActionResultOf(found: FilesTold): { readonly result: FileActionResult; readonly report?: FileActionReport } {
-  if (!found.ok) return { result: fileActionRefused("FILES_NOT_SHOWN") }
-  return {
-    result: found.complete ? fileActionApplied : fileActionRefused("FILES_SEARCH_INCOMPLETE"),
-    report: { kind: "Filter", count: found.items.length, complete: found.complete },
+// spec/files/screen/index.md, "The phone offers Files to an agent that takes Files' operations, and naming files by their place among the results shown only beside them; a request the phone cannot take is never shown for approval"
+export const filesOffer: Offer!!FilesScreenHost = effect {
+  return Browser.offered(Option.isSome((try FilesScreenHost).plugin), true)
+}
+
+export interface FilesReadContext {
+  readonly where: Where
+  readonly listing: number
+  readonly search: number
+}
+
+// spec/files/screen/index.md, "An explicit request to open or filter Files may act directly on the same idle Files view"
+export const filesReadContext: (FilesReadContext | undefined)!!(Browser.Machine | Shown.Machine) = effect {
+  const files = try (try Browser.Machine).get()
+  if (!Browser.freeForDirectRead(files) || Shown.showing(try (try Shown.Machine).get())) return undefined
+  return { where: Browser.where(files), listing: files.listing.ticket, search: files.search.query.ticket }
+}
+
+// spec/files/screen/index.md, "An exact Files request from another screen may open Files once after the typed reply finishes"
+export const readyFilesReadContext: (FilesReadContext | undefined)!!(Browser.Machine | Shown.Machine) = effect {
+  const machine = try Browser.Machine
+  const ready = try Effect.timeoutOption(Stream.runHead(Stream.filter(machine.changes, (s) =>
+    Browser.readyForFilesContinuation(s) || (s.open && s.storage.status === "Failed"))), "10 seconds")
+  if (Option.isNone(ready) || Option.isNone(ready.value) || !Browser.readyForFilesContinuation(ready.value.value)) return undefined
+  return try filesReadContext
+}
+
+// spec/files/screen/index.md, "A position names a result on screen, counting from one; a request naming a position that is not shown names nothing and leaves no card, and a card keeps the files it showed"
+export effect function filesShownAt(positions: ReadonlyArray<number>): ReadonlyArray<Item>!!Browser.Machine {
+  return Browser.atPositions((try (try Browser.Machine).get()).search.hits, [...positions])
+}
+
+// spec/files/screen/index.md, "The agent reads a folder for itself, and only its newest reading is told to it; it is told it failed without access or on a protected screen"
+export effect function agentReadFiles(request: number, spot: FileSpot, wanted: Filter, guarded: boolean): FilesTold!!(FilesAnswers | Browser.Machine | FileHandles) {
+  const target = try (try FileHandles).of(spot)
+  return try asked(request, { type: "agentLook", request, target, wanted, guarded }, "Agent")
+}
+
+// spec/files/screen/index.md, "The agent sets the owner's filter on Files on screen, and is told how many it found; otherwise it is told it failed"
+export effect function agentFilterFiles(request: number, wanted: Filter, guarded: boolean): FilesTold!!(FilesAnswers | Browser.Machine) {
+  return try asked(request, { type: "agentFilter", request, wanted, guarded }, "Agent")
+}
+
+// spec/files/screen/index.md, "The agent opens a file the owner is shown, as listed or found now, when no file is open over Files; otherwise it is told it failed"
+export effect function agentOpenFile(request: number, file: Item, guarded: boolean): FilesTold!!(FilesAnswers | Browser.Machine | Shown.Machine) {
+  const previewing = Shown.showing(try (try Shown.Machine).get())
+  return try asked(request, { type: "agentOpen", request, file, previewing, guarded }, "Agent")
+}
+
+export interface ApprovedFileAction {
+  readonly ticket: number
+  readonly act: Action
+  readonly file: Item
+  readonly folder: number
+  readonly name: string
+  readonly dest: Place
+}
+
+// spec/files/screen/index.md, "An approved request acts on its own item alone, in the folder showing, and never while Files is away"
+export effect function approvedFileAction(request: ApprovedFileAction, guarded: boolean): FilesReceipt!!(FilesAnswers | Browser.Machine) {
+  return try admitted(request.ticket, { type: "approve", ...request, guarded, mail: false })
+}
+
+effect function admitted(ticket: number, event: Event): FilesReceipt!!(FilesAnswers | Browser.Machine) {
+  const answers = try FilesAnswers
+  const waiting = try answers.expectReceipt(ticket)
+  const sent = try exit((try Browser.Machine).send(event, "Phone"))
+  if (Exit.isFailure(sent)) try answers.receipt(ticket, { ran: false, outcome: "Refused" })
+  const outcome = try ensuring(Effect.timeoutOption(Deferred.await(waiting), "30 seconds"), answers.dropReceipt(ticket))
+  return Option.getOrElse(outcome, () => ({ ran: false, outcome: "Unknown" }))
+}
+
+effect function destination(path: string): (Place | undefined)!!(FilesScreenHost | FileHandles) {
+  const listing = storageCall("storageList", (plugin) => plugin.storageList({ volume: primary, path })) catch () => undefined
+  if (listing?.status !== "ready") return undefined
+  const handles = try trailOf(path)
+  const folder = handles.at(-1)
+  if (folder === undefined) return undefined
+  return { folder, path: handles.slice(0, -1), names: (listing.entries ?? []).map((item) => item.name) }
+}
+
+effect function reviewedPaths(paths: ReadonlyArray<string>): (ReadonlyArray<string> | undefined)!!FilesScreenHost {
+  const answer = storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: primary, paths })) catch () => undefined
+  return answer?.status === "ready" && answer.reviewed?.length === paths.length ? answer.reviewed : undefined
+}
+
+effect function byShown(positions: ReadonlyArray<number>): (ReadonlyArray<{ readonly path: string; readonly item: Item }> | undefined)!!(Browser.Machine | FileHandles) {
+  const shown = try (try Browser.Machine).get()
+  if (!shown.open || !shown.search.searching || shown.search.query.status !== "Loaded" || shown.trash) return undefined
+  const items = Browser.atPositions(shown.search.hits, [...positions])
+  if (items.length !== positions.length) return undefined
+  const targets: { path: string; item: Item }[] = []
+  for (const item of items) {
+    const place = try (try FileHandles).spot(item.id)
+    if (Option.isNone(place) || place.value.volume !== primary) return undefined
+    targets.push({ path: place.value.path, item })
   }
+  return targets
 }
 
-export function fileActionResultOf(receipt: FilesReceipt): FileActionResult | undefined {
+effect function byPaths(paths: ReadonlyArray<string>): ReadonlyArray<Item | undefined>!!(FilesScreenHost | FileHandles) {
+  const parents = [...new Set(paths.map(parentOf))]
+  const listings = try Effect.forEach(parents, effect (path) => {
+    const answer = storageCall("storageList", (plugin) => plugin.storageList({ volume: primary, path })) catch () => undefined
+    return answer?.status === "ready" ? answer.entries ?? [] : []
+  }, { concurrency: 4 })
+  const requested = new Set(paths)
+  const entries = new Map(listings.flat().filter((entry) => requested.has(entry.path)).map((entry) => [entry.path, entry]))
+  const known = paths.filter((path) => entries.has(path))
+  const [volume, ...handles] = try (try FileHandles).many([{ volume: primary, path: "" }, ...known.map((path) => ({ volume: primary, path }))])
+  const numbers = new Map(known.map((path, at) => [path, handles[at]]))
+  return paths.map((path) => {
+    const entry = entries.get(path)
+    const id = numbers.get(path)
+    if (entry === undefined || id === undefined || volume === undefined) return undefined
+    return { id, volume, name: entry.name, kind: itemKindOf(entry), revision: Math.max(0, Math.trunc(entry.modified)), bytes: entry.directory ? 0 : Math.max(0, Math.trunc(entry.size)), children: itemChildrenOf(entry) }
+  })
+}
+
+// spec/files/screen/index.md, "A reviewed exact path opens its file or folder; a shown position is bound to the same path at review"
+export effect function reviewFileAction(operation: FilesAgentOperation): (FileReview | undefined)!!(FilesScreenHost | Browser.Machine | FileHandles) {
+  const host = try FilesScreenHost
+  if (!(try host.pageShown()) || operation.type === "files_filter") return undefined
+  const state = try (try Browser.Machine).get()
+  const opening = operation.type === "files_open"
+  if (!opening && (!state.open || state.trash || !Browser.allowed(state))) return undefined
+  const place = Browser.where(state)
+  if (operation.type === "files_folder_create") {
+    const path = operation.parent
+    const token = path === "" ? undefined : (try reviewedPaths([path]))?.[0]
+    if (path !== "" && token === undefined) return undefined
+    const parent = try destination(path)
+    if (parent === undefined || !(try host.pageShown())) return undefined
+    return { targets: [], where: place, parent: { path, place: parent, ...(token === undefined ? {} : { token }) } }
+  }
+  const snapshot = "shown" in operation ? try byShown(typeof operation.shown === "number" ? [operation.shown] : operation.shown) : undefined
+  const paths = "paths" in operation ? operation.paths : "path" in operation ? [operation.path] : snapshot?.map((one) => one.path)
+  if (paths === undefined || paths.length === 0 || paths.length > 50 || new Set(paths).size !== paths.length) return undefined
+  const tokens = try reviewedPaths(paths)
+  if (tokens === undefined || !(try host.pageShown())) return undefined
+  const items = try byPaths(paths)
+  if ("reviewed" in operation && operation.reviewed !== undefined && (operation.reviewed.length !== tokens.length || operation.reviewed.some((token, at) => tokens[at] !== token))) return undefined
+  const targets: ReviewedTarget[] = []
+  for (const [at, path] of paths.entries()) {
+    const item = items[at]
+    const token = tokens[at]
+    const one = snapshot?.[at]?.item
+    if (item === undefined || token === undefined || (one !== undefined && (one.id !== item.id || one.revision !== item.revision || one.bytes !== item.bytes))) return undefined
+    if (operation.type === "files_share" && item.kind === "Folder") return undefined
+    targets.push({ path, token, item })
+  }
+  if (operation.type === "files_move" && (try destination(operation.dest)) === undefined) return undefined
+  if (!opening) {
+    const now = try (try Browser.Machine).get()
+    const there = Browser.where(now)
+    if (!now.open || !Browser.allowed(now) || now.trash || there.inCategory !== place.inCategory || there.category !== place.category
+      || there.trail.length !== place.trail.length || !there.trail.every((id, at) => place.trail[at] === id)) return undefined
+  }
+  return opening ? { targets } : { targets, where: place }
+}
+
+effect function filesShownNow(): boolean!!FilesScreenHost {
+  const host = try FilesScreenHost
+  return (try host.filesShown()) && (try host.pageShown())
+}
+
+effect function openReviewedFile(review: FileReview, request: number, current: () => Promise<boolean>): (FileActionResult | undefined)!!Needs {
+  const [target] = review.targets
+  if (target === undefined || review.targets.length !== 1) return notShown
+  const [token] = (try reviewedPaths([target.path])) ?? []
+  if (token !== target.token || !(try promise(current))) return unchanged
+  const host = try FilesScreenHost
+  const machine = try Browser.Machine
+  const viewer = try Shown.Machine
+  const alreadyInFiles = try host.filesShown()
+  if (!alreadyInFiles && !(try host.showFiles())) return notShown
+  const ready = try Effect.timeoutOption(Stream.runHead(Stream.filter(machine.changes, (s) =>
+    s.open && (!Browser.allowed(s) || !s.supported || s.storage.status === "Failed" || s.storage.status === "Loaded"))), "10 seconds")
+  if (Option.isNone(ready) || Option.isNone(ready.value)) return undefined
+  if (!Browser.allowed(ready.value.value) || !ready.value.value.supported || ready.value.value.storage.status !== "Loaded") return notShown
+  if (!(try filesShownNow())) return notShown
+  const [readyToken] = (try reviewedPaths([target.path])) ?? []
+  if (readyToken !== target.token || !(try filesShownNow()) || (alreadyInFiles && !(try promise(current)))) return unchanged
+  const before = try viewer.get()
+  const openedTrail = target.item.kind === "Folder" ? [...(try trailOf(target.path))] : []
+  const earlier = (try machine.get()).listing.ticket
+  const opened = try asked(request, { type: "openReviewed", request, file: target.item, openedTrail, previewing: Shown.showing(before), guarded: false }, "Phone")
+  if (!opened.ok) return notShown
+  if (target.item.kind === "Folder") {
+    const listed = Stream.filter(machine.changes, (s) => s.listing.ticket > earlier && s.listing.status === "Loaded"
+      && s.trail.length === openedTrail.length && s.trail.every((id, at) => id === openedTrail[at]))
+    const floor = try Effect.timeoutOption(Stream.runHead(listed), "10 seconds")
+    return Option.isSome(floor) && Option.isSome(floor.value) && (try filesShownNow()) ? applied : undefined
+  }
+  const expected = (next: Shown.Preview) => next.item === target.item.id && next.revision === target.item.revision
+  const readable = (next: Shown.Preview) => Shown.loaded(next) && (next.kind !== "Pdf" || next.drawing.status === "Loaded")
+  const observed = Stream.filter(viewer.changes, (next) => next.viewer !== before.viewer && next.viewer !== 0
+    && (!expected(next) || !Shown.usable(next) || next.content.status === "Failed" || next.drawing.status === "Failed" || readable(next)))
+  const shown = try Effect.timeoutOption(Stream.runHead(observed), "10 seconds")
+  if (Option.isNone(shown) || Option.isNone(shown.value)) return undefined
+  const landed = shown.value.value
+  if (!expected(landed) || !(try filesShownNow())) return undefined
+  return readable(landed) ? applied : notShown
+}
+
+function screenFilterOf(operation: Extract<FilesAgentOperation, { type: "files_filter" }>): Filter | undefined {
+  const first = operation.from === undefined ? everything.from : Math.max(everything.from, filterTime(operation.from))
+  const last = operation.to === undefined ? everything.to : filterTime(operation.to, true)
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return undefined
+  const kind = operation.kind === undefined ? undefined : screenKinds[operation.kind]
+  return { text: operation.text ?? "", kind: kind ?? "Other", anyKind: kind === undefined, from: first, to: last }
+}
+
+function filterResult(found: FilesTold, report?: (outcome: FileActionReport) => void): FileActionResult {
+  if (!found.ok) return notShown
+  report?.({ kind: "Filter", count: found.items.length, complete: found.complete })
+  return found.complete ? applied : incomplete
+}
+
+// spec/files/screen/index.md, "An approved filter for a named folder goes to that folder before it searches"
+effect function filterFiles(operation: Extract<FilesAgentOperation, { type: "files_filter" }>, current: () => Promise<boolean>, report?: (outcome: FileActionReport) => void): (FileActionResult | undefined)!!Needs {
+  const wanted = screenFilterOf(operation)
+  if (wanted === undefined) return unsupported
+  const host = try FilesScreenHost
+  const machine = try Browser.Machine
+  if (!(try promise(current))) return notShown
+  const alreadyInFiles = try host.filesShown()
+  if (!alreadyInFiles && !(try host.showFiles())) return notShown
+  const ready = try Effect.timeoutOption(Stream.runHead(Stream.filter(machine.changes, (s) =>
+    s.open && Browser.allowed(s) && s.storage.status === "Loaded")), "10 seconds")
+  if (Option.isNone(ready) || Option.isNone(ready.value)) return notShown
+  if (!(try filesShownNow()) || Shown.showing(try (try Shown.Machine).get())) return notShown
+  const request = try (try FilesAnswers).next()
+  const { folder } = operation
+  if (folder !== undefined) {
+    const available = storageCall("storageList", (plugin) => plugin.storageList({ volume: primary, path: folder })) catch () => undefined
+    if (available?.status !== "ready" || !(try filesShownNow()) || Shown.showing(try (try Shown.Machine).get())) return notShown
+  }
+  if (alreadyInFiles && !(try promise(current))) return notShown
+  const openedTrail = folder === undefined || folder === "" ? [] : [...(try trailOf(folder))]
+  return filterResult(try asked(request, { type: "agentFilterAt", request, wanted, openedTrail, guarded: false }, "Agent"), report)
+}
+
+function receiptResult(receipt: FilesReceipt): FileActionResult | undefined {
   if (receipt.outcome === "Unknown") return undefined
-  return receipt.ran && (receipt.outcome === "Confirmed" || (receipt.done ?? 0) > 0) ? fileActionApplied : fileActionRefused("FILES_UNCHANGED")
+  return receipt.ran && (receipt.outcome === "Confirmed" || (receipt.done ?? 0) > 0) ? applied : unchanged
+}
+
+const alwaysCurrent = () => Promise.resolve(true)
+
+export effect function fileAction(operation: FilesAgentOperation, call: FilesCall, review?: FileReview, current: () => Promise<boolean> = alwaysCurrent, report?: (outcome: FileActionReport) => void): (FileActionResult | undefined)!!Needs {
+  if (call.attemptId <= 0 || call.operationId === "" || !(try (try FilesScreenHost).pageShown())) return notShown
+  if (operation.type === "files_open") {
+    if (review === undefined) return notShown
+    return try openReviewedFile(review, try (try FilesAnswers).next(), current)
+  }
+  if (operation.type === "files_filter") return try filterFiles(operation, current, report)
+  const shown = try (try Browser.Machine).get()
+  if (!shown.open || shown.trash || !Browser.allowed(shown)) return notShown
+  const answers = try FilesAnswers
+  const request = try answers.next()
+  if (operation.type === "files_folder_create") {
+    const parent = review?.parent
+    if (parent === undefined || parent.path !== operation.parent || review?.where === undefined || !(try promise(current))) return unchanged
+    try answers.bind(request, { targets: [], where: review.where, parent, current })
+    return receiptResult(try ensuring(admitted(request, {
+      type: "approveNewFolder", ticket: request, name: operation.name, parentPlace: parent.place, reviewedFrom: review.where, guarded: false,
+    }), answers.clear(request)))
+  }
+  const bound = review ?? ("reviewed" in operation && operation.reviewed !== undefined ? try reviewFileAction(operation) : undefined)
+  if (bound?.where === undefined || bound.targets.length === 0) return unchanged
+  const dest = operation.type === "files_move" ? try destination(operation.dest) : nowhere
+  if (dest === undefined || !(try promise(current))) return notShown
+  const act = operation.type === "files_move" ? "Moving" : operation.type === "files_trash" ? "Deleting" : "Sharing"
+  try answers.bind(request, { targets: bound.targets, where: bound.where, current })
+  const receipt = try ensuring(admitted(request, {
+    type: "approveBatch", ticket: request, act, approvedItems: bound.targets.map((one) => one.item), reviewedFrom: bound.where, dest, guarded: false,
+  }), answers.clear(request))
+  if (receipt.ran && receipt.outcome !== "Unknown" && receipt.done !== undefined && operation.type !== "files_share") {
+    report?.({ kind: operation.type === "files_move" ? "Move" : "Trash", done: receipt.done, requested: bound.targets.length })
+  }
+  return receiptResult(receipt)
 }
