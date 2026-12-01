@@ -302,14 +302,15 @@ export function clockProvider(keeper: ClockKeeper): Provider {
       const ringingAlarms = alarms.filter((alarm) => alarm.phase === "Ringing")
       const ringingTimers = timers.filter((timer) => timer.status === "Ringing")
       const running = timers.filter((timer) => timer.status === "Running" || timer.status === "Paused")
-      const upcoming = alarms.filter((alarm) => alarm.enabled && alarm.phase !== "Ringing" && alarm.fireAt > 0).sort((a, b) => a.fireAt - b.fireAt)[0]
+      const dueAt = (alarm: Alarm) => alarm.phase === "Snoozed" ? alarm.snoozeUntil : alarm.fireAt
+      const upcoming = alarms.filter((alarm) => alarm.enabled && alarm.phase !== "Ringing" && dueAt(alarm) > 0).sort((a, b) => dueAt(a) - dueAt(b))[0]
       const cities = snapshot.world.cities.flatMap((id) => cityById(id) ?? [])
       const lines = [
         `# Clock (${zone})`,
         `Current local time: ${clockTime(now, zone)}`,
         ...(ringingAlarms.length + ringingTimers.length > 0 ? ["Ringing right now:", ...ringingAlarms.map((alarm) => `- Alarm ${alarmLine(alarm)}`), ...ringingTimers.map((timer) => `- Timer [${timer.id}] "${timer.label || "Timer"}" finished`)] : []),
         ...(alarms.length > 0 ? ["Alarms:", ...alarms.map((alarm) => `- ${alarmLine(alarm)}`)] : []),
-        ...(upcoming === undefined ? [] : [`Next alarm: ${alarmLine(upcoming)} at ${clockTime(upcoming.fireAt, zone)}`]),
+        ...(upcoming === undefined ? [] : [`Next alarm: ${alarmLine(upcoming)} at ${clockTime(dueAt(upcoming), zone)}`]),
         ...(running.length > 0 ? ["Active timers:", ...running.map((timer) => `- ${timerLine(timer, now)}`)] : []),
         ...(cities.length > 0 ? ["Pinned world cities:", ...cities.map((city) => `- ${city.city} (${city.timeZone}): ${clockTime(now, city.timeZone)}`)] : []),
       ]

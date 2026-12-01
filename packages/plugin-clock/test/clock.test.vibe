@@ -140,6 +140,7 @@ journey(`Set an alarm by asking the agent, hear it ring on time, snooze it, dism
   const afterSnooze = (await run(agent.phone.snapshot())).alarms.items[0]
   assert.deepInclude(afterSnooze, { phase: "Snoozed", snoozeUntil: due + 1000 + 10 * minute })
   assert.deepStrictEqual(agent.withdrawn, ["clock:alarm:1"])
+  assert.include(await agent.context(), `Next alarm: 7:30 AM "Wake" snoozed [1] at Tue, Dec 1, 7:41 AM UTC`)
 
   agent.at(due + 1000 + 10 * minute)
   assert.strictEqual((await run(agent.phone.snapshot())).alarms.items[0]?.phase, "Ringing")
