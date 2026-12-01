@@ -14,7 +14,8 @@ const limitsSchema = Schema.Struct({
   accountMicros: money,
   providers: Schema.Record(Schema.String, money),
   maximumPerCallMicros: Schema.Record(Schema.String, Schema.Record(Schema.String, money)),
-  reportedTokenPrices: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({ inputPer1K: money, outputPer1K: money }))))
+  pcmBatchMicrosPerSecond: Schema.optionalKey(money),
+  reportedTokenPrices: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({ inputPer1K: money, outputPer1K: money, router: Schema.optionalKey(Schema.Struct({ endpoint: Schema.NonEmptyString, maximumPromptPer1K: money, maximumCompletionPer1K: money })) }))))
 })
 const readLimits = Schema.decodeUnknownOption(Schema.fromJsonString(limitsSchema))
 const day = 86_400_000
@@ -24,6 +25,7 @@ const maximumClaims = 4
 export interface PublicInferenceOperation {
   readonly provider: string
   readonly operation: string
+  readonly pcmSeconds?: number
 }
 
 interface Dimension {
@@ -71,6 +73,7 @@ effect function returnUnusedCapacity(ids: ReadonlyArray<string>) {
 }
 
 export interface PublicInferenceCapacity {
+  chatRoute(baseUrl: string, operation: PublicInferenceOperation): Refused | Readonly<Record<string, unknown>>
   take(grant: ObservedInferenceGrant, operation: PublicInferenceOperation, now: number, defer: DeferInference): Refused | PublicInferencePermit
 }
 
@@ -123,12 +126,23 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
   const namespace = deployment + "/" + (env.PUBLIC_INFERENCE_EXPOSURE_LIMITS ?? "")
   const slots = stages.get(namespace) ?? new Map<string, LocalPermits>()
   stages.set(namespace, slots)
-  return { take(grant, operation, now, defer) {
+  return { chatRoute(baseUrl, operation) {
+    if (baseUrl === "https://api.openai.com/v1") return { service_tier: "default" }
+    if (baseUrl !== "https://openrouter.ai/api/v1") return {}
+    const tariffs = limits?.reportedTokenPrices?.[operation.provider]?.[operation.operation]
+    const priced = tariffs?.router
+    if (!tariffs || !priced || priced.maximumPromptPer1K > tariffs.inputPer1K || priced.maximumCompletionPer1K > tariffs.outputPer1K) return refused("ServiceUnavailable")
+    return { provider: { only: [priced.endpoint], allow_fallbacks: false, require_parameters: true,
+      max_price: { prompt: priced.maximumPromptPer1K / 1000, completion: priced.maximumCompletionPer1K / 1000, request: 0, image: 0 } } }
+  }, take(grant, operation, now, defer) {
     const until = Math.min(cachedGrantExpiry(grant), grant.checkedAt + minute, (Math.floor(now / minute) + 1) * minute)
     const retry = () => refused("ServiceUnavailable", "NoReason", now + 1000)
     const providerCap = limits?.providers[operation.provider]
-    const cost = limits?.maximumPerCallMicros[operation.provider]?.[operation.operation]
-    if (!limits || typeof providerCap !== "number" || typeof cost !== "number" || now < grant.checkedAt || now >= until) return retry()
+    const maximum = limits?.maximumPerCallMicros[operation.provider]?.[operation.operation]
+    if (!limits || typeof providerCap !== "number" || typeof maximum !== "number" || now < grant.checkedAt || now >= until) return retry()
+    const cost = operation.pcmSeconds === undefined || limits.pcmBatchMicrosPerSecond === undefined ? maximum :
+      Math.pow(2, Math.ceil(Math.log2(operation.pcmSeconds))) * limits.pcmBatchMicrosPerSecond
+    if (!Number.isSafeInteger(cost) || cost < 1 || cost > maximum) return retry()
     const owner = grant.caller
     const keyId = owner.kind === "deviceKey" ? owner.grantKey : owner.sessionKey
     const daily = (Math.floor(now / day) + 1) * day
@@ -143,7 +157,7 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     if (owner.kind === "deviceKey") dimensions.push({ end: rateEnd, scope: "device/" + keyId, ceiling: deviceKeyPerMinute, units: 1, financial: false })
     const rpm = planRpm(grant.planKey, rateClass)
     if (!grant.complimentaryCompute && rpm > 0) dimensions.push({ end: rateEnd, scope: rateClass + "/" + owner.organizationId, ceiling: rpm, units: 1, financial: false })
-    const key = JSON.stringify([keyId, owner.userId, owner.organizationId, operation.provider, operation.operation, grant.planKey, grant.complimentaryCompute === true])
+    const key = JSON.stringify([keyId, owner.userId, owner.organizationId, operation.provider, operation.operation, cost, grant.planKey, grant.complimentaryCompute === true])
     const retire = (entry: LocalPermits) => {
       const unused = entry.available.splice(0)
       if (unused.length) defer(() => run(returnUnusedCapacity(unused)))

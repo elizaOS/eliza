@@ -21,7 +21,7 @@ import { readOnlyCloudWorker } from "../dist/src/worker.js"
 import { warmCredential } from "../dist/src/worker/canonical.js"
 import { serveInferenceCache } from "../test/support/database.ts"
 import { llmFake } from "../test/support/llm-fake.ts"
-import { recordingForm } from "../test/support/recording.ts"
+import { oneSecondWav, recordingForm } from "../test/support/recording.ts"
 import { speechFake, spokenTranscript, synthesizedAudio } from "../test/support/fake-speech.ts"
 import { startFakeServer } from "../test/support/fakes.ts"
 import { openBackupDatabase } from "../test/support/password-backup.ts"
@@ -163,7 +163,7 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     return response.status
   }
   const spendLimits = { globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cartesia: 50_000 },
-    maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cartesia: { "synthesis/model-1/voice-1": 300, "transcription/audio/wav": 400, "realtime-window": 500 } } }
+    pcmBatchMicrosPerSecond: 400, maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cartesia: { "synthesis/model-1/voice-1": 300, "transcription/pcm": 400, "realtime-window": 500 } } }
   return { bindings: { ...bindings, DATABASE_URL: upstream.href, PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify(spendLimits) },
     async standing() {
       const work = new Set<Promise<unknown>>()
@@ -336,6 +336,12 @@ test('streams chat and batch speech with one read while writes wait, and starts 
         () => fetch(url + "/api/v1/voice/tts", { method: "POST", headers: speech.headers, body: JSON.stringify({ text: "Read this aloud" }), signal }),
         () => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}), signal }),
       ]
+      const disguised = oneSecondWav()
+      new DataView(disguised.buffer).setUint32(28, 3_200_000, true)
+      const unsupported = await fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}, "audio/wav", disguised), signal })
+      expect(unsupported.status).toBe(503)
+      await unsupported.text()
+      expect(await speech.reservations()).toEqual({})
       for (const [index, issue] of requests.entries()) {
         const denied = await issue()
         expect(denied.status).toBe(503)

@@ -45,12 +45,15 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
     : try choosePricedModel(settings, context.inference.grant.prices, body.model, hasImage(body))
   const priced = try quote(body, model)
   const wire = wireOutputCap(priced.capped, provider.kind === "workers-ai", priced.outputCap)
-  const payload = providerBody(body, model.upstreamModel, wire.tag === "AskFor" ? wire.tokens : undefined)
+  const operation = { provider: provider.id, operation: "chat/" + model.upstreamModel }
+  const route = provider.kind === "workers-ai" ? undefined : context.inference?.readOnly?.capacity?.chatRoute(provider.baseUrl.replace(/\/+$/, ""), operation)
+  if (route instanceof Refused) throw route
+  const payload = { ...providerBody(body, model.upstreamModel, wire.tag === "AskFor" ? wire.tokens : undefined), ...route }
   const ticket = try dispatchInference(context, caller, { service: "MeteredInference", caller: caller.organizationId, requestId: id ?? context.requestId, part: { tag: "WholeRequest" } }, priced.micros, "chat")
   let started = false
   const beforeStart = effect {
     try ticket.beforeProviderStart
-    try takeProviderCapacity(context.inference, { provider: provider.id, operation: "chat/" + model.upstreamModel })
+    try takeProviderCapacity(context.inference, operation)
     started = true
   }
   const work = effect {
