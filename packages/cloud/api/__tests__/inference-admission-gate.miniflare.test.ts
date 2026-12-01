@@ -613,7 +613,7 @@ describe("Miniflare Durable Object integration", () => {
     };
     const demand = make("ordinary-refresh", "two", 20);
     await runWithCloudBindingsAsync(
-      { ENVIRONMENT: "physical-prewarm", INFERENCE_ADMISSION_GATES: store },
+      { ENVIRONMENT: "physical-prewarm", PUBLIC_INFERENCE_EXPOSURES: store },
       async () => {
         await Promise.all([
           prepareInferenceExposure(demand),
