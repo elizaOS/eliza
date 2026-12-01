@@ -569,8 +569,16 @@ public actor ScreenshotScanner {
 
             let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
             let elapsed = max(0.5, Date().timeIntervalSinceReferenceDate - scanStartedAt)
-            let ratePerMin = Int((Double(scannedInBatch) / elapsed * 60.0).rounded())
-            let rateText = scannedInBatch >= 6 ? " · ~\(ratePerMin)/min" : ""
+            let ratePerSec = Double(scannedInBatch) / elapsed
+            let ratePerMin = Int((ratePerSec * 60.0).rounded())
+            let etaText: String
+            if scannedInBatch >= 10 && ratePerSec > 0.1 && remaining > 0 {
+                let etaSec = Int((Double(remaining) / ratePerSec).rounded())
+                let etaLabel = etaSec >= 60 ? "~\(max(1, Int((Double(etaSec) / 60.0).rounded())))m left" : "~\(max(1, etaSec))s left"
+                etaText = " · \(ratePerMin) photos/min · \(etaLabel)"
+            } else {
+                etaText = ""
+            }
             let step = ScreenshotScanProgress(
                 totalInLibrary: totalInLibrary,
                 batchTotal: batchTotal,
@@ -579,7 +587,7 @@ public actor ScreenshotScanner {
                 skippedInBatch: skippedInBatch,
                 remainingUnindexed: remaining,
                 isScanning: true,
-                statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal)\(rateText) (\(remaining) left)"
+                statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal)\(etaText)"
             )
             control.setProgress(step)
             onProgress?(step)
@@ -607,11 +615,11 @@ public actor ScreenshotScanner {
         if wasCancelled {
             finalStatus = "Stopped at \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remainingAfterBatch) left)"
         } else if remainingAfterBatch > 0 {
-            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) (~\(avgRate)/min) · \(remainingAfterBatch) more ready"
+            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) (\(avgRate) photos/min) · \(remainingAfterBatch) more ready"
         } else if status == .limited {
             finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) · All \(totalInLibrary) selected \(nounPlural) indexed"
         } else {
-            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) (~\(avgRate)/min) · All \(totalInLibrary) \(nounPlural) up to date"
+            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) (\(avgRate) photos/min) · All \(totalInLibrary) \(nounPlural) up to date"
         }
 
         let finalProgress = ScreenshotScanProgress(
