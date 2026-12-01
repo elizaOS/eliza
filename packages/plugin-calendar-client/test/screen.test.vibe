@@ -171,9 +171,20 @@ describe("The agent's calendar as the phone shows it", () => {
       .toEqual(["AnswerAwaited", true, "DeclineInvitation", true, "\"e1\"", ["Host"], Date.parse("2026-11-24T08:00:00.123Z")])
     expect([managed.answerable, managed.managed, managed.link, unversioned.editable]).toEqual([false, true, "", false])
     const asked = feedParams(civilDay(Date.UTC(2026, 10, 24)))
-    const whole = feedRows({ state: "partial", timeMin: asked.timeMin, timeMax: asked.timeMax, events: [feedEvent(), feedEvent({ id: "broken", startAt: "never" })] }, asked)
+    const whole = feedRows({
+      state: "partial", timeMin: asked.timeMin, timeMax: asked.timeMax,
+      events: [
+        feedEvent(),
+        feedEvent({ id: "holiday", isAllDay: true, startAt: "2026-11-24", endAt: "2026-11-25" }),
+        feedEvent({ id: "broken", startAt: "never" }),
+        feedEvent({ id: "empty-allday", isAllDay: true, startAt: "", endAt: "" }),
+        feedEvent({ id: "year-only-allday", isAllDay: true, startAt: "2026", endAt: "2026" }),
+        feedEvent({ id: "impossible-allday", isAllDay: true, startAt: "2026-02-30", endAt: "2026-03-01" }),
+        feedEvent({ id: "bad-month-allday", isAllDay: true, startAt: "2026-13-01", endAt: "2026-13-02" }),
+      ],
+    }, asked)
     expect([whole?.rows.map((row) => row.key), whole?.partial, whole?.exact, feedRows({ state: "unavailable", timeMin: "", timeMax: "", events: [] }, asked)])
-      .toEqual([["lunch"], true, true, undefined])
+      .toEqual([["lunch", "holiday"], true, true, undefined])
   })
 
   it(`An agent write is read back, and an all-day event goes as whole UTC dates (spec/calendar/screen/writing.md, "An applied create, change or answer is read back; only a read back that finds it as asked says saved"; spec/calendar/screen/writing.md, "An applied deletion is never reported as an event Calendar could not look up"; spec/calendar/screen/editor.md, "An event ends after it starts")`, () => {
