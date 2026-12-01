@@ -313,6 +313,37 @@ it.live("Change only the event I reviewed, under the current ticket, and block a
   ))
 })
 
+it.live("A truncated calendar refresh that omits the reviewed event keeps WriteUnsettled and does not mark the live event RowGone (spec/os/android/calendar.md, \"Story: Change exactly the event I reviewed\")", () => effect {
+  const phone = device()
+  phone.granted = true
+  const base = androidCalendar(phone)
+  let truncated = false
+  const calendar = calendarClient({
+    plugin: {
+      ...base,
+      list: (asked) => truncated
+        ? Promise.resolve({ status: "ready" as const, calendars: [], events: [], truncated: true })
+        : base.list(asked),
+    },
+  })
+  const review = try Effect.try(() => calendar.review(pick(phone, "1")))
+  const fields = { title: "Planning", body: "Room 4", begin: T0, end: T0 + 3600000 }
+  const beforeLoss = try promise(() => review.inspectUpdate())
+  const ticket = beforeLoss.kind === "ready" ? beforeLoss.ticket : try die(new Error("No ticket"))
+  phone.loseNextSave = true
+  const lost = try promise(() => review.save(ticket, { ...fields, title: "Lost answer" }))
+  truncated = true
+  const gateAfterTruncated = try promise(() => review.refresh())
+  const rowAfterTruncated = (try promise(() => review.state())).row.tag
+  truncated = false
+  const gateAfterComplete = try promise(() => review.refresh())
+  const retried = try promise(() => review.inspectUpdate())
+  try Effect.try(() => assert.deepStrictEqual(
+    { lost, gateAfterTruncated, rowAfterTruncated, gateAfterComplete, retried: retried.kind },
+    { lost: "Uncertain", gateAfterTruncated: "WriteUnsettled", rowAfterTruncated: "RowLive", gateAfterComplete: "WriteIdle", retried: "ready" },
+  ))
+})
+
 it.live("Delete one occurrence or the whole event only after the undo window, and never more than the reviewed scope (spec/os/android/calendar.md, \"Story: Delete the event, one occurrence or the whole series as I chose\"; spec/os/android/calendar.md, \"The provider resolves the selected instance and decides the permitted scope\"; spec/os/android/calendar.md, \"A confirmed deletion is staged on the review clock and dispatched only through its claim\")", () => effect {
   const phone = device()
   phone.granted = true
