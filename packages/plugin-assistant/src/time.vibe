@@ -13,6 +13,11 @@ module node {
   }
 
   /** @throws {never} */
+  export function nextDate(date: string, days: number): string {
+    return civilDate(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000, "UTC")
+  }
+
+  /** @throws {never} */
   export function zonedInstant(date: string, time: string, zone: string): number | undefined {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
     const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)

@@ -18,7 +18,7 @@ import { namedRoutines } from "./routines.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { plain } from "./todos.vibe"
 
-import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, offsetInstant, wallText, zonedInstant } from "./time.vibe"
+import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, nextDate, offsetInstant, wallText, zonedInstant } from "./time.vibe"
 
 export const reminderKind = "personal-assistant.reminder"
 
@@ -307,18 +307,12 @@ export effect function liveReminders() {
   return (try scheduler.list()).filter((task) => task.kind === reminderKind && live.has(task.status))
 }
 
-function nextCivilDate(date: string): string {
-  const day = new Date(`${date}T12:00:00Z`)
-  day.setUTCDate(day.getUTCDate() + 1)
-  return day.toISOString().slice(0, 10)
-}
-
 function snoozeUntil(answer: ReminderAnswer, at: number, minuteOfDay: number, zone: string): number {
   const minutes = answer.until === "tonight" ? minutesUntilTonight(minuteOfDay) : minutesUntilTomorrowMorning(minuteOfDay)
   const fallback = (Math.floor(at / 60_000) + minutes) * 60_000
   const date = civilDate(at, zone)
   const targetMinute = minuteOfDay + minutes
-  const targetDate = targetMinute < 1440 ? date : nextCivilDate(date)
+  const targetDate = targetMinute < 1440 ? date : nextDate(date, 1)
   const target = zonedInstant(targetDate, hhmm(targetMinute % 1440), zone)
   return target !== undefined && target > at ? target : fallback
 }
