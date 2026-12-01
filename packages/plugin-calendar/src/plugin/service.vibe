@@ -33,6 +33,8 @@ function isCloudLink(value: unknown): value is CloudCalendarLink {
 export interface CalendarEventFacts {
   readonly title: string
   readonly startAt: number
+  readonly endAt?: number
+  readonly location?: string
   readonly synced: boolean
   readonly metadataValid: boolean
   readonly providerEditedAt: string | undefined
@@ -46,6 +48,8 @@ function eventFacts(event: CalendarEvent): CalendarEventFacts {
   return {
     title: event.title,
     startAt: Date.parse(event.startAt),
+    endAt: Date.parse(event.endAt),
+    location: event.location,
     synced: event.provider !== "eliza",
     metadataValid: timestamps?.valid ?? false,
     providerEditedAt: timestamps?.editedAt,
