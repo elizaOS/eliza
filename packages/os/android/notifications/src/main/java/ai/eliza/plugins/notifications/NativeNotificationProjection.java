@@ -2,8 +2,8 @@ package ai.eliza.plugins.notifications;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -11,6 +11,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -25,7 +26,8 @@ public final class NativeNotificationProjection {
     public interface Shade {
         boolean post(JSONObject notification) throws Exception;
         void withdraw(String id) throws Exception;
-        Set<String> shown() throws Exception;
+        Map<String, String> postedReceipts() throws Exception;
+        void withdrawIfCurrent(String id, String token) throws Exception;
         void retire() throws Exception;
     }
 
@@ -36,6 +38,7 @@ public final class NativeNotificationProjection {
     private final Executor retirement;
     private final Consumer<Exception> failed;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicLong generation = new AtomicLong();
     private final Object presentation = new Object();
     private final CompletableFuture<Void> retired = new CompletableFuture<>();
     private AutoCloseable watching;
@@ -47,85 +50,102 @@ public final class NativeNotificationProjection {
         this.work = java.util.Objects.requireNonNull(work);
         this.retirement = java.util.Objects.requireNonNull(retirement);
         this.failed = java.util.Objects.requireNonNull(failed);
-        this.inbox = new NativeNotificationInbox(root, owner, this::post, sync, this::requireCurrent);
+        this.inbox = new NativeNotificationInbox(root, owner, shade::post, sync, this::requireCurrent);
     }
 
     public void connect() {
+        long connection = generation.incrementAndGet();
         later(() -> {
+            requireCurrent(connection);
             stopWatching();
             inbox.beginBaseline();
-            requireCurrent();
-            watching = agent.watch(frame -> later(() -> live(frame)));
-            crawl();
-            reconcile();
+            requireCurrent(connection);
+            watching = agent.watch(frame -> later(() -> live(connection, frame)));
+            String epoch = inbox.pageCursor().optString("nativeEpoch", null);
+            crawl(connection);
+            if (epoch != null && inbox.matchesEpoch(epoch)) reconcile(connection, epoch);
         });
     }
 
-    private boolean post(JSONObject notice) throws Exception {
+    private boolean post(long connection, JSONObject notice) throws Exception {
         synchronized (presentation) {
-            requireCurrent();
+            requireCurrent(connection);
             return shade.post(notice);
         }
     }
 
-    private void withdraw(String id) throws Exception {
-        synchronized (presentation) {
-            requireCurrent();
-            shade.withdraw(id);
-        }
-    }
-
-    private void live(String frame) throws Exception {
+    private void live(long connection, String frame) throws Exception {
+        requireCurrent(connection);
         JSONObject notification = NativeNotificationWire.notification(frame);
         if (notification != null) {
-            if ("buffered".equals(inbox.acceptLive(notification).getString("state"))) crawl();
+            if ("buffered".equals(inbox.acceptLive(notification, item -> post(connection, item)).getString("state"))) crawl(connection);
             return;
         }
-        String withdrawn = NativeNotificationWire.withdrawal(frame);
-        if (withdrawn != null) withdraw(withdrawn);
+        NativeNotificationWire.Withdrawal withdrawn = NativeNotificationWire.withdrawal(frame);
+        if (withdrawn == null || (withdrawn.nativeEpoch() != null
+                && !inbox.matchesEpoch(withdrawn.nativeEpoch()))) return;
+        synchronized (presentation) {
+            requireCurrent(connection);
+            shade.withdraw(withdrawn.id());
+        }
     }
 
-    private JSONObject page(JSONObject cursor) throws Exception {
-        requireCurrent();
+    private JSONObject page(long connection, JSONObject cursor) throws Exception {
+        requireCurrent(connection);
         Answer answer = agent.page(NativeNotificationWire.pagePath(cursor));
-        requireCurrent();
+        requireCurrent(connection);
         if (answer.status() == 409) return null;
         if (answer.status() != 200) throw new IOException("Notification page answered " + answer.status());
         return new JSONObject(answer.body());
     }
 
-    private void crawl() throws Exception {
+    private void crawl(long connection) throws Exception {
         while (true) {
             JSONObject cursor = inbox.pageCursor();
-            JSONObject page = page(cursor);
+            JSONObject page = page(connection, cursor);
             if (page == null) { inbox.restartEpoch(); continue; }
-            if (inbox.acceptPage(page, cursor)) return;
+            if (inbox.acceptPage(page, cursor, item -> post(connection, item))) return;
         }
     }
 
-    private void reconcile() throws Exception {
-        requireCurrent();
-        Set<String> shown = shade.shown();
-        if (shown.isEmpty()) return;
-        Set<String> unread = new HashSet<>();
-        JSONObject cursor = new JSONObject().put("afterSequence", 0);
-        while (true) {
-            JSONObject answered = page(cursor);
-            if (answered == null) throw new IOException("Notification inbox changed while the shade was compared");
+    private void reconcile(long connection, String epoch) throws Exception {
+        requireCurrent(connection);
+        Map<String, String> candidates = new HashMap<>(shade.postedReceipts());
+        JSONObject cursor = new JSONObject().put("nativeEpoch", epoch).put("afterSequence", 0);
+        while (!candidates.isEmpty()) {
+            JSONObject answered = page(connection, cursor);
+            if (answered == null) return;
             JSONObject listed = NativeNotificationWire.page(answered, cursor);
             JSONArray rows = listed.getJSONArray("notifications");
-            for (int i = 0; i < rows.length(); i++) if (rows.getJSONObject(i).isNull("readAt")) unread.add(rows.getJSONObject(i).getString("id"));
-            if (listed.getBoolean("complete")) break;
-            cursor = new JSONObject().put("afterSequence", listed.getLong("nextSequence")).put("nativeEpoch", listed.getString("nativeEpoch"))
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                if (row.isNull("readAt")) candidates.remove(row.getString("id"));
+            }
+            if (listed.getBoolean("complete")) {
+                for (Map.Entry<String, String> receipt : candidates.entrySet()) {
+                    synchronized (presentation) {
+                        requireCurrent(connection);
+                        shade.withdrawIfCurrent(receipt.getKey(), receipt.getValue());
+                    }
+                }
+                return;
+            }
+            cursor.put("afterSequence", listed.getLong("nextSequence"))
                 .put("throughSequence", listed.getLong("throughSequence"));
         }
-        for (String id : shown) if (!unread.contains(id)) withdraw(id);
     }
 
     private interface Step { void run() throws Exception; }
 
     private void requireCurrent() {
         if (closed.get()) throw new CancellationException("Notification projection retired");
+    }
+
+    private static final class RetiredConnection extends CancellationException {}
+
+    private void requireCurrent(long connection) {
+        requireCurrent();
+        if (generation.get() != connection) throw new RetiredConnection();
     }
 
     private void later(Step step) {
@@ -135,7 +155,7 @@ public final class NativeNotificationProjection {
 
     private void attempt(Step step) {
         if (closed.get()) return;
-        try { step.run(); } catch (Exception error) { if (!closed.get()) failed.accept(error); }
+        try { step.run(); } catch (RetiredConnection ignored) { } catch (Exception error) { if (!closed.get()) failed.accept(error); }
     }
 
     private void stopWatching() throws Exception {

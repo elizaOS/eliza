@@ -20,6 +20,9 @@ import androidx.core.content.ContextCompat;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 import org.json.JSONObject;
 
@@ -31,7 +34,7 @@ public final class NativeNotificationProjector {
     private static final String TAG = "eliza.native.notification:";
     private static final String GROUP = "elizaNativeNotificationGroup";
 
-    public static boolean post(Context context, Class<? extends Activity> tapComponent, String owner, JSONObject notification) throws Exception {
+    public static synchronized boolean post(Context context, Class<? extends Activity> tapComponent, String owner, JSONObject notification) throws Exception {
         java.util.Objects.requireNonNull(tapComponent);
         if (!validOwner(owner)) throw new SecurityException("Invalid notification presentation owner");
         JSONObject item = NativeNotificationInbox.checked(notification);
@@ -111,7 +114,7 @@ public final class NativeNotificationProjector {
     }
 
     /** Call before native deep-link capture. Only current-profile, private-token taps become routes. */
-    public static boolean onOpened(Context context, Class<? extends Activity> tapComponent, Intent intent, String currentOwner) {
+    public static synchronized boolean onOpened(Context context, Class<? extends Activity> tapComponent, Intent intent, String currentOwner) {
         if (intent == null || !intent.hasExtra(OWNER)) return false;
         String owner = intent.getStringExtra(OWNER), id = intent.getStringExtra("notificationId");
         SharedPreferences receipts = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -136,7 +139,7 @@ public final class NativeNotificationProjector {
         if (route != null) intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse(route));
         return true;
     }
-    public static void withdraw(Context context, String owner, String id) throws IOException {
+    public static synchronized void withdraw(Context context, String owner, String id) throws IOException {
         if (!validOwner(owner) || !validId(id)) throw new SecurityException("Invalid notification withdrawal");
         String key = owner + ":" + id.toLowerCase(java.util.Locale.ROOT);
         NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -145,22 +148,28 @@ public final class NativeNotificationProjector {
             throw new IOException("Withdrawn notification tap could not be retired");
     }
 
-    public static java.util.Set<String> shown(Context context, String owner) {
-        if (!validOwner(owner)) throw new SecurityException("Invalid notification presentation owner");
-        java.util.Set<String> ids = new java.util.HashSet<>();
-        NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (manager == null) return ids;
-        String prefix = TAG + owner + ":";
-        for (StatusBarNotification active : manager.getActiveNotifications()) {
-            String tag = active.getTag();
-            if (active.getId() == 0 && tag != null && tag.startsWith(prefix) && owner.equals(active.getNotification().extras.getString(OWNER))
-                    && validId(tag.substring(prefix.length()))) ids.add(tag.substring(prefix.length()));
+    public static synchronized Map<String, String> postedReceipts(Context context, String owner) {
+        if (!validOwner(owner)) throw new SecurityException("Invalid notification receipt owner");
+        String prefix = owner + ":";
+        Map<String, String> found = new HashMap<>();
+        SharedPreferences receipts = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        for (Map.Entry<String, ?> entry : receipts.getAll().entrySet()) {
+            if (!entry.getKey().startsWith(prefix)) continue;
+            String id = entry.getKey().substring(prefix.length());
+            if (validId(id) && entry.getValue() instanceof String token && validId(token)) found.put(id, token);
         }
-        return ids;
+        return Collections.unmodifiableMap(found);
+    }
+
+    public static synchronized void withdrawIfCurrent(Context context, String owner, String id, String token) throws IOException {
+        if (!validOwner(owner) || !validId(id) || !validId(token)) throw new SecurityException("Invalid notification receipt");
+        SharedPreferences receipts = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String key = owner + ":" + id.toLowerCase(java.util.Locale.ROOT);
+        if (token.equals(receipts.getString(key, null))) withdraw(context, owner, id);
     }
 
     /** Retire only this transport's exact owner scope, including NMS posts still pending visibility. */
-    public static void retireOwner(Context context, String owner) throws IOException {
+    public static synchronized void retireOwner(Context context, String owner) throws IOException {
         if (!validOwner(owner)) throw new SecurityException("Invalid notification retirement owner");
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         SharedPreferences receipts = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);

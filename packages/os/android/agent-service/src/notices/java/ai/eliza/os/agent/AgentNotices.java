@@ -9,7 +9,6 @@ import android.util.Log;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -30,7 +29,10 @@ public final class AgentNotices {
       new NativeNotificationProjection.Shade() {
         @Override public boolean post(JSONObject notification) throws Exception { return NativeNotificationProjector.post(app, tapComponent, owner, notification); }
         @Override public void withdraw(String id) throws Exception { NativeNotificationProjector.withdraw(app, owner, id); }
-        @Override public Set<String> shown() { return NativeNotificationProjector.shown(app, owner); }
+        @Override public Map<String, String> postedReceipts() { return NativeNotificationProjector.postedReceipts(app, owner); }
+        @Override public void withdrawIfCurrent(String id, String token) throws Exception {
+          NativeNotificationProjector.withdrawIfCurrent(app, owner, id, token);
+        }
         @Override public void retire() throws Exception { NativeNotificationProjector.retireOwner(app, owner); }
       },
       NativeNotificationProjector::syncDirectory, AGENT, Executors.newSingleThreadExecutor(), RETIREMENTS,

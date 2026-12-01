@@ -203,9 +203,12 @@ notice's tap; a change that leaves the notice unread changes nothing. A
 newer notice of the same group replaces the one shown, so a conversation
 keeps one notice. A change made while the device was not watching, such as
 the agent withdrawing an earlier run's notices as it starts, is never sent
-again, so on each connect, after its crawl, the device compares the
-notices it shows with the agent's inbox and withdraws each one the inbox no
-longer holds unread; it posts nothing then.
+again. After a catch-up crawl stays in the same inbox epoch, the device
+reads the inbox from the start through a fixed sequence. A complete scan
+can withdraw a notice that is read or absent. The same owner connection
+and the same presentation receipt must still be current. An incomplete
+scan or an epoch change gives no withdrawal authority. This scan leaves
+the append cursor in place and never posts.
 
 ```quint
 type LiveChange = NewNotice | ChangedUnread | ChangedRead | ChangedRemoved
@@ -220,10 +223,13 @@ pure def shadeEffect(change: LiveChange): ShadeEffect = match change {
 pure def lawAChangeNeverPosts(change: LiveChange): bool = change != NewNotice implies shadeEffect(change) != ShadeProjects
 pure def lawAReadOrRemovedNoticeLeavesTheShade(change: LiveChange): bool =
   (change == ChangedRead or change == ChangedRemoved) implies shadeEffect(change) == ShadeWithdraws
-pure def reconnectShade(shown: bool, stillUnread: bool): ShadeEffect = if (shown and not(stillUnread)) ShadeWithdraws else ShadeKeeps
-pure def lawAReconnectNeverPosts(shown: bool, stillUnread: bool): bool = reconnectShade(shown, stillUnread) != ShadeProjects
-pure def lawAReconnectWithdrawsWhatTheInboxNoLongerHoldsUnread(shown: bool, stillUnread: bool): bool =
-  reconnectShade(shown, stillUnread) == ShadeWithdraws iff (shown and not(stillUnread))
+pure def reconnectShade(current: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): ShadeEffect =
+  if (current and sameEpoch and complete and exactReceipt and not(stillUnread)) ShadeWithdraws else ShadeKeeps
+pure def lawAReconnectNeverPosts(current: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
+  reconnectShade(current, sameEpoch, complete, exactReceipt, stillUnread) != ShadeProjects
+pure def lawAReconnectWithdrawsWhatTheInboxNoLongerHoldsUnread(current: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
+  reconnectShade(current, sameEpoch, complete, exactReceipt, stillUnread) == ShadeWithdraws iff
+    (current and sameEpoch and complete and exactReceipt and not(stillUnread))
 ```
 
 ## Story: Keep an approval notice whose publication failed until it provably ended
