@@ -27,6 +27,11 @@ a sign-in that is still pending and less than ten minutes old; the agent
 then exchanges the code once and the sign-in stops being pending, so the
 same state returned again is refused. A sign-in older than ten minutes is
 dropped when the next one starts. At most eight sign-ins wait at once.
+The host configures a default callback to offer sign-in. The device may
+use that default or name another callback configured by the host. An
+unknown callback name starts no sign-in.
+Each pending sign-in keeps the callback URI it gave Slack and sends that
+same URI in the exchange, even when sign-ins finish out of order.
 
 ```quint
 type SlackTokenKind = SlackUserToken | SlackBotToken | SlackAppToken

@@ -2,7 +2,7 @@
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import {
   SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackSectionName, SlackSendWire,
-  SlackSignInReturnWire, type SlackAccountView,
+  SlackSignInRequestWire, SlackSignInReturnWire, type SlackAccountView,
 } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackUserAccounts } from "./accounts.vibe"
 import type { SlackActivity } from "./activity.vibe"
@@ -43,6 +43,7 @@ effect function bodyOf<A, I>(input: RouteInput, shape: Schema.Codec<A, I>): A!Sl
 }
 
 const parameter = (input: RouteInput, name: string) => input.parameters.get(name) ?? ""
+const signInRequest = Schema.decodeUnknownEffect(SlackSignInRequestWire, { onExcessProperty: "error" })
 const any = { kind: "any" } as const
 const done = { ok: true } as const
 const countedPerList = 10
@@ -57,7 +58,10 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "GET", path: "/api/slack/accounts", handler: () => answered(effect {
       return { accounts: (try accounts.list()).map(slackAccountView), signIn: accounts.signInAvailable() ? "available" : "unconfigured" }
     }) },
-    { method: "POST", path: "/api/slack/oauth/start", maxBodyBytes: 1024, handler: () => answered(accounts.startSignIn()) },
+    { method: "POST", path: "/api/slack/oauth/start", maxBodyBytes: 1024, handler: (input) => answered(effect {
+      const given = signInRequest(input.body === undefined ? {} : input.body) catch effect () => { throw new SlackBadRequest({ message: "The request body is not what this route takes." }) }
+      return try accounts.startSignIn(given.redirect)
+    }) },
     { method: "POST", path: "/api/slack/oauth/complete", maxBodyBytes: 4096, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackSignInReturnWire)
       return slackAccountView(try accounts.finishSignIn(given.code, given.state))

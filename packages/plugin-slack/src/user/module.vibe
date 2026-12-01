@@ -19,6 +19,7 @@ export interface SlackModuleOptions {
   readonly every?: Duration.Input
   readonly http?: Layer.Layer<HttpClient.HttpClient>
   readonly services?: Plugin["services"]
+  readonly signInRedirects?: ReadonlyMap<string, string>
 }
 
 function settingOf(runtime: IAgentRuntime, key: string): string | undefined {
@@ -27,12 +28,13 @@ function settingOf(runtime: IAgentRuntime, key: string): string | undefined {
 }
 
 export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory<never> {
+  const signInRedirects = new Map(options.signInRedirects)
   return effect (context) => {
     const runtime = context.runtime
     const web = { api: options.api ?? "https://slack.com/api/", authorize: options.authorize ?? "https://slack.com/oauth/v2/authorize", http: options.http ?? FetchHttpClient.layer }
     let react: (change: SlackAccountChange) => void!! = () => Effect.void
     const accounts = slackUserAccounts({
-      web, file: `${context.stateDirectory}/slack/accounts.json`, ...(context.storageKey === undefined ? {} : { sealing: context.storageKey }),
+      web, signInRedirects, file: `${context.stateDirectory}/slack/accounts.json`, ...(context.storageKey === undefined ? {} : { sealing: context.storageKey }),
       settings: () => ({
         clientId: settingOf(runtime, "SLACK_CLIENT_ID"), registrationUrl: settingOf(runtime, "SLACK_REGISTRATION_URL"), redirectUri: settingOf(runtime, "SLACK_REDIRECT_URI"),
         brokerUrl: settingOf(runtime, "SLACK_OAUTH_BROKER_URL"), eventsUrl: settingOf(runtime, "SLACK_EVENTS_URL"),

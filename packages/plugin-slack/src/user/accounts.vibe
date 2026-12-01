@@ -71,6 +71,7 @@ export interface SlackAccountsPorts {
   readonly web: SlackWeb
   readonly file: string
   readonly sealing?: Redacted.Redacted<string>
+  readonly signInRedirects: ReadonlyMap<string, string>
   settings(): SlackOAuthSettings
   changed(change: SlackAccountChange): void!!
 }
@@ -80,7 +81,7 @@ export interface SlackUserAccounts {
   get(accountId: string): SlackAccount!SlackNoAccount
   signInAvailable(): boolean
   eventsUrl(): (string | undefined)!!
-  startSignIn(): { readonly authorizeUrl: string; readonly state: string; readonly expiresAt: number }!SlackSignInFailed
+  startSignIn(redirect?: string): { readonly authorizeUrl: string; readonly state: string; readonly expiresAt: number }!SlackSignInFailed
   finishSignIn(code: string, state: string): SlackAccount!SlackSignInFailed
   signOut(accountId: string): boolean!SlackNoAccount
   withToken<A, E>(accountId: string, work: (account: SlackAccount) => A!(E | SlackFailure)): A!(E | SlackFailure | SlackNoAccount)
@@ -236,10 +237,12 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       const origin = settings.brokerUrl === undefined ? undefined : originOf(settings.brokerUrl)
       return origin !== undefined && (try registered())?.notifications === true ? `${origin}/api/slack/events/read` : undefined
     },
-    startSignIn: effect () => {
-      const redirectUri = ports.settings().redirectUri
-      const clientId = ports.settings().clientId ?? (try registered())?.clientId
-      if (redirectUri === undefined || clientId === undefined) throw signInFailed("SLACK_SIGN_IN_UNCONFIGURED", "Slack sign-in is not configured on this agent.")
+    startSignIn: effect (redirect) => {
+      const settings = ports.settings()
+      const clientId = settings.clientId ?? (try registered())?.clientId
+      if (settings.redirectUri === undefined || clientId === undefined) throw signInFailed("SLACK_SIGN_IN_UNCONFIGURED", "Slack sign-in is not configured on this agent.")
+      const redirectUri = redirect === undefined ? settings.redirectUri : ports.signInRedirects.get(redirect)
+      if (redirectUri === undefined) throw signInFailed("SLACK_REDIRECT_UNCONFIGURED", "This Slack sign-in return is not configured on the agent.")
       const at = try Clock.currentTimeMillis
       nonces += 1
       const nonce = nonces
