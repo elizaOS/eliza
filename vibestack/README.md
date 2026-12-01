@@ -300,6 +300,39 @@ types stage; a spec-only package reports that there is no code to typecheck. To 
 with `tsc`; it has no dependencies. `gen/*.effect.vibe` needs the VibeLang
 toolchain.
 
+## Configuration
+
+Configure the toolchain in an optional root `vibestack.json`, or under
+`"vibestack"` in `package.json`:
+
+```json
+{
+  "mode": "vibelang",
+  "spec": {
+    "dir": "spec",
+    "exclude": ["models", "product"],
+    "owners": { "assistant": "packages/plugin-assistant" }
+  },
+  "cacheDir": ".spec-cache",
+  "stages": { "types": "vibelang", "tests": "vitest", "explore": "auto" },
+  "signOff": false
+}
+```
+
+`spec.exclude` lists directories under `spec/` that formal parsing,
+generation, simulation, proofs and review skip. `spec.owners` maps a spec
+area to the package that owns it; this repository names its owners in
+`package.json#specOwners`, which the toolchain reads the same way, and an
+area assigned to two packages is an error.
+
+`signOff` (default `false`) decides who records the review in `spec/lock.json`.
+Off, a `pnpm check` that passes every other stage, with every story given rules
+and every rule its Quint, records what moved itself and prints it under
+`review`; a push is never held for a separate sign-off. On, each changed
+story, rule and contract stays a failing `review` item until a person reads it
+and runs `pnpm accept`. Obligations that are simulated only are recorded by
+`pnpm accept unproved` in either case.
+
 ## Commands
 
 `<dir>` is any project directory containing `spec/`; it defaults to the

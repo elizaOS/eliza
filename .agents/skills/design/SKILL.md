@@ -114,7 +114,7 @@ repository they are `@repo/ui`; a standalone project keeps its own.
   a font and a weight.
 - **Colors, radii, shadows, fonts and type are tokens.** Use the utilities
   named after them (`bg-primary`, `text-muted-foreground`, `rounded-md`); the
-  lint rules of `vibestack/design/eslint` refuse a palette class (`white`
+  lint rules of `vibestack/design/eslint.ts` refuse a palette class (`white`
   and `black` too), an arbitrary or named color, a radius, shadow or font the
   tokens do not define, and a literal or named color in a style. Once
   `tokens.json` declares a non-empty `text`, `weight`, `leading`, `tracking`

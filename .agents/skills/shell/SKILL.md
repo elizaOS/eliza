@@ -131,14 +131,12 @@ not the studio, which prints the `http://localhost` address it serves at:
 must hold in every state the page reaches goes in `test/bombadil.ts`
 ([SPEC.md, "Exploring the page"](../../../SPEC.md#exploring-the-page)).
 
-`pnpm dev` serves on `localhost` only. To try the page on a phone, a
-scaffolded project's `pnpm cli device` builds what the app uses, serves it
-with Vite on the local network, and prints its address and a QR code; the
+`pnpm dev` serves on `localhost` only. To try the page on a phone, run
+`pnpm exec vite --host` in the app's directory, after `pnpm build` of what
+it uses: Vite serves it on the local network and prints its address, and the
 phone, on the same Wi-Fi, reloads each component as it is saved, as the
-browser does. A project without that command (an example, or one scaffolded
-before it) gets the same from `pnpm exec vite --host` in the app's
-directory, after `pnpm build` of what it uses. While either runs, anyone on
-that network can open the server and read the project's files through it.
+browser does. While it runs, anyone on that network can open the server and
+read the project's files through it.
 A module that exports a component exports nothing else, or Fast Refresh
 reloads the whole page: the lint's `react-refresh/only-export-components`
 says so.

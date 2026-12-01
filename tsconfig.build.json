@@ -41,7 +41,8 @@
     "vibestack/chromium.ts",
     "vibestack/config.ts",
     "vibestack/doctor.ts",
-    "vibestack/upgrade.ts"
+    "vibestack/upgrade.ts",
+    "vibestack/remote/box.ts"
   ],
   "vibe": {
     "sidecarDir": ".vibe/build"

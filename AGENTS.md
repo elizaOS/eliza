@@ -40,8 +40,8 @@ The spec format, naming rules and everything the tools accept are in
   Studio's address and the app's: the `Local: http://…` line `pnpm dev`
   prints, http://localhost:5173 unless that port was taken. If the app's
   address does not answer, Studio was started alone (`pnpm studio`): ask to
-  start `pnpm dev` as above. For a phone on the same Wi-Fi, a scaffolded
-  project's `pnpm cli device` prints the app's address and a QR code.
+  start `pnpm dev` as above. For a phone on the same Wi-Fi, `pnpm exec vite
+  --host` in the app's directory serves it on the local network.
 - **Session overrides:** "Don't stop" / "going to bed" / "run until done" /
   "be fully autonomous" → keep going.
 - **No is an acceptable answer.** Asked whether to do something, invited to add
@@ -394,7 +394,7 @@ How `pnpm check` runs them, in its `tests` stage:
   reuse the same result, in `accept` too. Filtered or failed runs supply no
   receipt; the nightly check always runs afresh.
 - **One configuration.** The `test` script is `vitest run`, on
-  `project({ root: import.meta.dirname })` from `vibestack/testing/vitest`, as
+  `project({ root: import.meta.dirname })` from `vibestack/testing/vitest.ts`, as
   `vibestack init` writes it; a package with `test/` and no `test` script gets
   both from `check`. It runs `test/**/*.test.{ts,tsx,vibe}` in Node (a test
   that needs a DOM says `// @vitest-environment happy-dom`), and

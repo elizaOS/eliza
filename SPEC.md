@@ -278,7 +278,7 @@ It compiles the owner's Quint and the Quint it imports, and writes the same
 
 Projects with non-formal directories under `spec/` or custom package paths
 configure them in `vibestack.json` (or under `package.json#vibestack`, see
-[README.md, "Configuration"](README.md#configuration)):
+[vibestack/README.md, "Configuration"](vibestack/README.md#configuration)):
 
 - **`spec.exclude`**: subdirectories relative to `spec/` (for example
   `["models", "product"]`) ignored by formal parsing, generation, simulation,
@@ -473,7 +473,7 @@ lists what differs. Each status, and what it asks of the agent, is in the
 [`sync` skill](.agents/skills/sync/SKILL.md).
 
 Who records it is the project's `signOff` setting ([README,
-Configuration](README.md#configuration)). Off, the default, every `check`
+Configuration](vibestack/README.md#configuration)). Off, the default, every `check`
 records what moved once nothing else fails, and lists it, in full, under
 `review` as passing rows: the diff of `spec/lock.json` and of the specs is the
 record. On, each item fails `review` until a person reads it and runs `pnpm
