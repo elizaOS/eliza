@@ -1,7 +1,7 @@
 // spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/services/google/calendar.md, "Story: Change an event only at the revision I read"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
 import { type Rejected, type NotAState, apply, decodeState, initial, isUnknown, canElapse, canReceiveReply, canResolve, connectorOf, receiptStatus, type Event, type LookupResult, type ProviderReply, type Receipt } from "../../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import { calendarStaleAfter, feedByteLimit, requestFit, rowAccess, writeLifetime, type CalendarRole, type RecurrenceFit, type RevisionHeader, type WriteOp } from "../../../gen/cloud__services__google__calendar.effect.vibe"
-import type { GoogleScope } from "../../../gen/cloud__services__google__connection.effect.vibe"
+import { calendarListGranted, type GoogleScope } from "../../../gen/cloud__services__google__connection.effect.vibe"
 import { millisPerSecond, statusOf, type Refusal, type RefusalCode } from "../../../gen/cloud__shared__types.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
@@ -350,10 +350,6 @@ effect function writeBody<A>(context: RouteContext, schema: Schema.Codec<A>) {
   return { body, bytes: new TextEncoder().encode(raw).length }
 }
 
-function hasCalendarListScope(scopes: Array<GoogleScope>): boolean {
-  return scopes.includes("ScopeCalendarReadonly") || scopes.includes("ScopeCalendar")
-}
-
 function isPrimaryCalendar(grant: Grant, calendarId: string): boolean {
   return calendarId === "primary" || (grant.email !== "" && calendarId.toLowerCase() === grant.email.toLowerCase())
 }
@@ -377,7 +373,7 @@ function isCalendarListForbidden(scopes: Array<GoogleScope>, failure: GoogleFail
 
 effect function calendarAccess(grant: Grant & { readonly scopes: ReadonlyArray<string> }, calendarId: string) {
   const scopes = knownScopes(grant.scopes)
-  if (!hasCalendarListScope(scopes)) {
+  if (!calendarListGranted(scopes)) {
     return isPrimaryCalendar(grant, calendarId) ? rowAccess(scopes, "Owner") : { read: false, write: false }
   }
   const raw = google(grant, "GET", `/users/me/calendarList/${encodeURIComponent(calendarId)}`) catch effect (failure) => {
@@ -460,7 +456,7 @@ effect function calendarsRoute(context: RouteContext) {
   const query = try queryOf(context)
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
   const scopes = knownScopes(grant.scopes)
-  if (!hasCalendarListScope(scopes)) return json([primaryCalendarRow(grant, scopes)])
+  if (!calendarListGranted(scopes)) return json([primaryCalendarRow(grant, scopes)])
   const rows: Array<unknown> = []
   const listed = readPages(grant, "/users/me/calendarList", { minAccessRole: "reader", showHidden: "false", maxResults: "250" }, effect (items) => {
     for (const item of items) {

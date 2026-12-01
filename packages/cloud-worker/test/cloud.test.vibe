@@ -1223,8 +1223,8 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const appState = "s".repeat(43)
       const redirectUrl = `${registration.connectReturn}?state=${appState}`
       const requested = { side: "owner", capabilities: ["google.gmail.triage", "google.calendar.read"], redirectUrl }
-      const offered = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.read"), ...scopeFor("google.gmail.triage")]
-      const granted = [offered[0] ?? "", offered[3] ?? ""]
+      const granted = [googleScopeOrigin + "userinfo.email", googleScopeOrigin + "gmail.readonly"]
+      const offered = [granted[0], googleScopeOrigin + "userinfo.profile", calendarEventsScope, calendarListReadScope, granted[1]]
       const issued = (answer: { readonly body: unknown }) => answer.body as { readonly authUrl: string; readonly appReturn?: number }
       const visitLocal = (url: string) => tryPromise(() => visit(url))
       const returnToCloud = (location: string) => {
@@ -3649,7 +3649,11 @@ describe("WP8 Managed Google: grant access (spec/cloud/services/google/connectio
     }
   }))
 })
-effect function calendarSetup(email: string, options: { readonly extraScopes?: ReadonlyArray<string>; readonly primaryId?: string } = {}) {
+const googleScopeOrigin = "https://www.googleapis.com/auth/"
+const calendarEventsScope = googleScopeOrigin + "calendar.events"
+const calendarListReadScope = googleScopeOrigin + "calendar.calendarlist.readonly"
+
+effect function calendarSetup(email: string, options: { readonly extraScopes?: ReadonlyArray<string>; readonly primaryId?: string; readonly calendarScopes?: ReadonlyArray<string> } = {}) {
   const google = try Effect.try(() => googleFakeState())
   const cloud = try testCloud({ mount: (fakes) => {
     fakes.mount("/google/", mountGoogleToken(google))
@@ -3657,7 +3661,7 @@ effect function calendarSetup(email: string, options: { readonly extraScopes?: R
   } })
   const signed = try signedIn(cloud, email)
   const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
-  const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.write"), ...(options.extraScopes ?? ["https://www.googleapis.com/auth/calendar.readonly"])]
+  const scopes = [...scopeFor("google.basic_identity"), ...(options.calendarScopes ?? scopeFor("google.calendar.write")), ...(options.extraScopes ?? ["https://www.googleapis.com/auth/calendar.readonly"])]
   const primaryId = options.primaryId ?? "own@example.com"
   const refreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-cal", email: "cal@example.com", scopes }))
   const now = try Clock.currentTimeMillis
@@ -3679,7 +3683,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
   const calendarBase = "/api/v1/eliza/google/calendar"
 
   it.live("Read my calendars, a window of events and one event, refusing a window that is empty or in no time zone (spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\")", () => scoped(effect {
-    const { google, cloud, accountId, headers } = try calendarSetup("calendar-reads@example.com")
+    const { google, cloud, accountId, headers } = try calendarSetup("calendar-reads@example.com", { calendarScopes: [calendarEventsScope] })
     try Effect.try(() => {
       seedCalendar(google, { id: "busy@example.com", summary: "Busy", accessRole: "freeBusyReader", timeZone: "UTC" })
       seedCalendar(google, { id: "plain@example.com", summary: "Plain", timeZone: "UTC" })
@@ -3739,6 +3743,50 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
         anonymous: 401
+      }
+    ))
+  }))
+
+  it.live("List every calendar and read a secondary feed with only the scopes a calendar grant asks for (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\"; spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\"; spec/cloud/services/google/calendar.md, \"Story: Change an event only at the revision I read\")", () => scoped(effect {
+    const { google, cloud, headers } = try calendarSetup("calendar-asked-scopes@example.com", { extraScopes: [] })
+    try Effect.try(() => {
+      seedCalendar(google, { id: "busy@example.com", summary: "Busy", accessRole: "freeBusyReader", timeZone: "UTC" })
+      seedCalendar(google, { id: "plain@example.com", summary: "Plain", timeZone: "UTC" })
+    })
+    const window = "timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z"
+    const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
+    const plainFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=plain@example.com`, { headers })
+    const plainBody = plainFeed.body as { readonly calendarId?: string; readonly events?: ReadonlyArray<unknown> }
+    const event = try Effect.try(() => seedEvent(google, "plain@example.com", "planning", {
+      summary: "Planning", start: { dateTime: "2026-12-01T09:00:00Z" }, end: { dateTime: "2026-12-01T10:00:00Z" }
+    }))
+    const patch = (target: typeof cloud, caller: typeof headers) => target.call(`${calendarBase}/events/planning`, {
+      method: "PATCH", headers: { ...caller, "if-match": event.etag }, json: { calendarId: "plain@example.com", title: "Updated planning" }
+    })
+    const readerUpdate = try patch(cloud, headers)
+    try Effect.try(() => seedCalendar(google, { id: "plain@example.com", summary: "Plain", accessRole: "writer", timeZone: "UTC" }))
+    const writerUpdate = try patch(cloud, headers)
+    const listOnly = try calendarSetup("calendar-list-only@example.com", { calendarScopes: [calendarListReadScope], extraScopes: [] })
+    const listOnlyRead = try listOnly.cloud.call(`${calendarBase}/feed?${window}`, { headers: listOnly.headers })
+    const listOnlyUpdate = try patch(listOnly.cloud, listOnly.headers)
+    const eventsCalled = (calls: typeof google.calls) => calls.filter((call) => call.path.includes("/calendars/"))
+    try check(() => assert.deepStrictEqual(
+      {
+        calendars: [calendars.status, calendars.body],
+        plainFeed: [plainFeed.status, plainBody.calendarId, plainBody.events?.length ?? null],
+        roleUpdate: [readerUpdate.status, calendarRefusal(readerUpdate.body), writerUpdate.status, event.body.summary, eventsCalled(google.calls).filter((call) => call.method === "PATCH").length],
+        listOnly: [listOnlyRead.status, calendarRefusal(listOnlyRead.body), listOnlyUpdate.status, calendarRefusal(listOnlyUpdate.body), eventsCalled(listOnly.google.calls).length]
+      },
+      {
+        calendars: [200, [
+          { calendarId: "own@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Own", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true },
+          { calendarId: "team@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Team", accessRole: "reader", read: true, write: false },
+          { calendarId: "busy@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Busy", accessRole: "freeBusyReader", read: false, write: false },
+          { calendarId: "plain@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Plain", accessRole: "reader", read: true, write: false }
+        ]],
+        plainFeed: [200, "plain@example.com", 0],
+        roleUpdate: [403, ["access_denied", undefined, "not_accepted"], 200, "Updated planning", 1],
+        listOnly: [403, ["access_denied", "capability_missing", undefined], 403, ["access_denied", "capability_missing", "not_accepted"], 0]
       }
     ))
   }))
@@ -3854,7 +3902,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
   }))
 
   it.live("Serve primary calendar reads and writes with calendar.events alone without failing on calendarList (spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\"; spec/cloud/services/google/calendar.md, \"Story: Change an event only at the revision I read\")", () => scoped(effect {
-    const { google, cloud, headers } = try calendarSetup("calendar-events-only@example.com", { extraScopes: [], primaryId: "cal@example.com" })
+    const { google, cloud, headers } = try calendarSetup("calendar-events-only@example.com", { extraScopes: [], primaryId: "cal@example.com", calendarScopes: [calendarEventsScope] })
     const window = "timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z"
     const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
     const feedPrimary = try cloud.call(`${calendarBase}/feed?${window}`, { headers })
