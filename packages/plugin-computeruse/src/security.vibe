@@ -101,8 +101,7 @@ const STRIP_PATTERN_ENV: readonly RegExp[] = [
 ]
 
 const DANGEROUS_COMMAND_PATTERNS: readonly DangerousPattern[] = [
-  { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+\/(\s+--no-preserve-root\b[^
-;|&]*)?(\s*$|\s*;|\s*&|\s*\|)/im, reason: "Recursive deletion of the root filesystem (rm -rf /)." },
+  { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+\/(\s+--no-preserve-root\b[^\n;|&]*)?(\s*$|\s*;|\s*&|\s*\|)/im, reason: "Recursive deletion of the root filesystem (rm -rf /)." },
   { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+\/\*/im, reason: "Recursive deletion of all root contents (rm -rf /*)." },
   { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+~[A-Za-z0-9_.-]*\/?(\s|$|;|&|\|)/im, reason: "Recursive deletion of the entire home directory." },
   { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+\$[{]?HOME[}]?\/?(\s*$|\s*;|\s*&|\s*\|)/im, reason: "Recursive deletion of the entire home directory."},
