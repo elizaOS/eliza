@@ -7,27 +7,37 @@ import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName,
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
 module host {
-  import { mkdtempSync, readFileSync, rmSync, statSync, existsSync } from "node:fs"
+  import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, existsSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   /** @throws {never} */
   export function scratch(): string { return mkdtempSync(join(tmpdir(), "telegram-account-")) }
+  export function sessionFile(dir: string): string { return join(dir, "telegram", "account-session") }
   /** @throws {never} */
   export function sessionMode(dir: string): number | undefined {
-    const file = join(dir, "telegram", "account-session")
+    const file = sessionFile(dir)
     return existsSync(file) ? statSync(file).mode & 0o777 : undefined
   }
   /** @throws {never} */
   export function sessionText(dir: string): string {
-    const file = join(dir, "telegram", "account-session")
+    const file = sessionFile(dir)
     return existsSync(file) ? readFileSync(file, "utf8") : ""
   }
   /** @throws {never} */
   export function keptFile(dir: string): string { return join(dir, "telegram", "account-cache.json") }
+  export function holdFile(file: string): () => void {
+    const prior = `${file}.held`
+    if (existsSync(file)) renameSync(file, prior)
+    mkdirSync(file)
+    return () => {
+      rmSync(file, { recursive: true, force: true })
+      if (existsSync(prior)) renameSync(prior, file)
+    }
+  }
   /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
 }
-import { forget, keptFile, scratch, sessionMode, sessionText } from host
+import { forget, holdFile, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
 
 const stories = {
   signIn: 'spec/telegram/account.md, "Story: Sign in to my Telegram user account"',
@@ -281,7 +291,41 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
       assert.strictEqual(await oldRead, 409)
     }
     assert.deepStrictEqual([(await run(phone.status())).auth.stage, sessionMode(dir), [...agent.connectors.keys()]], ["Authenticated", 0o600, ["1001:personal"]])
-    await agent.stop()
+    const sessionBeforeCleanup = sessionText(dir)
+    const unblockSession = holdFile(sessionFile(dir))
+    try {
+      assert.strictEqual(await refusal(phone.signOut()), 503)
+      assert.deepStrictEqual([(await run(phone.status())).auth.work, fake.loggedOut], ["LoggingOut", 1])
+    } finally { unblockSession() }
+
+    const unblock = holdFile(keptFile(dir))
+    try {
+      try {
+        assert.strictEqual(await refusal(phone.signOut()), 503)
+        const held = await run(phone.status())
+        assert.deepStrictEqual([held.auth.stage, held.auth.work, sessionMode(dir), fake.loggedOut], ["SignedOut", "LoggingOut", 0o600, 2])
+        assert.isFalse(sessionText(dir) === sessionBeforeCleanup)
+        assert.strictEqual(await refusal(phone.sendPhone("+99966100001")), 503)
+      } finally { await agent.stop() }
+
+      const requestsBeforeRestart = [...fake.asked]
+      const restarted = await startAgent(dir, fake)
+      try {
+        assert.deepStrictEqual([(await run(restarted.phone.status())).auth.stage, [...restarted.connectors.keys()]], ["SignedOut", []])
+        assert.strictEqual(await refusal(restarted.phone.sendPhone("+99966100001")), 503)
+        assert.deepStrictEqual([...fake.asked], requestsBeforeRestart)
+      } finally { await restarted.stop() }
+    } finally {
+      unblock()
+    }
+
+    const recovered = await startAgent(dir, fake)
+    try {
+      assert.deepStrictEqual([(await run(recovered.phone.status())).auth.stage, sessionMode(dir)], ["SignedOut", undefined])
+      assert.strictEqual((await run(recovered.phone.sendPhone("+99966100001"))).auth.stage, "CodePending")
+      await run(recovered.phone.verifyCode("11111"))
+      assert.strictEqual((await run(recovered.phone.checkPassword("cloud-pass"))).auth.stage, "Authenticated")
+    } finally { await recovered.stop() }
   }), sync(() => forget(dir)))
 })
 
