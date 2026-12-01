@@ -1,16 +1,19 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import { AlarmIntent, TimerIntent, WorldIntent, clockRoot, type ClockSnapshot } from "@elizaos/plugin-clock-client"
-import type { ClockChangeRefused, ClockKeeper } from "./keeper.vibe"
+import { ClockUnsaved, type ClockChangeRefused, type ClockKeeper } from "./keeper.vibe"
 
 error RouteRefused { status: number; code: string; message: string }
 
 type Reply = { readonly status: number; readonly body: object }
 
 function answer(work: ClockSnapshot!(RouteRefused | ClockChangeRefused)): Promise<Reply> {
-  return runPromise(Effect.match(work, {
+  const kept = Effect.catchDefect(work, (defect) => defect instanceof ClockUnsaved ? fail(defect) : die(defect))
+  return runPromise(Effect.match(kept, {
     onFailure: (failure) => failure._tag === "RouteRefused"
       ? { status: failure.status, body: { error: { code: failure.code, message: failure.message } } }
+      : failure._tag === "ClockUnsaved"
+      ? { status: 503, body: { error: { code: "CLOCK_UNAVAILABLE", message: "Clock could not save; nothing changed." } } }
       : { status: 409, body: { error: { code: "CLOCK_REFUSED", message: `Clock's rules do not allow ${failure.event} for this ${failure.kind} now.` } } },
     onSuccess: (body) => ({ status: 200, body }),
   }))

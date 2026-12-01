@@ -7,6 +7,8 @@ import { adoptEarlierClock, emptyClock } from "./adopt.vibe"
 
 export error ClockChangeRefused { kind: "alarm" | "timer" | "world"; event: string }
 
+export error ClockUnsaved { reason: string }
+
 export interface ClockNotices {
   post(key: string, notice: ClockNotice): void!!
   withdraw(key: string): void!!
@@ -92,7 +94,7 @@ effect function keeping<S>(file: string, found: S | undefined, start: S, touched
   return {
     load: () => Ref.get(state),
     keep: (next: S) => effect {
-      try orDie(write(next))
+      try orDie(Effect.mapError(write(next), (cause) => new ClockUnsaved({ reason: String(cause) })))
       try Ref.set(state, next)
       try Ref.set(touched, true)
     },
