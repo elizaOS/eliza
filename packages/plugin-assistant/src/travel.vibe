@@ -46,7 +46,6 @@ function statedReturn(written: string | undefined, now: number, zone: string): S
   if (read === undefined) return { ...noReturn, named: true }
   const stated = { year: read.year ?? Number(civilDate(now, zone).slice(0, 4)), month: read.month, day: read.day }
   const following = { ...stated, year: stated.year + 1 }
-  // A stated day whose midnight the zone skips still has a first instant; dayStart finds it where zonedInstant would report the day unreal.
   const at = dayStart(dateText(stated), zone)
   const nextAt = dayStart(dateText(following), zone)
   return {

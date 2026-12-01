@@ -698,7 +698,6 @@ it.effect('A return day whose zone skips midnight still ends the trip when that 
 })
 
 it.effect('A day whose zone skips midnight is briefed from its first instant, so the evening before is left out of that day (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
-  // Santiago jumps from 00:00 to 01:00 on 2026-09-06, so 01:00Z is still the evening of 09-05 there.
   const seen = ports(Date.UTC(2026, 8, 6, 1, 0))
   const event = (title: string, startAt: number) => ({ title, startAt, synced: false, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: seen.now })
   seen.events = [event("Late show", Date.UTC(2026, 8, 6, 3, 30)), event("Brunch", Date.UTC(2026, 8, 6, 12, 0))]

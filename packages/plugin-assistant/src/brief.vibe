@@ -30,7 +30,6 @@ const periodAsked = (period: unknown): BriefPeriod =>
 
 const nextDate = (date: string, days: number) => civilDate(Date.parse(`${date}T12:00:00Z`) + days * dayMs, "UTC")
 
-// A civil date of a validated zone always has a first instant; reaching this means the brief was asked for a day that does not exist.
 error BriefDayHasNoStart { date: string; zone: string }
 
 effect function startOfDay(date: string, zone: string) {
