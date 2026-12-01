@@ -908,17 +908,17 @@ function splitShellSegments(command: string): SegmentSplit {
 }
 
 const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-  sudo: new Set(["-u", "-g", "-p", "-C", "-D", "-h", "-r", "-t", "-U", "-T", "--user", "--group", "--prompt", "--chdir"]),
-  doas: new Set(["-u", "-C"]),
+  sudo: new Set(["-u", "-g", "-p", "-C", "-D", "-h", "-r", "-t", "-U", "-T", "-R", "--user", "--group", "--prompt", "--chdir", "--chroot", "--role", "--type", "--host", "--other-user", "--close-from", "--command-timeout"]),
+  doas: new Set(["-u", "-C", "-a"]),
   env: new Set(["-u", "-C", "--unset", "--chdir"]),
   nice: new Set(["-n", "--adjustment"]),
   ionice: new Set(["-c", "-n", "-p", "--class", "--classdata"]),
   timeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
   stdbuf: new Set(["-i", "-o", "-e"]),
   exec: new Set(["-a"]),
-  xargs: new Set(["-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "--max-args", "--max-procs", "--delimiter", "--arg-file"]),
+  xargs: new Set(["-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "--max-args", "--max-procs", "--delimiter", "--arg-file", "--max-chars", "--process-slot-var"]),
   nohup: new Set(),
-  time: new Set(),
+  time: new Set(["-f", "-o", "--format", "--output"]),
   command: new Set(),
   builtin: new Set(),
 }
@@ -960,7 +960,8 @@ function commandIsLookupOnly(tokens: readonly string[], start: number): boolean 
 
 function wrapperOptionConsumesValue(token: string, valueFlags: ReadonlySet<string>): boolean {
   if (valueFlags.has(token)) return true
-  if (token.startsWith("--") || !token.startsWith("-") || token.length <= 2) return false
+  if (token.startsWith("--")) return !token.includes("=") && [...valueFlags].some((flag) => flag.startsWith("--") && longFlagMatches(token, flag))
+  if (!token.startsWith("-") || token.length <= 2) return false
   const flags = token.slice(1)
   for (let i = 0; i < flags.length; i += 1) {
     if (valueFlags.has(`-${flags[i]}`)) return i === flags.length - 1
@@ -1052,7 +1053,7 @@ function findExecCommands(args: readonly string[]): readonly (readonly string[])
     }
     const start = idx + 1
     let end = start
-    while (end < args.length && args[end] !== ";" && args[end] !== "+") end += 1
+    while (end < args.length && args[end] !== ";" && !(args[end] === "+" && args[end - 1] === "{}")) end += 1
     if (end > start) commands.push(args.slice(start, end))
     idx = end + 1
   }
