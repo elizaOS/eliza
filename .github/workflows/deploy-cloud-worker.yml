@@ -96,6 +96,18 @@ jobs:
         run: pnpm all '@elizaos/cloud-worker#build'
       - name: Verify Cloud Worker inside offline workerd
         run: pnpm --filter @elizaos/cloud-worker test:deploy
+      - name: Check the reviewed inference and speech profile
+        env:
+          ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
+        run: |
+          node --input-type=module <<'JS'
+          const profile = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE || "{}")
+          const stage = process.env.CLOUD_ENVIRONMENT
+          const selected = profile.environments?.[stage]
+          if (!selected?.inference?.providers?.length || !selected.inference.models?.length || !selected.speech) {
+            throw new Error("Configure inference providers, models and speech in the protected " + stage + " v4 profile")
+          }
+          JS
       - name: Verify database identity and release migrations
         working-directory: packages/cloud-worker
         env:
@@ -283,9 +295,14 @@ jobs:
             ["https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-5.4-mini", { max_completion_tokens: 128, reasoning_effort: "none" }],
             ["https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "anthropic/claude-haiku-4.5", { max_tokens: 128 }]
           ]
-          for (const [base, binding, upstream, limits] of targets) {
-            const configured = providers.find(p => p.baseUrl === base && p.apiKeyEnv === binding)
-            if (!configured || !models.some(m => m.provider === configured.id && m.upstreamModel === upstream)) continue
+          const configured = models.map(({ id, provider, upstreamModel }) => {
+            const settings = providers.find(({ id }) => id === provider)
+            const target = targets.find(([base, binding, upstream]) =>
+              settings?.baseUrl === base && settings.apiKeyEnv === binding && upstreamModel === upstream)
+            if (!target) throw new Error("No protected provider qualification for advertised chat model " + id)
+            return target
+          })
+          for (const [base, binding, upstream, limits] of new Set(configured)) {
             const key = process.env[binding]
             if (!key) throw new Error(`Missing protected qualification binding for ${upstream}`)
             const response = await fetch(base + "/chat/completions", {

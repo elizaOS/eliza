@@ -333,9 +333,11 @@ pure def lawAnAcceptedProfileServesCompleteDocuments(p: Profile, environment: En
 The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_PROFILE` binding (the profile's JSON) and its environment from
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
-the Worker's other bindings, and its database from Hyperdrive. The public Eliza Worker and Alpha use
-`readOnlyCloudWorker`. Grace uses `cachedGraceReadOnlyCloudWorker` to
-include its Google mount. These Workers dispatch inference and speech after
+the Worker's other bindings, and its database from Hyperdrive. The public Eliza Worker uses
+`readOnlyCloudWorker`. An Alpha release uses it when the release pins the
+read-only Worker and supplies its cache bindings. Grace uses
+`cachedGraceReadOnlyCloudWorker` to include its Google mount. These Workers
+dispatch inference and speech after
 one read-only cache decision and schedule validation and usage recording
 outside the response path. Missing cache bindings refuse compute.
 Concurrent paid requests can spend against the same observation and a
@@ -365,7 +367,9 @@ a provider in that environment and a nonempty upstream model. This allows
 multiple providers and preserves the model a caller selects. Alpha and Grace
 select their Cerebras Qwen routes in their own product profiles. The standalone
 speech adapter uses the environment's Cartesia binding and Clef uses its
-separate decision binding.
+separate decision binding. A traffic-bearing standalone release checks
+each advertised chat route against its configured provider. A route without
+a protected qualification stops the release before it reaches traffic.
 
 ```quint
 pure def publicChatRoute(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
