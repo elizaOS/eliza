@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import type { ReviewOutcome } from "../gen/agent__deviceActions.effect.vibe"
 import {
-  DeviceExecution, NOT_DISPATCHED, type CheckedOperation, type DeviceReceipt, type DeviceAgent, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReview, type ExecutorCall, type JournalIdentity, type ScreenCheck, capabilityNamesOf, readOperation, receiptOutcome, type DeviceOperation,
+  DeviceExecution, NOT_DISPATCHED, type ApproveResult, type CheckedOperation, type DeviceReceipt, type DeviceAgent, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReview, type ExecutorCall, type JournalIdentity, type ScreenCheck, capabilityNamesOf, readOperation, receiptOutcome, type DeviceOperation,
 } from "@elizaos/agent"
 import { changeEnrollment, offerRequest, openRequest, recordRequestDecision, recordRequestClaim, recordRequestReceipt, type RequestTerms } from "../src/device-actions/store.vibe"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
@@ -130,6 +130,10 @@ effect function phase(rig: Rig, proposalId: string) {
   return (try record.machine.get()).phase
 }
 
+function outcome(ran: ApproveResult): string {
+  return ran.kind === "settled" ? ran.result.tag : ran.kind
+}
+
 effect function acknowledged(journal: { get(proposalId: string): Promise<unknown> }, proposalId: string) {
   const raw = try host("read the journal", () => journal.get(proposalId))
   return typeof raw === "object" && raw !== null && "acknowledged" in raw ? raw.acknowledged : undefined
@@ -252,8 +256,11 @@ it.live('Approve a device operation on the screen that reviewed it, once (spec/a
   const directly: ScreenCheck = { ...reviewed, forceReview: false, reviewed: false }
   effect function run(proposalId: string, requestMessageId?: string, operation: object = note) {
     const proposal = try offered(rig, proposalId, requestMessageId, operation)
-    const ran = try host(`run ${proposalId} directly`, () => execution.approve(proposal, directly))
-    return ran.kind === "settled" ? ran.result.tag : ran.kind
+    return outcome(try host(`run ${proposalId} directly`, () => execution.approve(proposal, directly)))
+  }
+  effect function started(proposalId: string, requestMessageId: string) {
+    const proposal = try offered(rig, proposalId, requestMessageId)
+    return try fork(host(`start ${proposalId} directly`, () => execution.approve(proposal, directly)))
   }
   const unbound = try run("unbound")
   // spec/agent/deviceActions/direct.md, "A message runs at most four operations directly, at most one of them opening a web page, never after a newer message did, and none once one of its direct runs failed"
@@ -269,6 +276,32 @@ it.live('Approve a device operation on the screen that reviewed it, once (spec/a
     second: ["NoEffect", "noAuthority", "noAuthority", "Applied"],
     calls: 7,
   })
+
+  // spec/agent/deviceActions/direct.md, "A direct run that does not apply ends its message's direct runs: the rest of the message waits for review"; spec/agent/deviceActions/direct.md, "The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles"
+  const failing = Promise.withResolvers<unknown>()
+  rig.device.reply = () => failing.promise
+  const raceA = try started("m4-a", "m4")
+  const raceB = try started("m4-b", "m4")
+  while (rig.device.calls.length === 7) try sleep("5 millis")
+  try sleep("100 millis")
+  failing.resolve({ kind: "refused", code: "NOTES_UNAVAILABLE" })
+  const raced = [outcome(try Fiber.join(raceA)), outcome(try Fiber.join(raceB))].sort()
+  assert.deepStrictEqual({ raced, calls: rig.device.calls.length }, { raced: ["NoEffect", "noAuthority"], calls: 8 })
+
+  // spec/agent/deviceActions/direct.md, "An older message never runs anything directly once a newer one has"
+  rig.device.reply = () => Promise.resolve({ kind: "applied" })
+  const older = try run("m5-a", "m5")
+  const holding = Promise.withResolvers<unknown>()
+  rig.device.reply = () => holding.promise
+  const newer = try started("m6-a", "m6")
+  while (rig.device.calls.length === 9) try sleep("5 millis")
+  const queued = try started("m5-b", "m5")
+  try sleep("100 millis")
+  holding.resolve({ kind: "applied" })
+  const overtaken = [older, outcome(try Fiber.join(newer)), outcome(try Fiber.join(queued))]
+  assert.deepStrictEqual({ overtaken, calls: rig.device.calls.slice(8).map((call) => call.proposalId) }, {
+    overtaken: ["Applied", "Applied", "noAuthority"], calls: ["m5-a", "m6-a"],
+  })
 })
 
 it.live('The device carries out one operation at a time, whether reviewed or direct (spec/agent/deviceActions/direct.md, "Story: One operation at a time")', effect () => {
@@ -282,14 +315,13 @@ it.live('The device carries out one operation at a time, whether reviewed or dir
   while (rig.device.calls.length === 0) try sleep("5 millis")
   rig.device.reply = () => Promise.resolve({ kind: "applied" })
   const waitingRun = try fork(host("run the waiting operation directly", () => execution.approve(waiting, { ...reviewed, forceReview: false, reviewed: false })))
-  while ((try phase(rig, "waiting")).tag !== "Dispatched") try sleep("5 millis")
   try sleep("100 millis")
   // spec/agent/deviceActions/direct.md, "The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles"
-  const whileHeld = rig.device.calls.map((call) => call.proposalId)
+  const whileHeld = { calls: rig.device.calls.map((call) => call.proposalId), waiting: (try phase(rig, "waiting")).tag }
   held.resolve({ kind: "applied" })
-  const results = [try Fiber.join(slowRun), try Fiber.join(waitingRun)].map((done) => done.kind === "settled" ? done.result.tag : done.kind)
+  const results = [try Fiber.join(slowRun), try Fiber.join(waitingRun)].map(outcome)
   assert.deepStrictEqual({ whileHeld, results, calls: rig.device.calls.map((call) => call.proposalId) }, {
-    whileHeld: ["slow"], results: ["Applied", "Applied"], calls: ["slow", "waiting"],
+    whileHeld: { calls: ["slow"], waiting: "Offered" }, results: ["Applied", "Applied"], calls: ["slow", "waiting"],
   })
 })
 

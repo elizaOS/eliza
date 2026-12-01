@@ -115,11 +115,10 @@ function messageOf(direct: DirectRuns, requestMessageId: string | undefined): nu
   return direct.messages.size
 }
 
-effect function admitted(direct: DirectRuns, proposal: DeviceProposal): number!! {
-  const message = messageOf(direct, proposal.requestMessageId)
+effect function admitted(direct: DirectRuns, message: number, proposal: DeviceProposal): boolean!! {
   const checked = readOperation(proposal.operation)
   const page = checked !== undefined && opensWebPage(checked)
-  return message > 0 && Exit.isSuccess(try exit(direct.desk.send({ type: "admit", message, page }))) ? message : 0
+  return Exit.isSuccess(try exit(direct.desk.send({ type: "admit", message, page })))
 }
 
 effect function oneAtATime<A>(direct: DirectRuns, work: Effect.Effect<A>): A!! {
@@ -400,25 +399,35 @@ effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, J
   const check: AuthorityCheck = { ...screen, unexpired: now < proposal.expiresAt }
   const authority = authorityOf(check)
   if (authority === "NoAuthority") return { kind: "noAuthority" }
-  const message = authority === "DirectRequest" ? try admitted(direct, proposal) : 0
+  const message = authority === "DirectRequest" ? messageOf(direct, proposal.requestMessageId) : 0
   if (authority === "DirectRequest" && message === 0) return { kind: "noAuthority" }
   const binding: AttemptBinding = { proposalId: proposal.id, digest: proposal.digest, operationId: proposal.id, operation: encoded }
   const attempt = try orDie(openAttempt(ports.journal, ports.identity, binding))
   live.set(proposal.id, attempt)
-  const result: ApproveResult = try ensuring(effect {
-    const reserved = try reserve(attempt, check)
-    if (reserved === undefined || reserved.state.phase.tag !== "Reserved") return { kind: "history" }
-    if ((try attempt.machine.get()).retired) return { kind: "retired" }
-    const decided = try agentAnswered(() => ports.agent.decide(proposal.id, { digest: proposal.digest, approved: true }))
-    const answered: unknown = decided ? (tryPromise(() => ports.agent.claim(proposal.id, { digest: proposal.digest })) catch () => undefined) : undefined
-    const claimed = decodeClaimed(answered)
-    if (Option.isNone(claimed)) return { kind: "unclaimed" }
-    try oneAtATime(direct, carryOut(ports, attempt, operation, claimed.value))
-    return try finish(ports, attempt)
-  }, sync(() => live.delete(proposal.id)))
-  const applied = result.kind === "settled" && result.result.tag === "Applied"
-  if (message > 0 && !applied) try Effect.ignore(direct.desk.send({ type: "stop", message }))
-  return result
+  const run = authority === "DirectRequest"
+    ? oneAtATime(direct, directly(ports, direct, message, attempt, operation, proposal, check))
+    : attempted(ports, attempt, operation, proposal, check, (work) => oneAtATime(direct, work))
+  return try ensuring(run, sync(() => live.delete(proposal.id)))
+}
+
+effect function directly<Op>(ports: DeviceExecutionPorts<Op>, direct: DirectRuns, message: number, attempt: JournaledAttempt, operation: Op, proposal: DeviceProposal, check: AuthorityCheck): ApproveResult!! {
+  if (!(try admitted(direct, message, proposal))) return { kind: "noAuthority" }
+  return try onExit(attempted(ports, attempt, operation, proposal, check, (work) => work), effect (ended) => {
+    const applied = Exit.isSuccess(ended) && ended.value.kind === "settled" && ended.value.result.tag === "Applied"
+    if (!applied) try Effect.ignore(direct.desk.send({ type: "stop", message }))
+  })
+}
+
+effect function attempted<Op>(ports: DeviceExecutionPorts<Op>, attempt: JournaledAttempt, operation: Op, proposal: DeviceProposal, check: AuthorityCheck, carry: (work: Effect.Effect<void>) => Effect.Effect<void>): ApproveResult!! {
+  const reserved = try reserve(attempt, check)
+  if (reserved === undefined || reserved.state.phase.tag !== "Reserved") return { kind: "history" }
+  if ((try attempt.machine.get()).retired) return { kind: "retired" }
+  const decided = try agentAnswered(() => ports.agent.decide(proposal.id, { digest: proposal.digest, approved: true }))
+  const answered: unknown = decided ? (tryPromise(() => ports.agent.claim(proposal.id, { digest: proposal.digest })) catch () => undefined) : undefined
+  const claimed = decodeClaimed(answered)
+  if (Option.isNone(claimed)) return { kind: "unclaimed" }
+  try carry(carryOut(ports, attempt, operation, claimed.value))
+  return try finish(ports, attempt)
 }
 
 effect function stored<Op>(ports: DeviceExecutionPorts<Op>, proposalId: string): (JournaledAttempt | undefined)!! {
