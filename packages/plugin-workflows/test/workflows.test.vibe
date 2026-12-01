@@ -893,16 +893,21 @@ it.live('Concurrent generated workflow saves with the same mutationId replay one
     request("/api/workflow/workflows", conflict),
     request("/api/workflow/workflows", { ...conflict, source: editedSource }),
   ], { concurrency: 2 })
+  const typed = try saved(rig, greeting)
+  const crossKindCreate = try request("/api/workflow/workflows", { ...save, mutationId: typed.mutationId })
+  const crossKindEdit = try request(path, { ...edit, mutationId: typed.mutationId, expectedVersionId: edited.versionId })
   try check(() => assert.deepStrictEqual({
     creates: [firstCreate.status, secondCreate.status, secondCreate.body],
     edits: [firstEdit.status, secondEdit.status, replayEdit.status, reboundEdit.status, secondEdit.body, replayEdit.body],
     previousVersionId: edited.previousVersionId,
     conflicts: conflictOutcomes.map(({ status }) => status).sort((a, b) => a - b),
+    crossKind: [crossKindCreate.status, crossKindEdit.status],
   }, {
     creates: [201, 201, firstCreate.body],
     edits: [200, 200, 200, 409, firstEdit.body, firstEdit.body],
     previousVersionId: created.versionId,
     conflicts: [201, 409],
+    crossKind: [409, 409],
   }))
 })
 
