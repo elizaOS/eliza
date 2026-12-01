@@ -1017,10 +1017,11 @@ it.live(`Recover a parked workflow without creating a second execution, past row
     { result: [{ a: "first", [`a${nul}`]: "second", ["a\\u0000"]: "literal", ["__proto__"]: "own data" }] }))
 
   const usageBegan = try Deferred.make<void>()
+  const overageBegan = try Deferred.make<void>()
   let usageSent = 0
   const budgetRig = try harness({ draft: () => "Ordinary draft", providerDraftWithUsage: effect () => {
     usageSent += 1
-    try Deferred.succeed(usageBegan, undefined)
+    try Deferred.succeed(usageSent === 1 ? usageBegan : overageBegan, undefined)
     return try Effect.never
   } })
   const budgetSpec = manual("Budgeted restart", [
@@ -1033,13 +1034,29 @@ it.live(`Recover a parked workflow without creating a second execution, past row
   })
   try Deferred.await(usageBegan)
   const budgetPending = (try budgetRig.service.runOf(budgetRun.execution.id)).budget
+  const overageReceipt = (try saved(budgetRig, manual("Overage restart", budgetSpec.steps))).receipt
+  const overageRun = try budgetRig.service.run(overageReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000 } }, submissionId: "75757575-7575-4575-8757-757575757575", expectedVersionId: overageReceipt.versionId,
+  })
+  try Deferred.await(overageBegan)
+  const overageHeld = try budgetRig.service.runOf(overageRun.execution.id)
+  if (budgetPending === undefined || overageHeld.budget === undefined) return try die(new Error("The provider call did not reserve a budget slot"))
+  const providerUsageOverage = { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }
+  try budgetRig.service.store.writeRun({ ...overageHeld, budget: { ...overageHeld.budget, phase: "BudgetUsageOverage" }, providerUsageOverage })
   try budgetRig.service.stop()
   const budgetRestarted = try openWorkflows(budgetRig.host)
   try addFinalizer(() => budgetRestarted.stop())
   try budgetRestarted.start()
   const budgetRecovered = (try budgetRestarted.runOf(budgetRun.execution.id)).budget
-  try check(() => assert.deepStrictEqual([budgetPending?.phase, budgetPending?.modelCallsUsed, budgetRecovered?.phase, budgetRecovered?.modelCallsUsed, usageSent],
-    ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 1]))
+  const { execution: overageRecovered } = try budgetRestarted.execution(overageRun.execution.id)
+  try check(() => assert.deepStrictEqual([budgetPending.phase, budgetPending.modelCallsUsed, budgetRecovered?.phase, budgetRecovered?.modelCallsUsed, usageSent],
+    ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 2]))
+  try check(() => assert.deepStrictEqual(
+    [
+      overageRecovered.status, overageRecovered.finished, overageRecovered.reconciliation?.state,
+      overageRecovered.budget?.phase, overageRecovered.budget?.modelCallsUsed, overageRecovered.budget?.tokensUsed, overageRecovered.budget?.providerUsageOverage,
+    ],
+    ["running", false, "outcome-unknown", "BudgetUsageOverage", 1, 0, providerUsageOverage]))
 }, 120_000)
 
 it.live('Import only complete reviewed workflow source, and run only a worker built and installed intact (spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source"; spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
