@@ -1,5 +1,6 @@
 // spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
 import { Schema, SchemaGetter } from "effect";
+import { audioTypes } from "../../gen/cloud__services__speech.ts";
 import { maxTokensPerSide } from "../../gen/cloud__services__models.ts";
 
 const pattern = (regex: RegExp) => Schema.String.check(Schema.isPattern(regex));
@@ -85,7 +86,14 @@ export const InferenceSettings = Schema.Struct({
   })),
 });
 
+const SpeechOperations = Schema.Struct({
+  synthesis: Schema.Boolean,
+  realtime: Schema.Boolean,
+  transcription: Schema.Array(Schema.Literals(["pcm", "opus", ...audioTypes])).check(Schema.isUnique()),
+}).check(Schema.makeFilter((operations) => operations.synthesis || operations.realtime || operations.transcription.length > 0));
+
 export const SpeechSettings = Schema.Struct({
+  operations: Schema.optionalKey(SpeechOperations),
   provider: Identifier,
   baseUrl: ProviderUrl,
   realtimeUrl: pattern(/^wss?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/),

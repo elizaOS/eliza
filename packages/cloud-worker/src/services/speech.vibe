@@ -1,10 +1,10 @@
-// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"
+// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
 import { Sink } from "effect"
-import { addFrame, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick as SpeechPick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
+import { addFrame, maxSttBodyBytes, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick as SpeechPick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
 import { baseType, jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
-import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } from "@elizaos/cloud"
+import { Deployment, type EnvironmentProfile, IdempotencyKey, offersSpeech, SynthesisBody } from "@elizaos/cloud"
 import { synthesize, timedFrames, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
 import type { Settlement } from "../shared/metering.vibe"
@@ -14,7 +14,6 @@ import { newId } from "../shared/sealing.vibe"
 
 type SpeechSettings = NonNullable<EnvironmentProfile["speech"]>
 
-const uploadLimit = 25 * 1024 * 1024
 const uploadFields: ReadonlyArray<string> = ["audio", "languageCode", "provider"]
 const kilobitsPerSecond: Readonly<Record<string, number>> = { "audio/wav": 1411, "audio/x-wav": 1411, "audio/webm": 96, "audio/ogg": 96 }
 const encoder = new TextEncoder()
@@ -228,13 +227,13 @@ function providerRefusal(failure: SpeechFailure, now: number): Refused {
   }
 }
 
-effect function heldTranscription<R>(context: RouteContext, quote: number, upload: Upload, call: (beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!R, measure: (answer: Transcription) => number) {
+effect function heldTranscription<R>(context: RouteContext, quote: number, operation: PublicInferenceOperation | undefined, call: (beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!R, measure: (answer: Transcription) => number) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, newId()), quote, "transcription")
   const answer = call(effect {
     try ticket.beforeProviderStart
-    if (context.inference?.readOnly?.capacity) try takeProviderCapacity(context.inference, transcriptionOperation(upload))
+    if (operation) try takeProviderCapacity(context.inference, operation)
   }) catch effect (failure) => {
     if (failure instanceof Refused) throw failure
     try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
@@ -376,7 +375,7 @@ effect function readUpload(context: RouteContext, profile: SpeechProfile): Uploa
     when Refused: throw failure;
     default: throw failure.reason._tag === "BodyTooLarge" || failure.reason._tag === "FileTooLarge" ? refused("ContentTooLarge") : refused("InvalidRequest");
   }
-  if (audio !== undefined && audio.bytes.length > uploadLimit) throw refused("ContentTooLarge")
+  if (audio !== undefined && audio.bytes.length > maxSttBodyBytes) throw refused("ContentTooLarge")
   if (audio === undefined) throw refused("InvalidRequest")
   const durationMs = uploadDurationMs(audio.bytes, audio.mimeType)
   if (durationMs === undefined || durationMs <= 0) throw refused("InvalidRequest")
@@ -394,10 +393,16 @@ effect function hear(context: RouteContext): HttpServerResponse.HttpServerRespon
   const settings = try speechSettings()
   const profile = profileOf(settings)
   const upload = try readUpload(context, profile)
+  const offered = settings.operations
+  let operation = context.inference?.readOnly?.capacity || offered ? transcriptionOperation(upload) : undefined
+  if (offered && operation && !offersSpeech(offered, { tag: "RecordedFile", format: operation.operation.slice("transcription/".length) })) {
+    if (!offersSpeech(offered, { tag: "RecordedFile", format: upload.mimeType })) throw refused("InvalidRequest")
+    operation = { provider: "cartesia", operation: "transcription/" + upload.mimeType }
+  }
   const request = { audio: upload.audio, mimeType: upload.mimeType, ...(upload.languageCode === undefined ? {} : { languageCode: upload.languageCode }) }
   const call = prepareTranscription(settings, request) catch effect (failure) => { throw providerRefusal(failure, context.now) }
   const quote = sttCost(profile, upload.durationMs)
-  const heard: Transcription = try heldTranscription(context, quote, upload, call, (answer) => sttMeasured(profile, { tag: "DurationReported", ms: answer.durationMs }, quote))
+  const heard: Transcription = try heldTranscription(context, quote, operation, call, (answer) => sttMeasured(profile, { tag: "DurationReported", ms: answer.durationMs }, quote))
   return HttpServerResponse.jsonUnsafe({
     transcript: heard.transcript,
     duration_ms: heard.durationMs,
@@ -408,5 +413,5 @@ effect function hear(context: RouteContext): HttpServerResponse.HttpServerRespon
 
 export const batchSpeechRoutes: ReadonlyArray<Route> = [
   { method: "POST", path: "/api/v1/voice/tts", auth: "ServiceAccess", area: "BatchSpeechRoutes", rateClass: "StandardRequests", handler: speak },
-  { method: "POST", path: "/api/v1/voice/stt", auth: "ServiceAccess", area: "BatchSpeechRoutes", rateClass: "StandardRequests", maxBodyBytes: uploadLimit, handler: hear }
+  { method: "POST", path: "/api/v1/voice/stt", auth: "ServiceAccess", area: "BatchSpeechRoutes", rateClass: "StandardRequests", maxBodyBytes: maxSttBodyBytes, handler: hear }
 ]

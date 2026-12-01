@@ -27,19 +27,21 @@ import { startFakeServer } from "../test/support/fakes.ts"
 import { openBackupDatabase } from "../test/support/password-backup.ts"
 import { testDatabaseIdentity } from "../test/support/profile.ts"
 import { openRelay } from "../test/support/relay-socket.ts"
-import { workerBindings } from "../test/support/worker.ts"
+import { workerBindings, type WorkerDeployment } from "../test/support/worker.ts"
 
 const packageDir = path.resolve(import.meta.dirname, "..")
 const pagesDir = path.join(packageDir, "dist/pages")
 const entryMain = path.join(packageDir, "dist/worker/entry.mjs")
 const stage = resolveStage({ mode: "test", cwd: packageDir }).stage
 
+const opus = new Uint8Array(Buffer.from("T2dnUwACAAAAAAAAAAB9/1QyAAAAADDJH1MBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAH3/VDIBAAAAan2CxAE8T3B1c1RhZ3MMAAAATGF2ZjYzLjEuMTAxAQAAABwAAABlbmNvZGVyPUxhdmM2My4xLjEwMSBsaWJvcHVzT2dnUwAEuBcAAAAAAAB9/1QyAgAAAOPa5XQHAwMDAwMDA/j//vj//vj//vj//vj//vj//vj//g==", "base64"))
 const resources = new AsyncDisposableStack()
 const profile = { api: "https://api.staging.example.com", web: "https://www.staging.example.com", digest: testDatabaseIdentity }
-let databaseUrl: string
+const transcriptionOnly = { synthesis: false, realtime: false, transcription: ["pcm", "opus"] }
+let partial: Awaited<ReturnType<typeof prepareCachedSpeech>>
 let speech: Awaited<ReturnType<typeof prepareCachedSpeech>>
 
-async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBackupDatabase>>) {
+async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBackupDatabase>>, speechOperations?: WorkerDeployment["speechOperations"]) {
   type Cutoff = { readonly at: number; readonly sessionId: string | undefined; readonly restore: () => Promise<void>; mark: { readonly readAt: number; readonly returnedAt: number } | null }
   let cutoff: Cutoff | undefined
   let holdWrites: Promise<void> | undefined
@@ -100,15 +102,15 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
       })().catch(() => socket.destroy())
     })
   } })
+  const email = speechOperations ? "workerd-transcription@example.test" : "workerd-speech@example.test"
   const { account, access } = await Effect.runPromise(Effect.provide(signInWithProof(database.db, {
-    provider: "email", subject: "workerd-speech@example.test", email: "workerd-speech@example.test",
+    provider: "email", subject: email, email,
   }), SecureRandom.layerWebCrypto))
   const organizationId: unknown = (await database.db.query("SELECT organization_id FROM accounts WHERE key=$1", [account.id])).rows[0]?.organization_id
   if (typeof organizationId !== "string") throw new Error("Fixture account has no organization")
-  await database.db.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',1,1,2,1)")
-  await Effect.runPromise(Effect.provide(addCredits({ organizationId, amount: 2_000_000, requestKey: "workerd-cached-speech" }),
+  await Effect.runPromise(Effect.provide(addCredits({ organizationId, amount: 2_000_000, requestKey: email }),
     storeLayer({ kind: "pg", url: database.databaseUrl })))
-  const bindings = { ...workerBindings({ ...profile, fakeUrl: network.url }), DATABASE_URL: database.databaseUrl,
+  const bindings = { ...workerBindings({ ...profile, fakeUrl: network.url, speechOperations }), DATABASE_URL: database.databaseUrl,
     INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token }
   const headers = { authorization: `Bearer ${access}`, "content-type": "application/json", "cf-connecting-ip": "127.0.0.7" }
   const delayed = new Set<Promise<unknown>>()
@@ -171,7 +173,7 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
       while (work.size > 0) { const batch = [...work]; work.clear(); await Promise.all(batch) }
     },
     async reservations() {
-      const result = await database.db.query("SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits GROUP BY maximum ORDER BY maximum")
+      const result = await database.db.query("SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits WHERE $1=ANY(scopes) GROUP BY maximum ORDER BY maximum", ["org/" + organizationId])
       return Object.fromEntries(result.rows.map((row) => [row.maximum, row.issued]))
     },
     disconnectDatabase() { connected = false; for (const socket of peers) socket.destroy() },
@@ -183,9 +185,10 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
 vitestBeforeAll(async () => {
   const database = await openBackupDatabase()
   resources.defer(database.close)
-  databaseUrl = database.databaseUrl
   await database.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, $2, $3)", [testDatabaseIdentity, "staging", 1])
+  await database.db.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',1,1,2,1)")
   speech = await prepareCachedSpeech(database)
+  partial = await prepareCachedSpeech(database, transcriptionOnly)
 }, 60_000)
 
 vitestAfterAll(async () => { await resources.disposeAsync() })
@@ -198,7 +201,6 @@ const CloudWorkerWorkerdStack = Alchemy.Stack(
   },
   Effect.gen(function* () {
     const assets = hashAssetDirectory(pagesDir)
-    const bindings = workerBindings(profile)
     const worker = yield* Cloudflare.Worker("ElizaCloudApi", {
       main: entryMain,
       bundle: false,
@@ -212,10 +214,7 @@ const CloudWorkerWorkerdStack = Alchemy.Stack(
         runWorkerFirst: true,
       },
       workersDev: true,
-      env: {
-        ...bindings,
-        DATABASE_URL: databaseUrl,
-      },
+      env: partial.bindings,
     })
     const cached = yield* Cloudflare.Worker("ElizaCachedCloudApi", {
       main: entryMain,
@@ -238,7 +237,7 @@ const stack = beforeAll(deploy(CloudWorkerWorkerdStack))
 afterAll(destroy(CloudWorkerWorkerdStack))
 
 test(
-  'serves health, public service document, sign-in methods, and static checkout outcome inside local workerd (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")',
+  'serves health, public service document, sign-in methods, and constrained recording formats inside local workerd (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises")',
   Effect.gen(function* () {
     const outputs = yield* stack
     expect(outputs?.url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/)
@@ -300,6 +299,32 @@ test(
     )
     expect(receipt.ok).toBe(true)
     expect(receipt.probes).toHaveLength(5)
+    yield* Effect.promise(async () => {
+      const service = await (await fetch(url + "/api/public/service")).json()
+      expect(service.service.speech).toEqual({ ...transcriptionOnly, maximumUploadBytes: 25 * 1024 * 1024 })
+      await partial.standing()
+      for (const route of ["tts", "speech/consent", "speech/session"]) {
+        const response = await fetch(url + "/api/v1/voice/" + route, { method: "POST", headers: partial.headers, body: JSON.stringify({ text: "Unavailable", consent: true }) })
+        expect([response.status, (await response.json()).error]).toEqual([404, "capability_unavailable"])
+      }
+      const transcribe = (body: FormData) => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: partial.headers.authorization }, body })
+      const invalid = await transcribe(recordingForm({}, "audio/ogg", opus.slice(0, -1)))
+      expect([invalid.status, (await invalid.json()).error]).toEqual([400, "invalid_request"])
+      const recordings = [() => recordingForm({}), () => recordingForm({}, "audio/ogg", opus)]
+      for (const [index, recording] of recordings.entries()) {
+        const warm = await transcribe(recording())
+        expect(warm.status).toBe(503)
+        await warm.text()
+        await expect.poll(partial.reservations, { timeout: 10_000 }).toHaveProperty("400", 4 * (index + 1))
+      }
+      partial.disconnectDatabase()
+      for (const recording of recordings) await partial.withOneRead(async () => {
+        const heard = await transcribe(recording())
+        expect(heard.status).toBe(200)
+        expect(await heard.text()).toContain(spokenTranscript)
+      })
+      expect(partial.voice.connections).toHaveLength(0)
+    })
   }),
 )
 
@@ -331,7 +356,6 @@ test('streams chat and batch speech with one read while writes wait, and starts 
         if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
         return { sessionId, token, relay: await openRelay(url, sessionId) }
       }
-      const opus = new Uint8Array(Buffer.from("T2dnUwACAAAAAAAAAAB9/1QyAAAAADDJH1MBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAH3/VDIBAAAAan2CxAE8T3B1c1RhZ3MMAAAATGF2ZjYzLjEuMTAxAQAAABwAAABlbmNvZGVyPUxhdmM2My4xLjEwMSBsaWJvcHVzT2dnUwAEuBcAAAAAAAB9/1QyAgAAAOPa5XQHAwMDAwMDA/j//vj//vj//vj//vj//vj//vj//g==", "base64"))
       const transcribe = (body: FormData) => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body, signal })
       const requests = [
         () => fetch(url + "/api/v1/chat/completions", { method: "POST", headers: speech.headers, body: JSON.stringify({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }), signal }),

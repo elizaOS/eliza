@@ -1,5 +1,5 @@
-// spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"
-import type { EnvironmentProfile } from "@elizaos/cloud"
+// spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
+import { offersSpeech, type EnvironmentProfile } from "@elizaos/cloud"
 import { audioTypes } from "../../gen/cloud__services__speech.effect.vibe"
 import { providerCapacityRemaining } from "../../gen/cloud__shared__metering.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
@@ -119,11 +119,16 @@ export function missingPublicSupplierLimits(encoded: string | undefined, setting
     }
   }
   if (settings.speech) {
-    for (const model of settings.speech.tts.modelIds) for (const voice of settings.speech.tts.voiceIds) {
-      operations.push({ provider: "cartesia", operation: "synthesis/" + model + "/" + voice })
+    const offered = settings.speech.operations
+    if (offersSpeech(offered, { tag: "SpokenReply" })) {
+      for (const model of settings.speech.tts.modelIds) for (const voice of settings.speech.tts.voiceIds) {
+        operations.push({ provider: "cartesia", operation: "synthesis/" + model + "/" + voice })
+      }
     }
-    for (const mime of [...audioTypes, "pcm", "opus"]) operations.push({ provider: "cartesia", operation: "transcription/" + mime })
-    operations.push({ provider: "cartesia", operation: "realtime-window" })
+    const formats = offered?.transcription ?? [...audioTypes, "pcm", "opus"]
+    for (const format of formats) operations.push({ provider: "cartesia", operation: "transcription/" + format })
+    if (formats.includes("opus") && !config.batchMicrosPerSecond || formats.includes("pcm") && !(config.batchMicrosPerSecond ?? config.pcmBatchMicrosPerSecond)) unroutable.push("cartesia/transcription per-second price")
+    if (offersSpeech(offered, { tag: "LiveConversation" })) operations.push({ provider: "cartesia", operation: "realtime-window" })
   }
   operations.push({ provider: "cloudflare", operation: "clef" })
   return unroutable.concat(operations.filter((op) => {
