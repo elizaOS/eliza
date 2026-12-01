@@ -3,23 +3,31 @@
   "version": "4.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "description": "Account-scoped Telegram Bot API transport.",
+  "description": "Telegram: the Bot API transport, and the owner's own user account over MTProto with its routes, actions and notices.",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
+    "test": "vitest run",
     "typecheck": "vibelang --noEmit -p ."
   },
   "dependencies": {
+    "@elizaos/agent-host": "workspace:*",
     "@elizaos/core": "workspace:*",
     "@elizaos/core-node": "workspace:*",
+    "@elizaos/plugin-telegram-client": "workspace:*",
+    "@fuman/net": "0.0.23",
+    "@mtcute/core": "0.32.8",
     "effect": "4.1.1",
     "telegraf": "4.16.3",
     "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {
+    "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "0.0.13"
+    "vibelang": "0.0.13",
+    "vibestack": "workspace:*",
+    "vitest": "catalog:"
   },
   "exports": {
     ".": {

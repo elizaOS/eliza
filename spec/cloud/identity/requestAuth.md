@@ -318,18 +318,18 @@ decision carries complimentary approval only for the verified account that
 owns the direct grant. That approval skips the organization plan counter
 on chat and speech routes. The ingress and credential counters still run. An opaque
 credential with no decision yet receives a retry while a background check
-loads its account, funding and prices. The authorization deadline is the
-earlier of credential expiry and 60 seconds after its authoritative
-observation. A revoked credential can remain admissible until that deadline
-if refresh is delayed. Admission and each new speech window check the
-deadline at their current time. The provider boundary checks it again
-after awaiting the dispatch record and other preparation. A request cannot
-start new provider work at or after that deadline. Open speech connections
-also check their latest authoritative credential observation before sending
-new audio or text. Window admission and background monitoring supply those
-observations. An older observation cannot replace a newer one, and a
-refusal for the session is final. Control messages can finish or cancel
-earlier admitted work. A decision at least one second old starts a coalesced
+loads its account, funding and prices. In deployments that reserve funds
+before dispatch, authorization expires at the earlier of credential expiry
+and 60 seconds after its authoritative observation. Read-only deployments
+use the verified credential and funding deadlines described below. A revoked credential can remain admissible until that deadline
+if refresh is delayed. Admission and each new speech window check the deadline
+at their current time. The provider boundary checks it again after preparation
+and any required dispatch record. At the deadline no new provider work starts.
+Open speech connections check the latest credential observation before
+sending new audio or text. An older observation cannot replace a newer one,
+and a refusal for the session is final. Control messages may finish or cancel
+earlier work. When the applicable rate checks pass, a decision at least one
+second old schedules a coalesced
 refresh. Issuance can request immediate
 refresh so that a new credential can replace an earlier refusal. Only an
 observation for the exact credential at or before the current time can
@@ -372,4 +372,30 @@ pure def lawProviderStartRequiresBothDeadlines(checkedAt: Millis, expiresAt: Mil
 pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, checkedAt: Millis, now: Millis): bool =
   (cacheCourse(found, checkedAt, now) != WaitForRefresh) iff
     (found and checkedAt <= now and now - checkedAt < cacheMaxAgeMs)
+```
+
+### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
+
+The public Eliza, Alpha and Grace inference Workers check a credential, its current permissions,
+observed rate counters and known replay state in a single read-only cache request.
+An eligible call dispatches without reserving funds. Concurrent requests can both
+dispatch, and a Worker that terminates before saving the outcome can lose its charge.
+The caller can consume every provider byte while all cache writes and SQL are pending.
+A missing decision asks for a retry while credentials and funding are verified.
+A verified account can return after idle time until its credential, plan or allowance
+expires. A refresh shortens only the observed record to a minute, and a successful
+fenced check replaces it. A cache that cannot accept writes still enforces hard expiry.
+
+```quint
+pure def readOnlyCacheCourse(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): CacheCourse =
+  if (not(found) or checkedAt > now or now >= validUntil) WaitForRefresh
+  else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
+  else UseCurrent
+pure def readOnlyProviderInputAllowed(prior: ProviderObservation, now: Millis): bool = match prior {
+  | LiveProviderObservation(observed) => readOnlyCacheCourse(true, observed.checkedAt, observed.expiresAt, now) != WaitForRefresh
+  | _ => false
+}
+pure def lawReadOnlyDecisionExpiresAtItsVerifiedDeadline(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): bool =
+  (readOnlyCacheCourse(found, checkedAt, validUntil, now) != WaitForRefresh) iff
+    (found and checkedAt <= now and now < validUntil)
 ```

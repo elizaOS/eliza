@@ -18,8 +18,10 @@ module node {
     notification: "NotificationStream",
     "view-interact": "ViewInteractStream",
     "voice-transcript": "VoiceTranscriptStream",
+    module: "ModuleStream",
   } satisfies Record<string, StreamName>
   const clientIdPattern = /^[A-Za-z0-9._-]{1,128}$/
+  const moduleStreamPattern = /^[A-Za-z0-9:._-]{1,128}$/
   const errorWindow = 10 * 60_000
 
   type Delivered = Extract<Frame, { tag: "Delivered" }>
@@ -115,8 +117,10 @@ module node {
     }
 
     const publishFromModule: PublishEvent = (stream, payload, clientId) => {
-      if (stream === "view-interact" && clientId !== undefined && clientIdPattern.test(clientId)) {
-        publish("AgentSource", { tag: "ViewInteraction", clientId }, stream, { clientId, frame: payload })
+      if (stream === "view-interact") {
+        if (clientId !== undefined && clientIdPattern.test(clientId)) publish("AgentSource", { tag: "ViewInteraction", clientId }, stream, { clientId, frame: payload })
+      } else if (!Object.hasOwn(streams, stream) && moduleStreamPattern.test(stream)) {
+        publish("AgentSource", { tag: "ModuleEvent" }, "module", { stream, payload })
       }
     }
 

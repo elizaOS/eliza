@@ -213,12 +213,12 @@ export function redactSensitiveMatch(
     return masked
   }
 
-  const tailIndex = match.length - token.length
-  if (tailIndex > 0 && match.startsWith(token, tailIndex)) {
-    return `${keepHead(match, tailIndex)}${masked}`
+  const lastIndex = match.lastIndexOf(token)
+  if (lastIndex >= 0) {
+    return `${keepHead(match, lastIndex)}${masked}${match.slice(lastIndex + token.length)}`
   }
 
-  return match.replace(token, () => masked)
+  return masked
 }
 
 export function replaceSensitiveMatches(

@@ -1,21 +1,28 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
 import { once } from "node:events"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
+import { createConnection, createServer, type Socket } from "node:net"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Test from "@alchemy.run/test/Vitest"
 import * as Alchemy from "alchemy"
 import { SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
-import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect } from "vitest"
+import * as ManagedRuntime from "effect/ManagedRuntime"
+import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect, test as vitestTest } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
 import { addCredits } from "../dist/src/billing/funds.js"
 import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
-import { storeLayer } from "../dist/src/store/store.js"
-import { cachedCloudWorker } from "../dist/src/worker.js"
+import type { ObservedInferenceGrant } from "../dist/src/services/inference-admission.js"
+import { publicInferenceCapacity, reconcilePublicPermit, requirePublicInferenceCapacity } from "../dist/src/services/public-inference-capacity.js"
+import { Store, storeLayer } from "../dist/src/store/store.js"
+import { readOnlyCloudWorker } from "../dist/src/worker.js"
 import { warmCredential } from "../dist/src/worker/canonical.js"
 import { serveInferenceCache } from "../test/support/database.ts"
-import { speechFake } from "../test/support/fake-speech.ts"
+import { llmFake } from "../test/support/llm-fake.ts"
+import { oneSecondWav, recordingForm } from "../test/support/recording.ts"
+import { speechFake, spokenTranscript, synthesizedAudio } from "../test/support/fake-speech.ts"
 import { startFakeServer } from "../test/support/fakes.ts"
 import { openBackupDatabase } from "../test/support/password-backup.ts"
 import { testDatabaseIdentity } from "../test/support/profile.ts"
@@ -33,24 +40,47 @@ let databaseUrl: string
 let speech: Awaited<ReturnType<typeof prepareCachedSpeech>>
 
 async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBackupDatabase>>) {
-  type Cutoff = { readonly at: number; readonly sessionId: string | undefined; readonly restore: () => Promise<void>; mark: { readonly committedAt: number; readonly returnedAt: number } | null }
+  type Cutoff = { readonly at: number; readonly sessionId: string | undefined; readonly restore: () => Promise<void>; mark: { readonly readAt: number; readonly returnedAt: number } | null }
   let cutoff: Cutoff | undefined
-  const cache = await serveInferenceCache(async (args, result) => {
+  let holdWrites: Promise<void> | undefined
+  let lookups = 0
+  let connected = true
+  const peers = new Set<Socket>()
+  const upstream = new URL(database.databaseUrl)
+  const upstreamPort = Number(upstream.port)
+  const proxy = createServer((client) => {
+    if (!connected) { client.destroy(); return }
+    const server = createConnection({ host: upstream.hostname, port: upstreamPort })
+    peers.add(client)
+    client.on("close", () => { peers.delete(client); server.destroy() })
+    client.on("error", () => server.destroy())
+    server.on("error", () => client.destroy())
+    client.pipe(server).pipe(client)
+  })
+  proxy.listen(0, "127.0.0.1")
+  await once(proxy, "listening")
+  resources.defer(async () => {
+    for (const socket of peers) socket.destroy()
+    await new Promise<void>((done) => proxy.close(() => done()))
+  })
+  const address = proxy.address()
+  if (!address || typeof address === "string") throw new Error("Missing fixture SQL address")
+  upstream.port = String(address.port)
+  const cache = await serveInferenceCache((name) => {
+    if (name === "EVAL_RO") lookups++
+    else if (holdWrites) return holdWrites
+  }, async (args) => {
     const armed = cutoff
-    if (armed?.sessionId === undefined || args[0] !== "EVAL" || args[2] !== 9 || result !== "fresh" ||
-        typeof args[9] !== "string" || !args[9].includes(":usage:call:") || !args[9].includes(armed.sessionId) ||
-        typeof args[12] !== "string") return
-    const terms: unknown = JSON.parse(args[12])
-    if (typeof terms !== "object" || terms === null || !("opening" in terms) || terms.opening !== "first") return
-    const committedAt = Date.now()
+    if (!armed?.sessionId || args[0] !== "EVAL_RO" || typeof args[6] !== "string" || !args[6].endsWith("speech:socket:" + armed.sessionId)) return
+    const readAt = Date.now()
     await Effect.runPromise(Effect.sleep(Math.max(0, armed.at + 16 - Date.now())))
-    armed.mark = { committedAt, returnedAt: Date.now() }
+    armed.mark = { readAt, returnedAt: Date.now() }
   })
   resources.defer(cache.close)
   const network = await startFakeServer()
   resources.defer(network.close)
   const voice = speechFake()
-  const dispatched: number[] = []
+  const receiptsAtProviderStart: number[] = []
   async function redis(...args: string[]): Promise<unknown> {
     const answer = await fetch(cache.url, { method: "POST", headers: { authorization: `Bearer ${cache.token}` },
       body: JSON.stringify(args), signal: AbortSignal.timeout(2500) })
@@ -58,13 +88,14 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     const result: { readonly result: unknown } = await answer.json()
     return result.result
   }
+  const llm = llmFake()
+  network.mount("/llm/", llm.handler)
   voice.install({ ...network, upgrade(prefix, handler) {
     network.upgrade(prefix, (request, socket, head) => {
       void (async () => {
         const keys = await redis("KEYS", "*usage:call:*")
-        if (!Array.isArray(keys) || !keys.every((key): key is string => typeof key === "string")) throw new Error("Redis returned invalid receipt keys")
-        const states = await Promise.all(keys.map((key) => redis("HGET", key, "state")))
-        dispatched.push(states.filter((state) => state === "dispatched").length)
+        if (!Array.isArray(keys)) throw new Error("Redis returned invalid receipt keys")
+        receiptsAtProviderStart.push(keys.length)
         handler(request, socket, head)
       })().catch(() => socket.destroy())
     })
@@ -81,7 +112,7 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token }
   const headers = { authorization: `Bearer ${access}`, "content-type": "application/json", "cf-connecting-ip": "127.0.0.7" }
   const delayed = new Set<Promise<unknown>>()
-  const warm = cachedCloudWorker()
+  const warm = readOnlyCloudWorker()
   const warming = await warm.fetch(new Request(`${profile.api}/api/v1/models`, { headers }), bindings, {
     waitUntil(work) { delayed.add(work) },
   })
@@ -90,7 +121,7 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   await Promise.all(delayed)
   const credential = inferenceCredential(headers.authorization)
   if (credential?.kind !== "session") throw new Error("Expected the warmed session credential")
-  const grantPattern = `*:grants:*:credential:session:${credential.digest}`
+  const grantPattern = `*:grants:*:observed:credential:session:${credential.digest}`
   async function observeNextCutoff(sessionId?: string): Promise<Cutoff> {
     const holdDispatch = sessionId !== undefined
     const keys = await redis("KEYS", grantPattern)
@@ -99,27 +130,31 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     const raw = await redis("GET", key)
     if (typeof raw !== "string") throw new Error("Expected an encoded session grant")
     const entry: unknown = JSON.parse(raw)
-    if (typeof entry !== "object" || entry === null || !("checkedAt" in entry)) throw new Error("Expected an observed session grant")
+    if (!entry || typeof entry !== "object" || !("decision" in entry) || !entry.decision || typeof entry.decision !== "object" ||
+        !("grant" in entry.decision) || !entry.decision.grant || typeof entry.decision.grant !== "object") throw new Error("Expected an allowed session grant")
     const at = Date.now() + (holdDispatch ? 1700 : 3000)
-    await redis("SET", key, JSON.stringify({ ...entry, checkedAt: at - 60_000 }))
+    await redis("SET", key, JSON.stringify({ ...entry, decision: { ...entry.decision, grant: { ...entry.decision.grant, expiresAt: at } } }))
     const observed: Cutoff = { at, sessionId, mark: null, restore: async () => { await redis("SET", key, raw) } }
     cutoff = holdDispatch ? observed : undefined
     return observed
   }
-  async function settlements(sessionId: string): Promise<ReadonlyArray<unknown>> {
-    const keys = await redis("KEYS", "*:usage:call:*" + sessionId + "*")
-    if (!Array.isArray(keys) || !keys.every((key): key is string => typeof key === "string")) throw new Error("Redis returned invalid receipt keys")
-    return Promise.all(keys.map(async (key) => {
-      const encoded = await redis("HGET", key, "settlement")
-      const outcome: unknown = typeof encoded === "string" ? JSON.parse(encoded) : null
-      return outcome
-    }))
+  async function withOneRead(journey: () => Promise<void>) {
+    const release = Promise.withResolvers<void>()
+    const before = lookups
+    holdWrites = release.promise
+    try {
+      await journey()
+      expect(lookups - before).toBe(1)
+    } finally {
+      holdWrites = undefined
+      release.resolve()
+    }
   }
   async function signOut(): Promise<number> {
     const response = await warm.fetch(new Request(`${profile.api}/api/v1/auth/logout`, { method: "POST", headers }), bindings)
     await response.text()
     const pending = new Set<Promise<unknown>>()
-    warmCredential(bindings, access, { waitUntil(work) { pending.add(work) } })
+    warmCredential(bindings, access, { waitUntil(work) { pending.add(work) } }, true)
     while (pending.size > 0) {
       const batch = [...pending]
       pending.clear()
@@ -127,8 +162,22 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     }
     return response.status
   }
-  return { bindings: { ...bindings, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" },
-    headers, dispatched, voice, observeNextCutoff, settlements, signOut }
+  const spendLimits = { globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cartesia: 50_000 },
+    batchMicrosPerSecond: 400, maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cartesia: { "synthesis/model-1/voice-1": 300, "transcription/pcm": 400, "transcription/opus": 400, "realtime-window": 500 } } }
+  return { bindings: { ...bindings, DATABASE_URL: upstream.href, PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify(spendLimits) },
+    async standing() {
+      const work = new Set<Promise<unknown>>()
+      warmCredential(bindings, access, { waitUntil(promise) { work.add(promise) } }, true)
+      while (work.size > 0) { const batch = [...work]; work.clear(); await Promise.all(batch) }
+    },
+    async reservations() {
+      const result = await database.db.query("SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits GROUP BY maximum ORDER BY maximum")
+      return Object.fromEntries(result.rows.map((row) => [row.maximum, row.issued]))
+    },
+    disconnectDatabase() { connected = false; for (const socket of peers) socket.destroy() },
+
+    headers, receiptsAtProviderStart, voice, observeNextCutoff, withOneRead, signOut,
+    receiptKeys: (sessionId: string) => redis("KEYS", "*usage:call:*" + sessionId + "*") }
 }
 
 vitestBeforeAll(async () => {
@@ -255,12 +304,13 @@ test(
 )
 
 
-test('accepts installed and direct speech consent offline and starts providers only before the authorization deadline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")',
+test('streams chat and batch speech with one read while writes wait, and starts live speech within its authorization deadline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")',
   Effect.gen(function* () {
     const url = (yield* stack)?.cachedUrl
     if (!url) throw new Error("Missing cached workerd URL")
     yield* Effect.promise(async () => {
-      const signal = AbortSignal.timeout(25_000)
+      const signal = AbortSignal.timeout(45_000)
+      await speech.standing()
       const models = await fetch(`${url}/api/v1/models`, { headers: speech.headers, signal })
       expect(models.status).toBe(200)
       await models.text()
@@ -281,6 +331,37 @@ test('accepts installed and direct speech consent offline and starts providers o
         if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
         return { sessionId, token, relay: await openRelay(url, sessionId) }
       }
+      const opus = new Uint8Array(Buffer.from("T2dnUwACAAAAAAAAAAB9/1QyAAAAADDJH1MBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAH3/VDIBAAAAan2CxAE8T3B1c1RhZ3MMAAAATGF2ZjYzLjEuMTAxAQAAABwAAABlbmNvZGVyPUxhdmM2My4xLjEwMSBsaWJvcHVzT2dnUwAEuBcAAAAAAAB9/1QyAgAAAOPa5XQHAwMDAwMDA/j//vj//vj//vj//vj//vj//vj//g==", "base64"))
+      const transcribe = (body: FormData) => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body, signal })
+      const requests = [
+        () => fetch(url + "/api/v1/chat/completions", { method: "POST", headers: speech.headers, body: JSON.stringify({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }), signal }),
+        () => fetch(url + "/api/v1/voice/tts", { method: "POST", headers: speech.headers, body: JSON.stringify({ text: "Read this aloud" }), signal }),
+        () => transcribe(recordingForm({})),
+        () => transcribe(recordingForm({}, "audio/ogg", opus)),
+      ]
+      const disguised = oneSecondWav()
+      new DataView(disguised.buffer).setUint32(28, 3_200_000, true)
+      const unsupported = await fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}, "audio/wav", disguised), signal })
+      expect(unsupported.status).toBe(503)
+      await unsupported.text()
+      const incomplete = await transcribe(recordingForm({}, "audio/ogg", opus.slice(0, -1)))
+      expect(incomplete.status).toBe(503)
+      await incomplete.text()
+      expect(await speech.reservations()).toEqual({})
+      for (const [index, issue] of requests.entries()) {
+        const denied = await issue()
+        expect(denied.status).toBe(503)
+        await denied.text()
+        await expect.poll(speech.reservations, { timeout: 10_000 }).toHaveProperty(String([200, 300, 400, 400][index]), index === 3 ? 8 : 4)
+      }
+      const cold = await open({ consent: true })
+      try {
+        cold.relay.send({ t: "hello", token: cold.token, errorReasons: true, extend: true })
+        await cold.relay.until((frame) => frame.kind === "close")
+        expect(speech.voice.connections).toHaveLength(0)
+      } finally { cold.relay.close() }
+      await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 8, 500: 4 })
+      speech.disconnectDatabase()
       const { relay, token } = await open({ consent: true })
       const liveCutoff = await speech.observeNextCutoff()
       try {
@@ -288,8 +369,8 @@ test('accepts installed and direct speech consent offline and starts providers o
         const received = await Promise.race([relay.until((frame) => frame.kind === "text" && frame.frame.t === "ready"),
           once(signal, "abort").then(() => { throw new Error("Timed out waiting for speech relay") })])
         const ready = received.some((frame) => frame.kind === "text" && frame.frame.t === "ready")
-        expect({ ready, dispatched: speech.dispatched, providers: speech.voice.connections.length })
-          .toEqual({ ready: true, dispatched: [2, 2], providers: 2 })
+        expect({ ready, receiptsAtProviderStart: speech.receiptsAtProviderStart, providers: speech.voice.connections.length })
+          .toEqual({ ready: true, receiptsAtProviderStart: [0, 0], providers: 2 })
         relay.send({ t: "prepare", id: "before-cutoff" })
         relay.send({ t: "tts", id: "before-cutoff", text: "Allowed before the cutoff", flush: true })
         await expect.poll(() => speech.voice.ttsMessages.length, { timeout: 1000 }).toBeGreaterThan(0)
@@ -317,15 +398,32 @@ test('accepts installed and direct speech consent offline and starts providers o
         expired.relay.send({ t: "hello", token: expired.token, errorReasons: true, extend: true })
         const frames = await Promise.race([expired.relay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready")),
           once(signal, "abort").then(() => { throw new Error("Timed out waiting for the expired speech relay") })])
-        expect(cutoff.mark?.committedAt).toBeLessThan(cutoff.at)
+        expect(cutoff.mark?.readAt).toBeLessThan(cutoff.at)
         expect(cutoff.mark?.returnedAt).toBeGreaterThanOrEqual(cutoff.at)
         expect(frames).toEqual([{ kind: "text", frame: { t: "error", code: "unavailable" } }, { kind: "close", code: 1008 }])
         expect(speech.voice.connections).toHaveLength(2)
-        await expect.poll(() => speech.settlements(expired.sessionId), { timeout: 4000 })
-          .toEqual([{ kind: "known", actual: 0 }, { kind: "known", actual: 0 }])
+        expect(await speech.receiptKeys(expired.sessionId)).toEqual([])
       } finally {
         expired.relay.close()
         await cutoff?.restore()
+      }
+      const json = (body: object) => ({ method: "POST", headers: speech.headers, body: JSON.stringify(body), signal })
+      await speech.withOneRead(async () => {
+        const chat = await fetch(`${url}/api/v1/chat/completions`, json({ model: "test-chat", stream: true, messages: [{ role: "user", content: "Hello" }] }))
+        expect(chat.status).toBe(200)
+        expect(await chat.text()).toContain("data: [DONE]")
+      })
+      await speech.withOneRead(async () => {
+        const audio = await fetch(`${url}/api/v1/voice/tts`, json({ text: "Read this aloud" }))
+        expect(audio.status).toBe(200)
+        expect(new Uint8Array(await audio.arrayBuffer())).toEqual(synthesizedAudio)
+      })
+      for (const body of [recordingForm({}), recordingForm({}, "audio/ogg", opus)]) {
+        await speech.withOneRead(async () => {
+          const heard = await transcribe(body)
+          expect(heard.status).toBe(200)
+          expect(await heard.text()).toContain(spokenTranscript)
+        })
       }
       const readEnd = (session: Awaited<ReturnType<typeof open>>) => Promise.race([
         session.relay.until((frame) => frame.kind === "close"),
@@ -337,10 +435,10 @@ test('accepts installed and direct speech consent offline and starts providers o
         const revoked = await send(`session/${ended.sessionId}/revoke`, {})
         expect([revoked.status, await revoked.json()]).toEqual([200, { revoked: true }])
         ended.relay.send({ t: "hello", token: ended.token, errorReasons: true, extend: true })
-        expect.soft({ frames: await readEnd(ended), connections: speech.voice.connections.length - before, settlements: await speech.settlements(ended.sessionId) }).toEqual({
+        expect.soft({ frames: await readEnd(ended), connections: speech.voice.connections.length - before, receipts: await speech.receiptKeys(ended.sessionId) }).toEqual({
           frames: [{ kind: "text", frame: { t: "error", code: "closed" } }, { kind: "close", code: 4410 }],
           connections: 0,
-          settlements: [],
+          receipts: [],
         })
       } finally { ended.relay.close() }
       const signedOut = await open({ consent: true })
@@ -351,12 +449,64 @@ test('accepts installed and direct speech consent offline and starts providers o
         expect(revoked.status).toBe(401)
         await revoked.text()
         signedOut.relay.send({ t: "hello", token: signedOut.token, errorReasons: true, extend: true })
-        expect({ frames: await readEnd(signedOut), connections: speech.voice.connections.length - before, settlements: await speech.settlements(signedOut.sessionId) }).toEqual({
+        expect({ frames: await readEnd(signedOut), connections: speech.voice.connections.length - before, receipts: await speech.receiptKeys(signedOut.sessionId) }).toEqual({
           frames: [{ kind: "text", frame: { t: "error", code: "unauthorized" } }, { kind: "close", code: 4401 }],
           connections: 0,
-          settlements: [],
+          receipts: [],
         })
       } finally { signedOut.relay.close() }
     })
   }),
 )
+
+vitestTest('concurrent public issuers retain lost work and reconcile each paid attempt (spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation")', async () => {
+  const runtime = ManagedRuntime.make(storeLayer({ kind: "pglite", file: undefined }))
+  try {
+    const schema = await readFile(path.join(packageDir, "src/store/migrations/0134_public_inference_capacity.sql"), "utf8")
+    await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => tx.script(schema))))
+    const env = { PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({ globalMicros: 300, accountMicros: 250, providers: { vendor: 300 },
+      maximumPerCallMicros: { vendor: { "chat/paid": 100 } }, reportedTokenPrices: { vendor: { "chat/paid": { inputPer1K: 100, outputPer1K: 100 } } } }) }
+    requirePublicInferenceCapacity(env)
+    const issuers = ["first-region", "second-region", "restarted"].map((process) => {
+      const issuer = publicInferenceCapacity(env, process, runtime.runPromise)
+      if (!issuer) throw new Error("Public issuer was not installed")
+      return issuer
+    })
+    const remaining = 60_000 - Date.now() % 60_000
+    if (remaining < 10_000) await Effect.runPromise(Effect.sleep(remaining + 1))
+    const checkedAt = Date.now()
+    const expiresAt = checkedAt + 60_000
+    const pending: Array<() => Promise<void>> = []
+    const take = (region: number, owner: string) => {
+      const grant: ObservedInferenceGrant = { caller: { kind: "deviceKey", userId: owner, organizationId: owner, grantKey: owner, credentialScope: "test", expiresAt },
+        checkedAt, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
+        clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0 }
+      return issuers[region].take(grant, { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => pending.push(start))
+    }
+    const drain = async () => { while (pending.length) await Promise.all(pending.splice(0).map((start) => start())) }
+    const total = async () => {
+      const rows = await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => tx.query("SELECT reserved::integer AS amount FROM public_inference_capacity WHERE scope='stage'"))))
+      return rows[0]?.amount ?? 0
+    }
+    expect([take(0, "alice"), take(1, "bob")].every((result) => "_tag" in result)).toBe(true)
+    expect(await total()).toBe(0)
+    await drain()
+    const permits = [take(0, "alice"), take(1, "bob"), take(0, "alice"), take(1, "bob")].filter((result) => "id" in result)
+    expect(new Set(permits.map(({ id }) => id)).size).toBe(3)
+    expect(await total()).toBe(300)
+    expect(take(2, "alice")).toHaveProperty("_tag", "Refused")
+    await drain()
+    expect(take(2, "alice")).toHaveProperty("_tag", "Refused")
+    const receipt = { prompt_tokens: 100, completion_tokens: 100 }
+    permits[0].reportTokens(receipt)
+    expect(await total()).toBe(300)
+    await drain()
+    expect(await total()).toBe(220)
+    await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => reconcilePublicPermit(tx, permits[0].id, 10))))
+    permits[0].reportTokens(receipt)
+    await drain()
+    expect(await total()).toBe(210)
+  } finally {
+    await runtime.dispose()
+  }
+})

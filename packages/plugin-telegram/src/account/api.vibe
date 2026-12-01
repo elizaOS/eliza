@@ -1,0 +1,87 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
+import type { ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
+
+export type SignInAnswer =
+  | { readonly kind: "user"; readonly user: Person; readonly session: string }
+  | { readonly kind: "password"; readonly hint: string }
+  | { readonly kind: "bot" }
+
+export type QrAnswer = SignInAnswer | { readonly kind: "qr"; readonly url: string; readonly expiresAt: number }
+
+export interface SentCode {
+  readonly delivery: string
+  readonly length: number
+  readonly resendAfterSeconds: number
+}
+
+export interface DialogQuery {
+  readonly filter: ChatFilter
+  readonly folderId: number
+  readonly query: string
+  readonly cursor: string
+  readonly limit: number
+}
+
+export interface IncomingUpdate {
+  readonly pts: number
+  readonly message: TelegramMessage
+  readonly kind: ChatKind
+}
+
+export type AccountUpdate =
+  | { readonly kind: "message"; readonly update: IncomingUpdate }
+  | { readonly kind: "changed"; readonly chat: string }
+  | { readonly kind: "read"; readonly chat: string }
+
+export interface CatchUp {
+  readonly pts: number
+}
+
+export interface TelegramTrouble {
+  readonly code: string
+  readonly seconds: number
+}
+
+export interface TelegramUserApi {
+  sendCode(phone: string, signal: AbortSignal): Promise<SentCode>
+  resendCode(signal: AbortSignal): Promise<SentCode>
+  signIn(code: string, signal: AbortSignal): Promise<SignInAnswer>
+  checkPassword(password: string, signal: AbortSignal): Promise<SignInAnswer>
+  qr(resume: boolean, signal: AbortSignal): Promise<QrAnswer>
+  cancelLogin(): Promise<void>
+  restore(session: string, signal: AbortSignal): Promise<SignInAnswer>
+  logOut(): Promise<void>
+  close(): Promise<void>
+  forget(): Promise<void>
+  trouble(cause: unknown): TelegramTrouble
+  chats(query: DialogQuery, signal: AbortSignal): Promise<ChatPage>
+  chat(chat: string, signal: AbortSignal): Promise<TelegramChat | undefined>
+  history(chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<MessagePage>
+  search(text: string, chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<SearchPage>
+  send(chat: string, text: string, key: string, replyTo: number, signal: AbortSignal): Promise<TelegramMessage>
+  findSent(chat: string, text: string, after: number, signal: AbortSignal): Promise<TelegramMessage | undefined>
+  edit(chat: string, message: number, text: string, signal: AbortSignal): Promise<TelegramMessage>
+  remove(chat: string, messages: readonly number[], signal: AbortSignal): Promise<void>
+  react(chat: string, message: number, emoji: string, signal: AbortSignal): Promise<TelegramMessage>
+  markRead(chat: string, upTo: number, signal: AbortSignal): Promise<{ readonly unread: number; readonly readUpTo: number }>
+  mute(chat: string, muteUntil: number, signal: AbortSignal): Promise<number>
+  resolve(name: string, signal: AbortSignal): Promise<{ readonly person: Person; readonly chat: string } | undefined>
+  contacts(signal: AbortSignal): Promise<readonly Person[]>
+  catchUp(signal: AbortSignal): Promise<CatchUp>
+  listen(receive: (update: AccountUpdate) => void): Promise<() => void>
+}
+
+export function troubleOf(cause: unknown): TelegramTrouble {
+  if (typeof cause === "object" && cause !== null && "text" in cause && typeof cause.text === "string") {
+    const seconds = "seconds" in cause && typeof cause.seconds === "number" ? cause.seconds : 0
+    const flood = /^FLOOD_WAIT_(\d+)$/.exec(cause.text)
+    if (flood !== null) return { code: "FLOOD_WAIT", seconds: Number(flood[1]) }
+    if (cause.text === "FLOOD_WAIT_%d") return { code: "FLOOD_WAIT", seconds }
+    if (cause.text === "TIMEOUT") return { code: "UNREACHABLE", seconds: 0 }
+    return { code: cause.text, seconds: 0 }
+  }
+  if (typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string") return { code: cause.code, seconds: 0 }
+  return { code: "UNREACHABLE", seconds: 0 }
+}
+
+export const revokedCodes: ReadonlySet<string> = new Set(["AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED", "USER_DEACTIVATED", "USER_DEACTIVATED_BAN", "AUTH_KEY_INVALID"])

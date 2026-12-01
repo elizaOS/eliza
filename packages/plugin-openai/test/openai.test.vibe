@@ -874,6 +874,15 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
 
     const desc = await handleImageDescription(rt, "https://example.com/harbor.jpg")
     assert.deepStrictEqual(desc, { title: "Harbor Dawn", description: "Boats moored at sunrise." })
+    assert.strictEqual(srv.requests.at(-1)?.json?.model, "gpt-6.1-terra")
+
+    const customVisionRt = makeRuntime({
+      OPENAI_API_KEY: "test-key",
+      OPENAI_BASE_URL: srv.endpoint,
+      OPENAI_IMAGE_DESCRIPTION_MODEL: "custom-vision",
+    })
+    await handleImageDescription(customVisionRt, "https://example.com/harbor.jpg")
+    assert.strictEqual(srv.requests.at(-1)?.json?.model, "custom-vision")
     assert.deepStrictEqual(parseImageDescriptionResponse("A book with title: Dune on its cover."), {
       title: "Image Analysis",
       description: "A book with title: Dune on its cover.",

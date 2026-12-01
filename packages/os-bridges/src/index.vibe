@@ -13,6 +13,7 @@ export * from "./bridges/contacts.vibe"
 export * from "./bridges/deep-links.vibe"
 export * from "./bridges/deletion-window.vibe"
 export * from "./bridges/files.vibe"
+export * from "./bridges/launcher-update.vibe"
 export * from "./bridges/location.vibe"
 export * from "./bridges/media.vibe"
 export * from "./bridges/messages.vibe"
@@ -140,6 +141,7 @@ export type {
 export * from "./bridges/definitions/contacts.ts"
 export * from "./bridges/definitions/deep-links.ts"
 export * from "./bridges/definitions/files.ts"
+export * from "./bridges/definitions/launcher-update.ts"
 export * from "./bridges/definitions/location.ts"
 export type {
   AlbumChange,

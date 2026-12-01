@@ -1,8 +1,10 @@
 # Metering
 
-Every paid call (chat inference, batch and realtime speech, maps) runs over
-one hold: the cloud reserves the funding before the call, marks it dispatched before
-the provider is called, and settles it once. Sponsored inference and speech
+For reservation-backed chat, batch and realtime speech, and Maps, the cloud
+reserves funding and marks a hold dispatched before calling the provider.
+It settles that hold once. The public Eliza, Alpha and Grace Workers use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
+for chat and speech. Their calls can share a funding observation and finish
+before the Worker records an outcome. Sponsored inference and speech
 record the provider's cost against the deployment. This spec owns the `Hold` machine
 and the one lost-reply and replay policy; the services keep only validation,
 quote, actual cost and admission order. `billing/funds` and `billing/allowance`
@@ -139,12 +141,12 @@ pure def alwaysHoldSplitsExactly(h: Hold): bool =
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
-### A cached account-funded call dispatches only against funding already held for its organization
+### Durable cache admission requires reserved organization funds for an account-funded call
 
-The database holds allowance and credits before the cache admits an
-account-funded call. Sponsored inference and speech still use dispatch receipts,
-without reserving either source from the account. They use the same open
-funding generation as account-funded calls.
+On deployments with durable reservations, the database holds allowance and
+credits before the cache admits an account-funded call. Sponsored inference and speech still use dispatch receipts,
+without reserving either source from the account. In a deployment that reserves
+funds, these calls use the same open funding generation as account-funded calls.
 Each organization has one active funding lease shared by all its
 credentials. The cache allocates the allowance first for eligible calls,
 keeps every live reservation, and deducts settled charges from those same
@@ -171,10 +173,9 @@ balances agree. Only a fenced lease is released this way.
 The shell binds receipt identity to the original hold or Maps request.
 SQL locks the organization's lease and changes its receipt cursor, balances
 and any Maps hold in the same transaction. The cache reserves and enqueues
-in one durable write. During drain, the shell can also release a prepared
-lease that is proven to have never activated; the model leaves that release
-out. The model below gives the balance and disposition decisions for one
-organization's lease.
+in one durable write. During drain, the shell also releases a prepared lease
+when it verifies the lease never activated. The model below gives the balance
+and disposition decisions for one organization's activated lease.
 
 ```quint
 type EscrowBucket = { granted: Micros, held: Micros, spent: Micros, returned: Micros }
@@ -297,8 +298,8 @@ pure val terminalSequenceValues = Set(0, 1, 2, 4)
 
 ### A call reaches its provider only after its hold is durably marked dispatched
 
-For a cache-backed deployment the durable dispatch record lives in the shared
-cache. It includes the request key, owner, quote, observed lane and, for an
+For deployments that reserve funds in the cache, the durable dispatch record
+lives in the shared cache. It includes the request key, owner, quote, observed lane and, for an
 account-funded call, its exact reservation against a database funding lease.
 The ledger worker consumes the original reservation and outcome idempotently.
 It records the exact quote and charges the delegated funds. The provider
@@ -424,4 +425,29 @@ pure def sweepActionFor(h: Hold, now: Millis): SweepAction =
   else SweepNothing
 pure def canSweep(h: Hold, now: Millis): bool = sweepActionFor(h, now) != SweepNothing
 pure def sweep(h: Hold, now: Millis): Hold = if (sweepActionFor(h, now) == SweepRelease) release(h) else settleUnknown(h)
+```
+
+### Public provider work consumes one locally held permit from a bounded shared reservation
+
+Before the standalone public Worker starts a provider operation, it consumes one
+permit held only by its own isolate. The background issuer reserves the verified
+worst-case supplier cost for that operation against the UTC day's deployment,
+provider, organization and account limits. It also reserves applicable credential
+and plan rate capacity in every minute during which the permit can dispatch.
+Every dimension must fit in the same transaction. A missing supplier ceiling, expired account observation, missing
+permit or unavailable issuer refuses dispatch. Credentials and funding must be
+current within sixty seconds and eligible at dispatch. A permit expires no
+later than its observation, credential, funding or UTC day ends. Unused permits
+lost with an isolate and lost settlements continue to count for the period.
+A surviving isolate can return capacity it proves unused. A measured supplier
+upper bound and money actually collected from the customer can reduce the
+reserved loss once for that physical attempt. A sponsored accounting entry
+collects no customer money, and retries cannot reuse a prior payment.
+
+```quint
+pure def providerCapacityRemaining(ceiling: int, reserved: int, units: int): int =
+  if (ceiling <= reserved or reserved < 0 or units <= 0) 0 else (ceiling - reserved) / units
+pure def lawIssuedProviderCapacityFits(ceiling: int, reserved: int, units: int): bool =
+  (ceiling >= reserved and reserved >= 0 and units > 0) implies
+    reserved + providerCapacityRemaining(ceiling, reserved, units) * units <= ceiling
 ```

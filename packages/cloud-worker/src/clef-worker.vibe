@@ -1,6 +1,6 @@
 // spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
 import type { InferenceRuntime } from "./services/inference-runtime.vibe"
-import { cachedGrantRefusal, type ObservedInferenceGrant } from "./services/inference-admission.vibe"
+import { cachedGrantRefusal, type ObservedInferenceDecision, type ObservedInferenceGrant } from "./services/inference-admission.vibe"
 import { inferenceCredential } from "./http/request-auth.vibe"
 import { refusalResponse, refused, Refused } from "./http/refusal.vibe"
 import { browserNativeRegistration, type NativeRegistryEnv } from "./native-registry.vibe"
@@ -189,6 +189,31 @@ async function cachedQuota(runtime: InferenceRuntime, grant: ObservedInferenceGr
   throw new Error("unrecognized Clef quota result")
 }
 
+const recordDecision = `
+for i=1,2 do
+  if redis.call("INCR", KEYS[i]) == 1 then redis.call("PEXPIRE", KEYS[i], ARGV[i]) end
+end
+return 1`
+
+async function observedQuota(runtime: InferenceRuntime, defer: NonNullable<InferenceRuntime["readOnly"]>["defer"], decision: Extract<ObservedInferenceDecision, {kind: "allowed"}>): Promise<Scope> {
+  const { grant, clef } = decision
+  const denied = cachedGrantRefusal(grant, Date.now(), true)
+  if (denied !== undefined) throw denied
+  if (!clef) throw new Error("Clef quota unavailable")
+  const daily = decisionDailyLimit(grant.clefFunding)
+  const extra = decisionContinuationLimit(grant.clefFunding.tag === "SubscribedDecisionFunding" ? grant.clefFunding.rpm : 0)
+  if (clef.account >= decisionAccountLimit.limit) throw new RateLimited()
+  const continuing = clef.organization >= daily.limit
+  if (continuing && extra.limit === 0) throw new DecisionLimited({ scope: "organization-day" })
+  if (continuing && clef.continuation >= extra.limit) throw new DecisionLimited({ scope: "subscription-minute" })
+  const scope = continuing ? extra : daily
+  const prefix = runtime.cache.prefix
+  defer(async () => { await runtime.cache.command(["EVAL", recordDecision, 2,
+    prefix + decisionAccountLimit.name + ":" + grant.caller.userId, prefix + scope.name + ":" + grant.caller.organizationId,
+    decisionAccountLimit.windowMs, scope.windowMs]) })
+  return continuing ? "subscription-minute" : "organization-day"
+}
+
 export async function cachedClefRequest(request: Request, env: ClefEnv & NativeRegistryEnv, runtime: InferenceRuntime): Promise<Response> {
   const header = request.headers.get("authorization")
   const cookie = header === null ? readCookie(request, accessCookie) : null
@@ -196,11 +221,11 @@ export async function cachedClefRequest(request: Request, env: ClefEnv & NativeR
   const credential = inferenceCredential(authorization)
   const unknown = () => HttpServerResponse.toWeb(refusalResponse(refused("AuthenticationRequired", "CredentialUnknown").refusal, Date.now()))
   if (!credential || credential.kind !== (header === null ? "session" : "deviceKey")) return unknown()
-  const decision = await runtime.admit(authorization)
+  const decision = await runtime.admit(authorization, runtime.readOnly ? { clef: true } : undefined)
   if (decision.kind === "denied") return HttpServerResponse.toWeb(refusalResponse(decision.refusal, Date.now()))
   const grant = decision.grant
   if (credential.kind === "deviceKey" && (!grant.deviceClientId || grant.deviceClientId !== browserNativeRegistration(env)?.clientId)) return unknown()
-  return answerDecision(request, env, grant.caller.userId, () => cachedQuota(runtime, grant), grant)
+  return answerDecision(request, env, grant.caller.userId, () => runtime.readOnly ? observedQuota(runtime, runtime.readOnly.defer, decision) : cachedQuota(runtime, grant), grant, runtime.readOnly)
 }
 
 export function clefRequest(request: Request, env: ClefEnv, db: Client, account: string): Promise<Response> {
@@ -209,7 +234,7 @@ export function clefRequest(request: Request, env: ClefEnv, db: Client, account:
 
 error ClefProviderFailed { cause: unknown }
 
-async function answerDecision(request: Request, env: ClefEnv, account: string, quota: () => Promise<Scope | undefined>, grant?: ObservedInferenceGrant): Promise<Response> {
+async function answerDecision(request: Request, env: ClefEnv, account: string, quota: () => Promise<Scope | undefined>, grant?: ObservedInferenceGrant, observed?: InferenceRuntime["readOnly"]): Promise<Response> {
   const expected = request.headers.get("x-eliza-account")
   if (!decisionAccountMatches(account, expected === null ? { tag: "AnyCurrentDecisionAccount" } : { tag: "ExpectedDecisionAccount", id: expected })) return WorkerResponse.json({ error: "account_mismatch" }, { status: 403 })
   if (request.method !== "POST") return WorkerResponse.json({ error: "method_not_allowed" }, { status: 405, headers: { allow: "POST" } })
@@ -239,8 +264,10 @@ async function answerDecision(request: Request, env: ClefEnv, account: string, q
     const input: Parameters<typeof binding.run>[1] = { model, ...question(decoded.value) }
     const answer = await Effect.runPromise(Effect.timeout(Effect.tryPromise({
       try: () => {
-        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, Date.now())
-        return denied === undefined ? binding.run(modelId, input) : Promise.reject(denied)
+        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, Date.now(), observed !== undefined)
+        if (denied) return Promise.reject(denied)
+        const permit = grant && observed?.capacity?.take(grant, { provider: "cloudflare", operation: "clef" }, Date.now(), observed.defer)
+        return permit instanceof Refused ? Promise.reject(permit) : binding.run(modelId, input)
       },
       catch: (cause) => cause instanceof Refused ? cause : new ClefProviderFailed({ cause })
     }), providerDeadlineMs), { signal: request.signal })

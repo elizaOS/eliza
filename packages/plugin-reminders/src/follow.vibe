@@ -1,0 +1,127 @@
+// spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import type { ScheduledTasksApi, VerbRequest } from "@elizaos/agent-host"
+import { taskSteps } from "../gen/reminders__lists.effect.vibe"
+import type { ReminderItem } from "@elizaos/plugin-reminders-client"
+import { alertInstant, isoOf, needsTask, reconcileAgentTasks, reminderTaskKind, updateItem, type ItemPatch } from "./document.vibe"
+import type { RemindersStore, RemindersUnavailable } from "./store.vibe"
+
+export type ReminderTasks = Pick<ScheduledTasksApi, "create" | "get" | "list" | "applyVerb">
+
+export interface BookParts {
+  readonly store: RemindersStore
+  readonly tasks: () => ReminderTasks | undefined
+  readonly timeZone: string
+}
+
+export interface Book extends BookParts {
+  readonly serially: <A, E>(work: A!E) => A!E
+}
+
+export function remindersBook(parts: BookParts): Book {
+  const lock = Semaphore.makeUnsafe(1)
+  return { ...parts, serially: (work) => lock.withPermits(1)(work) }
+}
+
+export interface Followed {
+  readonly item: ReminderItem | undefined
+  readonly followed: boolean
+}
+
+type Answer = "applied" | "gone" | "refused"
+
+const unkeyed = { tag: "Unkeyed" } as const
+const dismiss: VerbRequest = { kind: "verb", verb: { tag: "Dismiss" } }
+
+export effect function patchItem(book: Book, id: string, patch: ItemPatch): (ReminderItem | undefined)!RemindersUnavailable {
+  return try book.store.change((document, now) => updateItem(document, now, id, patch))
+}
+
+export effect function reconcile(book: Book): void!RemindersUnavailable {
+  const tasks = book.tasks()
+  if (tasks === undefined) return
+  const rows = tryPromise(() => tasks.list({ ownerVisibleOnly: true })) catch () => undefined
+  if (rows === undefined) return
+  const advanced = try book.store.change((document, now) => reconcileAgentTasks(document, now, rows, book.timeZone))
+  const now = try book.store.now()
+  for (const item of (try book.store.read()).items) {
+    if (advanced.includes(item.id) || needsTask(item, now, book.timeZone)) try followTask(book, undefined, item)
+  }
+}
+
+effect function answered(tasks: ReminderTasks, taskId: string, request: VerbRequest, restsAt: string): Answer!! {
+  return effect {
+    const result = try tryPromise(() => tasks.applyVerb(taskId, request, unkeyed))
+    if (result.kind === "applied") return "applied" as const
+    if (result.kind === "notFound") return "gone" as const
+    const task = try tryPromise(() => tasks.get(taskId))
+    if (task === undefined || task.status === "Dismissed") return "gone" as const
+    return task.status === restsAt ? "applied" as const : "refused" as const
+  } catch () => "refused" as const
+}
+
+effect function makeTask(book: Book, tasks: ReminderTasks, item: ReminderItem, fireAtMs: number): Followed!RemindersUnavailable {
+  const created = tryPromise(() => tasks.create({
+    kind: reminderTaskKind,
+    ownerVisible: true,
+    promptInstructions: item.title,
+    trigger: { kind: "once", atIso: isoOf(fireAtMs) },
+    metadata: { title: item.title, notes: item.notes, reminderId: item.id, listId: item.listId, priority: item.priority },
+    idempotencyKey: `reminders:${item.id}:${item.revision}:${item.updatedAtMs}`,
+  })) catch () => undefined
+  if (created === undefined || created.task.status !== "Scheduled") return { item, followed: false }
+  return { item: (try patchItem(book, item.id, { agentTaskId: created.task.taskId })) ?? item, followed: true }
+}
+
+effect function retitle(tasks: ReminderTasks, taskId: string, before: ReminderItem | undefined, after: ReminderItem | undefined): void!! {
+  if (before === undefined || after === undefined || before.title === after.title) return
+  tryPromise(() => tasks.applyVerb(taskId, { kind: "edit", edit: { promptInstructions: after.title } }, unkeyed)) catch () => undefined
+}
+
+export effect function followTask(book: Book, before: ReminderItem | undefined, after: ReminderItem | undefined, schedule = true): Followed!RemindersUnavailable {
+  const tasks = book.tasks()
+  const taskId = after?.agentTaskId ?? before?.agentTaskId ?? null
+  const fireAtMs = schedule ? alertInstant(after, book.timeZone) : null
+  const steps = taskSteps(after !== undefined, fireAtMs !== null, after?.completed ?? false, before?.completed ?? false,
+    before !== undefined && fireAtMs !== alertInstant(before, book.timeZone), taskId !== null)
+  if (tasks === undefined) return { item: after, followed: steps.every((step) => step === "MakeTask") }
+  if (taskId !== null && !steps.includes("DismissTask") && !steps.includes("MoveTask")) try retitle(tasks, taskId, before, after)
+  for (const step of steps) {
+    if (step === "MakeTask" && after !== undefined && fireAtMs !== null) return try makeTask(book, tasks, after, fireAtMs)
+    if (taskId === null) break
+    if (step === "DismissTask") {
+      const detached = after === undefined ? undefined : (try patchItem(book, after.id, { agentTaskId: null })) ?? after
+      if ((try answered(tasks, taskId, dismiss, "Dismissed")) === "refused") {
+        return { item: after === undefined ? undefined : (try patchItem(book, after.id, { agentTaskId: taskId })) ?? after, followed: false }
+      }
+      return { item: detached, followed: true }
+    }
+    if (step === "CompleteTask") return { item: after, followed: (try answered(tasks, taskId, { kind: "verb", verb: { tag: "Complete" } }, "Completed")) !== "refused" }
+    const request: VerbRequest = step === "ReopenTask"
+      ? { kind: "verb", verb: { tag: "Reopen" } }
+      : { kind: "edit", edit: { promptInstructions: after?.title ?? "", trigger: { kind: "once", atIso: isoOf(fireAtMs ?? 0) } } }
+    const answer = try answered(tasks, taskId, request, "Scheduled")
+    if (answer !== "applied" && after !== undefined && fireAtMs !== null) {
+      const detached = (try patchItem(book, after.id, { agentTaskId: null })) ?? after
+      if (answer === "refused" && (try answered(tasks, taskId, dismiss, "Dismissed")) === "refused") {
+        return { item: (try patchItem(book, after.id, { agentTaskId: taskId })) ?? after, followed: false }
+      }
+      return try makeTask(book, tasks, detached, fireAtMs)
+    }
+  }
+  return { item: after, followed: true }
+}
+
+export effect function detachCompletedTask(book: Book, before: ReminderItem): Followed!RemindersUnavailable {
+  return try followTask(book, before, before, false)
+}
+
+export effect function snoozeFollowing(book: Book, item: ReminderItem, untilMs: number): Followed!RemindersUnavailable {
+  const tasks = book.tasks()
+  if (tasks === undefined || item.completed || item.dueDate === null) return { item, followed: false }
+  if (item.agentTaskId !== null && (try answered(tasks, item.agentTaskId, { kind: "verb", verb: { tag: "SnoozeUntil", until: untilMs } }, "Scheduled")) !== "applied") {
+    return { item, followed: false }
+  }
+  const snoozed = (try patchItem(book, item.id, { snoozedUntilMs: untilMs, notifiedAtMs: null })) ?? item
+  if (snoozed.agentTaskId !== null) return { item: snoozed, followed: true }
+  return try makeTask(book, tasks, snoozed, untilMs)
+}

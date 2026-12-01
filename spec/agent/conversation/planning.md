@@ -231,7 +231,7 @@ pure def replyStyleNote(spoken: bool): ReplyStyleNote = if (spoken) SpokenTurnNo
 pure def lawOnlyASpokenMessageAsksForASpokenTurn(spoken: bool): bool = (replyStyleNote(spoken) == SpokenTurnNote) iff spoken
 ```
 
-### A warm-up sends the planner's tools and system prompt once with a one-token cap, at most once every four minutes, and stores and shows nothing
+### A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing
 
 A page that expects the owner to talk soon (the app opened, returned to
 the foreground, Ask Alpha raised) asks the agent to warm up, so the first
@@ -241,10 +241,11 @@ turn of that page carries, so a warm-up of the enrolled device runs under
 that device's turn, as a first turn of a new conversation would: it builds
 the tools and the system prompt exactly as that turn does, the
 device-dependent tools included, and sends one planning call with them,
-one placeholder message, an output cap of one token and the planner's own
+one placeholder message, and the planner's own
 choice of tools (Cerebras leaves the tools out of the prompt of a call
 that may call none, which would warm only the system prompt), under the
-agent's planning cache key, the one that turn names. Its answer is
+agent's planning cache key, the one that turn names. The call leaves its
+completion limit unset. Its answer is
 dropped: it starts no run, stores and publishes no message, writes its
 model-call log row under a room of its own and never a conversation's,
 changes no account state ([binding](../models/binding.md)), and a failure
@@ -256,7 +257,6 @@ once, saying only whether a warm-up was started; it never waits for the
 model.
 
 ```quint
-pure val warmUpOutputCap = 1
 pure val warmUpSpacingMs = 240000
 pure val warmUpDeadlineMs = 20000
 pure def warmUpStarts(running: bool, lastStartedAt: int, now: int): bool =
@@ -1765,14 +1765,16 @@ word in that order.
 `is today`, followed only by `right now`, `now`, `today`, `for me` or
 `please` and closing punctuation. "What time is it now
 that the meeting has ended?" is not one. The answer is standalone when
-nothing is left after removing its month-day dates, weekdays and clock
-times (minutes optional, so `5 PM` is one), the fillers `it's`, `it is`,
+nothing is left after removing its dates, weekdays and clock times
+(minutes optional, so `5 PM` is one), the fillers `it's`, `it is`,
 `today is`, `currently`, `right now`, `about`, `at`, `for you`, `in your
 local time` and `your local time`, `AM` and `PM`, every zone label the
 clock renders (`EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST`, `PDT`,
 `AKST`, `AKDT`, `HST`, `HAST`, `HADT`, `AST`, `ADT`, and `UTC` or `GMT`
 alone or with an offset such as `GMT+9` or `GMT+5:30`), and spaces and
-`,.!():`. A stated date disagrees when its month or day, or a year it
+`,.!():`. A date can be `YYYY-MM-DD` or a full or abbreviated month name
+before or after the day, with an optional four-digit year.
+A stated date disagrees when its month or day, or a year it
 states, is not the local date's; a weekday when it is not today's; a clock
 when it is more than ten minutes from the local time, counted the short
 way around midnight. The model is then asked once more with the clock's

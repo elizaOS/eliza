@@ -4,14 +4,15 @@ The cloud turns a reply into audio (`POST /api/v1/voice/tts`) and a recording
 into text (`POST /api/v1/voice/stt`) for a signed-in device. One provider of
 each direction serves a deployment, named with its voices, models, languages
 and prices by the deployment's speech profile, with no fallback. Each request
-runs over one hold of [metering](../shared/metering.md), whose caller is the
-organization, and is settled once. The device side is os `voice/cloudSpeech`;
+belongs to its organization. Reservation-backed deployments settle it through
+one [metering hold](../shared/metering.md). A Worker using [read-only
+admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time) records the outcome after responding. The device side is os `voice/cloudSpeech`;
 realtime speech is [the speech relay](./speechRelay.md). Sources are develop
 `packages/cloud/api/v1/voice/{tts,stt}/route.ts`,
 `packages/cloud/shared/src/lib/services/{timed-speech-stream,tts-synthesis-options}.ts`
 and `pricing-constants.ts`.
 
-The shell handles a request in this order: for transcription the body cap,
+For reservation-backed admission, the shell handles a request in this order: for transcription the body cap,
 then `requestAuth` on a key-or-session route (`speechEntry`), the deployment's
 capability gate, the plan's standard request limit (`speechLimit`), the body
 (`ttsCheck` or `sttCheck`), the quote, `M::admission` on a fresh hold, the
@@ -249,8 +250,9 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 ### Batch speech uses its organization request key and the applicable standard limit
 
 Batch speech uses the account's applicable standard limit. Direct
-complimentary approval exempts that plan counter. The cache-backed
-deployment uses the lane from the cached account grant. It atomically
+complimentary approval exempts that plan counter. With read-only admission,
+one cache read supplies the applicable counters, funding lane and known replay
+state. A Worker with durable reservations atomically
 reserves the quote in the organization's funding lease, claims
 the same hold key and stores a pending receipt before calling the speech
 provider. It retains the outcome for background ledger delivery across
@@ -266,11 +268,12 @@ normalization and timing. Any other key is refused `400 invalid_request`.
 The same key with other words, another voice or other options is a new paid
 request. A synthesis whose hold already exists, a retry after a lost
 answer, is spoken again without another debit to the account. The first
-request's settlement stands. The new provider attempt receives its own
-deployment-funded receipt before dispatch. The database transaction or
-cache operation checks the original hold's current replay status and marks
-the new attempt dispatched together. Both follow their existing funding
-ownership fences. It is spoken again only while the original hold is dispatched or has been
+request's settlement stands. The new provider attempt is deployment-funded.
+Reservation-backed deployments record its receipt before dispatch and check
+the original hold's replay status in the same operation. With read-only
+admission, the cache supplies the known replay status and the new attempt
+records its provider cost after the response. A known request is spoken
+again only while its original hold is dispatched or has been
 charged; one released, or settled at nothing because the provider refused
 it, is refused `409 idempotency_conflict` with no provider call, since
 nothing paid for it.

@@ -11,7 +11,8 @@ import { admit, minute } from "../shared/rate-limit.vibe"
 import { newId } from "../shared/sealing.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
-import { countInferenceRate, type ObservedInferenceGrant } from "../services/inference-admission.vibe"
+import { prepareSynthesis, type PreparedSynthesis } from "../services/speech.vibe"
+import { countInferenceRate, type ObservedInferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
 import { Store } from "../store/connection.vibe"
 import { refusalResponse, refused, Refused } from "./refusal.vibe"
 import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
@@ -102,13 +103,22 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   }
   let caller: Caller
   let grant: ObservedInferenceGrant | undefined
+  let synthesis: PreparedSynthesis | undefined
+  let replay: string | undefined
   if (compute !== undefined && route.auth !== "Public") {
     const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
+    const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && inferenceCredential(authorization) !== undefined
+      ? try exit(provideService(prepareSynthesis({ request }), HttpServerRequest.MaxBodySize, ByteSize.bytes(limit))) : undefined
+    if (preparation && Exit.isSuccess(preparation)) synthesis = preparation.value
+    const receipt: InferenceRate["replay"] = !compute.readOnly ? undefined : synthesis ? { service: "speech", requestId: synthesis.requestId }
+      : route.area === "ChatCompletionRoutes" ? { service: "inference", requestId: request.headers["idempotency-key"] ?? requestId } : undefined
     const decision = try tryPromise({
-      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, complimentaryComputeRoute: complimentaryComputeRoute(route) }),
+      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, complimentaryComputeRoute: complimentaryComputeRoute(route), replay: receipt }),
       catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)
     })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
+    if (preparation && Exit.isFailure(preparation)) try failCause(preparation.cause)
+    replay = decision.replay
     grant = decision.grant
     caller = grant.caller
   } else {
@@ -131,8 +141,8 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   const response = provideService(
-    route.handler({ request, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inferenceCache: rateCache,
-      inference: compute && grant ? { cache: compute.cache, grant, background: compute.background } : undefined }),
+    route.handler({ request, synthesis, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inferenceCache: rateCache,
+      inference: compute && grant ? { cache: compute.cache, grant, background: compute.background, ...(compute.readOnly ? { readOnly: { ...compute.readOnly, ...(replay === undefined ? {} : { replay }) } } : {}) } : undefined }),
     HttpServerRequest.MaxBodySize,
     ByteSize.bytes(limit)
   ) catch effect (failure) => {

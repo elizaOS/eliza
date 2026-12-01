@@ -124,6 +124,8 @@ const NATIVE_DEEP_LINKS: ReadonlySet<string> = new Set([
   "/apps/tasks",
 ])
 
+const NATIVE_CHAT_DEEP_LINK = /^\/telegram\/chats\/(?:user|chat|channel):[1-9][0-9]{0,15}$/
+
 interface CommittedNotification {
   readonly id: UUID
   readonly runId: string
@@ -662,7 +664,7 @@ function nativeRecord(inbox: Inbox, n: AgentNotification): NativeNotification | 
     nativeEpoch: inbox.nativeEpoch,
     nativeSequence: inbox.nativeSequences[n.id],
   }
-  if (n.deepLink && NATIVE_DEEP_LINKS.has(n.deepLink)) {
+  if (n.deepLink && (NATIVE_DEEP_LINKS.has(n.deepLink) || NATIVE_CHAT_DEEP_LINK.test(n.deepLink))) {
     record.deepLink = n.deepLink
   }
   if (n.groupKey != null) record.groupKey = n.groupKey

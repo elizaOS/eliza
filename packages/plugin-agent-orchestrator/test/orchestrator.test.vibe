@@ -387,6 +387,15 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
   const ssrfIpv6LinkLocalBlocked = assertUrlAllowed("http://[fe90::1]/secret") catch () => "blocked"
   const ssrfNat64Blocked = assertUrlAllowed("http://[64:ff9b::169.254.169.254]/") catch () => "blocked"
   const ssrfBenchmarkBlocked = assertUrlAllowed("http://198.18.0.1/") catch () => "blocked"
+  const ssrfSiitBlocked = assertUrlAllowed("http://[::ffff:0:169.254.169.254]/latest/meta-data") catch () => "blocked"
+  const ssrfCompatBlocked = assertUrlAllowed("http://[::169.254.169.254]/latest/meta-data") catch () => "blocked"
+  const ssrf6to4Blocked = assertUrlAllowed("http://[2002:a9fe:a9fe::1]/") catch () => "blocked"
+  const ssrfTeredoBlocked = assertUrlAllowed("http://[2001:0000:4136:e378:8000:63bf:5601:5601]/") catch () => "blocked"
+  const ssrfNat64LocalBlocked = assertUrlAllowed("http://[64:ff9b:1::127.0.0.1]/") catch () => "blocked"
+  const ssrfSiteLocalBlocked = assertUrlAllowed("http://[fec0::1]/") catch () => "blocked"
+  const ssrfTrailingDotLocalhostBlocked = assertUrlAllowed("http://localhost./") catch () => "blocked"
+  const ssrfTrailingDotMetaBlocked = assertUrlAllowed("http://metadata.google.internal./") catch () => "blocked"
+  const ssrfDotLocalBlocked = assertUrlAllowed("http://service.local/") catch () => "blocked"
   const unsafeRemote = assertSafeGitRemote("--upload-pack=sh") catch () => "blocked"
   const unsafeRef = assertSafeGitRef("../bad") catch () => "blocked"
   const envForwarded = forwardableSubAgentEnv({ PATH: "/bin", GITHUB_TOKEN: "ghp_secret", OPENCODE_CONFIG_CONTENT: "x", CEREBRAS_API_KEY: "cb-1" })
@@ -414,8 +423,18 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
     assert.strictEqual(ssrfIpv6LinkLocalBlocked, "blocked")
     assert.strictEqual(ssrfNat64Blocked, "blocked")
     assert.strictEqual(ssrfBenchmarkBlocked, "blocked")
+    assert.strictEqual(ssrfSiitBlocked, "blocked")
+    assert.strictEqual(ssrfCompatBlocked, "blocked")
+    assert.strictEqual(ssrf6to4Blocked, "blocked")
+    assert.strictEqual(ssrfTeredoBlocked, "blocked")
+    assert.strictEqual(ssrfNat64LocalBlocked, "blocked")
+    assert.strictEqual(ssrfSiteLocalBlocked, "blocked")
+    assert.strictEqual(ssrfTrailingDotLocalhostBlocked, "blocked")
+    assert.strictEqual(ssrfTrailingDotMetaBlocked, "blocked")
+    assert.strictEqual(ssrfDotLocalBlocked, "blocked")
     assert.strictEqual(classifyIpLiteral("::ffff:a9fe:a9fe"), "metadata")
     assert.strictEqual(classifyIpLiteral("fe90::1"), "link-local")
+    assert.strictEqual(classifyIpLiteral("0177.0.0.1"), "invalid")
     assert.strictEqual(unsafeRemote, "blocked")
     assert.strictEqual(unsafeRef, "blocked")
     assert.strictEqual(envForwarded.GITHUB_TOKEN, undefined)

@@ -543,7 +543,8 @@ it.effect(`To-dos change once per request, by their text whatever its case or pu
     try changeTodos({ op: "create", content: "buy milk" }, heard("t3", "yes"))
     const ambiguous = try changeTodos({ op: "complete", target: "buy milk" }, heard("t4", "done with milk"))
     const byRef = try changeTodos({ op: "complete", target: "t-1" }, heard("t5", "done with the first"))
-    try equal([duplicate, ambiguous, byRef].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [[false, "duplicate"], [false, "ambiguous"], [false, "ambiguous"]])
+    try equal([duplicate, ambiguous, byRef].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [[false, "duplicate"], [false, "ambiguous"], [true, null]])
+    try equal((try currentTodos()).todos.map(({ todoId, todoStatus }) => [todoId, todoStatus]), [[1, "TodoCompleted"], [2, "TodoPending"]])
     try changeTodos({ op: "create", content: "call mom" }, heard("t6", "add call mom"))
     const completed = try changeTodos({ op: "complete", target: "call mom" }, heard("t7", "called mom"))
     const alreadyComplete = try changeTodos({ op: "complete", target: "call mom" }, heard("t11", "called mom"))
@@ -633,6 +634,34 @@ it.effect('A request recorded as a no-op still refuses a different change under 
   }
 })
 
+it.effect('Renaming and deleting by reference change only the named to-do and replay after its text or presence changes (spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/todos.md, "A mutation is applied once per idempotency key")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const item = { op: "create", content: "Buy milk" }
+    try changeTodos(item, heard("ref-1", "add buy milk"))
+    try changeTodos(item, heard("ref-2", "add another buy milk"))
+    try changeTodos(item, heard("ref-3", "yes"))
+
+    const rename = { op: "rename", target: "t-2", content: "Buy oat milk" }
+    const renameMessage = heard("ref-4", "rename the second one")
+    const renamed = try changeTodos(rename, renameMessage)
+    const renameReplay = try changeTodos(rename, renameMessage)
+    const conflict = try changeTodos({ ...rename, content: "Buy almond milk" }, renameMessage)
+    try equal((try currentTodos()).todos.map(({ todoId, content }) => [todoId, content]), [[1, "Buy milk"], [2, "Buy oat milk"]])
+
+    const remove = { op: "delete", target: "t-2" }
+    const removeMessage = heard("ref-5", "delete the second one")
+    const deleted = try changeTodos(remove, removeMessage)
+    const deleteReplay = try changeTodos(remove, removeMessage)
+    const missing = try changeTodos(remove, heard("ref-6", "delete the second one"))
+    try equal(
+      [renamed, renameReplay, conflict, deleted, deleteReplay, missing].map(({ success, data, effectReceipts }) => [success, effectReceipts?.[0]?.outcome, data?.outcome ?? null]),
+      [[true, "applied", null], [true, "noop", "replayed"], [false, "failed", null], [true, "applied", null], [true, "noop", "replayed"], [false, "noop", "not_found"]],
+    )
+    try equal((try currentTodos()).todos.map(({ todoId, content }) => [todoId, content]), [[1, "Buy milk"]])
+  }
+})
+
 it.effect('The owner\'s stated zone runs their clock, a trip overrides it only during the trip, and a statement naming no zone changes nothing (spec/assistant/timezone.md, "Story: Run my day on my own clock")', effect () => {
   const seen = ports()
   const zones = () => rowsOf(seen, goalCheckinKind).map(({ trigger }) => trigger.kind === "cron" ? trigger.tz : trigger.kind)
@@ -675,6 +704,38 @@ it.effect('A trip told in conversation lasts until the day I named, a return nam
       ],
       back: ["SaysBack", false], unrelated: undefined, kept: { startAt: 0, endAt: 0, zone: "" },
     })
+  }
+})
+
+it.effect('A return day whose zone skips midnight still ends the trip when that day begins, and the days around it keep their midnight (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back")', effect () => {
+  const santiago = ports(Date.UTC(2026, 7, 25, 12, 0))
+  provide portsLayer(santiago) {
+    try stateOwnerZone("America/Santiago")
+    const before = try stateTravel({ signal: "SaysAway", until: "2026-09-05" })
+    const skipped = try stateTravel({ signal: "SaysAway", until: "2026-09-06" })
+    const after = try stateTravel({ signal: "SaysAway", until: "09-07" })
+    try equal([before?.trip.endAt, skipped?.trip.endAt, skipped?.travelling, after?.trip.endAt], [Date.UTC(2026, 8, 5, 4, 0), Date.UTC(2026, 8, 6, 4, 0), true, Date.UTC(2026, 8, 7, 3, 0)])
+  }
+  const cairo = ports(Date.UTC(2026, 3, 10, 12, 0))
+  provide portsLayer(cairo) {
+    try stateOwnerZone("Africa/Cairo")
+    const before = try stateTravel({ signal: "SaysAway", until: "2026-04-23" })
+    const skipped = try stateTravel({ signal: "SaysAway", until: "2026-04-24" })
+    const after = try stateTravel({ signal: "SaysAway", until: "2026-04-25" })
+    try equal([before?.trip.endAt, skipped?.trip.endAt, after?.trip.endAt], [Date.UTC(2026, 3, 22, 22, 0), Date.UTC(2026, 3, 23, 22, 0), Date.UTC(2026, 3, 24, 21, 0)])
+  }
+})
+
+it.effect('A day whose zone skips midnight is briefed from its first instant, so the evening before is left out of that day (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
+  const seen = ports(Date.UTC(2026, 8, 6, 1, 0))
+  const event = (title: string, startAt: number) => ({ title, startAt, synced: false, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: seen.now })
+  seen.events = [event("Late show", Date.UTC(2026, 8, 6, 3, 30)), event("Brunch", Date.UTC(2026, 8, 6, 12, 0))]
+  seen.answers.push("Your brief")
+  provide portsLayer(seen) {
+    try stateOwnerZone("America/Santiago")
+    const brief: ActionResult = try composeBrief("compose_morning", "tomorrow")
+    const prompt = seen.prompts.at(-1) ?? ""
+    try equal([brief.success, prompt.includes("Brunch"), prompt.includes("9:00"), prompt.includes("Late show")], [true, true, true, false])
   }
 })
 
@@ -989,19 +1050,27 @@ it.effect('A staged evaluator output is kept with its binding until every reduce
   provide portsLayer(seen) {
     const staged = try stageEvaluatorOutput(scope, observed, evidence, '{"city":"Lisbon"}', "binding-1")
     const conflicting = try stageEvaluatorOutput(scope, observed, evidence, '{"city":"Porto"}', "binding-2")
+    const equalSize = try stageEvaluatorOutput(scope, observed, evidence, '{"city":"Madrid"}', "binding-1")
+    const replay = try stageEvaluatorOutput(scope, observed, evidence, '{"city":"Lisbon"}', "binding-1")
     const resumed = try stagedOutput(scope)
     const failed = try commitEvaluatorProgress(scope, false, 0)
     const committed = try commitEvaluatorProgress(scope, true, 0)
-    try equal([staged.kind, conflicting.kind === "refused" ? conflicting.failure : "kept", resumed?.output, failed.kind, committed.kind, try stagedOutput(scope)],
-      ["kept", "ProgressConflict", '{"city":"Lisbon"}', "refused", "kept", undefined])
+    try equal([staged.kind, conflicting.kind === "refused" ? conflicting.failure : "kept", equalSize.kind === "refused" ? equalSize.failure : "kept", replay.kind, resumed?.output, failed.kind, committed.kind, try stagedOutput(scope)],
+      ["kept", "ProgressConflict", "ProgressConflict", "kept", '{"city":"Lisbon"}', "refused", "kept", undefined])
   }
 })
 
 it('An evaluator restores only whole earlier records before a visible cursor, once (spec/assistant/evaluatorEvidencePages.md, "Story: Request an earlier complete page without applying the current response")', () => {
   const messages = ["first", "second", "third"].map((text, index) => ({ ...turn, id: `m-${index}` as UUID, content: { text }, createdAt: index }))
-  const restored = restoreEarlier(messages, "m-2", ["m-2"], [], 0, 10_000)
+  const restored = restoreEarlier([...messages].reverse(), "m-2", ["m-2"], [], 0, 10_000)
   const repeated = restoreEarlier(messages, "m-2", ["m-2"], ["m-2"], 0, 10_000)
-  assert.deepStrictEqual([restored.status, restored.records.map(({ id }) => id), repeated.status], ["PageAccepted", ["m-0", "m-1"], "InvalidCursor"])
+  const oneRecord = messages.filter(({ id }) => id !== "m-0")
+  const recordBytes = new TextEncoder().encode(JSON.stringify({
+    id: "m-1", entityId: turn.entityId, createdAt: 1, content: { text: "second" },
+  })).length
+  const overBudget = restoreEarlier(oneRecord, "m-2", ["m-2"], [], 3 * recordBytes, recordBytes)
+  assert.deepStrictEqual([restored.status, restored.records.map(({ id }) => id), repeated.status, overBudget.status],
+    ["PageAccepted", ["m-0", "m-1"], "InvalidCursor", "ReferenceBudgetExceeded"])
 })
 
 it.effect('A check-in mentions a calendar event changed recently by its provider, never one only refreshed on the device (spec/assistant/checkin.md, "Story: Mention only calendar events that changed recently")', effect () => {
@@ -1038,12 +1107,14 @@ effect function groundedReminder(operation: unknown, turn: DeviceTurn) {
   return result.kind === "Grounded" ? result.operation : result.code
 }
 
-it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/reminders.md, "A phone reminder is proposed only when the assistant keeps no reminders here or the phone's reminder is selected"; spec/assistant/reminders.md, "A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner's review"; spec/assistant/reminders.md, "A new phone reminder is due when the owner's words say, counted from the turn's start for a relative time"; spec/assistant/timezone.md, "A phone reminder or Clock alarm uses the zone the phone reported for this turn")`, effect () => {
+it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/reminders.md, "A phone reminder is proposed only when the assistant keeps no reminders here or the phone's reminder is selected"; spec/assistant/reminders.md, "A Clock handoff is proposed only when the agent keeps no Clock of its own"; spec/assistant/reminders.md, "A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner's review"; spec/assistant/reminders.md, "A new phone reminder is due when the owner's words say, counted from the turn's start for a relative time"; spec/assistant/timezone.md, "A phone reminder or Clock alarm uses the zone the phone reported for this turn")`, effect () => {
   const offered = (turn: DeviceTurn) => reminderProposalFamily.forms.filter((form) => form.offered(turn) && (form.now?.available(turn) ?? true)).map(({ schema }) => `${schema.properties?.type?.enum?.[0]}:${schema.properties?.action?.enum?.[0] ?? ""}`)
   const create = (schedule: object, title = "Call mom", body = "") => ({ type: "reminder_create", fields: { title, body, schedule } })
   const guessed = { at: 2_000_000_000_000, recurrence: null, dueAt: 2_000_000_000_000, alertMinutes: 0 }
   const listed = { kind: "reminder-source", id: "phone", revision: "a".repeat(64) }
   try equal<unknown>(offered(reminderTurn("remind me in 20 minutes to call mom", undefined)), ["clock_handoff:show", "clock_handoff:dismiss", "clock_handoff:set", "clock_handoff:snooze"])
+  const clockKept = { ...reminderTurn("wake me at 6:30", undefined), runtime: { actions: [{ name: "OWNER_REMINDERS" }, { name: "CLOCK_ALARM" }] } as unknown as IAgentRuntime }
+  try equal<unknown>(offered(clockKept), [])
   try equal<unknown>(try groundedReminder(create(guessed), reminderTurn("remind me in 20 minutes to call mom", undefined)), "REMINDER_RECORD_SOURCE_MISMATCH")
 
   const relative = reminderTurn("Remind me in 20 minutes to call mom", listed)
@@ -1064,6 +1135,13 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
   const explicitDue = Date.UTC(2030, 0, 5, 8)
   try equal<unknown>(try groundedReminder(create(guessed, "Renew passport"), explicitDate),
     create({ at: explicitDue, recurrence: null, dueAt: explicitDue, alertMinutes: 0 }, "Renew passport"))
+  const laterAside = reminderTurn("Remind me tomorrow at 9am to renew my passport, I leave 3 days from tomorrow", listed, {}, Date.UTC(2030, 0, 7, 12))
+  try equal<unknown>(try groundedReminder(create(guessed, "Renew passport"), laterAside),
+    create({ at: Date.UTC(2030, 0, 8, 8), recurrence: null, dueAt: Date.UTC(2030, 0, 8, 8), alertMinutes: 0 }, "Renew passport"))
+  const laterSentence = reminderTurn("Remind me tomorrow at 9am to renew my passport. I leave 3 days from tomorrow.", listed, {}, Date.UTC(2030, 0, 7, 12))
+  const dottedMeridiem = reminderTurn("Remind me at 9 a.m. tomorrow to renew my passport, I leave 3 days from tomorrow", listed, {}, Date.UTC(2030, 0, 7, 12))
+  const tomorrowAtNine = create({ at: Date.UTC(2030, 0, 8, 8), recurrence: null, dueAt: Date.UTC(2030, 0, 8, 8), alertMinutes: 0 }, "Renew passport")
+  try equal<unknown>([try groundedReminder(create(guessed, "Renew passport"), laterSentence), try groundedReminder(create(guessed, "Renew passport"), dottedMeridiem)], [tomorrowAtNine, tomorrowAtNine])
   try equal<unknown>([try renew("Remind me on 2030-10-27 at 2:30am to renew my passport"), try renew("Remind me on 2030-01-05 at 9am to renew my passport", { timeZone: undefined })],
     ["REMINDER_LOCAL_TIME_AMBIGUOUS", "REMINDER_ZONE_UNAVAILABLE"])
 

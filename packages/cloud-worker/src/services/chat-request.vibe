@@ -1,5 +1,5 @@
 // spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"; spec/cloud/services/models.md, "A side has at most 2,000,000 tokens, so every side's price arithmetic stays a safe integer"
-import { acceptedFields, heldOutput, ingressLimit, outputLimit, quoteCounts, type TokenAsk } from "../../gen/cloud__services__inference.effect.vibe"
+import { acceptedFields, heldOutput, ingressLimit, outputLimit, quoteCounts, wireLimitInBound, wireOutputCap, type TokenAsk } from "../../gen/cloud__services__inference.effect.vibe"
 import { callCost, countsInBound, type Model, type TokenCounts } from "../../gen/cloud__services__models.effect.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
 import { baseType, type RouteContext } from "../http/routes.vibe"
@@ -9,8 +9,7 @@ export type { ChatRequest }
 
 export interface Quote {
   readonly counts: TokenCounts
-  readonly outputCap: number
-  readonly capped: boolean
+  readonly wireLimit: TokenAsk
   readonly micros: number
 }
 
@@ -92,15 +91,16 @@ function asked(tokens: number | undefined): TokenAsk {
   return tokens === undefined ? { tag: "NoAsk" } : { tag: "AskFor", tokens }
 }
 
-export effect function quote(body: ChatRequest, model: Model): Quote!Refused {
+export effect function quote(body: ChatRequest, model: Model, workersAi: boolean): Quote!Refused {
   const limit = outputLimit(asked(body.max_completion_tokens), asked(body.max_tokens), model.defaultMaxTokens)
-  if (limit.tag === "NoAsk") {
-    try annotateLogs(logError("configure defaultMaxTokens for unbounded model requests"), { model: model.id, provider: model.provider, upstreamModel: model.upstreamModel })
+  if (workersAi && limit.tag === "NoAsk") {
+    try annotateLogs(logError("configure defaultMaxTokens for uncapped Workers AI requests"), { model: model.id, provider: model.provider, upstreamModel: model.upstreamModel })
     throw refused("ModelUnavailable")
   }
   const chars = body.messages.reduce((sum, message) => sum + textChars(message), 0)
   const capped = body.max_completion_tokens !== undefined || body.max_tokens !== undefined
-  const counts = quoteCounts(chars, heldOutput(capped, limit.tokens))
-  if (!countsInBound(counts) || !countsInBound(quoteCounts(0, limit.tokens))) throw refused("InvalidRequest")
-  return { counts, outputCap: limit.tokens, capped, micros: callCost(model, counts) }
+  const counts = quoteCounts(chars, heldOutput(capped, limit))
+  const wireLimit = wireOutputCap(capped, workersAi, limit)
+  if (!countsInBound(counts) || !wireLimitInBound(wireLimit)) throw refused("InvalidRequest")
+  return { counts, wireLimit, micros: callCost(model, counts) }
 }

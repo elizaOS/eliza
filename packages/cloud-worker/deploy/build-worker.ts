@@ -1,5 +1,8 @@
-// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+// spec/cloud/deployment.md, "Public Eliza Cloud serves each chat model through its configured provider"
 import fs from "node:fs"
+import { parseProfile } from "@elizaos/cloud"
+import { Effect } from "effect"
+import { publicChatRoute } from "../dist/gen/cloud__deployment.js"
 import { builtinModules } from "node:module"
 import path from "node:path"
 import { build, type Plugin } from "esbuild"
@@ -36,18 +39,30 @@ function cloudWorkerBuildPlugins(): Plugin[] {
 }
 
 function readBundledProfile(): string | undefined {
-  const raw = process.env.ELIZA_CLOUD_V4_PROFILE?.trim()
-  if (raw && raw.length > 0) {
-    JSON.parse(raw)
-    return raw
-  }
   const profileFile = process.env.ELIZA_CLOUD_PROFILE_FILE?.trim()
-  if (profileFile && fs.existsSync(profileFile)) {
-    const content = fs.readFileSync(profileFile, "utf8").trim()
-    JSON.parse(content)
-    return content
+  const raw = process.env.ELIZA_CLOUD_V4_PROFILE?.trim() || (profileFile ? fs.readFileSync(profileFile, "utf8").trim() : undefined)
+  if (raw === undefined) return undefined
+  let input: unknown
+  try {
+    input = JSON.parse(raw)
+  } catch {
+    throw new Error("The reviewed Eliza Cloud profile must contain valid JSON")
   }
-  return undefined
+  const { environments } = Effect.runSync(parseProfile(input))
+  for (const [stage, settings] of Object.entries(environments)) {
+    const { inference, speech } = settings
+    if (!settings.capabilities.includes("inference") || !settings.capabilities.includes("speech") ||
+      !inference?.models.length || speech?.apiKeyEnv !== "CARTESIA_API_KEY") {
+      throw new Error(`Eliza Cloud ${stage} requires a chat catalog and its Cartesia speech binding`)
+    }
+    const providers = inference.providers.map(({ id }) => id)
+    for (const model of inference.models) {
+      if (!publicChatRoute(providers, model.provider, model.upstreamModel)) {
+        throw new Error(`Eliza Cloud ${stage} model ${model.id} has no configured upstream route`)
+      }
+    }
+  }
+  return raw
 }
 
 async function main(): Promise<void> {

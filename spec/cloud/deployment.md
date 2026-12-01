@@ -203,8 +203,9 @@ capabilities route stays open and answers `{available: false}` with maps off
 (`services/maps`). Managed Google gates the Google routes and their callback.
 Text inference needs no capability but inference. An inference model’s optional
 `defaultMaxTokens` is its provider’s verified maximum generation length for
-that exact upstream model, between 1 and 2,000,000. Profiles that omit it
-continue to serve requests with an explicit output limit. Sign-in, native client,
+that exact upstream model, between 1 and 2,000,000. HTTPS models can serve
+uncapped requests with or without that value. Workers AI models use it when
+the caller leaves the output limit unset. Sign-in, native client,
 public service and return page routes need none.
 
 ```quint
@@ -333,12 +334,16 @@ pure def lawAnAcceptedProfileServesCompleteDocuments(p: Profile, environment: En
 The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_PROFILE` binding (the profile's JSON) and its environment from
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
-the Worker's other bindings, and its database from Hyperdrive. The bundled
-Worker selects cache-backed inference when either inference cache binding is
-present and requires both valid bindings for those routes. With neither
-binding, it uses database admission. Grace deployments can
-select `cachedGraceCloudWorker` to use the same cache-backed routes with the
-Grace Google mount. `graceCloudWorker` uses database admission. On the
+the Worker's other bindings, and its database from Hyperdrive. The public Eliza Worker uses
+`readOnlyCloudWorker`. An Alpha release uses it when the release pins the
+read-only Worker and supplies its cache bindings. Grace uses
+`cachedGraceReadOnlyCloudWorker` to include its Google mount. These Workers
+dispatch inference and speech after
+one read-only cache decision and schedule validation and usage recording
+outside the response path. Missing cache bindings refuse compute.
+Concurrent paid requests can spend against the same observation and a
+terminated Worker can lose a receipt. The durable Worker reserves and
+records dispatch before it sends paid work. On the
 cache-backed Workers, chat, model discovery, batch speech, the speech relay
 and Clef use the deployment’s shared Redis-compatible cache.
 The Worker reads a credential decision once and schedules revalidation with
@@ -354,6 +359,28 @@ database's registrations. Its return pages are the package's built pages
 (`dist/pages`, with their compiled stylesheet) bound as the Worker's static
 assets `ASSETS`, with the Worker run first so no template is served bare;
 `serve` reads the same files from the package.
+
+### Public Eliza Cloud serves each chat model through its configured provider
+
+The standalone release bundles a reviewed profile for staging and production.
+Each environment enables inference and speech. Every advertised chat model names
+a provider in that environment and a nonempty upstream model. This allows
+multiple providers and preserves the model a caller selects. Alpha and Grace
+select their Cerebras Qwen routes in their own product profiles. The standalone
+speech adapter uses the environment's Cartesia binding and Clef uses its
+separate decision binding. A traffic-bearing standalone release checks
+each advertised chat route against its configured provider. A route without
+a protected qualification stops the release before it reaches traffic.
+
+```quint
+pure def publicChatRoute(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != ""
+pure def lawPublicChatUsesTheConfiguredProvider(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  publicChatRoute(configuredProviders, publicProvider, upstream) iff (configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != "")
+pure val configuredProvidersValues = Set(Set("cerebras"), Set("openai", "openrouter"), Set("cerebras", "anthropic"))
+pure val publicProviderValues = Set("", "cerebras", "openai", "openrouter", "anthropic")
+pure val upstreamValues = Set("", "qwen-3.8-27b", "another-model")
+```
 
 ### A Worker serves only after the server's own start checks pass and its bindings agree with its profile
 

@@ -18,9 +18,15 @@ sanitization, retry backoff, usage telemetry, and HTTP or CLI transport.
 Native messages, tools, tool choice and schemas require the Messages API
 transport (authenticated by API key or OAuth bearer token). Tool use and
 native structured output take the complete-response path. Auth modes are
-parsed before dispatch and absence stays visible. A caller-supplied max
-token count above the model's configured capacity is refused without
-clipping, while an omitted cap uses the model's full capacity.
+parsed before dispatch and absence stays visible. An explicit output limit
+is sent unchanged, and a limit above a verified capacity is refused. When
+the caller gives no limit, the required output field uses the full capacity
+published for the exact model and endpoint or verified by that endpoint’s
+model metadata. If neither source establishes the capacity, the call fails
+before generation. A custom HTTP endpoint can validate an explicit limit
+itself even when its model metadata is unavailable. Claude CLI can silently
+lower a requested limit, so it must have a verified capacity even for an
+explicit limit.
 
 ```quint
 type AnthropicAuth = NoAnthropicAuth | AnthropicApi | AnthropicOAuth | AnthropicCli
@@ -40,10 +46,10 @@ pure def lawOAuthMatchesApiTransport(input: AnthropicInput): bool =
   anthropicTransport(AnthropicOAuth, input) == anthropicTransport(AnthropicApi, input)
 type AnthropicOutputCap = AutoCap | AskedCap({ tokens: int })
 pure def anthropicOutputBudget(capacity: int, cap: AnthropicOutputCap): int =
-  if (capacity <= 0) 0
+  if (capacity < 0) 0
   else match cap {
     | AutoCap => capacity
-    | AskedCap(c) => if (c.tokens > 0 and c.tokens <= capacity) c.tokens else 0
+    | AskedCap(c) => if (c.tokens > 0 and (capacity == 0 or c.tokens <= capacity)) c.tokens else 0
   }
 pure def lawExplicitAnthropicBudgetIsExact(capacity: int, tokens: int): bool =
   anthropicOutputBudget(capacity, AskedCap({ tokens: tokens })) == 0 or anthropicOutputBudget(capacity, AskedCap({ tokens: tokens })) == tokens
@@ -170,7 +176,8 @@ type AnthropicFinish = EndTurn | EndTool | EndStop | EndLimit | EndRefusal | End
 type AnthropicRun = { phase: AnthropicPhase, chosenTransport: AnthropicTransport, expectsObject: bool, reportedUsage: bool }
 pure val initial: AnthropicRun = { phase: AnthropicIdle, chosenTransport: RefuseAnthropic, expectsObject: false, reportedUsage: false }
 pure def canBeginAnthropic(s: AnthropicRun, auth: AnthropicAuth, input: AnthropicInput, capacity: int, cap: AnthropicOutputCap): bool =
-  s.phase == AnthropicIdle and anthropicTransport(auth, input) != RefuseAnthropic and anthropicOutputBudget(capacity, cap) > 0
+  s.phase == AnthropicIdle and anthropicTransport(auth, input) != RefuseAnthropic
+    and (auth != AnthropicCli or capacity > 0) and anthropicOutputBudget(capacity, cap) > 0
 pure def beginAnthropic(s: AnthropicRun, auth: AnthropicAuth, input: AnthropicInput, capacity: int, cap: AnthropicOutputCap): AnthropicRun =
   { ...s, phase: AnthropicRunning, chosenTransport: anthropicTransport(auth, input), expectsObject: input.hasSchema }
 pure def canFinishAnthropic(s: AnthropicRun): bool = s.phase == AnthropicRunning

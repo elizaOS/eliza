@@ -4,7 +4,7 @@ import { utcDayStart, realtimeSpeechPerDay } from "../../gen/cloud__billing__pla
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { openGrantMonths } from "../../src/billing/allowance.vibe"
 import { addCredits } from "../../src/billing/funds.vibe"
-import { checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
+import { accountUsable, checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
 import { operate } from "../../src/operator/admin.vibe"
 import { loadInferenceGrant } from "../../src/services/inference-admission.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
@@ -200,10 +200,13 @@ describe("WP5 Inference: chat completions", () => {
     const directRevoked = try cloud.inside(operate(directRevocation))
     const directAgain = try cloud.inside(operate(directRevocation))
     const independent = try sql(cloud, "SELECT revoked FROM grants WHERE id=$1 AND organization_id=$2", [directGrantId, retired.organizationId])
+    try cloud.inside(operate(["account", "delete", "--user", other.user.id, "--confirmed-with-owner"]))
+    const deleting = try cloud.call("/api/v1/billing/limits", { headers: otherHeaders })
     try check(() => {
       assert.deepStrictEqual(pending, Array(2).fill({ kind: "done", lines: ["assignment pending verified sign-in"] }))
       assert.deepStrictEqual(invalid.map((error) => error._tag), Array(3).fill("OperatorUsageInvalid"))
       assert.deepStrictEqual([otherLimits.complimentaryCompute, retiredLimits.complimentaryCompute, limits.grant, limits.allowance, limits.sponsoredInference], [undefined, undefined, null, null, true])
+      assert.deepStrictEqual([accountUsable(otherLimits), accountUsable(limits), accountUsable(ended), deleting.status], [false, true, false, 401])
       assert.deepStrictEqual(limits.complimentaryCompute, { priceMicros: 0, effectiveUntil: null })
       assert.deepStrictEqual([limits.plan, limits.subscription, issued, repeated], [{ key: "free", source: "free", effectiveUntil: null }, null,
         { kind: "done", lines: [grantId] }, issued])
@@ -278,12 +281,11 @@ describe("WP5 Inference: chat completions", () => {
     const { cloud, llm, chat } = try chatCloud(true)
     const { model, messages } = request
     const unbounded = { model, messages }
-    const missingDefault = try chat({ ...unbounded, model: "legacy-chat" })
-    const holdsBeforeAdmission = try sql(cloud, "SELECT phase FROM holds", [])
     const unknownModel = try chat({ ...request, model: "missing-chat" })
     const { bearer: broke } = try signedCaller(cloud, "broke")
     const unfunded = try chat(request, {}, broke)
     const callsBeforeAdmission = llm.bodies.length
+    const holdsBeforeAdmission = try sql(cloud, "SELECT phase FROM holds", [])
     const whole = try chat(unbounded, { "idempotency-key": "00000000-0000-0000-0000-000000000001" })
     const again = try chat(unbounded, { "idempotency-key": "00000000-0000-0000-0000-000000000001" })
     try sync(() => llm.script({ kind: "refuse", retryAfterSeconds: 59 }, { kind: "notJson" }, { kind: "reject", status: 400 }, { kind: "reject", status: 401 },
@@ -313,7 +315,7 @@ describe("WP5 Inference: chat completions", () => {
     const brokeUsage = try usageRows(cloud, "org-broke")
     try check(() => assert.deepStrictEqual(
       {
-        missingDefault: [status(missingDefault), holdsBeforeAdmission.length],
+        holdsBeforeAdmission: holdsBeforeAdmission.length,
         unknownModel: status(unknownModel),
         legacy: legacy.status,
         wide: [wide.status, frames(String(wide.body)).at(-1)],
@@ -338,7 +340,7 @@ describe("WP5 Inference: chat completions", () => {
         balance: Number(funds[0]?.credit_balance)
       },
       {
-        missingDefault: [[400, "model_unavailable", undefined], 0],
+        holdsBeforeAdmission: 0,
         unknownModel: [400, "model_unavailable", undefined],
         legacy: 200,
         wide: [200, "[DONE]"],
@@ -658,13 +660,14 @@ module node {
         const missingBinding = await worker.fetch(new Request(api + "/api/health"), bindingEnv)
         await missingBinding.text()
         const calls: Array<{ model: string; sentModel: boolean; stream: unknown; maxTokens: unknown; streamOptions: unknown }> = []
-        const bound = callUsing({ ...bindingEnv, AI: {
+        const ai = {
           async run(model: string, input: Readonly<Record<string, unknown>>, options?: { returnRawResponse: true; signal: AbortSignal }) {
             if (options?.returnRawResponse !== true) throw new Error("Chat requires the raw Workers AI response")
             calls.push({ model, sentModel: "model" in input, stream: input.stream, maxTokens: input.max_tokens, streamOptions: input.stream_options })
             return input.stream === true ? new Response(streamText, { headers: { "content-type": "text/event-stream" } }) : Response.json(wholeAnswer)
           },
-        } })
+        }
+        const bound = callUsing({ ...bindingEnv, AI: ai })
         const whole = await bound(10, false, undefined, false)
         const boundAnswer: unknown = await whole.json()
         const boundStream = await streamSummary(await bound(11, true))
@@ -673,12 +676,13 @@ module node {
         await Promise.all([...(retained.get(10) ?? []), ...(retained.get(11) ?? []), ...(retained.get(12) ?? [])])
         const boundHolds = (await ledger()).slice(settled.length)
         const { official, proxy } = completionTransport
+        const { defaultMaxTokens: _configuredMaximum, ...modelWithoutMaximum } = staging.inference.models[0]
         const reasoningModel = { ...staging.inference.models[0], upstreamModel: "o4-mini" }
-        const callsFor = (origin: string) => callUsing({ ...env, CLOUD_PROFILE: JSON.stringify({
+        const callsFor = (origin: string, model = reasoningModel) => callUsing({ ...env, CLOUD_PROFILE: JSON.stringify({
           ...profile,
           environments: { ...profile.environments, staging: { ...staging, inference: {
             providers: [{ id: "llm", baseUrl: origin + "/v1", apiKeyEnv: "LLM_API_KEY" }],
-            models: [reasoningModel],
+            models: [model],
           } } },
         }) })
         const wire: unknown[] = []
@@ -704,6 +708,7 @@ module node {
             [direct, { max_tokens: 32, max_completion_tokens: 18 }],
             [direct, {}],
             [compatible, { max_tokens: 16 }],
+            [callsFor(official, { ...modelWithoutMaximum, upstreamModel: "o4-mini" }), {}],
           ] as const
           for (const [index, [send, limit]] of cases.entries()) {
             const response = await send(13 + index, false, undefined, false, limit)
@@ -713,8 +718,13 @@ module node {
         } finally {
           completionTransport.install()
         }
+        const missingMaximum = await callUsing({ ...env, AI: ai, CLOUD_PROFILE: JSON.stringify({
+          ...boundProfile, environments: { ...boundProfile.environments, staging: { ...staging, inference: { ...inference, models: [modelWithoutMaximum] } } },
+        }) })(19, false, undefined, false, {})
+        await missingMaximum.text()
         return {
           openAiWire: { responses: completionResponses, wire },
+          workersAiMissingMaximum: [missingMaximum.status, (await ledger()).some((row) => row.request === keyOf(19))],
           asked, notAsked, truncated, usedBeforeFailure, preHeader, hangingStatus: hanging.status,
           liveCompleteFrame: !first.done && partial.startsWith("data: ") && partial.endsWith("\n\n")
             && !second.done && new TextDecoder().decode(second.value).includes(replyText.slice(0, 2)),
@@ -746,21 +756,23 @@ module node {
 
 import { workerChatJourney } from node
 
-it.live(`Worker streams complete frames and settles the original hold, and a Workers AI call the caller left uncapped is sent the model's configured maximum (spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/services/inference.md, "A request is admitted only for a live caller under any applicable plan limit, held under the policy's lane at its quote, and otherwise refused well formed"; spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported")`, () => effect {
+it.live(`Worker streams complete frames and settles the original hold, and a Workers AI call the caller left uncapped is sent the model's configured maximum (spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/services/inference.md, "A chat request needs a live caller and must pass its applicable rate and funding checks before dispatch"; spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported")`, () => effect {
   const got = try tryPromise(() => workerChatJourney((profile, organization, databaseUrl) =>
     runPromise(Effect.provide(fundWorkerChat(profile, organization), storeLayer({ kind: "pg", url: databaseUrl })))))
   const answer = { status: 200, content: replyText, models: ["test-chat"], usage: 0, errors: 0, done: 1, terminal: true, complete: true }
   try check(() => assert.deepStrictEqual(got, {
     openAiWire: {
-      responses: [200, 200, 200, 200, 200],
+      responses: [200, 200, 200, 200, 200, 200],
       wire: [
         ["https://api.openai.com", "o4-mini", undefined, 16, "dispatched", null],
         ["https://api.openai.com", "o4-mini", undefined, 17, "dispatched", null],
         ["https://api.openai.com", "o4-mini", undefined, 18, "dispatched", null],
         ["https://api.openai.com", "o4-mini", undefined, undefined, "dispatched", null],
         ["https://compatible.example.test", "o4-mini", 16, undefined, "dispatched", null],
+        ["https://api.openai.com", "o4-mini", undefined, undefined, "dispatched", null],
       ],
     },
+    workersAiMissingMaximum: [400, false],
     asked: { ...answer, usage: 1 }, notAsked: answer, truncated: { ...answer, errors: 1 },
     usedBeforeFailure: { ...answer, errors: 1 }, preHeader: true, hangingStatus: 200, liveCompleteFrame: true, beforeCancel: true, beforeEarlyCancel: true, beforeWholeCancel: true, idleDispatched: true,
     holds: [

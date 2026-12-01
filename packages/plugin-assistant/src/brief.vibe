@@ -6,7 +6,7 @@ import { goalStanding, listGoals } from "./goals.vibe"
 import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
 import { liveReminders, reminderDueWithin, reminderWhen, remindersDoneSince } from "./reminders.vibe"
 import { listRoutines, routineTimes } from "./routines.vibe"
-import { civilDate, localMinutes, longDate, wallText, zonedInstant } from "./time.vibe"
+import { civilDate, dayStart, localMinutes, longDate, wallText } from "./time.vibe"
 import { forTheOwner } from "./replies.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
@@ -30,12 +30,19 @@ const periodAsked = (period: unknown): BriefPeriod =>
 
 const nextDate = (date: string, days: number) => civilDate(Date.parse(`${date}T12:00:00Z`) + days * dayMs, "UTC")
 
-function daysOf(period: BriefPeriod, now: number, zone: string): { readonly from: string; readonly startAt: number; readonly endAt: number } {
+error BriefDayHasNoStart { date: string; zone: string }
+
+effect function startOfDay(date: string, zone: string) {
+  const at = dayStart(date, zone)
+  if (at === undefined) throw new BriefDayHasNoStart({ date, zone })
+  return at
+}
+
+effect function daysOf(period: BriefPeriod, now: number, zone: string) {
   const today = civilDate(now, zone)
   const from = period === "PeriodTomorrow" ? nextDate(today, 1) : today
   const until = nextDate(from, period === "PeriodThisWeek" ? 7 : 1)
-  const midnight = (date: string) => zonedInstant(date, "00:00", zone) ?? Date.parse(`${date}T00:00:00Z`)
-  return { from, startAt: midnight(from), endAt: midnight(until) }
+  return { from, startAt: try startOfDay(from, zone), endAt: try startOfDay(until, zone) } as const
 }
 
 const decodeHidden = Schema.decodeUnknownOption(Schema.Struct({ sections: Schema.Array(Schema.Literals(sectionNames)) }))
@@ -49,8 +56,8 @@ const unchecked = (title: string) => `# ${title}\nThis could not be read; say it
 const listed = (title: string, empty: string, lines: readonly string[]) => lines.length === 0 ? `# ${title}\n${empty}` : [`# ${title}`, ...lines].join("\n")
 
 effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zone: string) {
-  const { startAt, endAt } = daysOf(covers, now, zone)
-  const todayStart = daysOf("PeriodToday", now, zone).startAt
+  const { startAt, endAt } = try daysOf(covers, now, zone)
+  const todayStart = (try daysOf("PeriodToday", now, zone)).startAt
   const hidden = hiddenSections() catch () => new Set<Section>()
   const events = (try Calendar).events(startAt, endAt) catch () => undefined
   const list = currentTodos() catch () => undefined
@@ -90,7 +97,7 @@ export effect function composeBrief(action: unknown, period: unknown) {
   const zone = try ownerClockAt(now)
   const kind = briefKind(askedIn(action), localMinutes(now, zone) % 1440)
   const covers = briefPeriod(kind, periodAsked(period))
-  const { from } = daysOf(covers, now, zone)
+  const { from } = try daysOf(covers, now, zone)
   const days = covers === "PeriodThisWeek" ? `the week from ${longDate(from)}` : `${periodWords[covers]}, ${longDate(from)}`
   const facts = try briefFacts(kind, covers, now, zone)
   const system = [

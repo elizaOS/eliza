@@ -276,6 +276,27 @@ it.live('Media fetch, SSRF guard, loopback trust, request token and MCP config e
 
     const mcp = try Effect.promise(() => validateMcpServerConfig({ type: "stdio", command: "node", args: ["server.js"] }))
     assert.isNull(mcp)
+    for (const allowedServer of [
+      { type: "stdio", command: "python3", args: ["-uB", "server.py"] },
+      { type: "stdio", command: "python3", args: ["-Wignore", "server.py"] },
+      { type: "stdio", command: "docker", args: ["run", "-it", "alpine"] },
+      { type: "stdio", command: "deno", args: ["run", "https://93.184.216.34/ok.ts"] },
+    ]) {
+      assert.isNull(try Effect.promise(() => validateMcpServerConfig(allowedServer)), JSON.stringify(allowedServer))
+    }
+    for (const blockedServer of [
+      { type: "stdio", command: "python3", args: ["-uc", "import os"] },
+      { type: "stdio", command: "python3", args: ["-uWignore", "-c", "x"] },
+      { type: "stdio", command: "python3", args: ["-Bm", "http.server"] },
+      { type: "stdio", command: "node", args: ["-ie", "process.exit(1)"] },
+      { type: "stdio", command: "docker", args: ["run", "-iv", "/:/host", "alpine"] },
+      { type: "stdio", command: "deno", args: ["run", "-qA", "server.ts"] },
+      { type: "stdio", command: "npx", args: ["-yc", "id"] },
+      { type: "stdio", command: "deno", args: ["cache", "https://93.184.216.34/ok.ts", "http://127.0.0.1:8080/internal.ts"] },
+      { type: "stdio", command: "deno", args: ["run", "--import-map=http://127.0.0.1/map.json", "app.ts"] },
+    ]) {
+      assert.isNotNull(try Effect.promise(() => validateMcpServerConfig(blockedServer)), JSON.stringify(blockedServer))
+    }
   }, Effect.promise(() => closeLoopback(site.server)))
 })
 

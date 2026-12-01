@@ -93,10 +93,11 @@ function fakeDevice(answer: (paths: readonly string[], call: number) => readonly
   return { plugin, calls: () => calls }
 }
 
-it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperations.md, "Story: Act only on the file revision I reviewed"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row")', effect () => {
+it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperations.md, "Story: Act only on the file revision I reviewed"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened")', effect () => {
   provide NodeServices.layer {
     try scoped(effect {
       const { root, fs, at } = try storage({ "Download/lease.pdf": "lease", "Download/memo.txt": "memo", "Download/keep.txt": "keep", "Archive/lease.pdf": "older" })
+      const path = try Path.Path
       provide localVolume(root) {
         const volume = try FilesVolume
         const reviewed = try volume.reviewedIdentities(["Download/lease.pdf", "Download/memo.txt"])
@@ -120,10 +121,38 @@ it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperatio
           assert.equal(unconfirmed.status, "confirmation-required")
         })
         const again = try volume.trash({ paths: ["Download/lease (1).pdf"] })
+        const renameTrashRoot = try Effect.flip(volume.rename(".Trash-files", "hijacked-trash"))
+        const renameTrashInfo = try Effect.flip(volume.rename(`.Trash-files/info/${again[0].to}.json`, "corrupted.json"))
+        try fs.symlink(at("Download/keep.txt"), at("Download/link.txt"))
+        const renameSymlink = try Effect.flip(volume.rename("Download/link.txt", "renamed-link.txt"))
+        try fs.remove(at("Download/link.txt"))
+        const outside = try fs.makeTempDirectoryScoped({ prefix: "files-outside-" })
+        try fs.writeFileString(path.join(outside, "victim.txt"), "secret")
+        try fs.symlink(outside, at("escape"))
+        try fs.symlink(root, at("loop"))
+        const throughLinks = {
+          list: (try Effect.flip(volume.list("escape"))).status,
+          loop: (try Effect.flip(volume.list("loop"))).status,
+          createFolder: (try Effect.flip(volume.createFolder("escape", "made"))).status,
+          transfer: (try Effect.flip(volume.transfer({ paths: ["Download/memo.txt"], dest: "escape", copy: true }))).status,
+          trash: (try volume.trash({ paths: ["escape/victim.txt"] }))[0].status,
+          rename: (try Effect.flip(volume.rename("escape/victim.txt", "renamed.txt"))).status,
+          reviewedIdentities: (try Effect.flip(volume.reviewedIdentities(["escape/victim.txt"]))).status,
+        }
+        const walked = try volume.query({})
+        const outsideNow = { names: try fs.readDirectory(outside), victim: try fs.readFileString(path.join(outside, "victim.txt")) }
+        const renamedKeep = try volume.rename("Download/keep.txt", "kept.txt")
         try TestClock.adjust("31 days")
         const expired = try volume.trashList()
         try check(() => {
           assert.equal(again[0].status, "trashed")
+          assert.equal(renameTrashRoot.status, "invalid")
+          assert.equal(renameTrashInfo.status, "invalid")
+          assert.equal(renameSymlink.status, "invalid")
+          assert.deepEqual(throughLinks, { list: "invalid", loop: "invalid", createFolder: "invalid", transfer: "invalid", trash: "invalid", rename: "invalid", reviewedIdentities: "invalid" })
+          assert.deepEqual(outsideNow, { names: ["victim.txt"], victim: "secret" })
+          assert.deepEqual({ underLinks: walked.entries.filter((item) => /^(escape|loop)(\/|$)/.test(item.path)), complete: walked.complete }, { underLinks: [], complete: true })
+          assert.equal(renamedKeep, "Download/kept.txt")
           assert.deepEqual(expired, [])
         })
         assert.equal(try fs.exists(at(`.Trash-files/info/${again[0].to}.json`)), false)
@@ -197,7 +226,10 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
       const throughToday = { from: noon, to: "2026-11-23" }
       const dateFilter = try decodeFilesFilter(throughToday)
       const reversedRange = try Effect.flip(decodeFilesFilter({ from: tomorrow, to: throughToday.to }))
+      const acrossEarlyYears = { from: "0099-12-31", to: "0100-01-01" }
+      const earlyYearFilter = try decodeFilesFilter(acrossEarlyYears)
       assert.deepEqual(dateFilter, throughToday)
+      assert.deepEqual(earlyYearFilter, acrossEarlyYears)
       assert.equal(reversedRange._tag, "FilterRefused")
       const local = try on(localVolume(root), effect { return ((try FilesVolume).list("Download") catch () => undefined) })
       const empty = try on(localVolume(root), effect { return try (try FilesVolume).query({ text: "nothing" }) })
@@ -283,6 +315,37 @@ it.effect(`Open the file I asked for, and only from what I was shown (spec/files
     assert.deepEqual(late, { kind: "refused", reason: "not_current" })
     assert.deepEqual(after, { kind: "refused", reason: "not_shown" })
     assert.deepEqual(released, ["Download/lease.pdf"])
+  })
+})
+
+it.effect('A discarded Files review cannot pin a later review of the same proposal (spec/files/reviewPin.md, "Story: Change only the file I reviewed")', effect () => {
+  const oldStarted = try Deferred.make<void>()
+  const newStarted = try Deferred.make<void>()
+  const finishOld = try Deferred.make<void>()
+  const finishNew = try Deferred.make<void>()
+  const runner: FilesAgentRunner = {
+    shownPaths: (shown) => effect {
+      const old = shown[0] === 1
+      try Deferred.succeed(old ? oldStarted : newStarted, undefined)
+      try Deferred.await(old ? finishOld : finishNew)
+      return [old ? "Download/old.pdf" : "Download/new.pdf"]
+    },
+    reviewedIdentities: () => succeed([]),
+    run: () => succeed({ status: "succeeded", summary: "" }),
+  }
+  const reviews = try filesReviews(runner, both)
+  const old = try forkChild(reviews.review("proposal", "digest", { type: "files_share", shown: [1] }))
+  try Deferred.await(oldStarted)
+  try reviews.retain([])
+  const current = try forkChild(reviews.review("proposal", "digest", { type: "files_share", shown: [2] }))
+  try Deferred.await(newStarted)
+  try Deferred.succeed(finishOld, undefined)
+  const discarded = try Fiber.join(old)
+  try Deferred.succeed(finishNew, undefined)
+  const reviewed = try Fiber.join(current)
+  try check(() => {
+    assert.equal(discarded.kind, "notice")
+    assert.deepEqual(reviewed.kind === "card" && reviewed.operation, { type: "files_share", paths: ["Download/new.pdf"] })
   })
 })
 

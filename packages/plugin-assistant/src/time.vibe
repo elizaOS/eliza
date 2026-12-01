@@ -28,6 +28,18 @@ module node {
     }
   }
 
+  /** @throws {never} */
+  export function dayStart(date: string, zone: string): number | undefined {
+    const midnight = zonedInstant(date, "00:00", zone)
+    if (midnight !== undefined) return midnight
+    const noon = zonedInstant(date, "12:00", zone)
+    if (noon === undefined) return undefined
+    let at = noon
+    while (civilDate(at - 3_600_000, zone) === date) at -= 3_600_000
+    while (civilDate(at - 60_000, zone) === date) at -= 60_000
+    return at
+  }
+
   function formatted(instant: number, zone: string, options: Intl.DateTimeFormatOptions): string {
     try {
       return new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options }).format(new Date(instant))
@@ -101,4 +113,4 @@ export function minuteOf(text: string): number | undefined {
 
 export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
 
-export { civilDate, fireTimeText, recordTimeText, localMinutes, longDate, offsetInstant, wallText, zonedInstant } from node
+export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, offsetInstant, wallText, zonedInstant } from node

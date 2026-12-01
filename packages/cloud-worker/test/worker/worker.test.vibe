@@ -136,7 +136,7 @@ module cachedJourney {
   import { addCredits } from "../../src/billing/funds.vibe"
   import { inferenceCredential } from "../../src/http/request-auth.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
-  import { cachedCloudWorker, cachedGraceCloudWorker, cloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
+  import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
   import { requestDigest } from "../../src/shared/dispatch-once.vibe"
   import { renderHoldKey } from "../../src/shared/metering.vibe"
@@ -154,7 +154,7 @@ module cachedJourney {
   import { workerBindings } from "../support/worker.ts"
   import assert from "node:assert/strict"
 
-  export async function useCachedServices() {
+  export async function useCachedServices(readOnly: boolean) {
     const resources = new AsyncDisposableStack()
     const work = new Set<Promise<unknown>>()
     const lifetime = { waitUntil(task: Promise<unknown>) { work.add(task) } }
@@ -166,8 +166,9 @@ module cachedJourney {
       }
     }
     try {
+      let beforeCommand: ((name: string) => void | Promise<void>) | undefined
       let afterReceipt: ((args: ReadonlyArray<string | number>, result: unknown) => void | Promise<void>) | undefined
-      const cache = await serveInferenceCache((args, result) => afterReceipt?.(args, result))
+      const cache = await serveInferenceCache((name) => beforeCommand?.(name), (args, result) => afterReceipt?.(args, result))
       resources.defer(() => cache.close())
       let nextProviderReply: ((reply: FakeAnswer) => FakeAnswer) | undefined
       const network = await startFakeServer((reply) => nextProviderReply?.(reply) ?? reply)
@@ -190,8 +191,8 @@ module cachedJourney {
       await Effect.runPromise(addCredits({ organizationId: org, amount: 2_000_000, requestKey: "cached-worker-fixture" }).pipe(Effect.provide(storeLayer({kind:"pg", url:database.databaseUrl}))))
       const api = "https://api.example.test"
       const web = "https://app.example.test"
-      const worker = cachedCloudWorker()
-      const grace = cachedGraceCloudWorker()
+      const worker = readOnly ? readOnlyCloudWorker() : cachedCloudWorker()
+      const grace = readOnly ? cachedGraceReadOnlyCloudWorker() : cachedGraceCloudWorker()
       const env = {
         ...workerBindings({api, web, digest, fakeUrl: network.url}), DATABASE_URL: database.databaseUrl,
         INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token,
@@ -266,12 +267,264 @@ module cachedJourney {
           text += decoder.decode(next.value, { stream: true })
         }
       }
-      await withHeldProvider("chat/completions", json({ model:"test-chat", messages:[{role:"user",content:"Hi"}], stream:true }), undefined, async (first, reader, release) => {
+      const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
+      const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
+      const openSpeechRelay = async (sessionId: string) => {
+        const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
+        const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
+          Layer.provideMerge(listening(0, "127.0.0.1")),
+          Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
+        )
+        const scope = await Effect.runPromise(Scope.make())
+        resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+        const server = await Effect.runPromise(Layer.buildWithScope(serving, scope))
+        const { address } = Context.get(server, HttpServer.HttpServer)
+        assert.ok("port" in address)
+        return openRelay("http://127.0.0.1:" + address.port, sessionId)
+      }
+      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string, afterReady?: () => Promise<void>) => {
+        socket.send({ t: "hello", token, errorReasons: true, extend: true })
+        const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
+        assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+        if (afterReady) await afterReady()
+        if (readOnly) await Effect.runPromise(Effect.sleep(10_100))
+        socket.send(new Uint8Array(3_200))
+        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
+        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
+        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        socket.send({ t: "prepare", id: "greeting" })
+        socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
+        socket.send({ t: "finish", id: "greeting" })
+        const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
+        assert.ok(spoken.some((frame) => frame.kind === "binary" && frame.bytes.byteLength > 3_200))
+        assert.ok(spoken.some((frame) => frame.kind === "text" && frame.frame.t === "complete"))
+      }
+      const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
+      if (readOnly) {
+        const calls = () => llm.bodies.length + speech.synthesized.length + speech.transcribed.length + clefModels.length
+        const withBlockedWrites = async (expectedReads: number, expectedCalls: number, run: () => Promise<void>) => {
+          await drain()
+          const gate = Promise.withResolvers<void>()
+          const before = calls()
+          const early: string[] = []
+          let reads = 0
+          beforeCommand = (name) => {
+            if (name === "EVAL_RO" || name === "GET") { reads++; return }
+            if (expectedCalls && calls() === before) early.push(name)
+            return gate.promise
+          }
+          try {
+            await run()
+            assert.deepEqual([reads, early, calls() - before], [expectedReads, [], expectedCalls])
+          } finally {
+            beforeCommand = undefined
+            gate.resolve()
+            await drain()
+          }
+        }
+        await withBlockedWrites(1, 1, () => withHeldProvider("chat/completions", json({ ...prompt, stream: true }), undefined, async (first, reader, release) => {
+          assert.match(new TextDecoder().decode(first), /data: /)
+          release()
+          assert.match(await remainingText(reader), /data: \[DONE\]\s*$/)
+        }))
+        const keyed = { ...json(prompt), headers: { ...bearer, "content-type": "application/json", "idempotency-key": crypto.randomUUID() } }
+        await withBlockedWrites(2, 2, async () => {
+          const replies = await Promise.all([call("chat/completions", keyed), call("chat/completions", keyed)])
+          for (const response of replies) {
+            assert.equal(response.status, 200)
+            assert.match(await response.text(), /"choices"/)
+          }
+        })
+        await withBlockedWrites(1, 0, async () => {
+          const replay = await call("chat/completions", keyed)
+          assert.equal(replay.status, 409)
+          assert.match(await replay.text(), /already_dispatched/)
+        })
+        const raw = [synthesizedAudio.subarray(0, 2), synthesizedAudio.subarray(2)]
+        const utterance = (text: string) => ({ ...json({ text }), headers: { ...bearer, "content-type": "application/json", "idempotency-key": "read-aloud" } })
+        await withBlockedWrites(1, 1, () => withHeldProvider("voice/tts", utterance("Read this aloud"), raw, async (first, reader, release) => {
+          assert.deepEqual(first, raw[0])
+          release()
+          assert.deepEqual((await reader.read()).value, raw[1])
+          assert.equal((await reader.read()).done, true)
+        }))
+        await withBlockedWrites(1, 1, async () => {
+          const spokenAgain = await call("voice/tts", utterance("Read this aloud"))
+          assert.deepEqual(new Uint8Array(await spokenAgain.arrayBuffer()), synthesizedAudio)
+        })
+        speech.script({ kind: "refuse", status: 422 })
+        await withBlockedWrites(1, 1, async () => {
+          const refused = await call("voice/tts", utterance("Refused words"))
+          assert.equal(refused.status, 502)
+          assert.match(await refused.text(), /provider_invalid_response/)
+        })
+        await withBlockedWrites(1, 0, async () => {
+          const replay = await call("voice/tts", utterance("Refused words"))
+          assert.equal(replay.status, 409)
+          assert.match(await replay.text(), /idempotency_conflict/)
+        })
+        const frame = JSON.stringify({ audio_base64: "AQI=", alignment: null }) + "\n"
+        await withBlockedWrites(1, 1, () => withHeldProvider("voice/tts", json({ text:"Read timestamps", withTimestamps:true }), [frame, frame], async (first, reader, release) => {
+          assert.match(new TextDecoder().decode(first), /"sequence":0/)
+          release()
+          assert.match(await remainingText(reader), /"sequence":1.*\n\{"type":"done"\}\n$/)
+        }))
+        await withBlockedWrites(1, 1, async () => {
+          const heard = await call("voice/stt", {method: "POST", headers: bearer, body: recordingForm({})})
+          assert.equal(heard.status, 200)
+          assert.match(await heard.text(), new RegExp(spokenTranscript))
+        })
+        await withBlockedWrites(1, 1, async () => {
+          const decision = await call("decisions", {
+            method: "POST", headers: { origin: web, cookie: "__Host-eliza-session=" + session.access, "content-type": "application/json" },
+            body: JSON.stringify({ kind: "mode", action: "Send an email" })
+          })
+          assert.equal(decision.status, 200)
+          assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
+          assert.match(await decision.text(), /"kind":"mode"/)
+        })
+        await worker.scheduled({ scheduledTime: Date.now() }, env)
+        const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
+        assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"speech", calls:5}])
+        const repeats = await database.db.query<{charged: number; sponsored: number}>(
+          "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service='speech' AND sponsored_cost IS NOT NULL"
+        )
+        assert.equal(repeats.rows.length, 1)
+        assert.equal(repeats.rows[0]?.charged, 0)
+        assert.ok((repeats.rows[0]?.sponsored ?? 0) > 0)
+
+        const mintSpeechTicket = async (authorization: string) => {
+          const post = (path: string, body: unknown) => call("voice/speech/" + path, {
+            method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify(body)
+          })
+          const consent = await post("consent", {})
+          assert.equal(consent.status, 200, await consent.clone().text())
+          const { consentNonce } = Schema.decodeUnknownSync(Schema.Struct({ consentNonce: Schema.String }))(await consent.json())
+          const minted = await post("session", { consentNonce })
+          assert.equal(minted.status, 200, await minted.clone().text())
+          const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await minted.json())
+          await drain()
+          return ticket
+        }
+        const ticket = await mintSpeechTicket(bearer.authorization)
+        const socket = await openSpeechRelay(ticket.sessionId)
+        const commands: string[] = []
+        const stopped = Promise.withResolvers<void>()
+        beforeCommand = (name) => {
+          commands.push(name)
+          if (name !== "EVAL_RO") return stopped.promise
+        }
+        try {
+          await speakOnRelay(socket, ticket.token)
+          assert.deepEqual(commands, ["EVAL_RO"])
+          socket.send({ t: "stop" })
+          await socket.until((frame) => frame.kind === "close")
+        } finally {
+          beforeCommand = undefined
+          stopped.resolve()
+          socket.close()
+          await drain()
+        }
+        await vi.waitFor(async () => {
+          await worker.scheduled({ scheduledTime: Date.now() }, env)
+          const rows = await database.db.query("SELECT outcome, charged::integer FROM usage_records WHERE service='speech' AND hold_key LIKE $1 ORDER BY charged", ["%/" + ticket.sessionId + "/%"])
+          assert.deepEqual(rows.rows, [{ outcome: "known", charged: 10 }, { outcome: "known", charged: 420 }])
+        }, { timeout: 45_000, interval: 1_000 })
+
+        const runtime = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime), Promise.resolve()))
+        const credential = inferenceCredential(bearer.authorization)
+        assert.ok(credential)
+        const decision = await runtime.lookup(credential)
+        assert.ok(decision.kind === "allowed" && decision.grant.caller.kind === "session")
+        const { grant } = decision
+        const grantKey = runtime.cache.grantsPrefix + ":observed:credential:" + credential.kind + ":" + credential.digest
+        const upload = new Request(api, { method: "POST", body: recordingForm({}) })
+        const bytes = new Uint8Array(await upload.arrayBuffer())
+        await drain()
+        for (const deadline of ["credential", "funding"]) {
+          const expiresAt = Date.now() + 2_000
+          const caller = deadline === "credential" ? { ...grant.caller, accessExpiresAt: expiresAt } : grant.caller
+          const expires = { ...decision, grant: { ...grant, caller, expiresAt } }
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: Date.now(), decision: expires }), "PX", 60_000])
+          await withBlockedWrites(1, 0, async () => {
+            const reading = Promise.withResolvers<void>()
+            const release = Promise.withResolvers<void>()
+            const body = new ReadableStream<Uint8Array>({ async pull(control) {
+              reading.resolve()
+              await release.promise
+              control.enqueue(bytes)
+              control.close()
+            } }, { highWaterMark: 0 })
+            const init = { method: "POST", headers: { ...bearer, "content-type": upload.headers.get("content-type") ?? "" }, body, duplex: "half" }
+            const response = call("voice/stt", init)
+            try {
+              assert.equal(await Promise.race([reading.promise.then(() => true), response.then(() => false)]), true)
+              await Effect.runPromise(Effect.sleep(Math.max(0, expiresAt - Date.now() + 1)))
+            } finally {
+              release.resolve()
+            }
+            const refused = await response
+            assert.equal(refused.status, deadline === "credential" ? 401 : 503)
+            assert.match(await refused.text(), deadline === "credential" ? /credential_expired/ : /service_unavailable/)
+          })
+        }
+        const unfunded = await Effect.runPromise(signInWithProof(database.db, {
+          provider: "email", subject: "unfunded@example.test", email: "unfunded@example.test"
+        }).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+        const authorization = "Bearer " + unfunded.access
+        const unfundedCredential = inferenceCredential(authorization)
+        assert.ok(unfundedCredential)
+        await runtime.lookup(unfundedCredential, true)
+        await drain()
+        for (const fullDay of [false, true]) {
+          const ticket = await mintSpeechTicket(authorization)
+          if (fullDay) {
+            const now = Date.now()
+            await database.db.query("INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1,$2,$3,$4)", [unfunded.account.id, utcDayStart(now), realtimeSpeechPerDay, now])
+            await runtime.lookup(unfundedCredential, true)
+            await drain()
+          }
+          const socket = await openSpeechRelay(ticket.sessionId)
+          try {
+            socket.send({ t: "hello", token: ticket.token, errorReasons: true })
+            const ended = await socket.until((frame) => frame.kind === "close")
+            assert.deepEqual(ended, [
+              { kind: "text", frame: { t: "error", code: "unavailable", reason: fullDay ? "allowance_exhausted" : "insufficient_credits" } },
+              { kind: "close", code: 4402 }
+            ])
+          } finally {
+            socket.close()
+            await drain()
+          }
+        }
+        return
+      }
+      await drain()
+      const started = llm.bodies.length
+      const blocked = Promise.withResolvers<string>()
+      const releaseWrites = Promise.withResolvers<void>()
+      const seenWrites: string[] = []
+      beforeCommand = (name) => {
+        if (name === "GET" || name === "EVAL_RO") return
+        seenWrites.push(name)
+        blocked.resolve(name)
+        return releaseWrites.promise
+      }
+      const durableChat = withHeldProvider("chat/completions", json({ ...prompt, stream:true }), undefined, async (first, reader, release) => {
         assert.match(new TextDecoder().decode(first), /data: /)
         release()
         assert.match(await remainingText(reader), /data: \[DONE\]\s*$/)
       })
-      const { cache: ledger, lookup: lookupGrant } = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil))
+      try {
+        const first = await Promise.race([blocked.promise, durableChat.then(() => "response")])
+        assert.deepEqual([first, seenWrites, llm.bodies.length - started], ["EVAL", ["EVAL"], 0])
+      } finally {
+        beforeCommand = undefined
+        releaseWrites.resolve()
+        await durableChat
+      }
+      const durableRuntime = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime)))
+      const ledger = durableRuntime.cache
       const archiveKey = (organization: string, service: "inference" | "speech") =>
         `${ledger.prefix}legacy:replay:${encodeURIComponent(organization)}:${service}`
       const archive = (organization: string, service: "inference" | "speech", id: string, state: string) =>
@@ -418,7 +671,7 @@ module cachedJourney {
         lateHolds.add(args[3].slice(start + receiptPrefix.length))
         return true
       }
-      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>, observedAt = checkedAt) => {
+      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response | void>, observedAt = checkedAt) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 59_999)
         let crossed = false
         afterReceipt = (args, result) => {
@@ -429,7 +682,7 @@ module cachedJourney {
         try {
           const response = await request()
           assert.equal(crossed, true)
-          assert.equal(response.status, 503, await response.text())
+          if (response) assert.equal(response.status, 503, await response.text())
         } finally {
           afterReceipt = undefined
           clock.mockRestore()
@@ -448,17 +701,40 @@ module cachedJourney {
       }
       await expiresDuring(lateHoldMarked, () => call("voice/stt", { method: "POST", headers: bearer, body: recordingForm({}) }))
       await expiresDuring((args, result) => args[0] === "EVAL" && result === "organization-day", decide)
+      const windowHolds: string[] = []
+      await expiresDuring((args, result) => args[0] === "EVAL" && args[2] === 9 && result === "fresh" && windowHolds.length === 2 &&
+        windowHolds.every((hold) => args.includes(ledger.prefix + "usage:call:" + hold)), async () => {
+        const minted = await call("voice/speech/session", json({ consent: true }))
+        assert.equal(minted.status, 200, await minted.clone().text())
+        const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await minted.json())
+        for (const direction of ["Transcribe", "Synthesize"] as const) {
+          windowHolds.push(renderHoldKey({ organizationId: org }, {
+            service: "MeteredSpeech", caller: org, requestId: ticket.sessionId, part: { tag: "SpeechWindow", direction, window: 1 }
+          }))
+        }
+        const before = speech.connections.length
+        const socket = await openSpeechRelay(ticket.sessionId)
+        try {
+          socket.send({ t: "hello", token: ticket.token, errorReasons: true, extend: true })
+          const frames = await socket.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
+          assert.deepEqual(frames, [{ kind: "text", frame: { t: "error", code: "unavailable" } }, { kind: "close", code: 1008 }])
+          assert.equal(speech.connections.length, before)
+        } finally { socket.close() }
+      })
+      for (const hold of windowHolds) lateHolds.add(hold)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 8, 1, 1])
       await drain()
       const sweepAt = async (now: number) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(now)
         try { await cachedGraceCloudWorker().scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
-      assert.equal(lateHolds.size, 4)
+      assert.equal(lateHolds.size, 6)
       const refusedKeys = [...lateHolds]
-      const cachedRefusals = await Promise.all(refusedKeys.map((key) =>
-        ledger.command(["HMGET", ledger.prefix + "usage:call:" + key, "state", "settlement"])))
-      assert.deepEqual(cachedRefusals, refusedKeys.map(() => ["free", JSON.stringify({ kind: "known", actual: 0 })]))
+      await vi.waitFor(async () => {
+        const cachedRefusals = await Promise.all(refusedKeys.map((key) =>
+          ledger.command(["HMGET", ledger.prefix + "usage:call:" + key, "state", "settlement"])))
+        assert.deepEqual(cachedRefusals, refusedKeys.map(() => ["free", JSON.stringify({ kind: "known", actual: 0 })]))
+      }, { timeout: 5_000, interval: 100 })
       const readRefusals = () => database.db.query(
         "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
         [refusedKeys]
@@ -473,7 +749,7 @@ module cachedJourney {
       }
       assert.deepEqual(refusedHolds.rows, [
         { service: "inference", charged: 0, outcome: "known" },
-        ...Array.from({ length: 3 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
+        ...Array.from({ length: 5 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
       ])
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
         method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
@@ -486,9 +762,9 @@ module cachedJourney {
       const { authorizeUrl } = Schema.decodeUnknownSync(Schema.Struct({ authorizeUrl: Schema.String }))(await connected.json())
       const authorization = new URL(authorizeUrl)
       assert.deepEqual([authorization.hostname, authorization.searchParams.get("login_hint")], ["accounts.google.com", "fast@example.test"])
-      await lookupGrant(credential, true)
+      await durableRuntime.lookup(credential, true)
       await drain()
-      const funded = await lookupGrant(credential)
+      const funded = await durableRuntime.lookup(credential)
       assert.ok(funded.kind === "allowed" && funded.grant.fundingLeaseId !== undefined)
       const mapRequest = () => ({ ...json({ query: "Brandenburger Tor" }),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-map-1" } })
@@ -510,7 +786,7 @@ module cachedJourney {
       assert.equal(kept.status, 200, await kept.clone().text())
       assert.deepEqual(await kept.json(), wireReply)
       const rows = await database.db.query("SELECT service, outcome, COUNT(*)::integer AS calls FROM usage_records GROUP BY service, outcome ORDER BY service, outcome")
-      assert.deepEqual(rows.rows, [{service:"inference", outcome:"known", calls:3},{service:"maps", outcome:"known", calls:1},{service:"speech", outcome:"known", calls:9},{service:"speech", outcome:"unknown", calls:3}])
+      assert.deepEqual(rows.rows, [{service:"inference", outcome:"known", calls:3},{service:"maps", outcome:"known", calls:1},{service:"speech", outcome:"known", calls:11},{service:"speech", outcome:"unknown", calls:3}])
       const repeats = await database.db.query<{ charged: number; sponsored: number }>(
         "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service = 'speech' AND sponsored_cost IS NOT NULL"
       )
@@ -523,8 +799,6 @@ module cachedJourney {
       const target = await signIn()
       const targetId = target.account.id
       await database.db.query("INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1,$2,$3,$4)", [targetId, utcDayStart(Date.now()), realtimeSpeechPerDay, Date.now()])
-      const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
-      const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
       const platform = Layer.merge(deployment, storeLayer({ kind: "pg", url: database.databaseUrl }))
       const operator = (args: ReadonlyArray<string>) => Effect.runPromise(operate(args).pipe(Effect.provide(platform)))
       const assignment = await operator(["grants", "complimentary-compute", "--user", targetId])
@@ -598,32 +872,12 @@ module cachedJourney {
         authorization: "Bearer " + target.access, "content-type": "application/json", "idempotency-key": "complimentary-maps"
       } }, env)
       assert.equal(sponsoredMap.status, 402, await sponsoredMap.text())
-      const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime)))
-      const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
-        Layer.provideMerge(listening(0, "127.0.0.1")),
-        Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
-      )
-      const scope = await Effect.runPromise(Scope.make())
-      resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
-      const server = await Effect.runPromise(Layer.buildWithScope(serving, scope))
-      const { address } = Context.get(server, HttpServer.HttpServer)
-      assert.ok("port" in address)
-      const socket = await openRelay("http://127.0.0.1:" + address.port, ticket.sessionId)
+      const socket = await openSpeechRelay(ticket.sessionId)
       try {
-        socket.send({ t: "hello", token: ticket.token, errorReasons: true, extend: true })
-        const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
-        assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
-        const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
-        assert.deepEqual(revoked, { kind: "done", lines: ["1 grants revoked"] })
-        socket.send(new Uint8Array(3_200))
-        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
-        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
-        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
-        socket.send({ t: "prepare", id: "greeting" })
-        socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
-        socket.send({ t: "finish", id: "greeting" })
-        const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
-        assert.ok(spoken.some((frame) => frame.kind === "binary"))
+        await speakOnRelay(socket, ticket.token, async () => {
+          const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
+          assert.deepEqual(revoked, { kind: "done", lines: ["1 grants revoked"] })
+        })
         socket.send({ t: "stop" })
         await socket.until((frame) => frame.kind === "close")
       } finally { socket.close() }
@@ -653,4 +907,6 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(useCachedServices), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices(false)), 180_000)
+
+it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)
