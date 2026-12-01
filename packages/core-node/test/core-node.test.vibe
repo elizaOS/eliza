@@ -330,6 +330,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     "attachment; filename=\"a;b \\\"c\\\".txt\"; size=5",
     "attachment; filename=\"../../etc/passwd.png\"",
   ]
+  const loops: Record<string, string> = { "/loop/self": "/loop/self", "/loop/a": "/loop/b", "/loop/b": "/loop/a", "/loop/frag": "#second" }
   const handler: Handler = (request, response) => {
     const path = new URL(request.url ?? "", "http://loopback").pathname
     if (path === "/photo") {
@@ -377,6 +378,15 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     } else if (path.startsWith("/name/")) {
       response.writeHead(200, { "content-disposition": dispositions[Number(path.slice(6))] })
       response.end("hello")
+    } else if (Object.hasOwn(loops, path)) {
+      response.writeHead(302, { location: loops[path] })
+      response.end()
+    } else if (path === "/form") {
+      request.once("end", () => {
+        if (request.method === "POST") response.writeHead(303, { location: "/form" })
+        else response.writeHead(204)
+        response.end()
+      })
     } else {
       response.writeHead(404)
       response.end()
@@ -444,12 +454,23 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     ),
     try timed(() => fetchRemoteMedia({ url: at("/photo"), lookupFn: pinnedLookup({}, { never: true }), ssrfPolicy: allowImage, timeoutMs: 300 })),
   ]
-  const statuses = try forEach([599, 600, 999], (status) => outcome(async () => {
-    const guarded = await fetchWithSsrfGuard({ url: at(`/status/${status}`), lookupFn: imageLookup(), policy: allowImage })
+  const guardedStatus = (path: string, extra: { maxRedirects?: number; init?: RequestInit } = {}) => outcome(async () => {
+    const guarded = await fetchWithSsrfGuard({ url: at(path), lookupFn: imageLookup(), policy: allowImage, ...extra })
     await guarded.response.body?.cancel()
     await guarded.release()
     return guarded.response.status
-  }))
+  })
+  const statuses = try forEach([599, 600, 999], (status) => guardedStatus(`/status/${status}`))
+
+  const redirects = [
+    try guardedStatus("/loop/self", { maxRedirects: 1 }),
+    try guardedStatus("/loop/a", { maxRedirects: 2 }),
+    try guardedStatus("/loop/frag", { maxRedirects: 1 }),
+    try guardedStatus("/form", { maxRedirects: 1, init: { method: "POST", body: "choice=daily" } }),
+  ]
+  const redirectRequests = server.requests
+    .filter((request) => request.path.startsWith("/loop/") || request.path === "/form")
+    .map((request) => ({ method: request.method, path: request.path, body: request.body }))
 
   const errorBodies = [try media("/long-error"), try timed(fetchMedia("/endless-error"))]
 
@@ -471,7 +492,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     Effect.as(Effect.sleep("2 seconds"), false),
   ))
 
-  try Effect.try(() => assert.deepStrictEqual({ inferred, screened, bounded, statuses, errorBodies, names, handles, closed }, {
+  try Effect.try(() => assert.deepStrictEqual({ inferred, screened, bounded, statuses, redirects, errorBodies, names, handles, closed }, {
     inferred: [
       { resolved: { bytes: [...png], contentType: "image/png", fileName: "photo.png" } },
       { resolved: { bytes: [...zip], contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", fileName: "report.docx" } },
@@ -500,6 +521,12 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
       { rejected: { Error: undefined, message: "invalid upstream HTTP status 600" } },
       { rejected: { Error: undefined, message: "invalid upstream HTTP status 999" } },
     ],
+    redirects: [
+      { rejected: { SsrfBlockedError: "Redirect loop detected" } },
+      { rejected: { SsrfBlockedError: "Redirect loop detected" } },
+      { rejected: { SsrfBlockedError: "Redirect loop detected" } },
+      { resolved: 204 },
+    ],
     errorBodies: [
       failure(at("/long-error"), `HTTP 500 Internal Server Error; body: ${"x".repeat(199)}…`, "http_error"),
       { value: failure(at("/endless-error"), `HTTP 502 Bad Gateway; body: ${"y".repeat(199)}…`, "http_error"), withinDeadline: true },
@@ -514,6 +541,14 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     ],
     closed: [true, true, true, true],
   }))
+  try Effect.try(() => assert.deepStrictEqual(redirectRequests, [
+    { method: "GET", path: "/loop/self", body: "" },
+    { method: "GET", path: "/loop/a", body: "" },
+    { method: "GET", path: "/loop/b", body: "" },
+    { method: "GET", path: "/loop/frag", body: "" },
+    { method: "POST", path: "/form", body: "choice=daily" },
+    { method: "GET", path: "/form", body: "" },
+  ]))
 
   // spec/core/media.md, "Transport host spelling preserves DNS and IP certificate semantics"
   const secure = try acquireRelease(host(() => loopbackTls((_request, response) => {
