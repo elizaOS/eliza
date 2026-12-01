@@ -229,6 +229,36 @@ pure def lawTextInferenceNeedsOnlyInference(area: RouteArea): bool =
 pure def lawBalanceAndSignInNeedNoCapability(area: RouteArea): bool = routeOpen(Set(), gateOf(area)) iff alwaysOpenAreas.contains(area)
 ```
 
+### A deployment serves the speech operations it advertises
+
+An environment can publish its speech operations under `service.speech` in
+`/api/public/service`. Synthesis and realtime speech each have their own
+switch. The transcription list names each accepted recording format. `pcm`
+means mono or stereo linear PCM in a WAV file. `opus` means a complete
+single-stream Ogg Opus recording. An advertised MIME type also accepts
+recordings handled by that format's general adapter. Omitting the declaration
+keeps the deployment's full speech service. A disabled operation returns the
+capability refusal. An enabled transcription route refuses unadvertised file
+formats before contacting the supplier. The document also gives the maximum
+upload body in bytes. An existing session can still be
+revoked. A public release requires supplier cost limits for every operation
+and format it advertises.
+
+```quint
+type SpeechDelivery = SpokenReply | LiveConversation | RecordedFile({ format: str })
+type SpeechOffer = { synthesis: bool, realtime: bool, transcription: Set[str] }
+pure def speechDeliveryOffered(offer: SpeechOffer, delivery: SpeechDelivery): bool = match delivery {
+  | SpokenReply => offer.synthesis
+  | LiveConversation => offer.realtime
+  | RecordedFile(file) => offer.transcription.contains(file.format)
+}
+pure def lawTranscriptionOnlyAdmitsItsRecordingFormats(formats: Set[str], format: str): bool = {
+  val offer = { synthesis: false, realtime: false, transcription: formats }
+  not(speechDeliveryOffered(offer, SpokenReply)) and not(speechDeliveryOffered(offer, LiveConversation)) and
+  (speechDeliveryOffered(offer, RecordedFile({ format: format })) iff formats.contains(format))
+}
+```
+
 ### The entitlement's services claim names the enabled capabilities in one fixed order
 
 The claim (`billing/entitlements`) is `enabledServices` of the environment's

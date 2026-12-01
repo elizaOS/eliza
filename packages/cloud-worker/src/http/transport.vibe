@@ -6,7 +6,7 @@ import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { organizationRateApplies } from "../../gen/cloud__billing__plans.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
 import { hasAccountCompute, readPolicy } from "../billing/policy.vibe"
-import { capabilityOf, corsForOrigin, Deployment, type EnvironmentProfile } from "@elizaos/cloud"
+import { capabilityOf, corsForOrigin, Deployment, offersSpeech, type EnvironmentProfile } from "@elizaos/cloud"
 import { admit, minute } from "../shared/rate-limit.vibe"
 import { newId } from "../shared/sealing.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
@@ -47,7 +47,13 @@ function preflightHeaders(origin: string | undefined, settings: EnvironmentProfi
 }
 
 function routeOffered(settings: EnvironmentProfile, route: Route): boolean {
-  return route.area === undefined || routeOpen(settings.capabilities.map((offered) => capabilityOf[offered]), gateOf(route.area))
+  if (route.area === undefined) return true
+  if (!routeOpen(settings.capabilities.map((offered) => capabilityOf[offered]), gateOf(route.area))) return false
+  const speech = settings.speech?.operations
+  if (speech === undefined) return true
+  if (route.area === "SpeechRelayRoutes") return route.path.endsWith("/revoke") || offersSpeech(speech, { tag: "LiveConversation" })
+  if (route.area === "BatchSpeechRoutes") return route.path === "/api/v1/voice/tts" ? offersSpeech(speech, { tag: "SpokenReply" }) : speech.transcription.length > 0
+  return true
 }
 
 function isRefused(failure: { readonly _tag: string }): failure is Refused {
