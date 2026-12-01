@@ -18,8 +18,35 @@ module node {
   export function isoTime(at: number): string {
     return new Date(at).toISOString()
   }
+
+  import { createHash, randomUUID } from "node:crypto"
+  import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+  import { join } from "node:path"
+
+  /** @throws {never} */
+  export function savesFileOf(root: string, ownerEntityId: string): string {
+    return join(root, `${createHash("sha256").update(ownerEntityId, "utf8").digest("hex")}.json`)
+  }
+
+  /** @throws {Error} */
+  export async function readSavesFile(file: string): Promise<string | undefined> {
+    try {
+      return await readFile(file, "utf8")
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
+      throw error
+    }
+  }
+
+  /** @throws {Error} */
+  export async function replaceSavesFile(root: string, file: string, contents: string): Promise<void> {
+    await mkdir(root, { recursive: true, mode: 0o700 })
+    const staged = `${file}.${randomUUID()}.part`
+    await writeFile(staged, contents, { mode: 0o600, flag: "wx" })
+    await rename(staged, file)
+  }
 }
-import { isoTime, mutationId, sha256 } from node
+import { isoTime, mutationId, readSavesFile, replaceSavesFile, savesFileOf, sha256 } from node
 
 export interface StoredSaves {
   readonly revision: number
@@ -54,6 +81,30 @@ export interface SaveOutcome {
 }
 
 const storage = (message: string) => new MapsFailure({ code: "storage", message })
+
+const savesFileLimitBytes = 256 * 1024
+const decodeSavesFile = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), text: Schema.String })))
+
+export function savedPlaceFiles(root: string): AgentSavedPlaceStore {
+  const lock = Semaphore.makeUnsafe(1)
+  effect function stored(file: string): (StoredSaves | undefined)!MapsFailure {
+    const raw = try mapError(tryPromise(() => readSavesFile(file)), () => storage("Saved places could not be read."))
+    if (raw === undefined) return undefined
+    return try mapError(decodeSavesFile(raw), () => storage("Saved places could not be read. Existing data has not been replaced."))
+  }
+  return {
+    read: (ownerEntityId) => Semaphore.withPermit(lock)(stored(savesFileOf(root, ownerEntityId))),
+    write: (ownerEntityId, expectedRevision, text) => Semaphore.withPermit(lock)(effect {
+      if (new TextEncoder().encode(text).byteLength > savesFileLimitBytes) return false
+      const file = savesFileOf(root, ownerEntityId)
+      const current = try stored(file)
+      if (current?.revision !== expectedRevision) return false
+      const next = JSON.stringify({ revision: (current?.revision ?? 0) + 1, text })
+      try mapError(tryPromise(() => replaceSavesFile(root, file, next)), () => storage("Saved places could not be written."))
+      return true
+    }),
+  }
+}
 const maxAttempts = 16
 
 function applied(change: Change, saves: Saves): boolean {

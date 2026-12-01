@@ -11,8 +11,27 @@ import {
 import { mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
-import type { AgentSavedPlaceStore } from "../src/saves.vibe"
+import { savedPlaceFiles, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import type { MapsCloudLink } from "../src/service.vibe"
+
+module node {
+  import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  export function savesRoot(): Promise<string> {
+    return mkdtemp(join(tmpdir(), "maps-saves-"))
+  }
+  export function removeSaves(root: string): Promise<void> {
+    return rm(root, { recursive: true, force: true })
+  }
+  export async function damageSaves(root: string): Promise<void> {
+    for (const file of await readdir(root)) await writeFile(join(root, file), "{")
+  }
+  export async function savedFiles(root: string): Promise<string[]> {
+    return Promise.all((await readdir(root)).map((file) => readFile(join(root, file), "utf8")))
+  }
+}
+import { damageSaves, removeSaves, savedFiles, savesRoot } from node
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
 const tower = { latitude: 37.8024, longitude: -122.4058 }
@@ -872,9 +891,10 @@ function ownerTurn(text: string, roomId = "00000000-0000-4000-8000-000000000002"
   return { ...(id === undefined ? {} : { id }), entityId: "00000000-0000-4000-8000-000000000001", roomId, content: { text, source: "device" } } as unknown as Memory
 }
 
-it.live(`Save a place with my assistant once, and answer the question Maps asked: a repeat saves nothing, a superseded repeat is a new change, a reused key is refused, a saved place or named coordinates can be the destination, "the second one" continues the request that asked only on my next turn, a place's name answers too, a route keeps its destination for my next turn, and a plain Maps request owns the whole message so a view switch is refused (spec/maps/savedPlaces.md, "Story: Save a place with my assistant once"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"; spec/maps/routing.md, "Story: Send my directions request to Maps, not to a view"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other")`, effect () => {
+it.live(`Save a place with my assistant once, and answer the question Maps asked: a repeat saves nothing, a superseded repeat is a new change, a reused key is refused, what was saved is still there after a restart and an unreadable file is never written over, a saved place or named coordinates can be the destination, "the second one" continues the request that asked only on my next turn, a place's name answers too, a route keeps its destination for my next turn, and a plain Maps request owns the whole message so a view switch is refused (spec/maps/savedPlaces.md, "Story: Save a place with my assistant once"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"; spec/maps/routing.md, "Story: Send my directions request to Maps, not to a view"; spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/routing.md, "A route's settled end is kept for the owner's next turn, which may name only the other")`, effect () => {
   const { link } = linkFake()
-  const store = memoryStore()
+  const root = try acquireRelease(promise(() => savesRoot()), (made) => promise(() => removeSaves(made)))
+  const store = savedPlaceFiles(root)
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => store })
   const runtime = { contexts: { tryRegister: () => true } } as unknown as IAgentRuntime
   try promise(async () => await plugin.init?.({}, runtime))
@@ -910,8 +930,15 @@ it.live(`Save a place with my assistant once, and answer the question Maps asked
   const fromHere = try act("MAPS_ROUTE", ownerTurn("walking directions to Coit Tower", room, turnId(6)), { destination: "Coit Tower", travelMode: "walk" })
   const fromFerry = try act("MAPS_ROUTE", ownerTurn("from the Ferry Building", room, turnId(7)), { origin: "Ferry Building" })
   const nothingKept = try act("MAPS_ROUTE", ownerTurn("from the Ferry Building", room, turnId(8)), { origin: "Ferry Building" })
+  const restarted = actionRunner(createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => savedPlaceFiles(root) }), runtime)
+  const relisted = try restarted("MAPS_SAVED", turn, {})
+  try promise(() => damageSaves(root))
+  const damaged = try restarted("MAPS_SAVE", turn, { query: "Coit Tower", label: "Gym" })
+  const keptDamaged = try promise(() => savedFiles(root))
   const receipt = (result: { readonly effectReceipts?: ReadonlyArray<{ readonly outcome: string }> }) => result.effectReceipts?.[0]?.outcome
   try Effect.try(() => assert.deepStrictEqual({
+    kept: (relisted.data as { readonly savedPlaces: ReadonlyArray<{ readonly label: string }> }).savedPlaces.map((saved) => saved.label),
+    damaged: [damaged.success, keptDamaged],
     saves: [[work.success, receipt(work)], [again.success, receipt(again), again.text], [home.success, receipt(home)], [back.success, receipt(back)], [keyed.success, receipt(keyed)], reused.success],
     reusedCanRetry: (reused.data as { readonly retryable?: boolean }).retryable,
     savedShown: [work.verifiedUserFacing, work.userFacingText, work.userFacingEffectReceiptIds],
@@ -934,6 +961,8 @@ it.live(`Save a place with my assistant once, and answer the question Maps asked
     elsewhere: elsewhere.success,
     nearSaved: [nearOffice.success, nearPlace(nearOffice), nearUnsaved.success, (nearUnsaved.data as { readonly missing?: string }).missing],
   }, {
+    kept: ["Office"],
+    damaged: [false, ["{"]],
     saves: [[true, "applied"], [true, "noop", "Work was already saved."], [true, "applied"], [true, "applied"], [true, "applied"], false],
     reusedCanRetry: false,
     savedShown: [undefined, undefined, undefined],

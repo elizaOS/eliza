@@ -50,7 +50,10 @@ whose save a later change superseded ("change it back to Work") is a new
 change. An owner keeps at most 64 places and 256 recorded changes. A change
 is reported done only after it is committed against the revision it read;
 a repeat is reported as already saved, and a superseded repeat names the
-current label instead of claiming success.
+current label instead of claiming success. The hosted Maps module keeps
+each owner's places in one file under the agent's state directory, which a
+commit replaces whole, one commit at a time; a file that cannot be read is
+never written over.
 
 ```quint
 type SaveCourse = ApplySave | ReplaySave | RefuseKeyReuse | RefuseFull
