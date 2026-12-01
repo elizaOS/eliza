@@ -93,12 +93,13 @@ effect function workersAiResponse<E>(name: string, { model, max_completion_token
 
 effect function httpResponse<E>(provider: Exclude<LlmProvider, { kind: "workers-ai" }>, body: ProviderBody, beforeStart: void!E) {
   const key = try orDie((try Deployment).secret(provider.apiKeyEnv))
+  const target = `${provider.baseUrl}/chat/completions`
   let input = body
-  if (body.max_tokens !== undefined && new URL(provider.baseUrl).origin === "https://api.openai.com") {
-    const { max_tokens, ...remaining } = body
-    input = { ...remaining, max_completion_tokens: body.max_completion_tokens ?? max_tokens }
+  if (body.max_tokens !== undefined && URL.parse(target)?.href === "https://api.openai.com/v1/chat/completions") {
+    const { max_tokens, ...completion } = body
+    input = { ...completion, max_completion_tokens: completion.max_completion_tokens ?? max_tokens }
   }
-  const request = HttpClientRequest.post(`${provider.baseUrl}/chat/completions`).pipe(
+  const request = HttpClientRequest.post(target).pipe(
     HttpClientRequest.bearerToken(key),
     HttpClientRequest.bodyText(JSON.stringify(input), "application/json")
   )

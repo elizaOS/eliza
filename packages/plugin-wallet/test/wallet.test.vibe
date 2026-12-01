@@ -279,14 +279,24 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const viaModule = (try called<WalletStatus>(hosted.routes ?? [], "GET", "/api/wallet")).body
     const otherKey = try openWallet({ ...hostOver(files, chain), storageKey: new Uint8Array(32).fill(19) })
     const wrongKey = (try called<WalletStatus>(walletPlugin(otherKey, OWNER).routes ?? [], "GET", "/api/wallet")).body
-    try sync(() => files.markDesk("wallet-requests-v3"))
-    const unknownDesk = (try walletModule(launched(files, chain))).plugin
-    const marked = {
-      status: (try called<WalletStatus>(unknownDesk.routes ?? [], "GET", "/api/wallet")).body,
-      holdings: (try called<WalletHoldings>(unknownDesk.routes ?? [], "GET", "/api/wallet/holdings")).status,
-      actions: unknownDesk.actions?.length ?? 0,
-      kept: files.deskText().startsWith("wallet-requests-v3\n"),
-    }
+    const transfer = { family: "evm", recipient: chain.recipient, amount: "1" }
+    const requested = try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", transfer)
+    const untouched = try sync(() => files.deskText())
+    const prefix = "wallet-requests-v2\n"
+    try Effect.try(() => assert.deepStrictEqual([requested.status, untouched.startsWith(prefix)], [200, true]))
+    const payload = untouched.slice(prefix.length)
+    const unreadableDesks = try Effect.forEach([`wallet-requests-v3\n${payload}`, payload], (contents) => effect {
+      try sync(() => files.writeDesk(contents))
+      const unavailable = (try walletModule(launched(files, chain))).plugin
+      const closed = unavailable.routes ?? []
+      return {
+        status: (try called<WalletStatus>(closed, "GET", "/api/wallet")).body,
+        holdings: (try called<WalletHoldings>(closed, "GET", "/api/wallet/holdings")).status,
+        request: (try called<WalletRequestRow>(closed, "POST", "/api/wallet/requests", transfer)).status,
+        actions: unavailable.actions?.length ?? 0,
+        kept: files.deskText() === contents,
+      }
+    })
     try sync(() => files.dropDesk())
     try sync(() => files.tearCustody())
     const torn = (try walletModule(launched(files, chain))).plugin
@@ -307,7 +317,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       malformed,
       offeredOn,
       hosted: [hosted.actions?.length ?? 0, hosted.providers?.length ?? 0, hosted.routes?.length ?? 0],
-      marked,
+      unreadableDesks,
       unopened,
     }, {
       noKey: { custody: "none", canHold: false, status: 409, reason: "This device gave no storage key to seal a wallet under." },
@@ -324,7 +334,9 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       malformed: 400,
       offeredOn: [true, false],
       hosted: [1, 1, 9],
-      marked: { status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, actions: 0, kept: true },
+      unreadableDesks: [0, 1].map(() => ({
+        status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, request: 404, actions: 0, kept: true,
+      })),
       unopened: { status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, actions: 0 },
     }))
   }

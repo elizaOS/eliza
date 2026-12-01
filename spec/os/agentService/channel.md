@@ -100,8 +100,8 @@ connection. A streamed request matches only a streaming route and a plain one
 only a route that does not stream; that is the gate's rule.
 After checking the launch and call ID, the channel refuses native Wallet
 export, import preview, and import finish calls from the renderer as
-`RouteRefused`, before the body limit is checked, even when its list would
-otherwise admit them.
+`RouteRefused`, which takes precedence over `TooLarge`, even when its list
+would otherwise admit them.
 
 ```quint
 pure def launchEpoch(launch: Launch): int = match launch { | Serving(l) => l.epoch | NotServing => 0 }

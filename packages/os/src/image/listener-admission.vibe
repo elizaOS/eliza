@@ -1,4 +1,4 @@
-// spec/os/image/listener.md, "Story: Put the wake listener in an image only as reviewed"; spec/os/image/listener.md, "Story: Activate the listener only on a qualified image"
+// spec/os/image/listener.md, "Story: Put the wake listener in an image only as reviewed"; spec/os/image/listener.md, "Story: Activate an enrolled listener with qualification required in production"
 import {
   listenerPrivilegedPermissions,
   permissionsReviewed,

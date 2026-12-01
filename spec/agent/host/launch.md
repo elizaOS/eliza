@@ -169,8 +169,8 @@ pure def lawALaunchWithoutLocalEmbeddingsIsNeverRefusedHere(server: EmbeddingSer
 
 ### A refused document is a configuration error, and a cloud or own-key launch without a credential is a credential error
 
-A refused launch document or frame is a configuration error. The host
-checks both before checking credentials. A backend that needs a credential
+A configuration error is decided first: a refused launch document, or a
+launch frame the frame rule below refuses, is one. A backend that needs a credential
 and has none in the frame, or an own-key launch whose key is longer than
 the 1,024 characters the own-key slot takes, is then refused as a
 credential error. Both are decided before the store opens, so binding never

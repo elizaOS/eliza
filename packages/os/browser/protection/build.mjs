@@ -90,36 +90,44 @@ export async function buildBrowserProtection(
     !existsSync(join(root, "../../dist/gen/os__browser__protection.js"))
   )
     throw Error("The browser protection model has not been generated");
-  const browserBundle = {
-    ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    charset: "utf8",
-    logLevel: "silent",
-  };
-  await build({
-    ...browserBundle,
-    entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
-    outdir: output,
-    outExtension: { ".js": ".mjs" },
-  });
+  const engine = await readFile(join(root, "extension.mjs"), "utf8");
   // Attribution fields stay at build time; a local notice path never ships.
   const runtimeFeeds = feeds.map(({ notice, homepage, ...feed }) => feed);
-  const config = JSON.stringify({
-    feeds: runtimeFeeds,
-    ...(excluded.length ? { neverBlock: excluded } : {}),
-    refreshAlarm,
-    exceptionAlarm,
-    advisory,
-  });
-  await build({
-    ...browserBundle,
-    entryPoints: [join(root, "extension.mjs")],
-    external: ["./policy.mjs", "./advisory.mjs"],
-    outfile: join(output, "background.mjs"),
-    footer: { js: `export const protection = installBrowserProtection({chrome:globalThis.chrome,...${config}});` },
-  });
+  const background =
+    engine +
+    "\nexport const protection = installBrowserProtection({chrome:globalThis.chrome,..." +
+    JSON.stringify({
+      feeds: runtimeFeeds,
+      ...(excluded.length ? { neverBlock: excluded } : {}),
+      refreshAlarm,
+      exceptionAlarm,
+      advisory,
+    }) +
+    "});\n";
+  await Promise.all(
+    [
+      {
+        entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
+        outdir: output,
+        outExtension: { ".js": ".mjs" },
+      },
+      {
+        stdin: { contents: background, sourcefile: "background.mjs", resolveDir: root },
+        external: ["./advisory.mjs", "./policy.mjs"],
+        outfile: join(output, "background.mjs"),
+      },
+    ].map((entry) =>
+      build({
+        ...entry,
+        ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
+        bundle: true,
+        format: "esm",
+        platform: "browser",
+        charset: "utf8",
+        logLevel: "silent",
+      }),
+    ),
+  );
   const manifest = {
     manifest_version: 3,
     name: "Eliza website protection",

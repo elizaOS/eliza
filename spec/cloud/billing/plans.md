@@ -146,17 +146,18 @@ pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRate
 
 ### Without complimentary approval, a speech window must fit within the account's remaining 120 minutes for the observed UTC day
 
-All devices of an account share the day beginning at midnight UTC. Every
-window must request at least one millisecond. A deployment with durable
-reservations counts a full window at admission,
-enforcing the daily cap across simultaneous sessions. Read-only Workers
-check the recorded day once per window and count usage after the window
-ends. Concurrent windows can see the same remaining minutes. A Worker
-that terminates before recording a window can leave it uncounted.
+All devices of an account share its organization's day, which resets at midnight
+UTC. Every window requests at least one millisecond. An ordinary window must fit
+within the time remaining from the daily 120 minutes. A deployment with durable
+reservations counts a full window at admission, enforcing the daily cap across
+simultaneous sessions. Read-only Workers check the recorded day once per window
+and count usage after the window ends. Concurrent windows can see the same
+remaining minutes. A Worker that terminates before recording a window can leave
+it uncounted.
 
-An active direct complimentary compute grant exempts its account from
-the cap. Recorded complimentary windows count toward the same day if the
-grant is revoked. Every window still checks funding and has a deadline.
+An active direct complimentary compute grant exempts its account from the cap.
+Recorded complimentary windows count toward the same day if the grant is
+revoked. Every window still checks funding and has a deadline.
 
 ```quint
 pure val realtimeSpeechPerDay: Millis = 120 * millisPerMinute

@@ -1,5 +1,6 @@
-import { createProtectionAdvisory } from "./advisory.mjs";
+// spec/os/browser/protection.md, "The warning shows the oldest known publication date when a loaded list was published more than seven days ago"
 import { oldestKnownPublication } from "#protection-model";
+import { createProtectionAdvisory } from "./advisory.mjs";
 import {
   downloadThreatFeed,
   exceptionRule,
@@ -39,7 +40,10 @@ export function installBrowserProtection({
       { ...feed, mirror: feed.mirror ?? feed.id === "phishing" },
       { fetchImpl: fetch },
     );
-    return { domains: [...parseThreatDomains(body)], publishedAt };
+    const publication = Number.isFinite(publishedAt)
+      ? { tag: "PublishedAt", at: publishedAt }
+      : { tag: "UnknownPublication" };
+    return { domains: [...parseThreatDomains(body)], publication };
   }
   const installed = (rules, protection) =>
     protection?.ruleCount > 0 &&
@@ -90,13 +94,11 @@ export function installBrowserProtection({
           chrome.runtime.id,
           { warningPage, neverBlock: excluded },
         );
-        const oldest = oldestKnownPublication(sources.map(({ publishedAt }) =>
-          Number.isSafeInteger(publishedAt) ? { tag: "Published", at: publishedAt } : { tag: "Undated" },
-        ));
+        const publication = oldestKnownPublication(sources.map((source) => source.publication));
         await chrome.storage.local.set({
           protection: {
             updatedAt: Date.now(),
-            publishedAt: oldest.tag === "Published" ? oldest.at : null,
+            publishedAt: publication.tag === "PublishedAt" ? publication.at : null,
             ruleCount,
             neverBlock: excluded,
             status: "current",

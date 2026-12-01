@@ -22,7 +22,11 @@ count or by the operator's own identifiers.
 > their account or sign out a lost device from one command line, so that I
 > never need to open a database row, a token or a provider secret to do it.
 
-### Only credits add and the three account commands require an existing account
+### The shared admission check requires an existing account for credit, deletion and device commands
+
+The shared check covers `credits add`, `account delete`, `account devices`
+and `account revoke-devices`. [The complimentary grant rule](#a-complimentary-offer-can-revoke-only-the-grant-it-issued)
+checks the recipient separately.
 
 Each command goes through the spec that owns its record. `client register`
 registers a client or replaces its registration

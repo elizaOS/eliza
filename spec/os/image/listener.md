@@ -239,7 +239,7 @@ pure def lawWithoutARecordOnlyDevelopmentStagesInert(mode: StagingMode): bool =
     == (if (mode == StageDevelopment) ListenerStaged({ reach: ListenerInert, speechIncluded: true }) else refuse(QualificationMissing))
 ```
 
-## Story: Activate the listener only on a qualified image
+## Story: Activate an enrolled listener with qualification required in production
 
 > As a product maker, I want the listener activated on release images only
 > from the qualification record my product enrolled for exactly these inputs

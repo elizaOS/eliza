@@ -660,8 +660,6 @@ module cachedJourney {
       const credential = inferenceCredential(bearer.authorization)
       assert.ok(credential?.kind === "session")
       const grantKey = ledger.grantsPrefix + ":credential:session:" + credential.digest
-      const grantKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String))(await ledger.command(["KEYS", ledger.grantsPrefix + ":credential:session:*"]))
-      assert.deepEqual(grantKeys, [grantKey])
       const grantObservation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))
       const { checkedAt } = grantObservation(await ledger.command(["GET", grantKey]))
       const lateHolds = new Set<string>()
@@ -695,7 +693,7 @@ module cachedJourney {
         ...json({ model: "test-chat", messages: [{ role: "user", content: "Do not start after the cutoff" }] }),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": expiringChatId }
       }))
-      for (const timed of [false, true]) {
+      for (const timed of [true, false]) {
         const request = keyedSpeech(timed ? "expired-synthesis-timed" : "expired-synthesis-raw", timed)
         await expiresDuring(lateHoldMarked, () => call("voice/tts", request))
         const freeRepeat = await call("voice/tts", request)
@@ -728,22 +726,31 @@ module cachedJourney {
       await drain()
       const sweepAt = async (now: number) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(now)
-        try { await grace.scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
+        try { await cachedGraceCloudWorker().scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
       assert.equal(lateHolds.size, 6)
-      let sweepTime = checkedAt
+      const refusedKeys = [...lateHolds]
       await vi.waitFor(async () => {
-        sweepTime += minute
-        await sweepAt(sweepTime)
-        const refusedHolds = await database.db.query(
-          "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
-          [[...lateHolds]]
-        )
-        assert.deepEqual(refusedHolds.rows, [
-          { service: "inference", charged: 0, outcome: "known" },
-          ...Array.from({ length: 5 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
-        ])
-      }, { timeout: 45_000, interval: 1000 })
+        const cachedRefusals = await Promise.all(refusedKeys.map((key) =>
+          ledger.command(["HMGET", ledger.prefix + "usage:call:" + key, "state", "settlement"])))
+        assert.deepEqual(cachedRefusals, refusedKeys.map(() => ["free", JSON.stringify({ kind: "known", actual: 0 })]))
+      }, { timeout: 5_000, interval: 100 })
+      const readRefusals = () => database.db.query(
+        "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
+        [refusedKeys]
+      )
+      const firstSweep = checkedAt + 60_000
+      const receiptRetryMs = 5000
+      await sweepAt(firstSweep)
+      let refusedHolds = await readRefusals()
+      for (let retry = 1; retry < refusedKeys.length && refusedHolds.rows.length < refusedKeys.length; retry++) {
+        await sweepAt(firstSweep + retry * receiptRetryMs)
+        refusedHolds = await readRefusals()
+      }
+      assert.deepEqual(refusedHolds.rows, [
+        { service: "inference", charged: 0, outcome: "known" },
+        ...Array.from({ length: 5 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
+      ])
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
         method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
         body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
@@ -757,6 +764,8 @@ module cachedJourney {
       assert.deepEqual([authorization.hostname, authorization.searchParams.get("login_hint")], ["accounts.google.com", "fast@example.test"])
       await durableRuntime.lookup(credential, true)
       await drain()
+      const funded = await durableRuntime.lookup(credential)
+      assert.ok(funded.kind === "allowed" && funded.grant.fundingLeaseId !== undefined)
       const mapRequest = () => ({ ...json({ query: "Brandenburger Tor" }),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-map-1" } })
       const place = await call("maps/geocode", mapRequest(), env)

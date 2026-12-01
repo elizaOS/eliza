@@ -130,7 +130,7 @@ effect function failure(call: () => Promise<unknown>) {
   return cause
 }
 
-it.live('The native bridges report and start the one-time mail sign-in separately (spec/os/signIn/cloudRequests.md, "A mail or calendar route is sent only with the lease, never with the device key"; spec/os/signIn/credential.md, "A mail lease upgrade can only replace the active key for the same account")', () => effect {
+it.live('The native bridges report and start the one-time mail sign-in separately (spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/signIn/credential.md, "A mail lease upgrade can only replace the active key for the same account")', () => effect {
   const phone = device()
   const cloud = cloudClient(androidCloud(phone))
   const path = "/api/v1/eliza/google/calendar/feed" as CloudPath

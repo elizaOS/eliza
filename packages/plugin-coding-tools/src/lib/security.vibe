@@ -124,11 +124,13 @@ const BLOCKED_PSEUDO_PATHS = new Set([
   "/dev/stdin",
   "/dev/stdout",
   "/dev/stderr",
+  "/proc/kcore",
+  "/proc/kallsyms",
 ])
 
 const BLOCKED_DEVICE_FD = /^\/dev\/fd(?:\/|$)/
 const BLOCKED_PROC_DESCRIPTOR =
-  /^\/proc\/(?:(?:\d+|self)(?:\/task\/\d+)?|thread-self)\/(?:fd|root|cwd|exe|map_files)(?:\/|$)/
+  /^\/proc\/(?:(?:\d+|self)(?:\/task\/\d+)?|thread-self)\/(?:fd|root|cwd|exe|map_files|environ|mem|cmdline)(?:\/|$)/
 
 export function expandHome(input: string): string {
   const home = osHomeDir()
@@ -148,7 +150,7 @@ export function isAbsolutePath(p: string): boolean {
 }
 
 export function isBlockedPseudoPath(p: string): boolean {
-  const normalized = p.replace(/\\/g, "/")
+  const normalized = p.replace(/\\/g, "/").replace(/\/+/g, "/")
   return BLOCKED_PSEUDO_PATHS.has(normalized) || BLOCKED_DEVICE_FD.test(normalized) || BLOCKED_PROC_DESCRIPTOR.test(normalized)
 }
 

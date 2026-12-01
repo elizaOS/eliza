@@ -27,14 +27,13 @@ allowanceAvailable)`, `allowanceCharge` and `creditCharge`.
 
 ### A hold reserves half again the quote, capped at what the funding lane offers
 
-The quote is the service's estimate in µUSD, 0 or more. The buffered quote
-is 150 % of that estimate, rounded down, with a minimum of 1 µUSD.
+The quote is the service's estimate in µUSD, 0 or more. The buffered
+quote is 150 % of that estimate, rounded down, with a minimum of 1 µUSD.
 `billing/entitlements` chooses the funding lane. An account-funded hold
 reserves the smaller of the buffered quote and the available funds, so a
 free call on an empty account holds 0. Sponsored inference and speech
-reserve the whole buffered quote against the deployment, with no account
-funding requirement. `Refused` means the plan
-could not be read and funds nothing.
+reserve the whole buffered quote against the deployment, without using
+account funds. `Refused` means the plan could not be read and funds nothing.
 
 ```quint
 import types.* from "./types"
@@ -108,8 +107,9 @@ A fresh key is refused `503 service_unavailable` when the plan is unreadable
 or an amount is negative. Otherwise an account-funded request is refused
 `402 insufficient_credits` if its available funds fall below the quote.
 Sponsored inference and speech admit the quote even when both account
-balances are zero. Each sponsored lane reserves only for its own service.
-No row is written for a refusal.
+balances are zero. A sponsored lane reserves only for its own service:
+sponsored inference for inference, sponsored speech for speech. No row is
+written for a refusal.
 
 ```quint
 type Admission = AdmitHold | ReplayHold | RefuseHold({ code: RefusalCode })
@@ -168,7 +168,7 @@ recorded for that sequence. A gap, a different generation, or mismatched
 receipt content cannot advance the ledger. The database returns idle
 funds after the cache is fenced, all live reservations have ended, every
 receipt through the final sequence is recorded, and the remaining
-balances agree. This release requires a fenced lease.
+balances agree. Only a fenced lease is released this way.
 
 The shell binds receipt identity to the original hold or Maps request.
 SQL locks the organization's lease and changes its receipt cursor, balances

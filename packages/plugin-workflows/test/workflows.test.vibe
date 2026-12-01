@@ -142,7 +142,7 @@ module node {
   }
 
   export async function publishDigestSourcesAt(routes: readonly LocalRoute[], time: number, invalid: object, valid: object,
-    historical: { readonly id: string; readonly revision: string; readonly submitted: object }) {
+    historical: readonly { readonly id: string; readonly revision: string; readonly submitted: object }[]) {
     const path = "/api/workflow/hosted/sources"
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
@@ -150,14 +150,18 @@ module node {
       const refused = await call(routes, path, invalid)
       const saved = await call(routes, path, valid)
       const replayed = await call(routes, path, valid)
-      const earlierReplay = await call(routes, path, historical.submitted)
+      const historicalStatuses: number[][] = []
+      for (const source of historical) {
+        const replay = await call(routes, path, source.submitted)
+        const loop = await call(routes, "/api/workflow/hosted/loops", { mutationId: `${source.id}-loop`, confirmed: true, spec: {
+          version: 1, template: "morning", sourceId: source.id, sourceRevision: source.revision, timeZone: "UTC", localTime: "06:00", enabled: true,
+        } })
+        const dossier = await call(routes, "/api/workflow/hosted/dossier", { mutationId: `${source.id}-dossier`, confirmed: true,
+          sourceId: source.id, sourceRevision: source.revision })
+        historicalStatuses.push([replay.status, loop.status, dossier.status])
+      }
       const listed = await call(routes, path, undefined)
-      const loop = await call(routes, "/api/workflow/hosted/loops", { mutationId: "earlier-loop", confirmed: true, spec: {
-        version: 1, template: "morning", sourceId: historical.id, sourceRevision: historical.revision, timeZone: "UTC", localTime: "06:00", enabled: true,
-      } })
-      const dossier = await call(routes, "/api/workflow/hosted/dossier", { mutationId: "earlier-dossier", confirmed: true,
-        sourceId: historical.id, sourceRevision: historical.revision })
-      return { refused, saved, replayed, earlierReplay, listed, loop, dossier }
+      return { refused, saved, replayed, listed, historicalStatuses }
     } finally {
       vi.useRealTimers()
     }
@@ -675,17 +679,24 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
     const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
     const legacyWindow = { observedAt: "2026-03-02t11:00+0000", expiresAt: "Thu, 05 Mar 2026 12:00:00 GMT" }
     const legacySource = { id: "phone-legacy", kind: "tasks", label: "Earlier phone source", ...legacyWindow, live: phoneLive, confirmed: true }
-    const earlierWindow = { observedAt: "2026-03-02T11:00:00.000Z", expiresAt: "2026-02-30T13:00:00.000Z" }
-    const earlierSource = { id: "phone-before-update", kind: "tasks", label: "Previously stored phone source", ...earlierWindow, live: phoneLive }
-    const earlierFields = { id: earlierSource.id, kind: earlierSource.kind, label: earlierSource.label,
-      text: "Fresh selected-account read is resolved only at the scheduled occurrence.", live: phoneLive, ...earlierWindow }
-    const earlierRevision = try workflowSha(earlierFields)
-    const earlierRow = { ...earlierFields, revision: earlierRevision, revoked: false }
-    try promise(() => rig.host.sql.transaction((db) => db.query("INSERT INTO workflow_digest_sources (owner, id, data) VALUES ($1, $2, $3::jsonb)",
-      [owner, earlierSource.id, JSON.stringify(earlierRow)])))
+    const earlierSources = [
+      { id: "phone-before-update", observedAt: "2026-03-02T11:00:00.000Z", expiresAt: "2026-02-30T13:00:00.000Z" },
+      { id: "phone-before-update-observed", observedAt: "2026-02-30T11:00:00.000Z", expiresAt: "2026-03-05T12:00:00.000Z" },
+    ]
+    const historical: { id: string; revision: string; submitted: object }[] = []
+    for (const earlierSource of earlierSources) {
+      const { id, observedAt, expiresAt } = earlierSource
+      const fields = { id, kind: "tasks", label: "Previously stored phone source",
+        text: "Fresh selected-account read is resolved only at the scheduled occurrence.", live: phoneLive, observedAt, expiresAt }
+      const { text: _text, ...source } = fields
+      const revision = try workflowSha(fields)
+      const row = { ...fields, revision, revoked: false }
+      try promise(() => rig.host.sql.transaction((db) => db.query("INSERT INTO workflow_digest_sources (owner, id, data) VALUES ($1, $2, $3::jsonb)",
+        [owner, source.id, JSON.stringify(row)])))
+      historical.push({ id: source.id, revision, submitted: { ...source, confirmed: true } })
+    }
     const attempted = try promise(() => publishDigestSourcesAt(rig.routes, Date.parse("2026-03-02T12:00:00.000Z"),
-      { ...legacySource, id: "phone-impossible", observedAt: "2026-02-30T11:00:00.000Z" }, legacySource,
-      { id: earlierSource.id, revision: earlierRevision, submitted: { ...earlierSource, confirmed: true } }))
+      { ...legacySource, id: "phone-impossible", observedAt: "2026-02-30T11:00:00.000Z" }, legacySource, historical))
     try check(() => {
       const listed = Schema.decodeUnknownSync(Schema.Struct({ sources: Schema.Array(Schema.Struct({
         id: Schema.String, observedAt: Schema.String, expiresAt: Schema.String,
@@ -694,13 +705,13 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
       assert.deepStrictEqual({
         refusals: [attempted.refused.status, attempted.refused.body], accepted: attempted.saved.status,
         replay: attempted.replayed.status,
-        historical: [attempted.earlierReplay.status, attempted.loop.status, attempted.dossier.status],
+        historical: attempted.historicalStatuses,
         stored: listed.sources, nativeExpiries,
       }, {
         refusals: [400, { error: "Source must have a valid explicit freshness window of at most seven days",
           code: "HOSTED_SOURCE_NOT_SAVED", mutationId: "phone-impossible" }], accepted: 200,
-        replay: 200, historical: [200, 409, 409],
-        stored: [{ id: earlierSource.id, ...earlierWindow }, { id: legacySource.id, ...legacyWindow }],
+        replay: 200, historical: [[200, 409, 409], [200, 409, 409]],
+        stored: [...earlierSources, { id: legacySource.id, ...legacyWindow }],
         nativeExpiries: [Date.parse(legacyWindow.expiresAt)],
       })
     })

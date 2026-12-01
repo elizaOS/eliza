@@ -37,20 +37,25 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 
 ### A request needs an active account and sufficient funding for its quote
 
-The deployment checks funding against the quote before contacting a provider.
-The read-only Workers check cached funding, limits and replay state in a single
-read. Eligible requests can reach the provider concurrently. Their responses
-finish independently of account validation and usage recording. A database-backed
-deployment reserves funds in its ledger. A Worker with durable reservations
-reads the cached grant, reserves the quote against the organization's active
-funding lease and records the [shared dispatch receipt](./shared/metering.md) before making the
-call. Its ledger reconciles actual usage asynchronously. A paid period supplies its remaining
-[allowance](./billing/allowance.md) first. Other readable plans use the
-account's [funded credits](./billing/funds.md). An active complimentary
-grant can sponsor inference through the same hold with the deployment as
-the payer. An `Idempotency-Key` UUID
-or the request ID identifies the chat within its organization. A repeated key
-returns `409 already_dispatched` once admission can see its replay record. The chat
+The deployment authenticates the caller and checks funding against the
+quote before contacting a provider. Read-only Workers check cached funding,
+limits and replay state in one read. Eligible requests can reach the provider
+concurrently. Their responses finish independently of account validation and
+usage recording.
+
+A standalone deployment reserves a hold covering the quote in its ledger and
+marks it dispatched before making the call. A Worker with durable reservations
+reads the cached grant and requires an active funding lease. An account-funded
+call reserves a hold covering the quote against that lease. An active
+complimentary grant can sponsor inference with the deployment as payer, using
+no organization allowance or credits. Both durable funding lanes record the
+[shared dispatch receipt](./shared/metering.md) before making the call. The
+ledger reconciles actual usage asynchronously. For account-funded calls, a paid
+period uses its remaining [allowance](./billing/allowance.md) before the
+account's [funded credits](./billing/funds.md). Other readable plans use funded
+credits. An `Idempotency-Key` UUID or the request ID identifies the chat within
+its organization. A repeated key returns `409 already_dispatched` once
+admission can see its replay record. The chat
 request is bounded to 256 KiB and a listed model and prompt are priced before
 dispatch. The hold model below describes reservation-backed admission. Model
 prices and reported token counts follow the [model catalog](./services/models.md).
@@ -71,15 +76,20 @@ working. Frames remain whole across upstream chunks, including split UTF-8
 characters. The cloud bounds frame and response size. A finished answer ends
 with one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
-refusal. A truncated or unreadable stream sends one error frame and then
-`[DONE]`.
-The original hold settles once at the billed cost when usable counts were
-reported, including after a stream failure. It settles at the quote when no
-usable report arrived. A caller disconnect releases the provider connection
-and charges the greater of quoted and reported input tokens, plus the
-output tokens estimated from delivered text. Between transport start and the
-provider's response headers, a disconnect charges only quoted input. A
-durable dispatch with a confirmed unsent request settles at zero.
+refusal and is charged nothing. A truncated or unreadable stream sends one
+error frame and then `[DONE]`.
+On deployments that reserve a hold, a call that was never dispatched releases
+the hold uncharged. A durable dispatch with a confirmed unsent request settles
+at zero. The original hold settles once. A finished answer or failed provider
+exchange settles at the
+billed cost when usable counts were reported, or at the quote when no usable
+report arrived. A caller disconnect releases the provider connection and is
+billed the greater of quoted and reported input tokens, plus the output
+tokens estimated from delivered text. Between transport start and the provider's
+response headers, a disconnect is billed only quoted input. An account-funded
+call's cost beyond the hold is collected only from credits no other call
+holds, and the rest is left uncollected. For sponsored inference the
+deployment pays the billed cost in full.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)
@@ -202,16 +212,15 @@ for the account that consented. The device lease is read-only. Only an
 authorized browser session may use the provider's write capabilities.
 The service keeps the refresh credential encrypted for that deployment,
 account and approved scopes. Disconnecting removes the local credential and any
-pending consent authorizations. Browser and native inference credentials
-have separate permissions: every `Mail` route refuses the device
-key with `403 device_key_not_allowed`, and Google write routes require a
-browser session, even beside a browser session, except
-the five the device itself calls with its key: inbox arrival notices,
-attachment handoff redemption, its reminder schedule, native connect and, on
-the Grace Google mount (`deployment`), disconnecting its own owner's
-connection. A device key never disconnects another account's connection. A
-request that carries an `Authorization` header is authenticated by that
-header alone, never by a cookie. The owner can search Inbox, Sent, Drafts or Trash.
+pending consent authorizations. A request with an `Authorization` header is
+authenticated by that header alone. A live device key on a `Mail` route
+receives `403 access_denied` with reason `device_key_not_allowed`, even if
+the request also carries a browser session cookie. Writes to Google through
+the connection require the owner's browser session. The device uses
+separate routes with its key for inbox arrival notices, attachment handoff
+redemption, its reminder schedule and native connect. The Grace Google
+mount (`deployment`) also lets a device key disconnect its own owner's
+connection only. The owner can search Inbox, Sent, Drafts or Trash.
 Counts show the provider’s unread Inbox messages and total draft messages across
 the mailbox, including messages beyond the displayed page. A Gmail message read returns named attachment
 descriptors without attachment bytes. Fetching a supported part requires the

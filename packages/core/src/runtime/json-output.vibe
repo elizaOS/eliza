@@ -9,7 +9,12 @@ export function parseJsonObject<T extends object>(raw: string): T | null {
     return null
   }
 
-  const candidate = unwrapWholeCodeFence(trimmed, ["json"]) ?? trimmed
+  const { formalBody, compactBody } = unwrapWholeCodeFence(trimmed, ["json"])
+  const completeFormal = formalBody !== undefined && compactBody !== undefined
+    ? parseObjectCandidateWithRepairs<T>(formalBody, "whole")
+    : null
+  if (completeFormal) return completeFormal
+  const candidate = compactBody?.body ?? formalBody ?? trimmed
 
   const parsedCandidate = parseObjectCandidateWithRepairs<T>(candidate)
   if (parsedCandidate) {
@@ -22,15 +27,19 @@ export function parseJsonObject<T extends object>(raw: string): T | null {
   )
 }
 
+type ObjectExtent = "whole" | "region"
+
 function parseObjectCandidateWithRepairs<T extends object>(
   text: string,
+  extent: ObjectExtent = "region",
 ): T | null {
   return (
-    parseObjectCandidate<T>(text)
+    parseObjectCandidate<T>(text, extent)
       ?? parseObjectCandidate<T>(
         repairJsonStringEscapes(text, { trailingBackslashQuotes: false }),
+        extent,
       )
-      ?? parseObjectCandidate<T>(repairJsonStringEscapes(text))
+      ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
   )
 }
 
@@ -44,13 +53,14 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
   return null
 }
 
-function parseObjectCandidate<T extends object>(candidate: string): T | null {
+function parseObjectCandidate<T extends object>(candidate: string, extent: ObjectExtent = "region"): T | null {
   try {
     const parsed = JSON.parse(candidate)
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as T
     }
   } catch {
+    if (extent === "whole") return null
     const objectText = extractJsonObjects(candidate)[0]
     if (!objectText) return null
     try {

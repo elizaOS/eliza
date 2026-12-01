@@ -119,7 +119,7 @@ pure def lawAKeyRouteWithoutAKeyIsNotSent(h: Holding, d: DeviceRoute): bool =
   (d.auth == KeyOrSession and h.key < 1) implies attachFor(h, d) == Refuse({ why: SignInRequired })
 ```
 
-### A mail or calendar route is sent only with the lease, never with the device key
+### A Mail route is sent only with the lease, never with the device key
 
 The agent holds the device key and reads untrusted mail, so the cloud
 refuses that key on its mail routes (`spec/cloud/identity/requestAuth.md`,

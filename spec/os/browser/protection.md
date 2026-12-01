@@ -210,29 +210,36 @@ The warning uses the publication dates supplied by the loaded lists and
 ignores missing dates. The age disclosure leaves the existing rules in use.
 
 ```quint
-type PublicationDate = Undated | Published({ at: int })
-pure val unknownPublication: PublicationDate = Undated
-pure def earlierPublication(earliest: PublicationDate, candidate: PublicationDate): PublicationDate = match candidate {
-  | Undated => earliest
-  | Published(incoming) => match earliest {
-    | Undated => candidate
-    | Published(prior) => if (incoming.at < prior.at) candidate else earliest
+type Publication = UnknownPublication | PublishedAt({ at: int })
+pure def earlierPublication(oldest: Publication, candidate: Publication): Publication = match candidate {
+  | UnknownPublication => oldest
+  | PublishedAt(chosen) => match oldest {
+      | UnknownPublication => candidate
+      | PublishedAt(prior) => if (chosen.at < prior.at) candidate else oldest
+    }
+}
+pure def oldestKnownPublication(publications: List[Publication]): Publication =
+  publications.foldl(UnknownPublication, earlierPublication)
+pure def isUnknownPublication(publication: Publication): bool = match publication {
+  | UnknownPublication => true
+  | PublishedAt(_) => false
+}
+pure def publicationIsAtLeast(publication: Publication, at: int): bool = match publication {
+  | UnknownPublication => true
+  | PublishedAt(date) => date.at >= at
+}
+pure def lawOldestPublicationIsAbsentOrAnInputMinimum(publications: List[Publication]): bool = {
+  val oldest = oldestKnownPublication(publications)
+  match oldest {
+    | UnknownPublication => publications.every(isUnknownPublication)
+    | PublishedAt(date) => publications.includes(oldest) and
+        publications.every((publication) => publicationIsAtLeast(publication, date.at))
   }
 }
-pure def oldestKnownPublication(dates: List[PublicationDate]): PublicationDate =
-  dates.foldl(unknownPublication, earlierPublication)
-pure def lawTheOldestPublicationIsKnownAndNoLaterThanAnyOther(dates: List[PublicationDate]): bool = {
-  val result = oldestKnownPublication(dates)
-  match result {
-    | Undated => dates.every(date => date == Undated)
-    | Published(oldest) => dates.includes(Published(oldest)) and dates.every(date => match date {
-      | Undated => true
-      | Published(known) => oldest.at <= known.at
-    })
-  }
-}
-pure val datesValues: Set[List[PublicationDate]] = Set(List(), List(Undated), List(Published({ at: 0 })),
-  List(Published({ at: 2 }), Undated, Published({ at: -1 })), List(Published({ at: -1 }), Published({ at: 2 })))
+pure val publicationsValues: Set[List[Publication]] = Set(
+  List(), List(UnknownPublication), List(PublishedAt({ at: 0 })),
+  List(PublishedAt({ at: 1000 }), UnknownPublication, PublishedAt({ at: 0 })),
+  List(PublishedAt({ at: 0 }), PublishedAt({ at: 1000 }), PublishedAt({ at: 0 })))
 pure val publicationNoticeAfterMs = 604800000
 pure def publishedListIsStale(publishedAt: int, now: int): bool =
   now - publishedAt > publicationNoticeAfterMs
