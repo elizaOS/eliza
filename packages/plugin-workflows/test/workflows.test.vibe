@@ -948,7 +948,7 @@ export default async function (ctx: WorkflowContext) {
 }
 `
 
-it.live(`Recover a parked workflow without creating a second execution, past rows it cannot read, and keep each run storable and bounded (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "One unreadable run or schedule does not stop the recovery of the others"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"; spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped")`, effect () => {
+it.live(`Recover a parked workflow without creating a second execution, past rows it cannot read, and keep each run storable and bounded (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "One unreadable run or schedule does not stop the recovery of the others"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"; spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped"; spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings")`, effect () => {
   const nul = String.fromCharCode(0)
   const rig = try harness({ draft: () => `Invoice 42${nul} paid` })
   const invoice = (try saved(rig, manual("Invoice summary", [
@@ -1015,6 +1015,31 @@ it.live(`Recover a parked workflow without creating a second execution, past row
   try check(() => assert.deepStrictEqual(
     restored?.journalValues,
     { result: [{ a: "first", [`a${nul}`]: "second", ["a\\u0000"]: "literal", ["__proto__"]: "own data" }] }))
+
+  const usageBegan = try Deferred.make<void>()
+  let usageSent = 0
+  const budgetRig = try harness({ draft: () => "Ordinary draft", providerDraftWithUsage: effect () => {
+    usageSent += 1
+    try Deferred.succeed(usageBegan, undefined)
+    return try Effect.never
+  } })
+  const budgetSpec = manual("Budgeted restart", [
+    { id: "text", kind: "Read", operation: "supplied_text", text: "One line" },
+    { id: "draft", kind: "Write", operation: "model_draft", source: "text", instruction: "Summarize" },
+  ])
+  const budgetReceipt = (try saved(budgetRig, budgetSpec)).receipt
+  const budgetRun = try budgetRig.service.run(budgetReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000 } }, submissionId: "72727272-7272-4272-8272-727272727272", expectedVersionId: budgetReceipt.versionId,
+  })
+  try Deferred.await(usageBegan)
+  const budgetPending = (try budgetRig.service.runOf(budgetRun.execution.id)).budget
+  try budgetRig.service.stop()
+  const budgetRestarted = try openWorkflows(budgetRig.host)
+  try addFinalizer(() => budgetRestarted.stop())
+  try budgetRestarted.start()
+  const budgetRecovered = (try budgetRestarted.runOf(budgetRun.execution.id)).budget
+  try check(() => assert.deepStrictEqual([budgetPending?.phase, budgetPending?.modelCallsUsed, budgetRecovered?.phase, budgetRecovered?.modelCallsUsed, usageSent],
+    ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 1]))
 })
 
 it.live('Import only complete reviewed workflow source, and run only a worker built and installed intact (spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source"; spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
@@ -1424,31 +1449,4 @@ export default async function (ctx: WorkflowContext) {
     actionOpt: [true, true, true, true, true, "replace-data", "WORKFLOW list [ok]"],
     providerOpt: [false, true, true],
   }))
-})
-
-it.live('Recover an unsettled workflow usage reservation on restart (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution")', effect () => {
-  const began = try Deferred.make<void>()
-  let sent = 0
-  const rig = try harness({ draft: () => "Ordinary draft", providerDraftWithUsage: effect () => {
-    sent += 1
-    try Deferred.succeed(began, undefined)
-    return try Effect.never
-  } })
-  const spec = manual("Budgeted restart", [
-    { id: "text", kind: "Read", operation: "supplied_text", text: "One line" },
-    { id: "draft", kind: "Write", operation: "model_draft", source: "text", instruction: "Summarize" },
-  ])
-  const { receipt } = try saved(rig, spec)
-  const run = try rig.service.run(receipt.workflowId, {
-    input: { budget: { maxRunTokens: 10_000 } }, submissionId: "72727272-7272-4272-8272-727272727272", expectedVersionId: receipt.versionId,
-  })
-  try Deferred.await(began)
-  const pending = (try rig.service.runOf(run.execution.id)).budget
-  try rig.service.stop()
-  const restarted = try openWorkflows(rig.host)
-  try addFinalizer(() => restarted.stop())
-  try restarted.start()
-  const recovered = (try restarted.runOf(run.execution.id)).budget
-  try check(() => assert.deepStrictEqual([pending?.phase, pending?.modelCallsUsed, recovered?.phase, recovered?.modelCallsUsed, sent],
-    ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 1]))
 })

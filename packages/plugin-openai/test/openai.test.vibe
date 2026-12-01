@@ -128,7 +128,6 @@ function makeRuntime(
   } as unknown as IAgentRuntime
 }
 
-
 it('Return the OpenAI token report from one workflow request and preserve an explicit cap (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings")', async () => {
   const server = await startOpenAiTestServer((_req, res) => {
     res.writeHead(200, { "content-type": "application/json" })

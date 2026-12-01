@@ -1664,8 +1664,8 @@ export effect function openWorkflows(host: WorkflowHost) {
 
   effect function recoverRun(row: RunRow): void!WorkflowRefused {
     const budget = row.budget
-    const recovered = budget !== undefined && B.canLoseModelUsage(budget) ? { ...row, budget: B.loseModelUsage(budget) } : row
-    const restarted = recovered.execution.stopping ? try executed(recovered, { type: "restartWorkerService" }) : recovered
+    const usageClosed = budget !== undefined && B.canLoseModelUsage(budget) ? { ...row, budget: B.loseModelUsage(budget) } : row
+    const restarted = usageClosed.execution.stopping ? try executed(usageClosed, { type: "restartWorkerService" }) : usageClosed
     if (restarted.execution.worker) {
       const recovered = restarted.generated !== undefined && restarted.generated.pending !== ""
         ? { ...(try journaled(restarted, { type: "recoverEffect", receiptFound: false })), error: "The agent stopped while a model call was in flight, so its outcome is unknown. It was not sent again." }

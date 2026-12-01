@@ -488,7 +488,6 @@ it.effect('A Cerebras own-key call, or a Cloud call for a model Cloud serves on 
   assert.deepStrictEqual(sent, [[undefined, undefined], [true, true], [undefined, true], [undefined, undefined], [true, true], [undefined, undefined], [undefined, true]])
 })
 
-
 it.effect('Read workflow usage from the same Cloud response without adding a completion limit (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result")', effect () => {
   const cloud = try cloudFake(deviceKey)
   const { runtime } = try cloudAgent(cloud)

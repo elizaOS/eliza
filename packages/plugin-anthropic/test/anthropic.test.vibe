@@ -144,7 +144,6 @@ function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: u
   return obj
 }
 
-
 it('Return only complete reported Anthropic workflow usage from the same response (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {
   let complete = true
   const server = await startAnthropicServer((_captured, _req, res) => {
