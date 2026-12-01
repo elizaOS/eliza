@@ -27,9 +27,9 @@ function owns(owner: MapsScreenOwner, state: Screen.Maps): boolean {
   return link.account === owner.account && link.provider !== 0 && link.coverage.ticket === owner.coverageTicket
 }
 
-effect function told(owner: MapsScreenOwner, event: Ev, message: string, ready?: (state: Screen.Maps) => boolean): Screen.Maps!DeviceNavigationFailure!Screen.Machine {
+effect function told(owner: MapsScreenOwner, event: Ev, message: string): Screen.Maps!DeviceNavigationFailure!Screen.Machine {
   const screen = try Screen.Machine
-  const moved = screen.send(event, (state) => owns(owner, state) && (ready?.(state) ?? true)) catch effect () => {
+  const moved = screen.send(event, (state) => owns(owner, state)) catch effect () => {
     if (!owns(owner, try screen.get())) throw retired()
     throw refusal(message)
   }
@@ -59,12 +59,9 @@ effect function navigated(owner: MapsScreenOwner, operation: DeviceNavigationOpe
     if (!owns(owner, current)) throw retired()
     if (!offers(current.link.offer, travel)) throw unsupported(travelMode)
     const place = try shown(owner, destination)
-    const proposed = try told(owner, { type: "proposeRoute", place, origin: "MyLocation", lat: 0, lng: 0 },
-      "Maps cannot propose a route from the phone now.", (state) => offers(state.link.offer, travel))
-    const chosen = proposed.trip.travel === travel ? proposed
-      : try told(owner, { type: "chooseTravel", travel }, "Maps could not choose the requested way of travelling.",
-        (state) => state.place === place && state.question === "StartTrip" && state.link.session === proposed.link.session)
-    return { state: "awaiting-confirmation", placeName: destination.name, travelMode: modes[chosen.trip.travel] }
+    const proposed = try told(owner, { type: "proposeRoute", place, origin: "MyLocation", lat: 0, lng: 0, travel },
+      "Maps cannot propose a route from the phone now.")
+    return { state: "awaiting-confirmation", placeName: destination.name, travelMode: modes[proposed.trip.travel] }
   }
   if (operation.kind === "reroute") {
     const here = (try Atlas).snapshot().here

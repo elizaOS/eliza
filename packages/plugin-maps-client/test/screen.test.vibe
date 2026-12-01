@@ -541,3 +541,28 @@ it.live('Keep the Google source on a relayed Cloud card (spec/maps/screen/connec
     try checked([selected.state, spot?.providerId, spot?.google], ["selected", "eliza-cloud-google", true])
   }
 })
+
+it.live('Plans an immediate phone fix exactly once in the agent-selected mode (spec/maps/screen/index.md, "Directions are asked for a way of travelling the provider offers, and another way asks again from the same start")', effect () => {
+  const phone = try phoneOf()
+  provide running(phone, () => undefined) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((state) => !state.trip.away && state.link.provider !== 0 && state.link.location.grant === "Granted")
+    const screen = try MapsScreen.Machine
+    const routes = "/api/v1/maps/routes"
+    const relay = try Effect.provideService(mapsScreenRelay(), MapsScreen.Machine, {
+      ...screen,
+      send: (event, current) => Effect.tap(screen.send(event, current), () => event.type === "proposeRoute"
+        ? Effect.andThen(fixAt(phone, start), eventually(() => asks(phone, routes) > 0))
+        : Effect.void),
+    })
+    const owner = relay.current()
+    if (owner === undefined) return try Effect.die("Maps has no active account")
+    const receipt = try Effect.exit(relay.execute(owner, { kind: "start", request: { destination: ferryRef, travelMode: "walk" } }))
+    try until((state) => state.trip.plan.status === "Loaded")
+    const modes = phone.asked.filter((entry) => entry.path === "/api/v1/maps/routes").map((entry) => {
+      const body = entry.body
+      return typeof body === "object" && body !== null && "mode" in body ? body.mode : undefined
+    })
+    try checked([receipt._tag, modes], ["Success", ["walk"]])
+  }
+})
