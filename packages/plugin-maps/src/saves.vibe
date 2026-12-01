@@ -117,10 +117,10 @@ export function savedPlaceFiles(root: string, runtime: AgentRuntime): AgentSaved
   }
   effect function commit(ownerEntityId: string, expectedRevision: number | undefined, text: string): boolean!MapsFailure {
     if (stopping.aborted) throw storage("The agent is stopping before this saved-place change.")
-    if (new TextEncoder().encode(text).byteLength > savesFileLimitBytes) return false
     const file = savesFileOf(root, ownerEntityId)
     const current = try stored(file, false)
     if (current?.revision !== expectedRevision) return false
+    if (new TextEncoder().encode(text).byteLength > savesFileLimitBytes) throw storage("Saved-place storage is full for this owner. Saved places and their change history can use up to 256 KiB.")
     const next = JSON.stringify({ revision: (current?.revision ?? 0) + 1, text })
     try mapError(tryPromise(() => replaceSavesFile(root, file, next)), () => storage("Saved places could not be written."))
     return true
