@@ -205,8 +205,11 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     return person === undefined ? conversation.peer : person.realName || person.name
   }
 
+  const newerTs = (known: string, candidate: string) => slackTsMicros(candidate) > slackTsMicros(known) ? candidate : known
+
   effect function count(accountId: string, conversation: SlackConversation): void!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
+    const observed = cache.counts.get(conversation.id)
     const counted = try accounts.withToken(accountId, effect (account) => {
       const info = try call(account, "conversations.info", { channel: conversation.id }, ChannelInfo)
       const lastRead = info.channel.last_read ?? "0"
@@ -215,10 +218,10 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const lastReadAt = slackTsMicros(lastRead)
       return {
         lastRead, unread: slackUnreadOf(lastReadAt, seen), unreadAtLeast: page.has_more === true, mentions: slackMentionsOf(slackModelKind(conversation.kind), lastReadAt, seen),
-        latestTs: page.messages[0]?.ts ?? cache.counts.get(conversation.id)?.latestTs ?? "", dirty: false, at: try Clock.currentTimeMillis,
+        latestTs: newerTs(newerTs(observed?.latestTs ?? "", lastRead), page.messages[0]?.ts ?? ""), dirty: false, at: try Clock.currentTimeMillis,
       } satisfies Counted
     })
-    cache.counts.set(conversation.id, counted)
+    if (cache.counts.get(conversation.id) === observed) cache.counts.set(conversation.id, counted)
   }
 
   const activityOf = (cache: Cache, conversation: SlackConversation) => Math.max(conversation.activity, slackTsMicros(cache.counts.get(conversation.id)?.latestTs ?? "0"))
@@ -316,7 +319,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
       const cache = cacheOf(accountId)
       const counted = cache.counts.get(channel)
-      cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0, at: 0 }), latestTs: slackTsMicros(ts) > slackTsMicros(counted?.latestTs ?? "0") ? ts : counted?.latestTs ?? ts, dirty: true })
+      cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0, at: 0 }), latestTs: newerTs(counted?.latestTs ?? ts, ts), dirty: true })
       if (ownerThreadReply) cache.threadReplies.set(channel, (cache.threadReplies.get(channel) ?? 0) + 1)
     },
     history: (accountId, channel, cursor, limit) => page(accountId, "conversations.history", { channel, cursor, limit: limit ?? pageSize }),
@@ -329,12 +332,15 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       call(account, "conversations.replies", { channel, ts: thread, limit: 200 }, MessagesPage),
       (found) => found.messages.some((message) => message.user === account.userId))),
     markRead: effect (accountId, channel, ts) => {
-      try accounts.withToken(accountId, (account) => call(account, "conversations.mark", { channel, ts }, Done))
       const cache = cacheOf(accountId)
+      const observed = cache.counts.get(channel)
+      try accounts.withToken(accountId, (account) => call(account, "conversations.mark", { channel, ts }, Done))
+      const now = try Clock.currentTimeMillis
       const counted = cache.counts.get(channel)
-      const dirty = counted === undefined || slackTsMicros(counted.latestTs) > slackTsMicros(ts)
-      const latestTs = counted !== undefined && slackTsMicros(counted.latestTs) >= slackTsMicros(ts) ? counted.latestTs : ts
-      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty, at: try Clock.currentTimeMillis })
+      const latestTs = newerTs(counted?.latestTs ?? ts, ts)
+      const dirty = counted === undefined || counted !== observed || counted.dirty || counted.unreadAtLeast
+        || now - counted.at >= countLife || slackTsMicros(latestTs) > slackTsMicros(ts)
+      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty, at: counted?.at ?? 0 })
       cache.threadReplies.delete(channel)
     },
     users: effect (accountId, query) => {
