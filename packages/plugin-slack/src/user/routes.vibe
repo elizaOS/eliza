@@ -76,16 +76,24 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       return try workspaces.conversations(parameter(input, "accountId"), section.value, input.query.get("query") ?? "", input.query.get("cursor"))
     }) },
     { method: "GET", path: `${conversation}/history`, query: [{ key: "cursor", accepts: any }], handler: (input) => answered(effect {
-      try activity.front(parameter(input, "accountId"), parameter(input, "channel"))
-      return try workspaces.history(parameter(input, "accountId"), parameter(input, "channel"), input.query.get("cursor"))
+      const accountId = parameter(input, "accountId")
+      const channel = parameter(input, "channel")
+      const page = try workspaces.history(accountId, channel, input.query.get("cursor"))
+      try activity.front(accountId, channel)
+      return page
     }) },
     { method: "GET", path: `${conversation}/info`, handler: (input) => answered(workspaces.info(parameter(input, "accountId"), parameter(input, "channel"))) },
-    { method: "GET", path: `${conversation}/replies`, query: [{ key: "thread", accepts: any }, { key: "cursor", accepts: any }], handler: (input) => answered(
-      workspaces.replies(parameter(input, "accountId"), parameter(input, "channel"), input.query.get("thread") ?? "", input.query.get("cursor")),
-    ) },
+    { method: "GET", path: `${conversation}/replies`, query: [{ key: "thread", accepts: any }, { key: "cursor", accepts: any }], handler: (input) => answered(effect {
+      const accountId = parameter(input, "accountId")
+      const channel = parameter(input, "channel")
+      const page = try workspaces.replies(accountId, channel, input.query.get("thread") ?? "", input.query.get("cursor"))
+      try activity.front(accountId, channel)
+      return page
+    }) },
     { method: "POST", path: `${conversation}/mark`, maxBodyBytes: 1024, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackMarkWire)
       try workspaces.markRead(parameter(input, "accountId"), parameter(input, "channel"), given.ts)
+      try activity.read(parameter(input, "accountId"), parameter(input, "channel"))
       try activity.record({ kind: "counts", accountId: parameter(input, "accountId"), channel: parameter(input, "channel") })
       return done
     }) },

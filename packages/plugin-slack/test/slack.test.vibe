@@ -1,4 +1,4 @@
-// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, describe, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
@@ -191,7 +191,7 @@ async function refused(work: unknown!SlackAgentFailed): Promise<string> {
 describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
   it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
-    const host = try Effect.try(() => hostFor(slack))
+    const host = try promise(() => hostFor(slack))
     const defaultRedirect = "app.example://slack/oauth/callback"
     const compactRedirect = "app.example://slack/oauth/compact"
     const signInRedirects = new Map([["compact", compactRedirect]])
@@ -202,8 +202,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
     const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
     const run = <A>(work: A!SlackAgentFailed) => Effect.runPromise(work)
+    const heard = () => host.notices.filter((notice) => notice.groupKey !== "slack:T1:drafts")
     const noticed = (count: number) => effect {
-      for (let waited = 0; waited < 250 && host.notices.length < count; waited++) try sleep("20 millis")
+      for (let waited = 0; waited < 250 && heard().length < count; waited++) try sleep("20 millis")
     }
     const signIn = async () => {
       const started = await run(agent.startSignIn())
@@ -294,6 +295,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const thread = await run(agent.replies("T1", "CGENERAL", "1700000200.000000"))
       assert.deepEqual(thread.messages.map((m) => [m.userName, m.text, m.own]), [["Cat Reyes", "launch thread", false], ["Bob Stone", "ok", false], ["Ana Owner", "count me in", true]])
       assert.equal((await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", thread: "1700000200.000000", limit: 10 }))?.success, true)
+      await run(agent.front())
 
       slack.limitNext("chat.postMessage")
       const draft = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { person: "bob", text: "On my way" }))?.values?.slackDraft)
@@ -321,7 +323,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
 
     try noticed(1)
     try promise(async () => {
-      assert.deepEqual(host.notices.map((notice) => [notice.title, notice.body, notice.priority]), [["Bob Stone", "lunch?", "high"]])
+      assert.deepEqual(heard().map((notice) => [notice.title, notice.body, notice.priority]), [["Bob Stone", "lunch?", "high"]])
       assert.deepEqual((await run(agent.accounts())).accounts.map((account) => account.accountId), ["T1"])
       slack.refuseMailbox(false)
       slack.post("UBOB", "CGENERAL", "<@UOWNER> please review the deck")
@@ -331,7 +333,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
 
     try noticed(3)
     try promise(async () => {
-      assert.deepEqual(host.notices.map((notice) => [notice.title, notice.body]), [
+      assert.deepEqual(heard().map((notice) => [notice.title, notice.body]), [
         ["Bob Stone", "lunch?"],
         ["Bob Stone in #general", "<@UOWNER> please review the deck"],
         ["Cat Reyes replied in a thread in #general", "a reply you took part in"],
@@ -339,6 +341,55 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const activity = await run(agent.activity(0))
       assert.ok(activity.events.some((event) => event.kind === "message" && event.notice === "direct"))
       assert.ok((await run(agent.activity(999_999_999_999_999))).events.some((event) => event.kind === "message" && event.notice === "direct"))
+
+      const unread = async () => (await host.inbox.listNativePage()).notifications.filter((notice) => notice.readAt === null)
+      const shown = async () => (await unread()).filter((notice) => notice.groupKey !== "slack:T1:drafts").map((notice) => [notice.title, notice.deepLink])
+      const draftNotice = async () => (await unread()).filter((notice) => notice.groupKey === "slack:T1:drafts").map((notice) => [notice.title, notice.body, notice.deepLink])
+      assert.deepEqual(await shown(), [
+        ["Bob Stone", "/slack/conversations/T1/DBOB"],
+        ["Cat Reyes replied in a thread in #general", "/slack/conversations/T1/CGENERAL/1700000200.000000"],
+      ])
+      await run(agent.markRead("T1", "DBOB", (await run(agent.info("T1", "DBOB"))).latestTs))
+      assert.deepEqual([host.withdrawn.at(-1), await shown()], ["slack:T1:DBOB", [["Cat Reyes replied in a thread in #general", "/slack/conversations/T1/CGENERAL/1700000200.000000"]]])
+      const threadNotice = [["Cat Reyes replied in a thread in #general", "/slack/conversations/T1/CGENERAL/1700000200.000000"]]
+      const conversation = "/api/slack/accounts/T1/conversations/CGENERAL"
+      slack.failNext("conversations.history", ["channel_not_found"])
+      assert.isAtLeast((await call(routes, "GET", conversation + "/history")).status, 400)
+      assert.deepEqual(await shown(), threadNotice)
+      slack.failNext("conversations.replies", ["thread_not_found"])
+      assert.isAtLeast((await call(routes, "GET", conversation + "/replies?thread=1700000200.000000")).status, 400)
+      assert.deepEqual(await shown(), threadNotice)
+      await run(agent.history("T1", "CGENERAL"))
+      assert.deepEqual([host.withdrawn.at(-1), await shown()], ["slack:T1:CGENERAL", []])
+      const arrived = (ts: string) => vi.waitFor(async () => {
+        assert.ok((await run(agent.activity(0))).events.some((event) => event.kind === "message" && event.ts === ts))
+      })
+      await run(agent.front("T1", "DBOB"))
+      await arrived(slack.post("UBOB", "DBOB", "are you there?"))
+      await run(agent.front())
+      await run(agent.mute("T1", "CDESIGN", true))
+      await arrived(slack.post("UBOB", "CDESIGN", "<@UOWNER> while muted"))
+      await run(agent.mute("T1", "CDESIGN", false))
+      assert.deepEqual([heard().length, await shown()], [3, []])
+
+      const long = "x".repeat(5000)
+      const longTs = slack.post("UBOB", "DBOB", long)
+      await arrived(longTs)
+      assert.deepEqual((await unread()).filter((notice) => notice.groupKey === "slack:T1:DBOB").map((notice) => [notice.body.length, notice.deepLink]), [[200, "/slack/conversations/T1/DBOB"]])
+      slack.readElsewhere("DBOB", longTs)
+      await vi.waitFor(async () => { assert.deepEqual(await shown(), []) })
+      assert.equal(host.withdrawn.at(-1), "slack:T1:DBOB")
+
+      const byId = (await run(agent.drafts())).find((draft) => draft.text === "Found by ID" && draft.phase === "open")
+      assert.deepEqual(await draftNotice(), [["Slack message to Bob Stone waits for your review", "Found by ID", `/slack/drafts/${byId?.id}`]])
+      const handed = await host.connectors.get("T1")?.sendHandler?.(host.runtime, { source: "slack", accountId: "T1", channelId: "CGENERAL" } as TargetInfo, { text: "Standup moved to 10" } as Content)
+      const handedLink = (await draftNotice())[0]?.[2]
+      assert.deepEqual([handed !== undefined && "kind" in handed ? handed.kind : undefined, await draftNotice()], ["not_delivered", [["Slack message to #general waits for your review", "Standup moved to 10", handedLink]]])
+      assert.match(handedLink ?? "", /^\/slack\/drafts\/slack-draft-[0-9a-f-]{36}$/)
+      await run(agent.decline((handedLink ?? "").split("/").at(-1) ?? ""))
+      assert.deepEqual(await draftNotice(), [["Slack message to Bob Stone waits for your review", "Found by ID", `/slack/drafts/${byId?.id}`]])
+      await run(agent.decline(byId?.id ?? ""))
+      assert.deepEqual([host.withdrawn.at(-1), await draftNotice()], ["slack:T1:drafts", []])
 
       const beforeRotation = refreshes()
       slack.expireAccess()
@@ -355,8 +406,13 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await run(agent.history("T1", "DBOB"))
       assert.equal(refreshes(), beforeLapsed + 1)
 
+      await run(agent.front())
+      await arrived(slack.post("UBOB", "DBOB", "still there?"))
+      await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "waits while signed out" })
+      assert.deepEqual([(await shown()).length, (await draftNotice()).length], [1, 1])
       slack.failNext("conversations.history", ["token_expired", "token_revoked"])
       assert.equal(await refused(agent.history("T1", "DBOB")), "token_revoked")
+      assert.deepEqual((await unread()).map((notice) => notice.groupKey), ["slack:T1:account"])
       assert.deepEqual([(await run(agent.accounts())).accounts, host.notices.at(-1)?.data], [[], { accountId: "T1", code: "token_revoked" }])
       await signIn()
 
