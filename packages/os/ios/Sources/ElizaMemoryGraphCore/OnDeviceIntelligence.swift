@@ -604,12 +604,15 @@ public enum OnDeviceIntelligence {
                     finishReason: "stop"
                 )
             } catch {
-                ElizaDiagnosticsLog.record("FoundationModels pure completion error: \(error.localizedDescription)")
+                let desc = error.localizedDescription
+                let lower = desc.lowercased()
+                let reason = lower.contains("guardrail") ? "guardrail" : (lower.contains("context") ? "context_limit" : "error")
+                ElizaDiagnosticsLog.record("FoundationModels pure completion \(reason) (promptChars=\(trimmedPrompt.count)): \(desc)")
                 return ModelProviderResult(
                     text: "",
                     engine: "Apple FoundationModels (On-Device)",
-                    available: false,
-                    finishReason: "error"
+                    available: true,
+                    finishReason: reason
                 )
             }
         }
