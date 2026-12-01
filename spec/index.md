@@ -83,7 +83,7 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/plugin-pdf` | [PDF extraction](./pdf/) |
 | `@elizaos/plugin-pty` | [Interactive terminals](./pty/) |
 | `@elizaos/plugin-relationships` | [Relationship graph](./relationships/) |
-| `@elizaos/plugin-reminders` | [Reminder delivery records](./reminders/) |
+| `@elizaos/plugin-reminders` | [Reminders](./reminders/) |
 | `@elizaos/plugin-scheduling` | [Scheduled task delivery](./scheduling/) |
 | `@elizaos/plugin-slack` | [Slack](./slack/) |
 | `@elizaos/plugin-sql` | [PostgreSQL and PGlite persistence](./sql/) |
