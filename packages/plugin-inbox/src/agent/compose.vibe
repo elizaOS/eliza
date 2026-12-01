@@ -13,16 +13,14 @@ function given(options: unknown): Readonly<Record<string, unknown>> {
 
 const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "" && value !== false
 
-function recipients(value: unknown): string[] {
-  const listed = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : []
-  return listed.flatMap((entry) => typeof entry === "string" && entry.trim() !== "" ? [entry.trim()] : [])
-}
+const decodeRecipients = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 const draftOpened = "The draft opens in the requesting phone's Inbox composer for the owner to review, change and send. Nothing was sent, and no provider draft was made."
 
 export function emailDraftAnswer(message: Memory, options: unknown): ActionResult | undefined {
   const parameters = given(options)
-  const to = recipients(parameters.to)
+  const rawRecipients = typeof parameters.to === "string" ? parameters.to.split(",") : parameters.to
+  const to = Option.getOrUndefined(decodeRecipients(rawRecipients))
   const body = typeof parameters.body === "string" ? parameters.body : ""
   const answer = composeAnswer({
     ownerTurn: typeof message.id === "string" && canonicalUuid(message.id),
@@ -35,7 +33,7 @@ export function emailDraftAnswer(message: Memory, options: unknown): ActionResul
     case "ComposeNotOffered": return undefined
     case "ComposeInInbox": return { success: false, text: "Open Inbox to prepare this email with those details.", data: { handoff: "inbox" } }
     case "ComposeOnPhone": {
-      const emailDraft = admitEmailDraft({
+      const emailDraft = to === undefined ? undefined : admitEmailDraft({
         requestMessageId: (message.id ?? "").toLowerCase(), to, subject: typeof parameters.subject === "string" ? parameters.subject : "", body,
       })
       if (emailDraft === undefined) return { success: false, text: "Say who the email is to and what it should say.", data: { handoff: "incomplete" } }

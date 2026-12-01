@@ -514,6 +514,17 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.isUndefined(emailDraftAnswer({ ...request, content: { text: "Email Bo", source: "discord" } }, { parameters: { to: ["bo@example.com"], body: "Noon?" } }))
   assert.deepEqual([{ to: ["bo@example"], body: "Noon?" }, { to: ["bo@example.com"], subject: "Hi\r\nBcc: x@y.co", body: "Noon?" }].map((parameters) => emailDraftAnswer(request, { parameters })?.data?.handoff),
     ["incomplete", "incomplete"])
+  const agentDraft = (to: readonly unknown[]) => emailDraftAnswer(request, { parameters: { to, body: "Noon?" } })
+  assert.deepEqual([
+    agentDraft(["bo@example.com", "undotted@example"]),
+    agentDraft(["bo@example.com", 123]),
+    agentDraft(["bo@example.com", " "]),
+    agentDraft(["bo@example.com\n"]),
+  ].map((result) => [result?.success, result?.data?.handoff]), [
+    [false, "incomplete"], [false, "incomplete"], [false, "incomplete"], [false, "incomplete"],
+  ])
+  assert.deepEqual(agentDraft(["  Bo@Example.com ", "bo@example.com", "cy@example.com"])?.values?.emailDraft,
+    { version: 1, requestMessageId: request.id, to: ["Bo@Example.com", "cy@example.com"], subject: "", body: "Noon?" })
   assert.equal(cloud.state.dispatches, 0)
 
   const offered = [{ action: inboxComposeActionName, data: handed?.data ?? null }]
