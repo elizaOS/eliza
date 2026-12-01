@@ -18,6 +18,8 @@ public final class UpdateJournal {
     public final String intentBoot;
     public final long targetTimestamp;
     final List<RecoveredCandidate> recovered;
+    /** The release owner withdrew this applied candidate: it never restarts, and only a new download clears it. */
+    final boolean withdrawn;
 
     record RecoveredCandidate(String source, String target, String digest) {
         RecoveredCandidate {
@@ -33,11 +35,12 @@ public final class UpdateJournal {
 
     UpdateJournal(Phase phase, String sourceBuild, String targetBuild,
             String packageSha256, String intentBoot, long targetTimestamp) {
-        this(phase, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp, List.of());
+        this(phase, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp, List.of(),
+                phase == Phase.RECOVERY_INTENT);
     }
 
-    UpdateJournal(Phase phase, String sourceBuild, String targetBuild,
-            String packageSha256, String intentBoot, long targetTimestamp, List<RecoveredCandidate> recovered) {
+    UpdateJournal(Phase phase, String sourceBuild, String targetBuild, String packageSha256, String intentBoot,
+            long targetTimestamp, List<RecoveredCandidate> recovered, boolean withdrawn) {
         if (phase == null || sourceBuild == null || targetBuild == null
                 || packageSha256 == null || intentBoot == null || targetTimestamp < 0) {
             throw new IllegalArgumentException("Incomplete update journal");
@@ -52,6 +55,11 @@ public final class UpdateJournal {
                 && intentBoot.isEmpty()) {
             throw new IllegalArgumentException("Update intent has no boot identity");
         }
+        boolean applied = phase == Phase.REBOOT_READY || phase == Phase.RECOVERY_INTENT
+                || phase == Phase.SOURCE_RETAINED || phase == Phase.COMPLETE || phase == Phase.UNKNOWN;
+        if ((withdrawn && !applied) || (phase == Phase.RECOVERY_INTENT && !withdrawn)) {
+            throw new IllegalArgumentException("Only an applied candidate can be withdrawn");
+        }
         this.phase = phase;
         this.sourceBuild = sourceBuild;
         this.targetBuild = targetBuild;
@@ -59,6 +67,7 @@ public final class UpdateJournal {
         this.intentBoot = intentBoot;
         this.targetTimestamp = targetTimestamp;
         this.recovered = List.copyOf(recovered);
+        this.withdrawn = withdrawn;
     }
 
     public static UpdateJournal idle() {
@@ -66,7 +75,7 @@ public final class UpdateJournal {
     }
 
     private UpdateJournal move(Phase next) {
-        return new UpdateJournal(next, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp, recovered);
+        return new UpdateJournal(next, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp, recovered, withdrawn);
     }
 
     boolean recoveredCandidate(String source, String target, String digest) {
@@ -82,7 +91,7 @@ public final class UpdateJournal {
         if (candidate.equals(targetBuild) || recoveredCandidate(installed, candidate, digest)) {
             throw new IllegalStateException("Do not replay the previous candidate");
         }
-        return new UpdateJournal(Phase.DOWNLOADING, installed, candidate, digest, "", 0, recovered);
+        return new UpdateJournal(Phase.DOWNLOADING, installed, candidate, digest, "", 0, recovered, false);
     }
 
     /** Called only after full package hash, platform signature and signed metadata validation. */
@@ -96,7 +105,7 @@ public final class UpdateJournal {
                 || !packageSha256.equals(digest)) {
             throw new IllegalStateException("Verified package differs from discovery");
         }
-        return new UpdateJournal(Phase.VERIFIED, sourceBuild, targetBuild, packageSha256, intentBoot, timestamp, recovered);
+        return new UpdateJournal(Phase.VERIFIED, sourceBuild, targetBuild, packageSha256, intentBoot, timestamp, recovered, withdrawn);
     }
 
     /** Persist this state and fsync it before the one applyPayload call. */
@@ -105,7 +114,7 @@ public final class UpdateJournal {
         if (!engineIdle || boot == null || boot.isEmpty()) {
             throw new IllegalStateException("Update engine or boot identity unavailable");
         }
-        return new UpdateJournal(Phase.APPLY_INTENT, sourceBuild, targetBuild, packageSha256, boot, targetTimestamp, recovered);
+        return new UpdateJournal(Phase.APPLY_INTENT, sourceBuild, targetBuild, packageSha256, boot, targetTimestamp, recovered, withdrawn);
     }
 
     /** The in-process caller records acceptance; this is not a completed installation. */
@@ -128,26 +137,35 @@ public final class UpdateJournal {
     /** Persist before reboot. Callers independently recheck idle, power and engine state. */
     public UpdateJournal rebootIntent(boolean mayReboot, boolean engineNeedsReboot) {
         require(Phase.REBOOT_READY);
-        if (!mayReboot || !engineNeedsReboot) {
+        if (withdrawn || !mayReboot || !engineNeedsReboot) {
             throw new IllegalStateException("Reboot is not currently admitted");
         }
         return move(Phase.REBOOT_INTENT);
     }
 
+    /** Record a verified owner withdrawal of the applied candidate in its own boot; repeating it changes nothing. */
+    UpdateJournal ownerWithdrawal(String boot) {
+        require(Phase.REBOOT_READY);
+        requireBoot(boot);
+        return withdrawn ? this : new UpdateJournal(phase, sourceBuild, targetBuild, packageSha256, intentBoot,
+                targetTimestamp, recovered, true);
+    }
+
     UpdateJournal recoveryIntent(String boot) {
         require(Phase.REBOOT_READY);
         requireBoot(boot);
+        if (!withdrawn) throw new IllegalStateException("Only a withdrawn update is recovered");
         return move(Phase.RECOVERY_INTENT);
     }
 
-    UpdateJournal sourceRetained(String installed, String boot) {
+    /** Only after a source-slot reset that returned, with the engine idle, while the source build runs. */
+    UpdateJournal sourceRetained(String installed) {
         require(Phase.RECOVERY_INTENT);
-        requireBoot(boot);
         if (!sourceBuild.equals(installed)) throw new IllegalStateException("Different source build");
         var retained = new ArrayList<>(recovered);
         retained.add(new RecoveredCandidate(sourceBuild, targetBuild, packageSha256));
         return new UpdateJournal(Phase.SOURCE_RETAINED, sourceBuild, targetBuild, packageSha256,
-                intentBoot, targetTimestamp, retained);
+                intentBoot, targetTimestamp, retained, withdrawn);
     }
 
     /** Reading a status after process death is never permission to repeat applyPayload. */
@@ -155,13 +173,14 @@ public final class UpdateJournal {
         if (phase == Phase.IDLE) return this;
         if (installed == null || boot == null || boot.isEmpty()) return move(Phase.UNKNOWN);
         if (targetBuild.equals(installed)) {
-            return phase == Phase.COMPLETE ? this
-                    : new UpdateJournal(Phase.COMPLETE, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp);
+            return phase == Phase.COMPLETE ? this : new UpdateJournal(Phase.COMPLETE, sourceBuild, targetBuild,
+                    packageSha256, intentBoot, targetTimestamp, List.of(), withdrawn);
         }
         if (!sourceBuild.equals(installed) || phase == Phase.COMPLETE) return move(Phase.UNKNOWN);
-        if (phase == Phase.APPLY_INTENT || phase == Phase.APPLYING || phase == Phase.RECOVERY_INTENT
-                || (phase == Phase.REBOOT_READY && !intentBoot.equals(boot))) return move(Phase.UNKNOWN);
-        if (phase == Phase.REBOOT_INTENT && !intentBoot.equals(boot)) return move(Phase.SOURCE_RETAINED);
+        boolean sameBoot = intentBoot.equals(boot);
+        if (phase == Phase.REBOOT_READY && !sameBoot) return move(withdrawn ? Phase.RECOVERY_INTENT : Phase.UNKNOWN);
+        if (phase == Phase.APPLY_INTENT || phase == Phase.APPLYING) return move(Phase.UNKNOWN);
+        if (phase == Phase.REBOOT_INTENT) return move(sameBoot ? Phase.REBOOT_READY : Phase.SOURCE_RETAINED);
         return this;
     }
 
@@ -170,7 +189,7 @@ public final class UpdateJournal {
         if (!isUnapplied() && !(phase == Phase.FAILED && intentBoot.isEmpty())) {
             throw new IllegalStateException("An applied or uncertain update cannot be discarded");
         }
-        return new UpdateJournal(Phase.IDLE, "", "", "", "", 0, recovered);
+        return new UpdateJournal(Phase.IDLE, "", "", "", "", 0, recovered, false);
     }
 
     public UpdateJournal failedBeforeApply() {

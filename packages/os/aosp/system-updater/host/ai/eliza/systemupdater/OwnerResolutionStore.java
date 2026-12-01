@@ -10,25 +10,25 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
 
+/** The one pending owner request and, for a finish, its verified signature. The journal holds any withdrawal. */
 final class OwnerResolutionStore {
-    record Pending(OwnerResolution challenge, byte[] signature, long expiresElapsed, boolean withdrawn) {
+    record Pending(OwnerResolution challenge, byte[] signature, long expiresElapsed) {
         boolean approved() { return signature.length != 0; }
     }
 
     private final AtomicFile file;
 
-    OwnerResolutionStore(File directory) { file = new AtomicFile(new File(directory, "owner-resolution.v1")); }
+    OwnerResolutionStore(File directory) { file = new AtomicFile(new File(directory, "owner-resolution.v2")); }
 
     Pending read() throws IOException {
         try (DataInputStream input = new DataInputStream(file.openRead())) {
             byte[] challenge = readBytes(input, OwnerResolution.MAX_CHALLENGE_BYTES);
             byte[] signature = readBytes(input, OwnerResolution.MAX_SIGNATURE_BYTES);
             long expiresElapsed = input.readLong();
-            boolean withdrawn = input.readBoolean();
-            if (input.read() != -1 || (challenge.length == 0 ? signature.length != 0 || expiresElapsed != 0 || withdrawn : expiresElapsed <= 0)) {
+            if (input.read() != -1 || (challenge.length == 0 ? signature.length != 0 || expiresElapsed != 0 : expiresElapsed <= 0)) {
                 throw new IOException("Invalid owner decision");
             }
-            return challenge.length == 0 ? null : new Pending(OwnerResolution.parse(challenge), signature, expiresElapsed, withdrawn);
+            return challenge.length == 0 ? null : new Pending(OwnerResolution.parse(challenge), signature, expiresElapsed);
         } catch (FileNotFoundException neverCommitted) {
             return null;
         } catch (IllegalArgumentException malformed) {
@@ -47,7 +47,6 @@ final class OwnerResolutionStore {
             output.writeInt(signature.length);
             output.write(signature);
             output.writeLong(pending == null ? 0 : pending.expiresElapsed());
-            output.writeBoolean(pending != null && pending.withdrawn());
             output.flush();
             streaming.getFD().sync();
             file.finishWrite(streaming);
@@ -55,9 +54,10 @@ final class OwnerResolutionStore {
         } finally {
             if (streaming != null) file.failWrite(streaming);
         }
+        JournalStore.syncDirectory(file.getBaseFile());
         Pending saved = read();
         if (pending == null ? saved != null : saved == null || pending.expiresElapsed() != saved.expiresElapsed()
-                || pending.withdrawn() != saved.withdrawn() || !Arrays.equals(challenge, saved.challenge().bytes())
+                || !Arrays.equals(challenge, saved.challenge().bytes())
                 || !Arrays.equals(signature, saved.signature())) throw new IOException("Owner decision write is unconfirmed");
     }
 

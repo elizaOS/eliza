@@ -137,9 +137,11 @@ it.effect('The issuer and native updater bind a signed owner decision to one app
   const decoded = try reviewAppliedCandidateChallenge(bytes, 1796000000)
   const java = try tryPromise(() => replayOwnerResolution(import.meta.dirname, fixture))
   const expired = try exit(reviewAppliedCandidateChallenge(bytes, 1796000301))
+  const phoneAhead = try exit(reviewAppliedCandidateChallenge(bytes, 1795996500))
+  const tooFarAhead = try exit(reviewAppliedCandidateChallenge(bytes, 1795996300))
   const noFinalLf = try exit(reviewAppliedCandidateChallenge(bytes.slice(0, -1), 1796000000))
   try Effect.try(() => assert.deepStrictEqual(
-    { action: decoded.action, boot: decoded.boot, successorTime: decoded.successor?.timestamp, expired: expired._tag, noFinalLf: noFinalLf._tag, java },
-    { action: "finish-superseded", boot: "boot-23", successorTime: 1796000100, expired: "Failure", noFinalLf: "Failure", java: { verified: true, recovered: "SOURCE_RETAINED", newer: "COMPLETE" } },
+    { action: decoded.action, boot: decoded.boot, successorTime: decoded.successor?.timestamp, expired: expired._tag, phoneAhead: phoneAhead._tag, tooFarAhead: tooFarAhead._tag, noFinalLf: noFinalLf._tag, java },
+    { action: "finish-superseded", boot: "boot-23", successorTime: 1796000100, expired: "Failure", phoneAhead: "Success", tooFarAhead: "Failure", noFinalLf: "Failure", java: { verified: true, recovered: "SOURCE_RETAINED", newer: "COMPLETE" } },
   ))
 }, 180_000)

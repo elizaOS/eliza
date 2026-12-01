@@ -7,13 +7,18 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** One process owns the store; corrupt or unexpected state is never reset to IDLE. */
+/**
+ * One process owns the store; corrupt or unexpected state is never reset to IDLE. A missing base file means no
+ * write ever committed, since AtomicFile replaces the base only by renaming a complete file over it.
+ */
 final class JournalStore {
     private static final int MAX_BYTES = 16384;
     private final AtomicFile file;
@@ -26,11 +31,12 @@ final class JournalStore {
             if (data.length > MAX_BYTES) throw new IOException("Update journal exceeds bound");
             JSONObject value = new JSONObject(new String(data, StandardCharsets.UTF_8));
             int schema = value.getInt("schema");
-            if (!((schema == 1 && value.length() == 6) || (schema == 3 && value.length() == 8))) {
+            if (!((schema == 1 && value.length() == 6) || (schema == 3 && value.length() == 8)
+                    || (schema == 4 && value.length() == 9))) {
                 throw new IOException("Unknown update journal format");
             }
             var recovered = new ArrayList<UpdateJournal.RecoveredCandidate>();
-            if (schema == 3) {
+            if (schema >= 3) {
                 JSONArray entries = value.getJSONArray("recovered");
                 for (int i = 0; i < entries.length(); i++) {
                     JSONObject entry = entries.getJSONObject(i);
@@ -39,31 +45,48 @@ final class JournalStore {
                             entry.getString("target"), entry.getString("sha256")));
                 }
             }
-            return new UpdateJournal(UpdateJournal.Phase.valueOf(value.getString("phase")),
-                    value.getString("source"), value.getString("target"),
+            UpdateJournal.Phase phase = UpdateJournal.Phase.valueOf(value.getString("phase"));
+            return new UpdateJournal(phase, value.getString("source"), value.getString("target"),
                     value.getString("sha256"), value.getString("boot"),
-                    schema == 3 ? value.getLong("targetTimestamp") : 0, recovered);
-        } catch (FileNotFoundException absent) {
-            File directory = file.getBaseFile().getParentFile();
-            String[] entries = directory.list();
-            if (entries != null) {
-                boolean journalExists = false;
-                for (String name : entries) if (name.startsWith("journal.json")) journalExists = true;
-                if (!journalExists) return UpdateJournal.idle();
-            }
-            throw absent;
+                    schema >= 3 ? value.getLong("targetTimestamp") : 0, recovered,
+                    schema == 4 ? value.getBoolean("withdrawn") : phase == UpdateJournal.Phase.RECOVERY_INTENT);
+        } catch (FileNotFoundException neverCommitted) {
+            return UpdateJournal.idle();
         } catch (JSONException | IllegalArgumentException malformed) {
             throw new IOException("Update journal needs review", malformed);
         }
     }
 
+    /** Whether {@code journal} can be written at all, checked before an engine call whose outcome it must record. */
+    static boolean fits(UpdateJournal journal) throws IOException {
+        return encode(journal).length <= MAX_BYTES;
+    }
+
     synchronized void write(UpdateJournal expected, UpdateJournal next) throws IOException {
         UpdateJournal current = read();
         if (!same(current, expected)) throw new IOException("Update state changed");
-        final byte[] bytes;
+        byte[] bytes = encode(next);
+        if (bytes.length > MAX_BYTES) throw new IOException("Update journal exceeds bound");
+        FileOutputStream output = null;
+        try {
+            output = file.startWrite(); output.write(bytes); output.getFD().sync();
+            file.finishWrite(output); output = null;
+        } finally { if (output != null) file.failWrite(output); }
+        syncDirectory(file.getBaseFile());
+        if (!same(read(), next)) throw new IOException("Update journal write is unconfirmed");
+    }
+
+    /** AtomicFile syncs the file but not the rename; without this a power loss can bring back the previous state. */
+    static void syncDirectory(File base) throws IOException {
+        try (FileChannel directory = FileChannel.open(base.getParentFile().toPath(), StandardOpenOption.READ)) {
+            directory.force(true);
+        }
+    }
+
+    private static byte[] encode(UpdateJournal next) throws IOException {
         try {
             JSONObject value = new JSONObject();
-            value.put("schema", 3); value.put("phase", next.phase.name());
+            value.put("schema", 4); value.put("phase", next.phase.name());
             value.put("source", next.sourceBuild); value.put("target", next.targetBuild);
             value.put("sha256", next.packageSha256); value.put("boot", next.intentBoot);
             value.put("targetTimestamp", next.targetTimestamp);
@@ -73,21 +96,15 @@ final class JournalStore {
                         .put("target", candidate.target()).put("sha256", candidate.digest()));
             }
             value.put("recovered", recovered);
-            bytes = value.toString().getBytes(StandardCharsets.UTF_8);
+            value.put("withdrawn", next.withdrawn);
+            return value.toString().getBytes(StandardCharsets.UTF_8);
         } catch (JSONException invalid) { throw new IOException("Cannot encode update journal", invalid); }
-        if (bytes.length > MAX_BYTES) throw new IOException("Update journal exceeds bound");
-        FileOutputStream output = null;
-        try {
-            output = file.startWrite(); output.write(bytes); output.getFD().sync();
-            file.finishWrite(output); output = null;
-        } finally { if (output != null) file.failWrite(output); }
-        if (!same(read(), next)) throw new IOException("Update journal write is unconfirmed");
     }
 
     private static boolean same(UpdateJournal a, UpdateJournal b) {
         return a.phase == b.phase && a.sourceBuild.equals(b.sourceBuild)
                 && a.targetBuild.equals(b.targetBuild) && a.packageSha256.equals(b.packageSha256)
                 && a.intentBoot.equals(b.intentBoot) && a.targetTimestamp == b.targetTimestamp
-                && a.recovered.equals(b.recovered);
+                && a.recovered.equals(b.recovered) && a.withdrawn == b.withdrawn;
     }
 }

@@ -26,6 +26,13 @@ public final class OwnerResolutionReplay {
                 .completedApply(request.device.boot(), true, 0);
         require(request.isCurrent(pending, request.device, request.timestamp), "request is not current");
         require(!request.isCurrent(pending, request.device, request.expires + 1), "expired request admitted");
+        require(request.isCurrent(pending, request.device, request.expires - 2 * OwnerResolution.VALID_SECONDS),
+                "a wall clock stepped back refused the device's own request");
+        UpdateJournal untimed = new UpdateJournal(pending.phase, pending.sourceBuild, pending.targetBuild,
+                pending.packageSha256, pending.intentBoot);
+        require(new OwnerResolution(OwnerResolution.Action.RECOVER_WITHDRAWN, request.device, request.target, request.digest,
+                0, OwnerResolution.Offer.NONE, request.nonce, request.expires).isCurrent(untimed, request.device, request.timestamp),
+                "an applied update recorded without a timestamp cannot be resolved");
         OwnerResolution.Device another = new OwnerResolution.Device(request.device.product(), request.device.device(),
                 "1000000000000000", request.device.boot(), request.device.installed());
         require(!request.matches(pending, another), "other device admitted");
@@ -61,16 +68,33 @@ public final class OwnerResolutionReplay {
         signer.update(recovery.bytes());
         require(recovery.signedBy(key, signer.sign()), "owner recovery refused");
 
-        UpdateJournal intent = pending.recoveryIntent(request.device.boot());
+        String boot = request.device.boot(), installed = request.device.installed();
+        require(pending.rebootIntent(true, true).reconcile(installed, boot).phase == UpdateJournal.Phase.REBOOT_READY,
+                "a restart intent that never restarted stayed fenced");
+        refused(() -> pending.recoveryIntent(boot), "recovery ran without a recorded withdrawal");
+        UpdateJournal withdrawn = pending.ownerWithdrawal(boot);
+        require(withdrawn.withdrawn && withdrawn.ownerWithdrawal(boot) == withdrawn, "withdrawal is not recorded once");
+        refused(() -> withdrawn.rebootIntent(true, true), "a withdrawn update restarted");
+        require(withdrawn.reconcile(installed, "boot-24").phase == UpdateJournal.Phase.RECOVERY_INTENT,
+                "a withdrawn update found on its source after a restart was not recovered");
+        UpdateJournal intent = withdrawn.recoveryIntent(boot);
         require(!recovery.matches(intent, request.device), "recovery replay admitted");
-        require(intent.reconcile(request.device.installed(), request.device.boot()).phase == UpdateJournal.Phase.UNKNOWN,
-                "interrupted reset was assumed to succeed");
-        UpdateJournal retained = intent.sourceRetained(request.device.installed(), request.device.boot());
+        require(intent.reconcile(installed, boot) == intent && intent.reconcile(installed, "boot-24").phase
+                == UpdateJournal.Phase.RECOVERY_INTENT, "an interrupted reset was assumed to have run");
+        UpdateJournal retained = intent.sourceRetained(installed);
         require(retained.phase == UpdateJournal.Phase.SOURCE_RETAINED && retained.targetBuild.equals(request.target)
-                && retained.packageSha256.equals(request.digest), "recovery discarded the applied identity");
+                && retained.packageSha256.equals(request.digest) && retained.withdrawn, "recovery discarded the applied identity");
         require(!request.matches(pending.rebootIntent(true, true), request.device), "restart replay admitted");
+        var crowded = new java.util.ArrayList<UpdateJournal.RecoveredCandidate>();
+        for (int i = 0; i < 32; i++) crowded.add(new UpdateJournal.RecoveredCandidate(installed, "x".repeat(500) + i, request.digest));
+        require(!JournalStore.fits(new UpdateJournal(UpdateJournal.Phase.RECOVERY_INTENT, installed, request.target,
+                request.digest, boot, request.timestamp, crowded, true)), "an unrecordable recovery was admitted");
 
         Path data = Files.createDirectories(Path.of(args[0]));
+        Path interrupted = Files.createDirectories(data.resolve("interrupted"));
+        Files.writeString(interrupted.resolve("journal.json.new"), "{\"schema\":4,\"phase\":\"DOWNLOADING\"");
+        require(new JournalStore(interrupted.toFile()).read().phase == UpdateJournal.Phase.IDLE,
+                "an uncommitted first write wedged the journal");
         Files.writeString(data.resolve("journal.json"), new JSONObject().put("schema", 3).put("phase", intent.phase.name())
                 .put("source", intent.sourceBuild).put("target", intent.targetBuild).put("sha256", intent.packageSha256)
                 .put("boot", intent.intentBoot).put("targetTimestamp", intent.targetTimestamp)
@@ -100,6 +124,11 @@ public final class OwnerResolutionReplay {
                 "different authorized update did not clear the retained baseline");
         Files.writeString(Path.of(args[2]), new JSONObject().put("verified", true)
                 .put("recovered", retained.phase.name()).put("newer", advanced.phase.name()).toString());
+    }
+
+    private static void refused(Runnable step, String message) {
+        try { step.run(); } catch (IllegalStateException expected) { return; }
+        throw new AssertionError(message);
     }
 
     private static void require(boolean passed, String message) {
