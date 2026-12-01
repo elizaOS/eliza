@@ -28,8 +28,8 @@ schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
 function query(entries: Readonly<Record<string, string | number | undefined>>): string {
-  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
-  return pairs.length === 0 ? "" : `?${pairs.join("&")}`
+  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [[name, String(value)]])
+  return pairs.length === 0 ? "" : `?${new URLSearchParams(pairs).toString()}`
 }
 
 export interface ChatQuery {
