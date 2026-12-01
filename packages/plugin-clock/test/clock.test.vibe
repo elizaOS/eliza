@@ -293,24 +293,49 @@ journey(`Keep the alarms, timers and cities an earlier store held, once, and kee
   assert.deepStrictEqual(third.alarms.items.map((alarm) => alarm.id), [1, 3])
 })
 
-journey(`An adopted enabled alarm with zero or negative fireAtMs schedules its next wall time and rings on time (${stories.manage}; ${stories.ring})`, async (dir) => {
+journey(`Adopted alarms schedule missing idle times and keep ringing, snoozed, and disabled behavior (${stories.manage}; ${stories.ring})`, async (dir) => {
+  const saved = { daysMask: 0, sound: "radar", vibrate: true, enabled: true, snoozeMinutes: 10, phase: "idle", snoozeUntilMs: null, missed: false, revision: 1, updatedAtMs: morning }
+  const ringStarted = morning - 2 * minute
+  const snoozeDue = morning + 3 * minute
   const earlier = keep(dir, "earlier-clock.json", JSON.stringify({
     version: 7, updatedAtMs: morning,
     alarms: [
-      { id: "alarm-zero", hour: 7, minute: 30, daysMask: 0, label: "Train", sound: "radar", vibrate: true, enabled: true, snoozeMinutes: 10, phase: "idle", fireAtMs: 0, snoozeUntilMs: null, missed: false, revision: 1, updatedAtMs: morning },
-      { id: "alarm-neg", hour: 8, minute: 15, daysMask: 0, label: "Standup", sound: "chime", vibrate: true, enabled: true, snoozeMinutes: 10, phase: "idle", fireAtMs: -500, snoozeUntilMs: null, missed: false, revision: 1, updatedAtMs: morning },
+      { ...saved, id: "alarm-zero", hour: 7, minute: 30, label: "Train", fireAtMs: 0 },
+      { ...saved, id: "alarm-neg", hour: 8, minute: 15, label: "Standup", fireAtMs: -500 },
+      { ...saved, id: "stale-ring", hour: 6, minute: 30, label: "Old ring", phase: "ringing", fireAtMs: 0 },
+      { ...saved, id: "live-ring", hour: 5, minute: 58, label: "Ringing", phase: "ringing", fireAtMs: ringStarted },
+      { ...saved, id: "snoozed", hour: 6, minute: 30, label: "Snoozed", phase: "snoozed", fireAtMs: 0, snoozeUntilMs: snoozeDue },
+      { ...saved, id: "disabled", hour: 6, minute: 30, label: "Off", phase: "ringing", fireAtMs: morning, enabled: false },
     ],
     timers: [], world: [], deletedAlarmIds: [], deletedTimerIds: [],
   }))
   const agent = await startAgent(dir, earlier)
-  const initial = await run(agent.phone.snapshot())
   const dueTrain = Date.UTC(2026, 11, 1, 7, 30)
   const dueStandup = Date.UTC(2026, 11, 1, 8, 15)
-  assert.deepStrictEqual(initial.alarms.items.map((alarm) => [alarm.label, alarm.fireAt]), [["Train", dueTrain], ["Standup", dueStandup]])
-  agent.at(dueTrain + 1000)
-  assert.strictEqual((await run(agent.phone.snapshot())).alarms.items[0]?.phase, "Ringing")
-  assert.deepStrictEqual(agent.posted, ["clock:alarm:1"])
-  await agent.stop()
+  try {
+    const initial = await run(agent.phone.snapshot())
+    assert.deepStrictEqual(initial.alarms.items.map((alarm) => [alarm.label, alarm.phase, alarm.fireAt, alarm.snoozeUntil, alarm.missed, alarm.enabled]), [
+      ["Train", "Idle", dueTrain, 0, false, true],
+      ["Standup", "Idle", dueStandup, 0, false, true],
+      ["Old ring", "Idle", 0, 0, true, false],
+      ["Ringing", "Ringing", ringStarted, 0, false, true],
+      ["Snoozed", "Snoozed", 0, snoozeDue, false, true],
+      ["Off", "Idle", 0, 0, false, false],
+    ])
+    agent.at(snoozeDue - 1)
+    assert.strictEqual((await run(agent.phone.snapshot())).alarms.items[4]?.phase, "Snoozed")
+    assert.deepStrictEqual(agent.posted, ["clock:alarm:4"])
+    agent.at(snoozeDue)
+    assert.strictEqual((await run(agent.phone.snapshot())).alarms.items[4]?.phase, "Ringing")
+    agent.at(ringStarted + 10 * minute)
+    assert.isTrue((await run(agent.phone.snapshot())).alarms.items[3]?.missed)
+    assert.deepStrictEqual(agent.withdrawn, ["clock:alarm:4"])
+    for (const [index, due] of [dueTrain, dueStandup].entries()) {
+      agent.at(due + 1_000)
+      assert.strictEqual((await run(agent.phone.snapshot())).alarms.items[index]?.phase, "Ringing")
+    }
+    assert.deepStrictEqual(agent.posted, ["clock:alarm:4", "clock:alarm:5", "clock:alarm:1", "clock:alarm:2"])
+  } finally { await agent.stop() }
 })
 
 journey(`An alarm whose host slept through its time is missed, never rung late, and a restart while one rings keeps its notice until the ring ends (${stories.ring})`, async (dir) => {
