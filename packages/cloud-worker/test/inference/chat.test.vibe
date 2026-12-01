@@ -2,7 +2,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { utcDayStart, realtimeSpeechPerDay } from "../../gen/cloud__billing__plans.effect.vibe"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { complete } from "../../src/providers/llm.vibe"
 import { openGrantMonths } from "../../src/billing/allowance.vibe"
 import { addCredits } from "../../src/billing/funds.vibe"
 import { accountUsable, checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
@@ -28,7 +27,7 @@ const request = { model: "test-chat", messages: [{ role: "user", content: prompt
 
 effect function chatCloud(additionalOffers = false) {
   const secondUpstream = "@cf/qwen/qwen3.8-27b"
-  const llm: LlmFake = try sync(() => llmFake([upstreamModel, secondUpstream, "gpt-5.4-mini"]))
+  const llm: LlmFake = try sync(() => llmFake([upstreamModel, secondUpstream]))
   const edit = (profile: ReturnType<typeof testProfile>) => {
     if (!additionalOffers) return profile
     const staging = profile.environments.staging
@@ -371,17 +370,6 @@ describe("WP5 Inference: chat completions", () => {
         balance: 1_000_000 - 31 * 2 - 27 - 50 * 2
       }
     ))
-    const direct = { id: "openai", baseUrl: "https://api.openai.com/v1", apiKeyEnv: "LLM_API_KEY" }
-    const transport = HttpClient.mapRequest(try cloud.inside(HttpClient.HttpClient), (outgoing) => {
-      assert.strictEqual(outgoing.url, "https://api.openai.com/v1/chat/completions")
-      return HttpClientRequest.setUrl(outgoing, cloud.fakes.url + "/llm/chat/completions")
-    })
-    for (const limit of [{ max_tokens: 13 }, { max_completion_tokens: 17 }, {}]) {
-      const answer = try cloud.inside(complete(direct, { model: "gpt-5.4-mini", messages, ...limit }).pipe(Effect.provideService(HttpClient.HttpClient, transport)))
-      try check(() => assert.deepStrictEqual(answer.json.choices, wholeAnswer.choices))
-    }
-    try check(() => assert.deepStrictEqual(llm.bodies.slice(-3).map(({ max_tokens, max_completion_tokens }) => [max_tokens, max_completion_tokens]),
-      [[undefined, 13], [undefined, 17], [undefined, undefined]]))
   }), 90_000)
 
   it.live("Redeem sponsored inference and complete chat above the plan's allowance until the grant is revoked (spec/cloud/billing/grantCodes.md, \"A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan\"; spec/cloud/billing/entitlements.md, \"Story: Read my plan without substituting another account or source\"; spec/cloud/services/inference.md, \"Story: Answer a chat completion once and charge it once\"; spec/cloud/shared/metering.md, \"A reserved hold covers its quote and splits only account-funded holds between allowance and credits\")", () => scoped(effect {

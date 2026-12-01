@@ -62,6 +62,10 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "$ELIZA_CLOUD_PRIVATE_BOOTSTRAP" == true && "$CLOUD_ENVIRONMENT" != production ]]; then
+            echo "::error::Private bootstrap is available only for the isolated production Worker"
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
@@ -221,11 +225,17 @@ jobs:
           const staging = stage === "staging"
           const worker = staging ? "eliza-cloud-api-staging" : "eliza-cloud-v4-api-prod"
           async function cf(path, allowMissing = false) {
-            const r = await fetch("https://api.cloudflare.com/client/v4/" + path, { headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000) })
-            const data = await r.json()
-            if (allowMissing && r.status === 404 && data.errors?.some(e => e.code === 10007)) return null
-            if (!r.ok || !data.success) throw new Error("Cloudflare target inventory failed (" + r.status + ")")
-            return data.result
+            const url = new URL("https://api.cloudflare.com/client/v4/" + path), rows = []
+            for (let page = 1; ; page++) {
+              if (page > 1) url.searchParams.set("page", String(page))
+              const r = await fetch(url, { headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000) })
+              const data = await r.json()
+              if (allowMissing && r.status === 404 && data.errors?.some(e => e.code === 10007)) return null
+              if (!r.ok || !data.success) throw new Error("Cloudflare target inventory failed (" + r.status + ")")
+              if (!Array.isArray(data.result)) return data.result
+              rows.push(...data.result)
+              if (page >= (data.result_info?.total_pages ?? 1)) return rows
+            }
           }
           const base = `accounts/${account}/workers/scripts/${worker}/`
           if (bootstrap === "true") {
@@ -384,7 +394,7 @@ jobs:
             if (subdomain.enabled !== false || subdomain.previews_enabled !== false) throw new Error("The bootstrap script has a public workers.dev route")
             const domain = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/domains?service=${worker}`, { headers: { authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(15000) })
             const inventory = await domain.json()
-            if (!domain.ok || !inventory.success || !Array.isArray(inventory.result) || inventory.result.length !== 0) throw new Error("Private v4 bootstrap unexpectedly exposes a custom domain")
+            if (!domain.ok || !inventory.success || !Array.isArray(inventory.result) || inventory.result.length !== 0 || (inventory.result_info?.total_count ?? 0) !== 0 || (inventory.result_info?.total_pages ?? 1) > 1) throw new Error("Private v4 bootstrap unexpectedly exposes a custom domain")
           }
           for (const origin of bootstrap ? [] : origins) {
             const result = await fetch(origin + "/api/v1/auth/methods", { redirect: "error", signal: AbortSignal.timeout(15000) })

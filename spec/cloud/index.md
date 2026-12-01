@@ -43,7 +43,7 @@ limits and replay state in one read. Eligible requests can reach the provider
 concurrently. Their responses finish independently of account validation and
 usage recording.
 
-A standalone deployment reserves a hold covering the quote in its ledger and
+A database-backed deployment reserves a hold covering the quote in its ledger and
 marks it dispatched before making the call. A Worker with durable reservations
 reads the cached grant and requires an active funding lease. An account-funded
 call reserves a hold covering the quote against that lease. An active
