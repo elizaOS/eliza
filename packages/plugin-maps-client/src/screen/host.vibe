@@ -1,0 +1,60 @@
+// spec/maps/screen/index.md, "What the phone is asked to do outside"; spec/maps/screen/connection.md, "Story: Use my location"; spec/maps/screen/navigation.md, "Story: Keep guiding with the screen off"
+import type { CloudClient } from "@elizaos/cloud"
+
+export type MapsScreenCloud = Pick<CloudClient, "account" | "mapsCapabilities" | "mapsGeocode" | "mapsPlacesSearch" | "mapsPlaceDetails" | "mapsRoutes" | "mapsViewport" | "mapsTile">
+
+export service MapsScreenHost {
+  readonly cloud: MapsScreenCloud
+  readonly savedKey: string
+  readonly earlierSavedKey: string
+  pageShown(): boolean!!
+  readonly pageVisible: Stream.Stream<boolean>
+  mapsShown(): boolean!!
+  readonly mapsShownChanges: Stream.Stream<boolean>
+  assistantFull(): boolean!!
+  showMaps(): void!!
+  showCalendar(): void!!
+  dialer(): boolean!!
+  copyText(text: string): boolean!!
+  share(title: string, text: string): boolean!!
+  open(url: string): void!!
+  readonly online: Stream.Stream<void>
+  readonly notificationTaps: Stream.Stream<void>
+}
+
+export type LocationGrant = "precise" | "approximate" | "denied" | "prompt"
+
+export interface Sighting {
+  readonly lat: number
+  readonly lng: number
+  readonly accuracy: number
+  readonly precise: boolean
+  readonly taken: number
+}
+
+export type Heard = { readonly kind: "started" } | ({ readonly kind: "fix" } & Sighting)
+
+export error LocationUnavailable { cause: unknown }
+
+export service MapsScreenLocation {
+  permission(): LocationGrant!!
+  request(): LocationGrant!!
+  watch(): Stream.Stream<Heard, LocationUnavailable>
+  rough(): Option.Option<Sighting>!!
+  networkFix(): Option.Option<Sighting>!!
+  clear(): boolean!!
+  openSettings(): boolean!!
+}
+
+export type GuidanceEnded = { readonly journey: number; readonly by: "notification" | "lost" }
+
+export service MapsGuidance {
+  start(journey: number, title: string, text: string): boolean!!
+  update(journey: number, title: string, text: string): boolean!!
+  arrived(title: string, text: string): void!!
+  stop(journey: number): void!!
+  say(text: string): void!!
+  hush(): void!!
+  opened(): boolean!!
+  readonly ended: Stream.Stream<GuidanceEnded>
+}

@@ -1755,6 +1755,9 @@ importers:
 
   packages/plugin-maps-client:
     dependencies:
+      '@elizaos/agent':
+        specifier: workspace:*
+        version: link:../agent
       '@elizaos/cloud':
         specifier: workspace:*
         version: link:../cloud
@@ -1771,6 +1774,12 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
