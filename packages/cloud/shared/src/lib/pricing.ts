@@ -326,7 +326,10 @@ export async function estimateRequestCost(
     estimatedOutputTokens,
   );
 
-  // Add 50% buffer for safety (increased from 20% to handle usage spikes)
+  return bufferedRequestEstimate(totalCost);
+}
+
+export function bufferedRequestEstimate(totalCost: number): number {
   const bufferedCost = totalCost * 1.5;
   return Math.max(0.000001, Math.ceil(bufferedCost * 1_000_000) / 1_000_000);
 }

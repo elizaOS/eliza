@@ -9,6 +9,7 @@ import {
   spyOn,
   test,
 } from "bun:test";
+import { Hono } from "hono";
 import { createHash } from "node:crypto";
 import { startInferenceRedis } from "./helpers/inference-redis";
 import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
@@ -506,11 +507,21 @@ beforeAll(async () => {
   );
   await createBillingSnapshotFixture(exec, "");
   const { getTableConfig } = await import("drizzle-orm/pg-core");
-  const { users, userModerationStatus, secrets, secretAuditLog } = await import(
-    "@elizaos/cloud-shared/db/schemas"
-  );
-  await exec("DROP TABLE users CASCADE");
-  for (const table of [users, userModerationStatus, secrets, secretAuditLog]) {
+  const {
+    users,
+    userModerationStatus,
+    secrets,
+    secretAuditLog,
+    userCharacters,
+  } = await import("@elizaos/cloud-shared/db/schemas");
+  await exec("DROP TABLE users, user_characters CASCADE");
+  for (const table of [
+    users,
+    userModerationStatus,
+    secrets,
+    secretAuditLog,
+    userCharacters,
+  ]) {
     const config = getTableConfig(table);
     await exec(
       `CREATE TABLE "${config.name}" (${config.columns
@@ -613,17 +624,19 @@ beforeAll(async () => {
       "utf8",
     ),
   );
-  speechStorage = new Miniflare({
-    modules: true,
-    script: "export default { fetch() { return new Response(); } }",
-    compatibilityDate: "2025-04-01",
-    r2Buckets: ["BLOB"],
-  });
-  const bucket = await speechStorage.getR2Bucket("BLOB");
+  function speechBucket() {
+    speechStorage ??= new Miniflare({
+      modules: true,
+      script: "export default { fetch() { return new Response(); } }",
+      compatibilityDate: "2025-04-01",
+      r2Buckets: ["BLOB"],
+    });
+    return speechStorage.getR2Bucket("BLOB");
+  }
   setRuntimeR2Bucket({
     async get(key) {
       firstLineLookups++;
-      const object = await bucket.get(key);
+      const object = await (await speechBucket()).get(key);
       return (
         object && {
           customMetadata: object.customMetadata,
@@ -635,13 +648,13 @@ beforeAll(async () => {
     async put(key, value, options) {
       if (!(value instanceof ArrayBuffer))
         throw new Error("Expected the speech service to write audio bytes");
-      return bucket.put(key, value, {
+      return (await speechBucket()).put(key, value, {
         customMetadata: options?.customMetadata,
         httpMetadata: options?.httpMetadata,
       });
     },
-    delete(key) {
-      return bucket.delete(key);
+    async delete(key) {
+      return (await speechBucket()).delete(key);
     },
   });
   await exec(
@@ -1674,5 +1687,94 @@ test("a signed-in session whose settlement empties the balance rewrites its cach
     await finish(next);
   } finally {
     verified.mockRestore();
+  }
+});
+
+test("public A2A and MCP chat keep private prompts out of the cache and authorize paid replies with one read", async () => {
+  const app = new Hono()
+    .route("/:id/a2a", (await import("../agents/[id]/a2a/route")).default)
+    .route("/:id/mcp", (await import("../agents/[id]/mcp/route")).default);
+  const id = crypto.randomUUID(),
+    key = await fundedSpeechKey(),
+    db = getPgliteClientForTests();
+  await db.query(
+    "INSERT INTO user_characters(id,user_id,organization_id,name,bio,system,settings,is_public,a2a_enabled,mcp_enabled) VALUES($1,$2,$3,'Agent','[]','published system prompt',$4,true,true,true)",
+    [
+      id,
+      USER,
+      ORG,
+      JSON.stringify({
+        anthropicThinkingBudgetTokens: 2000,
+        privateVendorCredential: "never-project-this",
+      }),
+    ],
+  );
+  const model = "cerebras/qwen-3.8-27b";
+  for (const protocol of ["a2a", "mcp"] as const) {
+    const invoke = () =>
+      serve((lifetime) =>
+        app.request(
+          "/" + id + "/" + protocol,
+          {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + key.rawKey,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 7,
+              method: protocol === "mcp" ? "tools/call" : "chat",
+              params:
+                protocol === "mcp"
+                  ? { name: "chat", arguments: { message: "hi", model } }
+                  : { messages: [{ role: "user", content: "hi" }], model },
+            }),
+          },
+          {},
+          lifetime as unknown as ExecutionContext,
+        ),
+      );
+    await db.query(
+      "UPDATE user_characters SET is_public=true,system='published system prompt' WHERE id=$1",
+      [id],
+    );
+    await warmReadonlyInference(invoke);
+    const projection =
+      inferencePrefix +
+      "credential:" +
+      keyHash(
+        JSON.stringify(["", key.rawKey, "", "", "cerebras-api", protocol, id]),
+      );
+    const visible = JSON.parse((await redisClient.get(projection))!);
+    expect(visible.agent).toMatchObject({
+      kind: "public",
+      id,
+      settings: { anthropicThinkingBudgetTokens: 2000 },
+      system: "published system prompt",
+    });
+    expect(JSON.stringify(visible)).not.toContain("never-project-this");
+    await db.query(
+      "UPDATE user_characters SET is_public=false,system='private system prompt' WHERE id=$1",
+      [id],
+    );
+    const live = await invoke();
+    expect(live.beforeProvider).toEqual(speechRead);
+    expect(live.beforeResponse).toEqual(speechRead);
+    expect(live.response.status).toBe(200);
+    expect(await live.response.text()).toContain("hi");
+    await finish(live);
+    expect(JSON.parse((await redisClient.get(projection))!).agent).toEqual({
+      kind: "private",
+    });
+    const calls = providerCalls,
+      denied = await invoke();
+    expect(denied.response.status).toBe(403);
+    expect(denied.beforeResponse).toEqual(speechRead);
+    expect(JSON.stringify(await denied.response.json())).not.toContain(
+      "private system prompt",
+    );
+    expect(providerCalls).toEqual(calls);
+    await finish(denied);
   }
 });

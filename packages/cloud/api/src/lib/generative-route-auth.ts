@@ -3,6 +3,7 @@ import {
   readOnlyInference,
   type ReadonlyInferenceAccess,
   type SpeechInferenceDimensions,
+  type ReadonlyInferenceDimensions,
 } from "@elizaos/cloud-shared/lib/services/readonly-inference";
 /**
  * Resolves generative-route callers through the combined inference identity
@@ -45,6 +46,7 @@ export interface GenerativeRouteCaller {
   apiKeyId: string | null;
   authSource: "combined_cache" | "compatibility";
   speech?: ReadonlyInferenceAccess["speech"];
+  access?: ReadonlyInferenceAccess;
   ensureInferenceCurrent?: () => void;
   admissionSnapshot?: InferenceAdmissionSnapshot;
   /** Verified identity metadata; deferred callers must consume it at the paid admission boundary. */
@@ -553,6 +555,7 @@ export async function requireGenerativeRouteCaller(
     /** Effective request after any route-local credential rewrite. */
     request?: Request;
     speech?: SpeechInferenceDimensions;
+    agentChat?: Extract<ReadonlyInferenceDimensions, { service: "chat" }>;
     compatibility?: "hono" | "raw";
     rateLimitEndpoint?: EndpointType;
     /**
@@ -568,12 +571,9 @@ export async function requireGenerativeRouteCaller(
 ): Promise<GenerativeRouteCaller> {
   const request = options.request ?? c.req.raw;
   const executionCtx = getGenerativeExecutionContext(c);
-  if (executionCtx && options.speech) {
-    const decision = await readOnlyInference(
-      request,
-      options.speech,
-      executionCtx,
-    );
+  const inference = options.speech ?? options.agentChat;
+  if (executionCtx && inference) {
+    const decision = await readOnlyInference(request, inference, executionCtx);
     if (decision.kind === "denied")
       throw new ApiError(
         decision.status,
@@ -594,6 +594,7 @@ export async function requireGenerativeRouteCaller(
       admissionSnapshot: decision.ctx.admission,
       appScopeId: "appScopeId" in decision.ctx ? decision.ctx.appScopeId : null,
       speech: decision.speech,
+      access: decision,
       ensureInferenceCurrent: decision.ensureInferenceCurrent,
     };
   }

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { parseThinkingBudgetFromCharacterSettings } from "../providers/anthropic-thinking";
 import { consumeIsolateRateWindow } from "../middleware/rate-limit";
 import { resolvePooledDirectProviderForModel } from "../providers/language-model";
 import { getTeamPoolRegistry, type SelectedPooledCredential } from "./team-credential-pool";
@@ -58,12 +60,29 @@ type ApplicationPayer = {
   expiresAt: number;
 };
 type Payer = ApplicationPayer | { kind: "organization" };
+const agentProjection = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("missing") }),
+  z.object({ kind: z.literal("private") }),
+  z.object({
+    kind: z.literal("public"),
+    id: z.string(),
+    name: z.string(),
+    user_id: z.string(),
+    bio: z.union([z.string(), z.array(z.string())]),
+    system: z.string().nullable(),
+    settings: z.object({
+      anthropicThinkingBudgetTokens: z.number().int().nonnegative().optional(),
+    }),
+  }),
+]);
+export type PublicInferenceAgent = Extract<z.infer<typeof agentProjection>, { kind: "public" }>;
 export interface ReadonlyInferenceAuthority {
   ctx: ResolvedInferenceAuthContext;
   payer: Payer;
   app?: AppCreditReservationAccountingApp;
   affiliate?: AffiliateBillingAttribution;
   poolCredentialId?: string;
+  agent?: z.infer<typeof agentProjection>;
   expiresAt?: number;
 }
 export interface ReadonlyInferenceScope {
@@ -83,6 +102,7 @@ export type ReadonlyInferenceDimensions =
       provider?: string;
       billingSource?: import("./ai-pricing-definitions").PricingBillingSource;
       requestedModel?: string;
+      agent?: { id: string; protocol: "mcp" | "a2a" };
       appId?: string | null;
       affiliateCode?: string | null;
     };
@@ -353,6 +373,28 @@ async function refresh(
       authority.app = await readMonetizedInferenceApp(d.appId);
     }
     if (d.service === "chat") {
+      if (acquired && d.agent) {
+        const { charactersService } = await import("./characters");
+        const character = await charactersService.getByIdForAccessCheck(d.agent.id);
+        authority.agent = !character
+          ? { kind: "missing" }
+          : !character.is_public ||
+              !character[d.agent.protocol === "mcp" ? "mcp_enabled" : "a2a_enabled"]
+            ? { kind: "private" }
+            : {
+                kind: "public",
+                id: character.id,
+                name: character.name,
+                user_id: character.user_id,
+                bio: character.bio,
+                system: character.system,
+                settings: {
+                  anthropicThinkingBudgetTokens: parseThinkingBudgetFromCharacterSettings(
+                    character.settings,
+                  ),
+                },
+              };
+      }
       if (d.affiliateCode)
         authority.affiliate =
           (await getCachedInferenceAffiliateAttribution({
@@ -465,6 +507,7 @@ export async function readOnlyInference(
         d.service === "chat" ? (d.appId ?? "") : "",
         d.service === "chat" ? (d.affiliateCode ?? "") : "",
         poolFor(d) ?? "",
+        ...(d.service === "chat" && d.agent ? [d.agent.protocol, d.agent.id] : []),
       ]),
     );
   const first = d.service === "chat" ? undefined : d.firstLine;
@@ -525,6 +568,15 @@ export async function readOnlyInference(
     };
     const price = unpack(result[1]);
     if (d.service === "chat") {
+      if (d.agent) {
+        const character = agentProjection.safeParse(record.agent);
+        if (
+          !character.success ||
+          (character.data.kind === "public" && character.data.id !== d.agent.id)
+        )
+          return warming();
+        access.agent = character.data;
+      }
       if (typeof record.poolCredentialId === "string") {
         const providerId = poolFor(d);
         if (!providerId) return warming();
@@ -569,7 +621,7 @@ export async function readOnlyInference(
       access.speech = speech;
       access.firstLineEligible = Boolean(first);
     }
-    const rateType = d.service === "chat" ? "completions" : "standard";
+    const rateType = d.service === "chat" && !d.agent ? "completions" : "standard";
     const limits = ctx.admission?.rateLimits;
     if (!limits) return warming();
     const refusal = consumeIsolateRateWindow(

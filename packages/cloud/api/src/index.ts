@@ -187,6 +187,22 @@ function exactInferenceRoute(
     load,
   };
 }
+const observedAccountRoutes = new Set([
+  "/api/v1/chat",
+  "/api/v1/chat/completions",
+  "/api/v1/messages",
+  "/api/v1/responses",
+  "/api/v1/voice/tts",
+  "/api/v1/voice/stt",
+  "/api/elevenlabs/tts",
+  "/api/elevenlabs/stt",
+  "/api/v1/generate-prompts",
+  "agent-a2a",
+  "agent-mcp",
+  "app-chat",
+  "app-inference-chat",
+]);
+
 const INFERENCE_ROUTES: readonly InferenceRouteSpec[] = [
   exactInferenceRoute(
     "/api/v1/inference/warm",
@@ -251,6 +267,13 @@ const INFERENCE_ROUTES: readonly InferenceRouteSpec[] = [
     "/api/v1/generate-prompts",
     () => import("../v1/generate-prompts/route"),
   ),
+  {
+    key: "app-inference-chat",
+    mountPath: "/api/v1/apps/:id/inference/chat/completions",
+    matches: (pathname) =>
+      /^\/api\/v1\/apps\/[^/]+\/inference\/chat\/completions$/.test(pathname),
+    load: () => import("../v1/apps/[id]/inference/chat/completions/route"),
+  },
   {
     key: "app-chat",
     mountPath: "/api/v1/apps/:id/chat",
@@ -708,11 +731,9 @@ async function dispatchInference(
     });
   const fetchRoute = () => Promise.resolve(app.fetch(tracedRequest, env, ctx));
   const response =
-    route.key === "/api/v1/inference/warm" ||
-    route.key === "/api/v1/embeddings" ||
-    route.key === "/api/v1/voice/speech"
-      ? await fetchRoute()
-      : await withInferenceBody(ctx, request.signal, fetchRoute);
+    request.method === "POST" && observedAccountRoutes.has(route.key)
+      ? await withInferenceBody(ctx, request.signal, fetchRoute)
+      : await fetchRoute();
   const dispatchMs = performance.now() - dispatchStartedAt;
   response.headers.set("X-Eliza-Inference-Path", "thin");
   response.headers.append(
