@@ -34,6 +34,7 @@ module fake {
     readonly sent: TelegramMessage[]
     readonly loggedOut: string[]
     deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
+    holdNextChatList(): { readonly started: Promise<void>; finish(): void }
     revoke(session: string): void
     scanQr(): void
     floodNextSend(seconds: number): void
@@ -77,6 +78,7 @@ module fake {
     let active: string | undefined
     let floodSeconds = 0
     let loseAnswer = false
+    let pendingChatList: { readonly started: () => void; readonly finished: Promise<void> } | undefined
     const sent: TelegramMessage[] = []
     const loggedOut: string[] = []
 
@@ -163,6 +165,13 @@ module fake {
       async close() { active = undefined },
       async chats(query: DialogQuery): Promise<ChatPage> {
         signed()
+        const held = pendingChatList
+        pendingChatList = undefined
+        if (held !== undefined) {
+          held.started()
+          await held.finished
+          throw new FakeRpcError(401, "AUTH_KEY_UNREGISTERED")
+        }
         const wanted = dialogs.filter((item) => {
           const named = query.query === "" || item.title.toLowerCase().includes(query.query.toLowerCase()) || (item.username ?? "").includes(mention(query.query))
           if (!named) return false
@@ -281,6 +290,12 @@ module fake {
         const created = message(nextId++, chat, options.from ?? chat, now(), text, false, options.mentioned === true)
         messages.push(created)
         emit({ kind: "message", update: { pts, message: created, kind: item.kind } })
+      },
+      holdNextChatList() {
+        const started = Promise.withResolvers<void>()
+        const finished = Promise.withResolvers<void>()
+        pendingChatList = { started: started.resolve, finished: finished.promise }
+        return { started: started.promise, finish: () => finished.resolve() }
       },
       revoke(session) {
         const found = sessions.get(session)

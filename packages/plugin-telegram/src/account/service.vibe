@@ -149,14 +149,14 @@ effect function publishTo(host: AccountHost, event: AccountEvent): void!! {
 }
 
 interface Updates {
-  start(): void!!
+  start(credentialRev: number): void!!
   stop(): void!!
   read(chat: string): void!!
   front(chat: string): void!!
   close(): void!!
 }
 
-effect function openUpdates(host: AccountHost, call: Call, revoke: () => void!!, listeners: ReadonlyArray<(signedIn: boolean) => void!!>): Updates!! {
+effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRev: number) => void!!, current: (credentialRev: number) => boolean!!, listeners: ReadonlyArray<(signedIn: boolean) => void!!>): Updates!! {
   const watched = try Ref.make(quiet)
   const notices = try noticesOver(() => Ref.get(watched), (next) => Ref.set(watched, next))
   const loop = try Ref.make<Fiber.Fiber<void, never> | undefined>(undefined)
@@ -223,16 +223,22 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: () => void!!,
     return try call((api) => api.listen((update) => { Queue.offerUnsafe(queue, update) }))
   }
 
-  effect function startSync(): void!! {
+  effect function startSync(credentialRev: number): void!! {
+    if (!try current(credentialRev)) return
     try setSyncing(true)
     const queue = try Queue.unbounded<AccountUpdate>()
     const attached = attach(queue) catch (failure) => ({ failed: failure })
     if (isFailed(attached)) {
-      if (revokedCodes.has(attached.failed.code)) try revoke()
+      if (revokedCodes.has(attached.failed.code)) try revoke(credentialRev)
+      return
+    }
+    if (!try current(credentialRev)) {
+      try sync(attached)
       return
     }
     const fiber = fork.detached ensuring(Stream.runForEach(Stream.fromQueue(queue), (update) => heard(update)), sync(attached))
-    try Ref.set(loop, fiber)
+    const previous = try Ref.getAndSet(loop, fiber)
+    if (previous !== undefined) try Fiber.interrupt(previous)
   }
 
   effect function stopSync(): void!! {
@@ -268,7 +274,13 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   const listeners: Array<(signedIn: boolean) => void!!> = []
   const api = host.api
   const call = callWith(api)
-  const updates = try openUpdates(host, call, () => revoke(), listeners)
+  const sessionFiles = Semaphore.makeUnsafe(1)
+  const updates = try openUpdates(host, call, (revision) => revoke(revision), (revision) => currentCredential(revision), listeners)
+
+  effect function currentCredential(credentialRev: number): boolean!! {
+    const state = try account.get()
+    return state.stage === "Authenticated" && state.credentialRev === credentialRev
+  }
 
   effect function needApi(): TelegramUserApi!TelegramAccountRefused {
     if (api === undefined) throw notConfigured
@@ -335,7 +347,11 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           call((api) => api.cancelLogin()) catch () => undefined
           break
         case "StoreSession":
-          tryPromise(() => keepSession(host.sessionFile, effect.session)) catch () => undefined
+          try (sessionFiles.withPermits(1)(effect {
+            if (try currentCredential(effect.credentialRev)) {
+              tryPromise(() => keepSession(host.sessionFile, effect.session)) catch () => undefined
+            }
+          }))
           break
         case "CheckStoredSession": {
           const stored = tryPromise(() => readSession(host.sessionFile)) catch () => undefined
@@ -353,16 +369,22 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           account.send({ type: "loggedOut", ticket: effect.ticket }) catch () => undefined
           break
         case "WipeLocal":
-          tryPromise(() => wipeSession(host.sessionFile)) catch () => undefined
-          try Ref.set(user, undefined)
-          try Ref.set(lobby, {})
+          try (sessionFiles.withPermits(1)(effect {
+            if ((try account.get()).credentialRev !== effect.credentialRev) return
+            tryPromise(() => wipeSession(host.sessionFile)) catch () => undefined
+            if ((try account.get()).credentialRev !== effect.credentialRev) return
+            try Ref.set(user, undefined)
+            try Ref.set(lobby, {})
+          }))
           break
         case "StartSync":
-          try Ref.set(lobby, {})
-          try updates.start()
+          if (try currentCredential(effect.credentialRev)) {
+            try Ref.set(lobby, {})
+            try updates.start(effect.credentialRev)
+          }
           break
         case "StopSync":
-          try updates.stop()
+          if ((try account.get()).stage !== "Authenticated") try updates.stop()
           break
       }
     }
@@ -382,7 +404,8 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     if (moved !== undefined) try carry(moved.out)
   }
 
-  effect function revoke(): void!! {
+  effect function revoke(credentialRev: number): void!! {
+    if (!try currentCredential(credentialRev)) return
     const moved = account.send({ type: "revoked" }) catch () => undefined
     if (moved !== undefined) try carry(moved.out)
   }
@@ -392,7 +415,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     if (state.stage !== "Authenticated") throw notSignedIn
     return (call(run) catch effect (failure) => {
       if (revokedCodes.has(failure.code)) {
-        try revoke()
+        try revoke(state.credentialRev)
         throw notSignedIn
       }
       if (floodCodes.has(failure.code)) throw new TelegramAccountRefused({ status: 429, code: "TELEGRAM_FLOOD_WAIT", message: `Telegram asks to wait ${failure.seconds} seconds.` })
@@ -405,7 +428,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     if (state.stage !== "Authenticated") throw notSignedIn
     const result: A | Failed = call(run) catch (failure) => ({ failed: failure })
     if (isFailed(result) && revokedCodes.has(result.failed.code)) {
-      try revoke()
+      try revoke(state.credentialRev)
       throw notSignedIn
     }
     try publishTo(host, { kind: "messages", chat })

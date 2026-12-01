@@ -195,10 +195,23 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     await until(() => heard("user:2001") > bo)
     assert.strictEqual(agent.posted.length, 1)
 
-    const out = await run(phone.signOut())
-    assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut.length], ["SignedOut", undefined, [], 1])
-    assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
-    assert.strictEqual(await refusal(phone.chats({})), 409)
+    const held = fake.holdNextChatList()
+    const oldRead = refusal(phone.chats({}))
+    await held.started
+    try {
+      const out = await run(phone.signOut())
+      assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut.length], ["SignedOut", undefined, [], 1])
+      assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
+      assert.strictEqual(await refusal(phone.chats({})), 409)
+
+      await run(phone.sendPhone("+99966100001"))
+      await run(phone.verifyCode("11111"))
+      assert.strictEqual((await run(phone.checkPassword("cloud-pass"))).auth.stage, "Authenticated")
+    } finally {
+      held.finish()
+      assert.strictEqual(await oldRead, 409)
+    }
+    assert.deepStrictEqual([(await run(phone.status())).auth.stage, sessionMode(dir), [...agent.connectors.keys()]], ["Authenticated", 0o600, ["1001:personal"]])
     await agent.stop()
   }), sync(() => forget(dir)))
 })
