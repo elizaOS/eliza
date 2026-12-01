@@ -7,6 +7,7 @@ import { SigningRefused } from "./signing-keys.vibe"
 module node {
   import { Buffer } from "node:buffer"
   import { createHash, createPublicKey, verify } from "node:crypto"
+  import { openPromise } from "yauzl"
 
   interface ChainEntry {
     readonly partition: string
@@ -20,6 +21,23 @@ module node {
     readonly publicKeySha256: string
     readonly imageSha256: string
     readonly chains: readonly ChainEntry[]
+  }
+
+  export async function zipNames(file: string): Promise<string[]> {
+    const archive = await openPromise(file, { autoClose: false, decodeStrings: false })
+    const names: string[] = []
+    let bytes = 0
+    try {
+      for await (const entry of archive.eachEntry()) {
+        const name = entry.fileNameRaw
+        bytes += name.byteLength + 1
+        if (name.byteLength === 0 || bytes > 16 * 1024 * 1024) throw new Error("Release ZIP directory exceeds its permitted size or has an empty name")
+        names.push(name.toString("latin1"))
+      }
+      return names
+    } finally {
+      archive.close()
+    }
   }
 
   export function newDigest() {
@@ -91,26 +109,35 @@ module node {
       imageSha256: sha256(image), chains }
   }
 }
-import { newDigest, verifiedVbmeta } from node
+import { newDigest, verifiedVbmeta, zipNames } from node
 export type { VerifiedBootImage } from node
 
-const entryName = /^[A-Za-z0-9._+/-]+$/
+const literalMemberName = /^[A-Za-z0-9._+@/-]+$/
 const metadataLimit = 2 * 1024 * 1024
 
-function archiveName(name: string): boolean {
-  return entryName.test(name) && name.replace(/\/$/, "").split("/").every((part) => part !== "" && part !== "." && part !== "..")
+function inventoryPath(name: string): boolean {
+  return !/[^ -~]/.test(name) && !name.includes("\\") && !/^[A-Za-z]:/.test(name) &&
+    name.replace(/\/$/, "").split("/").every((part) => part !== "" && part !== "." && part !== "..")
+}
+
+function literalMember(name: string): boolean {
+  return literalMemberName.test(name) && !name.startsWith("-") && !name.endsWith("/") && inventoryPath(name)
 }
 
 function toolRefused(command: string, stderr: string) {
   return new SigningRefused({ reason: `${command} refused: ${stderr.trim().slice(0, 1024)}` })
 }
 
-effect function archiveBytes(zip: string, args: readonly string[], maxBytes: number) {
+function unzipMember(archive: string, name: string) {
+  return ChildProcess.make("unzip", ["-p", "-UU", archive, name], { stdin: "ignore" })
+}
+
+effect function archiveBytes(zip: string, name: string, maxBytes: number) {
   const files = try FileSystem.FileSystem
   const spawner = try ChildProcessSpawner
   const archive = try files.realPath(zip)
   return try scoped(effect {
-    const child = try spawner.spawn(ChildProcess.make("unzip", [...args.slice(0, 1), archive, ...args.slice(1)], { stdin: "ignore" }))
+    const child = try spawner.spawn(unzipMember(archive, name))
     const data = Stream.runFoldEffect(child.stdout, (): { length: number; chunks: Uint8Array[] } => ({ length: 0, chunks: [] }), (received, chunk) => effect {
       received.length += chunk.length
       if (received.length > maxBytes) throw new SigningRefused({ reason: "ZIP entry exceeds its permitted size" })
@@ -130,26 +157,27 @@ effect function archiveBytes(zip: string, args: readonly string[], maxBytes: num
 }
 
 export effect function archiveEntries(zip: string) {
-  const data = try archiveBytes(zip, ["-Z1"], 16 * 1024 * 1024)
-  const names = new TextDecoder().decode(data).split(/\r?\n/).filter((name) => name !== "")
-  if (names.length === 0 || new Set(names).size !== names.length || !names.every(archiveName)) {
+  const files = try FileSystem.FileSystem
+  const archive = try files.realPath(zip)
+  const names = try tryPromise({ try: () => zipNames(archive), catch: () => new SigningRefused({ reason: "Cannot read the release ZIP directory" }) })
+  if (names.length === 0 || new Set(names).size !== names.length || !names.every(inventoryPath)) {
     throw new SigningRefused({ reason: "Release ZIP has duplicate, unsafe, or absent paths" })
   }
   return names
 }
 
 export effect function archiveEntry(zip: string, name: string, maxBytes: number = metadataLimit) {
-  if (!archiveName(name) || name.endsWith("/")) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
-  return try archiveBytes(zip, ["-p", name], maxBytes)
+  if (!literalMember(name)) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
+  return try archiveBytes(zip, name, maxBytes)
 }
 
 export effect function archiveDigest(zip: string, name: string) {
-  if (!archiveName(name) || name.endsWith("/")) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
+  if (!literalMember(name)) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
   const files = try FileSystem.FileSystem
   const spawner = try ChildProcessSpawner
   const archive = try files.realPath(zip)
   return try scoped(effect {
-    const child = try spawner.spawn(ChildProcess.make("unzip", ["-p", archive, name], { stdin: "ignore" }))
+    const child = try spawner.spawn(unzipMember(archive, name))
     const hash = try Effect.try({ try: () => newDigest(), catch: (cause) => toolRefused("sha256", String(cause)) })
     const digested = Stream.runForEach(child.stdout, (bytes) => Effect.try({ try: () => hash.update(bytes), catch: (cause) => toolRefused("sha256", String(cause)) }))
     const [, stderr] = try.all [digested, Stream.mkString(Stream.decodeText(child.stderr))]
