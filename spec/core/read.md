@@ -1,6 +1,6 @@
 # Read
 
-Something the app reads from outside: the phone, the resident agent or the
+Something read from outside: the phone, the resident agent or the
 cloud. An answer can arrive late or not at all, so each asking takes a new
 ticket and only the newest ticket's answer counts.
 
