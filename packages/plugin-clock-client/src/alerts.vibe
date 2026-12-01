@@ -1,0 +1,54 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/timers.md, "What a timer has left at a time is its end less that time while it runs, and what it kept otherwise"
+import { dueAtOf, type Alarms } from "../gen/clock__alarms.effect.vibe"
+import type { Timers } from "../gen/clock__timers.effect.vibe"
+import type { ClockSnapshot } from "./wire.vibe"
+
+export function ringingAlarm(alarms: Alarms): number {
+  return alarms.items.find((alarm) => alarm.phase === "Ringing")?.id ?? 0
+}
+
+export function ringingTimer(timers: Timers): number {
+  return timers.items.find((timer) => timer.status === "Ringing")?.id ?? 0
+}
+
+interface AlertFields {
+  readonly id: number
+  readonly remoteId: string
+  readonly at: number
+  readonly ringing: boolean
+  readonly title: string
+  readonly vibrate: boolean
+}
+
+export type DeviceAlert = AlertFields & ({ readonly kind: "timer" } | {
+  readonly kind: "alarm"; readonly snoozed: boolean; readonly hour: number; readonly minute: number; readonly daysMask: number
+})
+
+export interface DeviceAlerts {
+  readonly alerts: readonly DeviceAlert[]
+  readonly known: readonly { readonly kind: DeviceAlert["kind"]; readonly remoteId: string }[]
+  readonly ready: true
+}
+
+const remoteIdOf = (kind: DeviceAlert["kind"], id: number) => `${kind}-${id}`
+
+export function deviceAlerts(snapshot: ClockSnapshot): DeviceAlerts {
+  const alarms = snapshot.alarms.items.flatMap((alarm): DeviceAlert[] => {
+    const ringing = alarm.phase === "Ringing"
+    const at = ringing ? alarm.fireAt : dueAtOf(alarm)
+    return alarm.enabled && at > 0
+      ? [{ kind: "alarm", id: alarm.id, remoteId: remoteIdOf("alarm", alarm.id), at, ringing, snoozed: alarm.phase === "Snoozed", title: alarm.label || "Alarm", vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask }]
+      : []
+  })
+  const timers = snapshot.timers.items.flatMap((timer): DeviceAlert[] => {
+    const timed = { kind: "timer", id: timer.id, remoteId: remoteIdOf("timer", timer.id), title: timer.label || "Timer", vibrate: true } as const
+    if (timer.status === "Running") return [{ ...timed, at: timer.endAt, ringing: false }]
+    if (timer.status === "Ringing" && timer.ringStartedAt > 0) return [{ ...timed, at: timer.ringStartedAt, ringing: true }]
+    return []
+  })
+  const known = [
+    ...snapshot.alarms.items.map((alarm) => ({ kind: "alarm" as const, remoteId: remoteIdOf("alarm", alarm.id) })),
+    ...snapshot.timers.items.map((timer) => ({ kind: "timer" as const, remoteId: remoteIdOf("timer", timer.id) })),
+  ]
+  return { alerts: [...alarms, ...timers], known, ready: true }
+}

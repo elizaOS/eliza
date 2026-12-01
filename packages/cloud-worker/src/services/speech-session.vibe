@@ -20,7 +20,7 @@ import { cachedProviderInputAllowed, readOnlyProviderInputAllowed, observeProvid
 import { cachedGrantExpiry, cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 import { admission, initial as emptyHold } from "../../gen/cloud__shared__metering.effect.vibe"
-import { readOnlyDispatch, dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type SpeechWindowOpening, type CachedInference } from "./inference-metering.vibe"
+import { readOnlyDispatch, takeProviderCapacity, dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type SpeechWindowOpening, type CachedInference } from "./inference-metering.vibe"
 import type { DeferInference, InferenceRuntime } from "./inference-runtime.vibe"
 
 export type { Session, SessionEnd, WindowAdmission, WindowUsage }
@@ -820,7 +820,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       providerObservation = { tag: "RefusedProviderObservation" }
       throw refused("AuthenticationRequired", "CredentialRevoked")
     }
-    providerObservation = observeProviderCredential(providerObservation, decision.grant.checkedAt, cachedGrantExpiry(decision.grant))
+    providerObservation = observeProviderCredential(providerObservation, decision.grant.checkedAt, Math.min(cachedGrantExpiry(decision.grant), runtime.readOnly?.capacity ? decision.grant.checkedAt + 60_000 : Infinity))
     return decision
   }
   const beforeProviderStart = (window: number) => effect {
@@ -833,7 +833,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
     const opened = ticket
     if (opened === undefined) throw refused("SessionClosed")
     const { grant, socket } = try standing(opened, id, afterWindow)
-    const access: CachedInference = { grant, cache, background: runtime.background, ...(afterWindow ? { readOnly: { defer: afterWindow } } : {}) }
+    const access: CachedInference = { grant, cache, background: runtime.background, ...(afterWindow ? { readOnly: { ...runtime.readOnly, defer: afterWindow } } : {}) }
     const rates = try speechRates()
     const now = try Clock.currentTimeMillis
     const denied = cachedGrantRefusal(grant, now, runtime.readOnly !== undefined)
@@ -855,6 +855,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
         if (funding.code === "InsufficientCredits") return { kind: "short", shortfall: "CreditsShort" } satisfies WindowAdmission
         throw refused(funding.code)
       }
+      try takeProviderCapacity(access, { provider: "cartesia", operation: "realtime-window" })
       state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
       localUsage = { day, used: used + windowLength }
       const finishes = new Map<SpeechDirection, (outcome: Settlement) => void!{ readonly _tag: string }>()

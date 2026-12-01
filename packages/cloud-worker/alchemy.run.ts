@@ -281,6 +281,9 @@ function buildWorkerEnv(
   const profile = managed ? process.env.ELIZA_CLOUD_V4_PROFILE?.trim() : process.env.CLOUD_PROFILE?.trim()
   if (profile) env.CLOUD_PROFILE = profile
   if (managed) {
+    const publicLimits = process.env.PUBLIC_INFERENCE_EXPOSURE_LIMITS?.trim()
+    if (!privateBootstrap && !publicLimits) throw new Error("Set PUBLIC_INFERENCE_EXPOSURE_LIMITS for this protected Eliza Cloud environment")
+    if (publicLimits) env.PUBLIC_INFERENCE_EXPOSURE_LIMITS = publicLimits
     if (!profile) throw new Error("Managed releases require the reviewed Eliza Cloud profile")
     const releaseSha = process.env.GITHUB_SHA
     if (!releaseSha || !/^[a-f0-9]{40}$/.test(releaseSha)) throw new Error("Managed releases require their immutable Git revision")

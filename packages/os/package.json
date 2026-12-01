@@ -79,7 +79,8 @@
     "jsonc-parser": "3.3.1",
     "punycode": "catalog:",
     "tldts": "catalog:",
-    "vibelang-runtime": "0.0.13"
+    "vibelang-runtime": "0.0.13",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@effect/vitest": "4.1.1",
@@ -87,6 +88,7 @@
     "@elizaos/agent-host": "workspace:*",
     "@elizaos/os-bridges": "workspace:*",
     "@types/node": "catalog:",
+    "@types/yauzl": "3.4.0",
     "playwright": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",

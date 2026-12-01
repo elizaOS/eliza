@@ -13,6 +13,8 @@ export type { DeploymentExtension }
 
 export type WorkerExecution = WorkerLifetime
 
+export { requirePublicInferenceCapacity } from "./services/public-inference-capacity.vibe"
+
 export type CloudBindings = LegacyBindings & ProfileBindings
 
 export function cloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {

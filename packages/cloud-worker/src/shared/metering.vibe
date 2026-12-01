@@ -1,4 +1,5 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/shared/metering.md, "A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
+import { reconcilePublicPermit } from "../services/public-inference-capacity.vibe"
 import { type NotAState, type Rejected, admission, apply, decodeState, deploymentFunded, initial, holdAmount, laneOffers, allowanceCharge, creditCharge, nextDisposition, nextFencedDisposition, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { NotAState as NotAPeriod, type Rejected as PeriodRejected, apply as applyPeriod, decodeState as decodePeriod, initial as initialPeriod, type ClawbackCause, type Event as PeriodEvent, type Period, type PeriodPhase } from "../../gen/cloud__billing__allowance.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
@@ -312,14 +313,15 @@ export effect function settle(key: string, settlement: Settlement): Hold!Meterin
   return try store.transaction((tx) => settleIn(tx, key, settlement, now))
 }
 
-export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey, quote: number, lane: FundingLane, at: number, settlement: Settlement, now: number) {
+export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey, quote: number, lane: FundingLane, at: number, settlement: Settlement, now: number, publicPermitId?: string) {
   const store = try Store
   try store.transaction(effect (tx: Tx) => {
     const ticket = try reserveWithFunding(tx, owner, requested, quote, at, undefined, { kind: "projected", lane })
     if (ticket.hold.phase === "Released" || ticket.hold.phase === "Settled") return
     if (settlement.kind !== "release" && ticket.hold.phase === "Reserved") try markDispatchedIn(tx, ticket.key, at)
     const outcome = settlement.kind === "unknown" && ticket.hold.quote < quote ? { kind: "known" as const, actual: quote } : settlement
-    try settleIn(tx, ticket.key, outcome, now)
+    const settled = try settleIn(tx, ticket.key, outcome, now)
+    if (!ticket.replayed && publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled))
     if (ticket.hold.quote !== quote) {
       try tx.query("UPDATE usage_records SET quote = $2, outcome = $3 WHERE hold_key = $1", [ticket.key, quote, settlement.kind === "release" ? "released" : settlement.kind])
     }

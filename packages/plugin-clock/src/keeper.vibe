@@ -1,0 +1,234 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/alarms.md, "The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends"; spec/clock/alarms.md, "A ringing alarm that goes unanswered for ten minutes auto-silences and is marked missed"; spec/clock/timers.md, "Reopening after a restart finishes elapsed running timers and updates live remaining times"; spec/clock/alarms.md, "An alarm waiting to ring moves to its wall time in the agent's new time zone"
+import { alarmEvent, deviceZone, nextAlarmAt, timerEvent, worldEvent, type AlarmIntent, type ClockSnapshot, type Moment, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
+import { canAutoSilence, canCommitDelete, canReschedule, canRezone, canTrigger, decodeState as decodeAlarms, machineOver as alarmsOver, nextWake, type Alarms, type Event as AlarmEvent } from "../gen/clock__alarms.effect.vibe"
+import { canFinish, decodeState as decodeTimers, machineOver as timersOver, nextTimerWake, type Event as TimerEvent, type Timers } from "../gen/clock__timers.effect.vibe"
+import { decodeState as decodeWorld, machineOver as worldOver, type Event as WorldEvent } from "../gen/clock__world.effect.vibe"
+import { adoptEarlierClock, emptyClock } from "./adopt.vibe"
+
+export error ClockChangeRefused { kind: "alarm" | "timer" | "world"; event: string }
+
+export error ClockUnsaved { reason: string }
+
+export interface ClockNotices {
+  post(key: string, notice: ClockNotice): void!!
+  withdraw(key: string): void!!
+}
+
+export interface ClockNotice {
+  readonly kind: "alarm" | "timer"
+  readonly id: number
+  readonly title: string
+  readonly body: string
+}
+
+export interface ClockKeeperOptions {
+  readonly directory: string
+  readonly earlierSnapshot?: string
+  readonly now?: number!!
+  readonly zone?: () => string
+  readonly notices: ClockNotices
+  readonly changed?: () => void!!
+}
+
+export interface ClockKeeper {
+  moment(): Moment!!
+  snapshot(): ClockSnapshot!!
+  alarm(intent: AlarmIntent): ClockSnapshot!ClockChangeRefused
+  timer(intent: TimerIntent): ClockSnapshot!ClockChangeRefused
+  world(intent: WorldIntent): ClockSnapshot!ClockChangeRefused
+  wake(): void!!
+  close(): void!!
+}
+
+const pad = (value: number) => String(value).padStart(2, "0")
+
+function ringingNotices(alarms: Alarms, timers: Timers): Map<string, ClockNotice> {
+  return new Map<string, ClockNotice>([
+    ...alarms.items.filter((alarm) => alarm.phase === "Ringing").map((alarm) => [`clock:alarm:${alarm.id}`, { kind: "alarm", id: alarm.id, title: alarm.label || "Alarm", body: `${pad(alarm.hour)}:${pad(alarm.minute)}` }] as const),
+    ...timers.items.filter((timer) => timer.status === "Ringing").map((timer) => [`clock:timer:${timer.id}`, { kind: "timer", id: timer.id, title: timer.label || "Timer", body: "Time is up" }] as const),
+  ])
+}
+
+function earliest(...instants: readonly number[]): number {
+  return instants.filter((instant) => instant > 0).reduce((soonest, instant) => soonest === 0 || instant < soonest ? instant : soonest, 0)
+}
+
+effect function readEarlier(file: string | undefined, at: Moment) {
+  if (file === undefined) return undefined
+  const fs = try FileSystem.FileSystem
+  const text = fs.readFileString(file) catch effect (failure) => {
+    if (failure.reason._tag === "NotFound") return undefined
+    throw failure
+  }
+  return text === undefined ? undefined : try adoptEarlierClock(text, at)
+}
+
+effect function readKept<S>(file: string, decode: (input: unknown) => S!unknown) {
+  const text = (try FileSystem.FileSystem).readFileString(file) catch () => undefined
+  if (text === undefined) return undefined
+  const parsed = Effect.try((): unknown => JSON.parse(text)) catch () => undefined
+  if (parsed === undefined) return undefined
+  return decode(parsed) catch () => undefined
+}
+
+effect function openKept<S>(file: string, decode: (input: unknown) => S!unknown, at: number) {
+  const fs = try FileSystem.FileSystem
+  const present = fs.exists(file) catch () => false
+  if (!present) return undefined
+  const found = try readKept(file, decode)
+  if (found === undefined) {
+    try ignore(fs.rename(file, `${file}.unreadable-${at}`))
+    try annotateLogs(logWarning("a kept Clock file could not be read and was set aside"), { file })
+  }
+  return found
+}
+
+effect function keeping<S>(file: string, found: S | undefined, start: S, touched: Ref.Ref<boolean>) {
+  const fs = try FileSystem.FileSystem
+  effect function write(next: S) {
+    try fs.writeFileString(`${file}.next`, JSON.stringify(next))
+    try fs.rename(`${file}.next`, file)
+  }
+  const state = try Ref.make(found ?? start)
+  if (found === undefined) try ignore(write(start))
+  return {
+    load: () => Ref.get(state),
+    keep: (next: S) => effect {
+      try orDie(Effect.mapError(write(next), (cause) => new ClockUnsaved({ reason: String(cause) })))
+      try Ref.set(state, next)
+      try Ref.set(touched, true)
+    },
+  }
+}
+
+effect function machinesAt(directory: string, earlierFile: string | undefined, touched: Ref.Ref<boolean>, at: Moment) {
+  try (try FileSystem.FileSystem).makeDirectory(directory, { recursive: true })
+  const file = (name: string) => `${directory}/${name}.json`
+  const found = {
+    alarms: try openKept(file("alarms"), decodeAlarms, at.now),
+    timers: try openKept(file("timers"), decodeTimers, at.now),
+    world: try openKept(file("world"), decodeWorld, at.now),
+  }
+  const whole = found.alarms !== undefined && found.timers !== undefined && found.world !== undefined
+  const start = whole ? emptyClock : (try readEarlier(earlierFile, at)) ?? emptyClock
+  const alarms = try keeping(file("alarms"), found.alarms, start.alarms, touched)
+  const timers = try keeping(file("timers"), found.timers, start.timers, touched)
+  const world = try keeping(file("world"), found.world, start.world, touched)
+  return { alarms: try alarmsOver(alarms.load, alarms.keep), timers: try timersOver(timers.load, timers.keep), world: try worldOver(world.load, world.keep) }
+}
+
+export effect function openClockKeeper(options: ClockKeeperOptions) {
+  const zoneOf = options.zone ?? deviceZone
+  effect function moment() {
+    return { now: try (options.now ?? Clock.currentTimeMillis), zone: zoneOf() } satisfies Moment
+  }
+  const opened = try moment()
+  const touched = try Ref.make(false)
+  const { alarms, timers, world } = try machinesAt(options.directory, options.earlierSnapshot, touched, opened)
+  const turn = (try Semaphore.make(1)).withPermits(1)
+  const poke = try Queue.unbounded<void>()
+  const shown = try Ref.make(ringingNotices(try alarms.get(), try timers.get()))
+
+  effect function sendAlarm(event: AlarmEvent) {
+    try ignore(alarms.send(event))
+  }
+
+  effect function sendTimer(event: TimerEvent) {
+    try ignore(timers.send(event))
+  }
+
+  effect function settleAt(at: Moment) {
+    for (const alarm of (try alarms.get()).items) {
+      const state = try alarms.get()
+      const next = nextAlarmAt(alarm.hour, alarm.minute, alarm.daysMask, at.now, at.zone)
+      if (canAutoSilence(state, alarm.id, next, at.now)) try sendAlarm({ type: "autoSilence", id: alarm.id, nextFireAt: next, now: at.now })
+      else if (canTrigger(state, alarm.id, at.now)) try sendAlarm({ type: "trigger", id: alarm.id, now: at.now })
+    }
+    if (canCommitDelete(try alarms.get(), at.now)) try sendAlarm({ type: "commitDelete", now: at.now })
+    for (const alarm of (try alarms.get()).items) {
+      const next = nextAlarmAt(alarm.hour, alarm.minute, alarm.daysMask, at.now, at.zone)
+      if (canReschedule(try alarms.get(), alarm.id, next, at.now)) try sendAlarm({ type: "reschedule", id: alarm.id, nextFireAt: next, now: at.now })
+    }
+    for (const alarm of (try alarms.get()).items) {
+      const next = nextAlarmAt(alarm.hour, alarm.minute, alarm.daysMask, at.now, at.zone)
+      if (canRezone(try alarms.get(), alarm.id, next, at.now)) try sendAlarm({ type: "rezone", id: alarm.id, fireAt: next, now: at.now })
+    }
+    for (const timer of (try timers.get()).items) {
+      if (canFinish(try timers.get(), timer.id, at.now)) try sendTimer({ type: "finish", id: timer.id, now: at.now })
+    }
+  }
+
+  effect function followNotices() {
+    const ringing = ringingNotices(try alarms.get(), try timers.get())
+    const before = try Ref.getAndSet(shown, ringing)
+    for (const [key, notice] of ringing) {
+      if (!before.has(key)) try options.notices.post(key, notice)
+    }
+    for (const key of before.keys()) {
+      if (!ringing.has(key)) try options.notices.withdraw(key)
+    }
+    if ((try Ref.getAndSet(touched, false)) && options.changed !== undefined) try options.changed()
+  }
+
+  effect function snapshotAt(at: Moment) {
+    return { now: at.now, zone: at.zone, alarms: try alarms.get(), timers: try timers.get(), world: try world.get() } satisfies ClockSnapshot
+  }
+
+  effect function settled<A, E>(change: (at: Moment) => A!E) {
+    return try turn(Effect.ensuring(effect {
+      const at = try moment()
+      try settleAt(at)
+      return try change(at)
+    }, followNotices()))
+  }
+
+  effect function changing<E>(change: (at: Moment) => ClockSnapshot!E) {
+    const result = try settled(change)
+    try Queue.offer(poke, undefined)
+    return result
+  }
+
+  const keeper: ClockKeeper = {
+    moment,
+    snapshot: () => settled(snapshotAt),
+    alarm: (intent) => changing(effect (at) => {
+      const event = alarmEvent(intent, try alarms.get(), at)
+      alarms.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "alarm", event: event.type }) }
+      return try snapshotAt(at)
+    }),
+    timer: (intent) => changing(effect (at) => {
+      const event = timerEvent(intent, at)
+      timers.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "timer", event: event.type }) }
+      return try snapshotAt(at)
+    }),
+    world: (intent) => changing(effect (at) => {
+      const event: WorldEvent = worldEvent(intent)
+      world.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "world", event: event.type }) }
+      return try snapshotAt(at)
+    }),
+    wake: () => settled(effect () => undefined),
+    close: () => Effect.void,
+  }
+
+  try turn(effect {
+    try sendAlarm({ type: "reopen", now: opened.now })
+    try sendTimer({ type: "reopen", now: opened.now })
+    try followNotices()
+  })
+
+  effect function waking() {
+    while (true) {
+      const at = earliest(nextWake(try alarms.get()), nextTimerWake(try timers.get()))
+      const now = (try moment()).now
+      const until = at === 0 ? Effect.never : sleep(Duration.millis(Math.max(0, at - now)))
+      try.race [until, Queue.take(poke)]
+      const woke = try Effect.exit(keeper.wake())
+      if (Exit.isFailure(woke)) {
+        try annotateLogs(logError("Clock could not settle at a wake"), { cause: Cause.pretty(woke.cause) })
+        try sleep(Duration.seconds(5))
+      }
+    }
+  }
+  const waker = fork.detached waking()
+  return { ...keeper, close: () => Fiber.interrupt(waker) } satisfies ClockKeeper
+}

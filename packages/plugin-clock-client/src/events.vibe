@@ -1,0 +1,48 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import { alarmOf, type Alarms, type Event as AlarmEvent } from "../gen/clock__alarms.effect.vibe"
+import type { Event as TimerEvent } from "../gen/clock__timers.effect.vibe"
+import type { Event as WorldEvent } from "../gen/clock__world.effect.vibe"
+import { nextAlarmAt } from "./time.vibe"
+import type { AlarmIntent, TimerIntent, WorldIntent } from "./wire.vibe"
+
+export interface Moment {
+  readonly now: number
+  readonly zone: string
+}
+
+export function alarmEvent(intent: AlarmIntent, alarms: Alarms, at: Moment): AlarmEvent {
+  const fireAt = (hour: number, minute: number, daysMask: number) => nextAlarmAt(hour, minute, daysMask, at.now, at.zone)
+  switch (intent.type) {
+    case "create": return { ...intent, fireAt: fireAt(intent.hour, intent.minute, intent.daysMask) }
+    case "update": return { ...intent, fireAt: fireAt(intent.hour, intent.minute, intent.daysMask) }
+    case "toggle": {
+      const alarm = alarmOf(alarms.items, intent.id)
+      return { ...intent, fireAt: fireAt(alarm.hour, alarm.minute, alarm.daysMask) }
+    }
+    case "dismiss": {
+      const alarm = alarmOf(alarms.items, intent.id)
+      return { type: "dismiss", id: intent.id, nextFireAt: fireAt(alarm.hour, alarm.minute, alarm.daysMask), now: at.now }
+    }
+    case "requestDelete": return { type: "requestDelete", id: intent.id, now: at.now }
+    case "snooze": return { type: "snooze", id: intent.id, now: at.now }
+    case "ackMissed": return { type: "ackMissed", id: intent.id }
+    case "undoDelete": return { type: "undoDelete", now: at.now }
+  }
+}
+
+export function timerEvent(intent: TimerIntent, at: Moment): TimerEvent {
+  switch (intent.type) {
+    case "create": return { ...intent, at: at.now }
+    case "addTime": return { ...intent, at: at.now }
+    case "start": return { type: "start", id: intent.id, at: at.now }
+    case "resume": return { type: "resume", id: intent.id, at: at.now }
+    case "pause": return { type: "pause", id: intent.id, now: at.now }
+    case "dismiss": return { type: "dismiss", id: intent.id }
+    case "reset": return { type: "reset", id: intent.id }
+    case "remove": return { type: "remove", id: intent.id }
+  }
+}
+
+export function worldEvent(intent: WorldIntent): WorldEvent {
+  return intent
+}

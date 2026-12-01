@@ -1,0 +1,445 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"; spec/reminders/lists.md, "Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
+import { completion, defaultListId, itemKept, listAfterDelete, mayDeleteList, type ListRemoval } from "../gen/reminders__lists.effect.vibe"
+import { nextOccurrence, validDate, type CivilDate, type Repeat } from "../gen/reminders__recurrence.effect.vibe"
+import type {
+  ReminderItem, ReminderList, ReminderListColor, ReminderListIcon, ReminderPriority, ReminderRecurrence, ReminderSubtask, RemindersSnapshot,
+} from "@elizaos/plugin-reminders-client"
+
+module edge {
+  /** @throws {never} */
+  export function zoneParts(ms: number, timeZone: string): { year: number; month: number; day: number; minute: number } | undefined {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+      }).formatToParts(new Date(ms))
+      const read = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? Number.NaN)
+      const found = { year: read("year"), month: read("month"), day: read("day"), minute: read("hour") * 60 + read("minute"), second: read("second") }
+      return Object.values(found).every(Number.isFinite) ? found : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** @throws {never} */
+  export function utcOffsetAt(ms: number, timeZone: string): number | undefined {
+    const parts = zoneParts(ms, timeZone)
+    if (parts === undefined) return undefined
+    const second = new Date(ms).getUTCSeconds()
+    return Date.UTC(parts.year, parts.month - 1, parts.day, Math.floor(parts.minute / 60), parts.minute % 60, second) - ms
+  }
+  /** @throws {never} */
+  export function isoOf(ms: number): string {
+    const at = new Date(ms)
+    return Number.isNaN(at.getTime()) ? new Date(0).toISOString() : at.toISOString()
+  }
+}
+import { isoOf, utcOffsetAt, zoneParts } from edge
+
+export { isoOf }
+
+const listColors: readonly ReminderListColor[] = ["accent", "blue", "green", "amber", "rose", "violet"]
+const listIcons: readonly ReminderListIcon[] = ["list", "home", "work", "shopping", "heart", "star", "bookmark", "bolt"]
+const recurrences: readonly ReminderRecurrence[] = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"]
+const priorities: readonly ReminderPriority[] = ["none", "low", "medium", "high"]
+const repeatOf: Readonly<Record<ReminderRecurrence, Repeat>> = {
+  none: "NoRepeat", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly",
+}
+
+const oneOf = <T extends string>(choices: readonly T[]) => (value: unknown): T | undefined => choices.find((choice) => choice === value)
+
+export const listColorOf = oneOf(listColors)
+export const listIconOf = oneOf(listIcons)
+export const recurrenceOf = oneOf(recurrences)
+export const priorityOf = oneOf(priorities)
+
+const tombstoneLimit = 128
+const historyLimit = 32
+const unalertedMinute = 9 * 60
+
+export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, Math.trunc(value)))
+
+export function parseCivilDate(text: string): CivilDate | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim())
+  if (match === null) return undefined
+  const date = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) }
+  return validDate(date) ? date : undefined
+}
+
+export function formatCivilDate(date: CivilDate): string {
+  return `${String(date.year).padStart(4, "0")}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`
+}
+
+export function civilDayNumber(text: string): number {
+  const date = parseCivilDate(text)
+  return date === undefined ? 0 : date.year * 10000 + date.month * 100 + date.day
+}
+
+function dayOfWeek(date: CivilDate): number {
+  return new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay()
+}
+
+export function addCivilDays(text: string, days: number): string {
+  const date = parseCivilDate(text)
+  if (date === undefined) return text
+  const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day + days))
+  return formatCivilDate({ year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() })
+}
+
+export function isWeekend(text: string): boolean {
+  const date = parseCivilDate(text)
+  return date !== undefined && (dayOfWeek(date) === 0 || dayOfWeek(date) === 6)
+}
+
+export function civilDateIn(ms: number, timeZone: string): string {
+  const parts = zoneParts(ms, timeZone)
+  const at = new Date(ms)
+  return parts === undefined
+    ? formatCivilDate({ year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate() })
+    : formatCivilDate(parts)
+}
+
+export function minuteOfDayIn(ms: number, timeZone: string): number {
+  return zoneParts(ms, timeZone)?.minute ?? unalertedMinute
+}
+
+export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZone: string): number | null {
+  const date = parseCivilDate(dueDate)
+  if (date === undefined) return null
+  const minute = dueMinute === null ? unalertedMinute : clamp(dueMinute, 0, 1439)
+  const wall = Date.UTC(date.year, date.month - 1, date.day, Math.floor(minute / 60), minute % 60)
+  const firstOffset = utcOffsetAt(wall, timeZone)
+  if (firstOffset === undefined) return wall
+  const first = wall - firstOffset
+  const secondOffset = utcOffsetAt(first, timeZone) ?? firstOffset
+  const second = wall - secondOffset
+  return second === first || utcOffsetAt(second, timeZone) !== secondOffset ? first : second
+}
+
+function dueInstant(item: ReminderItem | undefined, timeZone: string): number | null {
+  return item === undefined || item.dueDate === null ? null : civilToEpochMs(item.dueDate, item.dueMinute, timeZone)
+}
+
+export function alertInstant(item: ReminderItem | undefined, timeZone: string): number | null {
+  if (item === undefined || item.alertMinutes === null) return null
+  const due = dueInstant(item, timeZone)
+  return due === null ? null : due - item.alertMinutes * 60_000
+}
+
+export function advanceDueDate(dueDate: string, recurrence: ReminderRecurrence): string | null {
+  const date = parseCivilDate(dueDate)
+  if (date === undefined || recurrence === "none") return null
+  const next = nextOccurrence(date, dayOfWeek(date), repeatOf[recurrence])
+  return validDate(next) ? formatCivilDate(next) : null
+}
+
+function nextFutureOccurrence(item: ReminderItem, now: number, timeZone: string): { readonly dueDate: string; readonly skippedDates: number } | undefined {
+  if (item.dueDate === null) return undefined
+  const elapsedAt = now + (item.alertMinutes ?? 0) * 60_000
+  const elapsedDay = civilDateIn(elapsedAt, timeZone)
+  let date = item.dueDate
+  for (let skippedDates = 0; skippedDates < 40_000; skippedDates++) {
+    const next = advanceDueDate(date, item.recurrence)
+    if (next === null || next <= date) return undefined
+    if (next > elapsedDay || (next === elapsedDay && (civilToEpochMs(next, item.dueMinute, timeZone) ?? 0) > elapsedAt)) return { dueDate: next, skippedDates }
+    date = next
+  }
+  return undefined
+}
+
+export function defaultList(now: number): ReminderList {
+  return { id: defaultListId, name: "Reminders", color: "accent", icon: "list", isDefault: true, order: 0, createdAtMs: now, updatedAtMs: now }
+}
+
+export function withDefaultList(lists: readonly ReminderList[], now: number): ReminderList[] {
+  const all = lists.some((list) => list.id === defaultListId) ? [...lists] : [defaultList(now), ...lists]
+  return all.map((list, order) => ({ ...list, isDefault: list.id === defaultListId, order }))
+}
+
+export function emptyReminders(now: number): RemindersSnapshot {
+  return { version: 0, updatedAtMs: now, lists: [defaultList(now)], items: [], deletedAgentTaskIds: [] }
+}
+
+function tombstoned(ids: readonly string[] | undefined, id: string): string[] {
+  return [...(ids ?? []).filter((entry) => entry !== id), id].slice(-tombstoneLimit)
+}
+
+function saved(document: RemindersSnapshot, now: number, change: Partial<RemindersSnapshot>): RemindersSnapshot {
+  return { ...document, ...change, version: document.version + 1, updatedAtMs: now }
+}
+
+export interface Changed<A> {
+  readonly next: RemindersSnapshot | undefined
+  readonly value: A
+}
+
+const unchanged = <A>(value: A): Changed<A> => ({ next: undefined, value })
+
+export interface NewList {
+  readonly id: string
+  readonly name: string
+  readonly color?: ReminderListColor
+  readonly icon?: ReminderListIcon
+}
+
+export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
+  const list: ReminderList = {
+    id: input.id, name: input.name.trim().slice(0, 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
+  }
+  const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
+  return { next: saved(document, now, { lists }), value: lists.find((entry) => entry.id === list.id) ?? list }
+}
+
+export type ListPatch = Partial<Pick<ReminderList, "name" | "color" | "icon">>
+
+export function updateList(document: RemindersSnapshot, now: number, id: string, patch: ListPatch): Changed<ReminderList | undefined> {
+  const existing = document.lists.find((entry) => entry.id === id)
+  if (existing === undefined) return unchanged(undefined)
+  const updated: ReminderList = {
+    ...existing,
+    name: patch.name === undefined ? existing.name : patch.name.trim().slice(0, 80) || existing.name,
+    color: patch.color ?? existing.color,
+    icon: patch.icon ?? existing.icon,
+    updatedAtMs: now,
+  }
+  return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === id ? updated : entry) }), value: updated }
+}
+
+export function deleteList(document: RemindersSnapshot, now: number, id: string, removal: ListRemoval): Changed<ReminderList | undefined> {
+  const existing = document.lists.find((entry) => entry.id === id)
+  if (!mayDeleteList(id, existing !== undefined) || existing === undefined) return unchanged(undefined)
+  const leaving = document.items.filter((item) => !itemKept(item.listId, id, removal))
+  const items = document.items.filter((item) => itemKept(item.listId, id, removal)).map((item) => {
+    const listId = listAfterDelete(item.listId, id)
+    return listId === item.listId ? item : { ...item, listId, revision: item.revision + 1, updatedAtMs: now }
+  })
+  const deletedAgentTaskIds = leaving.reduce((ids, item) => item.agentTaskId === null ? ids : tombstoned(ids, item.agentTaskId), [...(document.deletedAgentTaskIds ?? [])])
+  return { next: saved(document, now, { lists: withDefaultList(document.lists.filter((entry) => entry.id !== id), now), items, deletedAgentTaskIds }), value: existing }
+}
+
+export interface NewItem {
+  readonly id: string
+  readonly listId?: string
+  readonly title: string
+  readonly notes?: string
+  readonly dueDate?: string | null
+  readonly dueMinute?: number | null
+  readonly alertMinutes?: number | null
+  readonly recurrence?: ReminderRecurrence
+  readonly priority?: ReminderPriority
+  readonly flagged?: boolean
+  readonly subtasks?: readonly ReminderSubtask[]
+}
+
+function knownList(document: RemindersSnapshot, listId: string | undefined): string | undefined {
+  return document.lists.find((list) => list.id === listId?.trim())?.id
+}
+
+function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
+  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
+}
+
+export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
+  const dueDate = input.dueDate != null && parseCivilDate(input.dueDate) !== undefined ? input.dueDate.trim() : null
+  const item: ReminderItem = {
+    id: input.id,
+    listId: knownList(document, input.listId) ?? defaultListId,
+    title: input.title.trim().slice(0, 240),
+    notes: (input.notes ?? "").trim().slice(0, 2000),
+    dueDate,
+    dueMinute: dueDate === null || input.dueMinute == null ? null : clamp(input.dueMinute, 0, 1439),
+    alertMinutes: dueDate === null || input.alertMinutes == null ? null : clamp(input.alertMinutes, 0, 1440),
+    recurrence: dueDate === null ? "none" : input.recurrence ?? "none",
+    priority: input.priority ?? "none",
+    flagged: input.flagged ?? false,
+    subtasks: subtasksOf(input.subtasks ?? []),
+    completed: false,
+    completedAtMs: null,
+    snoozedUntilMs: null,
+    notifiedAtMs: null,
+    agentTaskId: null,
+    revision: 1,
+    createdAtMs: now,
+    updatedAtMs: now,
+  }
+  return { next: saved(document, now, { items: [...document.items.filter((entry) => entry.id !== item.id), item] }), value: item }
+}
+
+export type ItemPatch = Partial<Omit<ReminderItem, "id" | "createdAtMs" | "revision" | "updatedAtMs" | "history">>
+
+export function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch: ItemPatch, now: number): ReminderItem {
+  const dueDate = patch.dueDate === undefined ? existing.dueDate : patch.dueDate !== null && parseCivilDate(patch.dueDate) !== undefined ? patch.dueDate : null
+  const kept = <K extends keyof ItemPatch>(key: K, fallback: ReminderItem[K]): ReminderItem[K] => patch[key] === undefined ? fallback : patch[key] as ReminderItem[K]
+  return {
+    ...existing,
+    listId: knownList(document, patch.listId) ?? existing.listId,
+    title: patch.title === undefined ? existing.title : patch.title.trim().slice(0, 240) || existing.title,
+    notes: patch.notes === undefined ? existing.notes : patch.notes.trim().slice(0, 2000),
+    dueDate,
+    dueMinute: dueDate === null ? null : patch.dueMinute === undefined ? existing.dueMinute : patch.dueMinute === null ? null : clamp(patch.dueMinute, 0, 1439),
+    alertMinutes: dueDate === null ? null : patch.alertMinutes === undefined ? existing.alertMinutes : patch.alertMinutes === null ? null : clamp(patch.alertMinutes, 0, 1440),
+    recurrence: dueDate === null ? "none" : kept("recurrence", existing.recurrence),
+    priority: kept("priority", existing.priority),
+    flagged: kept("flagged", existing.flagged),
+    subtasks: patch.subtasks === undefined ? existing.subtasks : subtasksOf(patch.subtasks),
+    completed: kept("completed", existing.completed),
+    completedAtMs: kept("completedAtMs", existing.completedAtMs),
+    snoozedUntilMs: kept("snoozedUntilMs", existing.snoozedUntilMs),
+    notifiedAtMs: kept("notifiedAtMs", existing.notifiedAtMs),
+    agentTaskId: kept("agentTaskId", existing.agentTaskId),
+    revision: existing.revision + 1,
+    updatedAtMs: now,
+  }
+}
+
+export function updateItem(document: RemindersSnapshot, now: number, id: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
+  const existing = document.items.find((entry) => entry.id === id)
+  if (existing === undefined) return unchanged(undefined)
+  const updated = patchedItem(document, existing, patch, now)
+  const deletedAgentTaskIds = existing.agentTaskId !== null && patch.agentTaskId !== undefined && patch.agentTaskId !== existing.agentTaskId
+    ? tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
+    : document.deletedAgentTaskIds ?? []
+  return { next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? updated : entry), deletedAgentTaskIds }), value: updated }
+}
+
+export interface Completed {
+  readonly item: ReminderItem
+  readonly nextItem: ReminderItem | null
+}
+
+export function completeItem(document: RemindersSnapshot, now: number, id: string, timeZone: string): Changed<Completed | undefined> {
+  const existing = document.items.find((entry) => entry.id === id)
+  if (existing === undefined) return unchanged(undefined)
+  const repeats = existing.recurrence !== "none" && existing.dueDate !== null
+  const next = repeats ? nextFutureOccurrence(existing, now, timeZone) : undefined
+  const dueAtMs = dueInstant(existing, timeZone)
+  const history = dueAtMs === null ? existing.history : [
+    ...(existing.history ?? []), { revision: existing.revision, dueAtMs, completedAtMs: now, ...(next !== undefined && next.skippedDates > 0 ? { skippedDates: next.skippedDates } : {}) },
+  ].slice(-historyLimit)
+  const settled = (item: ReminderItem, nextItem: ReminderItem | null): Changed<Completed> => ({
+    next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? item : entry) }), value: { item, nextItem },
+  })
+  switch (completion(existing.completed, repeats, next !== undefined)) {
+    case "AlreadyCompleted":
+      return unchanged({ item: existing, nextItem: null })
+    case "CompletionRefused":
+      return unchanged(undefined)
+    case "AdvanceToNext": {
+      const advanced: ReminderItem = {
+        ...existing, ...(history === undefined ? {} : { history }), dueDate: next?.dueDate ?? existing.dueDate, subtasks: existing.subtasks.map((sub) => ({ ...sub, done: false })),
+        completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, revision: existing.revision + 1, updatedAtMs: now,
+      }
+      return settled(advanced, advanced)
+    }
+    case "MarkCompleted":
+      return settled({
+        ...existing, ...(history === undefined ? {} : { history }), completed: true, completedAtMs: now, snoozedUntilMs: null, revision: existing.revision + 1, updatedAtMs: now,
+      }, null)
+  }
+}
+
+export function deleteItem(document: RemindersSnapshot, now: number, id: string): Changed<ReminderItem | undefined> {
+  const existing = document.items.find((entry) => entry.id === id)
+  if (existing === undefined) return unchanged(undefined)
+  const deletedAgentTaskIds = existing.agentTaskId === null ? document.deletedAgentTaskIds ?? [] : tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
+  return { next: saved(document, now, { items: document.items.filter((entry) => entry.id !== id), deletedAgentTaskIds }), value: existing }
+}
+
+export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {
+  const current = document.items.find((entry) => entry.id === prior.id)
+  const restored: ReminderItem = {
+    ...prior, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
+    revision: Math.max(prior.revision, current?.revision ?? 0) + 1, updatedAtMs: now,
+  }
+  const items = current === undefined ? [...document.items, restored] : document.items.map((entry) => entry === current ? restored : entry)
+  return { next: saved(document, now, { items }), value: restored }
+}
+
+export interface AgentTaskRow {
+  readonly taskId: string
+  readonly kind: string
+  readonly promptInstructions: string
+  readonly status: string
+  readonly trigger: { readonly kind: string; readonly atIso?: string }
+  readonly metadata: Readonly<Record<string, unknown>>
+}
+
+export const reminderTaskKind = "personal-assistant.reminder"
+
+export function needsTask(item: ReminderItem, now: number, timeZone: string): boolean {
+  return !item.completed && item.agentTaskId === null && (alertInstant(item, timeZone) ?? now) > now
+}
+
+function metadataText(task: AgentTaskRow, key: string): string | undefined {
+  const value = task.metadata[key]
+  return typeof value === "string" ? value : undefined
+}
+
+function itemOfTask(task: AgentTaskRow, dueMs: number, now: number, timeZone: string): ReminderItem {
+  const title = metadataText(task, "title")?.trim() || task.promptInstructions
+  const completed = task.status === "Completed"
+  return {
+    id: `rem-task-${task.taskId}`,
+    listId: defaultListId,
+    title: title.trim().slice(0, 240) || "Reminder",
+    notes: (metadataText(task, "notes") ?? metadataText(task, "body") ?? "").trim().slice(0, 2000),
+    dueDate: civilDateIn(dueMs, timeZone),
+    dueMinute: minuteOfDayIn(dueMs, timeZone),
+    alertMinutes: 0,
+    recurrence: "none",
+    priority: priorityOf(task.metadata.priority) ?? "none",
+    flagged: false,
+    subtasks: [],
+    completed,
+    completedAtMs: completed ? now : null,
+    snoozedUntilMs: null,
+    notifiedAtMs: null,
+    agentTaskId: task.taskId,
+    revision: 1,
+    createdAtMs: now,
+    updatedAtMs: now,
+  }
+}
+
+function onceDue(task: AgentTaskRow): number | undefined {
+  const dueMs = task.trigger.kind === "once" && task.trigger.atIso !== undefined ? Date.parse(task.trigger.atIso) : Number.NaN
+  return Number.isFinite(dueMs) ? dueMs : undefined
+}
+
+function repeats(item: ReminderItem): boolean {
+  return item.recurrence !== "none" && item.dueDate !== null
+}
+
+export function reconcileAgentTasks(document: RemindersSnapshot, now: number, tasks: readonly AgentTaskRow[], timeZone: string): Changed<readonly string[]> {
+  const tombstones = new Set(document.deletedAgentTaskIds ?? [])
+  let current = document
+  let changed = false
+  const advanced: string[] = []
+  const apply = <A>(step: Changed<A>): A => {
+    if (step.next !== undefined) {
+      current = step.next
+      changed = true
+    }
+    return step.value
+  }
+  for (const task of tasks) {
+    if (task.kind !== reminderTaskKind) continue
+    const kept = current.items.find((item) => item.agentTaskId === task.taskId)
+    const dueMs = onceDue(task)
+    const completed = task.status === "Completed"
+    if (dueMs === undefined) {
+      if (kept !== undefined) apply(updateItem(current, now, kept.id, { agentTaskId: null, recurrence: kept.dueDate === null ? "none" : kept.recurrence }))
+    } else if (task.status === "Dismissed") {
+      if (kept !== undefined) apply({ next: saved(current, now, { items: current.items.filter((item) => item !== kept) }), value: undefined })
+    } else if (kept !== undefined && completed && !kept.completed && repeats(kept)) {
+      if ((apply(completeItem(current, now, kept.id, timeZone))?.nextItem ?? null) === null) continue
+      apply(updateItem(current, now, kept.id, { agentTaskId: null }))
+      advanced.push(kept.id)
+    } else if (kept !== undefined) {
+      if (kept.completed === completed) continue
+      apply({ next: saved(current, now, { items: current.items.map((item) => item === kept ? { ...kept, completed, completedAtMs: completed ? now : null, revision: kept.revision + 1, updatedAtMs: now } : item) }), value: undefined })
+    } else if (!tombstones.has(task.taskId)) {
+      apply({ next: saved(current, now, { items: [...current.items, itemOfTask(task, dueMs, now, timeZone)] }), value: undefined })
+    }
+  }
+  return changed ? { next: { ...current, version: document.version + 1 }, value: advanced } : unchanged(advanced)
+}
