@@ -1116,3 +1116,49 @@ it.effect(`A read with no connected calendar account says that none is connected
     contextConnected: { text: "No calendar events in the next 24 hours.", connection: "connected" },
   })
 })
+
+it.effect(`Next-context narrows its search to the requested listed calendarId (spec/calendar/actions.md, "An event is shown only from a listed calendar of the active account")`, effect () => {
+  const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+  const personalSource = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "personal" } as const
+  const personalEvent: CalendarEvent = {
+    id: "p-1", externalId: "p-1", agentId: "agent", provider: "google", side: "owner", calendarId: "personal",
+    title: "Personal errand", description: "", location: "", status: "confirmed",
+    startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC",
+    htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "ep-1" },
+    syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z", connectorAccountId: owner.accountId, grantId: "grant",
+  }
+  const workEvent: CalendarEvent = {
+    id: "w-1", externalId: "w-1", agentId: "agent", provider: "google", side: "owner", calendarId: "work",
+    title: "Work standup", description: "", location: "", status: "confirmed",
+    startAt: "2030-03-04T11:00:00.000Z", endAt: "2030-03-04T12:00:00.000Z", isAllDay: false, timezone: "UTC",
+    htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "ew-1" },
+    syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z", connectorAccountId: owner.accountId, grantId: "grant",
+  }
+  const multi: CalendarProviderPort = {
+    provider: "google", recurrenceLines: false, notifies: false,
+    effect sources(account) {
+      return account.accountId !== owner.accountId ? [] : [
+        { ...personalSource, accountEmail: owner.accountId, summary: "Personal", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true },
+        { ...work, accountEmail: owner.accountId, summary: "Work", description: null, primary: false, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true },
+      ]
+    },
+    effect read(account, source) {
+      if (account.accountId !== owner.accountId) return { events: [], complete: true }
+      return { events: source.calendarId === "work" ? [workEvent] : [personalEvent], complete: true }
+    },
+    effect get() { return undefined },
+    effect create() { return workEvent },
+    effect update() { return workEvent },
+    effect remove() {},
+  }
+  try host.register(multi)
+  try host.bindAccount(owner)
+  const route = calendarRoutes(async () => host).find((row) => row.method === "GET" && row.path === "/api/lifeops/calendar/next-context")
+  const queryBase = new Map([["timeMin", "2030-03-04T08:00:00Z"], ["timeMax", "2030-03-05T00:00:00Z"]])
+  const allReply = try tryPromise(() => route === undefined ? Promise.reject(new Error("Missing next-context route")) : route.handler({ parameters: new Map(), query: queryBase, body: undefined }))
+  const workReply = try tryPromise(() => route === undefined ? Promise.reject(new Error("Missing next-context route")) : route.handler({ parameters: new Map(), query: new Map([...queryBase, ["calendarId", "work"]]), body: undefined }))
+  assert.deepStrictEqual(
+    [allReply.status, at(allReply.body, "event", "calendarId"), workReply.status, at(workReply.body, "event", "calendarId"), at(workReply.body, "event", "title")],
+    [200, "personal", 200, "work", "Work standup"],
+  )
+})
