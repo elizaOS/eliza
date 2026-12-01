@@ -1,9 +1,10 @@
 // spec/os/launcherUpdate/index.md, "Story: Read the update channel"; spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"; spec/os/launcherUpdate/page.md, "Story: Open the launcher while an update is pending"; spec/os/launcherUpdate/page.md, "Story: Save my work before the launcher updates"
 import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import {
-  LauncherUpdate, LauncherUpdatePage, type LauncherActivations, type LauncherClock, LauncherPageHost, type LauncherUpdates, type ManifestFormat, type UpdateNames, carryLauncherPage, carryLauncherUpdate, followLauncherPage,
+  LauncherUpdate, LauncherUpdatePage, type LauncherActivations, type LauncherClock, LauncherPageHost, type LauncherUpdates, type ManifestFormat, UpdateNames, carryLauncherPage, carryLauncherUpdate, followLauncherPage,
   followLauncher, launcherActivations, launcherClock, observeLauncher, phoneLauncherUpdates, scheduleLauncherUpdates, updateNames,
 } from "../src/index.vibe"
 
@@ -310,37 +311,68 @@ it.effect("The launcher updates itself while the owner is idle, waits while busy
 it.effect("A check that never answers is unreadable after a minute, and a restart keeps the offer, the signing root and the last check (spec/os/launcherUpdate/index.md, \"Story: Start again where the launcher left off\")", () => {
   const device = phone()
   device.permission = "permission-required"
-  publish(device, [release(2, signer)])
+  publish(device, [release(2, otherSigner)])
   return effect {
     try TestClock.setTime(Date.UTC(2026, 10, 30))
+    const folder = try (try FileSystem.FileSystem).makeTempDirectoryScoped()
+    const disk = KeyValueStore.layerFileSystem(folder)
+    const writing = try Deferred.make<void>()
+    const releaseWrite = try Deferred.make<void>()
+    const overlapping = try Deferred.make<void>()
+    const gated = Layer.effect(KeyValueStore.KeyValueStore, effect {
+      const store = try KeyValueStore.KeyValueStore
+      return { ...store, set: (key: string, value: string | Uint8Array) => effect {
+        if (key === "names@1") {
+          if (try Deferred.succeed(writing, undefined)) try Deferred.await(releaseWrite)
+          else try Deferred.succeed(overlapping, undefined)
+        }
+        try store.set(key, value)
+      } }
+    }) |> Layer.provide(%, disk)
     const first = effect {
-      try observeLauncher()
+      const machine = try LauncherUpdate.Machine
+      const answered = Effect.asVoid(Stream.runHead(Stream.filter(machine.changes, (state) => state.check.status !== "Loading")))
+      const observing = try fork observeLauncher()
+      try Deferred.await(writing)
       try send({ type: "show", visible: true })
       try send({ type: "checkNow" })
+      const checkStarted = device.checks
+      if (try Deferred.isDone(overlapping)) try answered
+      const waitingForWrite = (try updates()).check.status
+      try Deferred.succeed(releaseWrite, undefined)
+      try join observing
+      try answered
+      try sync(() => publish(device, [release(2, signer)]))
+      try send({ type: "checkNow" })
+      try answered
       // spec/os/launcherUpdate/index.md, "Every check and every install ends, so Settings never waits on one for ever"
       device.checkHeld = true
       try send({ type: "checkNow" })
       const waiting = (try updates()).check.status
       try later(minute)
-      return { waiting, after: try updates() }
-    } |> Effect.provide(%, launcher(device))
-    const { waiting, after } = try first
+      return { checkStarted, waitingForWrite, waiting, after: try updates() }
+    } |> Effect.provide(%, launcher(device) |> Layer.provide(%, gated))
+    const { checkStarted, waitingForWrite, waiting, after } = try first
     device.checkHeld = false
     device.permission = "supported"
     const restarted = effect {
       try send({ type: "restart" })
       try observeLauncher()
-      return try updates()
-    } |> Effect.provide(%, launcher(device, after))
-    const kept = try restarted
+      const names = try UpdateNames
+      const kept = try updates()
+      const heldSigner = Option.getOrUndefined(try names.name(kept.signer))
+      const heldDigest = Option.getOrUndefined(try names.name(kept.offer.release.digest))
+      return { kept, heldSigner, heldDigest }
+    } |> Effect.provide(%, launcher(device, after) |> Layer.provide(%, disk))
+    const { kept, heldSigner, heldDigest } = try restarted
     assert.deepStrictEqual({
-      waiting, note: after.note, checked: after.checked, offered: after.offer.release.version,
+      checkStarted, waitingForWrite, waiting, note: after.note, checked: after.checked, offered: after.offer.release.version, heldSigner, heldDigest,
       kept: { installed: kept.installed, signer: kept.signer, permission: kept.permission, version: kept.offer.release.version, manifest: kept.offer.manifest, checked: kept.checked },
     }, {
-      waiting: "Loading", note: "CouldNotCheck", checked: "Missed", offered: 2,
+      checkStarted: 1, waitingForWrite: "Loading", waiting: "Loading", note: "CouldNotCheck", checked: "Missed", offered: 2, heldSigner: signer, heldDigest: apkDigest,
       kept: { installed: 1, signer: after.signer, permission: "Supported", version: 2, manifest: 0, checked: "Missed" },
     })
-  } |> Effect.provide(%, KeyValueStore.layerMemory)
+  } |> Effect.scoped(%) |> Effect.provide(%, NodeServices.layer)
 })
 
 function fillable(full: { names: boolean }) {
