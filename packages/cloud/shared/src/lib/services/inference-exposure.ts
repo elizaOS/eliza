@@ -9,6 +9,7 @@ type Lifetime = { waitUntil(work: Promise<unknown>): void };
 export type ProviderExposure = {
   provider: string;
   uniqueSettlement: boolean;
+  actualProviderUsd?: () => number | undefined;
 } & ({ maximumUsd: number; operation?: never } | { operation: string; maximumUsd?: never });
 interface Demand {
   owner: string;
@@ -44,11 +45,21 @@ async function send(day: number, body: object) {
     }),
   );
 }
-async function closeAssigned(assigned: Assigned, uncoveredMicros: number) {
+type FinalCost =
+  | { kind: "unknown" }
+  | { kind: "confirmed"; providerUsd: number; collectedUsd: number };
+async function closeAssigned(assigned: Assigned, outcome: FinalCost | { kind: "unused" }) {
   const reply = await send(assigned.day, {
     action: "close",
     permit: assigned.permit,
-    uncoveredMicros,
+    outcome:
+      outcome.kind === "confirmed"
+        ? {
+            kind: outcome.kind,
+            providerMicros: Math.ceil(outcome.providerUsd * 1e6),
+            collectedMicros: Math.floor(outcome.collectedUsd * 1e6),
+          }
+        : outcome,
   });
   if (!reply.ok) throw Error("Public inference capacity could not be reconciled");
 }
@@ -84,7 +95,7 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
     permits.delete(key);
     if (assigned.endsAt <= now || assigned.maximumMicros < (demand.maximumMicros ?? 0)) {
       const unused = assigned;
-      afterInferenceBody(lifetime, () => closeAssigned(unused, 0));
+      afterInferenceBody(lifetime, () => closeAssigned(unused, { kind: "unused" }));
       assigned = undefined;
     }
   }
@@ -94,7 +105,7 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
       for (const [k, item] of permits) {
         if (item.endsAt > Date.now()) continue;
         permits.delete(k);
-        if (item.stage === stage) await closeAssigned(item, 0);
+        if (item.stage === stage) await closeAssigned(item, { kind: "unused" });
       }
       if (permits.size + allocating.size >= maxLocalPermits) return;
     }
@@ -125,7 +136,7 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
         return;
       const made = { stage, day, permit, endsAt: ack.endsAt, maximumMicros: ack.maximumMicros };
       if (made.endsAt <= Date.now()) {
-        await closeAssigned(made, 0);
+        await closeAssigned(made, { kind: "unused" });
         return;
       }
       permits.set(key, made);
@@ -138,7 +149,7 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
   let started = false;
   let close: Promise<void> | undefined;
   afterInferenceBody(lifetime, () => {
-    if (!started) close ??= closeAssigned(token, 0);
+    if (!started) close ??= closeAssigned(token, { kind: "unused" });
     return close ?? Promise.resolve();
   });
   return {
@@ -147,12 +158,14 @@ export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
       started = true;
     },
     /** Only a confirmed collection releases covered cost. Missing outcomes remain charged to the stage's bounded exposure until day rollover. */
-    close(coveredUsd: number) {
-      if (!Number.isFinite(coveredUsd) || coveredUsd < 0)
-        throw Error("Invalid inference collection");
-      const providerMicros = started ? (demand.maximumMicros ?? token.maximumMicros) : 0;
-      const uncovered = Math.max(0, providerMicros - Math.floor(coveredUsd * 1e6));
-      return (close ??= closeAssigned(token, uncovered));
+    close(outcome: FinalCost) {
+      if (
+        outcome.kind === "confirmed" &&
+        (![outcome.providerUsd, outcome.collectedUsd].every((n) => Number.isFinite(n) && n >= 0) ||
+          outcome.providerUsd > token.maximumMicros / 1e6)
+      )
+        throw Error("Provider outcome exceeds the assigned inference bound");
+      return (close ??= closeAssigned(token, started ? outcome : { kind: "unused" }));
     },
   };
 }

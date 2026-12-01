@@ -678,6 +678,12 @@ async function __hono_POST(c: AppContext) {
       affiliateCode: request.headers.get("X-Affiliate-Code"),
       description: `TTS generation: ${text.length} chars${isCustomVoice ? " (custom voice)" : ""}`,
     };
+    const cartesiaMaximum =
+      providerSelection.provider === "cartesia"
+        ? text.length *
+          parseCartesiaUsdPerCredit(c.env.CARTESIA_STT_USD_PER_CREDIT)
+        : undefined;
+    let actualProviderUsd: number | undefined;
     try {
       const admission = await admitFlatGenerativeOperation({
         c,
@@ -686,13 +692,10 @@ async function __hono_POST(c: AppContext) {
         cost: billingCost,
         providerExposure: {
           provider: providerSelection.provider,
-          ...(providerSelection.provider === "cartesia"
-            ? {
-                maximumUsd:
-                  text.length *
-                  parseCartesiaUsdPerCredit(c.env.CARTESIA_STT_USD_PER_CREDIT),
-              }
-            : { operation: "text-to-speech" }),
+          ...(cartesiaMaximum === undefined
+            ? { operation: "text-to-speech" }
+            : { maximumUsd: cartesiaMaximum }),
+          actualProviderUsd: () => actualProviderUsd,
           uniqueSettlement: ttsIdempotencyKey === null,
         },
         admissionSnapshot,
@@ -835,6 +838,7 @@ async function __hono_POST(c: AppContext) {
           await settleUnknown?.();
           return;
         }
+        if (wav !== undefined || delivered) actualProviderUsd = cartesiaMaximum;
         const billing = await billFlatUsage(
           {
             ...billingContext,

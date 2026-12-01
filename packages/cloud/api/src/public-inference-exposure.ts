@@ -30,7 +30,15 @@ const issue = z.object({
 const close = z.object({
   action: z.literal("close"),
   permit: z.uuid(),
-  uncoveredMicros: z.number().int().nonnegative(),
+  outcome: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("unused") }),
+    z.object({ kind: z.literal("unknown") }),
+    z.object({
+      kind: z.literal("confirmed"),
+      providerMicros: z.number().int().nonnegative(),
+      collectedMicros: z.number().int().nonnegative(),
+    }),
+  ]),
 });
 const operation = z.discriminatedUnion("action", [issue, close]);
 type Permit = { dimensions: string[]; maximum: number; uncovered?: number };
@@ -60,14 +68,25 @@ export async function handlePublicInferenceExposure(
   if (input.action === "close") {
     return state.storage.transaction(async (tx) => {
       const permit = await tx.get<Permit>(rowKey);
-      if (!permit || input.uncoveredMicros > permit.maximum)
+      if (!permit) return new Response(null, { status: 409 });
+      const outcome = input.outcome;
+      if (
+        outcome.kind === "confirmed" &&
+        outcome.providerMicros > permit.maximum
+      )
         return new Response(null, { status: 409 });
+      const uncovered =
+        outcome.kind === "unknown"
+          ? permit.maximum
+          : outcome.kind === "unused"
+            ? 0
+            : Math.max(0, outcome.providerMicros - outcome.collectedMicros);
       if (permit.uncovered !== undefined)
         return new Response(null, {
-          status: permit.uncovered === input.uncoveredMicros ? 204 : 409,
+          status: permit.uncovered === uncovered ? 204 : 409,
         });
       const amounts = await tx.get<number>(permit.dimensions);
-      const release = permit.maximum - input.uncoveredMicros;
+      const release = permit.maximum - uncovered;
       for (const key of permit.dimensions) {
         const reserved = amounts.get(key);
         if (reserved === undefined || reserved < permit.maximum)
@@ -76,7 +95,7 @@ export async function handlePublicInferenceExposure(
       }
       await tx.put<Permit>(rowKey, {
         ...permit,
-        uncovered: input.uncoveredMicros,
+        uncovered: uncovered,
       });
       return new Response(null, { status: 204 });
     });

@@ -817,8 +817,17 @@ export function admitReadonlyInference(
       "collectedAmount" in receipt &&
       typeof receipt.collectedAmount === "number"
         ? receipt.collectedAmount
-        : 0;
-    await exposure?.close(collected);
+        : undefined;
+    const providerUsd = params.providerExposure?.actualProviderUsd?.();
+    await exposure?.close(
+      collected === undefined || providerUsd === undefined
+        ? { kind: "unknown" }
+        : {
+            kind: "confirmed",
+            providerUsd,
+            collectedUsd: collected,
+          },
+    );
     return receipt;
   };
   let terminal: ReturnType<typeof capture> | undefined;

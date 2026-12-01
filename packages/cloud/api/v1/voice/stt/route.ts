@@ -708,6 +708,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       return billingEstimate;
     };
 
+    let actualProviderUsd: number | undefined;
     const reserveOr402 = async (
       billingContext: BillingContext,
       sttCost: Awaited<ReturnType<typeof calculateSTTCostFromCatalog>>,
@@ -727,6 +728,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
             provider: billingContext.provider,
             operation: "speech-to-text",
             uniqueSettlement: true,
+            actualProviderUsd: () => actualProviderUsd,
           },
           admissionSnapshot,
           refreshAuthEntry,
@@ -1186,6 +1188,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         durationSeconds: transcription.durationSeconds,
         usdPerCredit: cartesiaUsdPerCredit,
       });
+      actualProviderUsd =
+        transcription.durationSeconds * actualSttCost.matchedEntry.unitPrice;
       const billingReservation = reservation;
       reservation = undefined;
 

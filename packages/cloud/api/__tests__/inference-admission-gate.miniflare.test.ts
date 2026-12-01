@@ -512,7 +512,15 @@ describe("Miniflare Durable Object integration", () => {
       429,
     );
     const finish = (uncoveredMicros: number) =>
-      submit({ action: "close", permit: granted.permit, uncoveredMicros });
+      submit({
+        action: "close",
+        permit: granted.permit,
+        outcome: {
+          kind: "confirmed",
+          providerMicros: 400,
+          collectedMicros: 400 - uncoveredMicros,
+        },
+      });
     expect((await finish(200)).status).toBe(204);
     expect((await finish(200)).status).toBe(204);
     expect((await finish(0)).status).toBe(409);
@@ -546,6 +554,18 @@ describe("Miniflare Durable Object integration", () => {
     const reserved = await submit(selected);
     expect(reserved.status).toBe(201);
     expect(JSON.parse(await reserved.text()).maximumMicros).toBe(80);
+    const report = (providerMicros: number, collectedMicros: number) =>
+      submit({
+        action: "close",
+        permit: selected.permit,
+        outcome: { kind: "confirmed", providerMicros, collectedMicros },
+      });
+    expect((await report(81, 81)).status).toBe(409);
+    expect((await report(8, 8)).status).toBe(204);
+    expect(
+      (await submit(make("release-after-small-collection", "two", 300))).status,
+    ).toBe(201);
+    expect((await submit(make("unreported-owner", "two", 1))).status).toBe(429);
     expect(
       (
         await submit({

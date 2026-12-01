@@ -46,7 +46,8 @@ Configure `PUBLIC_INFERENCE_EXPOSURE_LIMITS` as a JSON object containing
 name to its limit. Amounts are positive integer millionths of a US dollar.
 They bound outstanding and uncovered costs per UTC day across all isolates and
 API keys. A lost isolate or settlement leaves its permit counted at full cost.
-A confirmed collection on a server-unique operation can free covered capacity.
+A matched supplier cost and confirmed collection on a server-unique operation
+release the unused and covered parts of the reservation.
 Customer-free providers consume the stage's capacity for that organization.
 
 Cartesia Sonic reserves the input character count at the deployment's Cartesia
