@@ -213,6 +213,10 @@ module mtproto {
     return peer.type === "user" ? peer.displayName : peer.title
   }
 
+  function chatTitleOf(peer: Peer): string {
+    return peer.type === "user" && peer.isSelf ? "Saved Messages" : titleOf(peer)
+  }
+
   function messageOf(raw: tl.RawMessage | tl.RawMessageService, names?: ReadonlyMap<string, string>): TelegramMessage {
     const from = raw.fromId ?? raw.peerId
     const reply = raw.replyTo?._ === "messageReplyHeader" ? raw.replyTo.replyToMsgId : undefined
@@ -233,7 +237,7 @@ module mtproto {
     const last = item.lastMessage
     const kind = kindOf(item.peer)
     return {
-      chat: keyOf(item.raw.peer), title: titleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}),
+      chat: keyOf(item.raw.peer), title: chatTitleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}),
       unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.raw.pinned === true, archived: item.isArchived,
       muteUntil: item.raw.notifySettings.muteUntil ?? defaults[kind], canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
       ...(last === null ? {} : { lastMessage: messageOf(last.raw) }),
@@ -431,7 +435,7 @@ module mtproto {
         const chats = [...new Map(page.map((m) => [keyOf(m.raw.peerId), m.chat])).entries()]
         return {
           messages: page.map((m) => messageOf(m.raw)),
-          chats: chats.map(([key, peer]) => ({ chat: key, title: titleOf(peer), kind: kindOf(peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
+          chats: chats.map(([key, peer]) => ({ chat: key, title: chatTitleOf(peer), kind: kindOf(peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
           cursor: page.length === size && page.next !== undefined && last !== undefined ? cursorOf(last.raw.peerId, last.id, rate) : "",
         }
       },
