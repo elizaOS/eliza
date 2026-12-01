@@ -73,8 +73,9 @@ pure def lawDuplicateCannotSpendAgain(authenticated: bool, dispatched: bool): bo
 
 The caller can see each complete data frame while the provider is still
 working. Frames remain whole across upstream chunks, including split UTF-8
-characters. The cloud bounds frame and response size. A finished answer ends
-with one `[DONE]`, preceded by one reported usage chunk if the caller asked
+characters. The cloud bounds each frame's size and the stream's duration; a
+long answer is never cut short by its total size. A finished answer ends with
+one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
 refusal and is charged nothing. A truncated or unreadable stream sends one
 error frame and then `[DONE]`.
