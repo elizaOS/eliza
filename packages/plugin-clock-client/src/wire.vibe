@@ -1,5 +1,6 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
 import { clockLabelAdmitted } from "../gen/agent__deviceActions__operations.effect.vibe"
+import { cityById } from "./cities.vibe"
 import { decodeState as decodeAlarms, type Alarms } from "../gen/clock__alarms.effect.vibe"
 import { decodeState as decodeTimers, type Timers } from "../gen/clock__timers.effect.vibe"
 import { decodeState as decodeWorld, type WorldClock } from "../gen/clock__world.effect.vibe"
@@ -31,9 +32,11 @@ export const TimerIntent = Schema.Union([
 ])
 export type TimerIntent = typeof TimerIntent.Type
 
+const CatalogCity = Schema.Int.check(Schema.makeFilter((id: number) => cityById(id) !== undefined))
+
 export schema WorldIntent =
-  | { readonly type: "addCity" | "removeCity"; readonly cityId: Schema.Int }
-  | { readonly type: "moveCity"; readonly cityId: Schema.Int; readonly onto: Schema.Int; readonly behind: boolean }
+  | { readonly type: "addCity" | "removeCity"; readonly cityId: CatalogCity }
+  | { readonly type: "moveCity"; readonly cityId: CatalogCity; readonly onto: CatalogCity; readonly behind: boolean }
 
 export interface ClockSnapshot {
   readonly now: number
