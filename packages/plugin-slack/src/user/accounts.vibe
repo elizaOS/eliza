@@ -215,8 +215,9 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       }
       const step = model.send({ type: "rotated", team: current.team, credential: current.credential }) catch effect () => { throw new SlackTokenEnded({ code: "credential_replaced" }) }
       const at = try Clock.currentTimeMillis
+      const { expiresAt: _oldExpiresAt, ...base } = current
       const next: SlackAccount = {
-        ...current, credential: step.state.credentials, token: Redacted.make(rotation.value.access_token), refresh: Redacted.make(rotation.value.refresh_token),
+        ...base, credential: step.state.credentials, token: Redacted.make(rotation.value.access_token), refresh: Redacted.make(rotation.value.refresh_token),
         ...(rotation.value.expires_in === undefined ? {} : { expiresAt: at + rotation.value.expires_in * 1000 }),
       }
       const now = try Ref.get(stored)
@@ -306,7 +307,13 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       const fresh = held.expiresAt !== undefined && at >= held.expiresAt - refreshAhead ? try refreshed(held) : held
       return work(fresh) catch effect (failure) => {
         if (typeof failure !== "object" || failure === null || !("_tag" in failure)) throw failure
-        if (failure._tag === "SlackTokenExpired") return try work(try refreshed(fresh))
+        if (failure._tag === "SlackTokenExpired") {
+          const rotated = try refreshed(fresh)
+          return work(rotated) catch effect (retryFailure) => {
+            if (retryFailure instanceof SlackTokenEnded) try ended(rotated, retryFailure.code)
+            throw retryFailure
+          }
+        }
         if (failure._tag === "SlackTokenEnded" && failure instanceof SlackTokenEnded) try ended(fresh, failure.code)
         throw failure
       }

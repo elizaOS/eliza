@@ -1,0 +1,127 @@
+// spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"
+import { assert, it } from "@effect/vitest"
+import { FetchHttpClient } from "effect/http"
+import { slackUserAccounts, type SlackAccountChange } from "../src/user/accounts.vibe"
+import { SlackTokenEnded, SlackTokenExpired } from "../src/user/web.vibe"
+import { slackWorkspaces } from "../src/user/workspace.vibe"
+
+module node {
+  import { createServer } from "node:http"
+  import { once } from "node:events"
+  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export interface MockSlackServer {
+    readonly api: string
+    readonly refreshCalls: () => number
+    readonly close: () => void
+  }
+
+  /** @throws {never} */
+  export function tempStore(initial: object): { readonly dir: string; readonly file: string } {
+    const dir = mkdtempSync(join(tmpdir(), "slack-accounts-test-"))
+    const file = join(dir, "accounts.json")
+    writeFileSync(file, JSON.stringify(initial), "utf8")
+    return { dir, file }
+  }
+
+  /** @throws {never} */
+  export function cleanupDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  export async function startMockSlack(): Promise<MockSlackServer> {
+    let refreshes = 0
+    const server = createServer((req, res) => {
+      req.resume()
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" })
+        if (req.url?.includes("oauth.v2.access")) {
+          refreshes += 1
+          res.end(JSON.stringify({ ok: true, access_token: `xoxp-rotated-${refreshes}`, refresh_token: `xoxe-r-${refreshes}` }))
+          return
+        }
+        if (req.url?.includes("users.list")) {
+          res.end(JSON.stringify({ ok: true, members: [{ id: "UBOB", name: "bob", real_name: "Bob Stone" }] }))
+          return
+        }
+        res.end(JSON.stringify({ ok: true }))
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const address = server.address()
+    const port = typeof address === "object" && address !== null ? address.port : 0
+    return {
+      api: `http://127.0.0.1:${port}/api`,
+      refreshCalls: () => refreshes,
+      close: () => { server.close() },
+    }
+  }
+}
+import { cleanupDir, startMockSlack, tempStore } from node
+
+it.live("Slack accounts clear stale expiresAt on rotation, end revoked accounts after retry, and match users by Slack ID (spec/slack/accounts.md, \"Signing out revokes the token, and a revoked or expired token ends its account\")", () => scoped(effect {
+  const server = try acquireRelease(promise(() => startMockSlack()), (started) => sync(() => started.close()))
+  const store = try acquireRelease(
+    sync(() => tempStore({
+      version: 1,
+      teams: 1,
+      accounts: [{ team: 1, teamId: "T1", teamName: "Acme", userId: "UOWNER", userName: "ana", credential: 1, access: "xoxp-old", refresh: "xoxe-r0", expiresAt: 1000 }],
+      muted: [],
+    })),
+    (created) => sync(() => cleanupDir(created.dir)),
+  )
+  const changes: SlackAccountChange[] = []
+  const web = { api: server.api, authorize: "http://127.0.0.1/authorize", http: FetchHttpClient.layer }
+  const accounts = try slackUserAccounts({
+    web,
+    file: store.file,
+    settings: () => ({ clientId: "client-1", redirectUri: "http://127.0.0.1/cb" }),
+    changed: (change) => sync(() => { changes.push(change) }),
+  })
+  const workspaces = slackWorkspaces(web, accounts)
+
+  const firstToken = try accounts.withToken("T1", (account) => effect { return Redacted.value(account.token) })
+  const afterFirst = try accounts.get("T1")
+  const secondToken = try accounts.withToken("T1", (account) => effect { return Redacted.value(account.token) })
+  const refreshesAfterTwoCalls = try sync(() => server.refreshCalls())
+
+  const foundById = try workspaces.users("T1", "UBOB")
+  const foundByLowerId = try workspaces.users("T1", "ubob")
+
+  let retryAttempt = 0
+  const retryResult = accounts.withToken("T1", () => effect {
+    retryAttempt += 1
+    if (retryAttempt === 1) throw new SlackTokenExpired({ code: "token_expired" })
+    throw new SlackTokenEnded({ code: "token_revoked" })
+  }) catch (err) => err._tag
+
+  const remainingAccounts = try accounts.list()
+
+  assert.deepStrictEqual(
+    {
+      firstToken,
+      secondToken,
+      expiresAtAfterRotation: afterFirst.expiresAt,
+      refreshesAfterTwoCalls,
+      foundById: foundById.map((user) => user.id),
+      foundByLowerId: foundByLowerId.map((user) => user.id),
+      retryResult,
+      remainingAccountCount: remainingAccounts.length,
+      endedChanges: changes.flatMap((change) => change.kind === "ended" ? [change.code] : []),
+    },
+    {
+      firstToken: "xoxp-rotated-1",
+      secondToken: "xoxp-rotated-1",
+      expiresAtAfterRotation: undefined,
+      refreshesAfterTwoCalls: 1,
+      foundById: ["UBOB"],
+      foundByLowerId: ["UBOB"],
+      retryResult: "SlackTokenEnded",
+      remainingAccountCount: 0,
+      endedChanges: ["token_revoked"],
+    },
+  )
+}))

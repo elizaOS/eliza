@@ -337,7 +337,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     },
     users: effect (accountId, query) => {
       const wanted = query.trim().toLowerCase()
-      return [...(try directory(accountId)).values()].filter((user) => wanted === "" || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted)).slice(0, 50)
+      return [...(try directory(accountId)).values()].filter((user) => wanted === "" || user.id.toLowerCase() === wanted || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted)).slice(0, 50)
     },
     userName: nameOf,
     openDirect: (accountId, user) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.open", { users: user }, Opened), (opened) => opened.channel.id)),
