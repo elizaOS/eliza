@@ -1,20 +1,20 @@
 # Telegram notices
 
-While the owner's account is signed in, the agent keeps Telegram's update loop: it catches up on what it missed, then follows each update as it arrives. A new incoming message becomes a notice through the agent's notifications, unless it is the owner's own, its chat is muted, archived or a read-only broadcast, or it is in the chat the owner has open on the device. The first catch-up after the loop starts only sets the baseline, so nothing older than the loop is announced. Opening or reading a chat withdraws its notice, and signing out or losing permission to post withdraws them all.
+While the owner's account is signed in, the agent keeps Telegram's update loop: it catches up on what it missed, then follows each update as it arrives. A new incoming message becomes a notice through the agent's notifications, unless it is the owner's own, its chat is muted, archived or a read-only broadcast, or it is in the chat the owner has open on the device. The first catch-up after a sign-in only sets the baseline, so nothing older than the account's first loop is announced; after a restart the agent keeps Telegram's update state and announces what arrived while it was down. The device reports the chat it has open, and repeats the report while the chat stays open; a report not repeated for five minutes lapses, so a device that closed without saying so never silences a chat for long. Opening or reading a chat withdraws its notice, and signing out or losing permission to post withdraws them all.
 
 ## Story: Hear about new Telegram messages without noise
 
 > As the owner, I want a notice for each new Telegram message that arrives while my account is signed in to the agent, never for my own messages, muted or archived chats, read-only channels or the chat I am already looking at, and I want reading a chat or signing out to clear its notices.
 
-### Watching holds whether the loop runs and notices may post, the baseline, the chat open on the device, the muted and archived chats, the chats with a notice up, and the count of notices posted
+### Watching holds whether the loop runs and notices may post, the baseline, the chat open on the device and until when its report holds, the muted and archived chats, the chats with a notice up, and the count of notices posted
 
-A chat is named by its peer key, such as `user:42` or `channel:7`; the empty key is no chat.
+A chat is named by its peer key, such as `user:42` or `channel:7`; the empty key is no chat. Times are the agent's clock in milliseconds.
 
 ```quint
 type ChatKind = DirectMessage | GroupChat | Supergroup | BroadcastChannel
 type Incoming = { chat: str, message: int, kind: ChatKind, isOwn: bool, mentioned: bool }
 type Notices = {
-  syncing: bool, notifyAllowed: bool, since: int, frontChat: str,
+  syncing: bool, notifyAllowed: bool, since: int, frontChat: str, frontUntil: int,
   muted: Set[str], archived: Set[str], upChats: Set[str], posts: int,
 }
 
@@ -22,11 +22,14 @@ type Effect = PostNotice({ chat: str, message: int }) | WithdrawChat({ chat: str
 type Noticed = { state: Notices, out: List[Effect] }
 
 pure val initial: Notices = {
-  syncing: false, notifyAllowed: false, since: 0, frontChat: "",
+  syncing: false, notifyAllowed: false, since: 0, frontChat: "", frontUntil: 0,
   muted: Set(), archived: Set(), upChats: Set(), posts: 0,
 }
 
+pure val frontHold = 300000
+
 pure val pointValues = Set(1, 2, 3)
+pure val nowValues = Set(1, 400000)
 pure val chatValues = Set("", "user:1", "chat:2")
 pure val incomingValues = Set(
   { chat: "user:1", message: 1, kind: DirectMessage, isOwn: false, mentioned: false },
@@ -59,6 +62,12 @@ pure def lawSuppressedMessagesNeverNotify(chat: str, kind: ChatKind, mentioned: 
 ```quint
 pure def watching(s: Notices): bool = s.syncing and s.notifyAllowed
 
+pure def openChat(s: Notices, now: int): str = if (now < s.frontUntil) s.frontChat else ""
+
+pure def mayNotify(s: Notices, incoming: Incoming, now: int): bool =
+  watching(s) and incoming.message > 0
+    and shouldNotify(incoming.isOwn, false, false, openChat(s, now), incoming.chat, incoming.kind, incoming.mentioned)
+
 pure def canSyncChanged(s: Notices, syncing: bool, notifyAllowed: bool): bool =
   syncing != s.syncing or notifyAllowed != s.notifyAllowed
 
@@ -80,29 +89,34 @@ pure def chatSettingsChanged(s: Notices, chat: str, isMuted: bool, isArchived: b
 
 ### The first catch-up sets the baseline quietly, and each later update moves it forward and posts only an eligible message
 
+The agent asks for a chat's mute and archive settings only for a message that `mayNotify` says could post.
+
 ```quint
 pure def canCaughtUp(s: Notices, point: int): bool = s.syncing and s.since == 0 and point >= 1
 
 pure def caughtUp(s: Notices, point: int): Notices = { ...s, since: point }
 
-pure def canArrived(s: Notices, point: int, incoming: Incoming): bool =
-  s.syncing and s.since != 0 and point >= s.since and incoming.message >= 0
+pure def canArrived(s: Notices, point: int, incoming: Incoming, now: int): bool =
+  s.syncing and s.since != 0 and point >= s.since and incoming.message >= 0 and now >= 0
 
-pure def arrived(s: Notices, point: int, incoming: Incoming): Noticed =
-  val eligible = watching(s) and incoming.message > 0
-    and shouldNotify(incoming.isOwn, s.muted.contains(incoming.chat), s.archived.contains(incoming.chat), s.frontChat, incoming.chat, incoming.kind, incoming.mentioned)
+pure def arrived(s: Notices, point: int, incoming: Incoming, now: int): Noticed =
+  val front = openChat(s, now)
+  val eligible = mayNotify(s, incoming, now) and not(s.muted.contains(incoming.chat)) and not(s.archived.contains(incoming.chat))
+  val advanced = { ...s, since: point, frontChat: front, frontUntil: if (front == "") 0 else s.frontUntil }
   if (eligible)
-    { state: { ...s, since: point, upChats: s.upChats.union(Set(incoming.chat)), posts: s.posts + 1 }, out: List(PostNotice({ chat: incoming.chat, message: incoming.message })) }
-  else { state: { ...s, since: point }, out: List() }
+    { state: { ...advanced, upChats: s.upChats.union(Set(incoming.chat)), posts: s.posts + 1 }, out: List(PostNotice({ chat: incoming.chat, message: incoming.message })) }
+  else { state: advanced, out: List() }
 ```
 
-### The chat the owner opens on the device, or reads, has its notice withdrawn
+### The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes
+
+Reporting the same chat again renews its hold.
 
 ```quint
-pure def canFrontChatChanged(s: Notices, chat: str): bool = s.syncing and chat != s.frontChat
+pure def canFrontChatChanged(s: Notices, chat: str, now: int): bool = s.syncing and now >= 0
 
-pure def frontChatChanged(s: Notices, chat: str): Noticed =
-  { state: { ...s, frontChat: chat, upChats: s.upChats.exclude(Set(chat)) }, out: if (chat != "") List(WithdrawChat({ chat: chat })) else List() }
+pure def frontChatChanged(s: Notices, chat: str, now: int): Noticed =
+  { state: { ...s, frontChat: chat, frontUntil: if (chat != "") now + frontHold else 0, upChats: s.upChats.exclude(Set(chat)) }, out: if (chat != "") List(WithdrawChat({ chat: chat })) else List() }
 
 pure def canChatRead(s: Notices, chat: str): bool = s.syncing and chat != ""
 
@@ -116,13 +130,16 @@ pure def chatRead(s: Notices, chat: str): Noticed =
 pure def alwaysNoticesConsistent(s: Notices): bool =
   s.since >= 0 and s.posts >= 0
     and (not(watching(s)) implies s.upChats.size() == 0)
+    and (s.frontChat != "" implies not(s.upChats.contains(s.frontChat)))
+    and (s.frontChat == "" implies s.frontUntil == 0)
     and (not(s.syncing) implies (s.since == 0 and s.frontChat == "" and s.muted.size() == 0 and s.archived.size() == 0))
 
 pure def stepNoNoticeBeforeBaselineOrSuppressed(before: Notices, via: str, after: Notices, out: List[Effect]): bool =
   out.every(e => match e {
     | PostNotice(p) =>
       via == "arrived" and before.since != 0 and watching(before)
-        and p.chat != "" and p.message > 0 and p.chat != before.frontChat
+        and p.chat != "" and p.message > 0 and p.chat != after.frontChat and after.upChats.contains(p.chat)
+        and (after.frontChat == "" or after.frontChat == before.frontChat)
         and not(before.muted.contains(p.chat)) and not(before.archived.contains(p.chat))
     | _ => true
   })

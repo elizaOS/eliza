@@ -1,0 +1,80 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/chats.md, "Each cursor is spent by the page it loads and never asked again"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
+import { attention, enabled, initial, machineOver, type Attention, type ChatList, type Effect as ListEffect, type Event as ListEvent, type Failure, type Filter, type ListAnswer } from "../gen/telegram__chats.effect.vibe"
+import type { TelegramAccountClient, TelegramAccountFailure } from "./client.vibe"
+import type { ChatFilter, Folder, TelegramChat } from "./wire.schema.vibe"
+
+export interface ChatListView {
+  readonly state: ChatList
+  readonly chats: readonly TelegramChat[]
+  readonly folders: readonly Folder[]
+  readonly attention: Attention
+}
+
+export interface ChatListScreen {
+  can(event: ListEvent): boolean!!
+  send(event: ListEvent): boolean!!
+  view(): ChatListView!!
+}
+
+const filters: Readonly<Record<Filter, ChatFilter>> = {
+  AllChats: "all", UnreadChats: "unread", PersonalChats: "personal", GroupChats: "groups", ChannelChats: "channels", ArchivedChats: "archived", FolderChats: "folder",
+}
+
+export function failureOf(failure: TelegramAccountFailure): Failure {
+  switch (failure._tag) {
+    case "TelegramAccountUnreachable": return "Offline"
+    case "TelegramAccountRefused": return failure.code === "TELEGRAM_SIGNED_OUT" ? "Revoked" : "Unreachable"
+    case "TelegramAccountInvalid": return "Unreachable"
+  }
+}
+
+export effect function chatListScreen(client: TelegramAccountClient, limit = 25): ChatListScreen!! {
+  const kept = try Ref.make(initial)
+  const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const rows = try Ref.make<readonly TelegramChat[]>([])
+  const folders = try Ref.make<readonly Folder[]>([])
+
+  effect function read(effect: Extract<ListEffect, { tag: "ReadChats" }>): void!! {
+    const page = client.chats({ filter: filters[effect.tab], folderId: effect.folderId, query: effect.query, cursor: effect.cursor, limit }) catch (failure) => ({ failed: failureOf(failure) })
+    const answer: ListAnswer = "failed" in page
+      ? { tag: "ListErr", failure: page.failed }
+      : { tag: "ListOk", found: page.found, following: page.cursor, unread: page.unread, mentions: page.mentions, now: page.now }
+    const taken = machine.send({ type: "listed", ticket: effect.ticket, answer }) catch () => undefined
+    if (taken === undefined) return
+    if ("failed" in page) {
+      if (taken.state.failure === "Revoked") try Ref.set(rows, [])
+      return
+    }
+    try Ref.update(rows, (shown) => effect.cursor === "" ? page.chats : [...shown, ...page.chats])
+    try Ref.set(folders, page.folders)
+  }
+
+  effect function mute(effect: Extract<ListEffect, { tag: "SetMute" }>): void!! {
+    const answer = client.mute(effect.chat, effect.muted) catch () => ({ outcome: "unknown" as const, chat: effect.chat, muteUntil: 0 })
+    const taken = machine.send({ type: "muteAnswered", id: effect.id, chat: effect.chat, muted: effect.muted, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }) catch () => undefined
+    if (taken !== undefined && answer.outcome === "delivered") try Ref.update(rows, (shown) => shown.map((row) => row.chat === effect.chat ? { ...row, muteUntil: answer.muteUntil } : row))
+  }
+
+  return {
+    effect can(event) {
+      return enabled(try machine.get(), event)
+    },
+    effect send(event) {
+      const moved = machine.send(event) catch () => undefined
+      if (moved === undefined) return false
+      if (moved.state.credentialRev === 0) {
+        try Ref.set(rows, [])
+        try Ref.set(folders, [])
+      }
+      for (const effect of moved.out) {
+        if (effect.tag === "ReadChats") try read(effect)
+        else try mute(effect)
+      }
+      return true
+    },
+    effect view() {
+      const state = try machine.get()
+      return { state, chats: try Ref.get(rows), folders: try Ref.get(folders), attention: attention(state) }
+    },
+  }
+}

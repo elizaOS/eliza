@@ -6,6 +6,7 @@ import {
 
 export const telegramAccountRoot = "/api/telegram/account"
 export const telegramAccountEvent = "telegram:account"
+export const telegramAccountFeed = "module"
 
 export interface TelegramAccountReply {
   readonly status: number
@@ -102,10 +103,13 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
   }
 }
 
-export function readAccountEvent(payload: unknown): AccountEvent | undefined {
-  return Option.getOrUndefined(Schema.decodeUnknownOption(AccountEventWire)(payload))
+const ModuleFrame = Schema.Struct({ stream: Schema.Literal(telegramAccountEvent), payload: Schema.Unknown })
+
+export function readAccountEvent(frame: unknown): AccountEvent | undefined {
+  const event = Schema.decodeUnknownOption(ModuleFrame)(frame)
+  return Option.isSome(event) ? Option.getOrUndefined(Schema.decodeUnknownOption(AccountEventWire)(event.value.payload)) : undefined
 }
 
 export function telegramChatDeepLink(chat: string): string {
-  return `eliza://telegram/chats/${encodeURIComponent(chat)}`
+  return `/telegram/chats/${chat}`
 }

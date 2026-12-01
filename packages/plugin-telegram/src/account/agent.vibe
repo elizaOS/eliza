@@ -166,12 +166,16 @@ function messageLine(message: TelegramMessage): string {
 }
 
 const peerKey = /^(?:user|chat|channel):[1-9][0-9]{0,15}$/
+const addressed = /^(?:@[A-Za-z][A-Za-z0-9_]{3,31}|\+?[0-9][0-9 ()-]{4,22})$/
 
 export type Found = { readonly kind: "found"; readonly chat: TelegramChat | { readonly chat: string; readonly title: string; readonly canPost: boolean } } | { readonly kind: "none" } | { readonly kind: "several"; readonly titles: readonly string[] }
 
 export effect function findChat(account: TelegramAccount, name: string): Found!TelegramAccountRefused {
   if (peerKey.test(name)) {
-    const known = try account.chat(name)
+    const known = account.chat(name) catch effect (failure) => {
+      if (failure.code === "PEER_ID_INVALID") return undefined
+      throw failure
+    }
     return known === undefined ? { kind: "none" } : { kind: "found", chat: known }
   }
   const asked = name.replace(/^@/, "").toLowerCase()
@@ -181,11 +185,18 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
   if (exact.length > 1) return { kind: "several", titles: exact.map((chat) => chat.title) }
   if (page.chats.length === 1) return { kind: "found", chat: page.chats[0] }
   if (page.chats.length > 1) return { kind: "several", titles: page.chats.slice(0, 5).map((chat) => chat.title) }
+  if (!addressed.test(name)) return { kind: "none" }
   const person = try account.resolve(name)
   return person === undefined ? { kind: "none" } : { kind: "found", chat: { chat: person.chat, title: [person.person.firstName, person.person.lastName].filter(Boolean).join(" "), canPost: true } }
 }
 
-const unavailable = (code: string) => refused(code === "TELEGRAM_SIGNED_OUT" ? "Telegram is not signed in. Sign in to Telegram on the phone, then ask again." : "Telegram could not be reached right now. Try again shortly.", code)
+function unavailableText(code: string): string {
+  if (code === "TELEGRAM_SIGNED_OUT") return "Telegram is not signed in. Sign in to Telegram on the phone, then ask again."
+  if (code === "UNREACHABLE" || code === "TELEGRAM_FLOOD_WAIT") return "Telegram could not be reached right now. Try again shortly."
+  return "Telegram refused that request."
+}
+
+const unavailable = (code: string) => refused(unavailableText(code), code)
 
 effect function findOrRefuse(account: TelegramAccount, name: string): ({ readonly chat: string; readonly title: string; readonly canPost: boolean } | ActionResult)!! {
   if (name === "") return refused("Say which Telegram chat or person.", "missing-chat")
@@ -324,7 +335,7 @@ export function telegramAccountProvider(account: TelegramAccount): Provider {
       const page = account.chats({ filter: "unread", folderId: 0, query: "", cursor: "", limit: maxReadLimit }) catch () => undefined
       if (page === undefined) return { text: "Telegram is signed in; its unread counts could not be read right now.", values: { telegramSignedIn: true } }
       return {
-        text: `Telegram is signed in: ${page.chats.length} chats with unread messages (${page.unread} unread, ${page.mentions} mentions). Sends are proposed for the owner's approval on the phone.`,
+        text: `Telegram is signed in: ${page.chats.length}${page.cursor === "" ? "" : " or more"} recent chats with unread messages (${page.unread} unread, ${page.mentions} mentions). Sends are proposed for the owner's approval on the phone.`,
         values: { telegramSignedIn: true, telegramUnreadChats: page.chats.length, telegramUnread: page.unread, telegramMentions: page.mentions },
       }
     }),

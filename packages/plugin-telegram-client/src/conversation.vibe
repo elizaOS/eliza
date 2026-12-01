@@ -1,0 +1,105 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/conversation.md, "Only the newest read's answer is taken, and the chat is marked read only when its newest page is shown in front"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"
+import { enabled, initial, machineOver, type Conversation, type Effect as ConversationEffect, type Event as ConversationEvent } from "../gen/telegram__conversation.effect.vibe"
+import type { TelegramAccountClient, TelegramAccountFailure } from "./client.vibe"
+import type { Change, TelegramMessage } from "./wire.schema.vibe"
+
+export interface ConversationView {
+  readonly state: Conversation
+  readonly messages: readonly TelegramMessage[]
+  readonly told: Change | undefined
+}
+
+export interface ConversationScreen {
+  can(event: ConversationEvent): boolean!!
+  send(event: ConversationEvent): boolean!!
+  view(): ConversationView!!
+}
+
+type Changing = Exclude<ConversationEffect, { tag: "ReadMessages" } | { tag: "MarkRead" }>
+
+function failedChange(failure: TelegramAccountFailure): Change {
+  return failure._tag === "TelegramAccountRefused" ? { outcome: "not-delivered", reason: failure.code } : { outcome: "unknown" }
+}
+
+function shownAfter(rows: readonly TelegramMessage[], effect: Changing, change: Change): readonly TelegramMessage[] {
+  if (change.outcome !== "delivered") return rows
+  const message = change.message
+  switch (effect.tag) {
+    case "SendMessage": return message === undefined ? rows : [message, ...rows]
+    case "DeleteMessage": return rows.filter((row) => row.id !== effect.msg)
+    case "EditMessage":
+    case "ReactMessage": return message === undefined ? rows : rows.map((row) => row.id === message.id ? message : row)
+  }
+}
+
+export effect function conversationScreen(client: TelegramAccountClient): ConversationScreen!! {
+  const session = [try Random.nextIntBetween(0, 2 ** 31), try Random.nextIntBetween(0, 2 ** 31), try Random.nextIntBetween(0, 2 ** 31)].map((part) => part.toString(36)).join("-")
+  const kept = try Ref.make(initial)
+  const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const rows = try Ref.make<readonly TelegramMessage[]>([])
+  const told = try Ref.make<Change | undefined>(undefined)
+
+  effect function report(chat: string): void!! {
+    client.front(chat) catch () => undefined
+  }
+
+  effect function change(effect: Changing): Change!TelegramAccountFailure {
+    switch (effect.tag) {
+      case "SendMessage": return try client.send(effect.chat, effect.text, `${session}:${effect.chat}:${effect.id}`, effect.replyTo > 0 ? effect.replyTo : undefined)
+      case "EditMessage": return try client.edit(effect.chat, effect.msg, effect.text)
+      case "DeleteMessage": return try client.remove(effect.chat, [effect.msg])
+      case "ReactMessage": return try client.react(effect.chat, effect.msg, effect.emoji)
+    }
+  }
+
+  effect function carry(effects: readonly ConversationEffect[]): void!! {
+    for (const effect of effects) {
+      switch (effect.tag) {
+        case "ReadMessages": {
+          const page = client.history(effect.chat, effect.cursor) catch () => undefined
+          const answer = page === undefined
+            ? { type: "pageRead" as const, ticket: effect.ticket, ok: false, following: "", unread: 0, upTo: 0 }
+            : { type: "pageRead" as const, ticket: effect.ticket, ok: true, following: page.cursor, unread: page.unread, upTo: page.messages[0]?.id ?? 0 }
+          const taken = machine.send(answer) catch () => undefined
+          if (taken === undefined || page === undefined) break
+          try Ref.update(rows, (shown) => effect.cursor === "" ? page.messages : [...shown, ...page.messages])
+          if (effect.cursor === "" && taken.state.front) try report(effect.chat)
+          try carry(taken.out)
+          break
+        }
+        case "MarkRead":
+          client.markRead(effect.chat, effect.upTo) catch () => undefined
+          break
+        default: {
+          const answer = change(effect) catch (failure) => failedChange(failure)
+          const taken = machine.send({ type: "changeAnswered", id: effect.id, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }) catch () => undefined
+          if (taken === undefined) break
+          try Ref.set(told, answer)
+          try Ref.update(rows, (shown) => shownAfter(shown, effect, answer))
+        }
+      }
+    }
+  }
+
+  return {
+    effect can(event) {
+      return enabled(try machine.get(), event)
+    },
+    effect send(event) {
+      const before = try machine.get()
+      const moved = machine.send(event) catch () => undefined
+      if (moved === undefined) return false
+      if (moved.state.chat !== before.chat) {
+        try Ref.set(rows, [])
+        try Ref.set(told, undefined)
+      }
+      if (before.front && before.chat !== "" && (!moved.state.front || moved.state.chat !== before.chat)) try report("")
+      if (moved.state.front && moved.state.chat !== "" && (!before.front || moved.state.chat !== before.chat)) try report(moved.state.chat)
+      try carry(moved.out)
+      return true
+    },
+    effect view() {
+      return { state: try machine.get(), messages: try Ref.get(rows), told: try Ref.get(told) }
+    },
+  }
+}

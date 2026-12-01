@@ -52,6 +52,8 @@ export interface TelegramUserApi {
   restore(session: string, signal: AbortSignal): Promise<SignInAnswer>
   logOut(): Promise<void>
   close(): Promise<void>
+  forget(): Promise<void>
+  trouble(cause: unknown): TelegramTrouble
   chats(query: DialogQuery, signal: AbortSignal): Promise<ChatPage>
   chat(chat: string, signal: AbortSignal): Promise<TelegramChat | undefined>
   history(chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<MessagePage>
@@ -65,7 +67,7 @@ export interface TelegramUserApi {
   mute(chat: string, muteUntil: number, signal: AbortSignal): Promise<number>
   resolve(name: string, signal: AbortSignal): Promise<{ readonly person: Person; readonly chat: string } | undefined>
   contacts(signal: AbortSignal): Promise<readonly Person[]>
-  catchUp(pts: number, signal: AbortSignal): Promise<CatchUp>
+  catchUp(signal: AbortSignal): Promise<CatchUp>
   listen(receive: (update: AccountUpdate) => void): Promise<() => void>
 }
 
@@ -75,6 +77,7 @@ export function troubleOf(cause: unknown): TelegramTrouble {
     const flood = /^FLOOD_WAIT_(\d+)$/.exec(cause.text)
     if (flood !== null) return { code: "FLOOD_WAIT", seconds: Number(flood[1]) }
     if (cause.text === "FLOOD_WAIT_%d") return { code: "FLOOD_WAIT", seconds }
+    if (cause.text === "TIMEOUT") return { code: "UNREACHABLE", seconds: 0 }
     return { code: cause.text, seconds: 0 }
   }
   if (typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string") return { code: cause.code, seconds: 0 }

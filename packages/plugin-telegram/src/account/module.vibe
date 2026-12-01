@@ -22,7 +22,7 @@ function setting(runtime: IAgentRuntime, key: string): string {
   return typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : ""
 }
 
-export function configuredTelegramApi(runtime: IAgentRuntime): TelegramUserApi | undefined {
+export function configuredTelegramApi(runtime: IAgentRuntime, keptFile: string): TelegramUserApi | undefined {
   const id = setting(runtime, "TELEGRAM_API_ID")
   const hash = setting(runtime, "TELEGRAM_API_HASH")
   if (!/^[1-9][0-9]{0,11}$/.test(id) || !/^[0-9a-f]{32}$/i.test(hash)) return undefined
@@ -30,6 +30,7 @@ export function configuredTelegramApi(runtime: IAgentRuntime): TelegramUserApi |
     apiId: Number(id), apiHash: hash,
     deviceModel: setting(runtime, "TELEGRAM_DEVICE_MODEL") || "elizaOS agent",
     appVersion: setting(runtime, "TELEGRAM_APP_VERSION") || "1.0",
+    keptFile,
   })
 }
 
@@ -66,9 +67,10 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
   return effect (context) => {
     const runtime = context.runtime
     const publish = (event: AccountEvent) => context.publishEvent?.(telegramAccountEvent, event)
+    const directory = `${options.stateDirectory ?? context.stateDirectory}/telegram`
     const account = try openTelegramAccount({
-      api: options.api ?? configuredTelegramApi(runtime),
-      sessionFile: `${options.stateDirectory ?? context.stateDirectory}/telegram/account-session`,
+      api: options.api ?? configuredTelegramApi(runtime, `${directory}/account-cache.json`),
+      sessionFile: `${directory}/account-session`,
       publish,
       notices: noticePort(runtime),
     })
@@ -81,7 +83,7 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
       const user = (try account.status()).user
       if (user === undefined) return
       const accountId = personalAccountId(user.id)
-      Effect.try(() => registerTelegramAccountConnector(runtime, account, agent, accountId)) catch () => undefined
+      Effect.try(() => registerTelegramAccountConnector(runtime, account, accountId)) catch () => undefined
       try Ref.set(registered, accountId)
     })
     const actions = telegramActions(account, agent)
@@ -94,7 +96,7 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
         contexts: [telegramContext.id],
         init: async (_config, started) => {
           started.contexts.tryRegister(telegramContext)
-          await runPromise(account.restore())
+          runFork(account.restore())
         },
         services: [accountServiceClass(account)],
         actions: [...actions],

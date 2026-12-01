@@ -1,12 +1,18 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
 import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat } from "@elizaos/plugin-telegram-client"
 import { initial as signedOut, machineOver as accountOver, type AuthOutcome, type Effect as AccountEffect, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
-import { initial as quiet, machineOver as noticesOver, type ChatKind, type Effect as NoticeEffect, type Incoming } from "../../gen/telegram__notices.effect.vibe"
-import { revokedCodes, troubleOf, type AccountUpdate, type IncomingUpdate, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
+import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Effect as NoticeEffect, type Incoming } from "../../gen/telegram__notices.effect.vibe"
+import { revokedCodes, type AccountUpdate, type IncomingUpdate, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 
 module files {
+  import { randomUUID } from "node:crypto"
   import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
   import { dirname } from "node:path"
+
+  /** @throws {never} */
+  export function freshRun(): string {
+    return randomUUID()
+  }
 
   export async function readSession(file: string): Promise<string | undefined> {
     try {
@@ -27,7 +33,7 @@ module files {
     await rm(file, { force: true })
   }
 }
-import { keepSession, readSession, wipeSession } from files
+import { freshRun, keepSession, readSession, wipeSession } from files
 
 export error TelegramCallFailed { code: string; seconds: number }
 export error TelegramAccountRefused { status: number; code: string; message: string }
@@ -71,6 +77,8 @@ interface Lobby {
 
 const forever = 2147483647
 const noticeLength = 200
+const settingsHold = 600_000
+const updatesHeld = 1024
 
 const notConfigured = new TelegramAccountRefused({ status: 503, code: "TELEGRAM_NOT_CONFIGURED", message: "Telegram user sign-in needs TELEGRAM_API_ID and TELEGRAM_API_HASH." })
 const notSignedIn = new TelegramAccountRefused({ status: 409, code: "TELEGRAM_SIGNED_OUT", message: "The Telegram account is not signed in." })
@@ -140,7 +148,7 @@ type Call = <A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>) 
 function callWith(api: TelegramUserApi | undefined): Call {
   return effect (run) => {
     if (api === undefined) throw new TelegramCallFailed({ code: "TELEGRAM_NOT_CONFIGURED", seconds: 0 })
-    return try tryPromise({ try: (signal) => run(api, signal), catch: (cause) => new TelegramCallFailed(troubleOf(cause)) })
+    return try tryPromise({ try: (signal) => run(api, signal), catch: (cause) => new TelegramCallFailed(api.trouble(cause)) })
   }
 }
 
@@ -153,14 +161,45 @@ interface Updates {
   stop(): void!!
   read(chat: string): void!!
   front(chat: string): void!!
+  changed(chat: string): void!!
   close(): void!!
+}
+
+interface ChatSettings {
+  readonly title: string
+  readonly kind: ChatKind
+  readonly muteUntil: number
+  readonly archived: boolean
+  readonly at: number
 }
 
 effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRev: number) => void!!, current: (credentialRev: number) => boolean!!, listeners: ReadonlyArray<(signedIn: boolean) => void!!>): Updates!! {
   const watched = try Ref.make(quiet)
   const notices = try noticesOver(() => Ref.get(watched), (next) => Ref.set(watched, next))
   const loop = try Ref.make<Fiber.Fiber<void, never> | undefined>(undefined)
+  const settings = try Ref.make<ReadonlyMap<string, ChatSettings>>(new Map())
   const publish = (event: AccountEvent) => publishTo(host, event)
+
+  const allowed = () => host.notices !== undefined && host.notices.available()
+
+  effect function permitted(): void!! {
+    const state = try notices.get()
+    if (state.syncing && state.notifyAllowed !== allowed()) try setSyncing(true)
+  }
+
+  effect function settingsOf(chat: string, now: number): (ChatSettings | undefined)!! {
+    const known = (try Ref.get(settings)).get(chat)
+    if (known !== undefined && now - known.at < settingsHold) return known
+    const found = call((api, signal) => api.chat(chat, signal)) catch () => undefined
+    if (found === undefined) return known
+    const fresh: ChatSettings = { title: found.title, kind: kindOfChat[found.kind] ?? "DirectMessage", muteUntil: found.muteUntil, archived: found.archived, at: now }
+    try Ref.update(settings, (map) => new Map([...map, [chat, fresh]]))
+    return fresh
+  }
+
+  effect function forgetSettings(chat: string): void!! {
+    try Ref.update(settings, (map) => chat === "" ? new Map() : new Map([...map].filter(([key]) => key !== chat)))
+  }
 
   effect function notice(effects: readonly NoticeEffect[], title: string, body: string): void!! {
     const port = host.notices
@@ -182,20 +221,27 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
 
   effect function setSyncing(syncing: boolean): void!! {
     const before = try notices.get()
-    const moved = notices.send({ type: "syncChanged", syncing, notifyAllowed: syncing && host.notices !== undefined && host.notices.available() }) catch () => undefined
+    const moved = notices.send({ type: "syncChanged", syncing, notifyAllowed: syncing && allowed() }) catch () => undefined
     if (moved !== undefined && moved.out.some((effect) => effect.tag === "WithdrawAll")) try quieten(before.upChats)
+  }
+
+  effect function setSession(syncing: boolean): void!! {
+    try setSyncing(syncing)
+    if (!syncing) try Ref.set(settings, new Map())
     for (const listener of listeners) try listener(syncing)
   }
 
   effect function arrived(update: IncomingUpdate): void!! {
     const message = update.message
+    const now = try Clock.currentTimeMillis
+    try permitted()
     const state = try notices.get()
     const point = Math.max(update.pts, state.since)
-    const nowSeconds = Math.floor((try Clock.currentTimeMillis) / 1000)
-    const chat = message.out ? undefined : (call((api, signal) => api.chat(message.chat, signal)) catch () => undefined)
-    if (chat !== undefined) notices.send({ type: "chatSettingsChanged", chat: message.chat, isMuted: chat.muteUntil > nowSeconds, isArchived: chat.archived }) catch () => undefined
-    const incoming: Incoming = { chat: message.chat, message: message.id, kind: kindOfChat[chat?.kind ?? update.kind] ?? "DirectMessage", isOwn: message.out, mentioned: message.mentioned }
-    const moved = notices.send({ type: "arrived", point, incoming }) catch () => undefined
+    const asked: Incoming = { chat: message.chat, message: message.id, kind: kindOfChat[update.kind] ?? "DirectMessage", isOwn: message.out, mentioned: message.mentioned }
+    const chat = mayNotify(state, asked, now) ? try settingsOf(message.chat, now) : undefined
+    if (chat !== undefined) notices.send({ type: "chatSettingsChanged", chat: message.chat, isMuted: chat.muteUntil > Math.floor(now / 1000), isArchived: chat.archived }) catch () => undefined
+    const incoming: Incoming = { ...asked, kind: chat?.kind ?? asked.kind }
+    const moved = notices.send({ type: "arrived", point, incoming, now }) catch () => undefined
     if (moved !== undefined) try notice(moved.out, chat?.title ?? message.fromName ?? "Telegram", message.text === "" ? "New message" : message.text)
     try publish({ kind: "messages", chat: message.chat })
     try publish({ kind: "chats" })
@@ -205,7 +251,8 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     switch (update.kind) {
       case "message": try arrived(update.update); return
       case "changed":
-        try publish({ kind: "messages", chat: update.chat })
+        try forgetSettings(update.chat)
+        if (update.chat !== "") try publish({ kind: "messages", chat: update.chat })
         try publish({ kind: "chats" })
         return
       case "read": {
@@ -218,15 +265,15 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
   }
 
   effect function attach(queue: Queue.Queue<AccountUpdate>): (() => void)!TelegramCallFailed {
-    const caught = try call((api, signal) => api.catchUp(0, signal))
+    const caught = try call((api, signal) => api.catchUp(signal))
     notices.send({ type: "caughtUp", point: Math.max(1, caught.pts) }) catch () => undefined
     return try call((api) => api.listen((update) => { Queue.offerUnsafe(queue, update) }))
   }
 
   effect function startSync(credentialRev: number): void!! {
     if (!try current(credentialRev)) return
-    try setSyncing(true)
-    const queue = try Queue.unbounded<AccountUpdate>()
+    try setSession(true)
+    const queue = try Queue.sliding<AccountUpdate>(updatesHeld)
     const attached = attach(queue) catch (failure) => ({ failed: failure })
     if (isFailed(attached)) {
       if (revokedCodes.has(attached.failed.code)) try revoke(credentialRev)
@@ -244,7 +291,7 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
   effect function stopSync(): void!! {
     const fiber = try Ref.getAndSet(loop, undefined)
     if (fiber !== undefined) try Fiber.interrupt(fiber)
-    try setSyncing(false)
+    try setSession(false)
   }
 
   return {
@@ -256,9 +303,10 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
       try publish({ kind: "chats" })
     },
     effect front(chat) {
-      const moved = notices.send({ type: "frontChatChanged", chat }) catch () => undefined
+      const moved = notices.send({ type: "frontChatChanged", chat, now: try Clock.currentTimeMillis }) catch () => undefined
       if (moved !== undefined) try notice(moved.out, "", "")
     },
+    changed: forgetSettings,
     effect close() {
       const fiber = try Ref.getAndSet(loop, undefined)
       if (fiber !== undefined) try Fiber.interrupt(fiber)
@@ -281,6 +329,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     const state = try account.get()
     return state.stage === "Authenticated" && state.credentialRev === credentialRev
   }
+  const run = freshRun()
 
   effect function needApi(): TelegramUserApi!TelegramAccountRefused {
     if (api === undefined) throw notConfigured
@@ -372,6 +421,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           try (sessionFiles.withPermits(1)(effect {
             if ((try account.get()).credentialRev !== effect.credentialRev) return
             tryPromise(() => wipeSession(host.sessionFile)) catch () => undefined
+            if (!effects.some((next) => next.tag === "LogOutRemote")) call((api) => api.forget()) catch () => undefined
             if ((try account.get()).credentialRev !== effect.credentialRev) return
             try Ref.set(user, undefined)
             try Ref.set(lobby, {})
@@ -418,7 +468,8 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         throw notSignedIn
       }
       if (floodCodes.has(failure.code)) throw new TelegramAccountRefused({ status: 429, code: "TELEGRAM_FLOOD_WAIT", message: `Telegram asks to wait ${failure.seconds} seconds.` })
-      throw new TelegramAccountRefused({ status: failure.code === "UNREACHABLE" ? 503 : 400, code: failure.code, message: "Telegram refused the request." })
+      if (failure.code === "PEER_ID_INVALID") throw new TelegramAccountRefused({ status: 404, code: failure.code, message: "Telegram does not know that chat." })
+      throw new TelegramAccountRefused({ status: failure.code === "UNREACHABLE" ? 503 : 400, code: failure.code, message: failure.code === "UNREACHABLE" ? "Telegram could not be reached." : "Telegram refused the request." })
     })
   }
 
@@ -487,7 +538,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     effect send(chat, text, key, replyTo) {
       const target = try guarded((api, signal) => api.chat(chat, signal))
       if (target !== undefined && !target.canPost) return { outcome: "not-delivered", reason: "TELEGRAM_READ_ONLY_CHAT" } satisfies Change
-      const sent = try changed((api, signal) => api.send(chat, text, key, replyTo, signal), chat)
+      const sent = try changed((api, signal) => api.send(chat, text, `${run}:${key}`, replyTo, signal), chat)
       return isFailed(sent) ? outcomeOf(sent.failed) : { outcome: "delivered", message: sent }
     },
     effect findSent(chat, text, after) {
@@ -512,6 +563,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     },
     effect mute(chat, muted) {
       const until = try changed((api, signal) => api.mute(chat, muted ? forever : 0, signal), chat)
+      try updates.changed(chat)
       if (isFailed(until)) return { outcome: until.failed.code === "UNREACHABLE" ? "unknown" : "not-delivered", chat, muteUntil: 0 } satisfies Muted
       return { outcome: "delivered", chat, muteUntil: until } satisfies Muted
     },

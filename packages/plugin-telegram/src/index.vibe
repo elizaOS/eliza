@@ -173,4 +173,4 @@ export {
   telegramAccountProviderName, telegramContext, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName,
 } from "./account/agent.vibe"
 export { mtcuteTelegram, type TelegramApp } from "./account/mtproto.vibe"
-export type { AccountUpdate, CatchUp, DialogQuery, IncomingUpdate, QrAnswer, SentCode, SignInAnswer, TelegramUserApi } from "./account/api.vibe"
+export { troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type IncomingUpdate, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./account/api.vibe"

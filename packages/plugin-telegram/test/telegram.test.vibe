@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import type { ModuleContext } from "@elizaos/agent-host"
-import { telegramAccountClient, telegramAccountEvent, type AccountEvent, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
+import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { telegramAccountModuleWith, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
@@ -27,6 +27,7 @@ const stories = {
   agent: 'spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"',
   notices: 'spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"',
   chats: 'spec/telegram/chats.md, "Story: Browse and search my Telegram chats"',
+  conversation: 'spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"',
 }
 
 interface Agent {
@@ -37,13 +38,16 @@ interface Agent {
   readonly connectors: Map<string, MessageConnectorRegistration>
   act(name: string, parameters: Record<string, unknown>): Promise<ActionResult>
   offered(): Promise<readonly boolean[]>
+  noticesReady(): void
+  settled(): Promise<Status>
   stop(): Promise<void>
 }
 
 const names = [telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName]
 const turn = { content: { text: "" } } as Memory
 
-async function startAgent(stateDirectory: string, fake: FakeTelegram): Promise<Agent> {
+async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLate = false): Promise<Agent> {
+  let noticesUp = !noticesLate
   const events: AccountEvent[] = []
   const posted: NotificationInput[] = []
   const withdrawn: string[] = []
@@ -51,7 +55,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram): Promise<A
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: () => undefined,
-    getService: (type: string) => type === NotificationService.serviceType ? notices : null,
+    getService: (type: string) => type === NotificationService.serviceType && noticesUp ? notices : null,
     registerMessageConnector: (registration: MessageConnectorRegistration) => { connectors.set(registration.accountId ?? "", registration) },
     unregisterMessageConnector: (_source: string, accountId?: string) => connectors.delete(accountId ?? ""),
     contexts: { tryRegister: () => undefined },
@@ -90,6 +94,15 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram): Promise<A
       return (await action!.handler(runtime, turn, undefined, { parameters } as never)) as ActionResult
     },
     offered: () => Promise.all(names.map(async (name) => (await actions.find((a) => a.name === name)?.validate(runtime, turn)) === true)),
+    noticesReady() { noticesUp = true },
+    async settled() {
+      let shown = await run(phone.status())
+      for (let tries = 0; tries < 300 && shown.auth.work !== "Idle"; tries += 1) {
+        await runPromise(sleep("10 millis"))
+        shown = await run(phone.status())
+      }
+      return shown
+    },
     async stop() {
       for (const kind of plugin.services ?? []) await (await kind.start(runtime)).stop()
     },
@@ -121,7 +134,7 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
   }), sync(() => forget(dir)))
 })
 
-it.live(`Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (${stories.signIn}; ${stories.agent}; ${stories.notices}; ${stories.chats})`, () => effect {
+it.live(`Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (${stories.signIn}; ${stories.agent}; ${stories.notices}; ${stories.chats}; ${stories.conversation})`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
@@ -138,7 +151,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([signed.auth.stage, signed.user?.id, JSON.stringify(signed).includes("fake-session")], ["Authenticated", 1001, false])
     assert.strictEqual(sessionMode(dir), 0o600)
     assert.deepStrictEqual([...agent.connectors.keys()], ["1001:personal"])
-    assert.deepStrictEqual(agent.connectors.get("1001:personal")?.capabilities, ["send_message", "read_messages", "search_messages"])
+    assert.deepStrictEqual([agent.connectors.get("1001:personal")?.capabilities, agent.connectors.get("1001:personal")?.sendHandler], [["read_messages", "search_messages"], undefined])
     assert.deepStrictEqual(await agent.offered(), [true, true, true, true])
 
     const unread = await run(phone.chats({ filter: "unread", limit: 10 }))
@@ -173,10 +186,38 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.strictEqual((await run(phone.approve(lost.id, lost.revision))).told, "Delivered")
     assert.strictEqual(fake.sent.filter((m) => m.text === "Bringing pie").length, 1)
 
+    const list = await runPromise(chatListScreen(phone, 2))
+    assert.isFalse(await runPromise(list.can({ type: "loadMore" })))
+    await runPromise(list.send({ type: "sessionChanged", credentialRev: signed.auth.credentialRev, signedIn: true }))
+    const firstPage = await runPromise(list.view())
+    assert.deepStrictEqual([firstPage.chats.map((chat) => chat.chat), firstPage.attention.standing, firstPage.folders.map((f) => f.title)], [["user:2001", "chat:3001"], "Ready", ["Work", "Friends"]])
+    while (await runPromise(list.can({ type: "loadMore" }))) await runPromise(list.send({ type: "loadMore" }))
+    const paged = await runPromise(list.view())
+    assert.deepStrictEqual([paged.chats.map((chat) => chat.chat), paged.state.pages, paged.state.spent.length], [["user:2001", "chat:3001", "channel:4001", "channel:4002", "user:777000"], 3, 2])
+    assert.isTrue(await runPromise(list.send({ type: "toggleMute", chat: "chat:3001", muted: true })))
+    assert.deepStrictEqual([(await runPromise(list.view())).state.mutedChats, await runPromise(list.can({ type: "toggleMute", chat: "chat:3001", muted: true }))], [["chat:3001"], false])
+    await runPromise(list.send({ type: "toggleMute", chat: "chat:3001", muted: false }))
+
+    const talk = await runPromise(conversationScreen(phone))
+    await runPromise(talk.send({ type: "sessionChanged", signedIn: true }))
+    await runPromise(talk.send({ type: "openChat", chat: "user:2001", kind: "DirectMessage", canPost: true, front: true }))
+    const opened = await runPromise(talk.view())
+    assert.deepStrictEqual([opened.messages[0]?.text, opened.state.unread, agent.withdrawn.includes("telegram:user:2001")], ["On my way", 0, true])
+    assert.strictEqual((await run(phone.chats({ filter: "unread" }))).chats.some((chat) => chat.chat === "user:2001"), false)
+    await runPromise(talk.send({ type: "send", text: "See you soon" }))
+    const told = await runPromise(talk.view())
+    assert.deepStrictEqual([told.told?.outcome, told.messages[0]?.text, fake.sent.at(-1)?.text], ["delivered", "See you soon", "See you soon"])
+    const mine = told.messages[0]!.id
+    assert.isFalse(await runPromise(talk.can({ type: "confirmDelete" })))
+    await runPromise(talk.send({ type: "askDelete", msg: mine }))
+    await runPromise(talk.send({ type: "confirmDelete" }))
+    assert.deepStrictEqual((await runPromise(talk.view())).messages.some((m) => m.id === mine), false)
+    await runPromise(talk.send({ type: "closeChat" }))
+
     const heard = (chat: string) => agent.events.filter((event) => event.kind === "messages" && event.chat === chat).length
     fake.deliver("user:2001", "Where are you?")
     await until(() => agent.posted.length === 1)
-    assert.deepStrictEqual(agent.posted.map((n) => [n.title, n.body, n.groupKey, n.deepLink]), [["Bo Chen", "Where are you?", "telegram:user:2001", "eliza://telegram/chats/user%3A2001"]])
+    assert.deepStrictEqual(agent.posted.map((n) => [n.title, n.body, n.groupKey, n.deepLink]), [["Bo Chen", "Where are you?", "telegram:user:2001", "/telegram/chats/user:2001"]])
     fake.deliver("channel:4002", "Version 3 is out.")
     fake.deliver("channel:4001", "Lunch at noon", { from: "user:2002" })
     await until(() => heard("channel:4002") > 0 && heard("channel:4001") > 0)
@@ -216,7 +257,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
   }), sync(() => forget(dir)))
 })
 
-it.live(`A restart restores only a stored user session, and a revoked one is wiped (${stories.signIn})`, () => effect {
+it.live(`A restart restores only a stored user session, notices once the agent's notifications start, and a revoked one is wiped (${stories.signIn}; ${stories.notices})`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
@@ -226,13 +267,17 @@ it.live(`A restart restores only a stored user session, and a revoked one is wip
     await runPromise(sleep("2100 millis"))
     assert.strictEqual((await run(first.phone.qr())).auth.stage, "Authenticated")
 
-    const second = await startAgent(dir, fake)
-    const restored = await run(second.phone.status())
+    const second = await startAgent(dir, fake, true)
+    const restored = await second.settled()
     assert.deepStrictEqual([restored.auth.stage, restored.user?.id, [...second.connectors.keys()]], ["Authenticated", 1001, ["1001:personal"]])
+    second.noticesReady()
+    fake.deliver("user:2001", "Back online?")
+    await until(() => second.posted.length === 1)
+    assert.strictEqual(second.posted[0]?.body, "Back online?")
 
     fake.revoke("fake-session-1")
     const third = await startAgent(dir, fake)
-    const wiped = await run(third.phone.status())
+    const wiped = await third.settled()
     assert.deepStrictEqual([wiped.auth.stage, wiped.auth.trouble, sessionMode(dir)], ["SessionExpired", "SessionRevoked", undefined])
     for (const agent of [first, second, third]) await agent.stop()
   }), sync(() => forget(dir)))

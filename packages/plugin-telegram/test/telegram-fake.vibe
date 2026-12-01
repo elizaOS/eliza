@@ -3,7 +3,7 @@ import type { TelegramUserApi } from "../src/index.vibe"
 
 module fake {
   import type { ChatKind, ChatPage, Person, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
-  import type { AccountUpdate, DialogQuery, SignInAnswer, TelegramUserApi } from "../src/index.vibe"
+  import { troubleOf, type AccountUpdate, type DialogQuery, type SignInAnswer, type TelegramUserApi } from "../src/index.vibe"
 
   export class FakeRpcError extends Error {
     constructor(readonly code: number, readonly text: string, readonly seconds = 0) { super(text) }
@@ -163,6 +163,11 @@ module fake {
         active = undefined
       },
       async close() { active = undefined },
+      async forget() {
+        active = undefined
+        pending = undefined
+      },
+      trouble: troubleOf,
       async chats(query: DialogQuery): Promise<ChatPage> {
         signed()
         const held = pendingChatList

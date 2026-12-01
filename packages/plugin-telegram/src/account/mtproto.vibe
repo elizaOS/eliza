@@ -3,13 +3,19 @@ import type { TelegramUserApi } from "./api.vibe"
 
 module mtproto {
   import { createCipheriv, createDecipheriv, createHash, createHmac, pbkdf2Sync, randomFillSync } from "node:crypto"
+  import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+  import { dirname } from "node:path"
   import { gunzipSync, gzipSync, inflateSync } from "node:zlib"
   import { connectWs } from "@fuman/net"
-  import { IntermediatePacketCodec, MemoryStorage, ObfuscatedPacketCodec, networkMiddlewares, tl, type Dialog, type ICorePlatform, type Message, type Peer, type RpcCallMiddleware, type TelegramTransport, type User } from "@mtcute/core"
+  import {
+    Dialog, IntermediatePacketCodec, Long, MemoryAuthKeysRepository, MemoryKeyValueRepository, MemoryPeersRepository, MemoryRefMessagesRepository, MemoryStorageDriver,
+    MtArgumentError, MtPeerNotFoundError, MtTimeoutError, ObfuscatedPacketCodec, networkMiddlewares, tl,
+    type ICorePlatform, type ITelegramStorageProvider, type Peer, type RpcCallMiddleware, type TelegramTransport, type User,
+  } from "@mtcute/core"
   import { TelegramClient } from "@mtcute/core/client.js"
   import { BaseCryptoProvider, LogManager, type IAesCtr, type ICryptoProvider, type IEncryptionScheme } from "@mtcute/core/utils.js"
   import type { ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
-  import type { CatchUp, DialogQuery, IncomingUpdate, QrAnswer, SentCode, SignInAnswer, TelegramUserApi } from "./api.vibe"
+  import { troubleOf, type CatchUp, type DialogQuery, type IncomingUpdate, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./api.vibe"
 
   class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
     randomFill(buf: Uint8Array): void { randomFillSync(buf) }
@@ -54,9 +60,16 @@ module mtproto {
     packetCodec: () => new ObfuscatedPacketCodec(new IntermediatePacketCodec()),
   }
 
+  const rpcTimeout = 30_000
+  const scanLimit = 200
+  const clockSlack = 60
+  const keptPeerLimit = 5000
+
   const loginRequests = new Set<string>(["auth.sendCode", "auth.resendCode", "auth.signIn", "auth.checkPassword", "account.getPassword", "auth.exportLoginToken", "auth.importLoginToken"])
 
   const surfaceLoginFloods: RpcCallMiddleware = (ctx, next) => next(loginRequests.has(ctx.request._) ? { ...ctx, params: { ...ctx.params, floodSleepThreshold: 0 } } : ctx)
+
+  const boundedCalls: RpcCallMiddleware = (ctx, next) => next(ctx.params?.timeout === undefined ? { ...ctx, params: { ...ctx.params, timeout: rpcTimeout } } : ctx)
 
   function platform(deviceModel: string): ICorePlatform {
     return { beforeExit: () => () => {}, log: () => {}, getDefaultLogLevel: () => LogManager.OFF, getDeviceModel: () => deviceModel }
@@ -67,10 +80,88 @@ module mtproto {
     readonly apiHash: string
     readonly deviceModel: string
     readonly appVersion: string
+    readonly keptFile: string
+    readonly transport?: TelegramTransport
+    readonly middlewares?: readonly RpcCallMiddleware[]
   }
 
-  function personOf(user: User): Person {
-    return { id: user.id, firstName: user.firstName, ...(user.lastName ? { lastName: user.lastName } : {}), ...(user.username ? { username: user.username } : {}), ...(user.phoneNumber ? { phone: user.phoneNumber } : {}) }
+  interface KeptPeer {
+    readonly id: number
+    readonly accessHash: string
+    readonly usernames: readonly string[]
+    readonly updated: number
+    readonly phone?: string
+    readonly complete: string
+  }
+
+  interface Kept {
+    readonly updates: readonly (readonly [string, string])[]
+    readonly peers: readonly KeptPeer[]
+  }
+
+  const keptUpdatesPrefix = "updates_"
+
+  function isKeptPeer(value: unknown): value is KeptPeer {
+    return typeof value === "object" && value !== null && "id" in value && typeof value.id === "number" && "accessHash" in value && typeof value.accessHash === "string"
+      && "usernames" in value && Array.isArray(value.usernames) && value.usernames.every((name) => typeof name === "string")
+      && "updated" in value && typeof value.updated === "number" && "complete" in value && typeof value.complete === "string"
+      && (!("phone" in value) || typeof value.phone === "string")
+  }
+
+  function keptOf(text: string): Kept | undefined {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed !== "object" || parsed === null || !("updates" in parsed) || !("peers" in parsed) || !Array.isArray(parsed.updates) || !Array.isArray(parsed.peers)) return undefined
+    const updates = parsed.updates.filter((entry): entry is [string, string] => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && entry[0].startsWith(keptUpdatesPrefix) && typeof entry[1] === "string")
+    return { updates, peers: parsed.peers.filter(isKeptPeer) }
+  }
+
+  async function readKept(file: string): Promise<Kept | undefined> {
+    try {
+      return keptOf(await readFile(file, "utf8"))
+    } catch {
+      return undefined
+    }
+  }
+
+  async function writeKept(file: string, kept: Kept): Promise<void> {
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    const draft = `${file}.next`
+    await writeFile(draft, JSON.stringify(kept), { encoding: "utf8", mode: 0o600 })
+    await rename(draft, file)
+  }
+
+  class KeptDriver extends MemoryStorageDriver {
+    constructor(private readonly hooks: { readonly load: () => Promise<void>; readonly save: () => Promise<void> }) { super() }
+    override load(): Promise<void> { return this.hooks.load() }
+    save(): Promise<void> { return this.hooks.save() }
+  }
+
+  interface Keeping { on: boolean }
+
+  function keptStorage(file: string, restoring: boolean): { readonly provider: ITelegramStorageProvider; readonly keeping: Keeping } {
+    const keeping: Keeping = { on: restoring }
+    const driver = new KeptDriver({ load: () => restoring ? restore() : Promise.resolve(), save: () => keeping.on ? persist() : Promise.resolve() })
+    const kv = new MemoryKeyValueRepository(driver)
+    const peers = new MemoryPeersRepository(driver)
+    async function restore() {
+      const kept = await readKept(file)
+      if (kept === undefined) return
+      for (const [key, value] of kept.updates) kv.set(key, Buffer.from(value, "base64"))
+      for (const peer of kept.peers) peers.store({ ...peer, usernames: [...peer.usernames], isMin: false, complete: Buffer.from(peer.complete, "base64") })
+    }
+    async function persist() {
+      const updates = [...kv.state].flatMap(([key, value]) => key.startsWith(keptUpdatesPrefix) ? [[key, Buffer.from(value).toString("base64")] as const] : [])
+      const known = [...peers.state.entities.values()].filter((peer) => !peer.isMin).sort((a, b) => b.updated - a.updated).slice(0, keptPeerLimit)
+      await writeKept(file, {
+        updates,
+        peers: known.map((peer) => ({ id: peer.id, accessHash: peer.accessHash, usernames: peer.usernames, updated: peer.updated, ...(peer.phone === undefined ? {} : { phone: peer.phone }), complete: Buffer.from(peer.complete).toString("base64") })),
+      })
+    }
+    return { provider: { driver, kv, authKeys: new MemoryAuthKeysRepository(driver), peers, refMessages: new MemoryRefMessagesRepository(driver) }, keeping }
+  }
+
+  function personOf(user: tl.RawUser): Person {
+    return { id: user.id, firstName: user.firstName ?? "", ...(user.lastName ? { lastName: user.lastName } : {}), ...(user.username ? { username: user.username } : {}), ...(user.phone ? { phone: user.phone } : {}) }
   }
 
   function peerOf(chat: string): tl.TypePeer {
@@ -122,21 +213,22 @@ module mtproto {
     }
   }
 
-  function chatOf(item: Dialog): TelegramChat {
+  type MuteDefaults = Readonly<Record<ChatKind, number>>
+
+  function chatOf(item: Dialog, defaults: MuteDefaults): TelegramChat {
     const last = item.lastMessage
+    const kind = kindOf(item.peer)
     return {
-      chat: keyOf(item.raw.peer), title: titleOf(item.peer), kind: kindOf(item.peer), ...(item.peer.username ? { username: item.peer.username } : {}),
+      chat: keyOf(item.raw.peer), title: titleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}),
       unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.isPinned, archived: item.isArchived,
-      muteUntil: item.raw.notifySettings.muteUntil ?? 0, canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
+      muteUntil: item.raw.notifySettings.muteUntil ?? defaults[kind], canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
       ...(last === null ? {} : { lastMessage: messageOf(last.raw) }),
     }
   }
 
-  function wanted(item: Dialog, query: DialogQuery): boolean {
+  function ofKind(item: Dialog, filter: DialogQuery["filter"]): boolean {
     const kind = kindOf(item.peer)
-    const named = query.query === "" || titleOf(item.peer).toLowerCase().includes(query.query.toLowerCase()) || (item.peer.username ?? "").toLowerCase().includes(query.query.toLowerCase())
-    if (!named) return false
-    switch (query.filter) {
+    switch (filter) {
       case "unread": return item.isUnread
       case "personal": return kind === "DirectMessage"
       case "groups": return kind === "GroupChat" || kind === "Supergroup"
@@ -152,51 +244,102 @@ module mtproto {
     return { peer: peerOf(fields[0]), id: Number(fields[1]), offset: Number(fields[2]) }
   }
 
+  type DialogCursor = { readonly kind: "pinned"; readonly skip: number } | { readonly kind: "after"; readonly peer: tl.TypePeer; readonly id: number; readonly date: number }
+
+  function readDialogCursor(cursor: string): DialogCursor | undefined {
+    const pinned = /^pinned\/(\d{1,4})$/.exec(cursor)
+    if (pinned !== null) return { kind: "pinned", skip: Number(pinned[1]) }
+    const after = readCursor(cursor)
+    return after === undefined ? undefined : { kind: "after", peer: after.peer, id: after.id, date: after.offset }
+  }
+
   const cursorOf = (peer: tl.TypePeer, id: number, offset: number) => `${keyOf(peer)}/${id}/${offset}`
+
+  const dialogCursorOf = (item: Dialog) => cursorOf(item.raw.peer, item.raw.topMessage, item.lastMessage?.raw.date ?? 0)
 
   const pageSize = (limit: number) => Math.min(100, Math.max(1, limit))
 
-  function foldersOf(filters: tl.messages.RawDialogFilters): Folder[] {
-    return filters.filters.flatMap((f) => f._ === "dialogFilter" || f._ === "dialogFilterChatlist" ? [{ id: f.id, title: typeof f.title === "string" ? f.title : f.title.text }] : [])
+  interface ClientCache {
+    folders?: Promise<readonly tl.TypeDialogFilter[]>
+    defaults?: Promise<MuteDefaults>
   }
 
-  async function dialogsPage(c: TelegramClient, query: DialogQuery, signal: AbortSignal): Promise<ChatPage> {
-    const cursor = readCursor(query.cursor)
-    const limit = pageSize(query.limit)
-    const folder = query.filter === "folder" ? query.folderId : undefined
-    const iter = c.iterDialogs({
-      ...(folder === undefined ? {} : { folder }),
-      archived: query.filter === "archived" ? "only" : "exclude",
-      pinned: cursor === undefined ? "include" : "exclude",
-      ...(cursor === undefined || folder !== undefined ? {} : { offsetPeer: await c.resolvePeer(cursor.peer), offsetId: cursor.id, offsetDate: cursor.offset * 1000 }),
+  function cached<A>(read: () => Promise<A>, keep: (value: Promise<A> | undefined) => void): Promise<A> {
+    const value = read().catch((cause: unknown) => {
+      keep(undefined)
+      throw cause
     })
-    const page: Dialog[] = []
-    let skipping = folder !== undefined && cursor !== undefined ? keyOf(cursor.peer) : undefined
-    let unread = 0
-    let mentions = 0
-    for await (const item of iter) {
-      signal.throwIfAborted()
-      if (skipping !== undefined) {
-        if (keyOf(item.raw.peer) === skipping) skipping = undefined
-        continue
-      }
-      if (!wanted(item, query)) continue
-      page.push(item)
-      if (page.length > limit) break
-    }
-    const more = page.length > limit
-    if (more) page.pop()
-    for (const item of page) { unread += item.unreadCount; mentions += item.unreadMentionsCount }
-    const last = page.at(-1)
-    const folders = foldersOf(await c.getFolders())
-    return {
-      chats: page.map(chatOf), folders, found: page.length, unread, mentions, now: Math.floor(Date.now() / 1000),
-      cursor: more && last !== undefined ? cursorOf(last.raw.peer, last.raw.topMessage, last.lastMessage?.raw.date ?? 0) : "",
-    }
+    keep(value)
+    return value
   }
 
-  async function confirmed(result: Message): Promise<TelegramMessage> {
-    return messageOf(result.raw)
+  function filtersOf(c: TelegramClient, cache: ClientCache): Promise<readonly tl.TypeDialogFilter[]> {
+    return cache.folders ?? cached(async () => (await c.getFolders()).filters, (value) => { cache.folders = value })
+  }
+
+  function defaultsOf(c: TelegramClient, cache: ClientCache): Promise<MuteDefaults> {
+    const scope = async (peer: tl.TypeInputNotifyPeer) => (await c.call({ _: "account.getNotifySettings", peer })).muteUntil ?? 0
+    return cache.defaults ?? cached(async () => {
+      const [users, chats, broadcasts] = await Promise.all([scope({ _: "inputNotifyUsers" }), scope({ _: "inputNotifyChats" }), scope({ _: "inputNotifyBroadcasts" })])
+      return { DirectMessage: users, GroupChat: chats, Supergroup: chats, BroadcastChannel: broadcasts }
+    }, (value) => { cache.defaults = value })
+  }
+
+  function foldersOf(filters: readonly tl.TypeDialogFilter[]): Folder[] {
+    return filters.flatMap((f) => f._ === "dialogFilter" || f._ === "dialogFilterChatlist" ? [{ id: f.id, title: typeof f.title === "string" ? f.title : f.title.text }] : [])
+  }
+
+  async function dialogsPage(c: TelegramClient, cache: ClientCache, query: DialogQuery, signal: AbortSignal): Promise<ChatPage> {
+    const limit = pageSize(query.limit)
+    const [filters, defaults] = await Promise.all([filtersOf(c, cache), defaultsOf(c, cache)])
+    const folder = query.filter === "folder" ? filters.find((f) => f._ !== "dialogFilterDefault" && f.id === query.folderId) : undefined
+    if (query.filter === "folder" && folder === undefined) throw new tl.RpcError(400, "FILTER_ID_INVALID")
+    const inFolder = folder === undefined ? () => true : Dialog.filterFolder(folder)
+    const keep = (item: Dialog) => inFolder(item) && ofKind(item, query.filter)
+    const page: Dialog[] = []
+    let next = ""
+    if (query.query !== "") {
+      const found = await c.call({ _: "contacts.search", q: query.query, limit: 50 }, { abortSignal: signal })
+      const dialogs = found.myResults.length === 0 ? [] : await c.getPeerDialogs(found.myResults)
+      page.push(...dialogs.filter((item): item is Dialog => item !== null && keep(item) && (query.filter === "archived") === item.isArchived).slice(0, limit))
+    } else {
+      const cursor = readDialogCursor(query.cursor)
+      const archived = query.filter === "archived" ? "only" : folder === undefined ? "exclude" : "keep"
+      if (cursor === undefined || cursor.kind === "pinned") {
+        const skip = cursor?.kind === "pinned" ? cursor.skip : 0
+        const pinned: Dialog[] = []
+        for await (const item of c.iterDialogs({ pinned: "only", archived: query.filter === "archived" ? "only" : "exclude" })) {
+          signal.throwIfAborted()
+          if (keep(item)) pinned.push(item)
+        }
+        page.push(...pinned.slice(skip, skip + limit))
+        if (skip + limit < pinned.length) next = `pinned/${skip + limit}`
+      }
+      if (next === "" && page.length < limit) {
+        const after = cursor?.kind === "after" ? cursor : undefined
+        const iter = c.iterDialogs({
+          pinned: "exclude", archived, chunkSize: 100,
+          ...(after === undefined ? {} : { offsetPeer: await c.resolvePeer(after.peer), offsetId: after.id, offsetDate: after.date * 1000 }),
+        })
+        let scanned = 0
+        let last: Dialog | undefined
+        for await (const item of iter) {
+          signal.throwIfAborted()
+          if (page.length === limit || scanned === scanLimit) {
+            if (last !== undefined) next = dialogCursorOf(last)
+            break
+          }
+          scanned += 1
+          last = item
+          if (keep(item)) page.push(item)
+        }
+      }
+    }
+    return {
+      chats: page.map((item) => chatOf(item, defaults)), folders: foldersOf(filters), found: page.length,
+      unread: page.reduce((sum, item) => sum + item.unreadCount, 0), mentions: page.reduce((sum, item) => sum + item.unreadMentionsCount, 0),
+      now: Math.floor(Date.now() / 1000), cursor: next,
+    }
   }
 
   function incoming(raw: tl.TypeMessage, pts: number): IncomingUpdate | undefined {
@@ -204,14 +347,20 @@ module mtproto {
     return { pts, message: messageOf(raw), kind: rawKind(raw) }
   }
 
-  type AccountReads = Omit<TelegramUserApi, "sendCode" | "resendCode" | "signIn" | "checkPassword" | "qr" | "cancelLogin" | "restore" | "logOut" | "close">
+  const notFound: ReadonlySet<string> = new Set(["USERNAME_NOT_OCCUPIED", "USERNAME_INVALID", "PHONE_NOT_OCCUPIED", "PHONE_NUMBER_INVALID"])
 
-  function accountReads(signed: () => TelegramClient): AccountReads {
+  type AccountReads = Omit<TelegramUserApi, "sendCode" | "resendCode" | "signIn" | "checkPassword" | "qr" | "cancelLogin" | "restore" | "logOut" | "close" | "forget" | "trouble">
+
+  function accountReads(signed: () => TelegramClient, cacheOf: (c: TelegramClient) => ClientCache): AccountReads {
     return {
-      chats: (query, signal) => dialogsPage(signed(), query, signal),
+      chats: (query, signal) => {
+        const c = signed()
+        return dialogsPage(c, cacheOf(c), query, signal)
+      },
       async chat(chat) {
-        const [found] = await signed().getPeerDialogs([peerOf(chat)])
-        return found === null || found === undefined ? undefined : chatOf(found)
+        const c = signed()
+        const [[found], defaults] = await Promise.all([c.getPeerDialogs([peerOf(chat)]), defaultsOf(c, cacheOf(c))])
+        return found === null || found === undefined ? undefined : chatOf(found, defaults)
       },
       async history(chat, cursorText, limit): Promise<MessagePage> {
         const c = signed()
@@ -243,18 +392,17 @@ module mtproto {
           cursor: page.length === size && page.next !== undefined && last !== undefined ? cursorOf(last.raw.peerId, last.id, rate) : "",
         }
       },
-      async send(chat, text, key, replyTo) {
-        const { Long } = await import("@mtcute/core")
+      async send(chat, text, key, replyTo, signal) {
         const randomId = Long.fromBytesBE([...createHash("sha256").update(key).digest().subarray(0, 8)])
-        return confirmed(await signed().sendText(peerOf(chat), text, { ...(replyTo > 0 ? { replyTo } : {}), randomId }))
+        return messageOf((await signed().sendText(peerOf(chat), text, { ...(replyTo > 0 ? { replyTo } : {}), randomId, abortSignal: signal })).raw)
       },
       async findSent(chat, text, after) {
         const page = await signed().getHistory(peerOf(chat), { limit: 20 })
-        const found = page.find((m) => m.raw.out === true && m.raw._ === "message" && m.raw.message === text && m.raw.date >= after)
+        const found = page.find((m) => m.raw.out === true && m.raw._ === "message" && m.raw.message === text && m.raw.date >= after - clockSlack)
         return found === undefined ? undefined : messageOf(found.raw)
       },
       async edit(chat, message, text) {
-        return confirmed(await signed().editMessage({ chatId: peerOf(chat), message, text }))
+        return messageOf((await signed().editMessage({ chatId: peerOf(chat), message, text })).raw)
       },
       async remove(chat, messages) {
         await signed().deleteMessagesById(peerOf(chat), [...messages], { revoke: true })
@@ -265,7 +413,7 @@ module mtproto {
         const result = await c.sendReaction({ chatId: peer, message, emoji: emoji === "" ? null : emoji })
         const updated = result ?? (await c.getMessages(peer, message))[0]
         if (updated === null || updated === undefined) throw new tl.RpcError(400, "MESSAGE_ID_INVALID")
-        return confirmed(updated)
+        return messageOf(updated.raw)
       },
       async markRead(chat, upTo) {
         const c = signed()
@@ -276,23 +424,39 @@ module mtproto {
       },
       async mute(chat, muteUntil) {
         const c = signed()
-        const notify = { _: "inputNotifyPeer" as const, peer: await c.resolvePeer(peerOf(chat)) }
+        const target = await c.resolvePeer(peerOf(chat))
+        const notify = { _: "inputNotifyPeer" as const, peer: target }
         if (!(await c.call({ _: "account.updateNotifySettings", peer: notify, settings: { _: "inputPeerNotifySettings", muteUntil } }))) throw new tl.RpcError(400, "NOTIFY_SETTINGS_REFUSED")
-        return (await c.call({ _: "account.getNotifySettings", peer: notify })).muteUntil ?? 0
+        return (await c.call({ _: "account.getNotifySettings", peer: notify })).muteUntil ?? muteUntil
       },
-      async resolve(name) {
-        const [user] = await signed().getUsers([name])
-        return user === null || user === undefined || user.isBot ? undefined : { person: personOf(user), chat: `user:${user.id}` }
+      async resolve(name, signal) {
+        const c = signed()
+        const phone = /^\+?[0-9][0-9 ()-]{4,22}$/.test(name) ? name.replace(/[^0-9]/g, "") : undefined
+        const username = phone === undefined ? /^@?([A-Za-z][A-Za-z0-9_]{3,31})$/.exec(name)?.[1] : undefined
+        if (phone === undefined && username === undefined) return undefined
+        try {
+          const found = phone !== undefined
+            ? await c.call({ _: "contacts.resolvePhone", phone }, { abortSignal: signal })
+            : await c.call({ _: "contacts.resolveUsername", username: username ?? "" }, { abortSignal: signal })
+          const peer = found.peer
+          if (peer._ !== "peerUser") return undefined
+          const user = found.users.find((u): u is tl.RawUser => u._ === "user" && u.id === peer.userId)
+          return user === undefined || user.bot === true ? undefined : { person: personOf(user), chat: `user:${user.id}` }
+        } catch (cause) {
+          if (tl.RpcError.is(cause) && notFound.has(cause.text)) return undefined
+          throw cause
+        }
       },
       async contacts() {
-        return (await signed().getContacts()).filter((user) => !user.isBot).map(personOf)
+        return (await signed().getContacts()).filter((user) => !user.isBot).map((user) => personOf(user.raw))
       },
-      async catchUp(): Promise<CatchUp> {
-        const state = await signed().call({ _: "updates.getState" })
+      async catchUp(signal): Promise<CatchUp> {
+        const state = await signed().call({ _: "updates.getState" }, { abortSignal: signal })
         return { pts: Math.max(1, state.pts) }
       },
       async listen(receive) {
         const c = signed()
+        const cache = cacheOf(c)
         let pts = 1
         const listener = ({ update }: { update: tl.TypeUpdate }) => {
           if ("pts" in update && typeof update.pts === "number") pts = Math.max(pts, update.pts)
@@ -309,7 +473,23 @@ module mtproto {
               return
             case "updateReadHistoryInbox": receive({ kind: "read", chat: keyOf(update.peer) }); return
             case "updateReadChannelInbox": receive({ kind: "read", chat: `channel:${update.channelId}` }); return
-            case "updateNotifySettings": if (update.peer._ === "notifyPeer") receive({ kind: "changed", chat: keyOf(update.peer.peer) }); return
+            case "updateNotifySettings":
+              if (update.peer._ === "notifyPeer") {
+                receive({ kind: "changed", chat: keyOf(update.peer.peer) })
+              } else {
+                cache.defaults = undefined
+                receive({ kind: "changed", chat: "" })
+              }
+              return
+            case "updateFolderPeers":
+              for (const moved of update.folderPeers) receive({ kind: "changed", chat: keyOf(moved.peer) })
+              return
+            case "updateDialogFilter":
+            case "updateDialogFilters":
+            case "updateDialogFilterOrder":
+              cache.folders = undefined
+              receive({ kind: "changed", chat: "" })
+              return
             default: return
           }
         }
@@ -320,12 +500,34 @@ module mtproto {
     }
   }
 
+  function troubleOfMtcute(cause: unknown): TelegramTrouble {
+    if (cause instanceof MtPeerNotFoundError) return { code: "PEER_ID_INVALID", seconds: 0 }
+    if (cause instanceof MtArgumentError) return { code: "ARGUMENT_INVALID", seconds: 0 }
+    if (cause instanceof MtTimeoutError) return { code: "UNREACHABLE", seconds: 0 }
+    return troubleOf(cause)
+  }
+
   export function mtcuteTelegram(app: TelegramApp): TelegramUserApi {
-    const make = () => new TelegramClient({
-      apiId: app.apiId, apiHash: app.apiHash, storage: new MemoryStorage(), crypto: new NodeCrypto(), transport: webSocket, platform: platform(app.deviceModel),
-      logLevel: LogManager.OFF, network: { middlewares: [surfaceLoginFloods, ...networkMiddlewares.basic()] },
-      initConnectionOptions: { deviceModel: app.deviceModel, appVersion: app.appVersion },
-    })
+    const keeping = new WeakMap<TelegramClient, Keeping>()
+    const caches = new WeakMap<TelegramClient, ClientCache>()
+    const make = (restoring: boolean) => {
+      const kept = keptStorage(app.keptFile, restoring)
+      const client = new TelegramClient({
+        apiId: app.apiId, apiHash: app.apiHash, storage: kept.provider, crypto: new NodeCrypto(), transport: app.transport ?? webSocket, platform: platform(app.deviceModel),
+        logLevel: LogManager.OFF, updates: { catchUp: true },
+        network: { middlewares: [surfaceLoginFloods, boundedCalls, ...networkMiddlewares.basic(), ...(app.middlewares ?? [])] },
+        initConnectionOptions: { deviceModel: app.deviceModel, appVersion: app.appVersion },
+      })
+      keeping.set(client, kept.keeping)
+      return client
+    }
+    const cacheOf = (client: TelegramClient) => {
+      const found = caches.get(client)
+      if (found !== undefined) return found
+      const made: ClientCache = {}
+      caches.set(client, made)
+      return made
+    }
     type Pending = { client: TelegramClient; phone: string; codeHash: string; qr?: { url: string; expiresAt: number }; scanned: boolean; stop: () => void }
     let pending: Pending | undefined
     let active: TelegramClient | undefined
@@ -339,7 +541,7 @@ module mtproto {
 
     async function begin(): Promise<Pending> {
       await cancelLogin()
-      const client = make()
+      const client = make(false)
       const held: Pending = { client, phone: "", codeHash: "", scanned: false, stop: () => client.onServerUpdate.remove(seen) }
       function seen(update: tl.TypeUpdates) {
         if (pending === held && update._ === "updateShort" && update.update._ === "updateLoginToken") held.scanned = true
@@ -359,6 +561,13 @@ module mtproto {
       return active
     }
 
+    async function retire(client: TelegramClient | undefined, keep: boolean) {
+      if (client === undefined) return
+      const kept = keeping.get(client)
+      if (kept !== undefined) kept.on = keep
+      await client.destroy()
+    }
+
     async function adopt(held: Pending, user: User): Promise<SignInAnswer> {
       if (user.isBot) {
         await cancelLogin()
@@ -369,8 +578,10 @@ module mtproto {
       pending = undefined
       const prior = active
       active = held.client
-      await prior?.destroy()
-      return { kind: "user", user: personOf(user), session }
+      const kept = keeping.get(held.client)
+      if (kept !== undefined) kept.on = true
+      await retire(prior, false)
+      return { kind: "user", user: personOf(user.raw), session }
     }
 
     async function passwordNeeded(client: TelegramClient): Promise<SignInAnswer> {
@@ -383,6 +594,7 @@ module mtproto {
 
     return {
       cancelLogin,
+      trouble: troubleOfMtcute,
       async sendCode(phone, signal) {
         const held = await begin()
         const answer = await held.client.sendCode({ phone, abortSignal: signal })
@@ -438,36 +650,46 @@ module mtproto {
       },
       async restore(session, signal) {
         await cancelLogin()
-        const client = make()
+        const client = make(true)
         try {
           await client.importSession(session)
           signal.throwIfAborted()
           const user = await client.getMe()
           if (user.isBot) {
-            await client.destroy()
+            await retire(client, false)
             return { kind: "bot" }
           }
           const prior = active
           active = client
-          await prior?.destroy()
-          return { kind: "user", user: personOf(user), session }
+          await retire(prior, false)
+          return { kind: "user", user: personOf(user.raw), session }
         } catch (cause) {
-          await client.destroy()
+          await retire(client, true)
           throw cause
         }
       },
       async logOut() {
         const client = active
         active = undefined
-        if (client === undefined) return
-        try { await client.logOut() } finally { await client.destroy() }
+        try {
+          await client?.logOut()
+        } finally {
+          await retire(client, false)
+          await rm(app.keptFile, { force: true })
+        }
       },
       async close() {
         const client = active
         active = undefined
-        await Promise.all([cancelLogin(), client?.destroy()])
+        await Promise.all([cancelLogin(), retire(client, true)])
       },
-      ...accountReads(signed),
+      async forget() {
+        const client = active
+        active = undefined
+        await Promise.all([cancelLogin(), retire(client, false)])
+        await rm(app.keptFile, { force: true })
+      },
+      ...accountReads(signed, cacheOf),
     } satisfies TelegramUserApi
   }
 }

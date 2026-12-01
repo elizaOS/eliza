@@ -1,8 +1,8 @@
-// spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
-import { createUniqueUuid, type IAgentRuntime, type Memory, type MessageConnectorTarget, type MessageTargetKind, type SendHandlerOutcome } from "@elizaos/core"
+// spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"
+import { createUniqueUuid, type IAgentRuntime, type Memory, type MessageConnectorTarget, type MessageTargetKind } from "@elizaos/core"
 import type { ChatKind, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
 import { maxReadLimit } from "../../gen/telegram__agent.effect.vibe"
-import { findChat, scrubbed, telegramContext, type TelegramAgent } from "./agent.vibe"
+import { findChat, scrubbed, telegramContext } from "./agent.vibe"
 import type { TelegramAccount } from "./service.vibe"
 
 const targetKinds: Readonly<Record<ChatKind, MessageTargetKind>> = { DirectMessage: "user", GroupChat: "group", Supergroup: "group", BroadcastChannel: "channel" }
@@ -15,7 +15,7 @@ export function personalAccountId(userId: number): string {
   return `${userId}:personal`
 }
 
-export function registerTelegramAccountConnector(runtime: IAgentRuntime, account: TelegramAccount, agent: TelegramAgent, accountId: string): void {
+export function registerTelegramAccountConnector(runtime: IAgentRuntime, account: TelegramAccount, accountId: string): void {
   const namespace = `telegram:${accountId}`
   function memoryOf(message: TelegramMessage): Memory {
     const shown = scrubbed(message)
@@ -42,18 +42,10 @@ export function registerTelegramAccountConnector(runtime: IAgentRuntime, account
     accountId,
     accountRouting: "connector",
     label: "Telegram (owner's account)",
-    description: "The owner's own Telegram user account. A send is put to the owner for approval on the phone and is never made without it.",
-    capabilities: ["send_message", "read_messages", "search_messages"],
+    description: "The owner's own Telegram user account, for reading and searching. Sending goes through TELEGRAM_SEND_MESSAGE, which the owner approves on the phone.",
+    capabilities: ["read_messages", "search_messages"],
     supportedTargetKinds: ["user", "group", "channel"],
     contexts: [telegramContext.id],
-    sendHandler: async (_runtime, target, content): Promise<SendHandlerOutcome> => {
-      const chat = target.channelId
-      const text = content.text?.trim() ?? ""
-      if (target.accountId !== accountId || chat === undefined || text === "") return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The Telegram chat or message is unavailable." }
-      const shown = await runPromise(effect { return agent.propose(chat, text) catch (failure) => ({ failed: { code: failure.code, message: failure.message } }) })
-      if ("failed" in shown) return { kind: "not_delivered", code: shown.failed.code, message: shown.failed.message }
-      return { kind: "not_delivered", code: "TELEGRAM_AWAITING_OWNER_APPROVAL", message: `The message to ${shown.title} is waiting for the owner's approval on the phone; nothing was sent.` }
-    },
     listRooms: async () => {
       const page = await runPromise(account.chats({ filter: "all", folderId: 0, query: "", cursor: "", limit: maxReadLimit }))
       return page.chats.map(targetOf)
