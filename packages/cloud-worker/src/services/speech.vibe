@@ -230,7 +230,7 @@ function providerRefusal(failure: SpeechFailure, now: number): Refused {
 effect function heldTranscription<R>(context: RouteContext, quote: number, operation: PublicInferenceOperation | undefined, call: (beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!R, measure: (answer: Transcription) => number) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
-  const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, newId()), quote, "transcription")
+  const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, newId()), quote, "transcription", operation)
   const answer = call(effect {
     try ticket.beforeProviderStart
     if (operation) try takeProviderCapacity(context.inference, operation)
@@ -306,7 +306,8 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
   const { settings, synthesis, requestId, quote, timed, headers } = context.synthesis ?? (try prepareSynthesis(context))
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
-  const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, "synthesis")
+  const operation = { provider: "cartesia", operation: "synthesis/" + synthesis.modelId + "/" + synthesis.voiceId }
+  const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, "synthesis", operation)
   let phase: "prepared" | "started" | "settled" = "prepared"
   const finish = (outcome: Settlement) => Effect.uninterruptible(effect {
     if (phase === "settled") return
@@ -318,7 +319,7 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
       phase = "settled"
       throw failure
     }
-    takeProviderCapacity(context.inference, { provider: "cartesia", operation: "synthesis/" + synthesis.modelId + "/" + synthesis.voiceId }) catch effect (failure) => {
+    takeProviderCapacity(context.inference, operation) catch effect (failure) => {
       phase = "settled"
       throw failure
     }
@@ -394,7 +395,7 @@ effect function hear(context: RouteContext): HttpServerResponse.HttpServerRespon
   const profile = profileOf(settings)
   const upload = try readUpload(context, profile)
   const offered = settings.operations
-  let operation = context.inference?.readOnly?.capacity || offered ? transcriptionOperation(upload) : undefined
+  let operation = context.inference?.durableProvider || context.inference?.readOnly?.capacity || offered ? transcriptionOperation(upload) : undefined
   if (offered && operation && !offersSpeech(offered, { tag: "RecordedFile", format: operation.operation.slice("transcription/".length) })) {
     if (!offersSpeech(offered, { tag: "RecordedFile", format: upload.mimeType })) throw refused("InvalidRequest")
     operation = { provider: "cartesia", operation: "transcription/" + upload.mimeType }

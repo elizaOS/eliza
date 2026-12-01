@@ -48,6 +48,8 @@ interface LocalPermits {
 
 export interface PublicInferencePermit {
   readonly id: string
+  readonly startsBefore: number
+  returnUnused(): void
   reportTokens(usage: unknown): void
 }
 
@@ -244,7 +246,14 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     }
     if (acquired === undefined) return retry()
     const tariffs = limits.reportedTokenPrices?.[operation.provider]?.[operation.operation]
-    return { id: acquired, reportTokens(raw) {
+    let returned = false
+    return { id: acquired, startsBefore: slot.end, returnUnused() {
+      if (returned) return
+      returned = true
+      if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(acquired)
+      else defer(() => run(returnUnusedCapacity([acquired])))
+    }, reportTokens(raw) {
+      if (returned) return
       const usage = Option.getOrUndefined(supplierTokens(raw))
       if (!tariffs || !usage) return
       const upper = Math.ceil((usage.prompt_tokens * tariffs.inputPer1K + usage.completion_tokens * tariffs.outputPer1K) / 1000)
