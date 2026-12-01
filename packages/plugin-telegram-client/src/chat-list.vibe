@@ -42,7 +42,10 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
     const taken = machine.send({ type: "listed", ticket: effect.ticket, answer }) catch () => undefined
     if (taken === undefined) return
     if ("failed" in page) {
-      if (taken.state.failure === "Revoked") try Ref.set(rows, [])
+      if (taken.state.failure === "Revoked") {
+        try Ref.set(rows, [])
+        try Ref.set(folders, [])
+      }
       return
     }
     try Ref.update(rows, (shown) => effect.cursor === "" ? page.chats : [...shown, ...page.chats])

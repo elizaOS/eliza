@@ -106,7 +106,8 @@ module fake {
 
   const accessHash = (id: number) => Long.fromNumber(id * 7 + 1)
 
-  export function fakeTelegram(): FakeTelegram {
+  export function fakeTelegram({ initialQrLifetimeSeconds = 30 }: { initialQrLifetimeSeconds?: number } = {}): FakeTelegram {
+    let qrLifetimeSeconds = initialQrLifetimeSeconds
     const people: Person[] = [
       { id: ownerId, firstName: "Ana", lastName: "Silva", username: "anasilva", phone: ownerPhone },
       { id: 2001, firstName: "Bo", lastName: "Chen", username: "bochen", phone: "15550002001" },
@@ -296,7 +297,9 @@ module fake {
           const login = pending?.qr === manager ? pending : { phone: "", hash: "", qr: manager, scanned: false }
           pending = login
           if (login.scanned) return { _: "auth.loginTokenSuccess", authorization: await issue(manager) }
-          return { _: "auth.loginToken", expires: now() + 30, token: new TextEncoder().encode("fake-qr") }
+          const expires = now() + qrLifetimeSeconds
+          qrLifetimeSeconds = 30
+          return { _: "auth.loginToken", expires, token: new TextEncoder().encode("fake-qr") }
         }
         case "auth.logOut": {
           const session = await sessionOf(manager)
