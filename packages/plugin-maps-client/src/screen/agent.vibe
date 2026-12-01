@@ -24,10 +24,16 @@ export interface MapsSelected {
 
 const refused = { kind: "refused", code: NOT_DISPATCHED } as const
 
+function shareableRoute(state: State, store: AtlasStore) {
+  const way = store.way(state.trip.route, state.chosen)
+  return way !== undefined && way.mode !== "transit" && (way.origin === "SomePlace" || way.origin === "Coordinates") ? way : undefined
+}
+
 export function selectedOf(state: State, inFront: boolean, store: AtlasStore): MapsSelected | undefined {
   const what = shown(state, inFront)
   if (!readable(what)) return undefined
-  return { kind: what === "ShowsRoute" ? "map-route" : "map-place", id: store.handleOf(state.place), revision: String(state.review.revision) }
+  const kind = what === "ShowsRoute" && shareableRoute(state, store) !== undefined ? "map-route" : "map-place"
+  return { kind, id: store.handleOf(state.place), revision: String(state.review.revision) }
 }
 
 effect function mapsInFront(): boolean!!MapsScreenHost {
@@ -55,8 +61,8 @@ function readOf(state: State, place: number, operation: MapsReadSelected, store:
     const label = (state.saved.find((entry) => entry.place === place)?.name ?? spot.name).trim().slice(0, 300)
     return readResult<"maps_read_selected">(operation, { kind: "maps_read_selected", version: 1, target: operation.target, fields: { kind: "map-place", ...provider, label, coordinate: point(spot.at) } })
   }
-  const way = store.way(state.trip.route, state.chosen)
-  if (way === undefined || way.mode === "transit" || (way.origin !== "SomePlace" && way.origin !== "Coordinates")) return undefined
+  const way = shareableRoute(state, store)
+  if (way === undefined) return undefined
   const from = way.line[0]
   const to = way.line.at(-1)
   if (from === undefined || to === undefined) return undefined
