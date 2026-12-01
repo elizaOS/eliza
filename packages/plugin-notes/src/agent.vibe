@@ -3,12 +3,12 @@ import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agen
 import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import type { Action, ActionResult, EffectReceipt, IAgentRuntime, Memory, Provider, ProviderResult, ViewCapability, ViewDeclaration } from "@elizaos/core"
 import { displayZoneSource, emptyCollectionObserved, localTimesShown, notesCapability, receiptOperation, receiptOutcome, refusalKind, titledRead, titledReadAnswered, type NotesCapability, type NotesRefusal, type NotesWrite } from "../gen/notes__records.effect.vibe"
-import { resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
+import { listIn, resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
 import { notesDeviceFamily } from "./device-proposals.vibe"
 import {
   json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyNote,
 } from "@elizaos/plugin-notes-client"
-import { notesNamedIn, titleAppearsAsNamedPhrase } from "./lookup.vibe"
+import { lookupMatches, notesNamedIn, titleAppearsAsNamedPhrase } from "./lookup.vibe"
 import {
   notesCollection, notesServiceClass, notesStateUpdatedEvent, runtimeNotesHost,
   type NotesCollection, type NotesFailure, type NotesOptions,
@@ -309,11 +309,11 @@ function readAction(notes: NotesCollection): Action[] {
           : text(params, "noteId") !== undefined || text(params, "content") !== undefined ? "both"
           : { selector: "title" as const, value: title }
         if (typeof target === "string") return target === "both" ? { success: false, text: "Identify the note by exactly one of noteId, title or content." } : missingTarget(target)
-        const { notes: found, revision } = try notes.list("id" in target ? { noteId: target.id } : target.selector === "title" ? { title: target.value } : { content: target.value })
+        const { notes: saved, revision } = try notes.snapshot()
+        const found = try listIn(saved, "id" in target ? { noteId: target.id } : target.selector === "title" ? { title: target.value } : { content: target.value })
         const first = found[0]
         const asked = "id" in target || target.selector !== "title" ? undefined : target.value
-        const mentioning = asked !== undefined && found.length === 0 ? (try notes.list({ content: asked })).notes : []
-        const nearTitled = asked === undefined || found.length > 0 ? [] : (try notes.list({})).notes.filter((note) => titleAppearsAsNamedPhrase(note.title, asked))
+        const nearTitled = asked === undefined || found.length > 0 ? [] : saved.filter((note) => titleAppearsAsNamedPhrase(note.title, asked))
         const titled = asked === undefined ? undefined : titledRead(found.length, nearTitled.length)
         if (asked !== undefined && titled === "OffersNearTitle" && nearTitled[0] !== undefined) {
           const near = nearTitled[0]
@@ -324,6 +324,7 @@ function readAction(notes: NotesCollection): Action[] {
           }
         }
         if (asked !== undefined && titled === "AsksWhichNote") {
+          const mentioning = [...new Set([...nearTitled, ...lookupMatches(saved, "read-text", asked).map(({ note }) => note)])]
           return {
             success: titledReadAnswered(titled),
             text: `No saved note is titled ${json(asked.trim())}${mentioning.length === 0 ? "" : `; notes that mention it: ${mentioning.map((note) => json(note.title)).join(", ")}`}. Ask the owner which note to use before citing another one.`,
