@@ -1042,7 +1042,9 @@ module cachedJourney {
 
       const exposure = JSON.stringify({
         globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cloudflare: 50_000, cartesia: 50_000 },
-        maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cloudflare: { clef: 300 }, cartesia: { "realtime-window": 400 } },
+        maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cloudflare: { clef: 300 },
+          cartesia: { "realtime-window": 400, "synthesis/model-1/voice-1": 300, "transcription/pcm": 400 } },
+        batchMicrosPerSecond: 400,
       })
       const publicOnline = { ...env, AI, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
       const publicOffline = { ...offline, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
@@ -1240,6 +1242,48 @@ module cachedJourney {
         ["%" + split.sessionId + "%", splitPermit.publicPermitId]
       )
       assert.deepEqual(splitUsage.rows.map((row) => [row.cost_upper, row.outcome, Number(row.charged) === 0]), [[400, "known", true], [400, "unknown", false]])
+
+      await grantRuntime.lookup(publicCredential, true)
+      await drain()
+      const synthesizePublic = () => keyedSpeech("public-cached-read-aloud")
+      const transcribePublic = () => ({ method: "POST", headers: bearer, body: recordingForm({}) })
+      const batchRoutes = [["voice/tts", synthesizePublic], ["voice/stt", transcribePublic]] as const
+      const batchCalls = () => speech.synthesized.length + speech.transcribed.length
+      const previousBatch = batchCalls()
+      for (const [route, init] of batchRoutes) {
+        const warmingBatch = await call(route, init(), publicOnline)
+        assert.equal(warmingBatch.status, 503, await warmingBatch.text())
+        await drain()
+      }
+      assert.equal(batchCalls(), previousBatch)
+      const batchReceipts = new Map<string, string>()
+      afterReceipt = async (args, result) => {
+        const key = args[3]
+        if (args[0] !== "EVAL" || result !== "fresh" || typeof key !== "string" || !key.includes("/speech/")) return
+        const raw = await ledger.command(["HMGET", key, "state", "receipt"])
+        const [, receipt] = Schema.decodeUnknownSync(dispatchShape)(raw)
+        batchReceipts.set(key, receipt.publicPermitId)
+      }
+      try {
+        nextProviderReply = (reply) => {
+          assert.equal(batchReceipts.size, batchCalls() - previousBatch)
+          return reply
+        }
+        await hearAudio(await call("voice/tts", synthesizePublic(), publicOffline))
+        await hearAudio(await call("voice/tts", synthesizePublic(), publicOffline))
+        const transcription = await call("voice/stt", transcribePublic(), publicOffline)
+        assert.equal(transcription.status, 200, await transcription.clone().text())
+        assert.match(await transcription.text(), new RegExp(spokenTranscript))
+      } finally {
+        afterReceipt = undefined
+        nextProviderReply = undefined
+      }
+      assert.deepEqual([batchCalls() - previousBatch, batchReceipts.size, new Set(batchReceipts.values()).size], [3, 3, 3])
+      await worker.scheduled({ scheduledTime: Date.now() }, publicOnline)
+      const batchUsage = await database.db.query("SELECT charged::integer, sponsored_cost::integer FROM usage_records WHERE hold_key=ANY($1::text[])",
+        [[...batchReceipts.keys()].map((key) => key.slice((ledger.prefix + "usage:call:").length))])
+      assert.equal(batchUsage.rows.filter((row) => row.charged === 0 && Number(row.sponsored_cost) > 0).length, 1)
+      assert.equal(batchUsage.rows.filter((row) => Number(row.charged) > 0).length, 2)
     } finally {
       await drain()
       await resources.disposeAsync()
