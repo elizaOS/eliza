@@ -49,7 +49,7 @@ it.effect('An agent with no text backend runs but cannot respond, and serves the
 it('A blocked account cannot respond and status reports the last cloud failure without text (spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text")', async () => {
   const backend = { tag: "CloudBackend", baseUrl: "https://cloud.example", baseUrlShape: "HttpsOrigin", smallModel: "s", largeModel: "l", imageModel: "s" } as const
   const view = (binding: BindingState, now: number) => statusRoutes({
-    agentId: "a", name: "Ada", serverInstanceId: "i", backend, epoch: 1, account: undefined, embeddings: "none", state: () => "running", binding: () => binding, now: () => now,
+    agentId: "a", name: "Ada", serverInstanceId: "i", backend, epoch: 1, served: undefined, embeddings: "none", state: () => "running", binding: () => binding, now: () => now,
   })
   const limited = { tag: "LimitReached", retryAt: 50 } as const
   const binding: BindingState = { accountState: { tag: "Failing", failure: limited }, lastCloudFailure: { tag: "CloudFailedAt", failure: limited, at: 40 } }

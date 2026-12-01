@@ -4,7 +4,7 @@ import { agentStateOf, mayRespond, servedScope, type AgentProcess } from "../../
 import { blocked, failureName, type AccountState, type LastCloudFailure } from "../../gen/agent__models__binding.ts"
 import { messageBodyLimitBytes } from "../../gen/agent__access__transport.ts"
 import type { LocalRoute } from "@elizaos/agent"
-import type { LaunchDocument } from "./launch.vibe"
+import { backendOf, type LaunchDocument } from "./launch.vibe"
 
 export type AgentState = "starting" | "running" | "stopping"
 
@@ -19,7 +19,7 @@ export interface StatusView {
   readonly serverInstanceId: string
   readonly backend: Backend
   readonly epoch: number
-  readonly account: LaunchDocument["account"]
+  readonly served: ServedAccount | undefined
   readonly embeddings: LaunchDocument["embeddings"]
   readonly state: () => AgentState
   readonly binding: () => BindingState
@@ -36,6 +36,18 @@ function lastFailure(last: LastCloudFailure) {
   if (last.tag === "NoCloudFailure") return {}
   const { failure, at } = last
   return { lastCloudFailure: { kind: failureName(failure), at, ...(failure.tag === "LimitReached" ? { retryAt: failure.retryAt } : {}) } }
+}
+
+export interface ServedAccount {
+  readonly userId: string
+  readonly organizationId: string
+}
+
+const deviceItself: ServedAccount = { userId: "local", organizationId: "device" }
+
+export function servedAccount(launch: Pick<LaunchDocument, "account" | "model">): ServedAccount | undefined {
+  const served = servedScope(launch.account !== undefined, backendOf(launch.model))
+  return served === "AccountScope" ? launch.account : served === "DeviceScope" ? deviceItself : undefined
 }
 
 export function statusRoutes(view: StatusView): LocalRoute[] {
@@ -56,8 +68,7 @@ export function statusRoutes(view: StatusView): LocalRoute[] {
     {
       method: "GET", path: "/api/scope",
       handler: () => {
-        const served = servedScope(view.account !== undefined, view.backend)
-        const scope = view.account ?? (served === "DeviceScope" ? { userId: "local", organizationId: "device" } : undefined)
+        const scope = view.served
         return scope === undefined ? { status: 503, body: { error: "RESIDENT_ACCOUNT_UNAVAILABLE" } }
           : { status: 200, body: { epoch: view.epoch, agentId: view.agentId, userId: scope.userId, organizationId: scope.organizationId } }
       },

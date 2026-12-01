@@ -232,11 +232,10 @@ a host that registered after the Notes service started still counts. With
 neither, no cleanup is acknowledged. Only an answer that is exactly `true`
 proves the erase: any other value, or a failure, proves nothing and the
 cleanup stays pending. The acknowledgement is an owner route, and it
-retires only the exact pending receipt. The hosted Notes module uses an
-explicitly configured verifier when the host supplies one. Its default
-verifier uses the exact proof bound to the current device or browser
-request when one is present. For a separate acknowledgement it looks up
-the registered host verifier at that time.
+retires only the exact pending receipt. The hosted Notes module's own
+verifier answers `true` for the proof a device or browser request below
+gives, and otherwise asks the verifier its host passed, or else the one a
+host registered, at the time it asks.
 
 ```quint
 type CleanupVerifier = OwnVerifier | HostVerifier | NoVerifier
@@ -255,35 +254,41 @@ pure def lawOnlyLiteralTrueProves(verifier: CleanupVerifier): bool =
 ### A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept
 
 The hosted Notes module offers the device's channel a proof route. Its
-request names a pending receipt and its scope: the signed-in account, the
-agent and the launch epoch. A scope that is not the serving launch's is
-refused. The request may prepare the receipt, which only answers that it is
-still pending and unreferenced, or confirm it: the cleanup is then
-acknowledged while the module's verifier answers `true` for that exact
-receipt only during that same request. A browser that kept a recording
-itself confirms through its own route, only while an account is signed in
-and only for a browser audio identity; a recording the device kept never
-confirms there. A request that is not well formed is refused, and a
-receipt that is not pending, or a request already cancelled, confirms
-nothing. Which clients may reach each route is the host's choice.
+request names a pending receipt and its scope: the account the launch
+serves, as `GET /api/scope` names it (its signed-in account, or the device
+itself when it has no account and no text backend), the agent and the
+launch epoch. A scope that is not the serving launch's, or a launch that
+serves no one, is refused. The request may prepare the receipt, which only
+answers that it is still pending and unreferenced, or confirm it: the
+cleanup is then acknowledged while the module's verifier answers `true` for
+that exact receipt only during that same request. A browser that kept a
+recording itself confirms through its own route, only while an account is
+signed in and only for a browser audio identity; a recording the device
+kept never confirms there. A request that is not well formed is refused,
+and a receipt that is not pending, or a request already cancelled, confirms
+nothing. The route itself cannot tell which client called it, so the device
+route proves an erase only as far as its host keeps it to the device's own
+channel: a host that also lists it for a page lets that page confirm a
+recording the device kept.
 
 ```quint
 type ProofChannel = DeviceChannel | BrowserChannel
-type ProofRequest = { channel: ProofChannel, signedIn: bool, scopeCurrent: bool, browserAudio: bool, pending: bool, confirming: bool, cancelled: bool }
+type ProofRequest = { channel: ProofChannel, served: bool, scopeCurrent: bool, browserAudio: bool, pending: bool, confirming: bool, cancelled: bool }
 pure def requestAdmitted(r: ProofRequest): bool =
-  r.signedIn and (if (r.channel == DeviceChannel) r.scopeCurrent else r.browserAudio)
+  r.served and (if (r.channel == DeviceChannel) r.scopeCurrent else r.browserAudio)
 pure def requestProvesErase(r: ProofRequest): bool =
   requestAdmitted(r) and r.pending and r.confirming and not(r.cancelled)
-pure val deviceConfirm: ProofRequest = { channel: DeviceChannel, signedIn: true, scopeCurrent: true, browserAudio: false, pending: true, confirming: true, cancelled: false }
+pure val deviceConfirm: ProofRequest = { channel: DeviceChannel, served: true, scopeCurrent: true, browserAudio: false, pending: true, confirming: true, cancelled: false }
 pure val rValues = Set(deviceConfirm, { ...deviceConfirm, scopeCurrent: false }, { ...deviceConfirm, confirming: false },
   { ...deviceConfirm, channel: BrowserChannel }, { ...deviceConfirm, channel: BrowserChannel, browserAudio: true },
-  { ...deviceConfirm, channel: BrowserChannel, browserAudio: true, signedIn: false }, { ...deviceConfirm, pending: false }, { ...deviceConfirm, cancelled: true })
+  { ...deviceConfirm, channel: BrowserChannel, browserAudio: true, served: false }, { ...deviceConfirm, served: false }, { ...deviceConfirm, pending: false }, { ...deviceConfirm, cancelled: true })
 pure def lawAnotherLaunchProvesNothing(r: ProofRequest): bool =
   (r.channel == DeviceChannel and not(r.scopeCurrent)) implies not(requestProvesErase(r))
 pure def lawPreparingProvesNothing(r: ProofRequest): bool = not(r.confirming) implies not(requestProvesErase(r))
 pure def lawABrowserProvesOnlyItsOwnRecording(r: ProofRequest): bool =
   (r.channel == BrowserChannel and not(r.browserAudio)) implies not(requestProvesErase(r))
 pure def lawOnlyAPendingReceiptIsProved(r: ProofRequest): bool = not(r.pending) implies not(requestProvesErase(r))
+pure def lawALaunchServingNoOneProvesNothing(r: ProofRequest): bool = not(r.served) implies not(requestProvesErase(r))
 ```
 
 ## Story: Delete the phone note I asked to delete

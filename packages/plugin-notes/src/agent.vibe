@@ -1,6 +1,6 @@
 // spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "Story: Keep the notes I saved before this version"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/trash.md, "Story: Recover a deleted note"; spec/notes/trash.md, "Story: Let deleted notes expire after three days when I choose that"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"; spec/notes/read.md, "Story: Ask about or change a phone note in my own words"
 import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agent"
-import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily } from "@elizaos/agent-host"
+import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily, servedAccount } from "@elizaos/agent-host"
 import type { Action, ActionResult, EffectReceipt, IAgentRuntime, Memory, Provider, ProviderResult, ViewCapability, ViewDeclaration } from "@elizaos/core"
 import { displayZoneSource, emptyCollectionObserved, localTimesShown, notesCapability, receiptOperation, receiptOutcome, refusalKind, titledRead, titledReadAnswered, type NotesCapability, type NotesRefusal, type NotesWrite } from "../gen/notes__records.effect.vibe"
 import { resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
@@ -715,24 +715,24 @@ export function notesModuleWith(options: NotesModuleOptions = {}): ModuleFactory
   return effect (context) => {
     const { transcription, ...notesOptions } = options
     const publishEvent = context.publishEvent
-    const account = context.launch.account
-    const host = runtimeNotesHost(context.runtime, {
+    const served = servedAccount(context.launch)
+    const signedIn = context.launch.account !== undefined
+    const proof = recordingProof(served === undefined ? undefined
+      : { userId: served.userId, organizationId: served.organizationId, agentId: String(context.runtime.agentId), epoch: context.epoch }, signedIn)
+    const notes = notesCollection(runtimeNotesHost(context.runtime, {
       ...notesOptions,
       stateDirectory: notesOptions.stateDirectory ?? context.stateDirectory,
       ...(notesOptions.publish !== undefined || publishEvent === undefined ? {} : {
         publish: (snapshot: NotesSnapshot, mutation: string) => publishEvent(notesStateUpdatedEvent, { revision: snapshot.revision, mutation }),
       }),
-    })
-    const proof = recordingProof(account === undefined ? undefined
-      : { userId: account.userId, organizationId: account.organizationId, agentId: String(context.runtime.agentId), epoch: context.epoch }, host.registeredVerifier)
-    const notes = notesCollection({ ...host, verifyRecordingCleanup: host.verifyRecordingCleanup ?? proof.verify })
+    }, proof.verify))
     const plugin = notesPlugin(notes)
-    const routes = [...notesRoutes(notes), ...proof.routes(notes), ...(transcription === undefined ? [] : transcriptionRoutes(context.runtime, transcription))]
-    return { name: notesModuleName, plugin: { ...plugin, routes } } satisfies AgentModule
+    const transcribing = transcription === undefined || !signedIn ? [] : transcriptionRoutes(context.runtime, transcription)
+    return { name: notesModuleName, plugin: { ...plugin, routes: [...notesRoutes(notes), ...proof.routes(notes), ...transcribing] } } satisfies AgentModule
   }
 }
 
 export const notesModule: ModuleFactory<never> = notesModuleWith()
 
 export { notesRecordingCleanupHost, type NotesRecordingCleanupHost } from "./service.vibe"
-export { browserErasedPath, deviceErasedPath, transcriptionPath, type LocalTranscriptionModel } from "./device-routes.vibe"
+export type { LocalTranscriptionModel } from "./device-routes.vibe"

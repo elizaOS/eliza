@@ -1,0 +1,55 @@
+// spec/notes/trash.md, "A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept"; spec/notes/audioCustody.md, "A window a browser kept is transcribed only by a local model, one at a time, and answers only its text"
+import { encode, run } from "./json.vibe"
+import { CleanupReceipt } from "./records.schema.vibe"
+import type { NotesTrashRecordingCleanup } from "./types.vibe"
+import { NotesClientRefused, type NotesTransport } from "./client.vibe"
+
+export const notesDeviceErasedPath = "/api/notes/trash/recordings/device-erased"
+export const notesBrowserErasedPath = "/api/notes/trash/recordings/browser-erased"
+export const notesTranscriptionPath = "/api/notes/transcription"
+
+export schema NotesProofScope { userId: string; organizationId: string; agentId: string; epoch: Schema.Int }
+export const NotesDeviceErase = Schema.Struct({ phase: Schema.Literals(["prepare", "confirm"]), receipt: CleanupReceipt, scope: NotesProofScope })
+export type NotesDeviceErase = typeof NotesDeviceErase.Type
+
+schema ProofAnswer { status: "pending" | "confirmed" | "unavailable" | "wrong-scope" | "invalid" }
+export type NotesProofStatus = ProofAnswer["status"]
+schema Readiness { local: boolean }
+schema Transcript { text: string; local: true }
+schema Window { pcm: Schema.Uint8ArrayFromBase64 }
+
+const refusal = (message: string) => () => new NotesClientRefused({ message })
+const proofOf = (value: unknown) => mapError(Schema.decodeUnknownEffect(ProofAnswer)(value), refusal("Notes returned an invalid recording proof answer."))
+const readinessOf = (value: unknown) => mapError(Schema.decodeUnknownEffect(Readiness)(value), refusal("Notes returned an invalid transcription readiness."))
+const transcriptOf = (value: unknown) => mapError(Schema.decodeUnknownEffect(Transcript)(value), refusal("Notes returned an invalid transcript."))
+const windowOf = (pcm: Uint8Array) => mapError(Schema.encodeUnknownEffect(Window)({ pcm }), refusal("The audio window could not be encoded."))
+
+export function createNotesDeviceClient(api: NotesTransport) {
+  async function send(path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
+    signal?.throwIfAborted()
+    const value = await api.fetch<unknown>(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: encode(body) }),
+      ...(signal === undefined ? {} : { signal }),
+    })
+    signal?.throwIfAborted()
+    return value
+  }
+  return {
+    async proveDeviceErased(request: NotesDeviceErase, signal?: AbortSignal): Promise<NotesProofStatus> {
+      return (await run(proofOf(await send(notesDeviceErasedPath, request, signal)))).status
+    },
+    async confirmBrowserErased(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean> {
+      return (await run(proofOf(await send(notesBrowserErasedPath, receipt, signal)))).status === "confirmed"
+    },
+    async localTranscriptionReady(signal?: AbortSignal): Promise<boolean> {
+      return (await run(readinessOf(await send(notesTranscriptionPath, undefined, signal)))).local
+    },
+    async transcribeWindow(pcm: Uint8Array, signal?: AbortSignal): Promise<string> {
+      return (await run(transcriptOf(await send(notesTranscriptionPath, await run(windowOf(pcm)), signal)))).text
+    },
+  }
+}
+
+export type NotesDeviceClient = ReturnType<typeof createNotesDeviceClient>

@@ -283,9 +283,18 @@ export interface NotesOptions {
   readonly publish?: (snapshot: NotesSnapshot, mutation: string) => void
 }
 
-export function runtimeNotesHost(runtime: IAgentRuntime, options: NotesOptions = {}): NotesHost {
+function provedElse(proof: VerifyRecordingCleanup, otherwise: () => VerifyRecordingCleanup | undefined): VerifyRecordingCleanup {
+  return async (receipt, signal) => await proof(receipt, signal) || await (otherwise()?.(receipt, signal) ?? false)
+}
+
+export function runtimeNotesHost(runtime: IAgentRuntime, options: NotesOptions = {}, proof?: VerifyRecordingCleanup): NotesHost {
   const retention = runtime.getSetting(notesTrashRetentionSetting)
   const agentId = String(runtime.agentId)
+  const registered = (): VerifyRecordingCleanup | undefined => {
+    const found: unknown = runtime.getService(notesRecordingCleanupVerifierServiceType)
+    return isVerifier(found) ? (receipt, signal) => found.verifyRecordingCleanup(receipt, signal) : undefined
+  }
+  const own = proof === undefined ? options.verifyRecordingCleanup : provedElse(proof, () => options.verifyRecordingCleanup ?? registered())
   const priorFile = options.stateDirectory === undefined ? undefined : priorNotesFile(options.stateDirectory, agentId)
   return {
     agentId,
@@ -295,11 +304,8 @@ export function runtimeNotesHost(runtime: IAgentRuntime, options: NotesOptions =
     threeDayTrash: retention === "3" || retention === 3,
     newNoteId: () => `note-${newUuid()}`,
     newOperationId: newUuid,
-    ...(options.verifyRecordingCleanup === undefined ? {} : { verifyRecordingCleanup: options.verifyRecordingCleanup }),
-    registeredVerifier: () => {
-      const found: unknown = runtime.getService(notesRecordingCleanupVerifierServiceType)
-      return isVerifier(found) ? (receipt, signal) => found.verifyRecordingCleanup(receipt, signal) : undefined
-    },
+    ...(own === undefined ? {} : { verifyRecordingCleanup: own }),
+    registeredVerifier: registered,
     ...(options.publish === undefined ? {} : { published: options.publish }),
   }
 }

@@ -1,15 +1,11 @@
 // spec/notes/trash.md, "A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept"; spec/notes/audioCustody.md, "A window a browser kept is transcribed only by a local model, one at a time, and answers only its text"
 import { encodeMonoPcm16WavChunks, type LocalRoute } from "@elizaos/agent"
 import { ModelType, type IAgentRuntime } from "@elizaos/core"
-import { CleanupReceipt, type NotesTrashRecordingCleanup } from "@elizaos/plugin-notes-client"
+import { CleanupReceipt, NotesDeviceErase, notesBrowserErasedPath, notesDeviceErasedPath, notesTranscriptionPath, type NotesProofScope, type NotesTrashRecordingCleanup } from "@elizaos/plugin-notes-client"
 import { localTranscription, windowMaxSamples } from "../gen/notes__audioCustody.effect.vibe"
 import { requestProvesErase, type ProofChannel } from "../gen/notes__trash.effect.vibe"
 import { sameCleanup } from "./collection.vibe"
 import type { NotesCollection, VerifyRecordingCleanup } from "./service.vibe"
-
-export const deviceErasedPath = "/api/notes/trash/recordings/device-erased"
-export const browserErasedPath = "/api/notes/trash/recordings/browser-erased"
-export const transcriptionPath = "/api/notes/transcription"
 
 interface ServingScope {
   readonly userId: string
@@ -23,10 +19,7 @@ export interface LocalTranscriptionModel {
   ready(signal: AbortSignal): Promise<boolean>
 }
 
-schema ProofScope { userId: string; organizationId: string; agentId: string; epoch: Schema.Int }
-schema DeviceErase { phase: "prepare" | "confirm"; receipt: CleanupReceipt; scope: ProofScope }
-
-const readDeviceErase = Schema.decodeUnknownOption(DeviceErase, { onExcessProperty: "error" })
+const readDeviceErase = Schema.decodeUnknownOption(NotesDeviceErase, { onExcessProperty: "error" })
 const readBrowserErase = Schema.decodeUnknownOption(CleanupReceipt, { onExcessProperty: "error" })
 const readWindow = Schema.decodeUnknownOption(Schema.Struct({
   pcm: Schema.Uint8ArrayFromBase64.check(Schema.isMinLength(2), Schema.isMaxLength(windowMaxSamples * 2)),
@@ -41,22 +34,21 @@ const invalid: Answer = { status: 400, body: { status: "invalid" } }
 const wrongScope: Answer = { status: 403, body: { status: "wrong-scope" } }
 const unproved: Answer = { status: 409, body: { status: "unavailable" } }
 
-function sameScope(serving: ServingScope, scope: ProofScope): boolean {
+function sameScope(serving: ServingScope, scope: NotesProofScope): boolean {
   return serving.userId === scope.userId && serving.organizationId === scope.organizationId && serving.agentId === scope.agentId && serving.epoch === scope.epoch
 }
 
-export function recordingProof(serving: ServingScope | undefined, registeredVerifier?: () => VerifyRecordingCleanup | undefined) {
+export function recordingProof(serving: ServingScope | undefined, signedIn: boolean) {
   const proving = new WeakMap<AbortSignal, NotesTrashRecordingCleanup>()
 
   const verify: VerifyRecordingCleanup = (receipt, signal) => {
     const proof = signal === undefined ? undefined : proving.get(signal)
-    if (proof !== undefined) return Promise.resolve(sameCleanup(proof, receipt))
-    return registeredVerifier?.()?.(receipt, signal) ?? Promise.resolve(false)
+    return Promise.resolve(proof !== undefined && sameCleanup(proof, receipt))
   }
 
-  effect function prove(notes: NotesCollection, request: { channel: ProofChannel; scopeCurrent: boolean; browserAudio: boolean; confirming: boolean }, receipt: NotesTrashRecordingCleanup, signal: AbortSignal): Answer!! {
+  effect function prove(notes: NotesCollection, request: { channel: ProofChannel; served: boolean; scopeCurrent: boolean; browserAudio: boolean; confirming: boolean }, receipt: NotesTrashRecordingCleanup, signal: AbortSignal): Answer!! {
     const pending = notes.canVerifyRecordingCleanup(receipt, signal) catch () => false
-    const asked = { ...request, signedIn: serving !== undefined, pending, cancelled: signal.aborted }
+    const asked = { ...request, pending, cancelled: signal.aborted }
     if (!asked.confirming && pending && !asked.cancelled) return { status: 200, body: { status: "pending" } }
     if (!requestProvesErase(asked)) return unproved
     try sync(() => { proving.set(signal, receipt) })
@@ -67,21 +59,21 @@ export function recordingProof(serving: ServingScope | undefined, registeredVeri
   function routes(notes: NotesCollection): LocalRoute[] {
     return [
       {
-        method: "POST", path: deviceErasedPath, maxBodyBytes: erasedLimitBytes,
+        method: "POST", path: notesDeviceErasedPath, maxBodyBytes: erasedLimitBytes,
         handler: ({ body, signal }) => runPromise(effect {
           const input = Option.getOrUndefined(readDeviceErase(body))
           if (input === undefined) return invalid
           if (serving === undefined || !sameScope(serving, input.scope)) return wrongScope
-          return try prove(notes, { channel: "DeviceChannel", scopeCurrent: true, browserAudio: false, confirming: input.phase === "confirm" }, input.receipt, signal)
+          return try prove(notes, { channel: "DeviceChannel", served: true, scopeCurrent: true, browserAudio: false, confirming: input.phase === "confirm" }, input.receipt, signal)
         }, { signal }),
       },
       {
-        method: "POST", path: browserErasedPath, maxBodyBytes: erasedLimitBytes,
+        method: "POST", path: notesBrowserErasedPath, maxBodyBytes: erasedLimitBytes,
         handler: ({ body, signal }) => runPromise(effect {
-          if (serving === undefined) return wrongScope
+          if (!signedIn) return wrongScope
           const receipt = Option.getOrUndefined(readBrowserErase(body))
           if (receipt === undefined || !browserAudio.test(receipt.audioId)) return invalid
-          return try prove(notes, { channel: "BrowserChannel", scopeCurrent: false, browserAudio: true, confirming: true }, receipt, signal)
+          return try prove(notes, { channel: "BrowserChannel", served: signedIn, scopeCurrent: false, browserAudio: true, confirming: true }, receipt, signal)
         }, { signal }),
       },
     ]
@@ -115,14 +107,20 @@ export function transcriptionRoutes(runtime: IAgentRuntime, model: LocalTranscri
   }
   let busy = false
 
+  effect function heard(audio: Uint8Array, signal: AbortSignal): unknown!! {
+    uninterruptible {
+      return tryPromise(() => runtime.useModel(ModelType.TRANSCRIPTION, {
+        audioUrl: "", audio, mimeType: "audio/wav", signal, transcriptionPurpose: "final",
+      }, model.provider)) catch () => undefined
+    }
+  }
+
   effect function transcribe(pcm: Uint8Array, samples: number, signal: AbortSignal): Answer!! {
     const modelsLocal = try ready(signal)
     if (!modelsLocal) return answers.TranscriptionUnavailable
     const audio = encodeMonoPcm16WavChunks([framesOf(pcm)], sampleRate) catch () => undefined
     if (audio === undefined) return answers.TranscriptionUnavailable
-    const answer: unknown = tryPromise(() => runtime.useModel(ModelType.TRANSCRIPTION, {
-      audioUrl: "", audio, mimeType: "audio/wav", signal, transcriptionPurpose: "final",
-    }, model.provider)) catch () => undefined
+    const answer = try heard(audio, signal)
     if (answer === undefined) return answers.TranscriptionUnavailable
     const text = typeof answer === "string" ? answer.trim() : ""
     const decided = localTranscription(false, samples, true, typeof answer === "string" && !signal.aborted && local(), text.length)
@@ -130,11 +128,11 @@ export function transcriptionRoutes(runtime: IAgentRuntime, model: LocalTranscri
   }
 
   return [
-    { method: "GET", path: transcriptionPath, handler: ({ signal }) => runPromise(effect {
+    { method: "GET", path: notesTranscriptionPath, handler: ({ signal }) => runPromise(effect {
       return { status: 200, body: { local: try ready(signal) } }
     }, { signal }) },
     {
-      method: "POST", path: transcriptionPath, maxBodyBytes: transcriptionLimitBytes,
+      method: "POST", path: notesTranscriptionPath, maxBodyBytes: transcriptionLimitBytes,
       handler: ({ body, signal }) => runPromise(effect {
         const window = Option.getOrUndefined(readWindow(body))
         const samples = window === undefined || window.pcm.byteLength % 2 !== 0 || signal.aborted ? 0 : window.pcm.byteLength / 2

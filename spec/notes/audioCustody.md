@@ -223,9 +223,12 @@ pure def lawCloseWithoutDeleteCannotConfirmAbsence(held: WindowFile): bool =
 
 A host may let a browser that kept its own recording transcribe it: it
 gives the Notes module the provider of a local transcription model and a
-readiness check. The browser asks whether local transcription is ready and
-sends one window of 16 kHz mono 16-bit audio, at most 25 seconds. While a
-window is being transcribed another is refused as busy. A window is
+readiness check, and the module offers the browser's routes only while an
+account is signed in. The browser asks whether local transcription is
+ready and sends one window of 16 kHz mono 16-bit audio, at most 25
+seconds. While a window is being transcribed another is refused as busy,
+and a window stays in transcription until the model has answered, even
+when the browser gave up on its request first. A window is
 transcribed only while every transcription model of that provider is
 local, before and after the model answers; the answer is the recognized
 text alone, at most 8,000 units, and nothing is published as a live voice
