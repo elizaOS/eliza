@@ -26,11 +26,16 @@ public struct SecureStoreSlotRule: Sendable {
 public final class ElizaSecureStoreCore: @unchecked Sendable {
     public static let shared = ElizaSecureStoreCore()
 
+    public static let directLlmApiKeySlot = "direct-llm-api-key"
+    public static let directVoiceApiKeySlot = "direct-voice-api-key"
+
     private let nativeOnlySlots: Set<String> = [
         "device",
         "device-execution",
         "action-journal",
-        "assistant-draft"
+        "assistant-draft",
+        "direct-llm-api-key",
+        "direct-voice-api-key"
     ]
 
     private let allowedRules: [SecureStoreSlotRule] = [

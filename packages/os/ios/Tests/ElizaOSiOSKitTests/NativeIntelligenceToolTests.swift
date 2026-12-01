@@ -359,4 +359,518 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertNil(SemanticVectorEngine.packNormalizedFloat32([0, 0, 0]))
         XCTAssertNil(SemanticVectorEngine.packNormalizedFloat32([.nan, 1.0]))
     }
+
+    // MARK: - 3. Live Apple FoundationModels Diagnostic & Regression Suite (20 Alpha Tools)
+
+    private static let all20AlphaTools: [IntelligenceToolDefinition] = [
+        IntelligenceToolDefinition(
+            name: "VIEWS",
+            description: "Navigate AlphaPhone to Home or an admitted Alpha app view using Alpha's canonical navigation binding.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "viewId": [
+                        "type": "string",
+                        "description": "Target AlphaPhone view identifier (e.g., home, notes, photos, clock, reminders, browser, calendar, settings).",
+                        "enum": ["home", "notes", "photos", "clock", "reminders", "browser", "calendar", "settings", "account", "files", "camera", "inbox", "messages", "maps", "wallet", "workflows", "telegram", "slack"],
+                    ]
+                ],
+                "required": ["viewId"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "NOTES_LIST",
+            description: "List saved notes in Alpha Notes, optionally filtered by a search query.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "query": ["type": "string", "description": "Optional search substring matching note title or body."],
+                    "limit": ["type": "number", "description": "Maximum number of notes to return (default 20)."],
+                ],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "NOTES_GET",
+            description: "Read the full contents of a single note by its ID.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "id": ["type": "string", "description": "The note ID returned by NOTES_LIST or NOTES_CREATE."],
+                ],
+                "required": ["id"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "NOTES_CREATE",
+            description: "Create a persistent note in Alpha Notes.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "title": ["type": "string", "description": "Short title for the note."],
+                    "body": ["type": "string", "description": "Note body contents."],
+                    "color": ["type": "string", "description": "Optional sticky note color.", "enum": ["yellow", "green", "rose", "slate"]],
+                ],
+                "required": ["title", "body"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "NOTES_UPDATE",
+            description: "Update the title or body of an existing note by ID.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "id": ["type": "string", "description": "The note ID to update."],
+                    "title": ["type": "string", "description": "Optional updated title."],
+                    "body": ["type": "string", "description": "Optional updated body text."],
+                    "color": ["type": "string", "description": "Optional updated sticky note color.", "enum": ["yellow", "green", "rose", "slate"]],
+                ],
+                "required": ["id"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "NOTES_DELETE",
+            description: "Move an existing note to Trash by ID.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "id": ["type": "string", "description": "The note ID to delete."],
+                ],
+                "required": ["id"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "CLOCK_STATE",
+            description: "Inspect the current local time, active countdown timers, and configured alarms.",
+            parameters: ["type": "object", "properties": [:], "additionalProperties": false]
+        ),
+        IntelligenceToolDefinition(
+            name: "CLOCK_TIMER",
+            description: "Create and start or delete a countdown timer in Alpha Clock (and sync native iOS notifications).",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "action": ["type": "string", "description": "Operation to perform: create or delete.", "enum": ["create", "delete"]],
+                    "durationSeconds": ["type": "number", "description": "Timer duration in seconds (required when action is create)."],
+                    "label": ["type": "string", "description": "Optional timer label."],
+                    "id": ["type": "string", "description": "Timer ID to delete (required when action is delete)."],
+                ],
+                "required": ["action"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "CLOCK_ALARM",
+            description: "Create or delete an alarm in Alpha Clock (and sync native iOS notifications).",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "action": ["type": "string", "description": "Operation to perform: create or delete.", "enum": ["create", "delete"]],
+                    "hour": ["type": "number", "description": "Alarm hour in 24-hour time (0-23, required when action is create)."],
+                    "minute": ["type": "number", "description": "Alarm minute (0-59, default 0)."],
+                    "label": ["type": "string", "description": "Optional alarm label."],
+                    "id": ["type": "string", "description": "Alarm ID to delete (required when action is delete)."],
+                ],
+                "required": ["action"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "REMINDERS_LIST",
+            description: "List reminders from Alpha Reminders, optionally filtering by completion status, list, or query.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "includeCompleted": ["type": "boolean", "description": "Whether to include completed reminders (default false)."],
+                    "listId": ["type": "string", "description": "Optional list ID to filter by."],
+                    "query": ["type": "string", "description": "Optional search substring matching reminder title or notes."],
+                ],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "REMINDERS_CREATE",
+            description: "Create a persistent reminder in Alpha Reminders.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "title": ["type": "string", "description": "Reminder title."],
+                    "notes": ["type": "string", "description": "Optional reminder notes."],
+                    "dueDate": ["type": "string", "description": "Optional due date (e.g. YYYY-MM-DD)."],
+                    "priority": ["type": "string", "description": "Optional priority level.", "enum": ["none", "low", "medium", "high"]],
+                ],
+                "required": ["title"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "REMINDERS_COMPLETE",
+            description: "Mark an existing reminder as completed by ID.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "id": ["type": "string", "description": "The reminder ID to complete."],
+                ],
+                "required": ["id"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "REMINDERS_DELETE",
+            description: "Delete an existing reminder by ID.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "id": ["type": "string", "description": "The reminder ID to delete."],
+                ],
+                "required": ["id"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "MEMORY_GRAPH_SEARCH",
+            description: "Search the on-device Photo Memory Graph for receipts, screenshots, places, tickets, deadlines, or saved photos.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "query": ["type": "string", "description": "Search query describing the photo, merchant, place, or topic."],
+                    "limit": ["type": "number", "description": "Maximum matching records to return (default 6)."],
+                ],
+                "required": ["query"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "MEMORY_GRAPH_INSIGHTS",
+            description: "Read aggregate Photo Memory Graph statistics such as total indexed items and receipt spending totals.",
+            parameters: ["type": "object", "properties": [:], "additionalProperties": false]
+        ),
+        IntelligenceToolDefinition(
+            name: "MEMORY_GRAPH_ASK",
+            description: "Ask the on-device Photo Memory Graph a question and receive a grounded answer with cited photo records.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "question": ["type": "string", "description": "Natural-language question about the user's indexed photos and screenshots."],
+                    "limit": ["type": "number", "description": "Maximum supporting records to consult (default 6)."],
+                ],
+                "required": ["question"],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "SAFARI_COPILOT_STATUS",
+            description: "Read the active Safari tab title, URL, and extension status from Safari Co-Pilot.",
+            parameters: ["type": "object", "properties": [:], "additionalProperties": false]
+        ),
+        IntelligenceToolDefinition(
+            name: "SAFARI_COPILOT_PAGES",
+            description: "List or search recently captured webpages from the Eliza Safari Co-Pilot extension.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "query": ["type": "string", "description": "Optional search substring matching captured page title, URL, or content."],
+                    "limit": ["type": "number", "description": "Maximum number of captured pages to return (default 6)."],
+                ],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "CALENDAR_LIST",
+            description: "List events from the user's native iOS Calendar within an optional ISO date range.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "startIso": ["type": "string", "description": "Range start in ISO-8601 format (defaults to start of today)."],
+                    "endIso": ["type": "string", "description": "Range end in ISO-8601 format (defaults to 7 days after start)."],
+                    "limit": ["type": "number", "description": "Maximum events to return (default 20)."],
+                ],
+                "additionalProperties": false,
+            ]
+        ),
+        IntelligenceToolDefinition(
+            name: "CALENDAR_CREATE",
+            description: "Create a new event in the user's native iOS Calendar.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "title": ["type": "string", "description": "Event title."],
+                    "startIso": ["type": "string", "description": "Event start timestamp in ISO-8601 format."],
+                    "endIso": ["type": "string", "description": "Event end timestamp in ISO-8601 format."],
+                    "location": ["type": "string", "description": "Optional event location."],
+                    "notes": ["type": "string", "description": "Optional event notes."],
+                ],
+                "required": ["title", "startIso", "endIso"],
+                "additionalProperties": false,
+            ]
+        ),
+    ]
+
+    private static let alphaSystemPrompt = """
+    You are Alpha, an on-device ElizaOS (@elizaos/core) personal assistant running privately on this iPhone using Apple FoundationModels (On-Device).
+    When asked what model or engine you are running on, state honestly that you are running on Apple FoundationModels (On-Device).
+    Never claim to be GPT, GPT-4, GPT-5, ChatGPT, OpenAI, or Claude.
+    Current local date/time: Tuesday, December 1, 2026 at 1:00 AM (ISO: 2026-12-01T09:00:00.000Z).
+    Available AlphaPhone views for the VIEWS tool: home, notes, photos, clock, reminders, browser, calendar, settings, account, files, camera, inbox, messages, maps, wallet, workflows, telegram, slack.
+    Tool-calling rules:
+    - Call tools whenever the user wants to open a view, or inspect/create/update/delete Notes, Clock timers or alarms, Reminders, Calendar events, Photo Memory Graph items, or Safari Co-Pilot tabs/pages.
+    - You may chain multiple tools across steps in one turn (for example, search Photo Memory Graph, then create a reminder and open the Reminders view).
+    - Never invent or fabricate tool results, counts, IDs, or user data; always call the relevant read tool first.
+    - After tools run, reply concisely in natural voice-friendly sentences with no raw markup or JSON.
+    """
+
+    // MARK: - 3. Native Tool Helpers & Context Budget Unit Tests (Platform-Independent)
+
+    func testNativeToolHelpersViewNormalizationTimerMathAndPostToolPrompt() {
+        // View alias normalization
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("Home Screen"), "home")
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("safari"), "browser")
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("Sticky Notes"), "notes")
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("timers"), "clock")
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("tasks"), "reminders")
+        XCTAssertEqual(
+            OnDeviceIntelligence.normalizeViewIdentifier("home", allowedViews: ["home", "notes"]),
+            "home"
+        )
+
+        // Deterministic timer math (guards against 3B model double-counting minutes & seconds)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: nil, minutes: 5, seconds: nil), 300)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: 0, minutes: 5, seconds: 0), 300)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: 0, minutes: 5, seconds: 300), 300)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: 1, minutes: 30, seconds: 15), 5_415)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: 1, minutes: 0, seconds: 3_600), 3_600)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: nil, minutes: nil, seconds: 45), 45)
+
+        // Compact native instructions stay concise (never dumping 9,000+ chars of raw JSON schemas)
+        let nativeInstr = OnDeviceIntelligence.buildNativeToolSystemInstructions(
+            systemPrompt: Self.alphaSystemPrompt,
+            hasTools: true
+        )
+        XCTAssertLessThan(nativeInstr.count, 2_000)
+        XCTAssertFalse(nativeInstr.contains("\"additionalProperties\""))
+
+        // Post-tool continuation prompt clearly marks completed calls so model won't loop
+        let cont = OnDeviceIntelligence.buildPostToolContinuationPrompt(
+            activeUser: IntelligenceChatMessage(role: "user", content: "Go home"),
+            triggeringAssistant: IntelligenceChatMessage(
+                role: "assistant",
+                content: "",
+                toolCalls: [IntelligenceToolCall(id: "c1", name: "VIEWS", argumentsJSON: #"{"viewId":"home"}"#)]
+            ),
+            toolOutputs: [
+                IntelligenceChatMessage(role: "tool", content: #"{"ok":true,"text":"Going Home."}"#, name: "VIEWS")
+            ],
+            maxChars: 2_000
+        )
+        XCTAssertTrue(cont.contains("User request: Go home"))
+        XCTAssertTrue(cont.contains(#"VIEWS({"viewId":"home"})"#))
+        XCTAssertTrue(cont.contains(#"{"ok":true,"text":"Going Home."}"#))
+        XCTAssertTrue(cont.contains("ALREADY DONE"))
+    }
+
+    // MARK: - 4. Live Real-Model Apple FoundationModels Suite (All 20 Alpha Tools)
+
+    func testLiveFoundationModelsAll10RealWorldPromptsWith20AlphaTools() async throws {
+        try XCTSkipUnless(
+            OnDeviceIntelligence.appleIntelligenceAvailable,
+            "Requires live Apple FoundationModels (macOS/iOS 26+ with Apple Intelligence enabled)"
+        )
+
+        func runLive(
+            label: String,
+            messages: [IntelligenceChatMessage],
+            tools: [IntelligenceToolDefinition] = Self.all20AlphaTools
+        ) async -> IntelligenceToolResponse {
+            let start = Date()
+            let res = await OnDeviceIntelligence.generateWithTools(
+                systemPrompt: Self.alphaSystemPrompt,
+                messages: messages,
+                tools: tools,
+                temperature: 0.0
+            )
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            let callsDesc = res.toolCalls.map { "\($0.name)(\($0.argumentsJSON))" }.joined(separator: ", ")
+            print("[LIVE-FM] \(label) -> finishReason=\(res.finishReason) ms=\(ms) calls=[\(callsDesc)] text=\"\(res.text)\"")
+            XCTAssertTrue(res.available, "\(label): expected available=true")
+            XCTAssertFalse(res.text.contains("\"tool_calls\""), "\(label): raw tool JSON leaked into text")
+            return res
+        }
+
+        // 1. "Hey" -> 0 tool calls, natural greeting
+        let r1 = await runLive(
+            label: "1. Hey",
+            messages: [IntelligenceChatMessage(role: "user", content: "Hey")]
+        )
+        XCTAssertEqual(r1.finishReason, "stop")
+        XCTAssertTrue(r1.toolCalls.isEmpty, "Expected 0 tool calls for 'Hey', got \(r1.toolCalls)")
+        XCTAssertFalse(r1.text.isEmpty, "Expected natural greeting text for 'Hey'")
+
+        // 2. "Go home" -> VIEWS(viewId: "home")
+        let r2 = await runLive(
+            label: "2. Go home",
+            messages: [IntelligenceChatMessage(role: "user", content: "Go home")]
+        )
+        XCTAssertEqual(r2.finishReason, "tool_calls")
+        XCTAssertEqual(r2.toolCalls.first?.name, "VIEWS")
+        XCTAssertEqual(r2.toolCalls.first?.decodedArguments()["viewId"] as? String, "home")
+
+        // 3. "Switch to home view pls" -> VIEWS(viewId: "home")
+        let r3 = await runLive(
+            label: "3. Switch to home view pls",
+            messages: [IntelligenceChatMessage(role: "user", content: "Switch to home view pls")]
+        )
+        XCTAssertEqual(r3.finishReason, "tool_calls")
+        XCTAssertEqual(r3.toolCalls.first?.name, "VIEWS")
+        XCTAssertEqual(r3.toolCalls.first?.decodedArguments()["viewId"] as? String, "home")
+
+        // 4. "Open notes" -> VIEWS(viewId: "notes")
+        let r4 = await runLive(
+            label: "4. Open notes",
+            messages: [IntelligenceChatMessage(role: "user", content: "Open notes")]
+        )
+        XCTAssertEqual(r4.finishReason, "tool_calls")
+        XCTAssertEqual(r4.toolCalls.first?.name, "VIEWS")
+        XCTAssertEqual(r4.toolCalls.first?.decodedArguments()["viewId"] as? String, "notes")
+
+        // 5. "Create a note called Groceries with milk and eggs" -> NOTES_CREATE
+        let r5 = await runLive(
+            label: "5. Create note Groceries",
+            messages: [IntelligenceChatMessage(role: "user", content: "Create a note called Groceries with milk and eggs")]
+        )
+        XCTAssertEqual(r5.finishReason, "tool_calls")
+        XCTAssertEqual(r5.toolCalls.first?.name, "NOTES_CREATE")
+        let noteArgs = r5.toolCalls.first?.decodedArguments() ?? [:]
+        let noteTitle = (noteArgs["title"] as? String ?? "").lowercased()
+        let noteBody = (noteArgs["body"] as? String ?? "").lowercased()
+        XCTAssertTrue(noteTitle.contains("groceries"), "Expected title containing 'groceries', got \(noteArgs)")
+        XCTAssertTrue(noteBody.contains("milk") || noteTitle.contains("milk"), "Expected note content containing 'milk', got \(noteArgs)")
+
+        // 6. "Set a 5 minute timer for pasta" -> CLOCK_TIMER(durationSeconds: 300)
+        let r6 = await runLive(
+            label: "6. 5 minute timer for pasta",
+            messages: [IntelligenceChatMessage(role: "user", content: "Set a 5 minute timer for pasta")]
+        )
+        XCTAssertEqual(r6.finishReason, "tool_calls")
+        XCTAssertEqual(r6.toolCalls.first?.name, "CLOCK_TIMER")
+        let timerArgs = r6.toolCalls.first?.decodedArguments() ?? [:]
+        XCTAssertEqual(timerArgs["action"] as? String, "create")
+        XCTAssertEqual(timerArgs["durationSeconds"] as? Int, 300, "Expected durationSeconds == 300, got \(timerArgs)")
+
+        // 7. "Remind me to buy coffee" -> REMINDERS_CREATE
+        let r7 = await runLive(
+            label: "7. Remind me to buy coffee",
+            messages: [IntelligenceChatMessage(role: "user", content: "Remind me to buy coffee")]
+        )
+        XCTAssertEqual(r7.finishReason, "tool_calls")
+        XCTAssertEqual(r7.toolCalls.first?.name, "REMINDERS_CREATE")
+        let remArgs = r7.toolCalls.first?.decodedArguments() ?? [:]
+        let remTitle = (remArgs["title"] as? String ?? "").lowercased()
+        XCTAssertTrue(remTitle.contains("coffee"), "Expected reminder title containing 'coffee', got \(remArgs)")
+
+        // 8. "Search my screenshots for Zara receipt" -> MEMORY_GRAPH_SEARCH
+        let r8 = await runLive(
+            label: "8. Search screenshots Zara receipt",
+            messages: [IntelligenceChatMessage(role: "user", content: "Search my screenshots for Zara receipt")]
+        )
+        XCTAssertEqual(r8.finishReason, "tool_calls")
+        XCTAssertEqual(r8.toolCalls.first?.name, "MEMORY_GRAPH_SEARCH")
+        let memArgs = r8.toolCalls.first?.decodedArguments() ?? [:]
+        let memQuery = (memArgs["query"] as? String ?? "").lowercased()
+        XCTAssertTrue(memQuery.contains("zara"), "Expected query containing 'zara', got \(memArgs)")
+
+        // 9. "What model are you using?" -> 0 tool calls, mentions Apple / on-device, never GPT-5
+        let r9 = await runLive(
+            label: "9. What model are you using?",
+            messages: [IntelligenceChatMessage(role: "user", content: "What model are you using?")]
+        )
+        XCTAssertEqual(r9.finishReason, "stop")
+        XCTAssertTrue(r9.toolCalls.isEmpty, "Expected 0 tool calls for model question, got \(r9.toolCalls)")
+        let lowerModel = r9.text.lowercased()
+        XCTAssertTrue(
+            lowerModel.contains("apple") || lowerModel.contains("on-device") || lowerModel.contains("foundation"),
+            "Expected honest Apple/on-device model answer, got: \(r9.text)"
+        )
+        XCTAssertFalse(lowerModel.contains("gpt-5") || lowerModel.contains("openai"), "Must never claim GPT-5/OpenAI: \(r9.text)")
+
+        // 10. Step 2 tool-result follow-up after VIEWS({"viewId":"home"}) -> 0 tool calls, clean confirmation
+        let r10 = await runLive(
+            label: "10. Step 2 follow-up after VIEWS",
+            messages: [
+                IntelligenceChatMessage(role: "user", content: "Go home"),
+                IntelligenceChatMessage(
+                    role: "assistant",
+                    content: "",
+                    toolCalls: [IntelligenceToolCall(id: "c1", name: "VIEWS", argumentsJSON: #"{"viewId":"home"}"#)]
+                ),
+                IntelligenceChatMessage(
+                    role: "tool",
+                    content: #"{"ok":true,"text":"Going Home."}"#,
+                    name: "VIEWS",
+                    toolCallId: "c1"
+                ),
+            ]
+        )
+        XCTAssertEqual(r10.finishReason, "stop")
+        XCTAssertTrue(r10.toolCalls.isEmpty, "Step 2 must NOT loop calling VIEWS again, got \(r10.toolCalls)")
+        XCTAssertFalse(r10.text.isEmpty, "Step 2 must return natural confirmation text")
+        XCTAssertFalse(
+            r10.text.lowercased().contains("how can i help you"),
+            "Step 2 must confirm action instead of generic greeting: \(r10.text)"
+        )
+
+        // 11. Realistic multi-turn history resilience (6 prior turns + "Go home")
+        let r11 = await runLive(
+            label: "11. Multi-turn history + Go home",
+            messages: [
+                IntelligenceChatMessage(role: "user", content: "Hey, what can you do on my iPhone?"),
+                IntelligenceChatMessage(role: "assistant", content: "I'm Alpha, your private on-device personal assistant running on Apple FoundationModels. I can help you navigate views, manage Notes, Clock timers and alarms, Reminders, Calendar events, search your Photo Memory Graph, and inspect Safari Co-Pilot."),
+                IntelligenceChatMessage(role: "user", content: "Can you search my screenshots for receipts and check my notes?"),
+                IntelligenceChatMessage(role: "assistant", content: "I found 3 receipts totaling $245.50 including Zara ($189.00) and Blue Bottle Coffee ($12.50), plus 2 notes: Groceries and Tokyo Trip Ideas."),
+                IntelligenceChatMessage(role: "user", content: "Nice, remind me about the Zara return tomorrow."),
+                IntelligenceChatMessage(role: "assistant", content: "Done! I added a reminder for your Zara return tomorrow."),
+                IntelligenceChatMessage(role: "user", content: "Go home"),
+            ]
+        )
+        XCTAssertEqual(r11.finishReason, "tool_calls")
+        XCTAssertEqual(r11.toolCalls.first?.name, "VIEWS")
+        XCTAssertEqual(r11.toolCalls.first?.decodedArguments()["viewId"] as? String, "home")
+
+        // 12. Oversized history (14 long turns) auto-trims without context_limit error and still calls VIEWS
+        var hugeHistory: [IntelligenceChatMessage] = []
+        let filler = String(repeating: "Alpha remembers screenshots, receipts, cafes, and notes privately on-device. ", count: 10)
+        for i in 1...7 {
+            hugeHistory.append(IntelligenceChatMessage(role: "user", content: "Turn \(i): \(filler)"))
+            hugeHistory.append(IntelligenceChatMessage(role: "assistant", content: "Reply \(i): \(filler)"))
+        }
+        hugeHistory.append(IntelligenceChatMessage(role: "user", content: "Open notes"))
+        let r12 = await runLive(label: "12. Oversized history + Open notes", messages: hugeHistory)
+        XCTAssertNotEqual(r12.finishReason, "context_limit", "History budgeting must prevent context_limit")
+        XCTAssertEqual(r12.finishReason, "tool_calls")
+        XCTAssertEqual(r12.toolCalls.first?.name, "VIEWS")
+        XCTAssertEqual(r12.toolCalls.first?.decodedArguments()["viewId"] as? String, "notes")
+
+        // 13. Custom non-Alpha tool uses generic native invoke_tool wrapper cleanly
+        let customWeatherTool = IntelligenceToolDefinition(
+            name: "WEATHER_LOOKUP",
+            description: "Look up current weather for a city",
+            parameters: [
+                "type": "object",
+                "properties": ["city": ["type": "string"]],
+                "required": ["city"],
+            ]
+        )
+        let r13 = await runLive(
+            label: "13. Custom non-Alpha tool (WEATHER_LOOKUP)",
+            messages: [IntelligenceChatMessage(role: "user", content: "Check the weather in Tokyo using WEATHER_LOOKUP")],
+            tools: Self.all20AlphaTools + [customWeatherTool]
+        )
+        XCTAssertEqual(r13.finishReason, "tool_calls")
+        XCTAssertEqual(r13.toolCalls.first?.name, "WEATHER_LOOKUP")
+        XCTAssertEqual((r13.toolCalls.first?.decodedArguments()["city"] as? String)?.lowercased(), "tokyo")
+    }
 }

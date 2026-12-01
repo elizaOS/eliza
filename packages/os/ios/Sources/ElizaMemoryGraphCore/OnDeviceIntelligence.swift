@@ -157,6 +157,605 @@ private final class LockedRecordCollector: @unchecked Sendable {
     }
 }
 
+private struct ToolCaptureHaltError: Error, Sendable {}
+
+private final class LockedToolCallCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [IntelligenceToolCall] = []
+    private var rejectedAttempts: Int = 0
+
+    @discardableResult
+    func record(name: String, arguments: [String: Any]) -> IntelligenceToolCall {
+        lock.lock()
+        defer { lock.unlock() }
+        let call = IntelligenceToolCall(
+            id: "call_fm_\(calls.count + 1)",
+            name: name,
+            argumentsJSON: OnDeviceIntelligence.canonicalJSONString(from: arguments)
+        )
+        calls.append(call)
+        return call
+    }
+
+    /// Circuit breaker preventing a greedy 3B model from looping indefinitely on rejected tool arguments.
+    func noteRejectedAttempt(limit: Int = 2) throws {
+        lock.lock()
+        rejectedAttempts += 1
+        let exceeded = rejectedAttempts >= limit
+        lock.unlock()
+        if exceeded {
+            throw ToolCaptureHaltError()
+        }
+    }
+
+    func snapshot() -> [IntelligenceToolCall] {
+        lock.lock()
+        defer { lock.unlock() }
+        return calls
+    }
+}
+
+#if canImport(FoundationModels)
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeOpenViewTool: Tool {
+    let name = "open_view"
+    let description = "Switch or navigate the AlphaPhone screen when the user says go home, go to, open, or switch to a screen/app (home, notes, photos, clock, reminders, browser, calendar, settings, etc.)."
+    let canonicalName: String
+    let allowedViews: [String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Target view ID: home, notes, photos, clock, reminders, browser, calendar, settings, account, files, camera, inbox, messages, maps, wallet, workflows, telegram, slack")
+        var viewId: String
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let normalized = OnDeviceIntelligence.normalizeViewIdentifier(arguments.viewId, allowedViews: allowedViews)
+        guard !normalized.isEmpty else {
+            try collector.noteRejectedAttempt()
+            return "Specify a valid AlphaPhone viewId."
+        }
+        collector.record(name: canonicalName, arguments: ["viewId": normalized])
+        throw ToolCaptureHaltError()
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeNotesTool: Tool {
+    let name = "manage_notes"
+    let description = "Create, list, read, update, or delete saved notes (do not use just to open the Notes screen — use open_view for that)."
+    let allowedByLower: [String: String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Operation to run", .anyOf(["create", "list", "get", "update", "delete"]))
+        var operation: String
+        @Guide(description: "Short note title (for create or update)")
+        var title: String?
+        @Guide(description: "Note body text (for create or update)")
+        var body: String?
+        @Guide(description: "Note ID (for get, update, or delete)")
+        var id: String?
+        @Guide(description: "Optional search filter (for list)")
+        var query: String?
+        @Guide(description: "Optional color: yellow, green, rose, slate")
+        var color: String?
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let op = arguments.operation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let validColors: Set<String> = ["yellow", "green", "rose", "slate"]
+        let cleanColor = arguments.color?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        switch op {
+        case "create":
+            guard let target = allowedByLower["notes_create"] else {
+                try collector.noteRejectedAttempt()
+                return "Creating notes is not enabled."
+            }
+            let cleanTitle = (arguments.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanBody = (arguments.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalTitle = cleanTitle.isEmpty ? String(cleanBody.prefix(60)) : cleanTitle
+            guard !finalTitle.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide a note title."
+            }
+            var payload: [String: Any] = ["title": finalTitle, "body": cleanBody]
+            if let cleanColor, validColors.contains(cleanColor) { payload["color"] = cleanColor }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+
+        case "list":
+            guard let target = allowedByLower["notes_list"] else {
+                try collector.noteRejectedAttempt()
+                return "Listing notes is not enabled."
+            }
+            var payload: [String: Any] = [:]
+            if let q = arguments.query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+                payload["query"] = q
+            }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+
+        case "get":
+            guard let target = allowedByLower["notes_get"] else {
+                try collector.noteRejectedAttempt()
+                return "Reading a single note is not enabled."
+            }
+            let id = (arguments.id ?? arguments.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide the note id."
+            }
+            collector.record(name: target, arguments: ["id": id])
+            throw ToolCaptureHaltError()
+
+        case "update":
+            guard let target = allowedByLower["notes_update"] else {
+                try collector.noteRejectedAttempt()
+                return "Updating notes is not enabled."
+            }
+            let id = (arguments.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide the note id to update."
+            }
+            var payload: [String: Any] = ["id": id]
+            if let t = arguments.title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { payload["title"] = t }
+            if let b = arguments.body?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty { payload["body"] = b }
+            if let cleanColor, validColors.contains(cleanColor) { payload["color"] = cleanColor }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+
+        case "delete":
+            guard let target = allowedByLower["notes_delete"] else {
+                try collector.noteRejectedAttempt()
+                return "Deleting notes is not enabled."
+            }
+            let id = (arguments.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide the note id to delete."
+            }
+            collector.record(name: target, arguments: ["id": id])
+            throw ToolCaptureHaltError()
+
+        default:
+            try collector.noteRejectedAttempt()
+            return "Unsupported notes operation."
+        }
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeClockTimerTool: Tool {
+    let name = "clock_timer"
+    let description = "Create and start or delete a countdown timer in Alpha Clock."
+    let canonicalName: String
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Operation: create or delete", .anyOf(["create", "delete"]))
+        var action: String
+        @Guide(description: "Whole minutes in timer duration (e.g. 5 for a 5-minute timer)")
+        var minutes: Int?
+        @Guide(description: "Whole seconds in timer duration (0 or nil if only minutes/hours)")
+        var seconds: Int?
+        @Guide(description: "Whole hours in timer duration (0 or nil if none)")
+        var hours: Int?
+        @Guide(description: "Optional short timer label such as pasta")
+        var label: String?
+        @Guide(description: "Timer ID when action is delete")
+        var id: String?
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let op = arguments.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if op == "delete" {
+            let id = (arguments.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide the timer id to delete."
+            }
+            collector.record(name: canonicalName, arguments: ["action": "delete", "id": id])
+            throw ToolCaptureHaltError()
+        }
+
+        let totalSeconds = OnDeviceIntelligence.computeTimerDurationSeconds(
+            hours: arguments.hours,
+            minutes: arguments.minutes,
+            seconds: arguments.seconds
+        )
+        guard totalSeconds > 0 else {
+            try collector.noteRejectedAttempt()
+            return "Provide a positive timer duration in minutes, seconds, or hours."
+        }
+        var payload: [String: Any] = [
+            "action": "create",
+            "durationSeconds": totalSeconds,
+        ]
+        if let label = arguments.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+            payload["label"] = label
+        }
+        collector.record(name: canonicalName, arguments: payload)
+        throw ToolCaptureHaltError()
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeClockAlarmTool: Tool {
+    let name = "clock_alarm"
+    let description = "Create or delete an alarm, or inspect current time, active timers, and alarms."
+    let allowedByLower: [String: String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Operation: state, create_alarm, or delete_alarm", .anyOf(["state", "create_alarm", "delete_alarm"]))
+        var operation: String
+        @Guide(description: "24-hour alarm hour 0-23 (for create_alarm)")
+        var hour: Int?
+        @Guide(description: "Alarm minute 0-59 (for create_alarm)")
+        var minute: Int?
+        @Guide(description: "Optional alarm label")
+        var label: String?
+        @Guide(description: "Alarm ID (for delete_alarm)")
+        var id: String?
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let op = arguments.operation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch op {
+        case "state":
+            guard let target = allowedByLower["clock_state"] else {
+                try collector.noteRejectedAttempt()
+                return "Clock state inspection is not enabled."
+            }
+            collector.record(name: target, arguments: [:])
+            throw ToolCaptureHaltError()
+
+        case "create_alarm":
+            guard let target = allowedByLower["clock_alarm"] else {
+                try collector.noteRejectedAttempt()
+                return "Alarm creation is not enabled."
+            }
+            guard let hour = arguments.hour, (0...23).contains(hour) else {
+                try collector.noteRejectedAttempt()
+                return "Provide a valid 24-hour alarm hour (0-23)."
+            }
+            let minute = max(0, min(59, arguments.minute ?? 0))
+            var payload: [String: Any] = ["action": "create", "hour": hour, "minute": minute]
+            if let label = arguments.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                payload["label"] = label
+            }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+
+        case "delete_alarm":
+            guard let target = allowedByLower["clock_alarm"] else {
+                try collector.noteRejectedAttempt()
+                return "Alarm deletion is not enabled."
+            }
+            let id = (arguments.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide the alarm id to delete."
+            }
+            collector.record(name: target, arguments: ["action": "delete", "id": id])
+            throw ToolCaptureHaltError()
+
+        default:
+            try collector.noteRejectedAttempt()
+            return "Unsupported clock operation."
+        }
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeRemindersTool: Tool {
+    let name = "manage_reminders"
+    let description = "Create, list, complete, or delete reminders (use open_view when asked only to open the Reminders screen)."
+    let allowedByLower: [String: String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Operation: create, list, complete, or delete", .anyOf(["create", "list", "complete", "delete"]))
+        var operation: String
+        @Guide(description: "Reminder title (for create)")
+        var title: String?
+        @Guide(description: "Optional reminder notes (for create)")
+        var notes: String?
+        @Guide(description: "Optional due date YYYY-MM-DD (for create)")
+        var dueDate: String?
+        @Guide(description: "Optional priority: none, low, medium, high")
+        var priority: String?
+        @Guide(description: "Reminder ID (for complete or delete)")
+        var id: String?
+        @Guide(description: "Optional search filter (for list)")
+        var query: String?
+        @Guide(description: "Include completed reminders (for list)")
+        var includeCompleted: Bool?
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let op = arguments.operation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let validPriorities: Set<String> = ["none", "low", "medium", "high"]
+        switch op {
+        case "create":
+            guard let target = allowedByLower["reminders_create"] else {
+                try collector.noteRejectedAttempt()
+                return "Creating reminders is not enabled."
+            }
+            let title = (arguments.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide a reminder title."
+            }
+            var payload: [String: Any] = ["title": title]
+            if let notes = arguments.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                payload["notes"] = notes
+            }
+            if let dueDate = arguments.dueDate?.trimmingCharacters(in: .whitespacesAndNewlines), !dueDate.isEmpty {
+                payload["dueDate"] = dueDate
+            }
+            if let p = arguments.priority?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               validPriorities.contains(p) {
+                payload["priority"] = p
+            }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+
+        case "list":
+            guard let target = allowedByLower["reminders_list"] else {
+                try collector.noteRejectedAttempt()
+                return "Listing reminders is not enabled."
+            }
+            var payload: [String: Any] = [:]
+            if let q = arguments.query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+                payload["query"] = q
+            }
+            if let inc = arguments.includeCompleted {
+                payload["includeCompleted"] = inc
+            }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+
+        case "complete":
+            guard let target = allowedByLower["reminders_complete"] else {
+                try collector.noteRejectedAttempt()
+                return "Completing reminders is not enabled."
+            }
+            let id = (arguments.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide the reminder id to complete."
+            }
+            collector.record(name: target, arguments: ["id": id])
+            throw ToolCaptureHaltError()
+
+        case "delete":
+            guard let target = allowedByLower["reminders_delete"] else {
+                try collector.noteRejectedAttempt()
+                return "Deleting reminders is not enabled."
+            }
+            let id = (arguments.id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide the reminder id to delete."
+            }
+            collector.record(name: target, arguments: ["id": id])
+            throw ToolCaptureHaltError()
+
+        default:
+            try collector.noteRejectedAttempt()
+            return "Unsupported reminders operation."
+        }
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativePhotoMemoryTool: Tool {
+    let name = "search_photos_memory"
+    let description = "Search saved screenshots, photos, receipts, places, tickets, and deadlines, or inspect spending insights."
+    let allowedByLower: [String: String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "search to find screenshots/receipts/photos, insights for totals/stats, ask for a question", .anyOf(["search", "insights", "ask"]))
+        var operation: String
+        @Guide(description: "Search keywords or question (e.g. Zara receipt, ramen palo alto)")
+        var query: String?
+        @Guide(description: "Optional max results (default 6)")
+        var limit: Int?
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let op = arguments.operation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanQuery = (arguments.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        switch op {
+        case "insights":
+            if let target = allowedByLower["memory_graph_insights"] {
+                collector.record(name: target, arguments: [:])
+                throw ToolCaptureHaltError()
+            }
+            try collector.noteRejectedAttempt()
+            return "Memory graph insights are not enabled."
+
+        case "ask":
+            if let target = allowedByLower["memory_graph_ask"], !cleanQuery.isEmpty {
+                var payload: [String: Any] = ["question": cleanQuery]
+                if let limit = arguments.limit, limit > 0 { payload["limit"] = min(limit, 20) }
+                collector.record(name: target, arguments: payload)
+                throw ToolCaptureHaltError()
+            }
+            if let fallback = allowedByLower["memory_graph_search"], !cleanQuery.isEmpty {
+                var payload: [String: Any] = ["query": cleanQuery]
+                if let limit = arguments.limit, limit > 0 { payload["limit"] = min(limit, 20) }
+                collector.record(name: fallback, arguments: payload)
+                throw ToolCaptureHaltError()
+            }
+            try collector.noteRejectedAttempt()
+            return "Provide a search query or question."
+
+        default:
+            guard let target = allowedByLower["memory_graph_search"] ?? allowedByLower["memory_graph_ask"] else {
+                try collector.noteRejectedAttempt()
+                return "Photo memory search is not enabled."
+            }
+            guard !cleanQuery.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide a search query."
+            }
+            let key = target.lowercased() == "memory_graph_ask" ? "question" : "query"
+            var payload: [String: Any] = [key: cleanQuery]
+            if let limit = arguments.limit, limit > 0 { payload["limit"] = min(limit, 20) }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+        }
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeSafariCopilotTool: Tool {
+    let name = "safari_copilot"
+    let description = "Inspect active Safari tab status or search captured Safari webpages."
+    let allowedByLower: [String: String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "status for active Safari tab, pages to list or search captured pages", .anyOf(["status", "pages"]))
+        var operation: String
+        @Guide(description: "Optional search filter for captured pages")
+        var query: String?
+        @Guide(description: "Optional max pages")
+        var limit: Int?
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let op = arguments.operation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if op == "status", let target = allowedByLower["safari_copilot_status"] {
+            collector.record(name: target, arguments: [:])
+            throw ToolCaptureHaltError()
+        }
+        if let target = allowedByLower["safari_copilot_pages"] {
+            var payload: [String: Any] = [:]
+            if let q = arguments.query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+                payload["query"] = q
+            }
+            if let limit = arguments.limit, limit > 0 { payload["limit"] = min(limit, 20) }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+        }
+        if let target = allowedByLower["safari_copilot_status"] {
+            collector.record(name: target, arguments: [:])
+            throw ToolCaptureHaltError()
+        }
+        try collector.noteRejectedAttempt()
+        return "Safari Co-Pilot tools are not enabled."
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeCalendarTool: Tool {
+    let name = "manage_calendar"
+    let description = "List upcoming calendar events or create a new calendar event (use open_view when asked only to open Calendar)."
+    let allowedByLower: [String: String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "list to view events, create to schedule a new event", .anyOf(["list", "create"]))
+        var operation: String
+        @Guide(description: "Event title (for create)")
+        var title: String?
+        @Guide(description: "Start timestamp in ISO-8601 format")
+        var startIso: String?
+        @Guide(description: "End timestamp in ISO-8601 format")
+        var endIso: String?
+        @Guide(description: "Optional event location (for create)")
+        var location: String?
+        @Guide(description: "Optional event notes (for create)")
+        var notes: String?
+        @Guide(description: "Optional max events (for list)")
+        var limit: Int?
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let op = arguments.operation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if op == "create", let target = allowedByLower["calendar_create"] {
+            let title = (arguments.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let startIso = (arguments.startIso ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let endIso = (arguments.endIso ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, !startIso.isEmpty, !endIso.isEmpty else {
+                try collector.noteRejectedAttempt()
+                return "Provide title, startIso, and endIso for calendar_create."
+            }
+            var payload: [String: Any] = ["title": title, "startIso": startIso, "endIso": endIso]
+            if let loc = arguments.location?.trimmingCharacters(in: .whitespacesAndNewlines), !loc.isEmpty {
+                payload["location"] = loc
+            }
+            if let notes = arguments.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                payload["notes"] = notes
+            }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+        }
+        if let target = allowedByLower["calendar_list"] {
+            var payload: [String: Any] = [:]
+            if let s = arguments.startIso?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { payload["startIso"] = s }
+            if let e = arguments.endIso?.trimmingCharacters(in: .whitespacesAndNewlines), !e.isEmpty { payload["endIso"] = e }
+            if let limit = arguments.limit, limit > 0 { payload["limit"] = min(limit, 50) }
+            collector.record(name: target, arguments: payload)
+            throw ToolCaptureHaltError()
+        }
+        try collector.noteRejectedAttempt()
+        return "Calendar tools are not enabled."
+    }
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+private struct NativeGenericInvokeTool: Tool {
+    let name = "invoke_tool"
+    let description: String
+    let allowedByLower: [String: String]
+    let collector: LockedToolCallCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Exact custom tool name")
+        var name: String
+        @Guide(description: "Compact valid JSON object string of arguments, e.g. {\"key\":\"value\"}")
+        var argumentsJSON: String
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let rawName = arguments.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let canonical = allowedByLower[rawName.lowercased()] else {
+            try collector.noteRejectedAttempt()
+            return "Unknown custom tool '\(rawName)'."
+        }
+        let rawArgs = arguments.argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedDict: [String: Any]
+        if rawArgs.isEmpty {
+            parsedDict = [:]
+        } else if let dict = OnDeviceIntelligence.parseOrRepairJSONObject(rawArgs) {
+            parsedDict = dict
+        } else {
+            try collector.noteRejectedAttempt()
+            return "argumentsJSON must be a valid JSON object."
+        }
+        collector.record(name: canonical, arguments: parsedDict)
+        throw ToolCaptureHaltError()
+    }
+}
+#endif
+
 #if canImport(FoundationModels)
 @available(iOS 26.0, macOS 26.0, *)
 @Generable
@@ -171,24 +770,6 @@ private struct EnrichedMemoryCard {
     var placeName: String
     @Guide(description: "Store, brand, or merchant name if present, otherwise empty string")
     var merchant: String
-}
-
-@available(iOS 26.0, macOS 26.0, *)
-@Generable
-private struct FoundationToolCallDraft {
-    @Guide(description: "Exact name of a declared tool to invoke")
-    var name: String
-    @Guide(description: "Compact valid JSON object string matching the tool parameters schema, e.g. {\"viewId\":\"notes\"}")
-    var argumentsJSON: String
-}
-
-@available(iOS 26.0, macOS 26.0, *)
-@Generable
-private struct FoundationToolTurnDraft {
-    @Guide(description: "Tool calls to invoke now. Leave empty when answering the user directly in plain text.")
-    var toolCalls: [FoundationToolCallDraft]
-    @Guide(description: "Natural conversational reply for the user when no tools are needed. Leave empty if calling tools.")
-    var reply: String
 }
 
 @available(iOS 26.0, macOS 26.0, *)
@@ -309,7 +890,7 @@ private struct SavedPlacesTool: Tool {
 
 public enum OnDeviceIntelligence {
     public static var appleIntelligenceAvailable: Bool {
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && !targetEnvironment(simulator)
         if #available(iOS 26.0, macOS 26.0, *) {
             return SystemLanguageModel.default.isAvailable
         }
@@ -345,7 +926,7 @@ public enum OnDeviceIntelligence {
         )
 
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
             let promptText = """
             Summarize this captured iPhone content in 1 crisp sentence (max 140 chars).
             Keep exact merchant, place name, price, or deadline if present.
@@ -516,7 +1097,7 @@ public enum OnDeviceIntelligence {
         let settings = AppGroupContainer.loadAISettings()
         if settings.mode == .onDevice {
             #if canImport(FoundationModels)
-            if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
                 let tools: [any Tool] = [
                     SearchMemoryGraphTool(database: database, collector: collector),
                     ReceiptSpendingTool(database: database, collector: collector),
@@ -607,7 +1188,7 @@ public enum OnDeviceIntelligence {
         let settings = AppGroupContainer.loadAISettings()
         if settings.mode == .onDevice {
             #if canImport(FoundationModels)
-            if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
                 let tools: [any Tool] = [
                     SearchMemoryGraphTool(database: database, collector: collector),
                     ReceiptSpendingTool(database: database, collector: collector),
@@ -665,7 +1246,7 @@ public enum OnDeviceIntelligence {
     /// Reports whether Apple FoundationModels on-device inference is currently available on this hardware.
     public static func modelAvailability() -> (available: Bool, engine: String, modelId: String) {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
             return (true, "Apple FoundationModels (On-Device)", "apple-foundation-models")
         }
         #endif
@@ -688,7 +1269,7 @@ public enum OnDeviceIntelligence {
 
         let trimmedSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
             let session: LanguageModelSession = trimmedSystem.isEmpty
                 ? LanguageModelSession()
                 : LanguageModelSession(instructions: trimmedSystem)
@@ -750,8 +1331,9 @@ public enum OnDeviceIntelligence {
     }
 
     /// Multi-step tool-calling inference entry point backed by Apple `FoundationModels` (`iOS 26+` / `macOS 26+`).
-    /// Uses guided `@Generable` output when tools are declared with automatic JSON-protocol retry and
-    /// strict sanitization so raw tool JSON never leaks into conversational `text`.
+    /// Uses Apple's native `FoundationModels.Tool` protocol (`LanguageModelSession(tools:transcript:)`) with
+    /// compact typed tool wrappers, automatic history context budgeting, and strict sanitization so raw tool JSON
+    /// never leaks into conversational `text`.
     public static func generateWithTools(
         systemPrompt: String = "",
         messages: [IntelligenceChatMessage],
@@ -759,22 +1341,44 @@ public enum OnDeviceIntelligence {
         maxTokens: Int? = nil,
         temperature: Double? = nil
     ) async -> IntelligenceToolResponse {
-        let conversationPrompt = buildToolConversationPrompt(messages: messages)
-        guard !conversationPrompt.isEmpty else {
-            return IntelligenceToolResponse(
-                text: "",
-                toolCalls: [],
-                engine: activeEngineLabel,
-                available: appleIntelligenceAvailable,
-                finishReason: "empty"
+        let startTime = CFAbsoluteTimeGetCurrent()
+        func finish(_ response: IntelligenceToolResponse, promptChars: Int) -> IntelligenceToolResponse {
+            let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
+            ElizaDiagnosticsLog.record(
+                "FoundationModels generateWithTools tools=\(tools.count), promptChars=\(promptChars), finishReason=\(response.finishReason), calls=\(response.toolCalls.count), ms=\(elapsedMs)"
+            )
+            return response
+        }
+
+        let nonSystem = messages.filter {
+            let role = $0.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return role != "system" && role != "developer"
+        }
+        guard !nonSystem.isEmpty else {
+            return finish(
+                IntelligenceToolResponse(
+                    text: "",
+                    toolCalls: [],
+                    engine: activeEngineLabel,
+                    available: appleIntelligenceAvailable,
+                    finishReason: "empty"
+                ),
+                promptChars: 0
             )
         }
 
         let mergedSystem = mergeSystemPrompt(systemPrompt: systemPrompt, messages: messages)
 
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
             let engineName = "Apple FoundationModels (On-Device)"
+            if Task.isCancelled {
+                return finish(
+                    IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted"),
+                    promptChars: 0
+                )
+            }
+
             var options = GenerationOptions()
             if let temperature {
                 if temperature.isFinite && temperature <= 0.01 {
@@ -790,123 +1394,530 @@ public enum OnDeviceIntelligence {
                 options.maximumResponseTokens = maxTokens
             }
 
-            if tools.isEmpty {
-                let session: LanguageModelSession = mergedSystem.isEmpty
-                    ? LanguageModelSession()
-                    : LanguageModelSession(instructions: mergedSystem)
-                do {
-                    if Task.isCancelled {
-                        return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted")
-                    }
-                    let response = try await session.respond(to: Prompt(conversationPrompt), options: options)
-                    let cleaned = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return IntelligenceToolResponse(
-                        text: cleaned,
-                        toolCalls: [],
-                        engine: engineName,
-                        available: true,
-                        finishReason: "stop"
-                    )
-                } catch {
-                    let reason = classifyFoundationModelError(error)
-                    ElizaDiagnosticsLog.record("FoundationModels generateWithTools (no-tools) \(reason): \(error.localizedDescription)")
-                    return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: reason)
-                }
-            }
-
-            let guidedInstructions = buildGuidedToolSystemInstructions(systemPrompt: mergedSystem, tools: tools)
-            let guidedSession = LanguageModelSession(instructions: guidedInstructions)
-            var shouldRetryWithJSONProtocol = false
-
-            do {
+            // Try with full budgeted history first; if context_limit is still hit, retry once with compact latest-turn context.
+            for attempt in 0..<2 {
                 if Task.isCancelled {
-                    return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted")
-                }
-                let guidedResponse = try await guidedSession.respond(
-                    to: Prompt(conversationPrompt),
-                    generating: FoundationToolTurnDraft.self,
-                    options: options
-                )
-                let draft = guidedResponse.content
-                let rawPairs = draft.toolCalls.map { ($0.name, $0.argumentsJSON) }
-                let validated = validateGuidedToolTurn(rawToolCalls: rawPairs, reply: draft.reply, allowedTools: tools)
-                if !validated.needsRetry {
-                    return IntelligenceToolResponse(
-                        text: validated.text,
-                        toolCalls: validated.toolCalls,
-                        engine: engineName,
-                        available: true,
-                        finishReason: validated.finishReason
+                    return finish(
+                        IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted"),
+                        promptChars: 0
                     )
                 }
-                shouldRetryWithJSONProtocol = true
-            } catch {
-                let reason = classifyFoundationModelError(error)
-                if reason == "guardrail" || reason == "context_limit" || reason == "rate_limited" || reason == "aborted" {
-                    ElizaDiagnosticsLog.record("FoundationModels generateWithTools guided \(reason): \(error.localizedDescription)")
-                    return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: reason)
+
+                let compactRetry = (attempt == 1)
+                let collector = LockedToolCallCollector()
+                let nativeTools: [any Tool] = tools.isEmpty
+                    ? []
+                    : buildNativeTools(for: tools, collector: collector)
+                let instructions = buildNativeToolSystemInstructions(
+                    systemPrompt: mergedSystem,
+                    hasTools: !nativeTools.isEmpty,
+                    compact: compactRetry
+                )
+                let prepared = buildNativeTranscriptAndPrompt(
+                    instructions: instructions,
+                    nativeTools: nativeTools,
+                    nonSystemMessages: nonSystem,
+                    maxTotalChars: compactRetry ? 2_200 : 4_500,
+                    dropPriorHistory: compactRetry
+                )
+
+                guard !prepared.prompt.isEmpty else {
+                    return finish(
+                        IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "empty"),
+                        promptChars: prepared.totalChars
+                    )
                 }
-                ElizaDiagnosticsLog.record("FoundationModels generateWithTools guided fallback (\(reason)): \(error.localizedDescription)")
-                shouldRetryWithJSONProtocol = true
-            }
 
-            if shouldRetryWithJSONProtocol {
-                let jsonInstructions = buildToolSystemInstructions(systemPrompt: mergedSystem, tools: tools)
-                var retryOptions = options
-                retryOptions.samplingMode = .greedy
-                retryOptions.temperature = nil
+                let session = LanguageModelSession(
+                    model: .default,
+                    tools: nativeTools,
+                    transcript: prepared.transcript
+                )
 
-                var retryPrompt = conversationPrompt
-                for attempt in 0..<2 {
-                    if Task.isCancelled {
-                        return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted")
-                    }
-                    let session = LanguageModelSession(instructions: jsonInstructions)
-                    do {
-                        let response = try await session.respond(to: Prompt(retryPrompt), options: retryOptions)
-                        let parsed = parseToolCallResponse(response.content, allowedTools: tools)
-                        if !parsed.needsRetry {
-                            return IntelligenceToolResponse(
-                                text: parsed.text,
-                                toolCalls: parsed.toolCalls,
+                do {
+                    let response = try await session.respond(to: Prompt(prepared.prompt), options: options)
+                    let capturedCalls = collector.snapshot()
+                    if !capturedCalls.isEmpty {
+                        return finish(
+                            IntelligenceToolResponse(
+                                text: "",
+                                toolCalls: capturedCalls,
                                 engine: engineName,
                                 available: true,
-                                finishReason: parsed.finishReason
+                                finishReason: "tool_calls"
+                            ),
+                            promptChars: prepared.totalChars
+                        )
+                    }
+
+                    let rawText = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !tools.isEmpty && !rawText.isEmpty {
+                        let parsed = parseToolCallResponse(rawText, allowedTools: tools)
+                        if !parsed.toolCalls.isEmpty {
+                            return finish(
+                                IntelligenceToolResponse(
+                                    text: "",
+                                    toolCalls: parsed.toolCalls,
+                                    engine: engineName,
+                                    available: true,
+                                    finishReason: "tool_calls"
+                                ),
+                                promptChars: prepared.totalChars
                             )
                         }
-                        if attempt == 0 {
-                            let names = tools.map(\.name).joined(separator: ", ")
-                            retryPrompt = """
-                            \(conversationPrompt)
-
-                            IMPORTANT: Your previous output had invalid tool JSON. Either return ONLY valid JSON matching {"tool_calls":[{"name":"TOOL_NAME","arguments":{...}}]} using only [\(names)], or answer directly in plain natural text with NO JSON.
-                            """
+                        if !parsed.needsRetry {
+                            return finish(
+                                IntelligenceToolResponse(
+                                    text: parsed.text,
+                                    toolCalls: [],
+                                    engine: engineName,
+                                    available: true,
+                                    finishReason: "stop"
+                                ),
+                                promptChars: prepared.totalChars
+                            )
                         }
-                    } catch {
-                        let reason = classifyFoundationModelError(error)
-                        ElizaDiagnosticsLog.record("FoundationModels generateWithTools JSON retry \(attempt + 1) \(reason): \(error.localizedDescription)")
-                        return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: reason)
+                        // Never leak raw tool JSON into visible text.
+                        return finish(
+                            IntelligenceToolResponse(
+                                text: "",
+                                toolCalls: [],
+                                engine: engineName,
+                                available: true,
+                                finishReason: "invalid_json"
+                            ),
+                            promptChars: prepared.totalChars
+                        )
                     }
-                }
 
-                return IntelligenceToolResponse(
-                    text: "",
-                    toolCalls: [],
-                    engine: engineName,
-                    available: true,
-                    finishReason: "invalid_json"
-                )
+                    return finish(
+                        IntelligenceToolResponse(
+                            text: rawText,
+                            toolCalls: [],
+                            engine: engineName,
+                            available: true,
+                            finishReason: "stop"
+                        ),
+                        promptChars: prepared.totalChars
+                    )
+                } catch {
+                    // Immediate capture halt: a native tool recorded its canonical call and threw ToolCaptureHaltError.
+                    let capturedCalls = collector.snapshot()
+                    if !capturedCalls.isEmpty {
+                        return finish(
+                            IntelligenceToolResponse(
+                                text: "",
+                                toolCalls: capturedCalls,
+                                engine: engineName,
+                                available: true,
+                                finishReason: "tool_calls"
+                            ),
+                            promptChars: prepared.totalChars
+                        )
+                    }
+
+                    if let toolErr = error as? LanguageModelSession.ToolCallError,
+                       toolErr.underlyingError is ToolCaptureHaltError {
+                        return finish(
+                            IntelligenceToolResponse(
+                                text: "",
+                                toolCalls: [],
+                                engine: engineName,
+                                available: true,
+                                finishReason: "invalid_json"
+                            ),
+                            promptChars: prepared.totalChars
+                        )
+                    }
+
+                    let reason = classifyFoundationModelError(error)
+                    if reason == "context_limit" && attempt == 0 {
+                        ElizaDiagnosticsLog.record("FoundationModels generateWithTools context_limit on attempt 1 (chars=\(prepared.totalChars)); retrying compact with tools preserved")
+                        continue
+                    }
+                    ElizaDiagnosticsLog.record("FoundationModels generateWithTools error (\(reason)): \(error.localizedDescription)")
+                    return finish(
+                        IntelligenceToolResponse(
+                            text: "",
+                            toolCalls: [],
+                            engine: engineName,
+                            available: true,
+                            finishReason: reason
+                        ),
+                        promptChars: prepared.totalChars
+                    )
+                }
             }
         }
         #endif
 
-        return IntelligenceToolResponse(
-            text: "",
-            toolCalls: [],
-            engine: "Apple FoundationModels (Unavailable)",
-            available: false,
-            finishReason: "unavailable"
+        let fallbackChars = buildToolConversationPrompt(messages: messages).count
+        return finish(
+            IntelligenceToolResponse(
+                text: "",
+                toolCalls: [],
+                engine: "Apple FoundationModels (Unavailable)",
+                available: false,
+                finishReason: "unavailable"
+            ),
+            promptChars: fallbackChars
         )
+    }
+
+    // MARK: - Native FoundationModels.Tool Builders & Context Budgeting
+
+    private static let builtInAlphaToolNames: Set<String> = [
+        "views",
+        "notes_list", "notes_get", "notes_create", "notes_update", "notes_delete",
+        "clock_state", "clock_timer", "clock_alarm",
+        "reminders_list", "reminders_create", "reminders_complete", "reminders_delete",
+        "memory_graph_search", "memory_graph_insights", "memory_graph_ask",
+        "safari_copilot_status", "safari_copilot_pages",
+        "calendar_list", "calendar_create",
+    ]
+
+    #if canImport(FoundationModels)
+    @available(iOS 26.0, macOS 26.0, *)
+    private static func buildNativeTools(
+        for tools: [IntelligenceToolDefinition],
+        collector: LockedToolCallCollector
+    ) -> [any Tool] {
+        let canonicalByLower = buildCanonicalToolMap(tools)
+        var native: [any Tool] = []
+
+        if let viewsName = canonicalByLower["views"] {
+            let viewsDef = tools.first { $0.name.lowercased() == "views" }
+            let allowedViews = extractViewEnumValues(from: viewsDef?.parametersJSON ?? "{}")
+            native.append(NativeOpenViewTool(
+                canonicalName: viewsName,
+                allowedViews: allowedViews,
+                collector: collector
+            ))
+        }
+
+        let notesKeys = ["notes_list", "notes_get", "notes_create", "notes_update", "notes_delete"]
+        let notesMap = filterMap(canonicalByLower, keys: notesKeys)
+        if !notesMap.isEmpty {
+            native.append(NativeNotesTool(allowedByLower: notesMap, collector: collector))
+        }
+
+        if let timerName = canonicalByLower["clock_timer"] {
+            native.append(NativeClockTimerTool(canonicalName: timerName, collector: collector))
+        }
+
+        let clockOtherKeys = ["clock_state", "clock_alarm"]
+        let clockOtherMap = filterMap(canonicalByLower, keys: clockOtherKeys)
+        if !clockOtherMap.isEmpty {
+            native.append(NativeClockAlarmTool(allowedByLower: clockOtherMap, collector: collector))
+        }
+
+        let reminderKeys = ["reminders_list", "reminders_create", "reminders_complete", "reminders_delete"]
+        let reminderMap = filterMap(canonicalByLower, keys: reminderKeys)
+        if !reminderMap.isEmpty {
+            native.append(NativeRemindersTool(allowedByLower: reminderMap, collector: collector))
+        }
+
+        let memoryKeys = ["memory_graph_search", "memory_graph_insights", "memory_graph_ask"]
+        let memoryMap = filterMap(canonicalByLower, keys: memoryKeys)
+        if !memoryMap.isEmpty {
+            native.append(NativePhotoMemoryTool(allowedByLower: memoryMap, collector: collector))
+        }
+
+        let safariKeys = ["safari_copilot_status", "safari_copilot_pages"]
+        let safariMap = filterMap(canonicalByLower, keys: safariKeys)
+        if !safariMap.isEmpty {
+            native.append(NativeSafariCopilotTool(allowedByLower: safariMap, collector: collector))
+        }
+
+        let calendarKeys = ["calendar_list", "calendar_create"]
+        let calendarMap = filterMap(canonicalByLower, keys: calendarKeys)
+        if !calendarMap.isEmpty {
+            native.append(NativeCalendarTool(allowedByLower: calendarMap, collector: collector))
+        }
+
+        // Generic fallback tool for any custom declared tools outside the built-in Alpha families.
+        let customTools = tools.filter { !builtInAlphaToolNames.contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+        if !customTools.isEmpty {
+            let customMap = buildCanonicalToolMap(customTools)
+            let summary = customTools.prefix(8).map { tool -> String in
+                let paramNames = extractTopLevelPropertyNames(from: tool.parametersJSON)
+                let sig = paramNames.isEmpty ? tool.name : "\(tool.name)(\(paramNames.joined(separator: ", ")))"
+                let shortDesc = truncatePreservingMeaning(tool.description.trimmingCharacters(in: .whitespacesAndNewlines), maxChars: 64)
+                return shortDesc.isEmpty ? sig : "\(sig): \(shortDesc)"
+            }.joined(separator: "; ")
+            let desc = truncatePreservingMeaning("Invoke a custom tool by exact name and JSON arguments. Available: \(summary)", maxChars: 380)
+            native.append(NativeGenericInvokeTool(
+                description: desc,
+                allowedByLower: customMap,
+                collector: collector
+            ))
+        }
+
+        return native
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    private static func buildNativeTranscriptAndPrompt(
+        instructions: String,
+        nativeTools: [any Tool],
+        nonSystemMessages: [IntelligenceChatMessage],
+        maxTotalChars: Int,
+        dropPriorHistory: Bool
+    ) -> (transcript: Transcript, prompt: String, totalChars: Int) {
+        let toolDefs = nativeTools.map { Transcript.ToolDefinition(tool: $0) }
+        var entries: [Transcript.Entry] = []
+        if !instructions.isEmpty || !toolDefs.isEmpty {
+            let segs: [Transcript.Segment] = instructions.isEmpty ? [] : [.text(.init(content: instructions))]
+            entries.append(.instructions(Transcript.Instructions(segments: segs, toolDefinitions: toolDefs)))
+        }
+
+        var usedChars = instructions.count
+        let lastRole = nonSystemMessages.last?.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+
+        if lastRole == "tool" {
+            // Post-tool execution step: gather trailing tool results + triggering assistant calls + active user turn.
+            var toolStart = nonSystemMessages.count
+            while toolStart > 0 && nonSystemMessages[toolStart - 1].role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "tool" {
+                toolStart -= 1
+            }
+            let trailingTools = Array(nonSystemMessages[toolStart...])
+
+            var cursor = toolStart
+            var triggeringAssistant: IntelligenceChatMessage?
+            if cursor > 0 {
+                let prevRole = nonSystemMessages[cursor - 1].role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if prevRole == "assistant" || prevRole == "model" {
+                    triggeringAssistant = nonSystemMessages[cursor - 1]
+                    cursor -= 1
+                }
+            }
+            var activeUser: IntelligenceChatMessage?
+            if cursor > 0 && nonSystemMessages[cursor - 1].role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "user" {
+                activeUser = nonSystemMessages[cursor - 1]
+                cursor -= 1
+            }
+
+            let step2Prompt = buildPostToolContinuationPrompt(
+                activeUser: activeUser,
+                triggeringAssistant: triggeringAssistant,
+                toolOutputs: trailingTools,
+                maxChars: max(700, maxTotalChars - usedChars)
+            )
+            usedChars += step2Prompt.count
+
+            if !dropPriorHistory && cursor > 0 {
+                let priorSlice = Array(nonSystemMessages[0..<cursor])
+                let priorEntries = buildBudgetedPriorTranscriptEntries(
+                    messages: priorSlice,
+                    remainingBudget: max(0, maxTotalChars - usedChars)
+                )
+                entries.append(contentsOf: priorEntries.entries)
+                usedChars += priorEntries.chars
+            }
+
+            return (Transcript(entries: entries), step2Prompt, usedChars)
+        }
+
+        // Standard user turn: latest message becomes the live Prompt; prior messages populate native Transcript turns.
+        let latestRaw = nonSystemMessages.last?.content.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let latestPrompt = truncatePreservingMeaning(latestRaw, maxChars: max(600, maxTotalChars - usedChars))
+        usedChars += latestPrompt.count
+
+        if !dropPriorHistory && nonSystemMessages.count > 1 {
+            let priorSlice = Array(nonSystemMessages.dropLast())
+            let priorEntries = buildBudgetedPriorTranscriptEntries(
+                messages: priorSlice,
+                remainingBudget: min(1_200, max(0, maxTotalChars - usedChars))
+            )
+            entries.append(contentsOf: priorEntries.entries)
+            usedChars += priorEntries.chars
+        }
+
+        return (Transcript(entries: entries), latestPrompt, usedChars)
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    private static func buildBudgetedPriorTranscriptEntries(
+        messages: [IntelligenceChatMessage],
+        remainingBudget: Int
+    ) -> (entries: [Transcript.Entry], chars: Int) {
+        guard remainingBudget > 80 else { return ([], 0) }
+        // Keep up to the 6 most recent clean user/assistant turns, trimming oldest first to stay strictly under budget.
+        var cleanTurns: [(isUser: Bool, text: String)] = []
+        for msg in messages {
+            let role = msg.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let text = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if role == "user" && !text.isEmpty {
+                cleanTurns.append((true, truncatePreservingMeaning(text, maxChars: 260)))
+            } else if (role == "assistant" || role == "model") && !text.isEmpty && !looksLikeRawJSONOrToolEnvelope(text) {
+                cleanTurns.append((false, truncatePreservingMeaning(text, maxChars: 260)))
+            }
+        }
+        if cleanTurns.count > 6 {
+            cleanTurns = Array(cleanTurns.suffix(6))
+        }
+
+        var selectedReversed: [(isUser: Bool, text: String)] = []
+        var total = 0
+        for turn in cleanTurns.reversed() {
+            if total + turn.text.count > remainingBudget {
+                break
+            }
+            selectedReversed.append(turn)
+            total += turn.text.count
+        }
+        let selected = Array(selectedReversed.reversed())
+        let entries: [Transcript.Entry] = selected.map { turn in
+            if turn.isUser {
+                return .prompt(Transcript.Prompt(segments: [.text(.init(content: turn.text))]))
+            }
+            return .response(Transcript.Response(assetIDs: [], segments: [.text(.init(content: turn.text))]))
+        }
+        return (entries, total)
+    }
+    #endif
+
+    internal static func buildNativeToolSystemInstructions(
+        systemPrompt: String,
+        hasTools: Bool,
+        compact: Bool = false
+    ) -> String {
+        let baseLimit = compact ? 900 : 1_500
+        let trimmed = truncatePreservingMeaning(
+            systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            maxChars: baseLimit
+        )
+        guard hasTools else { return trimmed }
+        let guidance = """
+        Native tool rules:
+        - Call a tool ONLY when the user asks to open a view or act on/query Notes, Clock, Reminders, Calendar, Photo Memory, or Safari.
+        - Never call any tool for greetings (e.g. "Hey"), small talk, or questions about your identity/model — reply directly in concise natural text.
+        - Focus strictly on the user's latest message; do not re-run actions from earlier turns or repeat a tool that already succeeded.
+        """
+        if trimmed.isEmpty { return guidance }
+        return "\(trimmed)\n\n\(guidance)"
+    }
+
+    internal static func buildPostToolContinuationPrompt(
+        activeUser: IntelligenceChatMessage?,
+        triggeringAssistant: IntelligenceChatMessage?,
+        toolOutputs: [IntelligenceChatMessage],
+        maxChars: Int
+    ) -> String {
+        var lines: [String] = []
+        if let userText = activeUser?.content.trimmingCharacters(in: .whitespacesAndNewlines), !userText.isEmpty {
+            lines.append("User request: \(truncatePreservingMeaning(userText, maxChars: 300))")
+        }
+
+        var calledSummaries: [String] = []
+        if let assistant = triggeringAssistant {
+            if !assistant.toolCalls.isEmpty {
+                for call in assistant.toolCalls {
+                    calledSummaries.append("\(call.name)(\(call.argumentsJSON))")
+                }
+            } else {
+                let raw = assistant.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty {
+                    let parsed = parseToolCallResponse(raw, allowedTools: [])
+                    for call in parsed.toolCalls {
+                        calledSummaries.append("\(call.name)(\(call.argumentsJSON))")
+                    }
+                }
+            }
+        }
+
+        lines.append("Completed tool execution (ALREADY DONE — do not call these again):")
+        let perToolBudget = max(250, min(900, (maxChars - 300) / max(1, toolOutputs.count)))
+        for (idx, toolMsg) in toolOutputs.enumerated() {
+            let name = (toolMsg.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "tool"
+            let callHint = idx < calledSummaries.count ? calledSummaries[idx] : name
+            let body = truncatePreservingMeaning(toolMsg.content.trimmingCharacters(in: .whitespacesAndNewlines), maxChars: perToolBudget)
+            lines.append("- \(callHint) -> \(body)")
+        }
+
+        lines.append("Now respond naturally and concisely to the user based on the completed tool result above. Do NOT call any tool that already ran. Only call a new tool if the user explicitly asked for another uncompleted step.")
+        return truncatePreservingMeaning(lines.joined(separator: "\n"), maxChars: max(500, maxChars))
+    }
+
+    internal static func normalizeViewIdentifier(_ raw: String, allowedViews: [String] = []) -> String {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: " ")
+        guard !cleaned.isEmpty else { return "" }
+
+        let aliasMap: [String: String] = [
+            "home": "home", "home screen": "home", "homescreen": "home", "launcher": "home", "start": "home", "start screen": "home", "main": "home",
+            "notes": "notes", "note": "notes", "sticky notes": "notes",
+            "photos": "photos", "photo": "photos", "photo graph": "photos", "gallery": "photos", "screenshots": "photos", "memory graph": "photos",
+            "clock": "clock", "alarm": "clock", "alarms": "clock", "timer": "clock", "timers": "clock", "stopwatch": "clock",
+            "reminders": "reminders", "reminder": "reminders", "tasks": "reminders", "todo": "reminders", "to do": "reminders",
+            "browser": "browser", "safari": "browser", "web": "browser", "copilot": "browser", "co-pilot": "browser",
+            "calendar": "calendar", "schedule": "calendar", "events": "calendar",
+            "settings": "settings", "preferences": "settings", "config": "settings",
+            "account": "account", "profile": "account", "billing": "account", "ai provider": "account",
+            "files": "files", "documents": "files",
+            "camera": "camera",
+            "inbox": "inbox", "mail": "inbox", "email": "inbox",
+            "messages": "messages", "texts": "messages", "sms": "messages",
+            "maps": "maps", "map": "maps", "directions": "maps",
+            "wallet": "wallet",
+            "workflows": "workflows", "automations": "workflows",
+            "telegram": "telegram",
+            "slack": "slack",
+        ]
+
+        let mapped = aliasMap[cleaned] ?? cleaned
+        if !allowedViews.isEmpty {
+            if let exact = allowedViews.first(where: { $0.lowercased() == mapped }) {
+                return exact
+            }
+            if let exactRaw = allowedViews.first(where: { $0.lowercased() == cleaned }) {
+                return exactRaw
+            }
+        }
+        return mapped
+    }
+
+    internal static func computeTimerDurationSeconds(hours: Int?, minutes: Int?, seconds: Int?) -> Int {
+        let h = max(0, hours ?? 0)
+        let m = max(0, minutes ?? 0)
+        let s = max(0, seconds ?? 0)
+        if h == 0 && m > 0 && s == m * 60 {
+            return s
+        }
+        if h > 0 && m == 0 && s == h * 3600 {
+            return s
+        }
+        return h * 3600 + m * 60 + s
+    }
+
+    private static func filterMap(_ map: [String: String], keys: [String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for key in keys {
+            if let val = map[key] {
+                out[key] = val
+            }
+        }
+        return out
+    }
+
+    private static func extractViewEnumValues(from parametersJSON: String) -> [String] {
+        guard let obj = decodeRawJSON(parametersJSON) as? [String: Any],
+              let props = obj["properties"] as? [String: Any],
+              let viewProp = props["viewId"] as? [String: Any],
+              let enums = viewProp["enum"] as? [String] else {
+            return []
+        }
+        return enums
+    }
+
+    private static func extractTopLevelPropertyNames(from parametersJSON: String) -> [String] {
+        guard let obj = decodeRawJSON(parametersJSON) as? [String: Any],
+              let props = obj["properties"] as? [String: Any] else {
+            return []
+        }
+        return props.keys.sorted()
     }
 
     /// Internal parsed result for tool-calling output validation and recovery.
@@ -1460,7 +2471,7 @@ public enum OnDeviceIntelligence {
         return false
     }
 
-    private static func parseOrRepairJSONObject(_ raw: String) -> [String: Any]? {
+    internal static func parseOrRepairJSONObject(_ raw: String) -> [String: Any]? {
         parseOrRepairJSONValue(raw) as? [String: Any]
     }
 
@@ -1718,7 +2729,7 @@ public enum OnDeviceIntelligence {
         limit: Int = 15
     ) async -> Int {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
             let candidates = (try? await database.recordsNeedingAIEnrichment(limit: limit)) ?? []
             guard !candidates.isEmpty else { return 0 }
             var enrichedCount = 0
@@ -1784,7 +2795,7 @@ public enum OnDeviceIntelligence {
         switch settings.mode {
         case .onDevice:
             #if canImport(FoundationModels)
-            if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
                 if let text = try? await runAppleFoundationModel(instructions: instructions, prompt: prompt),
                    !text.isEmpty {
                     return (text, "Apple FoundationModels (On-Device)")

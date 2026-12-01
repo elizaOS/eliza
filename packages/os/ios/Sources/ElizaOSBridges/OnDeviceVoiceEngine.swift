@@ -255,11 +255,64 @@ private final class LockedTranscriptionGate: @unchecked Sendable {
     }
 }
 
+public struct DirectVoiceConfigSnapshot: Codable, Sendable, Equatable {
+    public let enabled: Bool
+    public let configured: Bool
+    public let provider: String
+    public let modelId: String
+    public let voiceId: String
+    public let maskedKey: String
+
+    public init(
+        enabled: Bool,
+        configured: Bool,
+        provider: String,
+        modelId: String,
+        voiceId: String,
+        maskedKey: String
+    ) {
+        self.enabled = enabled
+        self.configured = configured
+        self.provider = provider
+        self.modelId = modelId
+        self.voiceId = voiceId
+        self.maskedKey = maskedKey
+    }
+
+    public func toDictionary() -> [String: Any] {
+        [
+            "enabled": enabled,
+            "configured": configured,
+            "provider": provider,
+            "modelId": modelId,
+            "voiceId": voiceId,
+            "maskedKey": maskedKey,
+        ]
+    }
+}
+
 @MainActor
-public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
+public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     public static let shared = OnDeviceVoiceEngine()
 
+    public nonisolated static let defaultCartesiaModelId = "sonic-3.5"
+    public nonisolated static let defaultCartesiaVoiceId = "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4"
+    public nonisolated static let cartesiaApiVersion = "2026-03-01"
+    public nonisolated static let cartesiaTtsURL = URL(string: "https://api.cartesia.ai/tts/bytes")!
+    public nonisolated static let maxCartesiaTranscriptChars = 5_000
+    public nonisolated static let maxCartesiaWavBytes = 8 * 1024 * 1024
+
+    private enum VoiceDefaultsKey {
+        static let enabled = "eliza.directVoice.enabled"
+        static let modelId = "eliza.directVoice.modelId"
+        static let voiceId = "eliza.directVoice.voiceId"
+    }
+
     public var onEvent: ((_ eventName: String, _ payload: [String: Any]) -> Void)?
+
+    private let urlSession: URLSession
+    private let voiceDefaults: UserDefaults
+    private let secretStore: DirectSecretStore
 
     private let synthesizer = AVSpeechSynthesizer()
     private let muteGate = VoiceEchoMuteGate()
@@ -275,11 +328,31 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         let text: String
     }
 
+    private struct PendingCartesiaPlayback {
+        let item: QueuedUtterance
+        let prefetchTask: Task<Data?, Never>?
+        let apiKey: String
+        let modelId: String
+        let voiceId: String
+    }
+
     private var preparedUtterances: [String: QueuedUtterance] = [:]
+    private var prefetchedCartesiaTasks: [String: Task<Data?, Never>] = [:]
     private var activeUtterances: [ObjectIdentifier: QueuedUtterance] = [:]
+    private var activeCartesiaTask: Task<Void, Never>?
+    private var activeAudioPlayer: AVAudioPlayer?
+    private var activeCartesiaUtterance: QueuedUtterance?
+    private var activeCartesiaGeneration: UInt64 = 0
+    private var pendingCartesiaQueue: [PendingCartesiaPlayback] = []
     private var lastSpokenNormalized = ""
     private var lastSpokenWords: Set<String> = []
     private var lastSpokenEndedAt: CFAbsoluteTime = 0
+
+    // Test-introspection hooks (unused in production)
+    internal private(set) var lastPlaybackBackend: String = ""
+    internal private(set) var cartesiaFallbackCount: Int = 0
+    internal var onAppleSynthesizerFallback: ((_ playbackId: String, _ requestId: String, _ text: String) -> Void)?
+    internal var appleSpeechHandlerForTesting: ((_ utterance: AVSpeechUtterance, _ playbackId: String, _ requestId: String) -> Void)?
 
     // Live voice capture (Talk mode)
     private var audioEngine: AVAudioEngine?
@@ -311,9 +384,205 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
     private var activeRecordingStartedAt: Date?
     private var completedRecordings: [String: URL] = [:]
 
-    private override init() {
+    private convenience override init() {
+        self.init(
+            urlSession: .shared,
+            defaults: AppGroupContainer.sharedDefaults,
+            secretStore: KeychainDirectSecretStore()
+        )
+    }
+
+    internal init(
+        urlSession: URLSession,
+        defaults: UserDefaults,
+        secretStore: DirectSecretStore
+    ) {
+        self.urlSession = urlSession
+        self.voiceDefaults = defaults
+        self.secretStore = secretStore
         super.init()
         synthesizer.delegate = self
+    }
+
+    private var isAnyTtsActive: Bool {
+        synthesizer.isSpeaking
+            || !activeUtterances.isEmpty
+            || activeCartesiaTask != nil
+            || (activeAudioPlayer?.isPlaying == true)
+            || activeCartesiaUtterance != nil
+    }
+
+    // MARK: - Cartesia Direct-Key Voice Configuration
+
+    public func getVoiceConfig() -> DirectVoiceConfigSnapshot {
+        let enabled = voiceDefaults.bool(forKey: VoiceDefaultsKey.enabled)
+        let storedModelId = (voiceDefaults.string(forKey: VoiceDefaultsKey.modelId) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let modelId = storedModelId.isEmpty ? Self.defaultCartesiaModelId : storedModelId
+        let storedVoiceId = (voiceDefaults.string(forKey: VoiceDefaultsKey.voiceId) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let voiceId = storedVoiceId.isEmpty ? Self.defaultCartesiaVoiceId : storedVoiceId
+
+        let rawKey = loadStoredCartesiaApiKey()
+        let configured = rawKey != nil
+        let maskedKey = DirectKeySecurity.maskApiKey(rawKey)
+        let provider = (enabled && configured) ? "cartesia" : "apple"
+
+        return DirectVoiceConfigSnapshot(
+            enabled: enabled,
+            configured: configured,
+            provider: provider,
+            modelId: modelId,
+            voiceId: voiceId,
+            maskedKey: maskedKey
+        )
+    }
+
+    @discardableResult
+    public func saveVoiceConfig(
+        enabled: Bool? = nil,
+        apiKey: String? = nil,
+        clearKey: Bool = false,
+        modelId: String? = nil,
+        voiceId: String? = nil
+    ) throws -> DirectVoiceConfigSnapshot {
+        // Validate key BEFORE mutating persisted state.
+        var validatedNewKey: String?
+        if !clearKey, let rawKey = apiKey {
+            let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                guard let valid = DirectKeySecurity.validateApiKey(trimmed) else {
+                    throw DirectLlmError.invalidApiKey
+                }
+                validatedNewKey = valid
+            }
+        }
+
+        if clearKey {
+            try secretStore.removeSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+        } else if let validatedNewKey {
+            try secretStore.writeSecret(validatedNewKey, slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+        }
+
+        if let modelId {
+            let trimmed = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+            voiceDefaults.set(
+                trimmed.isEmpty ? Self.defaultCartesiaModelId : trimmed,
+                forKey: VoiceDefaultsKey.modelId
+            )
+        }
+        if let voiceId {
+            let trimmed = voiceId.trimmingCharacters(in: .whitespacesAndNewlines)
+            voiceDefaults.set(
+                trimmed.isEmpty ? Self.defaultCartesiaVoiceId : trimmed,
+                forKey: VoiceDefaultsKey.voiceId
+            )
+        }
+        if let enabled {
+            voiceDefaults.set(enabled, forKey: VoiceDefaultsKey.enabled)
+        } else if clearKey {
+            voiceDefaults.set(false, forKey: VoiceDefaultsKey.enabled)
+        }
+
+        let snapshot = getVoiceConfig()
+        ElizaDiagnosticsLog.record(
+            "Voice saveVoiceConfig provider=\(snapshot.provider) modelId=\(snapshot.modelId) enabled=\(snapshot.enabled) configured=\(snapshot.configured)"
+        )
+        return snapshot
+    }
+
+    private func loadStoredCartesiaApiKey() -> String? {
+        guard let raw = try? secretStore.readSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot) else {
+            return nil
+        }
+        return DirectKeySecurity.validateApiKey(raw)
+    }
+
+    internal nonisolated static func buildCartesiaTtsRequest(
+        text: String,
+        apiKey: String,
+        modelId: String = OnDeviceVoiceEngine.defaultCartesiaModelId,
+        voiceId: String = OnDeviceVoiceEngine.defaultCartesiaVoiceId
+    ) throws -> URLRequest {
+        guard let validKey = DirectKeySecurity.validateApiKey(apiKey) else {
+            throw DirectLlmError.invalidApiKey
+        }
+        let resolvedModel = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedVoice = voiceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let transcript = String(text.prefix(maxCartesiaTranscriptChars))
+
+        let payload: [String: Any] = [
+            "model_id": resolvedModel.isEmpty ? defaultCartesiaModelId : resolvedModel,
+            "transcript": transcript,
+            "voice": [
+                "mode": "id",
+                "id": resolvedVoice.isEmpty ? defaultCartesiaVoiceId : resolvedVoice,
+            ],
+            "output_format": [
+                "container": "wav",
+                "encoding": "pcm_s16le",
+                "sample_rate": 24_000,
+            ],
+        ]
+        let body = try JSONSerialization.data(withJSONObject: payload, options: [])
+        var request = URLRequest(url: cartesiaTtsURL)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(validKey)", forHTTPHeaderField: "Authorization")
+        request.setValue(cartesiaApiVersion, forHTTPHeaderField: "Cartesia-Version")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return request
+    }
+
+    internal nonisolated static func isValidWavData(_ data: Data) -> Bool {
+        guard data.count >= 44, data.count <= maxCartesiaWavBytes else {
+            return false
+        }
+        let bytes = [UInt8](data.prefix(12))
+        // "RIFF" at 0..3 and "WAVE" at 8..11
+        return bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46
+            && bytes[8] == 0x57 && bytes[9] == 0x41 && bytes[10] == 0x56 && bytes[11] == 0x45
+    }
+
+    private nonisolated static func fetchCartesiaWavData(
+        session: URLSession,
+        text: String,
+        apiKey: String,
+        modelId: String,
+        voiceId: String
+    ) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        do {
+            let request = try buildCartesiaTtsRequest(
+                text: text,
+                apiKey: apiKey,
+                modelId: modelId,
+                voiceId: voiceId
+            )
+            let (data, response) = try await session.data(for: request)
+            guard !Task.isCancelled else { return nil }
+            guard let http = response as? HTTPURLResponse else {
+                ElizaDiagnosticsLog.record("Voice Cartesia TTS failed: invalid HTTP response")
+                return nil
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                ElizaDiagnosticsLog.record("Voice Cartesia TTS HTTP \(http.statusCode); falling back to Apple TTS")
+                return nil
+            }
+            guard isValidWavData(data) else {
+                ElizaDiagnosticsLog.record("Voice Cartesia TTS invalid WAV payload (\(data.count) bytes); falling back to Apple TTS")
+                return nil
+            }
+            return data
+        } catch is CancellationError {
+            return nil
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return nil
+        } catch {
+            ElizaDiagnosticsLog.record("Voice Cartesia TTS error: \(error.localizedDescription); falling back to Apple TTS")
+            return nil
+        }
     }
 
     public var voiceCapability: VoiceCapability {
@@ -504,7 +773,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                           self.activeCaptureId == captureId,
                           self.recognitionGeneration == generation,
                           !self.latestPartialText.isEmpty else { return }
-                    let ttsBlocking = (self.synthesizer.isSpeaking || !self.activeUtterances.isEmpty) && !self.didEmitBargeInForCurrentTurn
+                    let ttsBlocking = self.isAnyTtsActive && !self.didEmitBargeInForCurrentTurn
                     if !ttsBlocking {
                         self.scheduleSilenceFinalize(captureId: captureId)
                     }
@@ -526,7 +795,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                       self.activeCaptureId == captureId,
                       self.recognitionGeneration == generation else { return }
 
-                let isSpeakingNow = self.synthesizer.isSpeaking || !self.activeUtterances.isEmpty
+                let isSpeakingNow = self.isAnyTtsActive
                 let fullDuplexBargeInEnabled = self.hardwareAecActive && self.activeBargeIn
 
                 // Half-duplex suppression during active TTS or acoustic cooldown.
@@ -615,9 +884,14 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         // Cancel any queued and currently speaking TTS immediately without muting the live mic.
         let leftover = preparedUtterances
         preparedUtterances.removeAll()
+        for (_, task) in prefetchedCartesiaTasks {
+            task.cancel()
+        }
+        prefetchedCartesiaTasks.removeAll()
         for (pid, item) in leftover {
             onEvent?("playbackStopped", ["playbackId": pid, "requestId": item.requestId])
         }
+        _ = cancelCartesiaPlaybacks(matchingRequestId: nil)
         if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -658,7 +932,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                 return
             }
             let allowDuringPlayback = self.hardwareAecActive && self.activeBargeIn
-            guard allowDuringPlayback || (!self.synthesizer.isSpeaking && self.activeUtterances.isEmpty) else {
+            guard allowDuringPlayback || !self.isAnyTtsActive else {
                 return
             }
             do {
@@ -1066,7 +1340,23 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         recognitionTask = nil
     }
 
-    // MARK: - On-Device Neural TTS
+    // MARK: - On-Device Neural TTS & Cartesia Sonic TTS
+
+    private func activeCartesiaCredentials() -> (apiKey: String, modelId: String, voiceId: String)? {
+        guard voiceDefaults.bool(forKey: VoiceDefaultsKey.enabled),
+              let apiKey = loadStoredCartesiaApiKey() else {
+            return nil
+        }
+        let storedModel = (voiceDefaults.string(forKey: VoiceDefaultsKey.modelId) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedVoice = (voiceDefaults.string(forKey: VoiceDefaultsKey.voiceId) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (
+            apiKey: apiKey,
+            modelId: storedModel.isEmpty ? Self.defaultCartesiaModelId : storedModel,
+            voiceId: storedVoice.isEmpty ? Self.defaultCartesiaVoiceId : storedVoice
+        )
+    }
 
     public func synthesizeLocal(requestId: String, text: String, replace: Bool) -> String {
         warmSpeechOutput()
@@ -1074,24 +1364,47 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         let playbackId = "ios-tts-\(UUID().uuidString.prefix(10).lowercased())"
         if replace {
             preparedUtterances.removeAll()
+            for (_, task) in prefetchedCartesiaTasks {
+                task.cancel()
+            }
+            prefetchedCartesiaTasks.removeAll()
         }
         preparedUtterances[playbackId] = QueuedUtterance(
             playbackId: playbackId,
             requestId: requestId,
             text: cleaned
         )
+        if !cleaned.isEmpty, let cartesia = activeCartesiaCredentials() {
+            let sessionRef = self.urlSession
+            let task = Task<Data?, Never> {
+                await Self.fetchCartesiaWavData(
+                    session: sessionRef,
+                    text: cleaned,
+                    apiKey: cartesia.apiKey,
+                    modelId: cartesia.modelId,
+                    voiceId: cartesia.voiceId
+                )
+            }
+            prefetchedCartesiaTasks[playbackId] = task
+        }
         return playbackId
     }
 
     public func play(playbackId: String, replace: Bool) {
+        let prefetchTask = prefetchedCartesiaTasks.removeValue(forKey: playbackId)
         guard let item = preparedUtterances.removeValue(forKey: playbackId) else {
+            prefetchTask?.cancel()
             onEvent?("playbackFailed", ["playbackId": playbackId])
             return
         }
-        if replace && synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
+        if replace {
+            if synthesizer.isSpeaking {
+                synthesizer.stopSpeaking(at: .immediate)
+            }
+            _ = cancelCartesiaPlaybacks(matchingRequestId: nil)
         }
         if isOutputMuted || item.text.isEmpty {
+            prefetchTask?.cancel()
             onEvent?("playbackEnded", ["playbackId": item.playbackId, "requestId": item.requestId])
             return
         }
@@ -1122,7 +1435,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
             #if os(iOS)
             let session = AVAudioSession.sharedInstance()
             let alreadyInPlayback = isPlaybackSessionActive
-                && (synthesizer.isSpeaking || !activeUtterances.isEmpty)
+                && isAnyTtsActive
                 && session.category == .playback
                 && session.mode == .spokenAudio
             if !alreadyInPlayback {
@@ -1138,23 +1451,180 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
             #endif
         }
 
+        if let cartesia = activeCartesiaCredentials() {
+            let pending = PendingCartesiaPlayback(
+                item: item,
+                prefetchTask: prefetchTask,
+                apiKey: cartesia.apiKey,
+                modelId: cartesia.modelId,
+                voiceId: cartesia.voiceId
+            )
+            if activeCartesiaUtterance != nil || activeCartesiaTask != nil || (activeAudioPlayer?.isPlaying == true) {
+                pendingCartesiaQueue.append(pending)
+            } else {
+                startCartesiaPlayback(pending)
+            }
+            return
+        }
+
+        prefetchTask?.cancel()
+        speakWithAppleSynthesizer(item)
+    }
+
+    private func speakWithAppleSynthesizer(_ item: QueuedUtterance) {
+        lastPlaybackBackend = "apple"
         let utterance = AVSpeechUtterance(string: item.text)
         utterance.voice = preferredVoice ?? selectBestVoice()
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.04
         utterance.pitchMultiplier = 1.0
         utterance.preUtteranceDelay = 0.02
         utterance.postUtteranceDelay = 0.04
+        if let testHandler = appleSpeechHandlerForTesting {
+            testHandler(utterance, item.playbackId, item.requestId)
+            return
+        }
         activeUtterances[ObjectIdentifier(utterance)] = item
         synthesizer.speak(utterance)
     }
 
+    private func startCartesiaPlayback(_ pending: PendingCartesiaPlayback) {
+        activeCartesiaGeneration &+= 1
+        let generation = activeCartesiaGeneration
+        activeCartesiaUtterance = pending.item
+        let sessionRef = self.urlSession
+
+        activeCartesiaTask = Task { @MainActor [weak self] in
+            let wavData: Data?
+            if let prefetch = pending.prefetchTask {
+                wavData = await prefetch.value
+            } else {
+                wavData = await Self.fetchCartesiaWavData(
+                    session: sessionRef,
+                    text: pending.item.text,
+                    apiKey: pending.apiKey,
+                    modelId: pending.modelId,
+                    voiceId: pending.voiceId
+                )
+            }
+
+            guard let self,
+                  !Task.isCancelled,
+                  self.activeCartesiaGeneration == generation,
+                  !self.isOutputMuted else {
+                return
+            }
+            self.activeCartesiaTask = nil
+
+            if let wavData, Self.isValidWavData(wavData) {
+                do {
+                    let player = try AVAudioPlayer(data: wavData, fileTypeHint: AVFileType.wav.rawValue)
+                    player.delegate = self
+                    player.prepareToPlay()
+                    if player.play() {
+                        self.activeAudioPlayer = player
+                        self.lastPlaybackBackend = "cartesia"
+                        return
+                    }
+                    ElizaDiagnosticsLog.record("Voice Cartesia AVAudioPlayer.play() returned false; falling back to Apple TTS")
+                } catch {
+                    ElizaDiagnosticsLog.record("Voice Cartesia AVAudioPlayer init failed: \(error.localizedDescription); falling back to Apple TTS")
+                }
+            }
+
+            // Seamless fallback to AVSpeechSynthesizer so voice never breaks.
+            self.activeCartesiaUtterance = nil
+            self.cartesiaFallbackCount += 1
+            self.speakWithAppleSynthesizer(pending.item)
+            self.onAppleSynthesizerFallback?(pending.item.playbackId, pending.item.requestId, pending.item.text)
+        }
+    }
+
+    private func drainNextCartesiaIfIdle() {
+        guard !isOutputMuted,
+              activeCartesiaUtterance == nil,
+              activeCartesiaTask == nil,
+              activeAudioPlayer == nil,
+              !pendingCartesiaQueue.isEmpty else {
+            return
+        }
+        let next = pendingCartesiaQueue.removeFirst()
+        startCartesiaPlayback(next)
+    }
+
+    @discardableResult
+    private func cancelCartesiaPlaybacks(matchingRequestId requestId: String?) -> Bool {
+        var cancelledAny = false
+
+        if let requestId {
+            var remainingQueue: [PendingCartesiaPlayback] = []
+            for queued in pendingCartesiaQueue {
+                if queued.item.requestId == requestId {
+                    queued.prefetchTask?.cancel()
+                    cancelledAny = true
+                    onEvent?("playbackStopped", ["playbackId": queued.item.playbackId, "requestId": queued.item.requestId])
+                } else {
+                    remainingQueue.append(queued)
+                }
+            }
+            pendingCartesiaQueue = remainingQueue
+
+            if let active = activeCartesiaUtterance, active.requestId == requestId {
+                activeCartesiaGeneration &+= 1
+                activeCartesiaTask?.cancel()
+                activeCartesiaTask = nil
+                activeAudioPlayer?.stop()
+                activeAudioPlayer?.delegate = nil
+                activeAudioPlayer = nil
+                activeCartesiaUtterance = nil
+                cancelledAny = true
+                onEvent?("playbackStopped", ["playbackId": active.playbackId, "requestId": active.requestId])
+                drainNextCartesiaIfIdle()
+            }
+        } else {
+            let queuedCopy = pendingCartesiaQueue
+            pendingCartesiaQueue.removeAll()
+            for queued in queuedCopy {
+                queued.prefetchTask?.cancel()
+                cancelledAny = true
+                onEvent?("playbackStopped", ["playbackId": queued.item.playbackId, "requestId": queued.item.requestId])
+            }
+            if let active = activeCartesiaUtterance {
+                activeCartesiaGeneration &+= 1
+                activeCartesiaTask?.cancel()
+                activeCartesiaTask = nil
+                activeAudioPlayer?.stop()
+                activeAudioPlayer?.delegate = nil
+                activeAudioPlayer = nil
+                activeCartesiaUtterance = nil
+                cancelledAny = true
+                onEvent?("playbackStopped", ["playbackId": active.playbackId, "requestId": active.requestId])
+            } else {
+                activeCartesiaGeneration &+= 1
+                activeCartesiaTask?.cancel()
+                activeCartesiaTask = nil
+                activeAudioPlayer?.stop()
+                activeAudioPlayer?.delegate = nil
+                activeAudioPlayer = nil
+            }
+        }
+
+        return cancelledAny
+    }
+
     public func setSpeechOutputMuted(_ muted: Bool) {
         isOutputMuted = muted
-        if muted && synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-            lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
-            if !isFullDuplexCaptureActive {
-                muteGate.mute(forSeconds: 0.45)
+        if muted {
+            let stoppedSynthesizer = synthesizer.isSpeaking
+            if stoppedSynthesizer {
+                synthesizer.stopSpeaking(at: .immediate)
+            }
+            let stoppedCartesia = cancelCartesiaPlaybacks(matchingRequestId: nil)
+            if stoppedSynthesizer || stoppedCartesia {
+                lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
+                if !isFullDuplexCaptureActive {
+                    muteGate.mute(forSeconds: 0.45)
+                }
+                isPlaybackSessionActive = false
             }
         }
     }
@@ -1164,25 +1634,36 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         if let requestId {
             for (pid, item) in preparedUtterances where item.requestId == requestId {
                 preparedUtterances.removeValue(forKey: pid)
+                prefetchedCartesiaTasks.removeValue(forKey: pid)?.cancel()
                 onEvent?("playbackStopped", ["playbackId": pid, "requestId": requestId])
             }
-            let matchesActive = activeUtterances.values.contains { $0.requestId == requestId }
-            if matchesActive {
+            let stoppedCartesia = cancelCartesiaPlaybacks(matchingRequestId: requestId)
+            let matchesSynthesizer = activeUtterances.values.contains { $0.requestId == requestId }
+            if matchesSynthesizer {
                 if synthesizer.isSpeaking || synthesizer.isPaused {
                     synthesizer.stopSpeaking(at: .immediate)
                 }
+            }
+            if matchesSynthesizer || stoppedCartesia {
                 lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
-                if !keepMicOpen {
+                if !keepMicOpen && !isAnyTtsActive {
                     muteGate.mute(forSeconds: 0.45)
                 }
-                isPlaybackSessionActive = false
+                if !isAnyTtsActive {
+                    isPlaybackSessionActive = false
+                }
             }
         } else {
             let leftover = preparedUtterances
             preparedUtterances.removeAll()
+            for (_, task) in prefetchedCartesiaTasks {
+                task.cancel()
+            }
+            prefetchedCartesiaTasks.removeAll()
             for (pid, item) in leftover {
                 onEvent?("playbackStopped", ["playbackId": pid, "requestId": item.requestId])
             }
+            _ = cancelCartesiaPlaybacks(matchingRequestId: nil)
             if synthesizer.isSpeaking || synthesizer.isPaused {
                 synthesizer.stopSpeaking(at: .immediate)
             }
@@ -1194,11 +1675,60 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
+    public nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self,
+                  self.activeAudioPlayer === player,
+                  let item = self.activeCartesiaUtterance else {
+                return
+            }
+            self.activeAudioPlayer = nil
+            self.activeCartesiaUtterance = nil
+
+            let stillSpeaking = self.isAnyTtsActive || !self.pendingCartesiaQueue.isEmpty
+            if !stillSpeaking {
+                self.isPlaybackSessionActive = false
+                self.lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
+                self.didEmitBargeInForCurrentTurn = false
+                if !self.isFullDuplexCaptureActive {
+                    self.muteGate.mute(forSeconds: flag ? 0.65 : 0.45)
+                    if flag {
+                        try? await Task.sleep(nanoseconds: 380_000_000)
+                    }
+                }
+            }
+
+            if flag {
+                self.onEvent?("playbackEnded", ["playbackId": item.playbackId, "requestId": item.requestId])
+            } else {
+                self.onEvent?("playbackFailed", ["playbackId": item.playbackId, "requestId": item.requestId])
+            }
+            self.drainNextCartesiaIfIdle()
+        }
+    }
+
+    public nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor [weak self] in
+            guard let self,
+                  self.activeAudioPlayer === player,
+                  let item = self.activeCartesiaUtterance else {
+                return
+            }
+            self.activeAudioPlayer = nil
+            self.activeCartesiaUtterance = nil
+            let detail = error?.localizedDescription ?? "unknown"
+            ElizaDiagnosticsLog.record("Voice Cartesia decode error (\(detail)); falling back to Apple TTS")
+            self.cartesiaFallbackCount += 1
+            self.speakWithAppleSynthesizer(item)
+            self.onAppleSynthesizerFallback?(item.playbackId, item.requestId, item.text)
+        }
+    }
+
     public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, let item = self.activeUtterances.removeValue(forKey: key) else { return }
-            let stillSpeaking = self.synthesizer.isSpeaking || !self.activeUtterances.isEmpty
+            let stillSpeaking = self.isAnyTtsActive || !self.pendingCartesiaQueue.isEmpty
             if !stillSpeaking {
                 self.isPlaybackSessionActive = false
                 self.lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
@@ -1210,6 +1740,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                 }
             }
             self.onEvent?("playbackEnded", ["playbackId": item.playbackId, "requestId": item.requestId])
+            self.drainNextCartesiaIfIdle()
         }
     }
 
@@ -1217,7 +1748,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         let key = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, let item = self.activeUtterances.removeValue(forKey: key) else { return }
-            if !self.synthesizer.isSpeaking && self.activeUtterances.isEmpty {
+            if !self.isAnyTtsActive && self.pendingCartesiaQueue.isEmpty {
                 self.isPlaybackSessionActive = false
                 self.lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
                 if !self.isFullDuplexCaptureActive {
@@ -1225,6 +1756,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                 }
             }
             self.onEvent?("playbackStopped", ["playbackId": item.playbackId, "requestId": item.requestId])
+            self.drainNextCartesiaIfIdle()
         }
     }
 
