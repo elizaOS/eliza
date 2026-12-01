@@ -1,8 +1,8 @@
-// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/editor.md, "Story: Keep my draft through a restart"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
+// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/sharing.md, "Story: Offer the agent only the Calendar actions this phone runs"; spec/calendar/screen/editor.md, "Story: Keep my draft through a restart"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import {
-  type KeptNumbers, type ShownRead, changeRequestComplete, civilDay, createChangeRequestsStore, createShownStore, decodeChangeRequest, feedParams,
+  type KeptNumbers, type ShownRead, calendarCapabilities, changeRequestComplete, civilDay, createChangeRequestsStore, createShownStore, decodeChangeRequest, feedParams,
   localWallTime, numbersStartAt, numbersUnreadAt, readHolds, repeatText, shiftDays, wallDateTime,
 } from "../src/index.vibe"
 
@@ -95,5 +95,13 @@ describe("The agent's change cards", () => {
     expect(requests.fromWire({ ...wire("req-3", begin), state: "approved" }, 0)).toBeUndefined()
     expect(decodeChangeRequest(JSON.stringify(matching))).toEqual(matching)
     expect([decodeChangeRequest("not-json"), decodeChangeRequest(JSON.stringify({ filing: "bad" }))]).toEqual([undefined, undefined])
+  })
+})
+
+describe("The Calendar actions the phone offers the agent", () => {
+  it(`Offer the agent only the Calendar actions this phone runs (spec/calendar/screen/sharing.md, "A local event is always offered; the agenda read only in a browser; every other action only when the agent offers it")`, () => {
+    expect(calendarCapabilities([])).toEqual(["calendar.local-event.v1"])
+    expect(calendarCapabilities(["calendar.next-read.v1", "calendar.availability-read.v1", "device.named-target.v1", "calendar.agenda.v1"]))
+      .toEqual(["calendar.local-event.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "device.named-target.v1"])
   })
 })
