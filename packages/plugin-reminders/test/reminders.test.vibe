@@ -44,14 +44,15 @@ type Row = ScheduledTaskView
 
 interface Scheduler {
   readonly tasks: Map<string, Row>
-  readonly down: { create: boolean }
+  readonly down: { create: boolean; failDismissAt: number | null }
   readonly port: ReminderTasks
 }
 
 function scheduler(): Scheduler {
   const tasks = new Map<string, Row>()
   const keys = new Map<string, string>()
-  const down = { create: false }
+  const down: { create: boolean; failDismissAt: number | null } = { create: false, failDismissAt: null }
+  let dismissCalls = 0
   const statusAfter = { Complete: "Completed", Dismiss: "Dismissed", Reopen: "Scheduled", SnoozeUntil: "Scheduled" } as const
   const answer = (taskId: string, request: VerbRequest) => {
     const row = tasks.get(taskId)
@@ -91,7 +92,13 @@ function scheduler(): Scheduler {
       },
       get: async (taskId) => tasks.get(taskId),
       list: async () => [...tasks.values()],
-      applyVerb: async (taskId, request) => answer(taskId, request),
+      applyVerb: async (taskId, request) => {
+        if (request.kind === "verb" && request.verb.tag === "Dismiss" && down.failDismissAt !== null) {
+          dismissCalls += 1
+          if (dismissCalls === down.failDismissAt) throw new Error("the scheduler is busy")
+        }
+        return answer(taskId, request)
+      },
     },
   }
 }
@@ -346,6 +353,17 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
     scheduled.down.create = false
     const backfilled = await read()
     const taskOf = (id: string) => scheduled.tasks.get(backfilled.find((item) => item.id === id)?.agentTaskId ?? "")?.trigger
+    await phone.call("POST", "/api/reminders/lists", { id: "list-trip", name: "Trip" })
+    const pack = itemOf(await phone.call("POST", "/api/reminders/items", { id: "rem-pack", listId: "list-trip", title: "Pack bags", dueDate: "2026-12-06", dueMinute: 9 * 60, alertMinutes: 0 }))
+    const passport = itemOf(await phone.call("POST", "/api/reminders/items", { id: "rem-passport", listId: "list-trip", title: "Check passport", dueDate: "2026-12-07", dueMinute: 9 * 60, alertMinutes: 0 }))
+    const packTaskBefore = pack.agentTaskId ?? ""
+    const passportTaskBefore = passport.agentTaskId ?? ""
+    scheduled.down.failDismissAt = 2
+    const partialCascade = await phone.call("DELETE", "/api/reminders/lists/list-trip?mode=cascade")
+    scheduled.down.failDismissAt = null
+    const afterCascade = await read()
+    const packAfter = afterCascade.find((item) => item.id === "rem-pack")
+    const passportAfter = afterCascade.find((item) => item.id === "rem-passport")
     return {
       first: first.map((item) => ({ id: item.id, due: item.dueDate, minute: item.dueMinute, notes: item.notes, recurrence: item.recurrence, task: item.agentTaskId })),
       flagged,
@@ -354,6 +372,14 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
       afterDismiss: afterDismiss.map((item) => item.title),
       rent: rent.body.error, unscheduled: { success: unscheduled?.success, text: unscheduled?.text?.includes("could not be scheduled yet") },
       backfilled: { rent: taskOf("rem-rent"), flights: taskOf(backfilled.find((item) => item.title === "Book flights")?.id ?? "") },
+      partialCascade: {
+        status: partialCascade.status,
+        error: partialCascade.body.error,
+        packSurvived: packAfter !== undefined,
+        packRebound: typeof packAfter?.agentTaskId === "string" && packAfter.agentTaskId !== packTaskBefore,
+        packTaskStatus: scheduled.tasks.get(packAfter?.agentTaskId ?? "")?.status,
+        passportKept: passportAfter?.agentTaskId === passportTaskBefore && scheduled.tasks.get(passportTaskBefore)?.status === "Scheduled",
+      },
     }
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
@@ -367,5 +393,13 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
     afterDismiss: ["Take vitamins", "Water plants"],
     rent: "scheduled_task_not_made", unscheduled: { success: false, text: true },
     backfilled: { rent: { kind: "once", atIso: "2026-12-05T14:00:00.000Z" }, flights: { kind: "once", atIso: "2026-12-04T15:00:00.000Z" } },
+    partialCascade: {
+      status: 409,
+      error: "scheduled_task_kept",
+      packSurvived: true,
+      packRebound: true,
+      packTaskStatus: "Scheduled",
+      passportKept: true,
+    },
   }))
 })

@@ -157,8 +157,16 @@ const refused = (message: string, data?: ActionResult["data"]): ActionResult => 
 
 export effect function deleteListFollowing(book: Book, listId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
   if (removal === "cascade" && listId !== defaultListId) {
+    const dismissed: ReminderItem[] = []
     for (const item of (try book.store.read()).items.filter((entry) => entry.listId === listId)) {
-      if (!(try followTask(book, item, undefined)).followed) return { removed: undefined, followed: false }
+      if (!(try followTask(book, item, undefined)).followed) {
+        for (const prior of dismissed) {
+          const detached = try patchItem(book, prior.id, { agentTaskId: null })
+          if (detached !== undefined) try followTask(book, undefined, detached)
+        }
+        return { removed: undefined, followed: false }
+      }
+      if (item.agentTaskId !== null) dismissed.push(item)
     }
   }
   const removed = try book.store.change((document, now) => deleteList(document, now, listId, removal === "cascade" ? "CascadeItems" : "ReassignItems"))
