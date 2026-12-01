@@ -5,5 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./index.ts"
+  },
+  "peerDependencies": {
+    "encoding": "^0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "encoding": {
+      "optional": true
+    }
   }
 }
