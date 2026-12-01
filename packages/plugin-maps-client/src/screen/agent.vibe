@@ -75,16 +75,18 @@ export effect function mapsReadSelected(operation: MapsReadSelected, current: ()
   const seen = try mapsSelected()
   const target = operation.target
   if (seen === undefined || seen.kind !== target.kind || seen.id !== target.id || seen.revision !== target.revision) return refused
-  if (!(try taken(screen.send({ type: "askToRead", revision: Number(target.revision) })))) return refused
-  const ticket = (try screen.get()).asked
-  try reads.hold(ticket)
-  if (!(try taken(screen.send({ type: "approve" })))) {
+  uninterruptible {
+    if (!(try taken(screen.send({ type: "askToRead", revision: Number(target.revision) })))) return refused
+    const ticket = (try screen.get()).asked
+    try reads.hold(ticket)
+    if (!(try taken(screen.send({ type: "approve" })))) {
+      try reads.release(ticket)
+      try ignore(screen.send({ type: "decline" }))
+      return refused
+    }
+    const read = readOf(try screen.get(), operation, store)
+    try ignore(screen.send({ type: "answerTell", ticket, confirmed: read !== undefined, known: true }))
     try reads.release(ticket)
-    try ignore(screen.send({ type: "decline" }))
-    return refused
+    return read === undefined ? refused : { kind: "applied", result: read }
   }
-  const read = readOf(try screen.get(), operation, store)
-  try ignore(screen.send({ type: "answerTell", ticket, confirmed: read !== undefined, known: true }))
-  try reads.release(ticket)
-  return read === undefined ? refused : { kind: "applied", result: read }
 }

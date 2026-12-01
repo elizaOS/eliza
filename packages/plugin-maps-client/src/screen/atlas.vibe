@@ -44,6 +44,7 @@ export interface Here {
   readonly at: Point
   readonly accuracy: number
   readonly approximate: boolean
+  readonly taken: number
 }
 
 export interface Seen {

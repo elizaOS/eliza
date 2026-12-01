@@ -5,7 +5,7 @@ import type { Grant as Allowed } from "../../gen/core__permission.effect.vibe"
 import { freshFix } from "../../gen/maps__navigation.effect.vibe"
 import { savedChangeDone } from "../../gen/maps__savedPlaces.effect.vibe"
 import * as Screen from "../../gen/maps__screen.effect.vibe"
-import { pressMs, typingMs } from "../../gen/maps__screen.effect.vibe"
+import { maxText, pressMs, typingMs } from "../../gen/maps__screen.effect.vibe"
 import type { Change, Effect as Out, Event as Ev, HandOff, Maps as State } from "../../gen/maps__screen.effect.vibe"
 import { findTimeoutMs, holding, networkGraceMs, retryMs } from "../../gen/maps__screen__connection.effect.vibe"
 import type { Wait } from "../../gen/maps__screen__connection.effect.vibe"
@@ -121,7 +121,7 @@ effect function covered(ticket: number): Ev!!(MapsScreenHost | Screen.Machine | 
   const store = try Atlas
   store.setInsufficientCredits(false)
   return effect {
-    const found = try tryPromise({ try: (signal) => cloud.mapsCapabilities({ signal }), catch: (cause) => new MapsUnanswered({ cause }) })
+    const found = try asked((cloud, signal) => cloud.mapsCapabilities({ signal }))
     store.covered(ticket, found)
     if (!found.available) return { type: "answerCoverage", ticket, ok: true, covered: false, google: false, offer: noOffer }
     if (found.capabilities.map && found.tiles !== undefined) {
@@ -283,7 +283,7 @@ function located(session: number, once: boolean): Stream.Stream<Ev, never, MapsS
       |> Stream.mapEffect(%, ({ fix, ageMs, fresh }) => effect {
         const at: Point = { lat: fix.lat, lng: fix.lng }
         if (once || (fresh && (fix.accuracy <= 250 || store.snapshot().here === undefined))) {
-          store.located({ at, accuracy: fix.accuracy, approximate: !fix.precise })
+          store.located({ at, accuracy: fix.accuracy, approximate: !fix.precise, taken: fix.taken })
         }
         if (once) return { type: "locationFix", session, fix: "Along" } satisfies Ev
         const { trip, chosen } = try screen.get()
@@ -336,7 +336,9 @@ const isPoint = (at: unknown): at is Point =>
   isRecord(at) && typeof at.lat === "number" && typeof at.lng === "number" && Number.isInteger(at.lat) && Number.isInteger(at.lng)
     && Math.abs(at.lat) <= 90_000_000 && Math.abs(at.lng) <= 180_000_000
 
-const isName = (name: unknown): name is string => typeof name === "string" && name.trim() !== "" && name.length <= 300
+const charsOf = (text: string): number => [...text].length
+
+const isName = (name: unknown): name is string => typeof name === "string" && name.trim() !== "" && charsOf(name) <= maxText
 
 const optionalText = (value: unknown): string | undefined => typeof value === "string" ? value : undefined
 
@@ -394,9 +396,10 @@ effect function keep(saved: ReadonlyArray<Saved>, change: Change): Ev!!(KeyValue
     const spot = store.spot(entry.place)
     return spot === undefined || spot.google ? [] : [{ name: entry.name, spot: { ...withoutDetails(spot), category: "", google: false } }]
   })
+  const added = change === "Added"
+  if (!kept.every((entry) => isName(entry.name) && isName(entry.spot.name))) return { type: "savedKept", change, ok: false }
   const text = JSON.stringify(kept)
   const confirmed = try (kv.set(savedKey, text) |> Effect.andThen(%, kv.get(savedKey)) |> Effect.map(%, (back) => back === text) |> Effect.orElseSucceed(%, () => false))
-  const added = change === "Added"
   return { type: "savedKept", change, ok: savedChangeDone({ readable: true, existing: !added, count: added ? saved.length - 1 : saved.length, confirmed }) }
 }
 
@@ -534,7 +537,7 @@ export effect function mapTile(z: number, x: number, y: number, signal: AbortSig
 effect function accountRead(): void!!(MapsScreenHost | Screen.Machine | Atlas) {
   const { cloud } = try MapsScreenHost
   const store = try Atlas
-  const number = try (tryPromise({ try: () => cloud.account(), catch: (cause) => new MapsUnanswered({ cause }) })
+  const number = try (tryPromise({ try: (signal) => cloud.account({ signal }), catch: (cause) => new MapsUnanswered({ cause }) })
     |> Effect.match(%, {
       onSuccess: (owner): number | undefined => store.accountOf(owner.id),
       onFailure: (failure): number | undefined => (failure.cause instanceof CloudError && failure.cause.failure.tag === "CloudCredentialInvalid" ? 0 : undefined),
@@ -567,14 +570,14 @@ effect function opening(): void!!(MapsScreenHost | MapsScreenLocation | Screen.M
   const host = try MapsScreenHost
   const screen = try Screen.Machine
   const location = try MapsScreenLocation
-  try Stream.runForEach(host.mapsShownChanges |> Stream.changes(%), effect (shown) => {
-    if (!shown) return
+  const opened = effect {
     try ignore(screen.send({ type: "observeLocation", grant: allowedOf(try location.permission()) }))
     try ignore(screen.send({ type: "admitDialer", on: try host.dialer() }))
     try accountRead()
     try ignore(screen.send({ type: "connect" }))
     try ignore(screen.send({ type: "quietFix" }))
-  })
+  }
+  try Stream.runDrain(Stream.switchMap(host.mapsShownChanges |> Stream.changes(%), (shown) => (shown ? Stream.fromEffect(opened) : Stream.empty)))
 }
 
 // spec/maps/screen/index.md, "Story: Keep guiding away from Maps"; spec/maps/screen/index.md, "The notification of this journey opens Maps on its guidance, or stops it"; spec/maps/screen/index.md, "A place's details are read from its provider once it is on the card, and shown only while it still is"
@@ -594,14 +597,9 @@ effect function presence(): void!!(MapsScreenHost | MapsScreenLocation | MapsGui
   try checkNotification
   const page = Stream.changes(Stream.concat(Stream.fromEffect(host.pageShown()), host.pageVisible))
   const inFront = Stream.zipLatest(Stream.changes(host.mapsShownChanges), page)
-  const taps = Stream.as(host.notificationTaps, undefined)
   let wasFront: boolean | undefined
   let wasVisible: boolean | undefined
-  try Stream.runForEach(Stream.merge(inFront, taps), effect (visit) => {
-    if (visit === undefined) {
-      try checkNotification
-      return
-    }
+  const visited = effect (visit: readonly [boolean, boolean]) => {
     const [mapsShown, visible] = visit
     const returnedToForeground = visible && wasVisible === false
     wasVisible = visible
@@ -622,7 +620,9 @@ effect function presence(): void!!(MapsScreenHost | MapsScreenLocation | MapsGui
     try handoff.drop()
     try ignore(screen.send({ type: "leaveMaps" }))
     store.forgetDetails()
-  })
+  }
+  const visits = Stream.runDrain(Stream.switchMap(inFront, (visit) => Stream.fromEffect(visited(visit))))
+  try Effect.all([visits, Stream.runForEach(host.notificationTaps, () => checkNotification)], { concurrency: "unbounded", discard: true })
 }
 
 // spec/maps/screen/index.md, "Android confirms or loses the service of this journey"
@@ -673,7 +673,7 @@ effect function handoffs(): void!!(MapsScreenHost | MapsHandoff | Screen.Machine
     const query = try handoff.handed()
     if (query === undefined) return
     const current = try screen.get()
-    const chars = [...query].length
+    const chars = charsOf(query)
     if (!Screen.canHandOver(current, query, chars, 0) || Screen.canContinueDisclosure(current)) return
     try handoff.begin(query)
     const taken = try (screen.send({ type: "handOver", query, chars, meeting: 0 }) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
@@ -736,6 +736,32 @@ export const mapsFollowers: ReadonlyArray<{ readonly name: string; readonly foll
   { name: "following the Maps machines", follow: machinesFollowing() },
 ]
 
+export interface PlaceRef {
+  readonly name: string
+  readonly provider: string
+  readonly providerPlaceId: string
+  readonly latitude: number
+  readonly longitude: number
+  readonly formattedAddress?: string
+  readonly categories?: ReadonlyArray<string>
+}
+
+export function spotOfRef(ref: PlaceRef): Spot {
+  return {
+    name: ref.name, category: ref.categories?.[0] ?? "", at: pointOf(ref), providerId: ref.provider, id: ref.providerPlaceId, google: isGoogleProvider(ref.provider),
+    ...(ref.formattedAddress === undefined ? {} : { address: ref.formattedAddress }),
+  }
+}
+
+export effect function untilOnScreen(): void!!Screen.Machine {
+  try Effect.asVoid(Stream.runHead(Stream.filter((try Screen.Machine).changes, (state) => !state.trip.away)))
+}
+
+effect function sentOnScreen(event: Ev): boolean!!(Screen.Machine) {
+  try untilOnScreen()
+  return try ((try Screen.Machine).send(event) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
+}
+
 // spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"
 export effect function enteredFromEvent(meeting: number, address: string): boolean!!(MapsScreenHost | Screen.Machine | Atlas) {
   const store = try Atlas
@@ -743,13 +769,19 @@ export effect function enteredFromEvent(meeting: number, address: string): boole
   const found = try (asked((cloud, signal) => cloud.mapsGeocode({ query: address, limit: 1 }, { signal })) |> Effect.option(%))
   const first = Option.isSome(found) ? found.value.places[0] : undefined
   if (first === undefined) return false
-  const place = store.numberOf(spotOf(first))
-  return try ((try Screen.Machine).send({ type: "enterFromEvent", meeting, place }) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
+  return try sentOnScreen({ type: "enterFromEvent", meeting, place: store.numberOf(spotOf(first)) })
 }
 
 // spec/maps/screen/index.md, "A query another app hands to Maps opens as a search, never over navigation"
 export effect function handedOver(query: string, meeting: number): boolean!!(MapsScreenHost | Screen.Machine) {
   const words = query.trim()
   try (try MapsScreenHost).showMaps()
-  return try ((try Screen.Machine).send({ type: "handOver", query: words, chars: [...words].length, meeting }) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
+  return try sentOnScreen({ type: "handOver", query: words, chars: charsOf(words), meeting })
+}
+
+// spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone's map once Maps is on screen, never over navigation"
+export effect function openedFromChat(card: PlaceRef): boolean!!(MapsScreenHost | Screen.Machine | Atlas) {
+  const store = try Atlas
+  try (try MapsScreenHost).showMaps()
+  return try sentOnScreen({ type: "openFromChat", place: store.numberOf(spotOfRef(card)) })
 }
