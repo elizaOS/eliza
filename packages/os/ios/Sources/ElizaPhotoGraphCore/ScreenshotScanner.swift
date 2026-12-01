@@ -253,10 +253,11 @@ public actor ScreenshotScanner {
         }
 
         let processed = indexedIDs.union(skippedIDs)
-        let counts: (total: Int, remaining: Int) = await Task.detached(priority: .utility) {
+        let counts: (total: Int, remaining: Int, scopedSkipped: Int) = await Task.detached(priority: .utility) {
             let fetchResult = Self.fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
             let total = fetchResult.count
             var remaining = 0
+            var scopedSkipped = 0
             let chunk = 512
             var start = 0
             while start < total {
@@ -264,21 +265,24 @@ public actor ScreenshotScanner {
                 autoreleasepool {
                     for idx in start..<end {
                         let asset = fetchResult.object(at: idx)
-                        if !processed.contains(asset.localIdentifier) {
+                        let localId = asset.localIdentifier
+                        if !processed.contains(localId) {
                             remaining += 1
+                        } else if skippedIDs.contains(localId) && !indexedIDs.contains(localId) {
+                            scopedSkipped += 1
                         }
                     }
                 }
                 start = end
             }
-            return (total, remaining)
+            return (total, remaining, scopedSkipped)
         }.value
 
         return ScreenshotLibraryOverview(
             authorizationStatus: status,
             totalInLibrary: counts.total,
             indexedCount: indexedIDs.count,
-            skippedCount: skippedIDs.count,
+            skippedCount: counts.scopedSkipped,
             remainingUnindexed: counts.remaining
         )
     }
@@ -495,7 +499,7 @@ public actor ScreenshotScanner {
                             for: snap.asset,
                             maxDimension: dim,
                             allowNetwork: true,
-                            timeoutSeconds: 3.0,
+                            timeoutSeconds: 6.0,
                             imageManager: imageManager
                         )
                     }
@@ -1377,29 +1381,30 @@ public actor ScreenshotScanner {
                 entities: vision.qrPayloads.prefix(3).map { MemoryEntity(kind: "qr", value: String($0.prefix(180))) },
                 capturedAt: snapshot.capturedAt
             )
-        } else if !snapshot.isScreenshot && (!vision.visualLabels.isEmpty || hasGeo) {
+        } else if !vision.visualLabels.isEmpty || hasGeo {
             let topLabels = Array(vision.visualLabels.prefix(5))
             let displayLabels = topLabels.prefix(2).map { $0.capitalized }
             let isPlaceLike = topLabels.contains(where: { foodAndPlaceVisualLabels.contains($0) }) || hasGeo
             let dateStr = DateFormatter.localizedString(from: snapshot.capturedAt, dateStyle: .medium, timeStyle: .none)
+            let noun = snapshot.isScreenshot ? "Screenshot" : "Photo"
             let title: String
             if !displayLabels.isEmpty {
                 title = "\(displayLabels.joined(separator: " & ")) · \(dateStr)"
             } else {
-                title = "Photo · \(dateStr)"
+                title = "\(noun) · \(dateStr)"
             }
             let summary: String
             if !topLabels.isEmpty {
-                summary = "Visual photo · \(topLabels.joined(separator: ", "))"
+                summary = "Visual \(noun.lowercased()) · \(topLabels.joined(separator: ", "))"
             } else {
-                summary = "Location-tagged camera photo · Tap to view full image"
+                summary = "Location-tagged \(noun.lowercased()) · Tap to view full image"
             }
             var tags = topLabels
             tags.append("visual")
             if hasGeo { tags.append("geo-photo") }
             record = MemoryRecord(
                 id: "asset:\(snapshot.localId)",
-                source: .photo,
+                source: snapshot.isScreenshot ? .screenshot : .photo,
                 kind: isPlaceLike ? .place : .note,
                 title: title,
                 summary: summary,
@@ -1487,8 +1492,8 @@ public actor ScreenshotScanner {
                 try? handler.perform([barcodeReq])
             }
 
-            // Run scene/object classification for camera photos that aren't text documents (saves ANE time & RAM).
-            if !isScreenshot && fastAlnum < 16 {
+            // Run scene/object classification for images without readable OCR text (screenshots & camera photos).
+            if fastAlnum < 16 {
                 let classifyReq = VNClassifyImageRequest { req, _ in
                     let obs = (req.results as? [VNClassificationObservation]) ?? []
                     var labels: [String] = []

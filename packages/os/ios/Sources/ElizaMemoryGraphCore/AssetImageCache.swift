@@ -549,6 +549,16 @@ public final class AssetImageCache: @unchecked Sendable {
                         }
                         return normalized.cgImage
                     }
+                    // Reject tiny blurry iCloud placeholder thumbnails when caller requested readable OCR resolution,
+                    // so ScreenshotScanner knows to fetch the full image via iCloud instead of falsely marking it skipped.
+                    if let cg, !allowNetwork && pixelTarget >= 800 {
+                        let nativeMax = max(asset.pixelWidth, asset.pixelHeight)
+                        let gotMax = max(cg.width, cg.height)
+                        if nativeMax >= 600 && gotMax < 420 {
+                            state.finish(with: nil)
+                            return
+                        }
+                    }
                     state.finish(with: cg)
                 }
 
