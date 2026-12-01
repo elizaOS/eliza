@@ -1,0 +1,236 @@
+// spec/maps/screen/index.md, "The screen holds its connection, its trip, the search, the place on the card, the directions sheet, the saved places, the Calendar event it came from, the agent's question and the agent's last read"; spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider's identity of it, and nothing else"; spec/maps/screen/index.md, "A place's details are read from its provider once it is on the card, and shown only while it still is"
+import type { CloudClient } from "@elizaos/cloud"
+import type { MapView, Point } from "./geometry.vibe"
+
+module browser {
+  /** @throws {never} */
+  export function freshHandle(): string {
+    return `maps_${globalThis.crypto.randomUUID()}`
+  }
+}
+import { freshHandle } from browser
+
+export type Coverage = Awaited<ReturnType<CloudClient["mapsCapabilities"]>>
+
+export interface Spot {
+  readonly name: string
+  readonly category: string
+  readonly at: Point
+  readonly providerId: string
+  readonly id: string
+  readonly google: boolean
+  readonly address?: string
+  readonly phone?: string
+  readonly website?: string
+  readonly hours?: string
+}
+
+export interface Turn {
+  readonly instruction: string
+  readonly at: Point
+  readonly meters: number
+  readonly maneuver?: string
+}
+
+export interface Way {
+  readonly meters: number
+  readonly seconds: number
+  readonly line: readonly Point[]
+  readonly turns: readonly Turn[]
+  readonly live?: boolean
+}
+
+export interface Here {
+  readonly at: Point
+  readonly accuracy: number
+  readonly approximate: boolean
+}
+
+export interface Seen {
+  readonly spots: ReadonlyMap<number, Spot>
+  readonly results: ReadonlyArray<number>
+  readonly origins: ReadonlyArray<number>
+  readonly ways: ReadonlyMap<number, ReadonlyArray<Way>>
+  readonly here: Here | undefined
+  readonly coverages: ReadonlyMap<number, Coverage>
+  readonly view: MapView | undefined
+  readonly credited: MapView | undefined
+  readonly showings: number
+  readonly insufficientCredits: boolean
+}
+
+const maxCached = 12
+const maxCachedTiles = 4
+
+const empty = (): Seen => ({
+  spots: new Map(), results: [], origins: [], ways: new Map(), here: undefined, coverages: new Map(), view: undefined, credited: undefined, showings: 0, insufficientCredits: false,
+})
+
+export function withoutDetails(spot: Spot): Spot {
+  const { address: _address, phone: _phone, website: _website, hours: _hours, ...kept } = spot
+  return kept
+}
+
+function keyOf(spot: Spot): string {
+  return spot.id !== "" && spot.providerId !== "" ? `${spot.providerId}/${spot.id}` : `@${spot.at.lat},${spot.at.lng}`
+}
+
+function mergeSpot(prior: Spot | undefined, next: Spot): Spot {
+  if (prior === undefined) return next
+  return {
+    ...prior,
+    ...next,
+    ...(next.address !== undefined ? { address: next.address } : prior.address !== undefined ? { address: prior.address } : {}),
+    ...(next.phone !== undefined ? { phone: next.phone } : prior.phone !== undefined ? { phone: prior.phone } : {}),
+    ...(next.website !== undefined ? { website: next.website } : prior.website !== undefined ? { website: prior.website } : {}),
+    ...(next.hours !== undefined ? { hours: next.hours } : prior.hours !== undefined ? { hours: prior.hours } : {}),
+  }
+}
+
+function boundedMap<K, V>(prior: ReadonlyMap<K, V>, key: K, value: V, limit: number): Map<K, V> {
+  const next = new Map(prior)
+  next.delete(key)
+  next.set(key, value)
+  while (next.size > limit) {
+    const oldest = next.keys().next()
+    if (oldest.done) break
+    next.delete(oldest.value)
+  }
+  return next
+}
+
+export service Atlas {
+  readonly snapshot: () => Seen
+  readonly subscribe: (listener: () => void) => () => void
+  readonly numberOf: (spot: Spot) => number
+  readonly numberAll: (spots: ReadonlyArray<Spot>) => number[]
+  readonly spot: (place: number) => Spot | undefined
+  readonly found: (places: ReadonlyArray<number>) => void
+  readonly originsFound: (places: ReadonlyArray<number>) => void
+  readonly routed: (ticket: number, ways: ReadonlyArray<Way>) => void
+  readonly way: (ticket: number, chosen: number) => Way | undefined
+  readonly located: (here: Here) => void
+  readonly showMe: () => void
+  readonly covered: (ticket: number, coverage: Coverage) => void
+  readonly coverage: (ticket: number) => Coverage | undefined
+  readonly setInsufficientCredits: (needed: boolean) => void
+  readonly putTile: (key: string, bytes: Uint8Array) => void
+  readonly takeTile: (key: string) => Uint8Array | undefined
+  readonly viewed: (view: MapView) => void
+  readonly creditedFor: (credited: MapView) => void
+  readonly accountOf: (id: string) => number
+  readonly handleOf: (place: number) => string
+  readonly forgetDetails: () => void
+  readonly forget: () => void
+}
+
+export type AtlasStore = Effect.Success<typeof Atlas>
+
+export function createAtlas(): AtlasStore {
+  let seen = empty()
+  const listeners = new Set<() => void>()
+  const accounts = new Map<string, number>()
+  const byProvider = new Map<string, number>()
+  const handles = new Map<number, string>()
+  const tiles = new Map<string, Uint8Array>()
+  let next = 1
+
+  const update = (change: (current: Seen) => Seen): void => {
+    seen = change(seen)
+    for (const listener of [...listeners]) listener()
+  }
+  const change = (patch: Partial<Seen>): void => update((current) => ({ ...current, ...patch }))
+  const number = (spot: Spot): number => {
+    const key = keyOf(spot)
+    const known = byProvider.get(key) ?? next++
+    byProvider.set(key, known)
+    return known
+  }
+
+  return {
+    snapshot: () => seen,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    numberOf: (spot) => {
+      const place = number(spot)
+      update((current) => ({ ...current, spots: new Map(current.spots).set(place, mergeSpot(current.spots.get(place), spot)) }))
+      return place
+    },
+    numberAll: (spots) => {
+      if (spots.length === 0) return []
+      const numbers = spots.map(number)
+      update((current) => {
+        const nextSpots = new Map(current.spots)
+        spots.forEach((spot, index) => {
+          const place = numbers[index]
+          if (place !== undefined) nextSpots.set(place, mergeSpot(nextSpots.get(place), spot))
+        })
+        return { ...current, spots: nextSpots }
+      })
+      return numbers
+    },
+    spot: (place) => seen.spots.get(place),
+    found: (places) => change({ results: places }),
+    originsFound: (places) => change({ origins: places }),
+    routed: (ticket, ways) => update((current) => ({ ...current, ways: boundedMap(current.ways, ticket, ways, maxCached) })),
+    way: (ticket, chosen) => seen.ways.get(ticket)?.[chosen],
+    located: (here) => change({ here }),
+    showMe: () => update((current) => ({ ...current, showings: current.showings + 1 })),
+    covered: (ticket, coverage) => update((current) => ({ ...current, coverages: boundedMap(current.coverages, ticket, coverage, maxCached) })),
+    coverage: (ticket) => seen.coverages.get(ticket),
+    setInsufficientCredits: (needed) => {
+      if (seen.insufficientCredits !== needed) change({ insufficientCredits: needed })
+    },
+    putTile: (key, bytes) => {
+      tiles.delete(key)
+      while (tiles.size >= maxCachedTiles) {
+        const oldest = tiles.keys().next()
+        if (oldest.done) break
+        tiles.delete(oldest.value)
+      }
+      tiles.set(key, bytes)
+    },
+    takeTile: (key) => {
+      const found = tiles.get(key)
+      if (found !== undefined) tiles.delete(key)
+      return found
+    },
+    viewed: (view) => change({ view }),
+    creditedFor: (credited) => change({ credited }),
+    accountOf: (id) => {
+      const known = accounts.get(id) ?? accounts.size + 1
+      accounts.set(id, known)
+      return known
+    },
+    handleOf: (place) => {
+      const known = handles.get(place)
+      if (known !== undefined) return known
+      const made = freshHandle()
+      handles.set(place, made)
+      return made
+    },
+    forgetDetails: () => update((current) => ({
+      ...current,
+      spots: new Map([...current.spots].map(([place, spot]) => [place, withoutDetails(spot)])),
+    })),
+    forget: () => {
+      byProvider.clear()
+      handles.clear()
+      tiles.clear()
+      update((current) => {
+        const kept = new Map<number, Spot>()
+        for (const [place, spot] of current.spots) {
+          if (spot.google) continue
+          const stripped = withoutDetails(spot)
+          kept.set(place, stripped)
+          byProvider.set(keyOf(stripped), place)
+        }
+        return { ...empty(), spots: kept, here: current.here, view: current.view, showings: current.showings }
+      })
+    },
+  }
+}
+
+export const atlasLayer = Layer.sync(Atlas, createAtlas)

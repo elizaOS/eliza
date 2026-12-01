@@ -682,6 +682,14 @@ effect function settleUnsentSpeechWindow(access: CachedInference, socket: string
   }
 }
 
+effect function runSpeechReceiptCommand(access: CachedInference, socket: string, holds: CachedSpeechHolds,
+  args: ReadonlyArray<string | number>, supplier?: PublicInferencePermit) {
+  return try Effect.onExit(command(access.cache, args), (exit) => Exit.isFailure(exit)
+    ? Effect.ignoreCause(settleUnsentSpeechWindow(access, socket, holds, supplier),
+      { log: "Warn", message: "Unsent realtime speech receipts await recovery" })
+    : Effect.void)
+}
+
 export effect function fundCachedSpeechWindow(access: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding, supplier?: PublicInferencePermit): SpeechFunding!Refused {
   const { cache, grant } = access
   const attemptId = newId()
@@ -698,11 +706,9 @@ export effect function fundCachedSpeechWindow(access: CachedInference, { socket,
     receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache)]
   if (supplier !== undefined) keys.push(speechPermitKey(cache, supplier))
   const holds = { attemptId, transcribe: stt.key, synthesize: tts.key }
-  const result = command(cache, ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.complimentaryCompute }),
-    stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key]) catch effect (failure) => {
-    try Effect.uninterruptible(Effect.ignore(settleUnsentSpeechWindow(access, socket, holds, supplier)))
-    throw failure
-  }
+  const result = try runSpeechReceiptCommand(access, socket, holds,
+    ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.complimentaryCompute }),
+      stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key], supplier)
   if (result === "fresh") return { kind: "funded", holds, supplierStartsBefore: supplier?.startsBefore }
   if (result === "funding-unavailable" || result === "daily-unavailable" || result === "supplier-expired" || result === "allowance-short" ||
       result === "funding-short" || result === "session-closed") supplier?.returnUnused()
@@ -715,11 +721,9 @@ export effect function fundCachedSpeechWindow(access: CachedInference, { socket,
 export effect function dispatchCachedSpeechWindow(access: CachedInference, socket: string, holds: CachedSpeechHolds, now: number): void!Refused {
   const { cache } = access
   const { attemptId, transcribe, synthesize } = holds
-  const result = command(cache, ["EVAL", markSpeechWindow, 4, socket, queueKey(cache), receiptKey(cache, transcribe), receiptKey(cache, synthesize),
-    now, now + dispatchedTimeout, transcribe, synthesize, attemptId]) catch effect (failure) => {
-    try Effect.uninterruptible(Effect.ignore(settleUnsentSpeechWindow(access, socket, holds)))
-    throw failure
-  }
+  const result = try runSpeechReceiptCommand(access, socket, holds,
+    ["EVAL", markSpeechWindow, 4, socket, queueKey(cache), receiptKey(cache, transcribe), receiptKey(cache, synthesize),
+      now, now + dispatchedTimeout, transcribe, synthesize, attemptId])
   if (result !== 1) throw refused("AlreadyDispatched")
 }
 

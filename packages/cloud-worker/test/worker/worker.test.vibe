@@ -274,9 +274,10 @@ module cachedJourney {
       }
       const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
       const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
-      const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue()) => {
+      const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue(), ended?: () => void) => {
         const runtime = await Effect.runPromise(computeRuntime(bindings, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
-        const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
+        const response = respond(relayRoutes, { compute: runtime })
+        const serving = HttpServer.serve(ended === undefined ? response : Effect.ensuring(response, Effect.sync(ended))).pipe(
           Layer.provideMerge(listening(0, "127.0.0.1")),
           Layer.provide(Layer.mergeAll(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL }), Layer.succeed(ProviderSockets, providers)))
         )
@@ -319,7 +320,7 @@ module cachedJourney {
         const runtime = await Effect.runPromise(computeRuntime(serving, keepWorking(lifetime)))
         const { cache } = runtime
         const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
-        const open = async (nearRenewal = false) => {
+        const open = async (nearRenewal = false, ended?: () => void) => {
           const response = await call("voice/speech/session", json({ consent: true }), serving)
           assert.equal(response.status, 200, await response.clone().text())
           const { sessionId, token } = decodeTicket(await response.json())
@@ -333,7 +334,7 @@ module cachedJourney {
             const mintedDuration = Number(ticket.expiresAt) - Number(ticket.mintedAt)
             await cache.command(["HSET", socket, "expires", expiresAt, "ticket", JSON.stringify({ ...ticket, expiresAt, mintedAt: expiresAt - mintedDuration })])
           }
-          return { sessionId, token, relay: await openSpeechRelay(sessionId, serving) }
+          return { sessionId, token, relay: await openSpeechRelay(sessionId, serving, undefined, ended) }
         }
         const cold = await open()
         try {
@@ -369,8 +370,12 @@ module cachedJourney {
           beforeCommand = undefined
           uncommitted.relay.close()
         }
-        for (const window of [1, 2]) {
-          const { sessionId, token, relay } = await open(window === 2)
+        for (const scenario of ["initialReply", "disconnect", "renewalReply"] as const) {
+          const window = scenario === "renewalReply" ? 2 : 1
+          const closed = Promise.withResolvers<void>()
+          const reply = Promise.withResolvers<void>()
+          const dispatched = Promise.withResolvers<void>()
+          const { sessionId, token, relay } = await open(window === 2, scenario === "disconnect" ? closed.resolve : undefined)
           const socket = cache.prefix + "speech:socket:" + sessionId
           const expectedConnections: number = speech.connections.length + (window === 1 ? 0 : 2)
           let committed: { readonly holds: string[]; readonly permit: string } | undefined
@@ -383,20 +388,37 @@ module cachedJourney {
             const receipts = await Promise.all(holds.map((hold) => cache.command(["HMGET", hold, "state", "receipt"]).then(live)))
             assert.equal(receipts[0][1].publicPermitId, receipts[1][1].publicPermitId)
             committed = { holds, permit: receipts[0][1].publicPermitId }
+            if (scenario === "disconnect") {
+              dispatched.resolve()
+              await reply.promise
+              return
+            }
             throw new Error("fixture dropped the Redis reply after committing both speech directions")
           }
           try {
             if (window === 1) relay.send({ t: "hello", token, errorReasons: true })
             else await speakOnRelay(relay, token, undefined, false)
             const sent = [speech.sttPcmBytes, speech.ttsMessages.length]
-            const frames = await relay.until((frame) => frame.kind === "close")
-            assert.ok(committed, JSON.stringify(frames))
-            if (window === 1) assert.equal(committed.permit, unusedPermit, "The next attempt reuses the unused permit")
+            if (scenario === "disconnect") {
+              await Effect.runPromise(Effect.timeout(Effect.promise(() => dispatched.promise), "1800 millis"))
+              relay.close()
+              await Effect.runPromise(Effect.timeout(Effect.promise(() => closed.promise), "1800 millis"))
+              assert.equal(await cache.command(["HGET", socket, "status"]), "retired")
+              assert.ok(committed)
+              const states = await Promise.all(committed.holds.map((hold) => cache.command(["HGET", hold, "state"])))
+              assert.deepEqual(states, ["free", "free"], "Closing the live relay settles both directions while the Redis reply is held")
+            } else {
+              const frames = await relay.until((frame) => frame.kind === "close")
+              assert.ok(committed, JSON.stringify(frames))
+              if (scenario === "initialReply") assert.equal(committed.permit, unusedPermit, "The next attempt reuses the unused permit")
+            }
             assert.deepEqual([speech.connections.length, speech.sttPcmBytes, speech.ttsMessages.length], [expectedConnections, ...sent])
           } finally {
+            reply.resolve()
             afterReceipt = undefined
             relay.close()
           }
+          assert.ok(committed)
           await drain()
           const keys = committed.holds.map((hold) => hold.slice((cache.prefix + "usage:call:").length))
           for (const key of keys) await cache.command(["ZADD", cache.prefix + "usage:due", "XX", Date.now(), key])

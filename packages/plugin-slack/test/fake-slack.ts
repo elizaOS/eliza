@@ -47,6 +47,7 @@ export interface FakeSlack {
   expireAccess(): void;
   revokeAll(): void;
   refuseMailbox(refusing: boolean): void;
+  readElsewhere(channel: string, ts: string): void;
   close(): void;
 }
 
@@ -286,6 +287,11 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     expireAccess: () => { for (const [token, grant] of grants) if (token === grant.access) expired.add(token); },
     revokeAll: () => { for (const token of grants.keys()) revoked.add(token); },
     refuseMailbox: (refusing) => { mailboxRefusing = refusing; },
+    readElsewhere: (channel, ts) => {
+      const target = find(channel);
+      if (target === undefined) throw new Error(`no channel ${channel}`);
+      target.lastRead[owner] = ts;
+    },
     close: () => { server.close(); },
   };
 }

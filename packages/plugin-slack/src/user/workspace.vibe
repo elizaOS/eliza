@@ -135,6 +135,7 @@ export interface SlackWorkspaces {
   rawSince(accountId: string, channel: string, oldest: string, limit: number): readonly SlackMessageRecord[]!(SlackFailure | SlackNoAccount)
   ownerInThread(accountId: string, channel: string, thread: string): boolean!(SlackFailure | SlackNoAccount)
   markRead(accountId: string, channel: string, ts: string): void!(SlackFailure | SlackNoAccount)
+  lastRead(accountId: string, channel: string): string!(SlackFailure | SlackNoAccount)
   users(accountId: string, query: string): readonly SlackUserView[]!(SlackFailure | SlackNoAccount)
   userName(accountId: string, user: string): string!!
   openDirect(accountId: string, user: string): string!(SlackFailure | SlackNoAccount)
@@ -343,6 +344,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty, at: counted?.at ?? 0 })
       cache.threadReplies.delete(channel)
     },
+    lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),
     users: effect (accountId, query) => {
       const wanted = query.trim().toLowerCase()
       return [...(try directory(accountId)).values()].filter((user) => wanted === "" || user.id.toLowerCase() === wanted || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted)).slice(0, 50)

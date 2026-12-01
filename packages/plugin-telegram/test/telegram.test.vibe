@@ -1,4 +1,4 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, it } from "@effect/vitest"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
@@ -68,7 +68,9 @@ interface Agent {
   readonly phone: TelegramAccountClient
   readonly events: AccountEvent[]
   readonly posted: NotificationInput[]
+  readonly proposed: NotificationInput[]
   readonly withdrawn: string[]
+  readonly inbox: NotificationService
   readonly connectors: Map<string, MessageConnectorRegistration>
   act(name: string, parameters: Record<string, unknown>): Promise<ActionResult>
   offered(): Promise<readonly boolean[]>
@@ -84,7 +86,13 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   let noticesUp = !noticesLate
   const events: AccountEvent[] = []
   const posted: NotificationInput[] = []
+  const proposed: NotificationInput[] = []
   const withdrawn: string[] = []
+  const kept = new Map<string, unknown>()
+  const inbox = await NotificationService.start({
+    agentId: "00000000-0000-4000-8000-000000000001", getService: () => null, reportError: () => undefined,
+    getCache: (key: string) => Promise.resolve(kept.get(key)), setCache: (key: string, value: unknown) => { kept.set(key, value); return Promise.resolve(true) },
+  } as unknown as IAgentRuntime) as NotificationService
   const connectors = new Map<string, MessageConnectorRegistration>()
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
@@ -96,12 +104,13 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   } as unknown as IAgentRuntime
   class RecordedNotices extends NotificationService {
     override async notify(input: NotificationInput): Promise<AgentNotification> {
-      posted.push(input)
-      return { ...input, id: "00000000-0000-4000-8000-000000000002", category: "message", priority: "normal", source: "telegram", createdAt: Date.now() } as AgentNotification
+      if (input.groupKey === "telegram:proposal") proposed.push(input)
+      else posted.push(input)
+      return inbox.notify(input)
     }
     override async markReadByGroupKey(groupKey: string): Promise<number> {
       withdrawn.push(groupKey)
-      return 1
+      return inbox.markReadByGroupKey(groupKey)
     }
   }
   const notices = new RecordedNotices(runtime)
@@ -124,7 +133,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
     }),
   })
   return {
-    phone, events, posted, withdrawn, connectors,
+    phone, events, posted, proposed, withdrawn, inbox, connectors,
     async act(name, parameters) {
       const action = actions.find((a) => a.name === name)
       assert.isDefined(action, name)
@@ -214,15 +223,26 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual(fake.sent, [])
     const proposal = (await run(phone.proposals())).pending
     assert.deepStrictEqual([proposal?.chat, proposal?.title, proposal?.text], ["user:2001", "Bo Chen", "On my way"])
+    const waitingNotice = async () => (await agent.inbox.listNativePage()).notifications.filter((notice) => notice.groupKey === "telegram:proposal" && notice.readAt === null).map((notice) => [notice.title, notice.body, notice.deepLink])
+    const proposalWithdrawals = () => agent.withdrawn.filter((groupKey) => groupKey === "telegram:proposal").length
+    assert.deepStrictEqual([await waitingNotice(), agent.proposed.length], [[["Telegram message to Bo Chen waits for your review", "On my way", `/telegram/proposals/${proposal!.id}`]], 1])
+    const withdrawalsBeforeDecisions = proposalWithdrawals()
     const stale = await run(phone.approve(proposal!.id, proposal!.revision + 1))
     assert.deepStrictEqual([stale.told, fake.sent.length], ["Stale", 0])
     assert.strictEqual(await refusal(phone.approve(proposal!.id, proposal!.revision)), 409)
 
     await agent.act(telegramSendMessageActionName, { to: "Bo Chen", text: "On my way" })
     const again = (await run(phone.proposals())).pending!
+    assert.deepStrictEqual([await waitingNotice(), proposalWithdrawals() - withdrawalsBeforeDecisions], [[["Telegram message to Bo Chen waits for your review", "On my way", `/telegram/proposals/${again.id}`]], 1])
     assert.strictEqual((await run(phone.approve(again.id, again.revision))).told, "Delivered")
+    assert.deepStrictEqual([await waitingNotice(), proposalWithdrawals() - withdrawalsBeforeDecisions], [[], 2])
     assert.deepStrictEqual(fake.sent.map((m) => [m.chat, m.text]), [["user:2001", "On my way"]])
     assert.strictEqual(await refusal(phone.approve(again.id, again.revision)), 409)
+    await agent.act(telegramSendMessageActionName, { to: "Bo Chen", text: "y".repeat(3000) })
+    const long = (await run(phone.proposals())).pending!
+    assert.deepStrictEqual(await waitingNotice(), [["Telegram message to Bo Chen waits for your review", "y".repeat(200), `/telegram/proposals/${long.id}`]])
+    await run(phone.decline(long.id))
+    assert.deepStrictEqual(await waitingNotice(), [])
 
     const approvedRandomId = fake.sendRandomIds.at(-1)
     assert.isDefined(approvedRandomId)
@@ -304,6 +324,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     fake.deliver("user:2001", "Where are you?")
     await until(() => agent.posted.length === 1)
     assert.deepStrictEqual(agent.posted.map((n) => [n.title, n.body, n.groupKey, n.deepLink]), [["Bo Chen", "Where are you?", "telegram:user:2001", "/telegram/chats/user:2001"]])
+    assert.deepStrictEqual((await agent.inbox.listNativePage()).notifications.filter((notice) => notice.readAt === null).map((notice) => notice.deepLink), ["/telegram/chats/user:2001"])
     fake.deliver("channel:4002", "Version 3 is out.")
     fake.deliver("channel:4001", "Lunch at noon", { from: "user:2002" })
     await until(() => heard("channel:4002") > 0 && heard("channel:4001") > 0)

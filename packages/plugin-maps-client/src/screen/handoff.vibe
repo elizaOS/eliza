@@ -1,0 +1,45 @@
+// spec/maps/screen/index.md, "A query another app hands to Maps opens as a search, never over navigation"
+
+export service MapsHandoff {
+  hand(query: string | undefined): void!!
+  drop(): void!!
+  handed(): (string | undefined)!!
+  begin(query: string): void!!
+  settle(query: string, taken: boolean): void!!
+  readonly wakes: Stream.Stream<void>
+}
+
+export const mapsHandoff = Layer.sync(MapsHandoff, () => {
+  let pending: string | undefined
+  let opening: string | undefined
+  const listeners = new Set<() => void>()
+  const wakeAll = () => { for (const wake of [...listeners]) wake() }
+  return {
+    hand: (query) => sync(() => {
+      pending = query
+      wakeAll()
+    }),
+    drop: () => sync(() => {
+      pending = undefined
+      wakeAll()
+    }),
+    handed: () => sync(() => pending === opening ? undefined : pending),
+    begin: (query) => sync(() => {
+      opening = query
+      wakeAll()
+    }),
+    settle: (query, taken) => sync(() => {
+      opening = undefined
+      if (taken && pending === query) pending = undefined
+      wakeAll()
+    }),
+    wakes: Stream.callback<void>((queue) => Effect.asVoid(acquireRelease(
+      sync(() => {
+        const wake = () => { Queue.offerUnsafe(queue, undefined) }
+        listeners.add(wake)
+        return wake
+      }),
+      (wake) => sync(() => { listeners.delete(wake) }),
+    ))),
+  }
+})
