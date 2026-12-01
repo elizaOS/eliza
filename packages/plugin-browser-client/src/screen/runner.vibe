@@ -40,7 +40,7 @@ function stamped<Ev>(event: Ev, now: number): Ev {
 }
 
 const inMillis = (millis: number): number => millis
-const inSeconds = (millis: number): number => Math.floor(millis / 1000)
+const inSeconds = (millis: number): number => Math.ceil(millis / 1000)
 
 export interface BrowserScreenOptions {
   readonly tabsKey: string
@@ -50,6 +50,14 @@ export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.L
   return Layer.effectContext(effect {
     const around = try Effect.context<BrowserScreenServices>()
     const running = try FiberMap.make<string>()
+    let read = try Clock.currentTimeMillis
+    let latest = read
+    effect function steadyMillis(): number!! {
+      const wall = try Clock.currentTimeMillis
+      latest += Math.max(0, wall - read)
+      read = wall
+      return latest
+    }
     let everything: Context.Context<Running> | undefined
     const within = <A>(work: A!!Running): A!! => Effect.suspend(() => everything === undefined ? Effect.die("the Browser is not running yet") : Effect.provideContext(work, everything))
 
@@ -95,7 +103,7 @@ export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.L
           if (armed.get(name) === signature) continue
           armed.set(name, signature)
           const waited = effect {
-            try Effect.sleep(Math.max(0, at - (try Clock.currentTimeMillis)))
+            for (let left = at - (try steadyMillis()); left > 0; left = at - (try steadyMillis())) try Effect.sleep(left)
             armed.delete(name)
             try taken(event)
           }
@@ -105,7 +113,7 @@ export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.L
       effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
         return try Semaphore.withPermit(turn, effect {
           uninterruptible {
-            const moved = try inner.send(stamped(event, nowOf(try Clock.currentTimeMillis)), isCurrent)
+            const moved = try inner.send(stamped(event, nowOf(try steadyMillis())), isCurrent)
             try started(moved)
             return moved
           }
@@ -114,7 +122,7 @@ export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.L
       effect function receive(input: unknown): Moved!Undecoded {
         return try Semaphore.withPermit(turn, effect {
           uninterruptible {
-            const moved = try inner.receive(stamped(input, nowOf(try Clock.currentTimeMillis)))
+            const moved = try inner.receive(stamped(input, nowOf(try steadyMillis())))
             try started(moved)
             return moved
           }
