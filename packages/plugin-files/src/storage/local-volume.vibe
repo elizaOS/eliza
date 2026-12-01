@@ -50,14 +50,45 @@ function renameRefused(outcome: ReturnType<typeof renameOutcome>): VolumeRefused
   return refused(outcome === "Collision" ? "exists" : outcome === "RenameMissing" ? "missing" : outcome === "RenameInvalid" ? "invalid" : "failed", "The file was not renamed")
 }
 
+effect function trashStore(root: string) {
+  const fs = try FileSystem.FileSystem
+  const paths = try Path.Path
+  const file = (id: string) => paths.join(root, TRASH, "files", id)
+  const info = (id: string) => paths.join(root, TRASH, "info", `${id}.json`)
+
+  effect function record(id: string) {
+    if (!localTrashId.test(id)) return { kept: undefined, read: "RecordAbsent" as const }
+    const raw = (fs.readFileString(info(id)) catch (failure) => failure.reason._tag === "NotFound" ? undefined : null)
+    if (raw === null) return { kept: undefined, read: undefined }
+    const kept = raw === undefined ? undefined : (decodeRecord(raw) catch () => undefined)
+    return { kept, read: recordRead(raw !== undefined, kept) }
+  }
+
+  effect function journalOf(id: string, base: Omit<typeof TrashRecord.Type, "row">) {
+    return try machineOver(effect () => (try record(id)).kept?.row ?? fresh, (row: TrashRow) => row.phase === "Visible" || row.phase === "Gone"
+      ? Effect.void : orDie(fs.writeFileString(info(id), JSON.stringify({ ...base, row }))))
+  }
+
+  effect function ids() { return journalIds(fs.readDirectory(paths.join(root, TRASH, "info")) catch (): string[] => []) }
+
+  effect function prune(id: string, kept: typeof TrashRecord.Type, now: number) {
+    const { row: _row, ...base } = kept
+    const journal = try journalOf(id, base)
+    const erased = try succeeded(fs.remove(file(id), { recursive: true }))
+    const pruned = try orDie(journal.send({ type: "prune", at: now, erased }))
+    if (erased) try orDie(apply(pruned, { type: "completePrune", writeAcknowledged: try succeeded(fs.remove(info(id))) }))
+  }
+
+  return { file, info, record, journalOf, ids, prune }
+}
+
 export function localVolume(root: string, name = "Internal storage") {
   return Layer.effect(FilesVolume, effect {
     const fs = try FileSystem.FileSystem
     const paths = try Path.Path
     const namespace = (try Semaphore.make(1)).withPermits(1)
     const at = (path: string) => paths.join(root, ...path.split("/").filter((part) => part !== ""))
-    const trashFile = (id: string) => paths.join(root, TRASH, "files", id)
-    const trashInfo = (id: string) => paths.join(root, TRASH, "info", `${id}.json`)
+    const trash = try trashStore(root)
     const exists = (path: string) => Effect.catch(fs.exists(path), () => Effect.succeed(false))
     const identity = (path: string) => promise(() => identityOf(at(path)))
     const escaped = (path: string) => promise(() => hasSymlinkSegment(root, path))
@@ -134,19 +165,6 @@ export function localVolume(root: string, name = "Internal storage") {
       return joinPath(dest, free)
     }
 
-    effect function record(id: string) {
-      if (!localTrashId.test(id)) return { kept: undefined, read: "RecordAbsent" as const }
-      const raw = (fs.readFileString(trashInfo(id)) catch (failure) => failure.reason._tag === "NotFound" ? undefined : null)
-      if (raw === null) return { kept: undefined, read: undefined }
-      const kept = raw === undefined ? undefined : (decodeRecord(raw) catch () => undefined)
-      return { kept, read: recordRead(raw !== undefined, kept) }
-    }
-
-    effect function journalOf(id: string, base: Omit<typeof TrashRecord.Type, "row">) {
-      return try machineOver(effect () => (try record(id)).kept?.row ?? fresh, (row: TrashRow) => row.phase === "Visible" || row.phase === "Gone"
-        ? Effect.void : orDie(fs.writeFileString(trashInfo(id), JSON.stringify({ ...base, row }))))
-    }
-
     effect function trashRow(raw: string, token: string | undefined): RowOutcome!! {
       const { path, row } = try rowCheck("Trash", raw, token, "")
       const admission = classifyRow("Trash", row)
@@ -157,13 +175,13 @@ export function localVolume(root: string, name = "Internal storage") {
       if (id === undefined) return { path, status: "failed" }
       fs.makeDirectory(paths.join(root, TRASH, "files"), { recursive: true }) catch () => undefined
       fs.makeDirectory(paths.join(root, TRASH, "info"), { recursive: true }) catch () => undefined
-      const journal = try journalOf(id, { name: origin.name, origin: origin.path, directory: origin.directory, size: origin.size, mimeType: origin.mimeType })
+      const journal = try trash.journalOf(id, { name: origin.name, origin: origin.path, directory: origin.directory, size: origin.size, mimeType: origin.mimeType })
       try orDie(journal.send({ type: "journal", op: "Trash", row, at: try Clock.currentTimeMillis }))
-      const moved = try succeeded(fs.rename(at(path), trashFile(id)))
+      const moved = try succeeded(fs.rename(at(path), trash.file(id)))
       try orDie(journal.send({ type: "moveToTrash", acknowledged: moved }))
       if (moved) return { path, status: "trashed", to: id }
       try orDie(journal.send({ type: "undoFailedJournal" }))
-      fs.remove(trashInfo(id)) catch () => undefined
+      fs.remove(trash.info(id)) catch () => undefined
       return { path, status: "failed" }
     }
 
@@ -178,16 +196,6 @@ export function localVolume(root: string, name = "Internal storage") {
       if (target === undefined) return { path, status: "failed" }
       const written = op === "Copy" ? try succeeded(fs.copy(at(path), at(target))) : try succeeded(fs.rename(at(path), at(target)))
       return written ? { path, status: op === "Copy" ? "copied" : "moved", to: target } : { path, status: "failed" }
-    }
-
-    effect function trashIds() { return journalIds(fs.readDirectory(paths.join(root, TRASH, "info")) catch (): string[] => []) }
-
-    effect function prune(id: string, kept: typeof TrashRecord.Type, now: number) {
-      const { row: _row, ...base } = kept
-      const journal = try journalOf(id, base)
-      const erased = try succeeded(fs.remove(trashFile(id), { recursive: true }))
-      const pruned = try orDie(journal.send({ type: "prune", at: now, erased }))
-      if (erased) try orDie(apply(pruned, { type: "completePrune", writeAcknowledged: try succeeded(fs.remove(trashInfo(id))) }))
     }
 
     return {
@@ -234,17 +242,17 @@ export function localVolume(root: string, name = "Internal storage") {
       trashList: () => namespace(effect {
         const now = try Clock.currentTimeMillis
         const items: TrashEntry[] = []
-        for (const id of try trashIds()) {
-          const { kept, read } = try record(id)
-          const resident = read === undefined ? undefined : (fs.exists(trashFile(id)) catch () => undefined)
+        for (const id of try trash.ids()) {
+          const { kept, read } = try trash.record(id)
+          const resident = read === undefined ? undefined : (fs.exists(trash.file(id)) catch () => undefined)
           if (read === undefined || resident === undefined) throw refused("unavailable", "The Trash item could not be read")
           if (listUnreadable(items, id, read, resident) || kept === undefined) continue
           if (!resident) {
-            fs.remove(trashInfo(id)) catch () => undefined
+            fs.remove(trash.info(id)) catch () => undefined
             continue
           }
           if (canPrune(kept.row, now)) {
-            try prune(id, kept, now)
+            try trash.prune(id, kept, now)
             continue
           }
           listShown(items, id, kept, now)
@@ -254,8 +262,8 @@ export function localVolume(root: string, name = "Internal storage") {
       restore: (ids) => namespace(effect {
         const outcomes: RowOutcome[] = []
         for (const id of ids) {
-          const { kept, read } = try record(id)
-          const resident = kept === undefined ? false : (fs.exists(trashFile(id)) catch () => undefined)
+          const { kept, read } = try trash.record(id)
+          const resident = kept === undefined ? false : (fs.exists(trash.file(id)) catch () => undefined)
           if (kept === undefined || !resident) {
             outcomes.push(read === undefined || resident === undefined ? { path: id, status: "failed" } : unrestorable(id, read, resident) ?? { path: id, status: "missing" })
             continue
@@ -264,23 +272,23 @@ export function localVolume(root: string, name = "Internal storage") {
           const folder = validPath(origin, true) !== undefined && origin.split("/")[0] !== TRASH && !(try escaped(origin)) ? origin : ""
           fs.makeDirectory(at(folder), { recursive: true }) catch () => undefined
           const target = (placed(folder, kept.name, kept.directory) catch () => undefined)
-          const moved = target !== undefined && (try succeeded(fs.rename(trashFile(id), at(target))))
-          if (moved) (fs.remove(trashInfo(id)) catch () => undefined)
+          const moved = target !== undefined && (try succeeded(fs.rename(trash.file(id), at(target))))
+          if (moved) (fs.remove(trash.info(id)) catch () => undefined)
           outcomes.push(moved && target !== undefined ? { path: id, status: "restored", to: target } : { path: id, status: "failed" })
         }
         return outcomes
       }),
       emptyTrash: (ids, confirmed) => namespace(effect {
         try checkErase(ids, confirmed, "Select the Trash items to erase")
-        const known = new Set(try trashIds())
+        const known = new Set(try trash.ids())
         let count = 0
         for (const id of ids) {
           if (!known.has(id)) continue
-          const { read } = try record(id)
-          const resident = (fs.exists(trashFile(id)) catch () => undefined)
+          const { read } = try trash.record(id)
+          const resident = (fs.exists(trash.file(id)) catch () => undefined)
           if (read === undefined || resident === undefined || !emptyErases(read, resident)) continue
-          const data = !resident || (try succeeded(fs.remove(trashFile(id), { recursive: true })))
-          if (data && (try succeeded(fs.remove(trashInfo(id))))) count++
+          const data = !resident || (try succeeded(fs.remove(trash.file(id), { recursive: true })))
+          if (data && (try succeeded(fs.remove(trash.info(id))))) count++
         }
         return count
       }),
