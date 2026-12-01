@@ -812,6 +812,9 @@ importers:
       '@elizaos/plugin-calendar':
         specifier: workspace:*
         version: link:../plugin-calendar
+      '@elizaos/plugin-reminders-client':
+        specifier: workspace:*
+        version: link:../plugin-reminders-client
       effect:
         specifier: 4.1.1
         version: 4.1.1
@@ -2583,6 +2586,9 @@ importers:
 
   packages/plugin-reminders-client:
     dependencies:
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
       effect:
         specifier: 4.1.1
         version: 4.1.1
