@@ -415,8 +415,17 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
           || !(try host.filesShown()) || !(try host.pageShown()))
           return { type: "finished", ticket, done, failed: [item.id] }
       }
-      const reply = try storageCall("storageRename", (plugin) => plugin.storageRename({ volume: at.value.volume, path: at.value.path, name }))
-      return { type: "finished", ticket, done: reply.status === "ready" ? [item.id] : [], failed: reply.status === "ready" ? [] : [item.id] }
+      const expected = joinPath(parentOf(at.value.path), name)
+      const requested = effect {
+        const reply = storageCall("storageRename", (plugin) => plugin.storageRename({ volume: at.value.volume, path: at.value.path, name })) catch () => undefined
+        if (reply === undefined) return "Unknown" as const
+        if (reply.status !== "ready") return "Refused" as const
+        return reply.path === expected ? { path: reply.path } : "Unknown" as const
+      }
+      const handles = try FileHandles
+      const result = try handles.rename(item.id, at.value, Effect.provideService(requested, FilesScreenHost, host))
+      if (result === "Unknown") return unknown
+      return { type: "finished", ticket, done: result === "Renamed" ? [item.id] : [], failed: result === "Refused" ? [item.id] : [] }
     }
     const into = try spotOf(dest)
     if (Option.isNone(into)) return { type: "finished", ticket, done, failed: items.map((one) => one.id) }
