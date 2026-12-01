@@ -815,6 +815,14 @@ it.live('Turn on generated code only after review and resume it without repeatin
   const refusedImport = try Effect.flip(rig.request("/api/workflow/workflows", { name: "Leaky", source: `import { readFileSync } from "node:fs"\n${generatedSource}`, mutationId: "33333333-3333-4333-8333-333333333333" }))
   const refusedGlobal = try Effect.flip(rig.request("/api/workflow/workflows", { name: "Exit", source: generatedSource.replace("return { text, signal }", "process.exit(0)"), mutationId: "33333333-3333-4333-8333-333333333334" }))
   try check(() => assert.deepStrictEqual([refusedImport._tag === "WorkflowHttpError" ? refusedImport.status : 0, refusedGlobal._tag === "WorkflowHttpError" ? refusedGlobal.status : 0], [422, 422]))
+const bypassConst = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassConst", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; const obj = ({} as any)[key] as any; const fnMaker = obj[key] as any; return String((fnMaker(\"return 1 + 1\") as () => number)())"), mutationId: "55555555-5555-4555-8555-555555555555" }))
+const bypassLiteral = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassLiteral", source: generatedSource.replace("return { text, signal }", "const obj = ({} as any)[\"constructor\"] as any; return String((obj[\"constructor\"](\"return 1 + 1\") as () => number)())"), mutationId: "55555555-5555-4555-8555-555555555556" }))
+const bypassContext = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassContext", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; return String(((ctx.compact as any)[key](\"return 1 + 1\") as () => number)())"), mutationId: "55555555-5555-4555-8555-555555555557" }))
+try check(() => assert.deepStrictEqual(
+[bypassConst, bypassLiteral, bypassContext].map((refused) => refused._tag === "WorkflowHttpError" ? refused.status : 0),
+[422, 422, 422))
+const legitIndex = (try rig.request("/api/workflow/workflows", { name: "LegitIndex", description: "Indexes", source: generatedSource.replace("return { text, signal }", "const items = [1, 2, 3]; const i = 1; return String(items[i])"), mutationId: "88888888-8888-4888-8888-888888888888" })) as { readonly receipt: { readonly workflowId: string } }
+try check(() => assert.isString(legitIndex.receipt.workflowId))
   const created = try rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444444" })
   const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
   const replay = try rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444444" })
