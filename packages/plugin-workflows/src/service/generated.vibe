@@ -82,10 +82,11 @@ export function generatedWorkflows(service: WorkflowService) {
     const trigger = try mapError(validatePhoneWorkflowTrigger(p.trigger ?? { kind: "manual" }), (error) => new WorkflowRefused({ status: 400, message: error.message }))
     const sourceDigest = try workflowSha(source)
     const priorReceipt = effect () => {
-      const prior = try receiptOf(mutationId)
-      if (prior === undefined) return undefined
-      const editMatches = workflowId === undefined || (prior.workflowId === workflowId && prior.previousVersionId === p.expectedVersionId)
-      if (prior.sourceDigest !== sourceDigest || prior.operation !== (workflowId === undefined ? "create" : "edit") || !editMatches) {
+      const found = try db(store.receipt(mutationId))
+      if (found === undefined) return undefined
+      const prior = found.owner === owner && found.kind === "generated" ? found.data.receipt as Bag : undefined
+      const editMatches = workflowId === undefined || (prior?.workflowId === workflowId && prior?.previousVersionId === p.expectedVersionId)
+      if (prior === undefined || prior.sourceDigest !== sourceDigest || prior.operation !== (workflowId === undefined ? "create" : "edit") || !editMatches) {
         throw new WorkflowRefused({ status: 409, message: "This save identity was used for another change", ...notApplied })
       }
       return { receipt: prior }
