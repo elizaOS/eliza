@@ -405,7 +405,7 @@ pure def lawTheAssistantsRemindersStayHere(assistantKeepsReminders: bool): bool 
 Where the agent keeps the owner's alarms itself (`CLOCK_ALARM`), an alarm is
 set, read, snoozed and dismissed there, and the phone's Clock handoff is not
 offered, so the owner has one Clock and the alarms the agent lists are all
-of them. Otherwise the handoff is refused before anything is offered,
+of them. Where it does, the handoff is refused before anything is offered,
 naming `CLOCK_ALARM`.
 
 ```quint
