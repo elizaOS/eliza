@@ -451,7 +451,6 @@ jobs:
             }
             await verifyLegacyHealth(await fetch(legacyHealth, { redirect: "error", signal: AbortSignal.timeout(15000) }), legacyHealth)
             const alias = await fetch(legacyAliasHealth, { redirect: "manual", signal: AbortSignal.timeout(15000) })
-            // The canonical response above also proves this established alias target.
             if (alias.status !== 308 || alias.headers.get("location") !== legacyHealth) {
               await verifyLegacyHealth(alias, legacyAliasHealth)
             }
