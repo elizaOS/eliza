@@ -472,6 +472,91 @@ export function pageCommand(
       .join(" ")
       .trim();
   };
+  const closestDeep = (el, selector) => {
+    for (let cur = el; cur; ) {
+      const found = cur.closest?.(selector);
+      if (found) return found;
+      const root = cur.getRootNode?.();
+      cur = root && root.host ? root.host : null;
+    }
+    return null;
+  };
+  const SHADOW_FIELD_SELECTOR =
+    "input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]),textarea,select,[role=combobox],[role=textbox],[role=searchbox],[role=spinbutton],[role=slider]";
+  const SHADOW_ACTION_SELECTOR =
+    "button,a,[role=button],[role=link],[role=menuitem]";
+  const soleShadowHost = (node) => {
+    const scope = node?.getRootNode?.();
+    const host = scope && scope.host ? scope.host : null;
+    if (!host || typeof scope.querySelectorAll !== "function") return null;
+    if (node.matches?.(SHADOW_FIELD_SELECTOR)) {
+      return scope.querySelectorAll(SHADOW_FIELD_SELECTOR).length === 1
+        ? host
+        : null;
+    }
+    if (node.matches?.(SHADOW_ACTION_SELECTOR)) {
+      return scope.querySelectorAll(SHADOW_ACTION_SELECTOR).length === 1
+        ? host
+        : null;
+    }
+    return null;
+  };
+  const shadowHostLabel = (host) => {
+    if (!host) return "";
+    const labelled = idText(host.getAttribute("aria-labelledby"), host);
+    if (labelled) return labelled;
+    const attrLabel = (
+      host.getAttribute("aria-label") ||
+      host.getAttribute("accessible-text") ||
+      host.getAttribute("label") ||
+      ""
+    ).trim();
+    if (attrLabel) return attrLabel;
+    const slotted = [...(host.children ?? [])]
+      .filter(
+        (child) =>
+          child.localName === "label" ||
+          (child.getAttribute?.("slot") || "").toLowerCase() === "label",
+      )
+      .map((el) => readVisibleText(el))
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (slotted) return slotted;
+    const hostScope = host.getRootNode?.();
+    if (host.id && typeof hostScope?.querySelectorAll === "function") {
+      try {
+        const forLabels = [
+          ...hostScope.querySelectorAll(`label[for="${CSS.escape(host.id)}"]`),
+        ]
+          .map((el) => readVisibleText(el))
+          .filter(Boolean)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (forLabels) return forLabels;
+      } catch {}
+    }
+    const wrappingLabel = host.closest?.("label");
+    if (wrappingLabel) {
+      const ownParts = [];
+      for (const child of wrappingLabel.childNodes) {
+        if (child === host || (is(child, "Element") && child.contains(host)))
+          continue;
+        const text =
+          child.nodeType === Node.TEXT_NODE
+            ? child.textContent.trim()
+            : is(child, "Element")
+              ? readVisibleText(child)
+              : "";
+        if (text) ownParts.push(text);
+      }
+      const wrapped = ownParts.join(" ").replace(/\s+/g, " ").trim();
+      if (wrapped) return wrapped;
+    }
+    return "";
+  };
   const accessibleName = (node) => {
     const labelled = idText(node.getAttribute("aria-labelledby"), node);
     if (labelled) return labelled;
@@ -482,29 +567,65 @@ export function pageCommand(
       .filter(Boolean)
       .join(" ");
     if (labels) return labels;
+    const host = soleShadowHost(node);
+    const role = (node.getAttribute("role") || "").toLowerCase();
     if (
       is(node, "HTMLInputElement") &&
       ["button", "submit", "reset"].includes(node.type)
     )
-      return node.value || (node.type === "submit" ? "Submit" : "");
+      return (
+        node.value ||
+        shadowHostLabel(host) ||
+        host?.getAttribute("text")?.trim() ||
+        (node.type === "submit" ? "Submit" : "")
+      );
     if (is(node, "HTMLInputElement") && node.type === "image")
-      return node.alt || node.title || "";
+      return node.alt || shadowHostLabel(host) || node.title || "";
     if (is(node, "HTMLInputElement") && node.type === "password")
-      return node.getAttribute("placeholder") || node.title || "Password";
+      return (
+        shadowHostLabel(host) ||
+        node.getAttribute("placeholder") ||
+        host?.getAttribute("placeholder") ||
+        node.title ||
+        host?.title ||
+        "Password"
+      );
     if (
       is(node, "HTMLInputElement") ||
       is(node, "HTMLTextAreaElement") ||
       is(node, "HTMLSelectElement") ||
-      node.isContentEditable
+      node.isContentEditable ||
+      ["combobox", "textbox", "searchbox", "spinbutton", "slider"].includes(
+        role,
+      )
     )
-      return node.getAttribute("placeholder") || node.title || "";
-    return readVisibleText(node) || node.title || "";
+      return (
+        shadowHostLabel(host) ||
+        node.getAttribute("placeholder") ||
+        host?.getAttribute("placeholder") ||
+        (role === "combobox" ? readVisibleText(node) : "") ||
+        node.title ||
+        host?.title ||
+        ""
+      );
+    return (
+      readVisibleText(node) ||
+      shadowHostLabel(host) ||
+      host?.getAttribute("text")?.trim() ||
+      node.title ||
+      host?.title ||
+      ""
+    );
   };
-  const wordsOf = (node) =>
-    [
+  const wordsOf = (node) => {
+    const host = soleShadowHost(node);
+    return [
       node.getAttribute("name"),
       node.id,
       node.getAttribute("placeholder"),
+      host?.getAttribute("name"),
+      host?.id,
+      host?.getAttribute("placeholder"),
       accessibleName(node),
     ]
       .filter(Boolean)
@@ -512,6 +633,7 @@ export function pageCommand(
       // "routingNumber" and "card_cvv" become separate words.
       .replace(/([a-z])([A-Z])/g, "$1 $2")
       .replace(/[_.-]+/g, " ");
+  };
   const CARD_WORDS =
     /\b(?:card\s*(?:number|no)|credit\s+card|debit\s+card|cvv2?|cvc|csc|security\s+code|expir(?:y|ation)\s*(?:date)?|cc\s*(?:num|number|exp))\b/i;
   // Marks fields whose value is a secret. The value itself is never read.
@@ -545,11 +667,18 @@ export function pageCommand(
       ].includes(node.type)
     )
       return null;
-    const autocomplete = (node.getAttribute("autocomplete") || "")
+    const host = soleShadowHost(node);
+    const autocomplete = [
+      node.getAttribute("autocomplete") || "",
+      host?.getAttribute("autocomplete") || "",
+    ]
+      .join(" ")
       .toLowerCase()
-      .split(/\s+/);
+      .split(/\s+/)
+      .filter(Boolean);
     if (
       (is(node, "HTMLInputElement") && node.type === "password") ||
+      (host?.getAttribute("type") || "").toLowerCase() === "password" ||
       autocomplete.some((token) => token.endsWith("password"))
     )
       return "password";
@@ -596,17 +725,8 @@ export function pageCommand(
       return "government-id";
     return null;
   };
-  const closestFormDeep = (el) => {
-    if (el?.form) return el.form;
-    for (let cur = el; cur; ) {
-      if (is(cur, "HTMLFormElement")) return cur;
-      const found = cur.closest?.("form");
-      if (found) return found;
-      const root = cur.getRootNode?.();
-      cur = root && root.host ? root.host : null;
-    }
-    return null;
-  };
+  const closestFormDeep = (el) =>
+    el?.form ?? (is(el, "HTMLFormElement") ? el : closestDeep(el, "form"));
   const submitControl = (element) =>
     (is(element, "HTMLButtonElement") && element.type === "submit") ||
     (is(element, "HTMLInputElement") &&
@@ -922,7 +1042,8 @@ export function pageCommand(
       .trim();
     const visibleText = (node.textContent || "").replace(/\s+/g, " ").trim();
     const inDialog =
-      node.closest(
+      closestDeep(
+        node,
         "dialog,[role=dialog],[role=alertdialog],[aria-modal=true]",
       ) !== null;
     const hasCommitWord = COMMIT_WORDS_INLINE.test(labelText);
@@ -1043,8 +1164,8 @@ export function pageCommand(
   // ancestors' earlier siblings. For checkboxes and radios, also falls back to
   // immediately following sibling text when no preceding text exists.
   const precedingCellText = (node) => {
-    const cell = node.closest("td,th,[role=cell],[role=gridcell]");
-    const row = cell?.closest("tr,[role=row]");
+    const cell = closestDeep(node, "td,th,[role=cell],[role=gridcell]");
+    const row = cell ? closestDeep(cell, "tr,[role=row]") : null;
     if (!cell || !row) return null;
     for (
       let prev = cell.previousElementSibling;
@@ -1076,8 +1197,8 @@ export function pageCommand(
   const nearbyText = (node) => {
     for (
       let item = node, depth = 0;
-      item && item !== item.ownerDocument.body && depth < 4;
-      item = item.parentElement, depth++
+      item && item !== item.ownerDocument.body && depth < 5;
+      item = item.parentElement ?? item.getRootNode?.()?.host ?? null, depth++
     )
       for (
         let sibling = item.previousSibling;
@@ -1168,7 +1289,8 @@ export function pageCommand(
               node.parentElement?.localName === "details"
             ? { expanded: node.parentElement.open === true }
             : {}),
-        ...(node.closest(
+        ...(closestDeep(
+          node,
           "dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]",
         ) !== null
           ? { inDialog: true }
@@ -1253,6 +1375,24 @@ export function pageCommand(
       if (root?.shadowRoot) visit(root.shadowRoot);
       return [...new Set(found)];
     };
+    const spacedTextOf = (el) => {
+      const parts = [];
+      const walkText = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const text = node.textContent.replace(/\s+/g, " ").trim();
+          if (text) parts.push(text);
+          return;
+        }
+        if (!is(node, "Element")) return;
+        if (node.matches("script,style,noscript")) return;
+        const children = node.shadowRoot
+          ? node.shadowRoot.childNodes
+          : node.childNodes;
+        for (const child of children) walkText(child);
+      };
+      walkText(el);
+      return parts.join(" ").trim();
+    };
     const ariaWidgetOptions = (node) => {
       const role = (node.getAttribute("role") || "").toLowerCase();
       if (!["combobox", "listbox", "radiogroup"].includes(role)) return [];
@@ -1287,7 +1427,7 @@ export function pageCommand(
           ? (opt.label || opt.textContent || opt.value || "")
               .replace(/\s+/g, " ")
               .trim()
-          : (accessibleName(opt) || opt.textContent || "")
+          : (accessibleName(opt) || spacedTextOf(opt) || opt.textContent || "")
               .replace(/\s+/g, " ")
               .trim();
         return {
@@ -1561,13 +1701,20 @@ export function pageCommand(
         selection: is(node, "HTMLSelectElement") ? node.selectedIndex : null,
       });
       const state = controlState(node);
-      const form = node.form ?? node.closest("form");
-      const landmark = node.closest(semanticForm);
+      const form = closestFormDeep(node);
+      const landmark = closestDeep(node, semanticForm);
       const semanticOwner =
         (landmark !== null && !is(landmark, "HTMLFormElement")) ||
-        ownedRegions.some((region) => region.contains(node));
-      // A button that sends its form when pressed.
-      const submits = submitControl(node) && node.form !== null;
+        ownedRegions.some((region) => within(region, node));
+      // A button that sends its form when pressed (including Shadow DOM submit hosts).
+      const shadowHost = node.getRootNode?.()?.host ?? null;
+      const hostSubmits =
+        !!shadowHost &&
+        is(node, "HTMLButtonElement") &&
+        (shadowHost.getAttribute?.("type") || "").toLowerCase() === "submit";
+      const submits =
+        (submitControl(node) && node.form !== null) ||
+        (hostSubmits && form !== null);
       const hint = (value) => withoutSecrets(value?.trim() || null);
       const frame = frameOf(node);
       const widgetOptions =
@@ -1645,7 +1792,7 @@ export function pageCommand(
         // as "The Overstory | Due October 20" beside an unnamed Renew icon.
         rowText: hint(
           (() => {
-            const row = node.closest("tr,[role=row],li,[role=listitem]");
+            const row = closestDeep(node, "tr,[role=row],li,[role=listitem]");
             return row
               ? readVisibleText(row).split("\n").filter(Boolean).join(" | ")
               : null;
@@ -1660,9 +1807,9 @@ export function pageCommand(
                 sends: formSends(form),
               }
             : null,
-        group: hint(groupName(node.closest("fieldset,[role=group]"))),
+        group: hint(groupName(closestDeep(node, "fieldset,[role=group]"))),
         submits,
-        sends: submits ? sendsOf(node, node.form) : null,
+        sends: submits ? sendsOf(hostSubmits ? shadowHost : node, form) : null,
         pressable: custom.has(node)
           ? node.matches("[onclick]")
             ? "click-handler"
@@ -1844,9 +1991,14 @@ export function pageCommand(
       // without enrolling/accepting" declines without agreeing.
       const AGREES =
         /\b(?:accept|agree|allow|consent|ok(?:ay)?|got it|continue|subscribe|sign|log|buy|pay|confirm|enroll|upgrade)\b/i;
+      const SIGNIN_CONTROL = /\b(?:sign\s*in|sign\s*on|log\s*in|log\s*on)\b/i;
       const hasVisiblePassword = (root = document) =>
-        queryAll("input[type=password]", root).some(
-          (node) => node !== root && visible(node),
+        queryAll("input,textarea,[contenteditable=true]", root).some(
+          (node) =>
+            node !== root &&
+            visible(node) &&
+            ((is(node, "HTMLInputElement") && node.type === "password") ||
+              sensitivity(node) === "password"),
         );
       const hasSignOutControl =
         !hasVisiblePassword(document) &&
@@ -1971,6 +2123,60 @@ export function pageCommand(
         if (!scoped) inline.add(kind);
         add(layer ?? root, { overlay, kind, text: words.trim(), scoped });
       }
+      if (!hasSignOutControl && !inline.has("login-wall")) {
+        for (const form of queryAll("form,[role=form]")) {
+          if (!visible(form) || owned(form) || !hasVisiblePassword(form))
+            continue;
+          const formControls = queryAll(
+            "input,select,textarea,button,[role=button],[role=combobox],[role=textbox]",
+            form,
+          ).filter((ctrl) => ctrl !== form && visible(ctrl));
+          const hasSignInAction = formControls.some((ctrl) => {
+            if (
+              !(
+                is(ctrl, "HTMLButtonElement") ||
+                (is(ctrl, "HTMLInputElement") &&
+                  ["submit", "button", "image"].includes(ctrl.type)) ||
+                (ctrl.getAttribute("role") || "").toLowerCase() === "button"
+              )
+            )
+              return false;
+            return SIGNIN_CONTROL.test(accessibleName(ctrl));
+          });
+          if (!hasSignInAction) continue;
+          const benignTextFields = formControls.filter((ctrl) => {
+            if (sensitivity(ctrl) !== null) return false;
+            if (is(ctrl, "HTMLInputElement")) {
+              return ![
+                "hidden",
+                "checkbox",
+                "radio",
+                "button",
+                "submit",
+                "reset",
+                "image",
+                "file",
+                "password",
+              ].includes(ctrl.type);
+            }
+            return (
+              is(ctrl, "HTMLTextAreaElement") ||
+              is(ctrl, "HTMLSelectElement") ||
+              ["combobox", "textbox"].includes(
+                (ctrl.getAttribute("role") || "").toLowerCase(),
+              )
+            );
+          });
+          if (benignTextFields.length > 2) continue;
+          const layer = layerOf(form);
+          add(layer ?? form, {
+            overlay: !!layer || layered(form),
+            kind: "login-wall",
+            passwordForm: true,
+          });
+          break;
+        }
+      }
       const result = [];
       for (const [root, found] of roots) {
         // One report per blocker: an inner element of another is part of it.
@@ -1991,9 +2197,7 @@ export function pageCommand(
             : has(CONSENT)
               ? "cookie-consent"
               : found.kind === "login-wall" ||
-                  queryAll("input[type=password]", root)
-                    .filter((node) => node !== root)
-                    .some(visible) ||
+                  hasVisiblePassword(root) ||
                   LOGIN_TEXT.test(text)
                 ? "login-wall"
                 : found.kind === "paywall" ||
@@ -2014,7 +2218,30 @@ export function pageCommand(
             !!root.querySelector("dialog:modal");
         } catch {}
         const scoped = kind === "login-wall" && found.scoped === true;
-        if (modal || (!scoped && share(root) >= 0.5)) covers = "viewport";
+        const mainControlsOutside =
+          kind === "login-wall" && found.passwordForm === true && !scoped
+            ? [...nodes.values()].some(({ node, scrollOnly }) => {
+                if (scrollOnly || within(root, node) || within(node, root))
+                  return false;
+                if (
+                  closestDeep(
+                    node,
+                    "header,footer,nav,[role=banner],[role=navigation],[role=contentinfo]",
+                  ) !== null
+                )
+                  return false;
+                return visible(node);
+              })
+            : true;
+        if (
+          modal ||
+          (!scoped && share(root) >= 0.5) ||
+          (kind === "login-wall" &&
+            found.passwordForm === true &&
+            !scoped &&
+            !mainControlsOutside)
+        )
+          covers = "viewport";
         else if (
           !scoped &&
           !found.overlay &&
@@ -2763,7 +2990,13 @@ export function pageCommand(
               hasFileInput = true;
             const id = idOfNode.get(control);
             if (!id) continue;
-            if (submitControl(control)) submitRefs.push(id);
+            const ctrlHost = control.getRootNode?.()?.host ?? null;
+            const ctrlHostSubmits =
+              !!ctrlHost &&
+              is(control, "HTMLButtonElement") &&
+              (ctrlHost.getAttribute?.("type") || "").toLowerCase() ===
+                "submit";
+            if (submitControl(control) || ctrlHostSubmits) submitRefs.push(id);
             else if (
               is(control, "HTMLInputElement") ||
               is(control, "HTMLSelectElement") ||
@@ -2784,6 +3017,10 @@ export function pageCommand(
             hasFileInput,
             fieldRefs: fieldRefs.slice(0, 32),
             submitRefs: submitRefs.slice(0, 8),
+            ...(inShadowOf(form) ? { inShadowRoot: true } : {}),
+            ...(frameIndexOf(form) !== null
+              ? { frameIndex: frameIndexOf(form) }
+              : {}),
           });
         }
       }
@@ -2855,6 +3092,18 @@ export function pageCommand(
     delete monitor.clickReadback;
     const codeReadback = monitor.codeReadback;
     delete monitor.codeReadback;
+    const parseCurrencyCents = (raw) => {
+      const text = String(raw ?? "").trim();
+      const match =
+        /^(?:(?:USD|EUR|GBP|CAD|AUD)\s*)?[\p{Sc}]?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/iu.exec(
+          text,
+        );
+      if (!match) return null;
+      const whole = Number(match[1].replace(/,/g, ""));
+      const frac = Number((match[2] ?? "").padEnd(2, "0"));
+      if (!Number.isFinite(whole) || !Number.isFinite(frac)) return null;
+      return whole * 100 + frac;
+    };
     const formatted =
       !!inputReadback &&
       inputReadback.node.isConnected &&
@@ -2867,8 +3116,17 @@ export function pageCommand(
         inputReadback.node.value.replace(/[ ()/-]/g, "") ===
           inputReadback.text) ||
         (() => {
+          const shown = inputReadback.node.value;
+          if (!/[\p{Sc},.]/u.test(shown)) return false;
+          const a = parseCurrencyCents(inputReadback.text);
+          const b = parseCurrencyCents(shown);
+          return a !== null && b !== null && a === b;
+        })() ||
+        (() => {
           const preferMdy = (
-            inputReadback.node.getAttribute("placeholder") || ""
+            inputReadback.node.getAttribute("placeholder") ||
+            soleShadowHost(inputReadback.node)?.getAttribute("placeholder") ||
+            ""
           )
             .toLowerCase()
             .includes("mm/dd/yyyy");
@@ -3281,6 +3539,27 @@ export function pageCommand(
     if (root?.shadowRoot) visit(root.shadowRoot);
     return out;
   };
+  const optionLabelOf = (opt) => {
+    const own = accessibleName(opt);
+    if (own) return own.replace(/\s+/g, " ").trim();
+    const parts = [];
+    const walkText = (item) => {
+      if (item.nodeType === Node.TEXT_NODE) {
+        const text = item.textContent.replace(/\s+/g, " ").trim();
+        if (text) parts.push(text);
+        return;
+      }
+      if (!is(item, "Element") || item.matches("script,style,noscript")) return;
+      const children = item.shadowRoot
+        ? item.shadowRoot.childNodes
+        : item.childNodes;
+      for (const child of children) walkText(child);
+    };
+    walkText(opt);
+    return (parts.join(" ") || opt.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
   const matchUniqueOption = (items, wanted, getLabel, getValue, isDisabled) => {
     const target = String(wanted ?? "")
       .replace(/\s+/g, " ")
@@ -3295,12 +3574,18 @@ export function pageCommand(
               (item) => getLabel(item).toLowerCase() === lower,
             );
             if (ci.length > 0) return ci;
-            return items.filter((item) => {
+            const byVal = items.filter((item) => {
               const val = getValue(item);
               return (
                 typeof val === "string" &&
                 val.trim().toLowerCase() === lower
               );
+            });
+            if (byVal.length > 0) return byVal;
+            if (!lower) return [];
+            return items.filter((item) => {
+              const lbl = getLabel(item).toLowerCase();
+              return lbl.startsWith(`${lower} `) || lbl.startsWith(`${lower}\n`);
             });
           })();
     if (matches.length !== 1 || isDisabled(matches[0])) return null;
@@ -3410,10 +3695,7 @@ export function pageCommand(
             ? matchUniqueOption(
                 existing,
                 command.text,
-                (opt) =>
-                  (accessibleName(opt) || opt.textContent || "")
-                    .replace(/\s+/g, " ")
-                    .trim(),
+                (opt) => optionLabelOf(opt),
                 (opt) =>
                   opt.getAttribute("data-value") ??
                   (typeof opt.value === "string" ? opt.value : null),
@@ -3456,7 +3738,11 @@ export function pageCommand(
         return denied();
       selectPlan = { kind: "aria-option", widget: node, option: node };
     } else if (isDateWidget) {
-      const preferMdy = (node.getAttribute("placeholder") || "")
+      const preferMdy = (
+        node.getAttribute("placeholder") ||
+        soleShadowHost(node)?.getAttribute("placeholder") ||
+        ""
+      )
         .toLowerCase()
         .includes("mm/dd/yyyy");
       const parsedDate = parseDateText(command.text, preferMdy);
@@ -4392,11 +4678,12 @@ export function pageCommand(
       // Bootstrap Datepicker / jQuery UI sync the visible calendar month/year & .active cell on keyup.
       dispatchKey(target, "keyup", "0", 48);
     }
+    const targetDoc = target.ownerDocument ?? document;
     const searchRoots = [
       target,
       ...(target.shadowRoot ? [target.shadowRoot] : []),
       target.getRootNode(),
-      document,
+      targetDoc,
     ];
     const isVisibleEl = (el) =>
       el.checkVisibility?.({ checkVisibilityCSS: true }) !== false &&
@@ -4406,7 +4693,7 @@ export function pageCommand(
       for (const root of searchRoots) {
         const exact = findDeep(
           root,
-          `[data-date="${parsedDate.iso}"],[data-day="${parsedDate.iso}"]`,
+          `[data-date="${parsedDate.iso}"],[data-day="${parsedDate.iso}"],[data-iso="${parsedDate.iso}"]`,
         ).find(
           (el) =>
             isVisibleEl(el) &&
@@ -4455,7 +4742,7 @@ export function pageCommand(
     }
     // Dismiss any still-open JS datepicker popup without losing the committed date value.
     const openPopup = findDeep(
-      document,
+      targetDoc,
       ".datepicker-dropdown,.datepicker,.flatpickr-calendar.open,#ui-datepicker-div,.react-datepicker",
     ).find(isVisibleEl);
     if (openPopup && (!is(target, "HTMLInputElement") || target.value !== "")) {
@@ -4464,10 +4751,10 @@ export function pageCommand(
       dispatchKey(target, "keyup", "Escape", 27);
       if (isVisibleEl(openPopup)) {
         try {
-          document.body?.dispatchEvent(
+          targetDoc.body?.dispatchEvent(
             new targetView.MouseEvent("mousedown", { bubbles: true }),
           );
-          document.body?.dispatchEvent(
+          targetDoc.body?.dispatchEvent(
             new targetView.MouseEvent("mouseup", { bubbles: true }),
           );
         } catch {}
@@ -4599,9 +4886,20 @@ export function pageCommand(
           view[boxType].prototype,
           "value",
         ).set.call(box, text);
-        box.dispatchEvent(
-          new view.Event("input", { bubbles: true, composed: true }),
-        );
+        try {
+          box.dispatchEvent(
+            new view.InputEvent("input", {
+              bubbles: true,
+              composed: true,
+              data: text,
+              inputType: "insertReplacementText",
+            }),
+          );
+        } catch {
+          box.dispatchEvent(
+            new view.Event("input", { bubbles: true, composed: true }),
+          );
+        }
         box.dispatchEvent(
           new view.Event("change", { bubbles: true, composed: true }),
         );
@@ -4632,7 +4930,11 @@ export function pageCommand(
         until,
       };
     } else {
-      const preferMdy = (node.getAttribute?.("placeholder") || "")
+      const preferMdy = (
+        node.getAttribute?.("placeholder") ||
+        soleShadowHost(node)?.getAttribute("placeholder") ||
+        ""
+      )
         .toLowerCase()
         .includes("mm/dd/yyyy");
       const parsedFillDate =
@@ -4677,10 +4979,41 @@ export function pageCommand(
     if (selectPlan?.kind === "native-select") {
       setNativeSelect(selectPlan.target, selectPlan.option);
     } else if (selectPlan?.kind === "aria-option") {
+      const { widget } = selectPlan;
+      let chosen = selectPlan.option;
+      const widgetNeedsOpen =
+        widget &&
+        widget !== chosen &&
+        (widget.getAttribute?.("aria-expanded") === "false" ||
+          chosen.checkVisibility?.({ checkVisibilityCSS: true }) === false);
+      if (widgetNeedsOpen) {
+        try {
+          widget.focus?.();
+        } catch {}
+        widget.click();
+        if (
+          !chosen.isConnected ||
+          chosen.checkVisibility?.({ checkVisibilityCSS: true }) === false
+        ) {
+          const reopened = findAriaOptionElements(widget);
+          const refreshed = matchUniqueOption(
+            reopened,
+            command.text,
+            (opt) => optionLabelOf(opt),
+            (opt) =>
+              opt.getAttribute("data-value") ??
+              (typeof opt.value === "string" ? opt.value : null),
+            (opt) =>
+              opt.disabled === true ||
+              opt.getAttribute("aria-disabled") === "true",
+          );
+          if (refreshed) chosen = refreshed;
+        }
+      }
       try {
-        selectPlan.option.focus?.();
+        chosen.focus?.();
       } catch {}
-      selectPlan.option.click();
+      chosen.click();
     } else if (selectPlan?.kind === "aria-combobox-open") {
       const widget = selectPlan.widget;
       try {
@@ -4691,10 +5024,7 @@ export function pageCommand(
       const chosen = matchUniqueOption(
         opened,
         command.text,
-        (opt) =>
-          (accessibleName(opt) || opt.textContent || "")
-            .replace(/\s+/g, " ")
-            .trim(),
+        (opt) => optionLabelOf(opt),
         (opt) =>
           opt.getAttribute("data-value") ??
           (typeof opt.value === "string" ? opt.value : null),
