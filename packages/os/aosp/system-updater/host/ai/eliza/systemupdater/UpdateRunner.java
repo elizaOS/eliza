@@ -85,15 +85,13 @@ final class UpdateRunner {
         serial.execute(() -> {
             try {
                 File directory = context.getFilesDir().getCanonicalFile();
-                UpdateJournal current = new JournalStore(directory).read();
                 OwnerResolution.Device device = resolutionDevice();
-                requireAppliedCandidate(current, device);
                 OwnerResolutionStore owner = new OwnerResolutionStore(directory);
-                OwnerResolutionStore.Pending pending = owner.read();
-                boolean withdrawn = pending != null && pending.withdrawn() && pending.challenge().matches(current, device);
+                UpdateJournal current = owner.readJournal(new JournalStore(directory), () -> device);
+                requireAppliedCandidate(current, device);
                 OwnerResolution.Offer replacement = OwnerResolution.Offer.NONE;
                 if (action == OwnerResolution.Action.FINISH_SUPERSEDED) {
-                    if (withdrawn) throw new IOException("The release owner has withdrawn this update");
+                    if (current.withdrawn) throw new IOException("The release owner has withdrawn this update");
                     UpdateChannel.Candidate offered = channel().discover();
                     if (offered == null || offered.timestamp <= current.targetTimestamp) throw new IOException("No newer replacement offer");
                     replacement = ownerOffer(offered);
@@ -107,7 +105,7 @@ final class UpdateRunner {
                     stream.write(challenge.bytes());
                 }
                 owner.write(new OwnerResolutionStore.Pending(challenge, new byte[0],
-                        SystemClock.elapsedRealtime() + 1000L * OwnerResolution.VALID_SECONDS, withdrawn));
+                        SystemClock.elapsedRealtime() + 1000L * OwnerResolution.VALID_SECONDS));
                 status(context, "Owner request saved");
             } catch (IOException | RuntimeException failure) {
                 Log.w("ElizaSystemUpdater", "Owner request export refused", failure);
@@ -120,10 +118,11 @@ final class UpdateRunner {
         serial.execute(() -> {
             try {
                 File directory = context.getFilesDir().getCanonicalFile();
-                UpdateJournal current = new JournalStore(directory).read();
-                OwnerResolution.Device device = resolutionDevice();
-                requireAppliedCandidate(current, device);
+                JournalStore store = new JournalStore(directory);
                 OwnerResolutionStore owner = new OwnerResolutionStore(directory);
+                OwnerResolution.Device device = resolutionDevice();
+                UpdateJournal current = owner.readJournal(store, () -> device);
+                requireAppliedCandidate(current, device);
                 OwnerResolutionStore.Pending pending = owner.read();
                 if (!usable(pending, current, device)) throw new IOException("The owner request is not current");
                 byte[] signature;
@@ -132,15 +131,54 @@ final class UpdateRunner {
                     signature = input.readNBytes(OwnerResolution.MAX_SIGNATURE_BYTES + 1);
                 }
                 if (!signed(pending.challenge(), signature)) throw new GeneralSecurityException("Owner signature refused");
-                owner.write(new OwnerResolutionStore.Pending(pending.challenge(), signature, pending.expiresElapsed(),
-                        pending.withdrawn() || pending.challenge().action == OwnerResolution.Action.RECOVER_WITHDRAWN));
+                if (pending.challenge().action == OwnerResolution.Action.RECOVER_WITHDRAWN) {
+                    status(context, recover(store, owner, current, device.boot()));
+                    return;
+                }
+                owner.write(new OwnerResolutionStore.Pending(pending.challenge(), signature, pending.expiresElapsed()));
                 status(context, "Owner decision verified; waiting for idle conditions");
                 SystemUpdateJob.schedule(context, true, false);
             } catch (IOException | GeneralSecurityException | RuntimeException failure) {
                 Log.w("ElizaSystemUpdater", "Owner decision import refused", failure);
-                status(context, "Owner decision could not be verified");
+                status(context, "Owner decision could not be verified or applied");
             }
         });
+    }
+
+    /**
+     * Record the withdrawal and its recovery intent in one write, which also retires the decision's challenge, then
+     * consume the decision and ask the engine to keep the source slot. From the intent on, every job repeats the reset.
+     */
+    private String recover(JournalStore store, OwnerResolutionStore owner, UpdateJournal current, String boot) throws IOException {
+        UpdateJournal withdrawn = current.ownerWithdrawal(boot);
+        UpdateJournal intent = withdrawn.recoveryIntent(boot);
+        if (!recordable(intent)) {
+            if (withdrawn != current) store.write(current, withdrawn);
+            return UNRECORDABLE_RECOVERY;
+        }
+        store.write(current, intent);
+        owner.write(null);
+        try { return keepSource(store, intent); }
+        catch (IOException | RuntimeException retried) {
+            Log.w("ElizaSystemUpdater", "Owner recovery will be retried", retried);
+            SystemUpdateJob.schedule(context, true, false);
+            return "The withdrawal is recorded. Keeping this build active will be retried.";
+        }
+    }
+
+    private static final String UNRECORDABLE_RECOVERY =
+            "This build cannot record another withdrawn update. The withdrawn update stays held and needs review.";
+
+    private static boolean recordable(UpdateJournal intent) throws IOException {
+        return JournalStore.fits(intent.sourceRetained(intent.sourceBuild));
+    }
+
+    /** Only a reset that returned settles a recovery; one whose outcome cannot be recorded is not attempted. */
+    private static String keepSource(JournalStore store, UpdateJournal intent) throws IOException {
+        if (!recordable(intent)) return UNRECORDABLE_RECOVERY;
+        EngineInstaller.keepSourceSlot();
+        store.write(intent, intent.sourceRetained(android.os.Build.FINGERPRINT));
+        return "The release owner withdrew this update. The current build stays active.";
     }
 
     private OwnerResolution.Device resolutionDevice() throws IOException {
@@ -156,7 +194,7 @@ final class UpdateRunner {
 
     private void requireAppliedCandidate(UpdateJournal current, OwnerResolution.Device device) throws IOException {
         if (!context.getResources().getBoolean(R.bool.os_update_enabled) || !downloadAllowed()
-                || current.phase != UpdateJournal.Phase.REBOOT_READY || current.targetTimestamp <= 0
+                || current.phase != UpdateJournal.Phase.REBOOT_READY
                 || !device.installed().equals(current.sourceBuild) || !device.boot().equals(current.intentBoot)
                 || EngineInstaller.observeStatus() != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT) {
             throw new IOException("No current applied candidate");
@@ -194,18 +232,29 @@ final class UpdateRunner {
             if (!context.getResources().getBoolean(R.bool.os_update_enabled)) {
                 finish(run, "System updates are not configured"); return;
             }
-            if (!downloadAllowed()) { finish(run, "Waiting for enough battery and an unmetered network"); return; }
-            UpdateJournal current = store.read();
+            if (!userReady()) { finish(run, "Waiting for the phone's owner to unlock it"); return; }
+            OwnerResolutionStore owner = new OwnerResolutionStore(directory);
+            UpdateJournal current = owner.readJournal(store, this::resolutionDevice);
             UpdateJournal observed = current.reconcile(android.os.Build.FINGERPRINT, boot());
             if (observed != current) { store.write(current, observed); current = observed; }
+            if (current.phase == UpdateJournal.Phase.RECOVERY_INTENT) {
+                run.resetting = true;
+                try { finish(run, keepSource(store, current)); }
+                catch (IOException | RuntimeException retried) {
+                    Log.w("ElizaSystemUpdater", "Owner recovery will be retried", retried);
+                    SystemUpdateJob.schedule(context, true, false);
+                    finish(run, "Keeping this build active will be retried.");
+                }
+                finally { run.resetting = false; }
+                return;
+            }
+            if (!downloadAllowed()) { finish(run, "Waiting for enough battery and an unmetered network"); return; }
             if (current.phase == UpdateJournal.Phase.UNKNOWN
-                    || (current.phase == UpdateJournal.Phase.FAILED && !current.intentBoot.isEmpty())
-                    || current.phase == UpdateJournal.Phase.REBOOT_INTENT) {
+                    || (current.phase == UpdateJournal.Phase.FAILED && !current.intentBoot.isEmpty())) {
                 finish(run, "An earlier system update needs review"); return;
             }
             UpdateCache.reclaim(directory, current);
             UpdateChannel channel = channel();
-            OwnerResolutionStore owner = new OwnerResolutionStore(directory);
             UpdateChannel.Candidate candidate;
             try {
                 candidate = channel.discover();
@@ -300,29 +349,25 @@ final class UpdateRunner {
 
     private boolean resolveApplied(Run run, JournalStore store, OwnerResolutionStore owner, UpdateJournal current,
                                    UpdateChannel channel, UpdateChannel.Candidate offered) throws IOException, GeneralSecurityException {
-        OwnerResolutionStore.Pending saved = owner.read();
-        if (saved == null) return false;
-        OwnerResolution.Device device = resolutionDevice();
-        OwnerResolution command = saved.challenge();
-        if (!command.matches(current, device)) return false;
-        if (!saved.approved() || !usable(saved, current, device)) {
-            if (!saved.withdrawn()) return false;
-            finish(run, "Withdrawn update held; a current signed recovery decision is needed");
+        if (current.withdrawn) {
+            finish(run, "The release owner withdrew this update. It stays held until a current signed recovery decision is imported.");
             return true;
         }
+        OwnerResolutionStore.Pending saved = owner.read();
+        if (saved == null || !saved.approved() || saved.challenge().action != OwnerResolution.Action.FINISH_SUPERSEDED
+                || !usable(saved, current, resolutionDevice())) return false;
+        OwnerResolution command = saved.challenge();
         if (!signed(command, saved.signature())) throw new GeneralSecurityException("Owner signature refused");
         if (run.stopped || !installAllowed()) {
             SystemUpdateJob.schedule(context, true, false);
             finish(run, "Owner decision verified; waiting for idle conditions");
             return true;
         }
-        if (command.action == OwnerResolution.Action.FINISH_SUPERSEDED) {
-            UpdateChannel.Candidate currentOffer;
-            try { currentOffer = channel.discover(); }
-            catch (IOException unavailable) { heldOfferUnavailable(run, unavailable); return true; }
-            if (offered == null || !same(offered, currentOffer) || !command.replacement.equals(ownerOffer(currentOffer))) {
-                return false;
-            }
+        UpdateChannel.Candidate currentOffer;
+        try { currentOffer = channel.discover(); }
+        catch (IOException unavailable) { heldOfferUnavailable(run, unavailable); return true; }
+        if (offered == null || !same(offered, currentOffer) || !command.replacement.equals(ownerOffer(currentOffer))) {
+            return false;
         }
         if (EngineInstaller.observeStatus() != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT) {
             finish(run, "System update engine state needs review"); return true;
@@ -330,25 +375,7 @@ final class UpdateRunner {
         if (!usable(saved, current, resolutionDevice()) || run.stopped || !installAllowed()) {
             finish(run, "Owner decision held; check the device again"); return true;
         }
-        if (command.action == OwnerResolution.Action.RECOVER_WITHDRAWN) {
-            UpdateJournal intent = current.recoveryIntent(device.boot());
-            run.resetting = true;
-            try {
-                if (run.stopped) {
-                    finish(run, "Recovery waits for an active update check");
-                    return true;
-                }
-                store.write(current, intent);
-                owner.write(null);
-                EngineInstaller.keepSourceSlot();
-                store.write(intent, intent.sourceRetained(android.os.Build.FINGERPRINT, boot()));
-                finish(run, "Recovery kept this build active; automatic restart was not requested");
-            } finally {
-                run.resetting = false;
-            }
-        } else {
-            requestRestart(run, store, owner);
-        }
+        requestRestart(run, store, owner);
         return true;
     }
 
@@ -379,38 +406,35 @@ final class UpdateRunner {
         requestRestart(run, store, null);
     }
 
+    /** A finish decision is consumed before the restart intent, so it can be used once even if the intent is withdrawn. */
     private void requestRestart(Run run, JournalStore store, OwnerResolutionStore owner) throws IOException {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        if (power == null) throw new IOException("Power service unavailable");
+        if (owner != null) owner.write(null);
         UpdateJournal current = store.read();
         UpdateJournal intent = current.rebootIntent(true, true);
         store.write(current, intent);
         if (run.stopped || !installAllowed()) {
-            // The system reboot was not called; keep the verified ready state.
             store.write(intent, current);
             SystemUpdateJob.schedule(context, true, false);
-            finish(run, "Restart conditions changed"); return;
-        }
-        if (owner != null) {
-            owner.write(null);
-            if (run.stopped || !installAllowed()) {
-                store.write(intent, current);
-                finish(run, "Restart conditions changed; export a new owner request");
-                return;
-            }
+            finish(run, owner == null ? "Restart conditions changed" : "Restart conditions changed; export a new owner request");
+            return;
         }
         status(context, "Restarting to finish the system update");
-        PowerManager power = context.getSystemService(PowerManager.class);
-        if (power == null) throw new IOException("Power service unavailable");
         power.reboot("system-update");
         finish(run, "System restart requested");
     }
 
-    private boolean downloadAllowed() {
+    private boolean userReady() {
         UserManager users = context.getSystemService(UserManager.class);
+        return users != null && users.isSystemUser() && users.isUserUnlocked() && !users.isManagedProfile();
+    }
+
+    private boolean downloadAllowed() {
         BatteryManager battery = context.getSystemService(BatteryManager.class);
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
         DevicePolicyManager policy = context.getSystemService(DevicePolicyManager.class);
-        if (users == null || !users.isSystemUser() || !users.isUserUnlocked() || users.isManagedProfile()
-                || battery == null || (!battery.isCharging() && battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) < 50) || connectivity == null || policy == null
+        if (!userReady() || battery == null || (!battery.isCharging() && battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) < 50) || connectivity == null || policy == null
                 || policy.getSystemUpdatePolicy() != null) return false;
         NetworkCapabilities network = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
         return network != null && network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)

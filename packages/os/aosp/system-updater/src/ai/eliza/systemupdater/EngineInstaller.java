@@ -126,9 +126,14 @@ final class EngineInstaller {
         }
     }
 
+    /**
+     * Make the booted slot active again and discard the applied update. The engine accepts the reset from idle as
+     * well, so a recovery that may have stopped half way repeats it; only a call that returned settles it.
+     */
     static void keepSourceSlot() throws IOException {
-        if (observeStatus() != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT) {
-            throw new IOException("No applied update could be recovered");
+        int before = observeStatus();
+        if (before != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT && before != UpdateEngine.UpdateStatusConstants.IDLE) {
+            throw new IOException("The update engine is busy; recovery waits");
         }
         new UpdateEngine().resetStatus();
         if (observeStatus() != UpdateEngine.UpdateStatusConstants.IDLE) {
