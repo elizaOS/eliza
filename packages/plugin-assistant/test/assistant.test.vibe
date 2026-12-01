@@ -14,7 +14,7 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Model, onAgent, writeRecord } from "../src/host.vibe"
+import { Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
@@ -986,6 +986,23 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
       ],
       unwritten: [false, "BRIEF_MODEL_UNAVAILABLE"],
     })
+
+    const [watering] = rowsOf(seen, reminderKind).filter((row) => row.promptInstructions === "Water plants")
+    const scheduler = try Scheduler
+    const localCron = (expression: string) => ({ kind: "cron" as const, expression, tz: "America/New_York" })
+    const heldNow = seen.now
+    try scheduler.edit(watering.taskId, { trigger: localCron("0\t0  * *  TUE") }, "brief-edit-tuesday")
+    seen.now = Date.UTC(2026, 10, 24, 2, 0)
+    try told("compose_evening", "today", "what was due on Monday?")
+    const beforeMidnight = seen.prompts.at(-1)?.includes("Water plants")
+    try told("compose_morning", "tomorrow", "what is due on Tuesday?")
+    const dueAtMidnight = seen.prompts.at(-1)?.includes("Water plants, every Tue at 00:00")
+    try scheduler.edit(watering.taskId, { trigger: localCron("30 2 * * 7") }, "brief-edit-sunday")
+    seen.now = Date.UTC(2026, 2, 8, 13, 0)
+    try told("compose_morning", "today", "what is due on Sunday?")
+    const dueAfterSpringChange = seen.prompts.at(-1)?.includes("Water plants, every Sun at 02:30")
+    seen.now = heldNow
+    try equal([beforeMidnight, dueAtMidnight, dueAfterSpringChange], [false, true, true])
 
     try writeRecord("reminders-done", { done: "unreadable" })
     const unreadableLine = "- Reminders: could not be read; say they were not checked."
