@@ -1,7 +1,7 @@
 // spec/os/launcherUpdate/index.md, "Story: Read the update channel"; spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { LauncherUpdate, LauncherUpdates, UpdateNames, carryLauncherUpdate, observeLauncher, phoneLauncherUpdates, updateNames, type ManifestFormat } from "../src/bridges/launcher-update.vibe"
+import { LauncherUpdate, type LauncherUpdates, type UpdateNames, carryLauncherUpdate, observeLauncher, phoneLauncherUpdates, updateNames, type ManifestFormat } from "../src/bridges/launcher-update.vibe"
 
 module android {
   import type { LauncherUpdatePlugin } from "../src/bridges/definitions/launcher-update.ts"
