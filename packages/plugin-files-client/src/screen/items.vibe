@@ -1,5 +1,6 @@
 // spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"; spec/files/screen/preview.md, "Showing a file opens a new viewer, closing the one before, and reads it for that viewer"; spec/files/screen/preview.md, "Use in Messages offers the exact readable PNG or JPEG to the owner’s recipient picker"
 import { MMS_MAX_TOTAL_BYTES } from "@elizaos/os-bridges"
+import { DOCUMENT_MIME_TYPES } from "../storage/model.vibe"
 import type { Kind } from "../../gen/files__screen__shared.effect.vibe"
 import type { Kind as PreviewKind } from "../../gen/files__screen__preview.effect.vibe"
 
@@ -20,7 +21,7 @@ export function itemKindOf(entry: { readonly directory: boolean; readonly mimeTy
   if (mimeType.startsWith("video/")) return "Video"
   if (mimeType.startsWith("audio/")) return "Audio"
   if (mimeType === "application/pdf") return "Pdf"
-  if (mimeType.startsWith("text/") || mimeType.includes("document") || mimeType.includes("msword")) return "Document"
+  if (DOCUMENT_MIME_TYPES.includes(mimeType)) return "Document"
   return "Other"
 }
 
