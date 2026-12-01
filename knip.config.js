@@ -248,10 +248,12 @@ export default {
     },
     "packages/os-bridges": {
       "entry": [
+        "gen/os__launcherUpdate{,__page}.react.ts",
         "test/**/*.test.{ts,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"
       ],
       "project": [
+        "gen/os__launcherUpdate{,__page}.react.ts",
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
       ]

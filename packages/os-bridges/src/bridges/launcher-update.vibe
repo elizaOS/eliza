@@ -17,7 +17,18 @@ module capacitor {
   }
 }
 import { launcherUpdatePlugin } from capacitor
-export { launcherUpdatePlugin, LauncherUpdate, LauncherUpdatePage }
+
+module renderer {
+  export async function loadLauncherUpdateHooks() {
+    const [update, page] = await Promise.all([
+      import("../../gen/os__launcherUpdate.react.ts"),
+      import("../../gen/os__launcherUpdate__page.react.ts"),
+    ])
+    return { useLauncherUpdate: update.useMachine, useLauncherUpdatePage: page.useMachine }
+  }
+}
+import { loadLauncherUpdateHooks } from renderer
+export { launcherUpdatePlugin, LauncherUpdate, LauncherUpdatePage, loadLauncherUpdateHooks }
 
 module pure {
   /** @throws {never} */
