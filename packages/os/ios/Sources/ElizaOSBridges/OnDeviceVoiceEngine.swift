@@ -3,6 +3,30 @@ import Foundation
 import Speech
 import ElizaMemoryGraphCore
 
+private final class VoiceEchoMuteGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var muteUntil: CFAbsoluteTime = 0
+
+    func muteIndefinitely() {
+        lock.lock()
+        muteUntil = .greatestFiniteMagnitude
+        lock.unlock()
+    }
+
+    func mute(forSeconds seconds: TimeInterval) {
+        lock.lock()
+        muteUntil = CFAbsoluteTimeGetCurrent() + max(0, seconds)
+        lock.unlock()
+    }
+
+    func isMutedNow() -> Bool {
+        lock.lock()
+        let muted = CFAbsoluteTimeGetCurrent() < muteUntil
+        lock.unlock()
+        return muted
+    }
+}
+
 @MainActor
 public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
     public static let shared = OnDeviceVoiceEngine()
@@ -10,6 +34,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
     public var onEvent: ((_ eventName: String, _ payload: [String: Any]) -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
+    private let muteGate = VoiceEchoMuteGate()
     private var preferredVoice: AVSpeechSynthesisVoice?
     private var isOutputMuted = false
 
@@ -21,13 +46,16 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
 
     private var preparedUtterances: [String: QueuedUtterance] = [:]
     private var activeUtterances: [ObjectIdentifier: QueuedUtterance] = [:]
+    private var lastSpokenNormalized = ""
+    private var lastSpokenWords: Set<String> = []
+    private var lastSpokenEndedAt: CFAbsoluteTime = 0
 
     // Live voice capture (Talk mode)
     private var audioEngine: AVAudioEngine?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var activeCaptureId: String?
-    private var activeBargeIn = true
+    private var activeBargeIn = false
     private var didEmitBargeInForCurrentTurn = false
     private var latestPartialText = ""
     private var silenceTimer: Timer?
@@ -140,8 +168,13 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                 return (captureId, false, false)
             }
 
+            let gate = self.muteGate
             inputNode.removeTap(onBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                // Drop microphone buffers while TTS is speaking or cooling down so Alpha never hears itself.
+                if gate.isMutedNow() {
+                    return
+                }
                 request.append(buffer)
             }
 
@@ -151,23 +184,26 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
             self.audioEngine = engine
             self.recognitionRequest = request
             self.activeCaptureId = captureId
-            self.activeBargeIn = bargeIn
+            // AVSpeechSynthesizer plays outside AVAudioEngine's VoiceProcessingIO graph, so speakerphone barge-in
+            // would feed Alpha's own TTS back into ASR. Run honest half-duplex capture with echo gating.
+            self.activeBargeIn = false
             self.didEmitBargeInForCurrentTurn = false
             self.latestPartialText = ""
 
-            ElizaDiagnosticsLog.record("Voice startLiveCapture id=\(captureId) onDevice=\(recognizer.supportsOnDeviceRecognition)")
+            ElizaDiagnosticsLog.record("Voice startLiveCapture id=\(captureId) onDevice=\(recognizer.supportsOnDeviceRecognition) halfDuplex=true")
 
             self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
                 Task { @MainActor [weak self] in
                     guard let self, self.activeCaptureId == captureId else { return }
+                    if self.synthesizer.isSpeaking || !self.activeUtterances.isEmpty || self.muteGate.isMutedNow() {
+                        self.latestPartialText = ""
+                        self.silenceTimer?.invalidate()
+                        self.silenceTimer = nil
+                        return
+                    }
                     if let result {
                         let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !text.isEmpty {
-                            if self.activeBargeIn, !self.didEmitBargeInForCurrentTurn, self.synthesizer.isSpeaking {
-                                self.didEmitBargeInForCurrentTurn = true
-                                self.stopPlayback(requestId: nil)
-                                self.onEvent?("liveCaptureBargeIn", ["captureId": captureId])
-                            }
                             self.latestPartialText = text
                             self.scheduleSilenceFinalize(captureId: captureId)
                         }
@@ -193,7 +229,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                 }
             }
 
-            return (captureId, true, true)
+            return (captureId, true, false)
         } catch {
             ElizaDiagnosticsLog.record("Voice startLiveCapture error: \(error.localizedDescription)")
             stopLiveCaptureInternal(discard: true)
@@ -218,7 +254,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
 
     private func scheduleSilenceFinalize(captureId: String) {
         silenceTimer?.invalidate()
-        silenceTimer = Timer.scheduledTimer(withTimeInterval: 1.25, repeats: false) { [weak self] _ in
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: 1.45, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.activeCaptureId == captureId else { return }
                 self.finalizeLiveCapture(captureId: captureId)
@@ -226,9 +262,33 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
+    private func normalizeEchoWords(_ raw: String) -> (normalized: String, words: [String]) {
+        let lower = raw.lowercased()
+        let cleaned = lower.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        let joined = String(cleaned).split(whereSeparator: \.isWhitespace).map(String.init)
+        return (joined.joined(separator: " "), joined)
+    }
+
+    private func isLikelySelfEcho(_ transcript: String) -> Bool {
+        let elapsed = CFAbsoluteTimeGetCurrent() - lastSpokenEndedAt
+        guard elapsed >= 0, elapsed < 6.0, !lastSpokenNormalized.isEmpty else { return false }
+        let candidate = normalizeEchoWords(transcript)
+        guard !candidate.words.isEmpty else { return false }
+        if candidate.normalized.count >= 6, lastSpokenNormalized.contains(candidate.normalized) {
+            return true
+        }
+        let overlap = candidate.words.filter { lastSpokenWords.contains($0) }.count
+        return Double(overlap) / Double(candidate.words.count) >= 0.65 && candidate.words.count >= 2
+    }
+
     private func finalizeLiveCapture(captureId: String) {
         let finalText = latestPartialText.trimmingCharacters(in: .whitespacesAndNewlines)
         stopLiveCaptureInternal(discard: true)
+        if !finalText.isEmpty, isLikelySelfEcho(finalText) {
+            ElizaDiagnosticsLog.record("Voice discarded likely TTS self-echo: \(String(finalText.prefix(80)))")
+            onEvent?("liveCaptureEnded", ["captureId": captureId])
+            return
+        }
         if !finalText.isEmpty {
             onEvent?("liveCaptureTranscript", [
                 "captureId": captureId,
@@ -287,12 +347,22 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
             return
         }
 
+        // Engage mic echo mute and discard any open capture buffer before speaking so Alpha cannot hear itself.
+        muteGate.muteIndefinitely()
+        latestPartialText = ""
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+        if activeCaptureId != nil {
+            stopLiveCaptureInternal(discard: true)
+        }
+        let norm = normalizeEchoWords(item.text)
+        lastSpokenNormalized = norm.normalized
+        lastSpokenWords = Set(norm.words)
+
         do {
             let session = AVAudioSession.sharedInstance()
-            if activeCaptureId == nil {
-                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-                try session.setActive(true)
-            }
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try session.setActive(true)
         } catch {
             ElizaDiagnosticsLog.record("Voice TTS session warning: \(error.localizedDescription)")
         }
@@ -311,6 +381,8 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         isOutputMuted = muted
         if muted && synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
+            lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
+            muteGate.mute(forSeconds: 0.45)
         }
     }
 
@@ -330,12 +402,21 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
+        lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
+        muteGate.mute(forSeconds: 0.45)
     }
 
     public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, let item = self.activeUtterances.removeValue(forKey: key) else { return }
+            let stillSpeaking = self.synthesizer.isSpeaking || !self.activeUtterances.isEmpty
+            if !stillSpeaking {
+                self.lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
+                self.muteGate.mute(forSeconds: 0.65)
+                // Let iPhone speaker hardware and room reverb fully settle before signaling playbackEnded.
+                try? await Task.sleep(nanoseconds: 380_000_000)
+            }
             self.onEvent?("playbackEnded", ["playbackId": item.playbackId, "requestId": item.requestId])
         }
     }
@@ -344,6 +425,10 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         let key = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, let item = self.activeUtterances.removeValue(forKey: key) else { return }
+            if !self.synthesizer.isSpeaking && self.activeUtterances.isEmpty {
+                self.lastSpokenEndedAt = CFAbsoluteTimeGetCurrent()
+                self.muteGate.mute(forSeconds: 0.45)
+            }
             self.onEvent?("playbackStopped", ["playbackId": item.playbackId, "requestId": item.requestId])
         }
     }
