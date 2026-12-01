@@ -10,7 +10,7 @@ export interface KeptClock {
   readonly world: WorldClock
 }
 
-export error ClockEarlierUnreadable {}
+export error ClockEarlierUnreadable { reason: string }
 
 export const emptyClock: KeptClock = { alarms: noAlarms, timers: noTimers, world: noCities }
 
