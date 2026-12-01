@@ -1340,7 +1340,9 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
     })
     const done = try waitForWorker(sent.execution.id)
     const stored = try rig.service.runOf(done.id)
-    return { providerCalls: seenCalls.length - firstCall, budget: stored.budget }
+    const ranges = seenCalls.slice(firstCall).map((call, index) =>
+      (call.maxTokens ?? -1) + Math.ceil(call.prompt.length / 3.5) + (mode === "normal" ? 4_100 * index : 0))
+    return { providerCalls: ranges.length, ranges, budget: stored.budget, overage: stored.providerUsageOverage, status: done.status }
   }
   const remaining = try checkWave("normal", "71717171-7171-4171-8171-717171717171", 20_000)
   const overshoot = try checkWave("overshoot", "74747474-7474-4474-8474-747474747474")
@@ -1349,6 +1351,13 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   usageMode = "normal"
 
   const callsBeforeRefusals = seenCalls.length
+  const exactPrompt = Math.ceil((explicitCall?.prompt.length ?? 0) / 3.5)
+  const noOutput = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxStepTokens: exactPrompt } },
+    submissionId: "78787878-7878-4878-8878-787878787878",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const noOutputDone = try waitForWorker(noOutput.execution.id)
   const promptBudget = try rig.service.run(compactReceipt.workflowId, {
     input: { budget: { maxStepTokens: 1 } },
     submissionId: "75757575-7575-4575-8757-757575757575",
@@ -1400,14 +1409,15 @@ export default async function (ctx: WorkflowContext) {
     dagStatus: dagDone.status,
     dagModelCalls: dagStored.budget?.modelCallsUsed,
     draftsUseFullCompletionCapacity: shortDraftCalls.every((call) => call.maxTokens === undefined),
-    tokenBudgetLeavesCompletionUncapped: explicitDone.status === "finished" && explicitCall?.includeUsage === true && explicitCall.maxTokens === undefined,
-    costBudgetLeavesCompletionUncapped: costDone.status === "finished" && costCall?.includeUsage === true && costCall.maxTokens === undefined,
+    tokenBudgetUsed: [explicitDone.status, explicitCall?.includeUsage, (explicitCall?.maxTokens ?? -1) + exactPrompt],
+    costBudgetUsed: [costDone.status, costCall?.includeUsage, ((costCall?.maxTokens ?? -1) + Math.ceil((costCall?.prompt.length ?? 0) / 3.5)) * 3],
+    noOutputRefused: noOutputDone.status === "failed" && (noOutputDone.error ?? "").includes("budget"),
     tokensSettled: explicitUsage?.tokensUsed,
     estimatedCostSettled: costUsage?.costMicrosUsed,
-    remaining: [remaining.providerCalls, remaining.budget?.tokensUsed, remaining.budget?.phase],
-    overshoot: [overshoot.providerCalls, overshoot.budget?.tokensUsed, overshoot.budget?.phase],
-    incomplete: [incomplete.providerCalls, incomplete.budget?.tokensUsed, incomplete.budget?.phase],
-    unknown: [unknown.providerCalls, unknown.budget?.modelCallsUsed, unknown.budget?.phase],
+    remaining: [remaining.ranges, remaining.budget?.tokensUsed, remaining.budget?.phase],
+    overshoot: [overshoot.ranges, overshoot.budget?.tokensUsed, overshoot.budget?.phase, overshoot.overage, overshoot.status],
+    incomplete: [incomplete.ranges, incomplete.budget?.tokensUsed, incomplete.budget?.phase, incomplete.overage, incomplete.status],
+    unknown: [unknown.providerCalls, unknown.budget?.modelCallsUsed, unknown.budget?.phase, unknown.overage],
     explicitCallerLimit: seenCalls.at(-1)?.maxTokens,
     promptAboveBudgetFailed: promptDone.status === "failed" && (promptDone.error ?? "").includes("budget"),
     refusedCallsReachedProvider: callsAfterRefusals - callsBeforeRefusals,
@@ -1426,14 +1436,15 @@ export default async function (ctx: WorkflowContext) {
     dagStatus: "finished",
     dagModelCalls: 3,
     draftsUseFullCompletionCapacity: true,
-    tokenBudgetLeavesCompletionUncapped: true,
-    costBudgetLeavesCompletionUncapped: true,
+    tokenBudgetUsed: ["finished", true, 10_000],
+    costBudgetUsed: ["finished", true, 19_998],
+    noOutputRefused: true,
     tokensSettled: 4_100,
     estimatedCostSettled: 12_300,
-    remaining: [3, 12_300, "BudgetOpen"],
-    overshoot: [1, 20_500, "BudgetExhausted"],
-    incomplete: [1, 20_500, "BudgetExhausted"],
-    unknown: [1, 1, "BudgetUsageUnknown"],
+    remaining: [[20_000, 20_000, 20_000], 12_300, "BudgetOpen"],
+    overshoot: [[10_000], 0, "BudgetUsageOverage", { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }, "failed"],
+    incomplete: [[10_000], 0, "BudgetUsageOverage", { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }, "failed"],
+    unknown: [1, 1, "BudgetUsageUnknown", undefined],
     explicitCallerLimit: 37,
     promptAboveBudgetFailed: true,
     refusedCallsReachedProvider: 0,
