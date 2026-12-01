@@ -528,6 +528,7 @@ effect function eventRoute(context: RouteContext) {
   const query = try queryOf(context)
   const eventId = try eventIdOf(context)
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
+  if (!(try calendarAccess(grant, query.calendarId)).read) throw refused("AccessDenied")
   return json({ event: try readEvent(grant, query.calendarId, eventId) })
 }
 

@@ -3695,6 +3695,8 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     const empty = try cloud.call(`${calendarBase}/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-01T00:00:00Z`, { headers })
     const noZone = try cloud.call(`${calendarBase}/feed?${window}&timeZone=Mars/Olympus`, { headers })
     const busyFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=busy@example.com`, { headers })
+    try Effect.sync(() => seedEvent(google, "busy@example.com", "private-busy", { summary: "Private sync", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T11:00:00Z" } }))
+    const busyEvent = try cloud.call(`${calendarBase}/events/private-busy?calendarId=busy@example.com`, { headers })
     const plainFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=plain@example.com`, { headers })
     const one = try cloud.call(`${calendarBase}/events/standup?expectedAccountId=subject-cal`, { headers })
     const wrongOwner = try cloud.call(`${calendarBase}/feed?${window}&expectedAccountId=subject-other`, { headers })
@@ -3715,7 +3717,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: [feedBody.events[1]?.seriesId, feedBody.events[1]?.metadata.originalStartTime],
         wrongOwner: [wrongOwner, wrongEventOwner].map((reply) => [reply.status, ...calendarRefusal(reply.body)]),
         refused: [reversed.status, empty.status, noZone.status, calendarRefusal(reversed.body)],
-        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), plainFeed.status],
+        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status],
         one: [one.status, (one.body as { readonly event: { readonly externalId: string } }).event.externalId],
         missing: [missing.status, calendarRefusal(missing.body)],
         anonymous: anonymous.status
@@ -3731,7 +3733,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: ["daily-standup", "2026-12-01T09:00:00Z"],
         wrongOwner: [[403, "access_denied", "google_account_changed", undefined], [403, "access_denied", "google_account_changed", undefined]],
         refused: [400, 400, 400, ["invalid_request", undefined, undefined]],
-        rowAccess: [403, ["access_denied", undefined, undefined], 200],
+        rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200],
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
         anonymous: 401
@@ -3856,6 +3858,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     const feedPrimary = try cloud.call(`${calendarBase}/feed?${window}`, { headers })
     const feedByEmail = try cloud.call(`${calendarBase}/feed?${window}&calendarId=cal@example.com`, { headers })
     const feedSecondary = try cloud.call(`${calendarBase}/feed?${window}&calendarId=team@example.com`, { headers })
+    const eventSecondary = try cloud.call(`${calendarBase}/events/standup?calendarId=team@example.com`, { headers })
     const lunch = { title: "Sync", startAt: "2026-12-01T12:00:00Z", endAt: "2026-12-01T12:30:00Z" }
     const created = try cloud.call(`${calendarBase}/events`, { method: "POST", headers: { ...headers, "idempotency-key": "events-only-create-01" }, json: lunch })
     const secondaryWrite = try cloud.call(`${calendarBase}/events`, { method: "POST", headers: { ...headers, "idempotency-key": "events-only-team-01" }, json: { ...lunch, calendarId: "team@example.com" } })
@@ -3879,6 +3882,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
       feedPrimary: [feedPrimary.status, eventIds(feedPrimary.body)],
       feedByEmail: [feedByEmail.status, eventIds(feedByEmail.body)],
       feedSecondary: [feedSecondary.status, calendarRefusal(feedSecondary.body)],
+      eventSecondary: [eventSecondary.status, calendarRefusal(eventSecondary.body)],
       secondaryWrite: [secondaryWrite.status, calendarRefusal(secondaryWrite.body)],
       writes: [created.status, updated.status, (updated.body as { readonly event: { readonly title: string } }).event.title, deleted.status],
       calendarListCalls,
@@ -3889,6 +3893,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
       feedPrimary: [200, ["standup"]],
       feedByEmail: [200, ["standup"]],
       feedSecondary: [403, ["access_denied", undefined, undefined]],
+      eventSecondary: [403, ["access_denied", undefined, undefined]],
       secondaryWrite: [403, ["access_denied", undefined, "not_accepted"]],
       writes: [201, 200, "Long sync", 200],
       calendarListCalls: 0,
