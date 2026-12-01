@@ -25,7 +25,6 @@ public final class JournalReplay {
     private UpdateJournal readyBeforeRestart;
     private int engineCalls;
     private String restartHold = "NotHeld";
-    private boolean withdrawn;
 
     public static void main(String[] args) throws Exception {
         JournalReplay replay = new JournalReplay();
@@ -45,7 +44,6 @@ public final class JournalReplay {
             readyBeforeRestart = null;
             engineCalls = 0;
             restartHold = "NotHeld";
-            withdrawn = false;
             return new JSONObject().put("state", state());
         }
         boolean accepted;
@@ -66,7 +64,6 @@ public final class JournalReplay {
                 journal = journal.download(installed.getString("fingerprint"), candidate.getString("fingerprint"),
                         sha256(event.getString("digest")));
                 engineCalls = 0;
-                withdrawn = false;
                 return true;
             }
             case "verify": {
@@ -108,7 +105,7 @@ public final class JournalReplay {
             }
             case "holdRestart": {
                 JSONObject offer = event.getJSONObject("offer");
-                String blocker = withdrawn ? "HeldOwnerWithdrawal"
+                String blocker = journal.withdrawn ? "HeldOwnerWithdrawal"
                         : !installAllowed(event.getJSONObject("conditions")) ? "HeldForConditions"
                         : "OfferUnavailable".equals(offer.getString("tag")) ? "HeldOfferUnavailable"
                         : "NoOffer".equals(offer.getString("tag")) ? "HeldNoOffer"
@@ -119,7 +116,7 @@ public final class JournalReplay {
                 return true;
             }
             case "rebootIntent": {
-                if (withdrawn || !offerMatches(event.getJSONObject("offer"))) return false;
+                if (!offerMatches(event.getJSONObject("offer"))) return false;
                 UpdateJournal ready = journal;
                 journal = journal.rebootIntent(installAllowed(event.getJSONObject("conditions")),
                         "EngineNeedsReboot".equals(event.getString("engine")));
@@ -133,12 +130,12 @@ public final class JournalReplay {
             case "ownerWithdrawal":
                 if (journal.phase != UpdateJournal.Phase.REBOOT_READY || !downloadAllowed(event.getJSONObject("conditions"))
                         || !ownerMatches(event, "RecoverWithdrawn")) return false;
-                withdrawn = true;
+                journal = journal.ownerWithdrawal(event.getString("boot"));
                 restartHold = "HeldOwnerWithdrawal";
                 return true;
             case "ownerRebootIntent": {
                 JSONObject offer = event.getJSONObject("offer");
-                if (withdrawn || !installAllowed(event.getJSONObject("conditions")) || !ownerMatches(event, "FinishSuperseded") || !event.getBoolean("successorMatches")
+                if (!installAllowed(event.getJSONObject("conditions")) || !ownerMatches(event, "FinishSuperseded") || !event.getBoolean("successorMatches")
                         || !"Offered".equals(offer.getString("tag")) || offer.getString("fingerprint").equals(journal.targetBuild)
                         || sha256(offer.getString("digest")).equals(journal.packageSha256)) return false;
                 readyBeforeRestart = journal;
@@ -146,12 +143,12 @@ public final class JournalReplay {
                 return true;
             }
             case "ownerRecoveryIntent":
-                if (!withdrawn || !installAllowed(event.getJSONObject("conditions")) || !ownerMatches(event, "RecoverWithdrawn")) return false;
+                if (!downloadAllowed(event.getJSONObject("conditions")) || !ownerMatches(event, "RecoverWithdrawn")) return false;
                 journal = journal.recoveryIntent(event.getString("boot"));
                 return true;
             case "confirmOwnerRecovery":
                 if (!event.getBoolean("resetReturned") || !"EngineIdle".equals(event.getString("engine"))) return false;
-                journal = journal.sourceRetained(event.getString("booted"), event.getString("boot"));
+                journal = journal.sourceRetained(event.getString("booted"));
                 return true;
             case "reconcile":
                 if (journal.phase == UpdateJournal.Phase.IDLE) return false;
@@ -160,7 +157,6 @@ public final class JournalReplay {
             case "withdraw":
                 journal = journal.cancelUnapplied();
                 engineCalls = 0;
-                withdrawn = false;
                 return true;
             default:
                 throw new UnsupportedOperationException("not an updater event: " + type);
@@ -236,6 +232,6 @@ public final class JournalReplay {
         return new JSONObject().put("phase", phase.toString()).put("source", journal.sourceBuild).put("target", journal.targetBuild)
                 .put("digest", digests.getOrDefault(journal.packageSha256, journal.packageSha256))
                 .put("intentBoot", journal.intentBoot).put("applyCalls", engineCalls).put("restartHold", restartHold)
-                .put("withdrawn", withdrawn).put("recovered", recovered);
+                .put("withdrawn", journal.withdrawn).put("recovered", recovered);
     }
 }

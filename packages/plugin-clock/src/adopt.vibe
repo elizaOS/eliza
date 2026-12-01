@@ -66,7 +66,7 @@ function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
   }
 }
 
-function adoptTimer(row: EarlierTimer, id: number): Timer {
+function adoptTimer(row: EarlierTimer, id: number, at: Moment): Timer {
   const durationMs = whole(row.durationMs, 1000, maxDurationMs, 60_000)
   const remainingMs = whole(row.remainingMs, 0, maxDurationMs, durationMs)
   const startedAt = whole(row.startedAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
@@ -77,7 +77,7 @@ function adoptTimer(row: EarlierTimer, id: number): Timer {
   switch (row.status) {
     case "running": return endAt > startedAt && remainingMs > 0 ? { ...ready, remainingMs, status: "Running", startedAt, endAt } : remainingMs > 0 ? paused : ready
     case "paused": return remainingMs > 0 ? paused : ready
-    case "ringing": return { ...ready, remainingMs: 0, status: "Ringing", ringStartedAt: whole(row.ringStartedAtMs, 0, Number.MAX_SAFE_INTEGER, 0) }
+    case "ringing": return { ...ready, remainingMs: 0, status: "Ringing", ringStartedAt: whole(row.ringStartedAtMs, 0, Number.MAX_SAFE_INTEGER, 0) || endAt || at.now }
     default: return ready
   }
 }
@@ -87,7 +87,7 @@ export effect function adoptEarlierClock(text: string, at: Moment) {
   const earlier = Option.getOrUndefined(readClock(parsed))
   if (earlier === undefined) throw new ClockEarlierUnreadable({ reason: "The earlier Clock snapshot is not a Clock records snapshot." })
   const alarms = present(earlier.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => adoptAlarm(row, index + 1, at))
-  const timers = present(earlier.timers, readTimer).slice(0, maxTimers).map((row, index) => adoptTimer(row, index + 1))
+  const timers = present(earlier.timers, readTimer).slice(0, maxTimers).map((row, index) => adoptTimer(row, index + 1, at))
   const cities = [...new Set(present(earlier.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
   return {
     alarms: decodeAlarms({ ...noAlarms, issued: alarms.length, items: alarms }) catch () => noAlarms,

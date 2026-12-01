@@ -20,8 +20,9 @@ changes them by sending the agent an event the rules allow, without the
 time: the agent passes in the time it received the event, and each next fire
 time on the wall clock of the device's time zone, which the host gives the
 agent when it starts it. The agent wakes when an alarm or timer comes due,
-and posts a notice of each alarm or timer that starts ringing, opening Clock,
-and withdraws it once it stops, after a restart too. After each change it
+and posts a notice of each alarm or timer that starts ringing, or that an
+adopted earlier snapshot holds ringing, opening Clock, and withdraws it once
+it stops, after a restart too. After each change it
 keeps, whether the device, the agent or the time made it, the agent
 publishes `clock:state-updated`. The device re-reads the Clock when it
 starts, when it comes back to the front, and on each such event, so a timer
@@ -110,6 +111,18 @@ pure def alwaysValidEditAlarmSheet(s: ClockView): bool = validSheet(s.sheet)
 
 The device keeps the next enabled alarm and each running timer while Clock
 is closed. Pausing, editing, deleting and dismissing update those deadlines.
+Its scheduler is the `clock` Android module, reached through the
+`ElizaClockAlerts` bridge: it is given each enabled alarm at its due time,
+each running or ringing timer, and every alarm and timer the agent keeps, so
+it drops a deadline the agent no longer has. It keeps them sealed on the
+device and arms them again after a restart or an update; a kept set it
+cannot read is dropped, and the next set the agent gives arms them again.
+Each alarm comes with the agent's time zone, and the device rings a repeating
+alarm again on its next day on that zone's wall clock, so the device and the
+agent ring it at the same instant wherever the phone is. It rings an alarm
+or timer the agent says is ringing even when it never armed it, repeats the
+sound until the owner opens or dismisses the notice, and, as the agent does,
+never rings an alarm ten minutes or more after its due time.
 Tapping a posted notice opens its Clock tab and selects the matching ringing
 alert within its kind. If an alarm has priority, a tapped timer opens after
 the alarm settles. Clock shows when the device's notification or exact alarm
