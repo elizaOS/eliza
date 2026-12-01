@@ -1,7 +1,7 @@
 // spec/assistant/routines.md, "Story: Keep my habits on their cadence"; spec/assistant/routines.md, "A starter routine is created at most once for each template"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/routines.md, "A change answers with the definition as saved, and a deletion answers deleted"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"
 import { createReminderPresentation, stringToUuid, type Action, type ActionResult, type IAgentRuntime, type Provider } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { Machine, Rejected, routineNamed, stored, type DefinitionStatus, type Event, type Routines } from "../gen/assistant__routines.effect.vibe"
+import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type Routines } from "../gen/assistant__routines.effect.vibe"
 import { Facts, Scheduler, onAgent, parametersOf, presentOnce, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { noteOwnerAnswer, routineNudgeMinutes } from "./escalation.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, unchangedReceipt } from "./replies.vibe"
@@ -42,7 +42,7 @@ const RoutineRecord = Schema.Struct({
   times: Schema.optionalKey(Schema.Array(Schema.String)),
   days: Schema.optionalKey(Schema.Array(Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]))),
   moreTaskIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  shownTaskId: Schema.optionalKey(Schema.String),
+  shownTask: Schema.optionalKey(Schema.Struct({ taskId: Schema.NonEmptyString, occurrence: Schema.Number })),
   done: Schema.optionalKey(Schema.Array(Schema.Number)),
 })
 export type RoutineRecord = typeof RoutineRecord.Type
@@ -78,9 +78,9 @@ effect function keepRoutine(record: RoutineRecord) {
   try writeRecord(indexKey, { ...index, routines: index.routines.map((routine) => routine.routineId === record.routineId ? record : routine) })
 }
 
-effect function stepRoutine(routineId: string, event: Event) {
+effect function stepRoutine(routineId: string, event: Event, current?: (state: Routines) => boolean) {
   provide stored(stateKey(routineId)) {
-    return try (try Machine).send(event)
+    return try (try Machine).send(event, current)
   }
 }
 
@@ -164,17 +164,33 @@ const occurrenceEvents = {
 effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
   const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
   if (record === undefined) return undefined
+  const refusal = (state: Routines, reason: string, acceptance: "rejected" | "unknown" = "rejected") =>
+    ({ refused: true as const, routine: wireRoutine(record, state), reason, acceptance })
+  const showing = answer.op === "snooze" ? try routineState(routineId) : undefined
+  if (showing !== undefined) {
+    if (!canSnoozeOccurrence(showing)) return refusal(showing, "OCCURRENCE_NOT_SHOWN")
+    const taskId = record.shownTask?.occurrence === showing.occurrences ? record.shownTask.taskId
+      : (record.moreTaskIds?.length ?? 0) === 0 ? record.taskId : undefined
+    if (taskId === undefined || !taskIdsOf(record).includes(taskId)) return refusal(showing, "OCCURRENCE_TASK_UNKNOWN")
+    const next = snoozeOccurrence(showing)
+    const result = (try Scheduler).answer(taskId, { tag: "SnoozeFor", minutes: 10 },
+      `routine:${routineId}:snooze:${next.occurrences}:${next.snoozes}`) catch () => undefined
+    if (result === undefined) return refusal(showing, "SNOOZE_UNCONFIRMED", "unknown")
+    if (result.kind !== "applied") return refusal(showing, "SNOOZE_NOT_APPLIED")
+  }
   const event = { type: occurrenceEvents[answer.op] } as Event
-  const state = stepRoutine(routineId, event) catch effect (failure) => {
+  const sameOccurrence = showing === undefined ? undefined : (current: Routines) =>
+    current.occurrences === showing.occurrences && current.snoozes === showing.snoozes
+  const state = stepRoutine(routineId, event, sameOccurrence) catch effect (failure) => {
     if (failure instanceof Rejected) return failure
     throw failure
   }
-  if (state instanceof Rejected) return { refused: true, routine: wireRoutine(record, state.state) }
-  if (answer.op === "snooze") (try Scheduler).answer(record.shownTaskId ?? record.taskId, { tag: "SnoozeFor", minutes: 10 }, `routine:${routineId}:snooze:${state.occurrences}:${state.snoozes}`) catch () => undefined
+  if (state instanceof Rejected) return showing === undefined ? refusal(state.state, "OCCURRENCE_NOT_SHOWN")
+    : refusal(state.state, "SNOOZE_UNCONFIRMED", "unknown")
   if (answer.op === "complete" || answer.op === "skip" || answer.op === "snooze") try noteOwnerAnswer()
   const kept = answer.op === "complete" ? { ...record, done: [...(record.done ?? []), try (try Facts).now()].slice(-doneLogLimit) } : record
   if (kept !== record) try keepRoutine(kept)
-  return { refused: false, routine: wireRoutine(kept, state) }
+  return { refused: false as const, routine: wireRoutine(kept, state) }
 }
 
 export effect function followRoutineClock(zone: string, key: string) {
@@ -190,6 +206,13 @@ export effect function followRoutineClock(zone: string, key: string) {
 export effect function deliverRoutine(task: TaskRow) {
   const routineId = task.metadata.routineId
   if (typeof routineId !== "string") return { kind: "undeliverable", error: "The occurrence names no routine" } satisfies DeliveryAnswer
+  const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
+  if (record === undefined || !taskIdsOf(record).includes(task.taskId)) {
+    return { kind: "undeliverable", error: "The task is not scheduled for this routine" } satisfies DeliveryAnswer
+  }
+  const title = typeof task.metadata.title === "string" && task.metadata.title.trim() !== "" ? task.metadata.title : task.promptInstructions
+  const presentation = Effect.try({ try: () => createReminderPresentation(title, title, "Routine"), catch: () => "unpresentable" }) catch () => undefined
+  if (presentation === undefined) return { kind: "undeliverable", error: "The routine has no text to present" } satisfies DeliveryAnswer
   let state = try routineState(routineId)
   if (state.definition !== "DefinitionActive") return { kind: "undeliverable", error: "The routine is not active" } satisfies DeliveryAnswer
   if (state.occurrence === "OccurrenceVisible") state = try stepRoutine(routineId, { type: "expireOccurrence" })
@@ -197,12 +220,10 @@ export effect function deliverRoutine(task: TaskRow) {
     state = try stepRoutine(routineId, { type: "nextOccurrence" })
   }
   if (state.muted) return { kind: "undeliverable", error: "The routine is muted" } satisfies DeliveryAnswer
+  if (record.shownTask?.taskId !== task.taskId || record.shownTask.occurrence !== state.occurrences) {
+    try keepRoutine({ ...record, shownTask: { taskId: task.taskId, occurrence: state.occurrences } })
+  }
   const shown = try stepRoutine(routineId, { type: "showOccurrence" })
-  const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
-  if (record !== undefined && record.shownTaskId !== task.taskId) keepRoutine({ ...record, shownTaskId: task.taskId }) catch () => undefined
-  const title = typeof task.metadata.title === "string" && task.metadata.title.trim() !== "" ? task.metadata.title : task.promptInstructions
-  const presentation = Effect.try({ try: () => createReminderPresentation(title, title, "Routine"), catch: () => "unpresentable" }) catch () => undefined
-  if (presentation === undefined) return { kind: "undeliverable", error: "The routine has no text to present" } satisfies DeliveryAnswer
   const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: undefined, presentation })
   if (answer.kind === "delivered") scheduleRoutineNudges(routineId, title, shown.occurrences) catch () => undefined
   return answer
@@ -350,8 +371,8 @@ export effect function changeRoutine(input: unknown, messageId: string) {
   const record = matches[0]
   const facts = { operation: `routine.${request.op}`, kind: "routine", id: record.routineId, key, at }
   const target = `routine:${record.routineId}`
-  const reply = (applied: boolean, done: string, refusal: string) => attributed(
-    [{ actionName: routineActionName, success: applied, receipts: [applied ? appliedReceipt(facts) : failedReceipt(facts, refusal, "rejected")] }], target,
+  const reply = (applied: boolean, done: string, refusal: string, acceptance: "rejected" | "unknown" = "rejected") => attributed(
+    [{ actionName: routineActionName, success: applied, receipts: [applied ? appliedReceipt(facts) : failedReceipt(facts, refusal, acceptance)] }], target,
     { done, notDone: `"${record.title}" was not changed.`, unproven: `I couldn't confirm "${record.title}" was changed.` }, { routineId: record.routineId },
   )
   switch (request.op) {
@@ -364,7 +385,8 @@ export effect function changeRoutine(input: unknown, messageId: string) {
     case "delete": return reply(try deleteRoutine(record.routineId), `Deleted the routine "${record.title}".`, "ROUTINE_UNCHANGED")
     default: {
       const answered = try answerOccurrence(record.routineId, { op: request.op })
-      return reply(answered !== undefined && !answered.refused, `${answeredWords[request.op]} "${record.title}".`, "OCCURRENCE_NOT_SHOWN")
+      return reply(answered !== undefined && !answered.refused, `${answeredWords[request.op]} "${record.title}".`,
+        answered?.refused ? answered.reason : "OCCURRENCE_NOT_SHOWN", answered?.refused ? answered.acceptance : "rejected")
     }
   }
 }
