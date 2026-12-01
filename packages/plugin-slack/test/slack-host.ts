@@ -28,6 +28,7 @@ export async function hostFor(slack: FakeSlack): Promise<Host> {
   const recorded = {
     notify: (input: NotificationInput) => { notices.push(input); return inbox.notify(input); },
     markReadByGroupKey: (groupKey: string) => { withdrawn.push(groupKey); return inbox.markReadByGroupKey(groupKey); },
+    list: (query: Parameters<NotificationService["list"]>[0]) => inbox.list(query),
   };
   const settings: Record<string, string> = {
     SLACK_CLIENT_ID: "1111.2222", SLACK_REDIRECT_URI: "app.example://slack/oauth/callback", SLACK_EVENTS_URL: `${slack.origin}/api/slack/events/read`,

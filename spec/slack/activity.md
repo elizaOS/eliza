@@ -113,45 +113,53 @@ pure def lawSlackNoticesEachMessageOnce(arrival: SlackArrival): bool = arrival.t
 pure def lawSlackNoticesOnlyDirectMentionsAndOwnThreads(arrival: SlackArrival): bool = slackNoticeOf(arrival) != SlackNoNotice implies (slackIsDirect(arrival.kind) or arrival.mentionsOwner or arrival.ownerInThread)
 ```
 
-### A conversation keeps one notice, which its next notice replaces and reading or opening it withdraws
+### A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws
 
 A conversation has at most one notice up, and it opens that conversation,
-or the thread for a reply in one. A newer message that raises a notice
-replaces it; one that raises none leaves it. The owner reading the
-conversation, or the device opening it, withdraws its notice.
+or the thread for a reply in one. It shows the first 200 characters of the
+message. A newer message that raises a notice replaces it; one that raises
+none leaves it. The owner reading the conversation, on the device or in
+another Slack client, the device opening the conversation or one of its
+threads, or the owner signing out of the workspace or Slack ending that
+sign-in, withdraws its notice.
 
 ```quint
-type SlackConversationEvent = SlackMessageArrived({ notice: SlackNoticeKind }) | SlackConversationRead | SlackConversationOpened
+type SlackConversationEvent = SlackMessageArrived({ notice: SlackNoticeKind }) | SlackConversationRead | SlackConversationOpened | SlackWorkspaceSignedOut
 type SlackShade = SlackShadeKeeps | SlackShadeShows | SlackShadeWithdraws
 pure val happenedValues = Set(
   SlackMessageArrived({ notice: SlackNoNotice }), SlackMessageArrived({ notice: SlackDirectNotice }), SlackMessageArrived({ notice: SlackThreadNotice }),
-  SlackConversationRead, SlackConversationOpened)
+  SlackConversationRead, SlackConversationOpened, SlackWorkspaceSignedOut)
 pure def slackConversationShade(happened: SlackConversationEvent): SlackShade = match happened {
   | SlackMessageArrived(arrived) => if (arrived.notice == SlackNoNotice) SlackShadeKeeps else SlackShadeShows
   | SlackConversationRead => SlackShadeWithdraws
   | SlackConversationOpened => SlackShadeWithdraws
+  | SlackWorkspaceSignedOut => SlackShadeWithdraws
 }
 pure def lawSlackOnlyANoticeShows(happened: SlackConversationEvent): bool =
   slackConversationShade(happened) == SlackShadeShows iff (match happened { | SlackMessageArrived(arrived) => arrived.notice != SlackNoNotice | _ => false })
 pure def lawSlackReadingWithdraws(happened: SlackConversationEvent): bool =
-  (happened == SlackConversationRead or happened == SlackConversationOpened) implies slackConversationShade(happened) == SlackShadeWithdraws
+  (happened == SlackConversationRead or happened == SlackConversationOpened or happened == SlackWorkspaceSignedOut) implies slackConversationShade(happened) == SlackShadeWithdraws
 ```
 
-### A draft's notice stays up while one of its workspace's drafts waits for the owner's review
+### A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits
 
-A connector's draft waits for the owner's review and raises a notice that
-opens it; a later draft in the same workspace replaces that notice. Once
-none of the workspace's drafts waits, because each was sent, refused or
-declined, its notice is withdrawn. Drafts do not outlive the agent, so the
-agent withdraws each workspace's draft notice when it starts.
+A draft, whether the agent or a connector wrote it, waits for the owner's
+review. The workspace has one draft notice, and it opens the newest draft
+of that workspace still waiting, with the first 200 characters of its text:
+a new draft replaces it, and deciding the draft it opens while an older
+one waits points it at that one. Once none of the workspace's drafts
+waits, because each was sent, refused or declined, the notice is
+withdrawn, and signing out of the workspace withdraws it too. Drafts do
+not outlive the agent, so the agent withdraws every workspace's draft
+notice when it starts.
 
 ```quint
-pure val waitingBeforeValues = Set(0, 1, 2)
-pure def slackDraftShade(waitingBefore: int, waitingAfter: int): SlackShade =
-  if (waitingAfter > waitingBefore) SlackShadeShows
-  else if (waitingAfter == 0 and waitingBefore > 0) SlackShadeWithdraws
-  else SlackShadeKeeps
-pure def lawSlackNoDraftNoNotice(waitingBefore: int): bool = waitingBefore >= 0 implies slackDraftShade(waitingBefore, 0) != SlackShadeShows
-pure def lawSlackTheLastDecidedDraftWithdraws(waitingBefore: int): bool = waitingBefore > 0 implies slackDraftShade(waitingBefore, 0) == SlackShadeWithdraws
-pure def lawSlackANewDraftShows(waitingBefore: int): bool = slackDraftShade(waitingBefore, waitingBefore + 1) == SlackShadeShows
+pure def slackDraftShade(draftWaits: bool, noticeShown: bool, showsNewest: bool): SlackShade =
+  if (not(draftWaits)) (if (noticeShown) SlackShadeWithdraws else SlackShadeKeeps)
+  else if (noticeShown and showsNewest) SlackShadeKeeps
+  else SlackShadeShows
+pure def lawSlackNoDraftNoNotice(noticeShown: bool, showsNewest: bool): bool = slackDraftShade(false, noticeShown, showsNewest) != SlackShadeShows
+pure def lawSlackTheLastDecidedDraftWithdraws(showsNewest: bool): bool = slackDraftShade(false, true, showsNewest) == SlackShadeWithdraws
+pure def lawSlackTheNoticeOpensTheNewestWaitingDraft(noticeShown: bool, showsNewest: bool): bool =
+  slackDraftShade(true, noticeShown, showsNewest) == SlackShadeShows iff not(noticeShown and showsNewest)
 ```
