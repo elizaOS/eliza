@@ -129,8 +129,9 @@ describe("The agent's change cards", () => {
       filed("unknown-scope", { action: "modify_event", account: "owner", target, scope: "some", fields }, { targetStartAt: new Date(begin).toISOString() }),
       filed("unknown-response", { action: "respond_invitation", account: "owner", target, scope: "instance", response: "later" }, { targetStartAt: new Date(begin).toISOString() }),
       filed("absent-recurrence", { ...create, recurrence: undefined }),
+      filed("extra-key", { ...create, target }),
     ]
-    expect(malformed.map((card) => [card?.known, card !== undefined && changeRequestComplete(card, lunch)])).toEqual(Array.from({ length: 6 }, () => [false, false]))
+    expect(malformed.map((card) => [card?.known, card !== undefined && changeRequestComplete(card, lunch)])).toEqual(Array.from({ length: 7 }, () => [false, false]))
     const badExpiry = requests.fromWire({ ...wire("bad-expiry", begin), expiresAt: "invalid" }, 0)
     expect([badExpiry?.state, badExpiry !== undefined && changeRequestComplete(badExpiry, lunch)]).toEqual(["RequestFailed", false])
     expect(requests.fromWire(wire("no-revision", begin, ""), 0)).toBeUndefined()
@@ -202,7 +203,8 @@ describe("What the agent's change cards say after the owner decides", () => {
     const requests = createChangeRequestsStore()
     const fields = { title: "Lunch moved", description: "", location: "", startAt: "2026-11-24T13:00:00.000Z", endAt: "2026-11-24T14:00:00.000Z", isAllDay: false, timeZone: "UTC", attendees: [] }
     const filed = (id: string, change: Record<string, unknown>, revision = "r1") => requests.fromWire({ id, revision, state: "pending", expiresAt: "2026-11-24T12:00:00.000Z", payload: { change, targetStartAt: "2026-11-24T12:00:00.000Z" } }, 0)
-    const target = { source: { calendarId: "primary" }, eventId: "lunch", expectedVersion: "\"e1\"" }
+    const source = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: "owner", calendarId: "primary" }
+    const target = { source, eventId: "lunch", expectedVersion: "\"e1\"" }
     const update = filed("move", { action: "modify_event", account: "owner", target, scope: "instance", fields })
     const cancel = filed("drop", { action: "cancel_event", account: "owner", target, scope: "instance" })
     const stale = filed("drop", { action: "cancel_event", account: "owner", target: { ...target, expectedVersion: "\"e0\"" }, scope: "instance" }, "r2")
