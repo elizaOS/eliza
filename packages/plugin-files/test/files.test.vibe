@@ -97,6 +97,7 @@ it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperatio
   provide NodeServices.layer {
     try scoped(effect {
       const { root, fs, at } = try storage({ "Download/lease.pdf": "lease", "Download/memo.txt": "memo", "Download/keep.txt": "keep", "Archive/lease.pdf": "older" })
+      const path = try Path.Path
       provide localVolume(root) {
         const volume = try FilesVolume
         const reviewed = try volume.reviewedIdentities(["Download/lease.pdf", "Download/memo.txt"])
@@ -125,6 +126,21 @@ it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperatio
         try fs.symlink(at("Download/keep.txt"), at("Download/link.txt"))
         const renameSymlink = try Effect.flip(volume.rename("Download/link.txt", "renamed-link.txt"))
         try fs.remove(at("Download/link.txt"))
+        const outside = try fs.makeTempDirectoryScoped({ prefix: "files-outside-" })
+        try fs.writeFileString(path.join(outside, "victim.txt"), "secret")
+        try fs.symlink(outside, at("escape"))
+        try fs.symlink(root, at("loop"))
+        const throughLinks = {
+          list: (try Effect.flip(volume.list("escape"))).status,
+          loop: (try Effect.flip(volume.list("loop"))).status,
+          createFolder: (try Effect.flip(volume.createFolder("escape", "made"))).status,
+          transfer: (try Effect.flip(volume.transfer({ paths: ["Download/memo.txt"], dest: "escape", copy: true }))).status,
+          trash: (try volume.trash({ paths: ["escape/victim.txt"] }))[0].status,
+          rename: (try Effect.flip(volume.rename("escape/victim.txt", "renamed.txt"))).status,
+          reviewedIdentities: (try Effect.flip(volume.reviewedIdentities(["escape/victim.txt"]))).status,
+        }
+        const walked = try volume.query({})
+        const outsideNow = { names: try fs.readDirectory(outside), victim: try fs.readFileString(path.join(outside, "victim.txt")) }
         const renamedKeep = try volume.rename("Download/keep.txt", "kept.txt")
         try TestClock.adjust("31 days")
         const expired = try volume.trashList()
@@ -133,6 +149,9 @@ it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperatio
           assert.equal(renameTrashRoot.status, "invalid")
           assert.equal(renameTrashInfo.status, "invalid")
           assert.equal(renameSymlink.status, "invalid")
+          assert.deepEqual(throughLinks, { list: "invalid", loop: "invalid", createFolder: "invalid", transfer: "invalid", trash: "invalid", rename: "invalid", reviewedIdentities: "invalid" })
+          assert.deepEqual(outsideNow, { names: ["victim.txt"], victim: "secret" })
+          assert.deepEqual({ underLinks: walked.entries.filter((item) => /^(escape|loop)(\/|$)/.test(item.path)), complete: walked.complete }, { underLinks: [], complete: true })
           assert.equal(renamedKeep, "Download/kept.txt")
           assert.deepEqual(expired, [])
         })

@@ -46,14 +46,6 @@ function nonTrashPath(raw: string): string | undefined {
   return path !== undefined && path.split("/")[0] !== TRASH ? path : undefined
 }
 
-function entryFromInfo(path: string, info: { readonly type: string; readonly size: bigint | number; readonly mtime: Option.Option<Date> }): StorageEntry {
-  const directory = info.type === "Directory"
-  return {
-    path, name: baseName(path), directory, mimeType: directory ? "" : mimeFromName(baseName(path)), size: directory ? 0 : Number(info.size),
-    modified: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
-  }
-}
-
 export function localVolume(root: string, name = "Internal storage") {
   return Layer.effect(FilesVolume, effect {
     const fs = try FileSystem.FileSystem
@@ -67,9 +59,13 @@ export function localVolume(root: string, name = "Internal storage") {
     const escaped = (path: string) => promise(() => hasSymlinkSegment(root, path))
 
     effect function entry(path: string): (StorageEntry | undefined)!! {
-      if (try escaped(path)) return undefined
       const info = (fs.stat(at(path)) catch () => undefined)
-      return info === undefined ? undefined : entryFromInfo(path, info)
+      if (info === undefined) return undefined
+      const directory = info.type === "Directory"
+      return {
+        path, name: baseName(path), directory, mimeType: directory ? "" : mimeFromName(baseName(path)), size: directory ? 0 : Number(info.size),
+        modified: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
+      }
     }
 
     effect function children(folder: string) {
@@ -108,7 +104,7 @@ export function localVolume(root: string, name = "Internal storage") {
 
     effect function folderPath(value: string): string!VolumeRefused {
       const folder = validPath(value, true)
-      if (folder === undefined || folder.split("/")[0] === TRASH) throw refused("invalid", "Invalid folder")
+      if (folder === undefined || folder.split("/")[0] === TRASH || (try escaped(folder))) throw refused("invalid", "Invalid folder")
       const found = folder === "" ? undefined : try entry(folder)
       if (folder !== "" && found?.directory !== true) throw refused("missing", "The folder is not there")
       return folder
@@ -118,7 +114,7 @@ export function localVolume(root: string, name = "Internal storage") {
       const path = validPath(raw) ?? ""
       const valid = path !== "" && path.split("/")[0] !== TRASH
       const symlinked = valid && (try escaped(path))
-      const found = valid ? try entry(path) : undefined
+      const found = valid && !symlinked ? try entry(path) : undefined
       const pathExists = found !== undefined || (symlinked && (try exists(at(path))))
       return { path, row: {
         validPath: valid, pathExists, reviewRequired: token !== undefined,
@@ -199,7 +195,7 @@ export function localVolume(root: string, name = "Internal storage") {
       },
       effect category(category) {
         if (category === "downloads") {
-          if (!(try exists(at(DOWNLOAD_FOLDER)))) return { ...downloadsListing("DownloadFolderAbsent", [], { metadataKnown: false, partial: false }), count: 0 }
+          if (!(try exists(at(DOWNLOAD_FOLDER))) || (try escaped(DOWNLOAD_FOLDER))) return { ...downloadsListing("DownloadFolderAbsent", [], { metadataKnown: false, partial: false }), count: 0 }
           const { entries, known } = try children(DOWNLOAD_FOLDER)
           return { ...downloadsListing("DownloadFolderListed", entries, { metadataKnown: known, partial: false }), count: entries.length }
         }
@@ -216,7 +212,8 @@ export function localVolume(root: string, name = "Internal storage") {
         const tokens: string[] = []
         for (const raw of selected) {
           const path = validPath(raw)
-          const token = path === undefined || (try escaped(path)) ? undefined : try identity(path)
+          if (path !== undefined && (try escaped(path))) throw refused("invalid", "A selected file is behind a link")
+          const token = path === undefined ? undefined : try identity(path)
           if (token === undefined) throw refused("missing", "A selected file is not there")
           tokens.push(token)
         }
