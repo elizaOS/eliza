@@ -51,7 +51,7 @@ pure def canCodeReturned(s: SlackAccounts, nonce: int, at: int): bool = slackSig
 pure def codeReturned(s: SlackAccounts, nonce: int, at: int): SlackAccountsStep = { state: { ...s, waiting: s.waiting.exclude(Set(nonce)), exchanging: s.exchanging.union(Set(nonce)), spent: s.spent.union(Set(nonce)) }, out: List(ExchangeSlackCode({ nonce: nonce })) }
 pure def canExchangeFailed(s: SlackAccounts, nonce: int): bool = s.exchanging.contains(nonce)
 pure def exchangeFailed(s: SlackAccounts, nonce: int): SlackAccounts = { ...s, exchanging: s.exchanging.exclude(Set(nonce)) }
-pure def stepSlackExchangesOnlyAPendingSignInOnce(before: SlackAccounts, after: SlackAccounts, out: List[SlackAccountsEffect]): bool = out.every(e => match e { | ExchangeSlackCode(x) => before.waiting.contains(x.nonce) and not(before.spent.contains(x.nonce)) and after.spent.contains(x.nonce) and not(after.waiting.contains(x.nonce)) | RevokeSlackToken(r) => before.teams.contains(r.team) and not(after.teams.contains(r.team)) })
+pure def stepSlackExchangesOnlyAPendingSignInOnce(before: SlackAccounts, after: SlackAccounts, out: List[SlackAccountsEffect]): bool = out.every(e => match e { | ExchangeSlackCode(x) => before.waiting.contains(x.nonce) and not(before.spent.contains(x.nonce)) and after.spent.contains(x.nonce) and not(after.waiting.contains(x.nonce)) | RevokeSlackToken(r) => before.teams.contains(r.team) and before.credentialOf.getOr(r.team, 0) == r.credential and not(after.teams.contains(r.team)) })
 pure def alwaysSlackSpentSignInsStaySpent(s: SlackAccounts): bool = s.exchanging.subseteq(s.spent) and s.waiting.forall(n => not(s.spent.contains(n)))
 pure def sometimesSlackCodeExchanging(s: SlackAccounts): bool = s.exchanging.size() > 0
 ```
@@ -94,17 +94,18 @@ pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => 
 
 ### Signing out revokes the token, and a revoked or expired token ends its account
 
-Signing out of a workspace removes its account and asks Slack to revoke
-the token, refreshed first if it has expired, and the owner is told
-whether Slack confirmed it. When Slack answers that the token was revoked
+Signing out of a workspace removes the held account before asking Slack
+to revoke its access token. It sends no refresh request and reports
+whether Slack confirmed revocation. A sign-out for an older credential
+leaves the replacement account connected. When Slack answers that the token was revoked
 or expired, or refuses its refresh token, the account of that credential
 ends without another call to Slack; an answer about an older credential
 changes nothing. A rate limit, an unreachable Slack and an answer from the
 host's relays rather than Slack end nothing.
 
 ```quint
-pure def canSignOut(s: SlackAccounts, team: int): bool = s.teams.contains(team)
-pure def signOut(s: SlackAccounts, team: int): SlackAccountsStep = { state: { ...s, teams: s.teams.exclude(Set(team)) }, out: List(RevokeSlackToken({ team: team, credential: s.credentialOf.getOr(team, 0) })) }
+pure def canSignOut(s: SlackAccounts, team: int, credential: int): bool = canRotated(s, team, credential)
+pure def signOut(s: SlackAccounts, team: int, credential: int): SlackAccountsStep = { state: { ...s, teams: s.teams.exclude(Set(team)) }, out: List(RevokeSlackToken({ team: team, credential: credential })) }
 pure def canCredentialEnded(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def credentialEnded(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, teams: s.teams.exclude(Set(team)) }
 pure def sometimesSlackSignedOutAgain(s: SlackAccounts): bool = s.teams.size() == 0 and s.credentials > 0

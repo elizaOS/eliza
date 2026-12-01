@@ -112,16 +112,16 @@ lemma grantRefused_ensures(s: SlackAccounts, nonce: int, kind: SlackTokenKind)
   }
 }
 
-lemma signOut_ensures(s: SlackAccounts, team: int)
-  ensures (inv(s) ==> canSignOut(s, team) ==> alwaysSlackSpentSignInsStaySpent(signOut(s, team).state))
-  ensures (inv(s) ==> canSignOut(s, team) ==> alwaysSlackConnectedWorkspacesHoldACredential(signOut(s, team).state))
-  ensures (inv(s) ==> canSignOut(s, team) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, signOut(s, team).state, signOut(s, team).out))
-  ensures (inv(s) ==> canSignOut(s, team) ==> stepSlackConnectsOnlyByAUserGrant(s, "signOut", signOut(s, team).state))
-  ensures (inv(s) ==> canSignOut(s, team) ==> stepSlackCredentialsOnlyGrow(s, signOut(s, team).state))
-  ensures (inv(s) ==> canSignOut(s, team) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, signOut(s, team).state))
+lemma signOut_ensures(s: SlackAccounts, team: int, credential: int)
+  ensures (inv(s) ==> canSignOut(s, team, credential) ==> alwaysSlackSpentSignInsStaySpent(signOut(s, team, credential).state))
+  ensures (inv(s) ==> canSignOut(s, team, credential) ==> alwaysSlackConnectedWorkspacesHoldACredential(signOut(s, team, credential).state))
+  ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, signOut(s, team, credential).state, signOut(s, team, credential).out))
+  ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackConnectsOnlyByAUserGrant(s, "signOut", signOut(s, team, credential).state))
+  ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackCredentialsOnlyGrow(s, signOut(s, team, credential).state))
+  ensures (inv(s) ==> canSignOut(s, team, credential) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, signOut(s, team, credential).state))
 {
-  if inv(s) && canSignOut(s, team) {
-    var after := signOut(s, team).state;
+  if inv(s) && canSignOut(s, team, credential) {
+    var after := signOut(s, team, credential).state;
     ProofLib.FilterMember((set_x: int) => !((set_x in [team])), s.teams, team);
     forall t | t in after.teams ensures t in s.teams && slackHolds(after, t) {
       ProofLib.FilterMember((set_x: int) => !((set_x in [team])), s.teams, t);
