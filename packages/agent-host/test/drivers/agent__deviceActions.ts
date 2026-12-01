@@ -1,13 +1,14 @@
 // spec/agent/deviceActions/index.md, "Story: Enroll my device and revoke it"; spec/agent/deviceActions/index.md, "Story: Approve a device request once and learn exactly what happened"; spec/agent/deviceActions/index.md, "Story: Complete the original request with the result I shared"
-import { Cause, Clock, Effect, Exit, Option } from "effect";
-import type { IDatabaseAdapter } from "@elizaos/core";
+import { randomUUID } from "node:crypto";
+import { Clock, Effect } from "effect";
 import type { DeviceOperationReceipt } from "@elizaos/agent";
+import type { IDatabaseAdapter, UUID } from "@elizaos/core";
 import type { Driver, Options } from "../../gen/agent__deviceActions.conformance.ts";
-import type { DeviceRequest, Event } from "../../gen/agent__deviceActions.ts";
+import type { DeviceRequest, Event, ReceiptOutcome } from "../../gen/agent__deviceActions.ts";
 import type { SessionOwner } from "../../gen/core__sessions.ts";
 import {
-  changeEnrollment, enrollment, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, recordRequestReview, requestSnapshot,
-  type RequestEvent, type RequestTerms,
+  changeEnrollment, commitReadCompletion, deviceReviewRows, enrollment, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, recordRequestReview, requestSnapshot, retireRequest,
+  type RequestTerms,
 } from "../../src/device-actions/store.vibe";
 import { openDeviceStorage } from "../../src/storage/index.vibe";
 import { scratchDirectory, type Scratch } from "../support/scratch.ts";
@@ -16,9 +17,34 @@ interface Sql {
   query<R>(text: string, params?: unknown[]): Promise<{ rows: R[] }>;
 }
 
-const realDateNow = Date.now;
+interface ClaimRef {
+  readonly modelAttemptId: number;
+  readonly wireAttemptId: UUID;
+}
+
+const wallClock = Date.now;
+const wrongAttemptId = "00000000-0000-0000-0000-000000000000";
+
+const terms: RequestTerms = {
+  operation: { type: "calendar.create.v1", title: "Dentist" },
+  binding: "NoBinding",
+  boundProfile: { tag: "NoRevisionRead" },
+  need: { required: ["CalendarCreateV1"], oneOf: [] },
+};
+
+const receipts: Readonly<Record<ReceiptOutcome, DeviceOperationReceipt>> = {
+  ReportedApplied: { outcome: "applied", operationId: "op-1" },
+  ReportedNothingRan: { outcome: "failed", code: "not_dispatched" },
+  ReportedUnknown: { outcome: "unknown" },
+};
+
+let opened: { readonly scratch: Scratch; readonly adapter: IDatabaseAdapter } | undefined;
+let clockActive = false;
 let now = 0;
-Date.now = () => now;
+let activeProposalId: string | undefined;
+let claimBinding: ClaimRef | undefined;
+
+Date.now = () => (clockActive ? now : wallClock());
 
 const clock: Clock.Clock = {
   currentTimeMillisUnsafe: () => now,
@@ -30,119 +56,199 @@ const clock: Clock.Clock = {
   sleep: () => Effect.void,
 };
 
-const terms: RequestTerms = {
-  operation: { type: "calendar.create.v1", title: "Conformance" },
-  binding: "NoBinding",
-  boundProfile: { tag: "NoRevisionRead" },
-  need: { required: [], oneOf: [] },
-};
+async function withClock<A>(work: () => Promise<A>): Promise<A> {
+  clockActive = true;
+  try {
+    return await work();
+  } finally {
+    clockActive = false;
+  }
+}
 
-let opened: { readonly scratch: Scratch; readonly adapter: IDatabaseAdapter } | undefined;
-let proposalId: string | undefined;
-const claims = new Map<number, string>();
-
-const run = <A, E>(work: Effect.Effect<A, E>): Promise<A> =>
-  Effect.runPromise(Effect.provideService(work, Clock.Clock, clock));
-
-async function runOutcome<A, E>(work: Effect.Effect<A, E>, refusals: ReadonlyArray<string>): Promise<{ readonly ok: true; readonly value: A } | { readonly ok: false }> {
-  const exit = await Effect.runPromiseExit(Effect.provideService(work, Clock.Clock, clock));
-  if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
-  const err = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-  const tag = typeof err === "object" && err !== null && "_tag" in err ? String(err._tag) : "";
-  if (refusals.includes(tag)) return { ok: false };
-  throw new Error(`device actions store failed with ${tag || Cause.pretty(exit.cause)}`, { cause: err });
+function run<A, E>(work: Effect.Effect<A, E>): Promise<A> {
+  return withClock(() => Effect.runPromise(Effect.provideService(work, Clock.Clock, clock)));
 }
 
 async function store(): Promise<IDatabaseAdapter> {
   if (opened === undefined) {
     const scratch = await scratchDirectory("device-actions-driver");
-    const { adapter } = await openDeviceStorage({ stateDirectory: scratch.file("memory"), persistMemory: false, account: null, embeddingDimensions: 0 });
+    const { adapter } = await openDeviceStorage({
+      stateDirectory: scratch.file("memory"),
+      persistMemory: false,
+      account: null,
+      embeddingDimensions: 0,
+    });
     opened = { scratch, adapter };
   }
   return opened.adapter;
 }
 
-function receiptFor(outcome: Extract<Event, { type: "receipt" }>["reportedOutcome"]): DeviceOperationReceipt {
-  switch (outcome) {
-    case "ReportedApplied": return { outcome: "applied", result: { ok: true } };
-    case "ReportedUnknown": return { outcome: "unknown" };
-    case "ReportedNothingRan": return { outcome: "failed" };
-    default: {
-      const unreachable: never = outcome;
-      return unreachable;
-    }
+function asOwner(raw: unknown): SessionOwner {
+  if (typeof raw !== "object" || raw === null) throw new TypeError("Missing device request sender");
+  if (!("agentId" in raw) || !("actorId" in raw) || !("connector" in raw)) throw new TypeError("Invalid device request sender");
+  if (typeof raw.agentId !== "string" || typeof raw.actorId !== "string" || typeof raw.connector !== "string") {
+    throw new TypeError("Invalid device request sender fields");
   }
+  return { agentId: raw.agentId, actorId: raw.actorId, connector: raw.connector };
 }
 
-async function sendRequest(adapter: IDatabaseAdapter, id: string, event: RequestEvent, by: SessionOwner): Promise<"accepted" | "refused"> {
-  const record = await run(openRequest(adapter, id));
+function sameOwner(a: SessionOwner, b: SessionOwner): boolean {
+  return a.agentId === b.agentId && a.actorId === b.actorId && a.connector === b.connector;
+}
+
+async function currentState(adapter: IDatabaseAdapter): Promise<DeviceRequest> {
+  if (activeProposalId !== undefined) {
+    const row = await run(requestSnapshot(adapter, activeProposalId));
+    if (row === undefined) throw new Error(`Stored device request ${activeProposalId} is missing`);
+    return row.state;
+  }
+  return await run(enrollment(adapter));
+}
+
+async function sendToOpenRequest(
+  adapter: IDatabaseAdapter,
+  event: Exclude<Event, Extract<Event, { type: "receipt" | "claim" | "decide" }>>,
+  by: SessionOwner,
+): Promise<"accepted" | "refused"> {
+  if (activeProposalId === undefined) return "refused";
+  const record = await run(openRequest(adapter, activeProposalId));
   if (record === undefined) return "refused";
-  const res = await runOutcome(record.machine.send(event, by), ["Rejected"]);
-  return res.ok ? "accepted" : "refused";
+  return await run(record.machine.send(event, by).pipe(
+    Effect.as("accepted" as const),
+    Effect.catchTag("Rejected", () => Effect.succeed("refused" as const)),
+  ));
 }
 
-async function dispatch(_key: string, event: Event, sender?: unknown): Promise<"accepted" | "refused"> {
+async function send(event: Event, by: SessionOwner): Promise<"accepted" | "refused"> {
   const adapter = await store();
-  const by = sender as SessionOwner;
-  if (proposalId === undefined) {
-    switch (event.type) {
-      case "registerDevice":
-      case "revokeEnrollment": {
-        const res = await runOutcome(changeEnrollment(adapter, event, by), ["Rejected"]);
-        return res.ok ? "accepted" : "refused";
-      }
-      case "offer": {
-        const res = await runOutcome(offerRequest(adapter, event, by, terms), ["Rejected", "ProposalIdTaken"]);
-        if (!res.ok) return "refused";
-        proposalId = event.proposalId;
-        return "accepted";
-      }
-      case "elapse": {
-        if (event.elapsed < 0) return "refused";
-        now += event.elapsed;
-        return "accepted";
-      }
-      default:
-        return "refused";
-    }
-  }
-  const id = proposalId;
   switch (event.type) {
+    case "registerDevice": {
+      if (activeProposalId !== undefined) {
+        const current = await currentState(adapter);
+        if (current.enrollment.tag === "Revoked") {
+          return await sendToOpenRequest(adapter, event, by);
+        }
+      }
+      return await run(changeEnrollment(adapter, event, by).pipe(
+        Effect.as("accepted" as const),
+        Effect.catchTag("Rejected", () => Effect.succeed("refused" as const)),
+      ));
+    }
+    case "revokeEnrollment":
+      return await run(changeEnrollment(adapter, event, by).pipe(
+        Effect.as("accepted" as const),
+        Effect.catchTag("Rejected", () => Effect.succeed("refused" as const)),
+      ));
+    case "offer": {
+      if (activeProposalId !== undefined && event.proposalId !== activeProposalId) {
+        return await sendToOpenRequest(adapter, event, by);
+      }
+      return await run(offerRequest(adapter, event, by, terms).pipe(
+        Effect.map(() => {
+          activeProposalId = event.proposalId;
+          return "accepted" as const;
+        }),
+        Effect.catchTags({
+          Rejected: () => Effect.succeed("refused" as const),
+          ProposalIdTaken: () => Effect.succeed("refused" as const),
+        }),
+      ));
+    }
     case "decide": {
-      const res = await run(recordRequestDecision(adapter, { proposalId: id, digest: event.digest, by, approved: event.approved }));
-      return res.kind === "decided" ? "accepted" : "refused";
+      const result = await run(recordRequestDecision(adapter, {
+        proposalId: activeProposalId ?? "__none__",
+        digest: event.digest,
+        by,
+        approved: event.approved,
+      }));
+      return result.kind === "decided" ? "accepted" : "refused";
+    }
+    case "elapse": {
+      if (event.elapsed < 0) return "refused";
+      now += event.elapsed;
+      return "accepted";
+    }
+    case "expire": {
+      if (activeProposalId === undefined) return "refused";
+      const before = await currentState(adapter);
+      await run(deviceReviewRows(adapter, before.session.owner, "agenda-and-workflow"));
+      const after = await currentState(adapter);
+      return before.phase.tag !== "Expired" && after.phase.tag === "Expired" ? "accepted" : "refused";
+    }
+    case "endTurn": {
+      if (activeProposalId === undefined) return "refused";
+      const before = await currentState(adapter);
+      if ((before.phase.tag === "Offered" || before.phase.tag === "Approved") && before.session.now < before.session.expiresAt) {
+        await run(retireRequest(adapter, { proposalId: activeProposalId, by: before.session.owner, digest: before.digest }));
+        const after = await currentState(adapter);
+        return after.phase.tag === "Retired" ? "accepted" : "refused";
+      }
+      return await sendToOpenRequest(adapter, event, by);
     }
     case "claim": {
-      const res = await run(recordRequestClaim(adapter, { proposalId: id, digest: event.digest, by }));
-      if (res.kind !== "claimed") return "refused";
-      claims.set(res.binding.modelAttemptId, res.binding.wireAttemptId);
+      const result = await run(recordRequestClaim(adapter, {
+        proposalId: activeProposalId ?? "__none__",
+        digest: event.digest,
+        by,
+      }));
+      if (result.kind !== "claimed") return "refused";
+      claimBinding = result.binding;
       return "accepted";
     }
     case "receipt": {
-      const res = await run(recordRequestReceipt(adapter, { proposalId: id, by, event, providerReceipt: receiptFor(event.reportedOutcome) }));
-      return res.kind === "recorded" ? "accepted" : "refused";
+      const result = await run(recordRequestReceipt(adapter, {
+        proposalId: activeProposalId ?? "__none__",
+        by,
+        event,
+        providerReceipt: receipts[event.reportedOutcome],
+      }));
+      return result.kind === "recorded" ? "accepted" : "refused";
     }
     case "reconcile": {
-      const attemptId = claims.get(event.attemptId) ?? "00000000-0000-4000-8000-000000000000";
-      const res = await run(recordRequestReview(adapter, { proposalId: id, digest: event.digest, by, attemptId, review: event.review }));
-      return res.kind === "reviewed" ? "accepted" : "refused";
+      const attemptId = claimBinding !== undefined && event.attemptId === claimBinding.modelAttemptId
+        ? claimBinding.wireAttemptId
+        : wrongAttemptId;
+      const result = await run(recordRequestReview(adapter, {
+        proposalId: activeProposalId ?? "__none__",
+        digest: event.digest,
+        by,
+        attemptId,
+        review: event.review,
+      }));
+      return result.kind === "reviewed" ? "accepted" : "refused";
     }
-    case "elapse": {
-      const verdict = await sendRequest(adapter, id, event, by);
-      if (verdict === "accepted") now += event.elapsed;
-      return verdict;
+    case "deliverCompletion": {
+      if (activeProposalId === undefined) return "refused";
+      const before = await currentState(adapter);
+      if (
+        before.enrollment.tag === "Enrolled" &&
+        sameOwner(before.enrollment.owner, by) &&
+        before.phase.tag === "Receipted" &&
+        before.phase.reported === "ReportedApplied"
+      ) {
+        const hint = {
+          proposalId: before.proposalId,
+          digest: before.digest,
+          attemptId: before.session.currentClaim,
+          requestId: before.origin.requestId,
+          conversationId: before.origin.conversationId,
+          inReplyTo: before.origin.inReplyTo,
+        };
+        const delivered = await withClock(() => adapter.transaction((tx) => commitReadCompletion(tx, {
+          adapter,
+          messageId: randomUUID(),
+          hint,
+          by,
+        })));
+        return delivered ? "accepted" : "refused";
+      }
+      return await sendToOpenRequest(adapter, event, by);
     }
-    case "registerDevice":
-    case "revokeEnrollment":
-    case "offer":
-    case "expire":
-    case "endTurn":
     case "claimCompletion":
     case "prepareCompletion":
-    case "deliverCompletion":
     case "failCompletion":
     case "cancelCompletion":
-      return sendRequest(adapter, id, event, by);
+      return await sendToOpenRequest(adapter, event, by);
     default: {
       const unreachable: never = event;
       return unreachable;
@@ -150,36 +256,33 @@ async function dispatch(_key: string, event: Event, sender?: unknown): Promise<"
   }
 }
 
-async function observe(): Promise<DeviceRequest> {
-  const adapter = await store();
-  if (proposalId !== undefined) {
-    const row = await run(requestSnapshot(adapter, proposalId));
-    if (row !== undefined) return row.state;
-  }
-  return run(enrollment(adapter));
-}
-
-export const driver: Driver & AsyncDisposable = {
+export const driver: Driver<DeviceRequest> & { [Symbol.asyncDispose](): Promise<void> } = {
   async reset() {
-    now = 0;
-    proposalId = undefined;
-    claims.clear();
     const adapter = await store();
     await adapter.transaction(async (tx) => {
-      const sql = (await tx.getConnection()) as Sql;
-      await sql.query("TRUNCATE device_enrollment, device_requests");
+      const db = (await tx.getConnection()) as Sql;
+      await db.query("DELETE FROM device_requests");
+      await db.query("DELETE FROM device_enrollment");
     });
+    now = 0;
+    activeProposalId = undefined;
+    claimBinding = undefined;
   },
-  dispatch,
-  observe,
+  dispatch: (_key, event, by) => send(event, asOwner(by)),
+  observe: async () => await currentState(await store()),
   async [Symbol.asyncDispose]() {
-    Date.now = realDateNow;
-    if (opened !== undefined) {
-      await opened.adapter.close();
-      await opened.scratch.remove();
-      opened = undefined;
-    }
+    clockActive = false;
+    Date.now = wallClock;
+    activeProposalId = undefined;
+    claimBinding = undefined;
+    const held = opened;
+    opened = undefined;
+    if (held === undefined) return;
+    await held.adapter.close();
+    await held.scratch.remove();
   },
 };
 
-export const options: Options = { keys: ["device"], walks: 20, steps: 25 };
+export const options: Options<DeviceRequest> = {
+  keys: ["device"],
+};

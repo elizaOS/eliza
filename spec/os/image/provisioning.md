@@ -101,21 +101,19 @@ pure def lawWithoutTheRoleAnEnabledAssistIsRefused(manifest: LauncherManifest, r
 
 ## Story: Keep my launcher eligible for the phone and messages roles without assigning them
 
-> As a consumer, I want my image's sysconfig provisioning to keep my
-> launcher's phone and messages handlers enabled and eligible without
-> statically assigning a role holder, so that role assignment stays in
-> Android's `RoleManager` (through [first run](./firstRun.md) on a fresh
-> device or the person's own choice).
+> As a consumer, I want my image to keep my launcher's phone and messages
+> handlers available, so that the person can pick my launcher for calls and
+> texts while sysconfig overrides alone never assign a role (first-run
+> provisioning in [firstRun](./firstRun.md) owns default-role assignment on
+> eligible devices).
 
 ### Role overrides enable each required handler, found once and disabled in the APK with its exact protection, and assign no role
 
 The override is a sysconfig `<component-override>` that Android applies at
 package scan, so it survives APK updates. It only enables components; the
-output has no way to name a role holder. On a fresh device [first run](./firstRun.md)
-requests the image's declared roles through `RoleManager` without overriding
-any choice the person made, and the consumer's interface can request them
-through the [system role bridge](../android/system.md); sysconfig alone
-assigns none. The in-call service must declare the
+output has no way to name a role holder. The consumer's first-run interface
+requests roles through the [system role bridge](../android/system.md);
+sysconfig alone assigns none. The in-call service must declare the
 in-call UI and no car-mode UI; the MMS provider is private, for the
 authority `<package>.mms`, and grants URI permissions. The dial activity
 handles `DIAL` with and without `tel`.
@@ -185,7 +183,7 @@ pure def lawDeclaredRolesHaveAdmittedHandlers(manifest: LauncherManifest, reques
 > my image, so that a sideloaded copy of my app never claims phone, contacts or
 > SMS access it cannot have.
 
-### An image-only surface answers only from a system install that sees the image feature at the current version
+### An image-only surface answers only from a system install that sees the image feature at or above the current version
 
 Only an image puts `<package>.aosp_image` (version 1) in the product partition;
 a sideloaded install refuses even if such a feature were present.

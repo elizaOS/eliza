@@ -70,6 +70,27 @@ runs:
       with:
         node-version-file: .nvmrc
         package-manager-cache: false
+    - id: restore-os-json-java
+      if: inputs.verification == 'true' && inputs.job == 'verify'
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      with:
+        path: packages/os/.cache/jvm/json-20250517.jar
+        key: os-json-java-3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796
+    - name: Verify the OS JSON-java test artifact
+      if: inputs.verification == 'true' && inputs.job == 'verify'
+      shell: bash
+      run: |
+        node --input-type=module - <<'JS'
+        import { jsonJavaArtifact } from "./packages/os/test/drivers/jvm-adapter.ts";
+        await jsonJavaArtifact();
+        JS
+    - if: inputs.verification == 'true' && inputs.job == 'verify' && steps.restore-os-json-java.outputs.cache-primary-key != '' && steps.restore-os-json-java.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: packages/os/.cache/jvm/json-20250517.jar
+        key: ${{ steps.restore-os-json-java.outputs.cache-primary-key }}
     - id: pnpm-store
       shell: bash
       env:

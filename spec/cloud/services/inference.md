@@ -30,7 +30,7 @@ answer is `Cache-Control: no-store`.
 ## Story: Answer a chat completion once and charge it once
 
 > As the developer of an agent's cloud provider, I want each chat completion
-> admitted only when my account can pay for it, sent to the provider once
+> admitted only when my account or its sponsor can pay for it, sent to the provider once
 > and charged once for what it used, so that a refused, cancelled or failed
 > call never costs more than it should.
 
@@ -43,11 +43,12 @@ exactly `acceptedFields`, passed to the provider as sent: an agent's planning
 turn, with its sampling settings, its function tools and tool choice, the
 assistant's earlier tool calls and their tool results, and a
 `prompt_cache_key` of at most 1,024 characters that keeps one
-conversation's turns on the provider's prompt cache. Another field is
-refused `400 invalid_request` with reason `unsupported_field`, and so are
-empty `messages` and an image part with neither a URL nor a data URL (an
-unknown part kind fails the schema the same way). The model is the one
-`Mo::chooseModel` gives. A standalone hold uses the allowance as
+conversation's turns on the provider's prompt cache. An unlisted top-level
+field is refused `400 invalid_request` with reason `unsupported_field`;
+empty `messages` and an image part with neither a URL nor a data URL are
+refused `400 invalid_request` (an unknown part kind fails the schema the
+same way). The model is the one `Mo::chooseModel` gives. A standalone hold
+reads `funding` in the hold's transaction: the allowance as
 `E::meteredAllowance` gives it and the free credit balance. Cached admission
 uses the funds still available in the active lease, under the lane in the grant. A
 request refused at the ingress limit or at authentication is answered before
@@ -159,7 +160,7 @@ pure val catalogValues: Set[Catalog] = {
 pure val fundingValues: Set[Funding] = Set({ allowanceAvailable: 0, creditAvailable: 0 }, { allowanceAvailable: 0, creditAvailable: 20 }, { allowanceAvailable: 5, creditAvailable: 5 }, { allowanceAvailable: 0, creditAvailable: -1 })
 ```
 
-### A request is admitted only for a live caller under its plan limit, held under the policy's lane at its quote, and otherwise refused well formed
+### A request is admitted only for a live caller under any applicable plan limit, held under the policy's lane at its quote, and otherwise refused well formed
 
 The output cap is the output the request allows: `max_completion_tokens`,
 else `max_tokens`, else the selected upstream model’s configured maximum
@@ -175,8 +176,9 @@ when the caller set one, and for a call that set none the smaller of the cap
 and `uncappedHoldTokens` (500, develop's `DEFAULT_OUTPUT_TOKENS`). An uncapped
 call is mostly a short agent turn, so holding the model's full maximum would
 hold far more than it spends and refuse a funded account that still has a few
-cents; settlement charges what was used, beyond the hold from free credits
-([metering](../shared/metering.md)). A
+cents. For account-funded calls, free credits cover usage beyond the hold
+up to the available balance. For sponsored inference, the deployment pays
+the full usage cost ([metering](../shared/metering.md)). A
 model with no configured maximum requires a caller cap. An uncapped request
 for it is refused `400 model_unavailable` before any hold or provider call.
 A side that is negative or over `Mo::maxTokensPerSide` is refused
@@ -479,10 +481,11 @@ pure def lawOnlyAFailedStreamSendsAnError(deltas: List[int], ending: StreamEndin
 
 ### Reading the provider's stream yields the same events however its bytes were split
 
-The cloud reads the provider's lines for usage and delivered characters: a
-line feed ends a line, carriage returns are dropped, and a non-empty line is
-one event. `src/services/sse.ts` holds this law as its `//@` contract, on
-code points decoded at UTF-8 boundaries.
+The model below captures chunk-boundary invariance for line framing (a line
+feed ends a line, carriage returns are dropped, and a non-empty line is one
+event). `src/services/sse.ts` holds its `//@` contract for full byte-level
+SSE framing (`CR`/`LF`/`CRLF`, `data:` fields, blank-line dispatch, EOF
+flush) and UTF-8 chunk-boundary invariance.
 
 ```quint
 type SseReader = { fragment: List[int], events: List[int] }

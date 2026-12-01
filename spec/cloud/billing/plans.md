@@ -148,7 +148,8 @@ pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRate
 
 An account has one organization (`spec/cloud/identity/accounts.md`), so all
 its devices share the same day. It starts at midnight UTC and resets at the
-next midnight. An ordinary admission must fit in the remaining 120 minutes.
+next midnight. A request for less than one millisecond is never admitted,
+and an ordinary request must fit in the remaining 120 minutes.
 An active direct complimentary compute grant exempts its account from that
 cap. Every admitted window still counts toward the recorded day, so after
 revocation ordinary limits include earlier complimentary usage. The

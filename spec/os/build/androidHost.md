@@ -293,7 +293,7 @@ become `agentService.{notification,launchHook}`, and `settingsAdmission`
 commands run first among the admission commands.
 `residentHost.{classes,sockets,helpers}` left with the second process,
 the payload inventory covers `preserveRuntimeBytes` and `generationInputs`,
-and a versioned coordinate has no toolchain key: setting one is
+`testMocks` was removed, and a versioned coordinate has no toolchain key: setting one is
 `FieldDropped`. An `upstream` path maps through a prefix table, first match
 first: a module that kept its layout keeps the rest as a `sources` entry, a
 rewritten one is selected whole, no match is `UpstreamUnmapped`.

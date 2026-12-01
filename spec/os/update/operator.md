@@ -24,11 +24,14 @@ different product leaves these observations unconfirmed.
 
 ### A candidate is admitted only from a signed record of the channel, with the same OTA certificate and AVB key, its build date as post-timestamp and no lower rollback index
 
-Both records are clean and name the channel, its product and device;
-`U::candidateAdmitted` adds a new fingerprint, a newer build date and no
-lower patch level. Each rollback index location of the installed release
-keeps an index no lower, or the bootloader would refuse the candidate. A
-channel that allows downgrades admits nothing.
+Both records are clean and name the channel, its product and device, and
+each carries a fingerprint, a build date, a security patch level, the
+digests of its OTA package and signed target files, and at least one
+rollback index; `U::candidateAdmitted` adds a new fingerprint, a newer
+build date and no lower security or vendor patch level. Each rollback index
+location of the installed release keeps an index no lower in the candidate,
+or the bootloader would refuse the candidate. A channel that allows
+downgrades admits nothing.
 
 ```quint
 import apk.* from "../image/apk"
@@ -129,6 +132,8 @@ pure def sometimesLockLeftAfterFailedWrites(s: OperatorJournal): bool = s.lock =
 
 ### An update starts only from booted Android running the installed build on a known slot, enforcing, with a known verified boot state
 
+The device is the channel's, the records are admitted and the run holds the
+install lock with no journal yet started.
 The journal records what the update is checked against later: the device,
 both builds, the candidate's patch level, the original slot and its verified
 boot state, the bootloader lock, and whether the device is Virtual A/B.
@@ -282,8 +287,9 @@ pure def lawConfirmedOrMergingSlotNeverFallsBack(start: StartFacts, slots: SlotR
 After switching the active slot the shell reads the current slot again; a
 bootloader that did not switch ends the fallback as failed before any
 reboot. A reboot command's own exit status is not taken as the outcome: the
-boot that follows is. A fallback that is not admitted, or a run that does
-not end rolled back, exits with status 1.
+boot that follows is. Once a fallback starts, the journal only ends it,
+rolled back or failed, and either end is final. A fallback that is not
+admitted, or a run that does not end rolled back, exits with status 1.
 
 ```quint
 pure def bootRestored(start: StartFacts, observed: DeviceObservation): bool = match observed {
@@ -305,9 +311,10 @@ pure val weight_fallback = 8
 pure val weight_fallbackEnded = 8
 ```
 
-### A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and image are the bytes it names
+### A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record
 
-Retention copies the record, target files and image into a new read-only
+Retention verifies the target files digest and image vbmeta digest against
+the record, then copies the record, target files and image into a new read-only
 directory, re-hashed before every recovery plan. The plan unlocks the
 bootloader and erases user data, so the shell prints it and never runs it.
 

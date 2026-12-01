@@ -47,8 +47,9 @@ pure def lawLaterResultsSupersedeOffer(offer: DigestOffer, now: int): bool = off
 A source counts when it is a native phone source that is neither revoked
 nor past its expiry. A source the request names is used only when it is one
 of those; with no name, the one current source is used when there is
-exactly one. Otherwise nothing runs: with several current sources the owner
-is asked which one, and with none, or a named source that is not current,
+exactly one. Otherwise nothing runs: whenever more than one current source
+is available the owner is asked which one, and otherwise (with none, or a
+named source that is not current when at most one current source exists)
 the owner is asked to choose sources in the phone's digest settings first.
 Either refusal lists the current sources by ID, label, review time and
 expiry.

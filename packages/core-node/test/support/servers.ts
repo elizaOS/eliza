@@ -15,6 +15,7 @@ export type Handler = (request: IncomingMessage, response: ServerResponse) => vo
 export interface Recorded {
   method: string;
   path: string;
+  body: string;
   host: string | null;
   serverName: string | null;
   closed: boolean;
@@ -156,11 +157,16 @@ async function start(scheme: "http" | "https", make: (listener: Handler) => Serv
     const record: Recorded = {
       method: request.method ?? "",
       path: request.url ?? "",
+      body: "",
       host: request.headers.host ?? null,
       serverName: serverNameOf(request),
       closed: false,
     };
     requests.push(record);
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => {
+      record.body += chunk;
+    });
     closings.push(
       new Promise((resolve) => {
         request.socket.once("close", () => {

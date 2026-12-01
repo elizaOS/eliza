@@ -26,10 +26,11 @@ pure def committedTo(results: List[TurnResult], target: str): bool =
 
 ### A claim that something was not done needs a cited result that failed and was not superseded
 
-A failure is superseded by a later result that applied the same record,
-or, for a failure that named no record, by a result of the same action
-that applied. A failure whose acceptance is unknown proves neither
-outcome, and a success of another record supersedes nothing.
+A failure is superseded by a result in the same turn that applied the same
+record, or, for a failure that named no record, by a result of the same
+action that applied (target matching against the cited result is checked by
+the shell). A failure whose acceptance is unknown proves neither outcome,
+and a success of another record supersedes nothing.
 
 ```quint
 pure def supersedes(later: TurnResult, failed: TurnResult): bool =

@@ -25,6 +25,13 @@ public final class AgentPolicy {
     boolean credentialHeld, long credentialVersion, long delivered, String account, AfterExit afterExit, Cause afterExitCause,
     UpdateTarget hold, Recovery recovery, long staleEpoch) {
     public boolean child() { return staleEpoch != 0 || phase == Phase.SPAWNED || phase == Phase.RUNNING || phase == Phase.STOPPING; }
+    Event observedCredential(String observedAccount, long version) {
+      if (!credentialHeld) return new CredentialArrived(version, observedAccount);
+      return observedAccount.equals(account) ? new CredentialReplaced(version) : new AccountChanged(observedAccount, version);
+    }
+    boolean holds(String observedAccount, long version) {
+      return credentialHeld && version == credentialVersion && observedAccount.equals(account);
+    }
     public Notice notice() { return phase == Phase.STOPPED ? Notice.NONE : phase == Phase.FAILED ? Notice.ALERTS : Notice.STATUS; }
   }
 
@@ -74,6 +81,15 @@ public final class AgentPolicy {
 
   @FunctionalInterface interface EpochReservation { void reserve(long epoch) throws IOException; }
 
+  record Counters(int attempt, long newestVersion, long delivered) {
+    static final Counters EMPTY = new Counters(0, 0, 0);
+    Counters {
+      if (attempt < 0 || newestVersion < 0 || delivered < 0 || delivered > newestVersion)
+        throw new IllegalArgumentException("Invalid agent lifecycle counters");
+    }
+  }
+  @FunctionalInterface interface SaveCounters { void save(Counters value) throws IOException; }
+
   private Phase phase = Phase.STOPPED;
   private Cause failure, afterExitCause;
   private String error, account;
@@ -85,25 +101,38 @@ public final class AgentPolicy {
   private Recovery recovery;
   private final List<Effect> effects = new ArrayList<>();
   private final EpochReservation reservation;
+  private final SaveCounters saveCounters;
+  private Counters savedCounters;
+  private boolean awaitingRestoredCredential;
 
   public AgentPolicy(String account, UpdateTarget hold) {
     this(account, hold, 0, 0, epoch -> {});
   }
 
   AgentPolicy(String account, UpdateTarget hold, long epoch, long staleEpoch, EpochReservation reservation) {
-    this(account, hold, epoch, staleEpoch, 0, false, 0, 0, reservation);
+    this(account, hold, epoch, staleEpoch, Counters.EMPTY, reservation, value -> {});
   }
 
-  AgentPolicy(String account, UpdateTarget hold, long epoch, long staleEpoch, int attempt, boolean credentialHeld, long credentialVersion, long delivered, EpochReservation reservation) {
+  AgentPolicy(String account, UpdateTarget hold, long epoch, long staleEpoch, Counters saved,
+      EpochReservation reservation, SaveCounters saveCounters) {
     this.account = account;
     this.hold = hold;
     this.epoch = epoch;
     this.staleEpoch = staleEpoch;
-    this.attempt = attempt;
-    this.credentialHeld = credentialHeld;
-    this.credentialVersion = credentialVersion;
-    this.delivered = delivered;
+    this.attempt = saved.attempt();
+    this.credentialVersion = saved.newestVersion();
+    this.delivered = saved.delivered();
+    this.savedCounters = saved;
+    this.awaitingRestoredCredential = saved.newestVersion() > 0;
     this.reservation = reservation;
+    this.saveCounters = saveCounters;
+  }
+
+  private void saveChangedCounters() throws IOException {
+    Counters next = new Counters(attempt, credentialVersion, delivered);
+    if (next.equals(savedCounters)) return;
+    saveCounters.save(next);
+    savedCounters = next;
   }
 
   public static ExitClass exitClass(int code) {
@@ -134,9 +163,28 @@ public final class AgentPolicy {
     return new Status(true, state, named, error, epoch, requestBodyLimit);
   }
 
+  synchronized Step observeCredential(String observedAccount, long version) {
+    return step(state().observedCredential(observedAccount, version));
+  }
+
   public synchronized Step step(Event event) {
     effects.clear();
     boolean accepted = apply(event);
+    if (event instanceof SignedOut || event instanceof CredentialExpired || credentialHeld) awaitingRestoredCredential = false;
+    if (accepted) {
+      try { saveChangedCounters(); }
+      catch (IOException unavailable) {
+        savedCounters = null;
+        String reason = "The agent lifecycle counters could not be saved: " + unavailable.getMessage();
+        effects.removeIf(effect -> !(effect instanceof Kill));
+        if (phase == Phase.SPAWNED || phase == Phase.RUNNING) kill(AfterExit.FAIL, Cause.RUNTIME, reason);
+        else if (phase == Phase.STOPPING) {
+          afterExit = AfterExit.FAIL;
+          afterExitCause = Cause.RUNTIME;
+          error = reason;
+        } else fail(Cause.RUNTIME, reason);
+      }
+    }
     List<Effect> out = accepted ? List.copyOf(effects) : List.of();
     effects.clear();
     return new Step(accepted, state(), out);
@@ -190,6 +238,7 @@ public final class AgentPolicy {
     phase = Phase.FAILED;
     failure = cause;
     error = reason;
+    recovery = null;
     afterExit = AfterExit.STOP;
     afterExitCause = null;
     return true;
@@ -199,6 +248,7 @@ public final class AgentPolicy {
     phase = Phase.STOPPED;
     failure = null;
     error = null;
+    recovery = null;
     afterExit = AfterExit.STOP;
     afterExitCause = null;
     return true;
@@ -206,6 +256,7 @@ public final class AgentPolicy {
 
   private boolean kill(AfterExit then, Cause cause, String reason) {
     phase = Phase.STOPPING;
+    recovery = null;
     afterExit = then;
     afterExitCause = cause;
     error = reason;
@@ -326,10 +377,13 @@ public final class AgentPolicy {
 
   private boolean credentialArrived(long version, String nextAccount) {
     if (version <= 0) return false;
-    if (credentialHeld) return credentialReplaced(version);
+    if (credentialHeld) return nextAccount == null && credentialReplaced(version);
+    if (nextAccount != null) {
+      if (nextAccount.isEmpty() || version < credentialVersion || (version == credentialVersion && !awaitingRestoredCredential)) return false;
+      account = nextAccount;
+    }
     credentialHeld = true;
     credentialVersion = Math.max(credentialVersion, version);
-    if (nextAccount != null && !nextAccount.isEmpty()) account = nextAccount;
     if (phase == Phase.FAILED && failure == Cause.STORAGE) recovery = null;
     if (phase == Phase.FAILED && failure == Cause.CREDENTIAL) return hold == null ? begin(0, 0) : stopped();
     if (phase == Phase.STOPPING && afterExit == AfterExit.FAIL && afterExitCause == Cause.CREDENTIAL) {
@@ -355,7 +409,7 @@ public final class AgentPolicy {
       case CHECKING -> fail(Cause.CREDENTIAL, reason);
       case SPAWNED, RUNNING -> kill(AfterExit.FAIL, Cause.CREDENTIAL, reason);
       case STOPPING -> {
-        if (afterExit != AfterExit.STOP) {
+        if (afterExit == AfterExit.START || afterExit == AfterExit.RESTART) {
           afterExit = AfterExit.FAIL;
           afterExitCause = Cause.CREDENTIAL;
           error = reason;
@@ -371,17 +425,21 @@ public final class AgentPolicy {
 
   private boolean accountChanged(String next, long version) {
     if (next == null || next.isEmpty() || next.equals(account)) return false;
+    if (version > 0 && (!credentialHeld || version <= credentialVersion)) return false;
     account = next;
-    if (version > 0) credentialVersion = Math.max(credentialVersion, version);
+    if (version > 0) credentialVersion = version;
     switch (phase) {
-      case CHECKING, STOPPED -> { }
       case SPAWNED, RUNNING -> kill(AfterExit.START, null, null);
       case STOPPING -> {
-        if (afterExit == AfterExit.RESTART) afterExit = AfterExit.START;
+        if (afterExit == AfterExit.RESTART) {
+          afterExit = AfterExit.START;
+          afterExitCause = null;
+        }
       }
       case FAILED -> {
         if (failure == Cause.STORAGE) stopped();
       }
+      case STOPPED, CHECKING -> { }
     }
     recovery = null;
     return true;

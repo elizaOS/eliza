@@ -57,7 +57,28 @@ it.effect('Review links in my scanned text and open the one I choose (spec/files
     assert.deepEqual(shown.urls, ["https://www.example.com/menu", "https://a.example/x"])
     assert.deepEqual(scannedLinks(Array.from({ length: 12 }, (_, n) => `https://s${n}.example`).join(" ")).length, 10)
     assert.deepEqual(scannedLinks("x".repeat(100_001)), [])
+    assert.deepEqual([
+      "(https://tickets.example/menu.)",
+      "https://tickets.example/menu.).",
+      "(https://tickets.example/menu,)",
+      "https://en.wikipedia.org/wiki/Foo_(bar).",
+    ].map((text) => scannedLinks(text)), [
+      ["https://tickets.example/menu"],
+      ["https://tickets.example/menu"],
+      ["https://tickets.example/menu"],
+      ["https://en.wikipedia.org/wiki/Foo_(bar)"],
+    ])
   })
+  const handed: string[] = []
+  const flyer = try scanLinkReview(effect (url) => {
+    handed.push(url)
+    return true
+  }, () => true)
+  const parenthetical = try flyer.update("RSVP (https://tickets.example/menu.).")
+  assert.deepEqual(parenthetical.urls, ["https://tickets.example/menu"])
+  assert.equal((try flyer.open("https://tickets.example/menu.")).status, "NoLinkStatus")
+  assert.equal((try flyer.open("https://tickets.example/menu")).status, "LinkOpened")
+  assert.deepEqual(handed, ["https://tickets.example/menu"])
   assert.equal((try review.open("https://elsewhere.example/")).status, "NoLinkStatus")
   assert.equal((try review.open("https://a.example/x")).status, "LinkOpened")
   active = false
@@ -184,6 +205,9 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
   const rangeDraft = try reviewScanEvent(range.fields, rangeText, now)
   const ambiguousRange = details("Launch\nOctober 10, 2026\n6–8:99 PM\n6 PM")
   const ambiguousDraft = try map(Effect.flip(reviewScanEvent(ambiguousRange.fields, "Printed range unclear", now)), (refused) => refused.answer)
+  const equalRangeText = "Launch\nOctober 10, 2026\n6–6 PM\n6 PM"
+  const equalRange = details(equalRangeText)
+  const equalRangeDraft = try map(Effect.flip(reviewScanEvent(equalRange.fields, equalRangeText, now)), (refused) => refused.answer)
   const repeating = details("Yoga\nEvery Tuesday\n6 PM")
   try check(() => {
     assert.deepEqual(suggestScanEvent("Open studio\nOctober 10, 2026\nTime: 6:30 p.m.\nVenue: Main hall"), { title: "Open studio", date: "2026-10-10", time: "18:30", minutes: 60, location: "Main hall" })
@@ -199,6 +223,8 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
     assert.deepEqual([rangeDraft.date, rangeDraft.time, rangeDraft.minutes, rangeDraft.notes, range.sourceZone], ["2026-10-10", "12:00", 120, rangeText, "UTC+02:00"])
     assert.match(range.disclosures.join("\n"), /Start read as 18:00 by inferring PM/)
     assert.deepEqual([ambiguousRange.allDay, ambiguousRange.fields.time, ambiguousDraft], [false, "", "DateAndTimeMissing"])
+    assert.deepEqual([equalRange.allDay, equalRange.fields.date, equalRange.fields.time, equalRange.fields.minutes, equalRangeDraft],
+      [false, "2026-10-10", "", 60, "DateAndTimeMissing"])
     assert.deepEqual(["Event\n2026-10-10\n18:30 ET", "Event\n2026-10-10\n18:30 UTC\nTime zone: Asia/Tokyo", "Event\n2026-03-08\n02:30\nTime zone: America/New_York"]
       .map((text) => { const found = details(text); return [found.fields.time, found.sourceZone, found.disclosures.length > 0] }), [["", null, true], ["", null, true], ["", null, true]])
     assert.deepEqual([details("Book fair\nOctober 10, 2026\nVenue: Library").allDay, details("Book fair\nOctober 10, 2026\nNoon").allDay], [true, false])

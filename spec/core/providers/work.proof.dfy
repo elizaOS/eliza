@@ -188,36 +188,23 @@ lemma invokeWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
-  }
-}
-
-lemma {:induction false} SettleWorkShape(s: ProviderState, workId: int, after: ProviderState)
-  requires inv(s) && canSettleWork(s, workId) && after == settleWork(s, workId)
-  ensures after.callers == s.callers && after.stopping == s.stopping && after.nextId == s.nextId
-  ensures after.keyedId == 0 || after.keyedId == s.keyedId
-  ensures |after.works| == |s.works|
-  ensures forall i :: 0 <= i < |s.works| ==>
-    (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
-      (!s.works[i].invoked && !s.works[i].cause.NoAbort? ==> !after.works[i].invoked) &&
-      (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
-      !after.works[i].phase.Dormant? &&
-      (after.works[i].phase.WorkCleaned? ==> !after.works[i].active))
-  ensures forall i :: 0 <= i < |s.works| && s.works[i].id == after.keyedId ==>
-    (after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?)
-{
-  hide *;
-  reveal inv, canSettleWork, settleWork, alwaysExecutionIdentitiesUnique, alwaysKeyedWorkCanBeJoined, alwaysCleanedWorkIsInactive, alwaysCreatedWorkHasStarted;
-  FindProviderWork(s, workId);
-  forall i | 0 <= i < |s.works| && s.works[i].id == after.keyedId
-    ensures after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?
-  {
-    var prior := s.works[i];
-    assert prior in s.works && prior.id > 0;
-    assert prior.id == s.keyedId;
-    FindProviderWork(s, prior.id);
-    assert prior == providerWork(s, s.keyedId);
   }
 }
 
@@ -234,14 +221,41 @@ lemma settleWork_ensures(s: ProviderState, workId: int)
   ensures (inv(s) ==> canSettleWork(s, workId) ==> stepAbortedWorkCannotStart(s, settleWork(s, workId)))
 {
   hide *;
+  reveal inv, canSettleWork, settleWork;
   if inv(s) && canSettleWork(s, workId) {
-    reveal inv;
     var after := settleWork(s, workId);
-    SettleWorkShape(s, workId, after);
-    MapProviderWorks(s, after);
-    KeepProviderCallers(s, after);
+    FindProviderWork(s, workId);
+    MapProviderWorks(s, after); KeepProviderCallers(s, after);
     MapProviderAbort(s, after);
+    assert forall i :: 0 <= i < |s.works| && s.works[i].id == after.keyedId ==>
+      (after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?) by {
+      reveal alwaysKeyedWorkCanBeJoined;
+      forall i | 0 <= i < |s.works| && s.works[i].id == after.keyedId
+        ensures after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?
+      {
+        var prior := s.works[i];
+        assert prior in s.works && prior.id > 0;
+        assert prior.id == s.keyedId;
+        FindProviderWork(s, prior.id);
+        assert prior == providerWork(s, s.keyedId);
+      }
+    }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -277,6 +291,21 @@ lemma cleanWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -439,109 +468,6 @@ lemma receiveResult_ensures(s: ProviderState, caller: int)
   }
 }
 
-lemma {:induction false} DetachShape(s: ProviderState, caller: int, captured: ProviderCaller, after: ProviderState)
-  requires alwaysCallersOwnExistingWork(s) && captured in s.callers && captured.id == caller
-  requires after == detachCancelled(s, caller)
-  ensures after.callers == ProofLib.Filter((c: ProviderCaller) => (c.id != caller), s.callers)
-  ensures after.stopping == s.stopping && after.nextId == s.nextId
-  ensures after.keyedId == (if waiters(s, captured.workId) == 1 && s.keyedId == captured.workId then 0 else s.keyedId)
-  ensures |after.works| == |s.works|
-  ensures forall i :: 0 <= i < |s.works| ==>
-    (after.works[i] == (if s.works[i].id == captured.workId && waiters(s, captured.workId) == 1 && s.works[i].phase.Working? && s.works[i].cause.NoAbort? then s.works[i].(cause := AbortCause.LastWaiter) else s.works[i]))
-{
-  hide *;
-  reveal detachCancelled, ProofLib.Filter;
-  ProviderCallerLookup(s, caller, captured);
-}
-
-lemma {:induction false} DetachBasic(s: ProviderState, after: ProviderState, workId: int, finalWaiter: bool)
-  requires alwaysStopReachesEveryExecution(s) && alwaysCleanedWorkIsInactive(s) && alwaysCreatedWorkHasStarted(s)
-  requires after.stopping == s.stopping && |after.works| == |s.works|
-  requires forall i :: 0 <= i < |s.works| ==>
-    (after.works[i] == (if s.works[i].id == workId && finalWaiter && s.works[i].phase.Working? && s.works[i].cause.NoAbort? then s.works[i].(cause := AbortCause.LastWaiter) else s.works[i]))
-  ensures alwaysStopReachesEveryExecution(after) && alwaysCleanedWorkIsInactive(after) && alwaysCreatedWorkHasStarted(after)
-{
-  hide *;
-  reveal alwaysStopReachesEveryExecution, alwaysCleanedWorkIsInactive, alwaysCreatedWorkHasStarted;
-  forall a | a in after.works
-    ensures !a.phase.Dormant? && (a.phase.WorkCleaned? ==> !a.active) && (after.stopping && a.phase.Working? ==> !a.cause.NoAbort?)
-  {
-    var i :| 0 <= i < |after.works| && after.works[i] == a;
-    assert s.works[i] in s.works;
-  }
-}
-
-lemma {:induction false} DetachUnwanted(s: ProviderState, after: ProviderState, captured: ProviderCaller, finalWaiter: bool)
-  requires alwaysUnwantedWorkAborted(s)
-  requires |after.works| == |s.works|
-  requires forall c :: c in s.callers && c != captured ==> c in after.callers
-  requires finalWaiter <==> !(exists c :: c in after.callers && c.workId == captured.workId)
-  requires forall i :: 0 <= i < |s.works| ==>
-    (after.works[i] == (if s.works[i].id == captured.workId && finalWaiter && s.works[i].phase.Working? && s.works[i].cause.NoAbort? then s.works[i].(cause := AbortCause.LastWaiter) else s.works[i]))
-  ensures alwaysUnwantedWorkAborted(after)
-{
-  hide *;
-  reveal alwaysUnwantedWorkAborted;
-  forall a | a in after.works && a.phase.Working? && a.cause.NoAbort?
-    ensures exists c :: c in after.callers && c.workId == a.id
-  {
-    var i :| 0 <= i < |after.works| && after.works[i] == a;
-    var w := s.works[i];
-    assert w in s.works && w.id == a.id && w.phase.Working? && w.cause.NoAbort?;
-    var c :| c in s.callers && c.workId == w.id;
-    if c == captured {
-      assert !finalWaiter;
-    } else {
-      assert c in after.callers;
-    }
-  }
-}
-
-lemma {:induction false} DetachLastWaiter(s: ProviderState, after: ProviderState, workId: int, finalWaiter: bool)
-  requires alwaysWaiterAbortHasNoCallers(s)
-  requires |after.works| == |s.works|
-  requires forall c :: c in after.callers ==> c in s.callers
-  requires finalWaiter <==> !(exists c :: c in after.callers && c.workId == workId)
-  requires forall i :: 0 <= i < |s.works| ==>
-    (after.works[i] == (if s.works[i].id == workId && finalWaiter && s.works[i].phase.Working? && s.works[i].cause.NoAbort? then s.works[i].(cause := AbortCause.LastWaiter) else s.works[i]))
-  ensures alwaysWaiterAbortHasNoCallers(after)
-{
-  hide *;
-  reveal alwaysWaiterAbortHasNoCallers;
-  forall a | a in after.works && a.cause.LastWaiter?
-    ensures !(exists c :: c in after.callers && c.workId == a.id)
-  {
-    var i :| 0 <= i < |after.works| && after.works[i] == a;
-    var w := s.works[i];
-    assert w in s.works;
-    if !w.cause.LastWaiter? {
-      assert w.id == workId && finalWaiter;
-    } else {
-      forall c | c in after.callers ensures c.workId != a.id { assert c in s.callers; }
-    }
-  }
-}
-
-lemma {:induction false} DetachKeyed(s: ProviderState, after: ProviderState, workId: int, finalWaiter: bool)
-  requires alwaysKeyedWorkCanBeJoined(s) && alwaysExecutionIdentitiesUnique(s) && alwaysExecutionIdentitiesUnique(after)
-  requires after.keyedId == (if finalWaiter && s.keyedId == workId then 0 else s.keyedId)
-  requires |after.works| == |s.works|
-  requires forall i :: 0 <= i < |s.works| ==>
-    (after.works[i] == (if s.works[i].id == workId && finalWaiter && s.works[i].phase.Working? && s.works[i].cause.NoAbort? then s.works[i].(cause := AbortCause.LastWaiter) else s.works[i]))
-  ensures alwaysKeyedWorkCanBeJoined(after)
-{
-  hide *;
-  reveal alwaysKeyedWorkCanBeJoined;
-  if after.keyedId != 0 {
-    FindProviderWork(s, s.keyedId);
-    var w := providerWork(s, s.keyedId);
-    var i :| 0 <= i < |s.works| && s.works[i] == w;
-    assert after.works[i] in after.works && after.works[i] == w;
-    FindProviderWork(after, after.keyedId);
-    assert providerWork(after, after.keyedId) == w;
-  }
-}
-
 lemma detachCancelled_ensures(s: ProviderState, caller: int)
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysExecutionIdentitiesUnique(detachCancelled(s, caller)))
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysCallersOwnExistingWork(detachCancelled(s, caller)))
@@ -555,22 +481,95 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> stepAbortedWorkCannotStart(s, detachCancelled(s, caller)))
 {
   hide *;
+  reveal inv, canDetachCancelled, detachCancelled;
   if inv(s) && canDetachCancelled(s, caller) {
-    reveal inv, canDetachCancelled;
     var captured :| captured in s.callers && captured.id == caller;
+    ProviderCallerLookup(s, caller, captured);
     var workId := captured.workId;
     var finalWaiter := waiters(s, workId) == 1;
     var after := detachCancelled(s, caller);
-    DetachShape(s, caller, captured, after);
+    assert after.callers == ProofLib.Filter((c: ProviderCaller) => (c.id != caller), s.callers) by {
+      reveal ProofLib.Filter;
+    }
     ProviderCallerRemoved(s, after, captured);
     MapProviderWorks(s, after);
     ProviderCallersFilter(s, after, caller);
     MapProviderAbort(s, after);
-    DetachBasic(s, after, workId, finalWaiter);
-    DetachUnwanted(s, after, captured, finalWaiter);
-    DetachLastWaiter(s, after, workId, finalWaiter);
-    DetachKeyed(s, after, workId, finalWaiter);
+    DetachCancelledWorkInvariants(s, after, captured, workId, finalWaiter);
     ProviderProgress(after);
+  }
+}
+
+lemma DetachCancelledWorkInvariants(s: ProviderState, after: ProviderState, captured: ProviderCaller, workId: int, finalWaiter: bool)
+  requires inv(s) && captured in s.callers && workId == captured.workId
+  requires finalWaiter == (waiters(s, workId) == 1)
+  requires after == detachCancelled(s, captured.id)
+  requires alwaysExecutionIdentitiesUnique(after)
+  requires forall c :: c in s.callers && c != captured ==> c in after.callers
+  requires forall c :: c in after.callers ==> c in s.callers && c != captured
+  requires finalWaiter <==> !(exists c :: c in after.callers && c.workId == workId)
+  ensures alwaysCreatedWorkHasStarted(after)
+  ensures alwaysCleanedWorkIsInactive(after)
+  ensures alwaysStopReachesEveryExecution(after)
+  ensures alwaysUnwantedWorkAborted(after)
+  ensures alwaysWaiterAbortHasNoCallers(after)
+  ensures alwaysKeyedWorkCanBeJoined(after)
+{
+  hide *;
+  reveal inv, detachCancelled;
+  ProviderCallerLookup(s, captured.id, captured);
+  assert alwaysCreatedWorkHasStarted(after) && alwaysCleanedWorkIsInactive(after) && alwaysStopReachesEveryExecution(after) by {
+    reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive, alwaysStopReachesEveryExecution;
+    forall a | a in after.works
+      ensures (!a.phase.Dormant? &&
+        (a.phase.WorkCleaned? ==> !a.active) &&
+        (after.stopping && a.phase.Working? ==> !a.cause.NoAbort?))
+    {
+      var i :| 0 <= i < |after.works| && after.works[i] == a;
+      var w := s.works[i];
+      assert w in s.works && w.phase == a.phase && w.active == a.active;
+    }
+  }
+  assert alwaysUnwantedWorkAborted(after) by {
+    reveal alwaysUnwantedWorkAborted;
+    forall a | a in after.works && a.phase.Working? && a.cause.NoAbort?
+      ensures exists c :: c in after.callers && c.workId == a.id
+    {
+      var i :| 0 <= i < |after.works| && after.works[i] == a;
+      var w := s.works[i];
+      assert w in s.works && w.id == a.id && w.cause.NoAbort?;
+      var c :| c in s.callers && c.workId == w.id;
+      if c == captured {
+        assert !finalWaiter;
+        var retained :| retained in after.callers && retained.workId == workId;
+      } else {
+        assert c in after.callers;
+      }
+    }
+  }
+  assert alwaysWaiterAbortHasNoCallers(after) by {
+    reveal alwaysWaiterAbortHasNoCallers;
+    forall a | a in after.works && a.cause.LastWaiter?
+      ensures !(exists c :: c in after.callers && c.workId == a.id)
+    {
+      var i :| 0 <= i < |after.works| && after.works[i] == a;
+      var w := s.works[i];
+      if !w.cause.LastWaiter? { assert w.id == workId && finalWaiter; }
+      else {
+        forall c | c in after.callers ensures c.workId != a.id { assert c in s.callers; }
+      }
+    }
+  }
+  assert alwaysKeyedWorkCanBeJoined(after) by {
+    reveal alwaysKeyedWorkCanBeJoined;
+    if after.keyedId != 0 {
+      FindProviderWork(s, s.keyedId);
+      var w := providerWork(s, s.keyedId);
+      var i :| 0 <= i < |s.works| && s.works[i] == w;
+      assert after.works[i] in after.works && after.works[i] == w;
+      FindProviderWork(after, after.keyedId);
+      assert providerWork(after, after.keyedId) == w;
+    }
   }
 }
 

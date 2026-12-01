@@ -76,7 +76,8 @@ pure val weight_bindTransport = 4
 
 The launch's own verdict decides: a refused document or frame is a
 configuration error, and a cloud or own-key launch without a credential in
-the frame is a credential error. An admitted launch fixes the epoch the
+the frame, or an own-key launch whose key is longer than its slot takes, is a
+credential error. An admitted launch fixes the epoch the
 health answer echoes, the backend and the plugin load list.
 
 ```quint

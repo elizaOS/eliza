@@ -64,7 +64,7 @@ pure def resume(s: ListenerService, by: Caller): ListenerService = {
 pure def sometimesListening(s: ListenerService): bool = decide(s) == Listening and s.capturing
 ```
 
-### The microphone is held only while listening, and the service runs only while listening or paused
+### The listener reads audio only while listening, and runs its foreground service only while listening or paused for this user
 
 The first condition that fails names the state. A silenced recording stays
 open only so Android reports its release; its frames are never read.
@@ -106,7 +106,7 @@ pure val dValues = Set(readyDevice, { ...readyDevice, inCall: true }, { ...ready
   { ...readyDevice, micSilenced: true }, { ...readyDevice, speechPlaying: true }, unknownDevice)
 ```
 
-### The status chip and the host can pause or turn off listening but never start it
+### The status chip and host can pause listening, and the host can turn it off, but neither can start it
 
 The chip sends the listener's own immutable pause action and the host holds
 only the listener-control permission; their pause lasts until I resume. In

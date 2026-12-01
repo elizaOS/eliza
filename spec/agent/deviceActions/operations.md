@@ -446,8 +446,8 @@ Browser's own list of open tabs, taking a photo,
 selecting library photos, placing a reply draft in the open conversation or
 a Messages draft (which never sends), opening the Phone keypad (which never
 dials) and reading the latest SMS sender may skip the separate review, and
-only when the host bound the proposal to the owner's own current message and
-no workflow bound it; which of these a family binds to that message is the
+only when the host bound the proposal to the owner's own current message with
+no workflow or agenda binding; which of these a family binds to that message is the
 family's ([telephony](./telephony.md)). Every other operation is reviewed on
 the device first: nothing that sends, calls, writes a contact, shares,
 deletes, closes a Browser tab or hands off to the Clock ever runs directly. Whether the owner allows it is
@@ -506,7 +506,7 @@ pure def lawTheOnlyCompletableWorkflowReadIsTheCalendarRange(t: OperationType, b
 A receipt reports applied, failed or unknown, with an optional native
 operation, failure code and typed result, which must show what the receipt
 reports. Phone and Clock results are evidence: one is missing only from an
-unknown receipt. Other reads and edits carry a result exactly when applied;
+unknown receipt or a failure reported as never dispatched. Other reads and edits carry a result exactly when applied;
 files, notes organizing, Browser controls, workflow presentations and the
 base operations never carry one, so a shown list of open tabs never reaches
 the agent as a list, a title, an address or a count. An applied receipt names its native operation. An SMS or
@@ -656,7 +656,7 @@ pure def lawANeverDispatchedReceiptSettlesNothingRanForEveryOperation(t: Operati
   receiptOutcome(t, { reported: ReportsFailed, operationId: "", code: NotDispatched, result: NoResult }, claimKey) == ReceiptAdmitted({ settles: SettlesNothingRan })
 ```
 
-### A read, a view change or an opened review is recorded as no effect, even when it applied
+### Listed reads, screen-inspection steps and opened Photos reviews are recorded as no effect, even when applied
 
 An applied read reports what the phone held, never a change: the
 agent records it as no effect, and a later turn never learns it as one

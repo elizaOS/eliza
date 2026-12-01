@@ -25,9 +25,10 @@ on cancellation or replacement.
 ## Story: Sign in with a code, Google or a second factor
 
 > As a person signing in on the device, I want to use an email code, an SMS
-> code or my Google account on the app's own screens, finish a second factor
-> when my account has one, and be told plainly what went wrong, so that I
-> am signed in once and never through a hosted page.
+> code or my Google account (on the app's own screens, or browser OAuth when
+> configured or needed as a Google fallback), finish a second factor when my
+> account has one, and be told plainly what went wrong, so that I am signed
+> in once and never through an unconfigured hosted page.
 
 ### A registration that is incomplete or ambiguous is refused when the plugin loads, and then nothing starts
 
@@ -347,9 +348,9 @@ pure def sometimesEarlierCodeKeptAfterRefusedResend(s: SignIn): bool = s.phase =
 
 A cancel of the owning attempt settles the open request as `cancelled`,
 drops a held server code, empties the slot and, during the key exchange,
-asks the credential to end it. A cancel naming an earlier attempt, or after
-the sign-in ended, changes nothing; one already connecting Google cannot be
-cancelled.
+asks the credential to end it. A cancel naming an earlier attempt that is
+not the active fallback of an in-flight resend, or after the sign-in ended,
+changes nothing; one already connecting Google cannot be cancelled.
 
 ```quint
 pure def cancellable(phase: SignInPhase): bool = match phase { | Idle => false | Connecting => false | SignedIn => false | Reauthenticated => false | Failed(f) => false | _ => true }

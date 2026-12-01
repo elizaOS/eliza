@@ -17,7 +17,7 @@ throw or reenter cancellation. Their snapshot delivery remains ordered.
 ### Reason ownership precedes unlinking and signal abortion follows callbacks
 
 The token's `aborted` getter follows its reason immediately. Its native
-`signal.aborted` remains false while cancellation callbacks run. A linked
+`signal.aborted` remains false while the captured cancellation callbacks run. A linked
 signal is removed before the listener snapshot is taken. An already-aborted
 link produces a fully aborted token during construction. An old disposer
 removes the same function identity, including a later registration of it;

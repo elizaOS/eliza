@@ -170,7 +170,7 @@ pure def lawOnlyAnUndoIsConfirmedAsKept(entry: PendingDeletion, owner: str, late
 }
 ```
 
-### A record waiting in its window is hidden from its list until Undo or the provider settles it
+### A record waiting in its window is hidden from its list only while queued with its clock intact
 
 The list that shows a message, a conversation, a voicemail or a contact
 leaves it out while its deletion is queued on its review clock, so that it

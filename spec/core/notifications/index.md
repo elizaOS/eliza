@@ -300,8 +300,8 @@ pure def lawCategorySetsDefaultPriority(category: str): bool =
 ## Story: Hand my device only the notice data it can act on
 
 > As the owner, I want my device's copy of a notice to carry only what it
-> needs to present and route it, so that producer data never reaches the
-> device and a workflow notice still names the exact run it was posted for.
+> needs to present and route it, so that unrelated producer fields never reach
+> the device and a workflow notice still names the exact run it was posted for.
 
 ### A native record carries only closed presentation data, and a workflow notice its exact run route
 

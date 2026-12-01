@@ -239,17 +239,19 @@ pure def lawWithoutARecordOnlyDevelopmentStagesInert(mode: StagingMode): bool =
     == (if (mode == StageDevelopment) ListenerStaged({ reach: ListenerInert, speechIncluded: true }) else refuse(QualificationMissing))
 ```
 
-## Story: Activate the listener only on a qualified image
+## Story: Activate an enrolled listener with qualification required in production
 
-> As a product maker, I want the listener activated only from the
-> qualification record my product enrolled for exactly these inputs, so
-> that a record made for other bytes, another signer or another source can
-> never switch on an always-listening app.
+> As a product maker, I want the listener activated on release images only
+> from the qualification record my product enrolled for exactly these inputs
+> (and on development images from an enrolled record even before
+> qualification passes), so that a record made for other bytes, another
+> signer or another source can never switch on an always-listening app.
 
 Activation writes the listener image feature and the component override
-([provisioning](./provisioning.md)). The record is the consumer's; its
-gates are the device checks of the consumer's qualification plan, each
-passed with the digest of its evidence.
+([provisioning](./provisioning.md)). The record is the consumer's; on
+release images its gates (the device checks of the consumer's qualification
+plan) must each be passed with the digest of its evidence, while development
+images can also activate from an enrolled unqualified record.
 
 ### A qualification record counts only when its bytes are the enrolled ones and it names every input of this image
 

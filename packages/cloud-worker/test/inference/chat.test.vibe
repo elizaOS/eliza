@@ -489,6 +489,7 @@ effect function fundWorkerChat(rawProfile: unknown, organizationId: string) {
 }
 
 module node {
+  import { afterAll, vi } from "vitest"
   import { parseProfile } from "@elizaos/cloud"
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cloudWorker, type CloudBindings } from "../../src/worker.vibe"
@@ -498,6 +499,25 @@ module node {
   import { llmFake, replyText, streamText, wholeAnswer } from "../support/llm-fake.ts"
   import { openBackupDatabase } from "../support/password-backup.ts"
   import { workerBindings } from "../support/worker.ts"
+
+  const completionTransport = vi.hoisted(() => {
+    const localFetch = globalThis.fetch
+    const official = "https://api.openai.com"
+    const proxy = "https://compatible.example.test"
+    let fixture: typeof fetch | undefined
+    const transport: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.origin === official || url.origin === proxy)
+        return fixture ? fixture(input, init) : Promise.reject(new Error("Completion fixture is inactive"))
+      if (url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "localhost")
+        return localFetch(input, { ...init, redirect: "error" })
+      return Promise.reject(new Error("Only local fixture HTTP is allowed"))
+    }
+    vi.stubGlobal("fetch", transport)
+    return { official, proxy, install(next?: typeof fetch) { fixture = next } }
+  })
+
+  afterAll(() => { vi.unstubAllGlobals() })
 
   const frameValue = Schema.decodeUnknownSync(Schema.Struct({
     model: Schema.optionalKey(Schema.String),
@@ -556,14 +576,15 @@ module node {
         await fund(rawProfile, organizationId, fixture.databaseUrl)
         const worker = cloudWorker()
         const retained = new Map<number, Promise<unknown>[]>()
-        const callUsing = (bindings: CloudBindings) => (n: number, includeUsage = false, signal?: AbortSignal, stream = true, capped = true) => {
+        const callUsing = (bindings: CloudBindings) => (n: number, includeUsage = false, signal?: AbortSignal, stream = true,
+          limit: { readonly max_tokens?: number; readonly max_completion_tokens?: number } = { max_tokens: 16 }) => {
           const work: Promise<unknown>[] = []
           retained.set(n, work)
           return worker.fetch(new Request(api + "/api/v1/chat/completions", {
             method: "POST", signal,
             headers: { origin: web, authorization: "Bearer " + owner.access, "content-type": "application/json", "idempotency-key": keyOf(n) },
             body: JSON.stringify({ model: "test-chat", messages: [{ role: "user", content: "Please say hello" }],
-              ...(capped ? { max_tokens: 16 } : {}), stream, ...(stream ? { stream_options: { include_usage: includeUsage } } : {}) }),
+              ...limit, stream, ...(stream ? { stream_options: { include_usage: includeUsage } } : {}) }),
           }), bindings, { waitUntil: (pending) => { work.push(pending) } })
         }
         const call = callUsing(env)
@@ -647,11 +668,53 @@ module node {
         const whole = await bound(10, false, undefined, false)
         const boundAnswer: unknown = await whole.json()
         const boundStream = await streamSummary(await bound(11, true))
-        const uncapped = await bound(12, false, undefined, false, false)
+        const uncapped = await bound(12, false, undefined, false, {})
         await uncapped.text()
         await Promise.all([...(retained.get(10) ?? []), ...(retained.get(11) ?? []), ...(retained.get(12) ?? [])])
         const boundHolds = (await ledger()).slice(settled.length)
+        const { official, proxy } = completionTransport
+        const reasoningModel = { ...staging.inference.models[0], upstreamModel: "o4-mini" }
+        const callsFor = (origin: string) => callUsing({ ...env, CLOUD_PROFILE: JSON.stringify({
+          ...profile,
+          environments: { ...profile.environments, staging: { ...staging, inference: {
+            providers: [{ id: "llm", baseUrl: origin + "/v1", apiKeyEnv: "LLM_API_KEY" }],
+            models: [reasoningModel],
+          } } },
+        }) })
+        const wire: unknown[] = []
+        completionTransport.install(async (input, init) => {
+          const outgoing = new Request(input, init)
+          const destination = new URL(outgoing.url)
+          if ((destination.origin !== official && destination.origin !== proxy) || destination.pathname !== "/v1/chat/completions")
+            throw new Error("Unexpected outgoing request in the completion-cap fixture")
+          const payload = await outgoing.json() as Record<string, unknown>
+          const hold = (await ledger()).find((row) => row.request === keyOf(13 + wire.length))
+          wire.push([destination.origin, payload.model, payload.max_tokens, payload.max_completion_tokens, hold?.phase, hold?.usageKey])
+          if (destination.origin === official && payload.max_tokens !== undefined)
+            return Response.json({ error: { code: "unsupported_parameter", param: "max_tokens" } }, { status: 400 })
+          return Response.json(wholeAnswer)
+        })
+        const completionResponses = []
+        try {
+          const direct = callsFor(official)
+          const compatible = callsFor(proxy)
+          const cases = [
+            [direct, { max_tokens: 16 }],
+            [direct, { max_completion_tokens: 17 }],
+            [direct, { max_tokens: 32, max_completion_tokens: 18 }],
+            [direct, {}],
+            [compatible, { max_tokens: 16 }],
+          ] as const
+          for (const [index, [send, limit]] of cases.entries()) {
+            const response = await send(13 + index, false, undefined, false, limit)
+            await response.text()
+            completionResponses.push(response.status)
+          }
+        } finally {
+          completionTransport.install()
+        }
         return {
+          openAiWire: { responses: completionResponses, wire },
           asked, notAsked, truncated, usedBeforeFailure, preHeader, hangingStatus: hanging.status,
           liveCompleteFrame: !first.done && partial.startsWith("data: ") && partial.endsWith("\n\n")
             && !second.done && new TextDecoder().decode(second.value).includes(replyText.slice(0, 2)),
@@ -683,11 +746,21 @@ module node {
 
 import { workerChatJourney } from node
 
-it.live(`Worker streams complete frames and settles the original hold, and a Workers AI call the caller left uncapped is sent the model's configured maximum (spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/services/inference.md, "A request is admitted only for a live caller under its plan limit, held under the policy's lane at its quote, and otherwise refused well formed"; spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported")`, () => effect {
+it.live(`Worker streams complete frames and settles the original hold, and a Workers AI call the caller left uncapped is sent the model's configured maximum (spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/services/inference.md, "A request is admitted only for a live caller under any applicable plan limit, held under the policy's lane at its quote, and otherwise refused well formed"; spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported")`, () => effect {
   const got = try tryPromise(() => workerChatJourney((profile, organization, databaseUrl) =>
     runPromise(Effect.provide(fundWorkerChat(profile, organization), storeLayer({ kind: "pg", url: databaseUrl })))))
   const answer = { status: 200, content: replyText, models: ["test-chat"], usage: 0, errors: 0, done: 1, terminal: true, complete: true }
   try check(() => assert.deepStrictEqual(got, {
+    openAiWire: {
+      responses: [200, 200, 200, 200, 200],
+      wire: [
+        ["https://api.openai.com", "o4-mini", undefined, 16, "dispatched", null],
+        ["https://api.openai.com", "o4-mini", undefined, 17, "dispatched", null],
+        ["https://api.openai.com", "o4-mini", undefined, 18, "dispatched", null],
+        ["https://api.openai.com", "o4-mini", undefined, undefined, "dispatched", null],
+        ["https://compatible.example.test", "o4-mini", 16, undefined, "dispatched", null],
+      ],
+    },
     asked: { ...answer, usage: 1 }, notAsked: answer, truncated: { ...answer, errors: 1 },
     usedBeforeFailure: { ...answer, errors: 1 }, preHeader: true, hangingStatus: 200, liveCompleteFrame: true, beforeCancel: true, beforeEarlyCancel: true, beforeWholeCancel: true, idleDispatched: true,
     holds: [

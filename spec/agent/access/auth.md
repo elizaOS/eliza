@@ -121,7 +121,8 @@ proof is for one launch, owner, chain family and operation. The verifier
 supplies the exact scope authenticated by the native signature. A missing or
 different scope refuses approval. Each proof is fresh for at most 30 seconds
 and consumed once across all operations of the launch. The verifier retains
-at most 32 live consumed request IDs. A refused proof cannot fill that set.
+at most 32 live consumed request IDs, and refuses another approval while 32
+are live. A refused proof cannot fill that set.
 
 ```quint
 type NativeWalletOperation = NativeExport | NativeImportPreview | NativeImportCommit | NativeImportCancel | NativeImportRecover

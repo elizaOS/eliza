@@ -117,8 +117,9 @@ signed-in account (the cloud backend) needs the account of the active device
 key (`../signIn/credential.md`); an expired key, a sign-out or
 a key whose sign-in answer named no user or organization withholds the
 launch as `Credential`. The service reports `Failed(Config)` or
-`Failed(Credential)` and spawns nothing; an own-key or keyless launch needs
-no signed-in account.
+`Failed(Credential)` and spawns nothing; for this configuration check, an
+own-key or keyless launch needs no signed-in account (while `lifecycle.md`
+still requires a held key before spawning).
 
 ```quint
 type AgentLaunch = { document: Launch::LaunchDocument, worker: RP::LaunchWorker }

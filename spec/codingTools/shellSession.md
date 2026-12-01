@@ -82,7 +82,7 @@ pure def advanceClock(s: ShellSession, delta: int): ShellSession = {
 
 ### Background shell sessions enforce concurrency caps and monotone incremental output polling
 
-This state machine models a single tracked background session slot (`bgActiveCount` in `{0, 1}`) under the per-conversation cap of 16 sessions. Starting requires the slot to be free and under the cap, output bytes accumulate while running, polling advances the cursor without skipping past total bytes, and exiting or killing releases the active session slot.
+This state machine models a single tracked background session slot (`bgActiveCount` in `{0, 1}`) under the per-conversation cap of 16 sessions. Starting requires the slot to be free and under the cap, each tracked output append adds 1 to 1,000 bytes while running (the shell clamps chunks to that range), polling from a valid offset advances the cursor to the total tracked output, and exiting or killing releases the active session slot.
 
 ```quint
 pure def canStartBackground(s: ShellSession): bool =
@@ -145,7 +145,7 @@ pure def lawConfirmedCheckedStdinIsWritten(forbidden: bool): bool =
 
 ### Leased output artifacts allow bounded paging until lease expiration
 
-Spilling large foreground command output registers an immutable byte artifact with a lease expiration. Paging reads are allowed only while the lease is unexpired, the offset lies within the artifact size, and the page limit is within the 20,000-character ceiling.
+Spilling large foreground command output registers an immutable byte artifact with a lease expiration. The model bounds tracked artifact sizes to 1 to 10,000 bytes (the shell projects larger artifacts and offsets into that window and clamps page limits to the 20,000-character ceiling). Paging reads are allowed only while the lease is unexpired, the offset lies within the artifact size, and the page limit is within the 20,000-character ceiling.
 
 ```quint
 pure def canCreateArtifact(s: ShellSession, artifactSize: int): bool =

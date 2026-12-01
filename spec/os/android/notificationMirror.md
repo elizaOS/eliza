@@ -200,7 +200,7 @@ pure def stepStaleCallbackChangesNothing(before: MirrorState, via: str, after: M
 pure def sometimesStaleCallbackWaits(s: MirrorState): bool = s.queue.some(c => c.generation < s.generation)
 ```
 
-### A secret notice is never shown or opened, and previews off hide the content
+### A secret notice's content is never shown or opened, and previews off hide the content
 
 A hidden row shows the app label and fixed hidden-content text and is marked
 redacted; it can still be dismissed if clearable. Open runs only an intent
@@ -226,7 +226,7 @@ History is separate consent. A record holds an ID, package, signing digest,
 label, times and Posted or Removed, never text, key or intent; it is
 encrypted in no-backup storage, and a deletion checks no file remains.
 
-### History is kept only with my consent while collecting, for selected apps, at most a hundred records
+### History is kept only with my consent while collection policy permits it, for selected apps, at most a hundred records
 
 ```quint
 pure val maxHistoryRecords = 100
@@ -273,7 +273,7 @@ pure def sometimesDeletionOwed(s: MirrorState): bool = s.historyFile == Undelete
 
 ### History opens only on my focused, unlocked request and shows only current-signer records from the last day
 
-An unresolved owner leaves encrypted history withheld. Reading prunes records older than a day, from the future, or of an app whose
+An unresolved owner leaves encrypted history withheld. Reading prunes records a day old or older, from the future, or of an app whose
 signer changed; the bridge returns only ID, app label, recorded time and
 state.
 

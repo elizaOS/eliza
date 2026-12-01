@@ -225,7 +225,7 @@ export interface Scratch {
   /** @throws {never} */
   tearCustody(): void;
   /** @throws {never} */
-  markDesk(mark: string): void;
+  writeDesk(contents: string): void;
   /** @throws {never} */
   deskText(): string;
   /** @throws {never} */
@@ -267,7 +267,7 @@ export function scratch(): Scratch {
       }
     },
     tearCustody: () => writeFileSync(join(directory, "wallet", "state", "custody"), "{"),
-    markDesk: (mark) => writeFileSync(desk, `${mark}\n{"waiting":[],"issued":0}`, { mode: 0o600 }),
+    writeDesk: (contents) => writeFileSync(desk, contents, { mode: 0o600 }),
     deskText: () => readFileSync(desk, "utf8"),
     dropDesk: () => rmSync(desk, { force: true }),
     remove: () => rmSync(directory, { recursive: true, force: true }),

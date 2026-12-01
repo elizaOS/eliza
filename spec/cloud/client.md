@@ -50,7 +50,7 @@ pure def lawAPathIsRefused(u: BaseUrl): bool = u.hasPath implies not(originAccep
 
 The client holds a getter, not a credential. Each call reads it once, just
 before sending, and sends `Authorization: Bearer <credential>`; a credential
-that os replaced is sent on the next call by the same client.
+that is replaced is sent on the next call by the same client.
 
 ```quint
 type HttpMethod = Get | Post | Patch | Delete
@@ -103,9 +103,11 @@ and confirmation use a signed session. Their handlers apply the
 or a recent step-up for later changes. A sign-in
 route marked `Public` carries its proof in the body (code, verifier,
 challenge or refresh token, or a device lease's refresh as its bearer).
-`Mail` is Google mail and calendar: it admits a session or the tablet's
-device lease and refuses the device key, so the native shell sends it with
-the lease's access token. `SessionFamily` is logout: the handler checks
+`Mail` covers Google mail and calendar read, status, and account routes: it
+admits a session or the tablet's device lease and refuses the device key, so
+the native shell sends it with the lease's access token (Google write routes,
+and reading a mail operation's state, require `Session`, while native connect
+and inbox arrival use `KeyOrSession`). `SessionFamily` is logout: the handler checks
 the presented access or refresh digest for the family it will end. The
 speech socket carries the session token in its `hello`. Routes the cloud
 calls itself, provider callbacks, the payment
@@ -161,7 +163,7 @@ pure val signInRoutes: List[DeviceRoute] = List(
   route(Post, api(List("app-auth", "mobile", "lease")), Public),
   route(Delete, api(List("app-auth", "mobile", "lease")), Public),
   route(Post, api(List("app-auth", "mobile", "renew")), Public),
-  route(Delete, api(List("api-keys", "current")), KeyOrSession))
+  keyed(Delete, api(List("api-keys", "current")), Set(renewedCredential)))
 pure val billingRoutes: List[DeviceRoute] = List(
   route(Get, api(List("subscriptions", "plans")), Public),
   route(Get, api(List("subscription", "entitlement-keys")), Public),
@@ -358,15 +360,20 @@ pure def lawRefreshLeadsExpiry(untilExpiry: Millis): bool =
 
 ### An account is usable when it is active, funded and its lane is open
 
-The device reads the billing snapshot (`GET /api/v1/billing/limits`) as this
-view. The account is usable for inference when it is Active and its
-inference lane (`./shared/metering`) is valid for inference and funds a
-1 µUSD quote. The optional `sponsoredInference: true` field denotes
-inference sponsorship. Speech sponsorship funds speech only. A free
-plan with credits is billed per request, and a paid plan from a
-subscription or a grant shows its key, with a warning while payment is
-late; a free plan with no credits needs a plan. An unread or unreadable
-snapshot admits nothing yet.
+The device reads the billing snapshot (`GET /api/v1/billing/limits`). The
+account is usable for inference when it is active and its inference lane
+(`./shared/metering`) is valid for inference and funds a 1 µUSD quote.
+The optional `complimentaryCompute` approval and `sponsoredInference: true`
+each select the sponsored inference lane. Speech sponsorship funds speech
+only.
+
+The view reports billing plan admission separately. A free plan uses credits
+for account-funded requests and reports `NeedsPlan` when the credit balance
+is zero or less. A paid subscription or grant shows its plan key, with a
+warning when subscription payment is late. An active account with
+complimentary approval can use inference even when its billing plan
+admission is `NeedsPlan`. Until a readable snapshot arrives, billing plan
+admission is unknown and the view does not report usable inference.
 
 ```quint
 type PlanSource = FromSubscription | FromGrant | FromFree

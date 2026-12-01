@@ -823,26 +823,88 @@ lemma KeyReportReceiptShape(answer: CloudAnswer, version: int)
   }
 }
 
-lemma CredentialChangedStateInvariants(s: CloudSpeech, version: int)
-  requires inv(s) && canCredentialChanged(s, version)
-  ensures alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(credentialChanged(s, version).state)
-  ensures alwaysOpenWorkUsesTheCurrentKey(credentialChanged(s, version).state)
-  ensures alwaysOnlyALiveSessionCaptures(credentialChanged(s, version).state)
-  ensures alwaysAReplyNeverPlaysAheadOfItsAudio(credentialChanged(s, version).state)
-  ensures alwaysAnEndingSaysWhetherAudioStarted(credentialChanged(s, version).state)
-  ensures alwaysADeviceEndIsAFailure(credentialChanged(s, version).state)
-  ensures stepTheSessionOpensInOrder(s, credentialChanged(s, version).state)
+lemma credentialChanged_ensures(s: CloudSpeech, version: int)
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysOpenWorkUsesTheCurrentKey(credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysOnlyALiveSessionCaptures(credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysAReplyNeverPlaysAheadOfItsAudio(credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysAnEndingSaysWhetherAudioStarted(credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysADeviceEndIsAFailure(credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysBatchRequestsAreDistinct(credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepARefusedKeyIsReportedOnceAndEndsItsRequest(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepTheSessionOpensInOrder(s, credentialChanged(s, version).state))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepOnlyTheCaptureATurnBeganInPublishesIt(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepAReplySettlesOnce(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepAnEndReleasesRevokesAndReportsOnce(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
+  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepABatchRequestSettlesOnce(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
 {
   hide *;
   reveal inv, canCredentialChanged, keyGone, isOpen;
-  var actual := credentialChanged(s, version);
-  var prior := s.batches;
-  var changed := seq(|prior|, i requires 0 <= i < |prior| => keyGone(prior[i]));
-  var ending := if s.audioStarted then FailedAfterAudio(core__capabilityRouting_Failure.AccountIneligible) else FailedBeforeAudio(core__capabilityRouting_Failure.AccountIneligible);
-  var closed := closeWith(ending, s, [], cloud__shared__types_WaitTime.NoWait);
-  assert actual.state == (if isOpen(s.phase) then closed.state else s).(credential := version, batches := changed) by {
-    reveal credentialChanged, failWith, closeWith;
+  if inv(s) && canCredentialChanged(s, version) {
+    var actual := credentialChanged(s, version);
+    var prior := s.batches;
+    var changed := seq(|prior|, i requires 0 <= i < |prior| => keyGone(prior[i]));
+    var waiting := ProofLib.Filter((b: BatchRequest) => b.verdict.BatchPending?, prior);
+    var receipts := seq(|waiting|, i requires 0 <= i < |waiting| => BatchSettled(waiting[i].requestId, keyGone(waiting[i]).verdict));
+    var ending := if s.audioStarted then FailedAfterAudio(core__capabilityRouting_Failure.AccountIneligible) else FailedBeforeAudio(core__capabilityRouting_Failure.AccountIneligible);
+    var closed := closeWith(ending, s, [], cloud__shared__types_WaitTime.NoWait);
+    var suffix := if isOpen(s.phase) then closed.out else [];
+    assert actual.state == (if isOpen(s.phase) then closed.state else s).(credential := version, batches := changed)
+      && actual.out == receipts + suffix by {
+      reveal credentialChanged, failWith, closeWith, ProofLib.Filter;
+    }
+    assert forall i :: 0 <= i < |prior| ==> changed[i].requestId == prior[i].requestId;
+    MappedBatchIdsStayDistinct(s, actual.state);
+    forall n | n in receipts
+      ensures n.BatchSettled?
+    {
+      var i :| 0 <= i < |receipts| && receipts[i] == n;
+    }
+    if isOpen(s.phase) {
+      assert actual.state.phase == closed.state.phase && actual.state.reply == closed.state.reply;
+      CloseSpeechReceipts(s, ending, "credentialChanged");
+      BatchPrefixKeepsSpeechReceipts(s, "credentialChanged", closed, actual, receipts);
+    } else {
+      assert actual.out == receipts;
+      assert stepARefusedKeyIsReportedOnceAndEndsItsRequest(s, "credentialChanged", actual.state, actual.out) by {
+        reveal keyReportVersion, stepARefusedKeyIsReportedOnceAndEndsItsRequest, ProofLib.Filter;
+        ProofLib.FilterNone((n: SpeechNotice) => (keyReportVersion(n) != -1), actual.out);
+      }
+      assert forall n :: n in actual.out ==> !isReplySettled(n) && failedBefore(n) == -1 by {
+        reveal isReplySettled, failedBefore;
+      }
+      assert !closing(s, actual.state) by { reveal closing; }
+      NoReplyOrSessionEndReceipt(s, "credentialChanged", actual.state, actual.out);
+    }
+    assert forall i :: 0 <= i < |receipts| ==> settledId(receipts[i]) == waiting[i].requestId by { reveal settledId; }
+    assert forall n :: n in suffix ==> settledId(n) == 0 && heardCapture(n) == -1 by {
+      reveal closeWith, noticeIf, settledId, heardCapture;
+    }
+    KeyChangeSettlesWaitingBatches(s, actual.state, waiting, receipts, suffix);
+    CredentialChangedStateInvariants(s, version, ending, closed, actual, receipts, suffix);
   }
+}
+
+lemma CredentialChangedStateInvariants(s: CloudSpeech, version: int, ending: Ending, closed: SpeechStep, actual: SpeechStep, receipts: seq<SpeechNotice>, suffix: seq<SpeechNotice>)
+  requires inv(s) && canCredentialChanged(s, version)
+  requires ending == (if s.audioStarted then FailedAfterAudio(core__capabilityRouting_Failure.AccountIneligible) else FailedBeforeAudio(core__capabilityRouting_Failure.AccountIneligible))
+  requires closed == closeWith(ending, s, [], cloud__shared__types_WaitTime.NoWait)
+  requires suffix == (if isOpen(s.phase) then closed.out else [])
+  requires actual.state == (if isOpen(s.phase) then closed.state else s).(credential := version, batches := seq(|s.batches|, i requires 0 <= i < |s.batches| => keyGone(s.batches[i])))
+  requires actual.out == receipts + suffix
+  requires forall n :: n in receipts ==> n.BatchSettled?
+  requires forall n :: n in suffix ==> heardCapture(n) == -1
+  ensures alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(actual.state)
+  ensures alwaysOpenWorkUsesTheCurrentKey(actual.state)
+  ensures alwaysOnlyALiveSessionCaptures(actual.state)
+  ensures alwaysAReplyNeverPlaysAheadOfItsAudio(actual.state)
+  ensures alwaysAnEndingSaysWhetherAudioStarted(actual.state)
+  ensures alwaysADeviceEndIsAFailure(actual.state)
+  ensures stepTheSessionOpensInOrder(s, actual.state)
+  ensures stepOnlyTheCaptureATurnBeganInPublishesIt(s, "credentialChanged", actual.state, actual.out)
+{
+  hide *;
+  reveal inv, canCredentialChanged, keyGone, isOpen;
   assert alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(actual.state) by {
     reveal closeWith, asksOf, waitedOf, alwaysConsentIsAskedAtMostTwiceWithinItsDeadline;
   }
@@ -864,68 +926,8 @@ lemma CredentialChangedStateInvariants(s: CloudSpeech, version: int)
   assert stepTheSessionOpensInOrder(s, actual.state) by {
     reveal closeWith, stepTheSessionOpensInOrder, openingRank;
   }
-}
-
-lemma credentialChanged_ensures(s: CloudSpeech, version: int)
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysOpenWorkUsesTheCurrentKey(credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysOnlyALiveSessionCaptures(credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysAReplyNeverPlaysAheadOfItsAudio(credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysAnEndingSaysWhetherAudioStarted(credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysADeviceEndIsAFailure(credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysBatchRequestsAreDistinct(credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepARefusedKeyIsReportedOnceAndEndsItsRequest(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepTheSessionOpensInOrder(s, credentialChanged(s, version).state))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepOnlyTheCaptureATurnBeganInPublishesIt(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepAReplySettlesOnce(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepAnEndReleasesRevokesAndReportsOnce(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
-  ensures (inv(s) ==> canCredentialChanged(s, version) ==> stepABatchRequestSettlesOnce(s, "credentialChanged", credentialChanged(s, version).state, credentialChanged(s, version).out))
-{
-  hide *;
-  reveal inv, canCredentialChanged, keyGone, isOpen, ProofLib.Filter;
-  if inv(s) && canCredentialChanged(s, version) {
-    CredentialChangedStateInvariants(s, version);
-    var actual := credentialChanged(s, version);
-    var prior := s.batches;
-    var changed := seq(|prior|, i requires 0 <= i < |prior| => keyGone(prior[i]));
-    var waiting := ProofLib.Filter((b: BatchRequest) => b.verdict.BatchPending?, prior);
-    var receipts := seq(|waiting|, i requires 0 <= i < |waiting| => BatchSettled(waiting[i].requestId, keyGone(waiting[i]).verdict));
-    var ending := if s.audioStarted then FailedAfterAudio(core__capabilityRouting_Failure.AccountIneligible) else FailedBeforeAudio(core__capabilityRouting_Failure.AccountIneligible);
-    var closed := closeWith(ending, s, [], cloud__shared__types_WaitTime.NoWait);
-    var suffix := if isOpen(s.phase) then closed.out else [];
-    assert actual.state == (if isOpen(s.phase) then closed.state else s).(credential := version, batches := changed)
-      && actual.out == receipts + suffix by {
-      reveal credentialChanged, failWith, closeWith;
-    }
-    assert forall i :: 0 <= i < |prior| ==> changed[i].requestId == prior[i].requestId;
-    MappedBatchIdsStayDistinct(s, actual.state);
-    forall n | n in receipts
-      ensures n.BatchSettled?
-    {
-      var i :| 0 <= i < |receipts| && receipts[i] == n;
-    }
-    if isOpen(s.phase) {
-      assert actual.state.phase == closed.state.phase && actual.state.reply == closed.state.reply;
-      CloseSpeechReceipts(s, ending, "credentialChanged");
-      BatchPrefixKeepsSpeechReceipts(s, "credentialChanged", closed, actual, receipts);
-    } else {
-      assert actual.out == receipts;
-      assert stepARefusedKeyIsReportedOnceAndEndsItsRequest(s, "credentialChanged", actual.state, actual.out) by {
-        reveal keyReportVersion, stepARefusedKeyIsReportedOnceAndEndsItsRequest;
-        ProofLib.FilterNone((n: SpeechNotice) => (keyReportVersion(n) != -1), actual.out);
-      }
-      assert forall n :: n in actual.out ==> !isReplySettled(n) && failedBefore(n) == -1 by {
-        reveal isReplySettled, failedBefore;
-      }
-      assert !closing(s, actual.state) by { reveal closing; }
-      NoReplyOrSessionEndReceipt(s, "credentialChanged", actual.state, actual.out);
-    }
-    assert forall i :: 0 <= i < |receipts| ==> settledId(receipts[i]) == waiting[i].requestId by { reveal settledId; }
-    assert forall n :: n in suffix ==> settledId(n) == 0 && heardCapture(n) == -1;
-    KeyChangeSettlesWaitingBatches(s, actual.state, waiting, receipts, suffix);
-    assert stepOnlyTheCaptureATurnBeganInPublishesIt(s, "credentialChanged", actual.state, actual.out) by {
-      reveal stepOnlyTheCaptureATurnBeganInPublishesIt, heardCapture;
-    }
+  assert stepOnlyTheCaptureATurnBeganInPublishesIt(s, "credentialChanged", actual.state, actual.out) by {
+    reveal stepOnlyTheCaptureATurnBeganInPublishesIt, heardCapture;
   }
 }
 

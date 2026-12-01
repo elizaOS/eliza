@@ -85,8 +85,8 @@ The credential follows the device route, never the page: a `Public` route
 is sent bare. `Session`, `SessionFamily`, `FreshSession` and `StepUp` use
 only the account session from reauthentication (at most an hour old,
 `./credential.md`), after one shared refresh when its access token has
-expired, and otherwise fail with `ReauthRequired`; a mail or calendar route
-uses the lease (the next rule); every other route carries the active device
+expired, and otherwise fail with `ReauthRequired`; a `Mail` route uses the
+lease (the next rule); every other route carries the active device
 key, or fails with `SignInRequired` when there is none. The key, the lease
 and the session token are attached natively and never reach the page.
 
@@ -119,16 +119,18 @@ pure def lawAKeyRouteWithoutAKeyIsNotSent(h: Holding, d: DeviceRoute): bool =
   (d.auth == KeyOrSession and h.key < 1) implies attachFor(h, d) == Refuse({ why: SignInRequired })
 ```
 
-### A mail or calendar route is sent only with the lease, never with the device key
+### A Mail route is sent only with the lease, never with the device key
 
 The agent holds the device key and reads untrusted mail, so the cloud
 refuses that key on its mail routes (`spec/cloud/identity/sessions.md`,
 `MailRoute`), and the device never sends it there. The mail routes are the
 device routes the cloud's client lists as `Mail` (`spec/cloud/client.md`):
-Google status, accounts, connect, disconnect, Gmail triage, search, read,
-history, thread, capabilities, drafts, draft, attachment and operations, and
-the calendar list, feed, event reads and event writes. They carry the lease's
-access token after one shared refresh when necessary (`./credential.md`).
+Google status and accounts, the Gmail reads (triage, search, read, history,
+thread, capabilities, drafts, draft and attachment), and the calendar list,
+feed and event read. These carry the lease's access token after one shared
+refresh when necessary (`./credential.md`). Google connect and disconnect,
+mail operations and calendar event writes are not mail routes: they take the
+account session, except the native connect, which takes the device key.
 A device with an active key and no lease gets `MailLeaseUpgradeRequired`.
 The native bridge returns `mail-lease-upgrade-required` before it sends the
 request. The host can offer the user a one-time sign-in to the same account.
