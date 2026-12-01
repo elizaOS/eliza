@@ -10,27 +10,37 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 public final class AgentNotices {
   private static final String TAG = "AgentNotices";
+  private static final Executor RETIREMENTS = Executors.newSingleThreadExecutor();
+
+  public interface Mounted { CompletionStage<Void> retire() throws Exception; }
 
   private AgentNotices() {}
 
-  public static AutoCloseable mount(Context context, Class<? extends Activity> tapComponent, String owner) throws IOException {
+  public static Mounted mount(Context context, Class<? extends Activity> tapComponent, String owner) throws IOException {
     Context app = context.getApplicationContext();
     NativeNotificationProjection projection = new NativeNotificationProjection(app.getNoBackupFilesDir().toPath().toRealPath(), owner,
       new NativeNotificationProjection.Shade() {
         @Override public boolean post(JSONObject notification) throws Exception { return NativeNotificationProjector.post(app, tapComponent, owner, notification); }
         @Override public void withdraw(String id) throws Exception { NativeNotificationProjector.withdraw(app, owner, id); }
         @Override public Set<String> shown() { return NativeNotificationProjector.shown(app, owner); }
+        @Override public void retire() throws Exception { NativeNotificationProjector.retireOwner(app, owner); }
       },
-      NativeNotificationProjector::syncDirectory, AGENT, Executors.newSingleThreadExecutor(),
+      NativeNotificationProjector::syncDirectory, AGENT, Executors.newSingleThreadExecutor(), RETIREMENTS,
       error -> Log.w(TAG, "Agent notices paused until the agent is ready again", error));
     AutoCloseable ready = AgentService.onReady(projection::connect);
-    return () -> { ready.close(); projection.close(); };
+    return () -> {
+      CompletionStage<Void> retired = projection.retire();
+      ready.close();
+      return retired;
+    };
   }
 
   private static final NativeNotificationProjection.Agent AGENT = new NativeNotificationProjection.Agent() {

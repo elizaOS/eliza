@@ -14,11 +14,14 @@ and live notice events through the native caller path of the agent service
 [agent channel](../agentService/channel.md)), never through the renderer.
 `NativeNotificationProjection` runs it: while the agent serves, it watches
 the notice stream, crawls the inbox from the journal's cursor, and posts
-and withdraws through the projector. Closing it waits for its work, drops
-what was queued and posts nothing more, so the host can then retire the
-owner. A host with the agent service mounts it once for the signed-in
-account (`AgentNotices.mount`). A tap opens only a view in core's closed
-link vocabulary ([native record](../../core/notifications/index.md)).
+and withdraws through the projector. A host with the agent service mounts
+it once for the signed-in account (`AgentNotices.mount`). On sign-out or
+an account change the host retires that mount. Retirement stops accepting
+new work immediately and clears that owner's shade and tap receipts after
+any presentation already in progress. The returned completion can settle
+while an earlier request to the agent is still waiting. The host waits for
+completion before mounting that same owner again. A tap opens only a view
+in core's closed link vocabulary ([native record](../../core/notifications/index.md)).
 
 The machine follows one notification through a baseline or catch-up crawl.
 A page is abstracted to the cursor it answers, the coordinate it closes

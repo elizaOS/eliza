@@ -5,8 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -20,10 +22,20 @@ public final class AgentNoticeProjectionTest {
     if (!value) throw new AssertionError("Check " + checks + ": " + label);
   }
 
+  private static final class Held {
+    final CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+    void untilReleased() throws Exception { entered.countDown(); await(release); }
+    void awaitEntry() throws Exception { await(entered); }
+    private static void await(CountDownLatch latch) throws Exception {
+      if (!latch.await(5, TimeUnit.SECONDS)) throw new AssertionError("Notice fixture did not reach its next step");
+    }
+  }
+
   static final class Agent implements NativeNotificationProjection.Agent {
     final List<JSONObject> rows = new ArrayList<>();
     final List<NativeNotificationProjection.Watcher> watchers = new ArrayList<>();
     int sequence;
+    Held nextPage;
 
     JSONObject notify(String title, String deepLink, String groupKey) throws Exception {
       JSONObject row = new JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("title", title).put("body", "lunch?")
@@ -56,6 +68,8 @@ public final class AgentNoticeProjectionTest {
     }
 
     @Override public NativeNotificationProjection.Answer page(String path) throws Exception {
+      Held held = nextPage;
+      if (held != null) { nextPage = null; held.untilReleased(); }
       java.util.Map<String, String> query = new java.util.HashMap<>();
       for (String pair : path.substring(path.indexOf('?') + 1).split("&")) query.put(pair.split("=")[0], pair.split("=")[1]);
       if (query.containsKey("nativeEpoch") && !EPOCH.equals(query.get("nativeEpoch"))) return new NativeNotificationProjection.Answer(409, "{}");
@@ -73,7 +87,11 @@ public final class AgentNoticeProjectionTest {
     final List<String> posted = new ArrayList<>();
     final List<String> withdrawn = new ArrayList<>();
     final java.util.Map<String, String> showing = new java.util.LinkedHashMap<>();
-    @Override public boolean post(JSONObject notification) {
+    Held nextPost;
+    int retirements;
+    @Override public boolean post(JSONObject notification) throws Exception {
+      Held held = nextPost;
+      if (held != null) { nextPost = null; held.untilReleased(); }
       posted.add(notification.getString("id") + " " + NativeNotificationRoute.view(notification.optString("deepLink", null)));
       showing.put(notification.optString("groupKey", notification.getString("id")), notification.getString("id"));
       return true;
@@ -83,10 +101,58 @@ public final class AgentNoticeProjectionTest {
       showing.values().remove(id);
     }
     @Override public java.util.Set<String> shown() { return new java.util.HashSet<>(showing.values()); }
+    @Override public void retire() { retirements++; showing.clear(); }
   }
 
   private static void settle(ExecutorService work) throws Exception {
     for (int round = 0; round < 3; round++) work.submit(() -> { }).get();
+  }
+
+  private enum BlockedWork { Page, Post }
+
+  private static void retirementRace(ExecutorService retirements, BlockedWork pending) throws Exception {
+    Path root = Files.createTempDirectory("agent-notices-retirement").toRealPath();
+    Agent agent = new Agent();
+    Shade shade = new Shade();
+    List<Exception> failures = new ArrayList<>();
+    ExecutorService work = Executors.newSingleThreadExecutor();
+    NativeNotificationProjection projection = new NativeNotificationProjection(root, OWNER, shade, directory -> { }, agent, work, retirements, failures::add);
+    Held held = new Held();
+    try {
+      agent.notify("Baseline", "/chat", "old");
+      projection.connect();
+      settle(work);
+      JSONObject visible = agent.notify("Current notice", "/chat", "visible");
+      agent.arrive(visible);
+      settle(work);
+      JSONObject arrival = agent.notify("Owner notice", "/telegram/chats/user:42", "owner");
+      if (pending == BlockedWork.Page) {
+        agent.nextPage = held;
+        projection.connect();
+      } else {
+        shade.nextPost = held;
+        agent.arrive(arrival);
+      }
+      held.awaitEntry();
+      agent.arrive(agent.notify("Queued notice", "/chat", "queued"));
+      var retired = projection.retire().toCompletableFuture();
+      var repeated = projection.retire().toCompletableFuture();
+      if (pending == BlockedWork.Page) {
+        retired.get(5, TimeUnit.SECONDS);
+        check(shade.shown().isEmpty() && !work.isTerminated(), "retirement clears the existing shade while the old page remains blocked");
+      } else {
+        check(!retired.isDone() && !repeated.isDone(), "retirement waits off the caller thread for a local post already in progress");
+      }
+      held.release.countDown();
+      repeated.get(5, TimeUnit.SECONDS);
+      check(work.awaitTermination(5, TimeUnit.SECONDS) && agent.watchers.isEmpty() && failures.isEmpty(), "retirement stops watching after blocked work returns");
+      check(shade.shown().isEmpty() && shade.retirements == 1 && shade.posted.size() == (pending == BlockedWork.Page ? 1 : 2),
+          "neither the stale response nor queued arrivals can reappear after retirement");
+    } finally {
+      held.release.countDown();
+      projection.retire();
+      work.shutdownNow();
+    }
   }
 
   public static void main(String[] args) throws Exception {
@@ -95,7 +161,8 @@ public final class AgentNoticeProjectionTest {
     Shade shade = new Shade();
     List<Exception> failures = new ArrayList<>();
     ExecutorService work = Executors.newSingleThreadExecutor();
-    NativeNotificationProjection projection = new NativeNotificationProjection(root, OWNER, shade, directory -> { }, agent, work, failures::add);
+    ExecutorService retirements = Executors.newSingleThreadExecutor();
+    NativeNotificationProjection projection = new NativeNotificationProjection(root, OWNER, shade, directory -> { }, agent, work, retirements, failures::add);
 
     JSONObject before = agent.notify("Old news", "/slack/conversations/T01ACME/C0GENERAL", "slack:T01ACME:C0GENERAL");
     projection.connect();
@@ -148,12 +215,18 @@ public final class AgentNoticeProjectionTest {
     check(shade.posted.size() == 7 && agent.watchers.size() == 1, "its late live frame never posts it twice, and a reconnect keeps one watch");
     check(failures.isEmpty() && before.getLong("nativeSequence") == 1, "nothing failed");
 
-    java.util.concurrent.CountDownLatch busy = new java.util.concurrent.CountDownLatch(1);
+    CountDownLatch busy = new CountDownLatch(1);
     work.execute(() -> { try { busy.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); } });
     agent.arrive(agent.notify("Dana", "/telegram/chats/user:9", "telegram:user:9"));
-    projection.close();
-    check(work.isTerminated() && agent.watchers.isEmpty() && shade.posted.size() == 7 && failures.isEmpty(),
-        "closing waits for the work, drops what was queued, posts nothing more and stops watching");
+    try {
+      projection.retire().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    } finally { busy.countDown(); }
+    check(work.awaitTermination(5, TimeUnit.SECONDS) && agent.watchers.isEmpty() && shade.posted.size() == 7 && failures.isEmpty()
+        && shade.shown().isEmpty(), "retirement drops queued work, clears the shade and stops the watch");
+    try {
+      retirementRace(retirements, BlockedWork.Page);
+      retirementRace(retirements, BlockedWork.Post);
+    } finally { retirements.shutdownNow(); }
     System.out.println("AgentNoticeProjectionTest checks: " + checks);
   }
 }
