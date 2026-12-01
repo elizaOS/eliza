@@ -1,0 +1,82 @@
+// spec/calendar/actions.md, "A calendar the active account does not list never narrows a read"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"
+import { assert, it } from "@effect/vitest"
+import { createCalendarApi } from "@elizaos/plugin-calendar-client"
+import type { CalendarHost } from "../src/plugin/host.vibe"
+import { calendarRoutes } from "../src/plugin/routes.vibe"
+
+it.effect("Calendar client percent-encodes query spaces and GET /next-context forwards calendarId (spec/calendar/actions.md, \"A calendar the active account does not list never narrows a read\")", () => effect {
+  const searched: Array<{ readonly calendarId?: string }> = []
+  const deletedTargets: Array<{ readonly url: string; readonly decoded: Record<string, string> }> = []
+  const now = Date.now()
+  const host = {
+    search: (input: { readonly timeMin: string; readonly timeMax: string; readonly calendarId?: string }) => effect {
+      searched.push(input.calendarId === undefined ? {} : { calendarId: input.calendarId })
+      const event = {
+        id: input.calendarId === "Team Calendar" ? "ev-team" : "ev-primary",
+        calendarId: input.calendarId ?? "primary",
+        title: input.calendarId === "Team Calendar" ? "Team Standup" : "Dentist",
+        description: "",
+        location: "",
+        startAt: new Date(now + 3_600_000).toISOString(),
+        endAt: new Date(now + 7_200_000).toISOString(),
+        isAllDay: false,
+        timeZone: "UTC",
+        status: "confirmed",
+        providerVersion: "v1",
+        attendees: [],
+      }
+      return {
+        events: [event],
+        sources: [input.calendarId ?? "primary"],
+        complete: true,
+        timeMin: input.timeMin,
+        timeMax: input.timeMax,
+      }
+    },
+  } as unknown as CalendarHost
+  const routes = calendarRoutes(async () => host)
+  const nextRoute = routes.find((route) => route.method === "GET" && route.path === "/api/lifeops/calendar/next-context")
+  const api = createCalendarApi(async <T>(path: string, init?: { readonly method?: string }): Promise<T> => {
+    const [, search = ""] = path.split("?")
+    const query = new Map(new URLSearchParams(search.replaceAll("+", "%2B")))
+    if (init?.method === "DELETE") {
+      deletedTargets.push({ url: path, decoded: Object.fromEntries(query.entries()) })
+      return { ok: true } as T
+    }
+    if (nextRoute === undefined) throw new Error("missing next-context route")
+    const reply = await nextRoute.handler({
+      parameters: new Map(),
+      query,
+      body: undefined,
+    })
+    return reply.body as T
+  })
+
+  const next = try tryPromise(() => api.getLifeOpsNextCalendarEventContext({ calendarId: "Team Calendar" }))
+  try tryPromise(() => api.deleteLifeOpsCalendarEvent("ev-1", {
+    calendarId: "Team Calendar",
+    expectedProviderVersion: "v1 2026",
+    idempotencyKey: "del 1",
+    cancellationMode: "organizer_cancel",
+  }))
+
+  assert.deepStrictEqual(
+    {
+      searched,
+      nextTitle: next.event?.title,
+      deleteContainsPlus: deletedTargets[0]?.url.includes("+"),
+      deleteDecoded: deletedTargets[0]?.decoded,
+    },
+    {
+      searched: [{ calendarId: "Team Calendar" }],
+      nextTitle: "Team Standup",
+      deleteContainsPlus: false,
+      deleteDecoded: {
+        calendarId: "Team Calendar",
+        expectedProviderVersion: "v1 2026",
+        idempotencyKey: "del 1",
+        cancellationMode: "organizer_cancel",
+      },
+    },
+  )
+})

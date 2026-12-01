@@ -95,10 +95,11 @@ export interface CalendarApi {
 const base = "/api/lifeops/calendar"
 
 function query(values: Readonly<Record<string, string | undefined>>): string {
-  const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(values)) if (value !== undefined) params.set(key, value)
-  const text = params.toString()
-  return text === "" ? "" : `?${text}`
+  const parts: string[] = []
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined) parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+  }
+  return parts.length === 0 ? "" : `?${parts.join("&")}`
 }
 
 async function required(value: string | undefined, sentence: string): Promise<string> {
