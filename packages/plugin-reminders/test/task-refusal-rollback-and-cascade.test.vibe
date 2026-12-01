@@ -1,0 +1,149 @@
+// spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import { assert, it } from "@effect/vitest"
+import type { ScheduledTaskView, VerbRequest } from "@elizaos/agent-host"
+import type { RemindersSnapshot } from "@elizaos/plugin-reminders-client"
+import { remindersRoutes } from "../src/agent.vibe"
+import { remindersBook, type ReminderTasks } from "../src/follow.vibe"
+import { manageReminders } from "../src/manage.vibe"
+import { remindersStore } from "../src/store.vibe"
+
+module node {
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string { return mkdtempSync(join(tmpdir(), "reminders-rollback-")) }
+  /** @throws {never} */
+  export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
+}
+import { forget, scratch } from node
+
+interface LockedScheduler {
+  readonly tasks: Map<string, ScheduledTaskView>
+  readonly refuseIds: Set<string>
+  readonly port: ReminderTasks
+}
+
+function lockedScheduler(): LockedScheduler {
+  const tasks = new Map<string, ScheduledTaskView>()
+  const refuseIds = new Set<string>()
+  const statusAfter = { Complete: "Completed", Dismiss: "Dismissed", Reopen: "Scheduled", SnoozeUntil: "Scheduled" } as const
+  const port: ReminderTasks = {
+    create: async (task) => {
+      const row: ScheduledTaskView = {
+        taskId: `task-${tasks.size + 1}`, kind: task.kind, ownerVisible: task.ownerVisible, promptInstructions: task.promptInstructions,
+        trigger: task.trigger, metadata: task.metadata ?? {}, status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
+      }
+      tasks.set(row.taskId, row)
+      return { kind: "created", task: row }
+    },
+    get: async (taskId) => tasks.get(taskId),
+    list: async () => [...tasks.values()],
+    applyVerb: async (taskId: string, request: VerbRequest) => {
+      const row = tasks.get(taskId)
+      if (row === undefined) return { kind: "notFound" }
+      if (refuseIds.has(taskId)) return { kind: "refused", reason: "NotApplicable" }
+      if (request.kind === "edit") {
+        const edited: ScheduledTaskView = {
+          ...row, ...(request.edit.trigger === undefined ? {} : { trigger: request.edit.trigger }),
+          ...(request.edit.promptInstructions === undefined ? {} : { promptInstructions: request.edit.promptInstructions }), revision: row.revision + 1,
+        }
+        tasks.set(taskId, edited)
+        return { kind: "applied", task: edited }
+      }
+      const tag = request.verb.tag
+      const status = Object.hasOwn(statusAfter, tag) ? statusAfter[tag as keyof typeof statusAfter] : row.status
+      const next: ScheduledTaskView = { ...row, status, revision: row.revision + 1 }
+      tasks.set(taskId, next)
+      return { kind: "applied", task: next }
+    },
+  }
+  return { tasks, refuseIds, port }
+}
+
+it.effect("Refused scheduled-task changes roll back reminder mutations and partial cascade deletes keep surviving reminders (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => {
+  const dir = scratch()
+  const now = Date.parse("2026-11-30T14:00:00.000Z")
+  const scheduled = lockedScheduler()
+  const store = remindersStore({ stateDirectory: dir, now: () => now })
+  const book = remindersBook({ store, tasks: () => scheduled.port, timeZone: "UTC" })
+  const routes = remindersRoutes(book)
+  const call = async (method: string, path: string, body?: unknown, query: Record<string, string> = {}) => {
+    const parts = path.split("/")
+    const route = routes.find((entry) => {
+      if (entry.method !== method) return false
+      const pattern = entry.path.split("/")
+      return pattern.length === parts.length && pattern.every((seg, i) => seg.startsWith("{") || seg === parts[i])
+    })
+    if (route === undefined) throw new Error(`missing route ${method} ${path}`)
+    const parameters = new Map<string, string>()
+    route.path.split("/").forEach((seg, i) => {
+      if (seg.startsWith("{") && seg.endsWith("}")) parameters.set(seg.slice(1, -1), parts[i] ?? "")
+    })
+    return route.handler({ parameters, query: new Map(Object.entries(query)), headers: new Map(), body, signal: new AbortController().signal })
+  }
+
+  return Effect.ensuring(effect {
+    const made = try tryPromise(() => call("POST", "/api/reminders/items", {
+      id: "rem-repeat", title: "Take meds", dueDate: "2026-12-01", dueMinute: 9 * 60, alertMinutes: 0, recurrence: "daily",
+      subtasks: [{ id: "sub-1", title: "Morning dose", done: true }],
+    }))
+    assert.strictEqual(made.status, 201)
+    const before = (try store.read()).items.find((entry) => entry.id === "rem-repeat")
+    assert.isDefined(before)
+    scheduled.refuseIds.add(before!.agentTaskId ?? "")
+
+    const completeReply = try tryPromise(() => call("POST", "/api/reminders/items/rem-repeat/complete"))
+    const afterComplete = (try store.read()).items.find((entry) => entry.id === "rem-repeat")
+
+    const patchReply = try tryPromise(() => call("PATCH", "/api/reminders/items/rem-repeat", { dueDate: "2026-12-05", title: "Changed" }))
+    const afterPatch = (try store.read()).items.find((entry) => entry.id === "rem-repeat")
+
+    const manageUpdate = try manageReminders(book, { parameters: { op: "update", id: "rem-repeat", dueDate: "2026-12-06", newTitle: "ManageChanged" } })
+    const afterManage = (try store.read()).items.find((entry) => entry.id === "rem-repeat")
+
+    try tryPromise(() => call("POST", "/api/reminders/lists", { id: "list-work", name: "Work" }))
+    try tryPromise(() => call("POST", "/api/reminders/items", { id: "rem-a", listId: "list-work", title: "Task A", dueDate: "2026-12-02", dueMinute: 10 * 60, alertMinutes: 0 }))
+    try tryPromise(() => call("POST", "/api/reminders/items", { id: "rem-b", listId: "list-work", title: "Task B", dueDate: "2026-12-03", dueMinute: 10 * 60, alertMinutes: 0 }))
+    const itemB = (try store.read()).items.find((entry) => entry.id === "rem-b")
+    scheduled.refuseIds.add(itemB?.agentTaskId ?? "")
+
+    const cascadeReply = try tryPromise(() => call("DELETE", "/api/reminders/lists/list-work", undefined, { mode: "cascade" }))
+    const readReply = try tryPromise(() => call("GET", "/api/reminders"))
+    const snapshot = readReply.body as RemindersSnapshot
+    const survivorA = snapshot.items.find((entry) => entry.id === "rem-a")
+
+    assert.deepStrictEqual(
+      {
+        completeStatus: completeReply.status,
+        afterCompleteDue: afterComplete?.dueDate,
+        afterCompleteSubtaskDone: afterComplete?.subtasks[0]?.done,
+        afterCompleteHistoryLen: afterComplete?.history?.length ?? 0,
+        patchStatus: patchReply.status,
+        afterPatchDue: afterPatch?.dueDate,
+        afterPatchTitle: afterPatch?.title,
+        manageUpdateSuccess: manageUpdate.success,
+        afterManageDue: afterManage?.dueDate,
+        afterManageTitle: afterManage?.title,
+        cascadeStatus: cascadeReply.status,
+        survivorAExists: survivorA !== undefined,
+        survivorATaskStatus: survivorA?.agentTaskId ? scheduled.tasks.get(survivorA.agentTaskId)?.status : null,
+      },
+      {
+        completeStatus: 409,
+        afterCompleteDue: "2026-12-01",
+        afterCompleteSubtaskDone: true,
+        afterCompleteHistoryLen: 0,
+        patchStatus: 409,
+        afterPatchDue: "2026-12-01",
+        afterPatchTitle: "Take meds",
+        manageUpdateSuccess: false,
+        afterManageDue: "2026-12-01",
+        afterManageTitle: "Take meds",
+        cascadeStatus: 409,
+        survivorAExists: true,
+        survivorATaskStatus: "Scheduled",
+      },
+    )
+  }, Effect.sync(() => forget(dir)))
+})

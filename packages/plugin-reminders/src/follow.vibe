@@ -55,6 +55,7 @@ effect function answered(tasks: ReminderTasks, taskId: string, request: VerbRequ
     if (result.kind === "notFound") return "gone" as const
     const task = try tryPromise(() => tasks.get(taskId))
     if (task === undefined || task.status === "Dismissed") return "gone" as const
+    if (request.kind === "edit" || request.verb.tag === "SnoozeUntil") return "refused" as const
     return task.status === restsAt ? "applied" as const : "refused" as const
   } catch () => "refused" as const
 }
@@ -109,6 +110,30 @@ export effect function followTask(book: Book, before: ReminderItem | undefined, 
     }
   }
   return { item: after, followed: true }
+}
+
+export effect function revertItem(book: Book, before: ReminderItem): ReminderItem!RemindersUnavailable {
+  return try book.store.change((document, now) => {
+    const deletedAgentTaskIds = before.agentTaskId === null
+      ? document.deletedAgentTaskIds ?? []
+      : (document.deletedAgentTaskIds ?? []).filter((id) => id !== before.agentTaskId)
+    return {
+      next: {
+        ...document,
+        version: document.version + 1,
+        updatedAtMs: now,
+        items: document.items.map((entry) => entry.id === before.id ? before : entry),
+        deletedAgentTaskIds,
+      },
+      value: before,
+    }
+  })
+}
+
+export effect function followOrRevert(book: Book, before: ReminderItem | undefined, after: ReminderItem | undefined): Followed!RemindersUnavailable {
+  const followed = try followTask(book, before, after)
+  if (followed.followed || before === undefined) return followed
+  return { item: try revertItem(book, before), followed: false }
 }
 
 export effect function detachCompletedTask(book: Book, before: ReminderItem): Followed!RemindersUnavailable {

@@ -4,7 +4,7 @@ import { scheduledTasksServiceType, showsApp, type AgentModule, type AgentPlugin
 import { NotificationService, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
 import { remindersContext, remindersRoutePrefix, type ReminderItem } from "@elizaos/plugin-reminders-client"
 import { civilDateIn, civilToEpochMs, completeItem, createItem, createList, deleteItem, isWeekend, listColorOf, listIconOf, priorityOf, recurrenceOf, restoreItem, updateList } from "./document.vibe"
-import { detachCompletedTask, followTask, patchItem, reconcile, remindersBook, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
+import { detachCompletedTask, followOrRevert, followTask, patchItem, reconcile, remindersBook, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import {
   count, decodeReminderItem, deleteListFollowing, dueDateOf, dueMinuteOf, dueSummary, flag, manageOps, manageReminders, overdue, paramsOf, rawText, subtasksOf, text, type Params,
 } from "./manage.vibe"
@@ -165,14 +165,14 @@ effect function patchRoute(book: Book, id: string, body: Params): Answer!Reminde
     notifiedAtMs: reschedule || body.notifiedAtMs === null ? null : count(body, "notifiedAtMs"),
   })
   if (updated === undefined) return missing("reminder_not_found")
-  return try taskAnswer(book, try followTask(book, before, updated))
+  return try taskAnswer(book, try followOrRevert(book, before, updated))
 }
 
 effect function reopenRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
   const before = try itemNamed(book, id)
   if (body.expectedRevision === undefined) {
     const reopened = try patchItem(book, id, { completed: false, completedAtMs: null })
-    return reopened === undefined ? missing("reminder_not_found") : try taskAnswer(book, try followTask(book, before, reopened))
+    return reopened === undefined ? missing("reminder_not_found") : try taskAnswer(book, try followOrRevert(book, before, reopened))
   }
   const expected = revisionOf(body)
   const dueDate = dueDateOf(body, try book.store.now(), book.timeZone)
@@ -211,7 +211,7 @@ effect function restoreRoute(book: Book, id: string, body: Params): Answer!Remin
   if (prior === undefined) return missing("reminder_not_found")
   const before = try itemNamed(book, id)
   const restored = try book.store.change((document, now) => restoreItem(document, now, prior))
-  return try taskAnswer(book, try followTask(book, before, restored))
+  return try taskAnswer(book, try followOrRevert(book, before, restored))
 }
 
 const idOf = (input: RouteInput) => input.parameters.get("id") ?? ""
@@ -282,7 +282,7 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       const completed = try book.store.change((document, now) => completeItem(document, now, idOf(input), book.timeZone))
       if (completed === undefined || before === undefined) return missing("reminder_not_found")
       try book.store.stash(before)
-      const followed = try followTask(book, before, completed.item)
+      const followed = try followOrRevert(book, before, completed.item)
       if (!followed.followed) return conflict("scheduled_task_kept")
       return try withSnapshot(book, 200, { item: followed.item, nextItem: completed.nextItem === null ? null : followed.item })
     }) },

@@ -6,7 +6,7 @@ import {
   addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList, isoOf, listColorOf, listIconOf,
   parseCivilDate, priorityOf, recurrenceOf, updateList, clamp,
 } from "./document.vibe"
-import { followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
+import { followOrRevert, followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { newId, type RemindersUnavailable } from "./store.vibe"
 
 export type Params = Readonly<Record<string, unknown>>
@@ -157,8 +157,16 @@ const refused = (message: string, data?: ActionResult["data"]): ActionResult => 
 
 export effect function deleteListFollowing(book: Book, listId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
   if (removal === "cascade" && listId !== defaultListId) {
+    const dismissed: ReminderItem[] = []
     for (const item of (try book.store.read()).items.filter((entry) => entry.listId === listId)) {
-      if (!(try followTask(book, item, undefined)).followed) return { removed: undefined, followed: false }
+      if (!(try followTask(book, item, undefined)).followed) {
+        for (const prev of dismissed) {
+          const detached = try patchItem(book, prev.id, { agentTaskId: null })
+          if (detached !== undefined) try followTask(book, undefined, detached)
+        }
+        return { removed: undefined, followed: false }
+      }
+      if (item.agentTaskId !== null) dismissed.push(item)
     }
   }
   const removed = try book.store.change((document, now) => deleteList(document, now, listId, removal === "cascade" ? "CascadeItems" : "ReassignItems"))
@@ -195,7 +203,7 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       const completed = try book.store.change((document, at) => completeItem(document, at, target.id, zone))
       if (completed === undefined) return refused("Reminder not found.")
       try book.store.stash(target)
-      const followed = try followTask(book, target, completed.item)
+      const followed = try followOrRevert(book, target, completed.item)
       if (!followed.followed) return kept("kept its scheduled task, so it will not stay completed.", followed)
       const item = followed.item ?? completed.item
       return completed.nextItem === null ? done(`Completed "${target.title}".`, item, { nextItem: null })
@@ -203,7 +211,7 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
     }
     case "reopen": {
       const reopened = try patchItem(book, target.id, { completed: false, completedAtMs: null })
-      const followed = try followTask(book, target, reopened)
+      const followed = try followOrRevert(book, target, reopened)
       return followed.followed ? done(`Reopened "${target.title}".`, followed.item) : kept("kept its completed scheduled task, so it will not stay reopened.", followed)
     }
     case "snooze": {
@@ -247,7 +255,7 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
         priority: priorityOf(params.priority), flagged: flag(params, "flagged"), listId: list?.id, subtasks: subtasksOf(params.subtasks),
       })
       if (updated === undefined) return refused("Reminder not found.")
-      const followed = try followTask(book, target, updated)
+      const followed = try followOrRevert(book, target, updated)
       return followed.followed ? done(`Updated reminder "${followed.item?.title ?? target.title}".`, followed.item) : kept("kept its scheduled task at the old time.", followed)
     }
   }
