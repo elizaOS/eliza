@@ -1,0 +1,99 @@
+// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/editor.md, "Story: Keep my draft through a restart"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
+import { afterEach, describe, expect, it } from "@effect/vitest"
+import { vi } from "vitest"
+import {
+  type KeptNumbers, type ShownRead, changeRequestComplete, civilDay, createChangeRequestsStore, createShownStore, decodeChangeRequest, feedParams,
+  localWallTime, numbersStartAt, numbersUnreadAt, readHolds, repeatText, shiftDays, wallDateTime,
+} from "../src/index.vibe"
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+const inZone = (zone: string) => {
+  vi.stubEnv("TZ", zone)
+}
+
+const event = (day: number, key: string, title: string, hour: number, overrides: Partial<ShownRead> = {}): ShownRead => ({
+  key, calendarId: "primary", title, place: "", notes: "", begin: wallDateTime(day, hour, 0), end: wallDateTime(day, hour + 1, 0),
+  allDay: false, recurring: false, repeat: "", link: "", video: "", people: [], answer: "NotInvited", answerable: false, managed: false,
+  series: "", editable: true, cancel: "OrganizerCancel", version: "1", ...overrides,
+})
+
+describe("The phone's days and the numbers its events keep", () => {
+  it(`See my days, and keep each event's number across a restart (spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"; spec/calendar/screen/deletions.md, "A restart pauses a deletion still in its window; the owner sends it or keeps the event")`, () => {
+    inZone("Europe/Berlin")
+    const now = Date.UTC(2026, 10, 24, 8)
+    const day = civilDay(now)
+    const kept: KeptNumbers[] = []
+    const first = createShownStore({ kept: numbersStartAt(undefined, now), keepNumbers: (numbers) => kept.push(numbers) })
+    const rows = first.keep("Google", day, [event(day, "standup", "Standup", 9), event(day + 1, "lunch", "Lunch", 12)], true)
+    expect(rows.map((row) => row.title)).toEqual(["Standup"])
+    expect(first.partial("Google")).toBe(true)
+    const standup = rows[0]?.id ?? 0
+    expect(first.mergeOne("Google", event(day, "standup", "Standup moved", 10)).id).toBe(standup)
+    expect([first.partial("Google"), first.all("Google").map((row) => row.title)]).toEqual([true, ["Standup moved", "Lunch"]])
+    expect(feedParams(day).timeZone).toBe("Europe/Berlin")
+    expect(readHolds(wallDateTime(day + 40, 9, 0), day)).toBe(true)
+
+    const restarted = createShownStore({ kept: numbersStartAt(kept.at(-1), now + 60_000), keepNumbers: (numbers) => kept.push(numbers) })
+    expect([restarted.known(standup), restarted.seenAt(standup)?.source]).toEqual([true, "Google"])
+    const again = restarted.keep("Google", day, [event(day, "standup", "Standup", 9), event(day, "retro", "Retro", 15)])
+    expect(again.find((row) => row.key === "standup")?.id).toBe(standup)
+    expect(again.find((row) => row.key === "retro")?.id).not.toBe(standup)
+
+    const unread = createShownStore({ kept: numbersUnreadAt(now + 120_000) })
+    expect([unread.known(standup), unread.forgets(standup)]).toEqual([false, false])
+    expect(unread.number("Google", "standup")).not.toBe(standup)
+
+    restarted.drop("Google")
+    expect([restarted.all("Google").length, restarted.lastSeen(standup), restarted.partial("Google"), restarted.known(standup)]).toEqual([0, undefined, false, true])
+  })
+
+  it(`A phone event that repeats is numbered per occurrence and says how it repeats (spec/calendar/screen/index.md, "Story: Look at an event")`, () => {
+    inZone("UTC")
+    const day = civilDay(Date.UTC(2026, 10, 23))
+    const store = createShownStore()
+    const weekly = { recurring: true, repeat: repeatText(["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"], true) }
+    const rows = store.keep("Phone", day, [event(day, "gym", "Gym", 7, weekly)])
+    const next = store.keep("Phone", day + 1, [event(day + 1, "gym", "Gym", 7, weekly)])
+    expect([rows[0]?.repeat, rows[0]?.id === next[0]?.id]).toEqual(["Repeats every weekday", false])
+    expect([repeatText(["RRULE:FREQ=MONTHLY;INTERVAL=2"], true), repeatText(["RRULE:FREQ=__proto__"], true), repeatText([], false)]).toEqual(["Repeats every 2 months", "Repeats", ""])
+  })
+})
+
+describe("The time a form sets on the phone's clock", () => {
+  it(`Set an event's time across a clock change (spec/calendar/screen/writing.md, "A missing or repeated wall time is refused, and nothing is saved")`, () => {
+    inZone("America/New_York")
+    const springForward = civilDay(new Date(2026, 2, 8, 12).getTime())
+    const fallBack = civilDay(new Date(2026, 10, 1, 12).getTime())
+    expect([localWallTime(springForward, 2, 30).kind, localWallTime(fallBack, 1, 30).kind, localWallTime(fallBack, 14, 15).kind]).toEqual(["WallMissing", "WallTwice", "WallExists"])
+    const before = wallDateTime(springForward - 1, 10, 30)
+    const shifted = shiftDays(before, 2)
+    const moved = new Date(shifted.ms)
+    expect([shifted.kind, moved.getHours(), moved.getMinutes(), civilDay(shifted.ms)]).toEqual(["WallExists", 10, 30, springForward + 1])
+  })
+})
+
+describe("The agent's change cards", () => {
+  it(`Approve only the change the agent made for the event as it is (spec/calendar/screen/agent.md, "A card is complete only with known fields, a valid time and, for a change, a verified target"; spec/calendar/screen/agent.md, "The agent proposes one change at a time, for the revision of the event it selected, and the card shows it")`, () => {
+    inZone("UTC")
+    const day = civilDay(Date.UTC(2026, 10, 24))
+    const lunch = createShownStore().keep("Google", day, [event(day, "lunch", "Lunch", 12, { version: "v1", answer: "AnswerAwaited", answerable: true, cancel: "DeclineInvitation" })])
+    const begin = lunch[0]?.begin ?? 0
+    const requests = createChangeRequestsStore()
+    const wire = (id: string, startAt: number, revision = "r1") => ({
+      id, revision, state: "pending", expiresAt: new Date(begin).toISOString(),
+      payload: { change: { action: "respond_invitation", account: "owner", scope: "instance", response: "accepted", target: { source: { calendarId: "primary" }, eventId: "lunch", startAt: new Date(startAt).toISOString(), expectedVersion: "v1" } } },
+    })
+    const matching = requests.fromWire(wire("req-1", begin), 0, begin - 60_000)
+    const moved = requests.fromWire(wire("req-2", begin + 3_600_000), 0, begin - 60_000)
+    const revised = requests.fromWire(wire("req-1", begin, "r2"), 0, begin - 60_000)
+    const late = requests.fromWire(wire("req-1", begin, "r2"), 0, begin)
+    expect([matching?.filing, matching?.reply, revised?.filing, revised?.changes, late?.state]).toEqual([1, "Going", 1, 1, "RequestExpired"])
+    expect([matching && changeRequestComplete(matching, lunch), moved && changeRequestComplete(moved, lunch), late && changeRequestComplete(late, lunch)]).toEqual([true, false, false])
+    expect(requests.fromWire({ ...wire("req-3", begin), state: "approved" }, 0)).toBeUndefined()
+    expect(decodeChangeRequest(JSON.stringify(matching))).toEqual(matching)
+    expect([decodeChangeRequest("not-json"), decodeChangeRequest(JSON.stringify({ filing: "bad" }))]).toEqual([undefined, undefined])
+  })
+})
