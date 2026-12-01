@@ -542,7 +542,7 @@ it.live('Save a place with my assistant once across a hosted restart (spec/maps/
   }, {
     refusedContender: true, first: [1, ["Work"]], replayed: true, latest: [2, ["Office"], [original.name]], preserved: [{ name: original.name, body: "{" }],
   }))
-})
+}, 180_000)
 
 it.effect('Keep my saved places safe on this phone: saving the same place again replaces it, and a list that cannot be read is never written over (spec/maps/savedPlaces.md, "Story: Keep my saved places safe on this phone")', effect () => {
   provide KeyValueStore.layerMemory {

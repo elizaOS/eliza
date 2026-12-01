@@ -52,11 +52,13 @@ is reported done only after it is committed against the revision it read;
 a repeat is reported as already saved, and a superseded repeat names the
 current label instead of claiming success. A hosted Maps module launched
 with durable agent state keeps each owner's places in one file under that
-state directory. The host's lifetime claim keeps two launches from writing
-the same state, and shutdown waits for an admitted write to settle. A
-commit replaces the file whole after flushing the staged data, and a file
-that cannot be read is never written over. A later write cleans up any
-abandoned stage for that owner.
+state directory. The owner's saved places and change history can use up to
+256 KiB of serialized data. A save that exceeds this limit reports full
+storage and leaves the file in place. The host's lifetime claim keeps two
+launches from writing the same state, and shutdown waits for an admitted
+write to settle. A commit flushes the staged data before it replaces the
+whole file. A file that cannot be read stays in place. A later write cleans
+up any abandoned stage for that owner.
 
 ```quint
 type SaveCourse = ApplySave | ReplaySave | RefuseKeyReuse | RefuseFull
