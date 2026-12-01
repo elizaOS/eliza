@@ -128,7 +128,7 @@ export function localVolume(root: string, name = "Internal storage") {
     }
 
     effect function placed(dest: string, source: string, directory: boolean): string!VolumeRefused {
-      const taken = (try children(dest)).entries.map((child) => child.name)
+      const taken = try mapError(fs.readDirectory(at(dest)), () => refused("failed", "The folder could not be read"))
       const free = freeName(baseName(source), taken, directory)
       if (free === undefined) throw refused("exists", "No free name")
       return joinPath(dest, free)
