@@ -1,0 +1,32 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/timers.md, "What a timer has left at a time is its end less that time while it runs, and what it kept otherwise"
+import { dueAtOf, type Alarms } from "../gen/clock__alarms.effect.vibe"
+import type { Timers } from "../gen/clock__timers.effect.vibe"
+import type { ClockSnapshot } from "./wire.vibe"
+
+export function ringingAlarm(alarms: Alarms): number {
+  return alarms.items.find((alarm) => alarm.phase === "Ringing")?.id ?? 0
+}
+
+export function ringingTimer(timers: Timers): number {
+  return timers.items.find((timer) => timer.status === "Ringing")?.id ?? 0
+}
+
+export type DeviceAlert =
+  | { readonly kind: "alarm"; readonly id: number; readonly at: number; readonly ringing: boolean; readonly snoozed: boolean; readonly title: string; readonly vibrate: boolean; readonly hour: number; readonly minute: number; readonly daysMask: number }
+  | { readonly kind: "timer"; readonly id: number; readonly at: number; readonly ringing: boolean; readonly title: string }
+
+export function deviceAlerts(snapshot: ClockSnapshot): DeviceAlert[] {
+  const alarms = snapshot.alarms.items.flatMap((alarm): DeviceAlert[] => {
+    const ringing = alarm.phase === "Ringing"
+    const at = ringing ? alarm.fireAt : dueAtOf(alarm)
+    return alarm.enabled && at > 0
+      ? [{ kind: "alarm", id: alarm.id, at, ringing, snoozed: alarm.phase === "Snoozed", title: alarm.label || "Alarm", vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask }]
+      : []
+  })
+  const timers = snapshot.timers.items.flatMap((timer): DeviceAlert[] => {
+    if (timer.status === "Running") return [{ kind: "timer", id: timer.id, at: timer.endAt, ringing: false, title: timer.label || "Timer" }]
+    if (timer.status === "Ringing") return [{ kind: "timer", id: timer.id, at: timer.ringStartedAt, ringing: true, title: timer.label || "Timer" }]
+    return []
+  })
+  return [...alarms, ...timers]
+}
