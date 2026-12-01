@@ -99,7 +99,7 @@ function spanDays(match: RegExpExecArray | null): number | undefined {
 
 function relativeDayOffset(text: string): number | undefined {
   const clock = compiled(clockMentionSource, "i")
-  const [clocked, other] = text.split(/[,;!?]/).filter((clause) => clock.test(clause))
+  const [clocked, other] = text.split(/[,;!?]|(?<!\b[ap]\.m)\.(?=\s|$)/).filter((clause) => clock.test(clause))
   const clockedDay = clocked === undefined || other !== undefined ? undefined : dayOffsetIn(clocked)
   return clockedDay ?? dayOffsetIn(text)
 }
