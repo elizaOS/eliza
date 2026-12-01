@@ -1,21 +1,26 @@
 package ai.eliza.plugins.notifications;
 
-/** Presentation-only notification routes. No producer URL, auth/runtime switch,
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/** Presentation-only notification routes: core's closed link vocabulary. No producer URL, auth/runtime switch,
  * nested command or mutable component crosses this closed navigation policy. */
 public final class NativeNotificationRoute {
+    private static final Set<String> FIXED_VIEWS = Set.of("/chat", "/automations", "/clock", "/notes", "/calendar", "/reminders", "/tasks", "/apps/tasks");
+    private static final String UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    private static final List<Pattern> MESSAGE_LINKS = List.of(
+            Pattern.compile("/slack/conversations/[TE][A-Z0-9]{1,31}/[CDG][A-Z0-9]{1,31}(/[0-9]{10}\\.[0-9]{6})?"),
+            Pattern.compile("/slack/drafts/slack-draft-" + UUID),
+            Pattern.compile("/telegram/chats/(user|chat|channel):[1-9][0-9]{0,15}"),
+            Pattern.compile("/telegram/proposals/[1-9][0-9]{0,15}"));
+
     public static String view(String deepLink) {
         if (deepLink == null) return null;
-        switch (deepLink) {
-            case "/chat": return "chat";
-            case "/automations": return "automations";
-            case "/clock": return "clock";
-            case "/notes": return "notes";
-            case "/calendar": return "calendar";
-            case "/reminders": return "reminders";
-            case "/tasks":
-            case "/apps/tasks": return "apps/tasks";
-            default: return null;
-        }
+        if ("/tasks".equals(deepLink)) return "apps/tasks";
+        if (FIXED_VIEWS.contains(deepLink)) return deepLink.substring(1);
+        for (Pattern link : MESSAGE_LINKS) if (link.matcher(deepLink).matches()) return deepLink.substring(1);
+        return null;
     }
 
     static String uri(String scheme, String deepLink, String notificationId, String conversationId, String messageId) {

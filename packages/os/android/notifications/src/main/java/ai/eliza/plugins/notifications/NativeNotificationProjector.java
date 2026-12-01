@@ -136,6 +136,15 @@ public final class NativeNotificationProjector {
         if (route != null) intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse(route));
         return true;
     }
+    public static void withdraw(Context context, String owner, String id) throws IOException {
+        if (!validOwner(owner) || !validId(id)) throw new SecurityException("Invalid notification withdrawal");
+        String key = owner + ":" + id.toLowerCase(java.util.Locale.ROOT);
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager != null) manager.cancel(TAG + key, 0);
+        if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).commit())
+            throw new IOException("Withdrawn notification tap could not be retired");
+    }
+
     /** Retire only this transport's exact owner scope, including NMS posts still pending visibility. */
     public static void retireOwner(Context context, String owner) throws IOException {
         if (!validOwner(owner)) throw new SecurityException("Invalid notification retirement owner");

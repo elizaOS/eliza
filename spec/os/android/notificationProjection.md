@@ -12,6 +12,12 @@ crawl, the live buffer, and the post receipts of the
 and live notice events through the native caller path of the agent service
 (`AgentService` request and subscription on the native route table,
 [agent channel](../agentService/channel.md)), never through the renderer.
+`NativeNotificationProjection` runs it: while the agent serves, it watches
+the notice stream, crawls the inbox from the journal's cursor, and posts
+and withdraws through the projector. A host with the agent service mounts
+it once for the signed-in account (`AgentNotices.mount`). A tap opens only
+a view in core's closed link vocabulary
+([native record](../../core/notifications/index.md)).
 
 The machine follows one notification through a baseline or catch-up crawl.
 A page is abstracted to the cursor it answers, the coordinate it closes
@@ -182,6 +188,30 @@ pure def sometimesOpenedWithStaleToken(n: NoticeProjection): bool = n.notice.pha
 pure def sometimesAskTapReleased(n: NoticeProjection): bool = n.notice.phase == NoticePosted and n.notice.tapToken == 0 and n.notice.tokenSerial > 0
 pure val weight_captureNoticeTap = 6
 pure val weight_consumeNoticeTap = 8
+```
+
+### A notice the agent marks read or removes leaves the shade
+
+A live change to a notice never posts. When it says the agent marked the
+notice read or removed it, as when the owner read that conversation
+elsewhere, the device withdraws the notice it posted for it and that
+notice's tap; a change that leaves the notice unread changes nothing. A
+newer notice of the same group replaces the one shown, so a conversation
+keeps one notice.
+
+```quint
+type LiveChange = NewNotice | ChangedUnread | ChangedRead | ChangedRemoved
+type ShadeEffect = ShadeKeeps | ShadeProjects | ShadeWithdraws
+pure val changeValues = Set(NewNotice, ChangedUnread, ChangedRead, ChangedRemoved)
+pure def shadeEffect(change: LiveChange): ShadeEffect = match change {
+  | NewNotice => ShadeProjects
+  | ChangedUnread => ShadeKeeps
+  | ChangedRead => ShadeWithdraws
+  | ChangedRemoved => ShadeWithdraws
+}
+pure def lawAChangeNeverPosts(change: LiveChange): bool = change != NewNotice implies shadeEffect(change) != ShadeProjects
+pure def lawAReadOrRemovedNoticeLeavesTheShade(change: LiveChange): bool =
+  (change == ChangedRead or change == ChangedRemoved) implies shadeEffect(change) == ShadeWithdraws
 ```
 
 ## Story: Keep an approval notice whose publication failed until it provably ended
