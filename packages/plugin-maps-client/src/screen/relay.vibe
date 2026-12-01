@@ -15,6 +15,7 @@ export interface MapsScreenOwner {
 type Needs = MapsScreenHost | Screen.Machine | Atlas
 
 const travels: Record<TravelMode, Travel> = { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" }
+const modes: Record<Travel, TravelMode> = { Drive: "drive", Walk: "walk", Bicycle: "bicycle", Transit: "transit" }
 
 const refusal = (message: string) => new DeviceNavigationFailure({ code: "MAPS_DEVICE_UNAVAILABLE", message })
 
@@ -41,7 +42,7 @@ effect function navigated(operation: DeviceNavigationOperation): MapsDeviceNavig
     const travel = travels[travelMode]
     const proposed = try screen.get()
     if (proposed.trip.travel !== travel && Screen.canChooseTravel(proposed, travel)) try told({ type: "chooseTravel", travel }, "Maps does not offer that way of travelling.")
-    return { state: "awaiting-confirmation", placeName: destination.name, travelMode }
+    return { state: "awaiting-confirmation", placeName: destination.name, travelMode: modes[(try screen.get()).trip.travel] }
   }
   if (operation.kind === "reroute") {
     const here = (try Atlas).snapshot().here
