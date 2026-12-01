@@ -29,6 +29,7 @@ module android {
     saves: number
     loseNextSave: boolean
     truncateNextList: boolean
+    truncateNextListKeep: boolean
     opened: string[]
     dispatched: string[]
   }
@@ -49,6 +50,7 @@ module android {
       saves: 0,
       loseNextSave: false,
       truncateNextList: false,
+      truncateNextListKeep: false,
       opened: [],
       dispatched: [],
     }
@@ -86,7 +88,9 @@ module android {
           return { status: "ready", calendars: [CALENDAR], events: [], truncated: true }
         }
         const events = phone.rows.filter((one) => one.event.begin < end && one.event.end > begin).map((one) => ({ ...one.event }))
-        return { status: "ready", calendars: [CALENDAR], events, truncated: false }
+        const truncated = phone.truncateNextListKeep
+        phone.truncateNextListKeep = false
+        return { status: "ready", calendars: [CALENDAR], events, truncated }
       },
       open: async ({ id }) => {
         phone.opened.push(id)
@@ -286,17 +290,33 @@ it.live("Change only the event I reviewed, under the current ticket, and block a
   const gateAfterRead = try promise(() => review.refresh())
   const retried = try promise(() => review.inspectUpdate())
   const settledAgain = try promise(() => review.save(retried.kind === "ready" ? retried.ticket : firstTicket, { ...fields, title: "Checked" }))
+  const finalTitle = phone.rows[0]?.event.title
 
   phone.unlocked = false
   const locked = try refusal(() => review.inspectUpdate())
   phone.unlocked = true
   const series = try promise(() => calendar.review(pick(phone, "2")).inspectUpdate())
 
+  const presentReview = try promise(() => review.inspectUpdate())
+  phone.loseNextSave = true
+  const lostBeforePresent = try promise(() => review.save(presentReview.kind === "ready" ? presentReview.ticket : firstTicket, { ...fields, title: "Renamed during refresh" }))
+  phone.truncateNextListKeep = true
+  const gateAfterPresent = try promise(() => review.refresh())
+  const rowAfterPresent = (try promise(() => review.state())).row.tag
+
+  const removalReview = try promise(() => review.inspectUpdate())
+  phone.loseNextSave = true
+  const lostBeforeRemoval = try promise(() => review.save(removalReview.kind === "ready" ? removalReview.ticket : firstTicket, { ...fields, title: "Removed before refresh" }))
+  phone.rows = phone.rows.filter((one) => one.event.id !== "1")
+  const gateAfterRemoval = try promise(() => review.refresh())
+  const rowAfterRemoval = (try promise(() => review.state())).row.tag
+
   try Effect.try(() => assert.deepStrictEqual(
     {
       first: first.kind, second: second.kind, retired, emptyTitle, applied, consumed, titleAfterApply,
       stale, staleWrote, titleAfterStale, afterPause,
-      lost, gateAfterLoss, blocked, gateAfterTruncated, rowAfterTruncated, gateAfterRead, settledAgain, finalTitle: phone.rows[0]?.event.title, locked, series,
+      lost, gateAfterLoss, blocked, gateAfterTruncated, rowAfterTruncated, gateAfterRead, settledAgain, finalTitle, locked, series,
+      lostBeforePresent, gateAfterPresent, rowAfterPresent, lostBeforeRemoval, gateAfterRemoval, rowAfterRemoval,
     },
     {
       first: "ready",
@@ -320,6 +340,12 @@ it.live("Change only the event I reviewed, under the current ticket, and block a
       finalTitle: "Checked",
       locked: "refused inspect HostNotReady",
       series: { kind: "editor" },
+      lostBeforePresent: "Uncertain",
+      gateAfterPresent: "WriteIdle",
+      rowAfterPresent: "RowLive",
+      lostBeforeRemoval: "Uncertain",
+      gateAfterRemoval: "WriteIdle",
+      rowAfterRemoval: "RowGone",
     },
   ))
 })
