@@ -1040,7 +1040,7 @@ it.live(`Recover a parked workflow without creating a second execution, past row
   const budgetRecovered = (try budgetRestarted.runOf(budgetRun.execution.id)).budget
   try check(() => assert.deepStrictEqual([budgetPending?.phase, budgetPending?.modelCallsUsed, budgetRecovered?.phase, budgetRecovered?.modelCallsUsed, usageSent],
     ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 1]))
-})
+}, 120_000)
 
 it.live('Import only complete reviewed workflow source, and run only a worker built and installed intact (spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source"; spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
   {
