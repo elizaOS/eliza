@@ -1,3 +1,4 @@
+#if os(iOS)
 import BackgroundTasks
 import CoreLocation
 import Foundation
@@ -306,3 +307,4 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
         }
     }
 }
+#endif

@@ -55,7 +55,7 @@ private final class LockedRecordCollector: @unchecked Sendable {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 @Generable
 private struct EnrichedMemoryCard {
     @Guide(description: "Crisp human-friendly title under 64 characters, never status-bar chrome or timestamps")
@@ -70,7 +70,7 @@ private struct EnrichedMemoryCard {
     var merchant: String
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 private struct SearchMemoryGraphTool: Tool {
     let name = "search_memory_graph"
     let description = "Search the user's private on-device iPhone screenshots, photos, visual tags, and Safari pages using hybrid keyword + semantic search."
@@ -96,7 +96,7 @@ private struct SearchMemoryGraphTool: Tool {
     }
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 private struct ReceiptSpendingTool: Tool {
     let name = "get_receipt_spending"
     let description = "Calculate total spending and list saved receipts from screenshots and photos, optionally filtered by merchant or brand."
@@ -131,7 +131,7 @@ private struct ReceiptSpendingTool: Tool {
     }
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 private struct UpcomingDeadlinesTool: Tool {
     let name = "get_upcoming_deadlines"
     let description = "List upcoming return windows, flights, boarding passes, reservations, and expiring deadlines."
@@ -155,7 +155,7 @@ private struct UpcomingDeadlinesTool: Tool {
     }
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 private struct SavedPlacesTool: Tool {
     let name = "get_saved_places"
     let description = "List saved restaurants, cafes, hotels, travel spots, and geo-tagged locations from the user's screenshots and photos."
@@ -189,7 +189,7 @@ private struct SavedPlacesTool: Tool {
 public enum OnDeviceIntelligence {
     public static var appleIntelligenceAvailable: Bool {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *) {
             return SystemLanguageModel.default.isAvailable
         }
         #endif
@@ -224,7 +224,7 @@ public enum OnDeviceIntelligence {
         )
 
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
             let promptText = """
             Summarize this captured iPhone content in 1 crisp sentence (max 140 chars).
             Keep exact merchant, place name, price, or deadline if present.
@@ -395,7 +395,7 @@ public enum OnDeviceIntelligence {
         let settings = AppGroupContainer.loadAISettings()
         if settings.mode == .onDevice {
             #if canImport(FoundationModels)
-            if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
                 let tools: [any Tool] = [
                     SearchMemoryGraphTool(database: database, collector: collector),
                     ReceiptSpendingTool(database: database, collector: collector),
@@ -486,7 +486,7 @@ public enum OnDeviceIntelligence {
         let settings = AppGroupContainer.loadAISettings()
         if settings.mode == .onDevice {
             #if canImport(FoundationModels)
-            if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
                 let tools: [any Tool] = [
                     SearchMemoryGraphTool(database: database, collector: collector),
                     ReceiptSpendingTool(database: database, collector: collector),
@@ -544,7 +544,7 @@ public enum OnDeviceIntelligence {
     /// Reports whether Apple FoundationModels on-device inference is currently available on this hardware.
     public static func modelAvailability() -> (available: Bool, engine: String, modelId: String) {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
             return (true, "Apple FoundationModels (On-Device)", "apple-foundation-models")
         }
         #endif
@@ -567,7 +567,7 @@ public enum OnDeviceIntelligence {
 
         let trimmedSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
             let session: LanguageModelSession = trimmedSystem.isEmpty
                 ? LanguageModelSession()
                 : LanguageModelSession(instructions: trimmedSystem)
@@ -687,7 +687,7 @@ public enum OnDeviceIntelligence {
         limit: Int = 15
     ) async -> Int {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
             let candidates = (try? await database.recordsNeedingAIEnrichment(limit: limit)) ?? []
             guard !candidates.isEmpty else { return 0 }
             var enrichedCount = 0
@@ -753,7 +753,7 @@ public enum OnDeviceIntelligence {
         switch settings.mode {
         case .onDevice:
             #if canImport(FoundationModels)
-            if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
                 if let text = try? await runAppleFoundationModel(instructions: instructions, prompt: prompt),
                    !text.isEmpty {
                     return (text, "Apple FoundationModels (On-Device)")
@@ -781,7 +781,7 @@ public enum OnDeviceIntelligence {
     }
 
     #if canImport(FoundationModels)
-    @available(iOS 26.0, *)
+    @available(iOS 26.0, macOS 26.0, *)
     private static func runAppleFoundationModel(instructions: String, prompt: String) async throws -> String {
         let session = LanguageModelSession(instructions: instructions)
         let response = try await session.respond(to: Prompt(prompt))

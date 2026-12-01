@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import UIKit
 import XCTest
@@ -322,3 +323,4 @@ final class PhotoGraphScannerAndCacheTests: XCTestCase {
         XCTAssertFalse(box.chunks.isEmpty)
     }
 }
+#endif

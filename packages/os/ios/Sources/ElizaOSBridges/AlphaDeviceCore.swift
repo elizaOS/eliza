@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import UIKit
 import ElizaMemoryGraphCore
@@ -57,3 +58,4 @@ public enum AlphaDeviceCore {
         ]
     }
 }
+#endif

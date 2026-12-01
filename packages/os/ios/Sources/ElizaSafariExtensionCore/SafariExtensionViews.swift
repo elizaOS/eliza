@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import ElizaMemoryGraphCore
 
@@ -391,3 +392,4 @@ public struct SafariSetupGuideSheet: View {
         .padding(.vertical, 4)
     }
 }
+#endif

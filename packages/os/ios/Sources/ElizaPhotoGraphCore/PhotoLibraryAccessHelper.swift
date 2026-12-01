@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Photos
 import PhotosUI
@@ -100,3 +101,4 @@ public enum PhotoLibraryAccessHelper {
         return true
     }
 }
+#endif

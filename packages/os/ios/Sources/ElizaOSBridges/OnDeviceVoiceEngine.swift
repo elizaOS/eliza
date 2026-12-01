@@ -200,6 +200,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         }
 
         do {
+            #if os(iOS)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(
                 .playAndRecord,
@@ -207,6 +208,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                 options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP, .duckOthers]
             )
             try session.setActive(true, options: .notifyOthersOnDeactivation)
+            #endif
             self.isPlaybackSessionActive = false
 
             let engine = AVAudioEngine()
@@ -487,6 +489,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         lastSpokenNormalized = norm.normalized
         lastSpokenWords = Set(norm.words)
 
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         let alreadyInPlayback = isPlaybackSessionActive
             && (synthesizer.isSpeaking || !activeUtterances.isEmpty)
@@ -502,6 +505,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
                 ElizaDiagnosticsLog.record("Voice TTS session warning: \(error.localizedDescription)")
             }
         }
+        #endif
 
         let utterance = AVSpeechUtterance(string: item.text)
         utterance.voice = preferredVoice ?? selectBestEnglishVoice()
@@ -620,9 +624,11 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate {
         let recordingId = "ios-rec-\(UUID().uuidString.prefix(10).lowercased())"
         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(recordingId).m4a")
         do {
+            #if os(iOS)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
+            #endif
             isPlaybackSessionActive = false
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),

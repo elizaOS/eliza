@@ -1,5 +1,6 @@
-import CryptoKit
 import Foundation
+#if os(iOS)
+import CryptoKit
 import ImageIO
 import Photos
 import UIKit
@@ -154,6 +155,8 @@ private final class LockedCGImageRequestState: @unchecked Sendable {
     }
 }
 
+#endif
+
 public enum ElizaDiagnosticsLog {
     private static let lock = NSLock()
     private static let maxBytes = 32 * 1024
@@ -189,6 +192,7 @@ public enum ElizaDiagnosticsLog {
     }
 }
 
+#if os(iOS)
 public final class AssetImageCache: @unchecked Sendable {
     public static let shared = AssetImageCache()
 
@@ -667,3 +671,4 @@ public final class AssetImageCache: @unchecked Sendable {
         }
     }
 }
+#endif

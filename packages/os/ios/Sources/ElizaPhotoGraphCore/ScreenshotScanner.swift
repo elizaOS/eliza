@@ -1,3 +1,4 @@
+#if os(iOS)
 import CryptoKit
 import Foundation
 import ImageIO
@@ -1546,3 +1547,4 @@ public actor ScreenshotScanner {
         }.value
     }
 }
+#endif

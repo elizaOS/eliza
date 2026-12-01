@@ -1,3 +1,4 @@
+#if os(iOS)
 import MapKit
 import Photos
 import PhotosUI
@@ -839,3 +840,4 @@ public struct PlacesAndDeadlinesView: View {
         deadlines = loadedDeadlines
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -1084,3 +1085,4 @@ public struct AIProviderSettingsView: View {
         .navigationTitle("AI & Privacy")
     }
 }
+#endif

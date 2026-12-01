@@ -1,3 +1,4 @@
+#if os(iOS)
 import AuthenticationServices
 import CryptoKit
 import Foundation
@@ -100,3 +101,4 @@ public final class ElizaSignInCore: NSObject, ASWebAuthenticationPresentationCon
             .replacingOccurrences(of: "=", with: "")
     }
 }
+#endif

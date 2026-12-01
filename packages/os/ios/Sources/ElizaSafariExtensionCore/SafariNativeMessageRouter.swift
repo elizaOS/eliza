@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import SafariServices
 import ElizaMemoryGraphCore
@@ -300,3 +301,4 @@ open class ElizaSafariWebExtensionHandlerBase: NSObject, NSExtensionRequestHandl
         }
     }
 }
+#endif
