@@ -317,9 +317,9 @@ function snoozeUntil(answer: ReminderAnswer, at: number, minuteOfDay: number, zo
   const minutes = answer.until === "tonight" ? minutesUntilTonight(minuteOfDay) : minutesUntilTomorrowMorning(minuteOfDay)
   const fallback = (Math.floor(at / 60_000) + minutes) * 60_000
   const date = civilDate(at, zone)
-  const target = answer.until === "tonight"
-    ? zonedInstant(minuteOfDay < 1200 ? date : nextCivilDate(date), "20:00", zone)
-    : zonedInstant(nextCivilDate(date), "08:00", zone)
+  const targetMinute = minuteOfDay + minutes
+  const targetDate = targetMinute < 1440 ? date : nextCivilDate(date)
+  const target = zonedInstant(targetDate, hhmm(targetMinute % 1440), zone)
   return target !== undefined && target > at ? target : fallback
 }
 
