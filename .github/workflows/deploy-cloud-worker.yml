@@ -247,6 +247,11 @@ jobs:
               if (routes.some(route => route.script === worker)) throw new Error("Private bootstrap cannot have any existing route")
             }
           } else {
+            const profile = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE).environments[stage]
+            const requiredFormats = profile.speech ? profile.speech.operations?.transcription : []
+            if (!Array.isArray(requiredFormats) || requiredFormats.some(format => format !== "pcm" && format !== "opus")) {
+              throw new Error("Declare the qualified transcription codecs (pcm or opus) in the protected " + stage + " profile")
+            }
             const deployments = (await cf(base + "deployments")).deployments.sort((a,b) => b.created_on.localeCompare(a.created_on))
             const active = deployments[0]?.versions
             if (active?.length !== 1 || active[0].percentage !== 100) throw new Error("Requalify the current v4 Worker speech binding")
@@ -254,8 +259,6 @@ jobs:
             const { resources } = await cf(base + "versions/" + version)
             if (!resources.bindings.some(b => b.name === "CARTESIA_API_KEY" && b.type === "secret_text")) throw new Error("Missing qualified Cartesia binding")
             const hyperdrive = resources.bindings.find(binding => binding.name === "HYPERDRIVE" && binding.type === "hyperdrive")?.id
-            const profile = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE).environments[stage]
-            const requiredFormats = profile.speech?.operations?.transcription ?? (profile.speech ? ["pcm", "opus"] : [])
             const branch = staging ? "staging" : "main"
             const name = `eliza-cloud-v4-${stage}-speech-binding`
             const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" })
