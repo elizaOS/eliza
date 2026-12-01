@@ -10,7 +10,6 @@ interface CandidateIdentity {
   readonly sourceFingerprint: string
   readonly targetFingerprint: string
   readonly appliedSha256: string
-  /** 0 when the phone recorded none; the successor of a finish must still be newer. */
   readonly appliedTimestamp: number
   readonly expiresAt: number
 }
