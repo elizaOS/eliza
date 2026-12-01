@@ -18,7 +18,7 @@ const productAction: Action = {
   }),
 };
 
-export const productPlugin = {
+const productPlugin = {
   name: "product-fixture",
   description: "A product plugin fixture: one action and one route of its own.",
   actions: [productAction],

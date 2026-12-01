@@ -48,6 +48,7 @@ module fake {
     readonly transport: TelegramTransport
     readonly rpc: RpcCallMiddleware
     readonly sent: { readonly chat: string; readonly text: string }[]
+    readonly sendRandomIds: readonly string[]
     readonly loggedOut: number
     readonly asked: Map<string, number>
     deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
@@ -152,6 +153,7 @@ module fake {
     const log: { readonly pts: number; readonly update: tl.TypeUpdate }[] = []
     const channelPts = new Map<number, number>()
     const sent: { chat: string; text: string }[] = []
+    const sendRandomIds: string[] = []
     const asked = new Map<string, number>()
     let pts = 10
     let loggedOut = 0
@@ -411,6 +413,7 @@ module fake {
           const chat = chatOf(key)
           if (chat === undefined && !people.some((p) => `user:${p.id}` === key)) return rpcError(400, "PEER_ID_INVALID")
           if (chat?.kind === "BroadcastChannel") return rpcError(403, "CHAT_WRITE_FORBIDDEN")
+          sendRandomIds.push(request.randomId.toString())
           const loss = loseAnswer
           loseAnswer = undefined
           if (loss === "without-message") return rpcError(400, "TIMEOUT")
@@ -489,7 +492,7 @@ module fake {
         packetCodec: () => new IntermediatePacketCodec(),
       },
       rpc: (ctx) => answer(ctx.request, ctx.manager),
-      sent, asked,
+      sent, sendRandomIds, asked,
       get loggedOut() { return loggedOut },
       deliver(key, text, options = {}) {
         const chat = chatOf(key)

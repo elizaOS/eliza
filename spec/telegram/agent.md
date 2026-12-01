@@ -94,6 +94,24 @@ pure def lawAReadOnlyChannelIsNeverProposed(id: int, chat: str, text: str): bool
   not(canPropose({ ...initial, signedIn: true }, id, chat, text, false, Agent))
 ```
 
+### A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped
+
+The notice names the proposal it opens and shows the first 200 characters
+of its text; a new proposal's notice replaces it. Approving or declining
+the proposal, or signing out, withdraws it. Proposals do not outlive the
+agent, so the agent withdraws the notice when it starts, and it numbers
+proposals from the time it started, so a notice an earlier run left never
+opens a later run's proposal.
+
+```quint
+pure def noticedProposal(s: AgentTelegram): int = if (s.review.showing) s.pending.id else 0
+pure def lawDecidingAProposalWithdrawsItsNotice(s: AgentTelegram, id: int, revision: int): bool =
+  noticedProposal(approve(s, id, revision, Owner).state) == 0 and noticedProposal(decline(s, id, Owner).state) == 0
+pure def lawSigningOutWithdrawsTheProposalNotice(s: AgentTelegram): bool = noticedProposal(sessionChanged(s, false, Agent)) == 0
+pure def lawANewProposalIsNoticed(s: AgentTelegram, id: int, chat: str, text: str): bool =
+  noticedProposal(propose(s, id, chat, text, true, Agent).state) == id
+```
+
 ### Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing
 
 ```quint

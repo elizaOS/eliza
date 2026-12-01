@@ -64,6 +64,10 @@ public final class NativeNotificationInbox {
     }
 
     public JSONObject acceptLive(JSONObject notification) throws Exception {
+        return acceptLive(notification, projector);
+    }
+
+    JSONObject acceptLive(JSONObject notification, Projector present) throws Exception {
         JSONObject copy = checked(notification);
         return locked(state -> {
             String id = copy.getString("id");
@@ -81,7 +85,7 @@ public final class NativeNotificationInbox {
                 buffered.put(id, copy); save(state);
                 return outcome(id, "buffered", false, false);
             }
-            project(state, copy);
+            project(state, copy, present);
             String phase = seen.getJSONObject(id).getString("phase");
             // A contiguous live arrival closes its own sequence, so the stream keeps compacting between pages.
             if (state.isNull("page") && !state.optBoolean("resetEpoch")) {
@@ -102,6 +106,10 @@ public final class NativeNotificationInbox {
     /** Only a fully validated, fully processed page closes its range. An incomplete
      * page closes through its last emitted row; only complete=true closes deleted tail gaps. */
     public boolean acceptPage(JSONObject envelope, JSONObject requestedCursor) throws Exception {
+        return acceptPage(envelope, requestedCursor, projector);
+    }
+
+    boolean acceptPage(JSONObject envelope, JSONObject requestedCursor, Projector presentRecord) throws Exception {
         JSONObject page = NativeNotificationWire.page(envelope, requestedCursor);
         return locked(state -> {
             JSONObject actual = cursor(state);
@@ -158,7 +166,7 @@ public final class NativeNotificationInbox {
                 }
                 if (!matched && !seen.has(id) && !state.getJSONObject("legacySeen").has(id)) {
                     if (initial) remember(state, item, "baseline");
-                    else project(state, item);
+                    else project(state, item, presentRecord);
                 }
             }
             boolean complete = page.getBoolean("complete");
@@ -183,7 +191,7 @@ public final class NativeNotificationInbox {
                     // range too: an original WS frame is not proof that a
                     // subsequently read/deleted notification is still present.
                     if (sequence > through) { needsNextFence = true; continue; }
-                    if (present) project(state, item);
+                    if (present) project(state, item, presentRecord);
                     buffered.remove(id); matches.remove(id); save(state);
                 }
                 state.put("initialized", true).put("baselineReady", !needsNextFence).put("page", JSONObject.NULL);
@@ -204,6 +212,10 @@ public final class NativeNotificationInbox {
         JSONObject result = new JSONObject().put("afterSequence", state.getLong("closedThroughSequence"));
         if (!state.isNull("nativeEpoch")) result.put("nativeEpoch", state.getString("nativeEpoch"));
         return result;
+    }
+
+    boolean matchesEpoch(String nativeEpoch) throws Exception {
+        return locked(state -> nativeEpoch.equals(state.optString("nativeEpoch")));
     }
 
     public JSONObject status() throws Exception {
@@ -229,13 +241,13 @@ public final class NativeNotificationInbox {
         });
     }
 
-    private void project(JSONObject state, JSONObject item) throws Exception {
+    private void project(JSONObject state, JSONObject item, Projector present) throws Exception {
         String id = item.getString("id");
         if (state.getJSONObject("seen").has(id) || state.getJSONObject("legacySeen").has(id)) return;
         if (ignored(item)) { remember(state, item, "ignored"); save(state); return; }
         remember(state, item, "dispatched"); save(state);
         boolean accepted;
-        try { authority.current(); accepted = projector.post(new JSONObject(item.toString())); }
+        try { authority.current(); accepted = present.post(new JSONObject(item.toString())); }
         catch (Exception error) {
             // error-policy:J1 the durable pre-effect marker survives a partial/ambiguous platform post.
             state.getJSONObject("seen").getJSONObject(id).put("phase", "unknown"); save(state); throw error;

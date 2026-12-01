@@ -1,0 +1,16 @@
+// spec/maps/screen/index.md, "The agent is told how its read ended: delivered, refused, or unknown when no answer can be trusted"
+
+export service MapsReads {
+  hold(ticket: number): void!!
+  release(ticket: number): void!!
+  holds(ticket: number): boolean!!
+}
+
+export const mapsReads = Layer.sync(MapsReads, () => {
+  const held = new Set<number>()
+  return {
+    hold: (ticket) => sync(() => { held.add(ticket) }),
+    release: (ticket) => sync(() => { held.delete(ticket) }),
+    holds: (ticket) => sync(() => held.has(ticket)),
+  }
+})

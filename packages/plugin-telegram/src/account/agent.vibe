@@ -1,7 +1,7 @@
-// spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"
+// spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type Provider, type ProviderResult } from "@elizaos/core"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
-import { canRunRead, initial as unasked, machineOver as agentOver, maxReadLimit, type Effect as AgentEffect, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
+import { canRunRead, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, type Effect as AgentEffect, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
 import type { TelegramAccount, TelegramAccountRefused } from "./service.vibe"
 
 export const telegramListChatsActionName = "TELEGRAM_LIST_CHATS"
@@ -24,12 +24,18 @@ export interface Decision {
 
 type SendReceipt = { readonly proposal: number; readonly message: number }
 
+export interface ProposalNotices {
+  show(proposal: Proposal): Promise<void>
+  withdraw(): Promise<void>
+}
+
 export interface TelegramAgent {
   pending(): Proposals!!
   propose(chat: string, text: string): Proposal!(ProposalRefused | TelegramAccountRefused)
   approve(id: number, revision: number): Decision!ProposalRefused
   decline(id: number): Decision!ProposalRefused
   read(tool: ReadTool, chat: string, limit: number, query: string): boolean!!
+  withdrawStaleNotice(): void!!
 }
 
 const serviceAccount = "user:777000"
@@ -39,14 +45,24 @@ export function scrubbed(message: TelegramMessage): TelegramMessage {
   return message.chat === serviceAccount || message.from === serviceAccount ? { ...message, text: withheld } : message
 }
 
-export effect function openTelegramAgent(account: TelegramAccount, publish: (event: AccountEvent) => void): TelegramAgent!! {
+export effect function openTelegramAgent(account: TelegramAccount, publish: (event: AccountEvent) => void, notices: ProposalNotices): TelegramAgent!! {
   const kept = try Ref.make(unasked)
   const agent = try agentOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const titles = try Ref.make<ReadonlyMap<number, string>>(new Map())
-  const nextId = try Ref.make(0)
+  const nextId = try Ref.make(try Clock.currentTimeMillis)
+  const noticed = try Ref.make(0)
+
+  effect function shade(): void!! {
+    const id = noticedProposal(try agent.get())
+    if ((try Ref.getAndSet(noticed, id)) === id) return
+    const shown = try proposal()
+    if (shown === undefined) tryPromise(() => notices.withdraw()) catch () => undefined
+    else tryPromise(() => notices.show(shown)) catch () => undefined
+  }
 
   try account.onSession(effect (signedIn) => {
     agent.send({ type: "sessionChanged", signedIn }, "Agent") catch () => undefined
+    try shade()
   })
 
   effect function told(id: number, told: Told): void!! {
@@ -114,22 +130,28 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
       const shown = try proposal()
       if (shown === undefined || acted.state.pending.id !== id) throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_REFUSED", message: "A Telegram send cannot be proposed now." })
       Effect.try(() => publish({ kind: "proposal", pending: shown })) catch () => undefined
+      try shade()
       return shown
     },
     effect approve(id, revision) {
       const acted = (agent.send({ type: "approve", id, revision }, "Owner") catch effect () => {
         throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
       })
+      try shade()
       return { id, told: try carry(acted.out) }
     },
     effect decline(id) {
       const acted = (agent.send({ type: "decline", id }, "Owner") catch effect () => {
         throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
       })
+      try shade()
       return { id, told: try carry(acted.out) }
     },
     effect read(tool, chat, limit, query) {
       return canRunRead(try agent.get(), tool, chat, limit, query, "Agent")
+    },
+    effect withdrawStaleNotice() {
+      if ((try Ref.get(noticed)) === 0) tryPromise(() => notices.withdraw()) catch () => undefined
     },
   }
 }

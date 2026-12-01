@@ -17,10 +17,12 @@ area's, given with each answer.
 ### The Trash holds whether the owner is looking at it and the app may read the storage, the items it lists, the job it is working on, the items waiting to go in, what is shown before erasing, and what was just deleted
 
 A listed item is named by the mark the phone gave it when it went in, the
-file it was, its name, its volume, and the time it is kept until. A job
-moves items in, brings entries back, or erases entries; it may carry the
-number of an agent's request the owner approved. The owner may mark several
-listed entries, by their marks, to bring back or erase together.
+file it was, its name, its volume, the time it is kept until, and whether
+its record could be read; an entry whose record could not be read names no
+file and no time, is never brought back, and is not dropped for its age.
+A job moves items in, brings entries back, or erases entries; it may carry
+the number of an agent's request the owner approved. The owner may mark
+several listed entries, by their marks, to bring back or erase together.
 
 ```quint
 import read as R from "../../core/read"
@@ -31,7 +33,7 @@ import shared as F from "./shared"
 
 type Actor = Owner | Phone
 type Kind = Binning | Restoring | Erasing
-type Entry = { mark: int, item: int, name: str, volume: int, until: int }
+type Entry = { mark: int, item: int, name: str, volume: int, until: int, unreadable: bool }
 type Job = { kind: Kind, items: List[int], entries: List[Entry], approval: int }
 type Trash = {
   open: bool, allowed: bool, listing: R::Read, entries: List[Entry], attempt: A::Attempt, job: Job, done: List[Entry],
@@ -77,17 +79,19 @@ pure val weight_finished = 4
 pure val nowValues = Set(0, 5, 10)
 pure val windowValues = Set(5)
 pure val itemsValues = Set(List(1), List(1, 2))
+pure val unreadableEntry = { mark: 6, item: 0, name: "unreadable", volume: 1, until: 0, unreadable: true }
 pure val entryValues =
-  Set({ mark: 1, item: 1, name: "a", volume: 1, until: 8 })
-    .union(Set({ mark: 2, item: 2, name: "b", volume: 2, until: 3 }))
+  Set({ mark: 1, item: 1, name: "a", volume: 1, until: 8, unreadable: false },
+    { mark: 2, item: 2, name: "b", volume: 2, until: 3, unreadable: false }, unreadableEntry)
 pure val resultsValues =
   Set(List())
-    .union(Set(List({ mark: 1, item: 1, name: "a", volume: 1, until: 8 })))
-    .union(Set(List({ mark: 4, item: 1, name: "a", volume: 1, until: 9 }, { mark: 5, item: 2, name: "b (2)", volume: 2, until: 9 })))
+    .union(Set(List({ mark: 1, item: 1, name: "a", volume: 1, until: 8, unreadable: false })))
+    .union(Set(List({ mark: 4, item: 1, name: "a", volume: 1, until: 9, unreadable: false }, { mark: 5, item: 2, name: "b (2)", volume: 2, until: 9, unreadable: false })))
+    .union(Set(List(unreadableEntry)))
 pure val rowsValues =
   Set(List())
-    .union(Set(List({ mark: 1, item: 1, name: "a", volume: 1, until: 8 }, { mark: 2, item: 2, name: "b", volume: 2, until: 3 })))
-    .union(Set(List({ mark: 3, item: 1, name: "a", volume: 1, until: 8 })))
+    .union(Set(List({ mark: 1, item: 1, name: "a", volume: 1, until: 8, unreadable: false }, { mark: 2, item: 2, name: "b", volume: 2, until: 3, unreadable: false })))
+    .union(Set(List({ mark: 3, item: 1, name: "a", volume: 1, until: 8, unreadable: false }, unreadableEntry)))
 ```
 
 ### A job takes the Trash: a read in progress is dropped, and the job is sent once under its own number
@@ -143,7 +147,7 @@ not, the Trash keeps only what the moment to undo needs.
 
 ```quint
 pure def asked(job: Job, e: Entry): bool =
-  if (job.kind == Binning) job.items.includes(e.item) else job.entries.some(x => x.mark == e.mark)
+  if (job.kind == Binning) not(e.unreadable) and job.items.includes(e.item) else job.entries.some(x => x.mark == e.mark)
 
 pure def canFinished(s: Trash, number: int, window: int, by: Actor): bool = by == Phone and A::canConclude(s.attempt, number) and window > 0
 
@@ -210,7 +214,7 @@ pure def stepNoJobFromAStaleList(before: Trash, via: str, after: Trash, out: Lis
 ```quint
 pure def canUndoDelete(s: Trash, now: int, by: Actor): bool =
   by == Owner and not(busy(s)) and U::canUndo(s.undo, now) and s.binned.length() > 0
-    and s.binned.every(e => s.entries.includes(e))
+    and s.binned.every(e => not(e.unreadable) and s.entries.includes(e))
 
 pure def undoDelete(s: Trash, now: int, by: Actor): Moved =
   take({ kind: Restoring, items: List(), entries: s.binned, approval: 0 }, { ...s, undo: U::undo(s.undo), binned: List() })
@@ -311,6 +315,9 @@ pure def alwaysAnUnseenTrashReadsNothing(s: Trash): bool =
 ### The list is read again when asked while the Trash is seen and free, and only its newest answer is taken
 
 Items past their time are erased by the phone and are not shown.
+If a record cannot be read, the owner sees its name and can erase it. The
+phone has no expiry or original file to show for that record, and cannot
+restore it. The other records stay available.
 
 ```quint
 pure def canRefresh(s: Trash, by: Actor): bool = seen(s) and not(busy(s))
@@ -322,7 +329,7 @@ pure def refresh(s: Trash, by: Actor): Moved =
 pure def canListed(s: Trash, ticket: int, by: Actor): bool = by == Phone and R::canAnswer(s.listing, ticket)
 
 pure def listed(s: Trash, ticket: int, ok: bool, rows: List[Entry], now: int, by: Actor): Trash =
-  val entries = if (ok) rows.select(e => e.until > now) else List()
+  val entries = if (ok) rows.select(e => e.unreadable or e.until > now) else List()
   { ...s, listing: R::answer(s.listing, ok), entries: entries,
     erasing: if (entries == s.entries) s.erasing else V::revise(s.erasing),
     details: if (entries.some(e => e.mark == s.details)) s.details else 0,
@@ -386,12 +393,12 @@ pure val keptDays = 30
 
 pure def keptUntil(deletedAt: int): int = deletedAt + keptDays * day
 
-pure def daysLeft(e: Entry, now: int): int = if (e.until <= now) 0 else (e.until - now + day - 1) / day
+pure def daysLeft(e: Entry, now: int): int = if (e.unreadable or e.until <= now) 0 else (e.until - now + day - 1) / day
 
 pure def lawDaysLeftCountDownFromThirty(deletedAt: int, now: int): bool =
   (now >= deletedAt) implies
-    (daysLeft({ mark: 1, item: 1, name: "a", volume: 1, until: keptUntil(deletedAt) }, now) >= 0
-      and daysLeft({ mark: 1, item: 1, name: "a", volume: 1, until: keptUntil(deletedAt) }, now) <= keptDays)
+    (daysLeft({ mark: 1, item: 1, name: "a", volume: 1, until: keptUntil(deletedAt), unreadable: false }, now) >= 0
+      and daysLeft({ mark: 1, item: 1, name: "a", volume: 1, until: keptUntil(deletedAt), unreadable: false }, now) <= keptDays)
 ```
 
 ### The owner marks listed entries, one by one or every one, and a mark lasts while its entry is listed and no job has started
@@ -431,8 +438,10 @@ The entry names its mark, so a file deleted again since is a different
 entry.
 
 ```quint
+pure def restorable(entry: Entry, now: int): bool = not(entry.unreadable) and now < entry.until
+
 pure def canRestore(s: Trash, entry: Entry, now: int, by: Actor): bool =
-  by == Owner and fresh(s) and s.entries.includes(entry) and now < entry.until
+  by == Owner and fresh(s) and s.entries.includes(entry) and restorable(entry, now)
 
 pure def restore(s: Trash, entry: Entry, now: int, by: Actor): Moved =
   take({ kind: Restoring, items: List(entry.item), entries: List(entry), approval: 0 }, s)
@@ -441,7 +450,7 @@ pure def restore(s: Trash, entry: Entry, now: int, by: Actor): Moved =
 ### The owner restores everything listed that is still kept, together, from a list read since the last job
 
 ```quint
-pure def keptAt(s: Trash, now: int): List[Entry] = s.entries.select(e => now < e.until)
+pure def keptAt(s: Trash, now: int): List[Entry] = s.entries.select(e => restorable(e, now))
 
 pure def canRestoreAll(s: Trash, now: int, by: Actor): bool = by == Owner and fresh(s) and keptAt(s, now).length() > 1
 
@@ -455,18 +464,20 @@ pure def sometimesEverythingIsComingBack(s: Trash): bool = busy(s) and s.job.kin
 
 ```quint
 pure def canRestoreMarked(s: Trash, now: int, by: Actor): bool =
-  by == Owner and fresh(s) and picks(s).some(e => now < e.until)
+  by == Owner and fresh(s) and picks(s).some(e => restorable(e, now))
 
 pure def restoreMarked(s: Trash, now: int, by: Actor): Moved =
-  val kept = picks(s).select(e => now < e.until)
+  val kept = picks(s).select(e => restorable(e, now))
   take({ kind: Restoring, items: kept.listMap(e => e.item), entries: kept, approval: 0 }, s)
 ```
 
 ### Only entries the Trash lists are brought back
 
+An entry whose record could not be read is never brought back.
+
 ```quint
 pure def stepOnlyListedEntriesAreRestored(before: Trash, after: Trash, out: List[Effect]): bool =
-  out.every(e => match e { | Restore(x) => x.entries.length() > 0 and x.entries.every(y => before.entries.includes(y)) | _ => true })
+  out.every(e => match e { | Restore(x) => x.entries.length() > 0 and x.entries.every(y => not(y.unreadable) and before.entries.includes(y)) | _ => true })
 ```
 
 ### While items are being brought back or erased, they stay listed until that job's answer

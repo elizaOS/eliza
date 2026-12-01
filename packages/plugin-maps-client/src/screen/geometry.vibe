@@ -1,0 +1,131 @@
+// spec/maps/screen/navigation.md, "A fix moves guidance only when it is precise, fresh and close: arrival within 25 meters, a turn passed within 40 meters or after two fixes beyond 60, the route left beyond 75"; spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
+
+export interface Point {
+  readonly lat: number
+  readonly lng: number
+}
+
+export interface RouteShape {
+  readonly line: readonly Point[]
+  readonly turns: readonly Point[]
+}
+
+export interface Measured {
+  readonly toStep: number
+  readonly beyond: number
+  readonly toRoute: number
+  readonly toEnd: number
+}
+
+const earth = 6_371_000
+const farAway = 1_000_000
+const radians = (micro: number) => (micro / 1e6) * (Math.PI / 180)
+
+export function normalizeLng(lng: number): number {
+  if (!Number.isFinite(lng)) return 0
+  let wrapped = ((lng + 180) % 360 + 360) % 360 - 180
+  if (wrapped === -180 && lng > 0) wrapped = 180
+  return wrapped || 0
+}
+
+function local(origin: Point, p: Point): readonly [number, number] {
+  let dlng = p.lng - origin.lng
+  if (dlng > 180_000_000) dlng -= 360_000_000
+  else if (dlng < -180_000_000) dlng += 360_000_000
+  return [radians(dlng) * Math.cos(radians(origin.lat)) * earth, radians(p.lat - origin.lat) * earth]
+}
+
+export function meters(a: Point, b: Point): number {
+  const [x, y] = local(a, b)
+  return Math.round(Math.hypot(x, y))
+}
+
+function toSegment(p: Point, a: Point, b: Point): { readonly away: number; readonly along: number } {
+  const [bx, by] = local(a, b)
+  const [px, py] = local(a, p)
+  const length = Math.hypot(bx, by)
+  const t = length === 0 ? 0 : Math.max(0, Math.min(1, (px * bx + py * by) / (length * length)))
+  return { away: Math.hypot(px - t * bx, py - t * by), along: t * length }
+}
+
+export function toLine(p: Point, line: readonly Point[]): number {
+  const first = line[0]
+  if (first === undefined) return farAway
+  if (line.length === 1) return meters(p, first)
+  let nearest = Number.POSITIVE_INFINITY
+  for (let at = 1; at < line.length; at++) {
+    const start = line[at - 1]
+    const end = line[at]
+    if (start !== undefined && end !== undefined) nearest = Math.min(nearest, toSegment(p, start, end).away)
+  }
+  return Math.round(nearest)
+}
+
+export function measured(p: Point, shape: RouteShape, step: number): Measured {
+  const end = shape.line.at(-1)
+  if (end === undefined) return { toStep: farAway, beyond: 0, toRoute: farAway, toEnd: farAway }
+  const prev = shape.turns[step]
+  const ahead = shape.turns[step + 1] ?? end
+  const after = shape.turns[step + 2] ?? end
+  const nextLeg = toSegment(p, ahead, after)
+  const onNextLeg = nextLeg.along > 0 && (prev === undefined || nextLeg.away <= toSegment(p, prev, ahead).away)
+  return { toStep: meters(p, ahead), beyond: onNextLeg ? Math.round(nextLeg.along) : 0, toRoute: toLine(p, shape.line), toEnd: meters(p, end) }
+}
+
+export function pointIn(text: string): Point | undefined {
+  const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text)
+  if (found === null) return undefined
+  const lat = Number(found[1])
+  const lng = Number(found[2])
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined
+  return { lat: Math.round(lat * 1e6) || 0, lng: Math.round(lng * 1e6) || 0 }
+}
+
+export function coordinateOf(p: Point): { readonly latitude: number; readonly longitude: number } {
+  return { latitude: p.lat / 1e6, longitude: p.lng / 1e6 }
+}
+
+export function pointOf(c: { readonly latitude: number; readonly longitude: number }): Point {
+  const lat = Math.max(-90, Math.min(90, Number.isFinite(c.latitude) ? c.latitude : 0))
+  const lng = normalizeLng(c.longitude)
+  return { lat: Math.round(lat * 1e6) || 0, lng: Math.round(lng * 1e6) || 0 }
+}
+
+export function degreesOf(p: Point): { readonly lat: number; readonly lng: number } {
+  return { lat: p.lat / 1e6, lng: p.lng / 1e6 }
+}
+
+export interface MapView {
+  readonly north: number
+  readonly south: number
+  readonly east: number
+  readonly west: number
+  readonly zoom: number
+}
+
+export function normalizedView(view: MapView): MapView {
+  return {
+    north: Math.max(-90, Math.min(90, view.north)),
+    south: Math.max(-90, Math.min(90, view.south)),
+    east: normalizeLng(view.east),
+    west: normalizeLng(view.west),
+    zoom: view.zoom,
+  }
+}
+
+export function creditedArea(raw: MapView): MapView {
+  const view = normalizedView(raw)
+  const tall = Math.max(0, view.north - view.south)
+  const wide = view.east >= view.west ? view.east - view.west : (360 - view.west) + view.east
+  const wraps = view.east < view.west || wide * 3 >= 360
+  return {
+    north: Math.min(90, view.north + tall), south: Math.max(-90, view.south - tall),
+    east: wraps ? 180 : Math.min(180, view.east + wide), west: wraps ? -180 : Math.max(-180, view.west - wide), zoom: view.zoom,
+  }
+}
+
+export function viewWithin(rawView: MapView, area: MapView): boolean {
+  const view = normalizedView(rawView)
+  return view.zoom === area.zoom && view.north <= area.north && view.south >= area.south
+    && (area.west === -180 && area.east === 180 || (view.east >= view.west && view.east <= area.east && view.west >= area.west))
+}

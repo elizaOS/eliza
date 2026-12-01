@@ -6,6 +6,7 @@ import { type Filter, type Where, everything, inDates, ofKind } from "../../gen/
 import { type Item, type Kind, fitsKind } from "../../gen/files__screen__shared.effect.vibe"
 import * as Bin from "../../gen/files__screen__trash.effect.vibe"
 import { groupByFolder, joinPath, parentOf, validPath } from "../storage/model.vibe"
+import { newerFirst } from "../storage/trash-journal.vibe"
 import { FilesAnswers, type FilesReceipt, type ReviewedBatch } from "./answers.vibe"
 import { FileHandles, type FileSpot } from "./handles.vibe"
 import { FilesScreenHost, FilesUnreachable, storageCall } from "./host.vibe"
@@ -405,18 +406,32 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
       const item = items[0]
       const at = item === undefined ? Option.none<FileSpot>() : try spotOf(item.id)
       if (item === undefined || Option.isNone(at)) return { type: "finished", ticket, done, failed: items.map((one) => one.id) }
-      if (folder === 0) {
-        const { volume, path } = at.value
-        const read = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path: parentOf(path) }))
-        const entry = read.status === "ready" ? read.entries?.find((one) => one.path === path) : undefined
-        const active = try (try Browser.Machine).get()
-        if (entry === undefined || entry.directory || entry.name !== item.name || Math.trunc(entry.modified) !== item.revision
-          || Math.trunc(entry.size) !== item.bytes || !active.open || !Browser.allowed(active) || active.change.attempt.id !== ticket
-          || !(try host.filesShown()) || !(try host.pageShown()))
-          return { type: "finished", ticket, done, failed: [item.id] }
+      const { volume, path } = at.value
+      const parent = parentOf(path)
+      const expected = joinPath(parent, name)
+      const browser = try Browser.Machine
+      const current = effect {
+        const active = try browser.get()
+        return active.open && Browser.allowed(active) && !active.trash && active.change.attempt.id === ticket
+          && active.change.attempt.outcome === "Sent" && (folder === 0 || Browser.here(active) === folder)
+          && (try host.filesShown()) && (try host.pageShown())
       }
-      const reply = try storageCall("storageRename", (plugin) => plugin.storageRename({ volume: at.value.volume, path: at.value.path, name }))
-      return { type: "finished", ticket, done: reply.status === "ready" ? [item.id] : [], failed: reply.status === "ready" ? [] : [item.id] }
+      const requested = effect {
+        if (!(try current)) return "Refused" as const
+        const read = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: parent })) catch () => undefined
+        const entry = read?.status === "ready" ? read.entries?.find((one) => one.path === path) : undefined
+        if (entry === undefined || entry.directory !== (item.kind === "Folder") || (folder === 0 && entry.directory)
+          || entry.name !== item.name || Math.max(0, Math.trunc(entry.modified)) !== item.revision
+          || (!entry.directory && Math.max(0, Math.trunc(entry.size)) !== item.bytes) || !(try current)) return "Refused" as const
+        const reply = storageCall("storageRename", (plugin) => plugin.storageRename({ volume, path, name })) catch () => undefined
+        if (reply === undefined) return "Unknown" as const
+        if (reply.status !== "ready") return "Refused" as const
+        return reply.path === expected ? { path: reply.path } : "Unknown" as const
+      }
+      const handles = try FileHandles
+      const result = try handles.rename(item.id, at.value, Effect.provideService(requested, FilesScreenHost, host))
+      if (result === "Unknown") return unknown
+      return { type: "finished", ticket, done: result === "Renamed" ? [item.id] : [], failed: result === "Refused" ? [item.id] : [] }
     }
     const into = try spotOf(dest)
     if (Option.isNone(into)) return { type: "finished", ticket, done, failed: items.map((one) => one.id) }
@@ -537,6 +552,7 @@ effect function volumesOf(): string[]!!FilesScreenHost {
   return named.length === 0 ? [primary] : named
 }
 
+// spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileHandles | FilesTrashFacts) {
   const numbered = try FileHandles
   const read: { volume: string; item: TrashEntry }[] = []
@@ -545,9 +561,9 @@ effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileH
     if (reply.status !== "ready") throw new FilesUnreachable({ method: "storageTrashList", cause: reply.status })
     for (const item of reply.items ?? []) read.push({ volume, item })
   }
-  read.sort((a, b) => b.item.deletedAt - a.item.deletedAt)
+  read.sort((a, b) => newerFirst(a.item, b.item))
   const handles = try numbered.many(read.flatMap(({ volume, item }) => [
-    { volume, path: trashPath(item.id) }, { volume, path: joinPath(item.origin, item.name) }, { volume, path: "" },
+    { volume, path: trashPath(item.id) }, { volume, path: item.unreadable ? "" : joinPath(item.origin, item.name) }, { volume, path: "" },
   ]))
   const entries: Bin.Entry[] = []
   const facts = new Map<number, TrashItemFacts>()
@@ -556,9 +572,13 @@ effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileH
     const id = handles[at * 3 + 1]
     const root = handles[at * 3 + 2]
     if (mark === undefined || id === undefined || root === undefined) continue
+    if (item.unreadable) {
+      entries.push({ mark, item: 0, name: item.name, volume: root, until: 0, unreadable: true })
+      continue
+    }
     const label = Option.getOrElse(try numbered.label(root), () => volume === primary ? "Internal storage" : "Storage")
     const location = [label, ...item.origin.split("/").filter((one) => one !== "")].join(" › ")
-    entries.push({ mark, item: id, name: item.name, volume: root, until: Bin.keptUntil(Math.max(0, Math.trunc(item.deletedAt))) })
+    entries.push({ mark, item: id, name: item.name, volume: root, until: Bin.keptUntil(Math.max(0, Math.trunc(item.deletedAt))), unreadable: false })
     facts.set(mark, { location, directory: item.directory, mimeType: item.mimeType, bytes: Math.max(0, Math.trunc(item.size)) })
   }
   try (try FilesTrashFacts).hold(facts)

@@ -109,6 +109,30 @@ public final class StorageBrowsingCheck {
     check(new File(a, "Tree/ok").isFile(), "a failed copy keeps its source");
   }
 
+  private static void trashReading(File volume) throws IOException {
+    StorageBrowser browser = new StorageBrowser(volume, TRASH);
+    file(volume, "Docs/healthy.txt", "healthy bytes");
+    file(volume, "Docs/recover.txt", "recoverable bytes");
+    long now = 3_000_000_000L;
+    var trashed = browser.trash(List.of("Docs/healthy.txt", "Docs/recover.txt"), now);
+    check(trashed.stream().allMatch(item -> item.status.equals("trashed")), "both original files reach their Trash records");
+    String healthy = trashed.get(0).to;
+    String damaged = trashed.get(1).to;
+    var journal = new File(volume, TRASH + "/info/" + damaged + ".json").toPath();
+    Files.writeString(journal, """
+        { "name": "recover.txt", "origin": "Docs", "directory": false, "size": 17, "mime": "text/plain" }
+        """);
+    var listed = browser.trashList(now);
+    check(listed.stream().map(row -> row.id).toList().equals(List.of(healthy))
+        && Files.exists(journal) && text(volume, TRASH + "/files/" + damaged).equals("recoverable bytes"),
+        "an unreadable journal cannot give its payload an expiry");
+    var restored = browser.restore(List.of(damaged, healthy));
+    check(restored.stream().map(item -> item.status).toList().equals(List.of("failed", "restored"))
+        && text(volume, "Docs/healthy.txt").equals("healthy bytes")
+        && text(volume, TRASH + "/files/" + damaged).equals("recoverable bytes"),
+        "the unreadable record refuses only its own restore and keeps its data");
+  }
+
   private static void anotherMount(File a, Path mount) throws IOException {
     Path other = Files.createTempDirectory(mount, "storage-browsing-");
     try {
@@ -136,6 +160,7 @@ public final class StorageBrowsingCheck {
       listing(a);
       anyCase(c);
       anotherVolume(a, b);
+      trashReading(b);
       Path shm = Path.of("/dev/shm");
       FileStore here = Files.getFileStore(work);
       if (Files.isDirectory(shm) && Files.isWritable(shm) && !Files.getFileStore(shm).equals(here)) anotherMount(a, shm);

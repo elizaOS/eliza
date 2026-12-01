@@ -7,6 +7,7 @@ export const upstreamModel = "upstream-chat";
 export type LlmScript =
   | { readonly kind: "whole" }
   | { readonly kind: "stream"; readonly duplicateUsage?: boolean }
+  | { readonly kind: "longStream" }
   | { readonly kind: "streamWithoutUsage" }
   | { readonly kind: "truncated"; readonly reportUsage?: boolean }
   | { readonly kind: "malformedFrame" }
@@ -63,6 +64,13 @@ export const doneFrame = frame("[DONE]");
 
 export const streamText = [...contentFrames, usageFrame, doneFrame].join("");
 
+export const longCompletionFrames = 4_096;
+export const longCompletionFrame = frame({ ...chunk({ content: " a" }, null), obfuscation: "0123456789abcdef".repeat(256) });
+export const longCompletionUsageFrame = frame({
+  id: "chatcmpl-fake", object: "chat.completion.chunk", created: 1_790_000_000, model: upstreamModel, choices: [],
+  usage: { ...usage, completion_tokens: longCompletionFrames, total_tokens: usage.prompt_tokens + longCompletionFrames },
+});
+
 function splitMidCodePoint(text: string): ReadonlyArray<Uint8Array> {
   const bytes = new TextEncoder().encode(text);
   const accent = bytes.indexOf(0xc3);
@@ -87,6 +95,10 @@ function answerFor(script: LlmScript, cut: () => void): FakeAnswer {
       return { status: 200, body: wholeAnswer };
     case "stream":
       return { status: 200, chunks: script.duplicateUsage ? splitMidCodePoint([...contentFrames, usageFrame, usageFrame, doneFrame, doneFrame].join("")) : streamChunks };
+    case "longStream": {
+      const batch = longCompletionFrame.repeat(8);
+      return { status: 200, chunks: [...Array.from({ length: longCompletionFrames / 8 }, () => batch), frame(chunk({}, "stop")), longCompletionUsageFrame, doneFrame] };
+    }
     case "streamWithoutUsage":
       return { status: 200, chunks: [...contentFrames, doneFrame] };
     case "truncated":
