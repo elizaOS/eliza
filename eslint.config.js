@@ -133,7 +133,7 @@ const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-u
 
 export default withWorkspaceBarrels(defineConfig(
   // Generated or disposable, .claude/worktrees holds other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
-  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
+  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
   { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
@@ -300,6 +300,8 @@ if (import.meta.main) {
     [
       "packages/plugin-calendar",
       "packages/plugin-calendar-client",
+      "packages/plugin-clock",
+      "packages/plugin-clock-client",
       "packages/plugin-files",
       "packages/plugin-files-client",
       "packages/plugin-inbox",
@@ -338,11 +340,13 @@ if (import.meta.main) {
       "packages/plugin-pty",
       "packages/plugin-relationships",
       "packages/plugin-reminders",
+      "packages/plugin-reminders-client",
       "packages/plugin-scheduling",
       "packages/plugin-slack",
       "packages/plugin-sql",
       "packages/plugin-sqlite",
       "packages/plugin-telegram",
+      "packages/plugin-telegram-client",
       "packages/plugin-todos",
       "packages/plugin-trajectory-logger",
       "packages/plugin-video",

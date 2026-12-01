@@ -1,7 +1,7 @@
-// spec/core/notifications/index.md, "Inbox mutations retain stable IDs and increasing sequence coordinates"; spec/core/notifications/index.md, "Acknowledgement publishes success while ambiguity requires reconciliation"; spec/core/notifications/index.md, "Read fences use quiescent durable state and restart reloads that state"; spec/core/notifications/index.md, "Exact grouped projections reuse the durable row"; spec/core/notifications/index.md, "Group count and expiry use the current row and commit time"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"; spec/core/notifications/recovery.md, "Availability and in-flight ownership decide recovery admission"; spec/core/notifications/recovery.md, "Failure cleanup retains attempt ownership and elapsed time controls the next retry"; spec/core/notifications/recoveryOwners.md, "A successful old callback clears the map only if its own identity is still mapped"; spec/core/notifications/index.md, "An explicit priority wins, otherwise the category sets it"; spec/core/notifications/index.md, "A native record carries only closed presentation data, and a workflow notice its exact run route"
+// spec/core/notifications/index.md, "Inbox mutations retain stable IDs and increasing sequence coordinates"; spec/core/notifications/index.md, "Acknowledgement publishes success while ambiguity requires reconciliation"; spec/core/notifications/index.md, "Read fences use quiescent durable state and restart reloads that state"; spec/core/notifications/index.md, "Exact grouped projections reuse the durable row"; spec/core/notifications/index.md, "Group count and expiry use the current row and commit time"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"; spec/core/notifications/recovery.md, "Availability and in-flight ownership decide recovery admission"; spec/core/notifications/recovery.md, "Failure cleanup retains attempt ownership and elapsed time controls the next retry"; spec/core/notifications/recoveryOwners.md, "A successful old callback clears the map only if its own identity is still mapped"; spec/core/notifications/index.md, "An explicit priority wins, otherwise the category sets it"; spec/core/notifications/index.md, "A native record carries only closed presentation data, and a workflow notice its exact run route"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { errorText } from "../utils/errors.vibe"
 import { delayMs } from "../../gen/core__notifications__recovery.effect.vibe"
-import { nativeRoute, type RouteText } from "../../gen/core__notifications.effect.vibe"
+import { keptLink, nativeRoute, type LinkText, type RouteText } from "../../gen/core__notifications.effect.vibe"
 import { asLegacy, Foreign, foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { logger } from "../logger.vibe"
 import {
@@ -113,7 +113,7 @@ const availabilityByRuntime = new WeakMap<
 
 const UUID_LOWER_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-const NATIVE_DEEP_LINKS: ReadonlySet<string> = new Set([
+const FIXED_VIEW_LINKS: ReadonlySet<string> = new Set([
   "/chat",
   "/automations",
   "/clock",
@@ -123,6 +123,23 @@ const NATIVE_DEEP_LINKS: ReadonlySet<string> = new Set([
   "/tasks",
   "/apps/tasks",
 ])
+
+const MESSAGE_LINKS: readonly (readonly [RegExp, LinkText])[] = [
+  [/^\/slack\/conversations\/[TE][A-Z0-9]{1,31}\/[CDG][A-Z0-9]{1,31}$/, "SlackConversationLink"],
+  [/^\/slack\/conversations\/[TE][A-Z0-9]{1,31}\/[CDG][A-Z0-9]{1,31}\/[0-9]{10}\.[0-9]{6}$/, "SlackThreadLink"],
+  [/^\/slack\/drafts\/slack-draft-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "SlackDraftLink"],
+  [/^\/telegram\/chats\/(?:user|chat|channel):[1-9][0-9]{0,15}$/, "TelegramChatLink"],
+  [/^\/telegram\/proposals\/[1-9][0-9]{0,15}$/, "TelegramProposalLink"],
+]
+
+const MESSAGE_LINK_ROOTS = ["/slack/", "/telegram/"]
+
+function linkText(link: string): LinkText {
+  if (FIXED_VIEW_LINKS.has(link)) return "FixedViewLink"
+  const known = MESSAGE_LINKS.find(([shape]) => shape.test(link))
+  if (known) return known[1]
+  return MESSAGE_LINK_ROOTS.some((root) => link.startsWith(root)) ? "MalformedLink" : "ForeignLink"
+}
 
 interface CommittedNotification {
   readonly id: UUID
@@ -662,9 +679,7 @@ function nativeRecord(inbox: Inbox, n: AgentNotification): NativeNotification | 
     nativeEpoch: inbox.nativeEpoch,
     nativeSequence: inbox.nativeSequences[n.id],
   }
-  if (n.deepLink && NATIVE_DEEP_LINKS.has(n.deepLink)) {
-    record.deepLink = n.deepLink
-  }
+  if (n.deepLink && keptLink(true, linkText(n.deepLink))) record.deepLink = n.deepLink
   if (n.groupKey != null) record.groupKey = n.groupKey
   const data = n.category === "workflow" ? workflowRoute(n.data) : presentationData(n.data)
   if (data !== undefined) record.data = data

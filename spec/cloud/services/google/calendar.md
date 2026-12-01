@@ -4,8 +4,9 @@ The owner's Google Calendar, read and written by the cloud with the grant of
 `spec/cloud/services/google/connection.md`. Sources: develop
 `agent-google-connector/{calendar,calendar-sync-provider}.ts` and the routes
 `api/v1/eliza/google/calendar/**`. Routes under `/api/v1/eliza/google/calendar/`
-(device key or session): `GET calendars`, `GET feed`, `GET events/:eventId`,
-`POST events`, `PATCH events/:eventId`, `DELETE events/:eventId`. Every call
+(`Mail` session or device lease for reads: `GET calendars`, `GET feed`,
+`GET events/:eventId`; `Session` for writes: `POST events`,
+`PATCH events/:eventId`, `DELETE events/:eventId`). Every call
 may name `grantId` and selects the connection by the rules of `connection`
 (`side` other than `owner`, several active grants, another organization's
 grant); every call needs a usable connection (`G::usable`). When a read
@@ -49,7 +50,8 @@ pure def lawAWritableCalendarIsReadable(scopes: List[G::GoogleScope], role: Cale
 ### A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all
 
 `GET feed?calendarId&timeMin&timeMax&timeZone` needs calendar read and a
-calendar whose row is readable, else `403 access_denied`. Its answer names
+calendar whose row is readable, else `403 access_denied`, and so does
+`GET events/:eventId?calendarId`. The feed's answer names
 the authorized Cloud account and gives a null continuation after completing
 all provider pages for the requested window. It answers
 `{calendarId, events, syncedAt}` with every page Google returns; a body over

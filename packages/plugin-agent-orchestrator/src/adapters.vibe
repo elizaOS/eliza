@@ -512,7 +512,7 @@ export effect function runFastCodeEval(args: {
       body: JSON.stringify({
         model: target.model,
         temperature: 0,
-        max_tokens: args.maxTokens ?? 512,
+        max_tokens: args.maxTokens,
         messages: [
           { role: "system", content: args.systemPrefix },
           { role: "user", content: args.userPayload },
@@ -548,7 +548,7 @@ export effect function runFastCodeEval(args: {
       try: () => args.runtime!.useModel(fallbackModel as never, {
         prompt: `${args.systemPrefix}\n\n${args.userPayload}`,
         temperature: 0,
-        maxTokens: args.maxTokens ?? 512,
+        maxTokens: args.maxTokens,
       } as never) as Promise<unknown>,
       catch: (cause) => new FastEvalFailure({ reason: cause instanceof Error ? cause.message : "Model evaluation failed" }),
     })

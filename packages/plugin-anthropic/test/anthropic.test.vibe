@@ -4,11 +4,13 @@ import {
   EventType,
   MAX_WELL_FORMED_VISITS,
   ModelType,
+  MODEL_USAGE_RESULT,
   isAuthError,
   isInsufficientCreditsError,
   isModelProviderFallbackError,
   isRateLimitError,
   modelOutputIncompleteEvidence,
+  modelProviderErrorDetail,
   setAnthropicAccountPoolBridge,
   type GenerateTextResult,
   type IAgentRuntime,
@@ -23,13 +25,63 @@ import {
   handleTextLarge,
   handleTextSmall,
   plugin,
-  resolveAnthropicMaxOutputTokens,
   shouldEnable,
 } from "../src/index.vibe"
 
 module node {
   import { once } from "node:events"
+  import { mkdtemp, rm, writeFile } from "node:fs/promises"
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { tmpdir } from "node:os"
+  import { delimiter, join } from "node:path"
+
+  export async function withClaudeFixture(run: () => Promise<void>): Promise<void> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-claude-stream-"))
+    const keys = ["PATH", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
+    const saved = new Map(keys.map((key) => [key, process.env[key]]))
+    try {
+      await writeFile(join(directory, "claude"), String.raw`#!/usr/bin/env node
+const run = async () => {
+  const prompt = process.argv.at(-1)
+  const cap = prompt === "whole completion" ? "37" : "90000"
+  if (process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS !== cap) process.exit(8)
+  const write = (record) => new Promise((resolve) => process.stdout.write(JSON.stringify(record) + "\n", resolve))
+  if (prompt === "whole completion") {
+    await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn" })
+    return
+  }
+  const event = (payload) => write({ type: "stream_event", event: payload })
+  const delta = (text) => event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })
+  if (prompt === "oversized event") {
+    await delta("x".repeat(1_048_576))
+    return
+  }
+  if (prompt === "oversized terminal") {
+    await delta("visible reply")
+    await event({ type: "message_stop" })
+    await write({ type: "result", subtype: "success", result: "x".repeat(8 * 1024 * 1024), stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 5 } } })
+    return
+  }
+  const part = ("X" + " ".repeat(128) + "\n").repeat(256)
+  for (let index = 0; index < 96; index += 1) await delta(part)
+  const text = part.repeat(96)
+  await event({ type: "message_stop" })
+  await write({ type: "assistant", message: { content: [{ type: "text", text }] } })
+  await write({ type: "result", subtype: "success", result: text, stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 84000 } } })
+}
+void run()
+`, { mode: 0o755 })
+      for (const key of keys) delete process.env[key]
+      process.env.PATH = directory + delimiter + (saved.get("PATH") ?? "")
+      await run()
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
 
   export interface CapturedRequest {
     readonly method: string
@@ -42,14 +94,17 @@ module node {
   export interface CapturedAnthropicServer {
     readonly baseUrl: string
     readonly requests: CapturedRequest[]
+    readonly modelRequests: CapturedRequest[]
     close(): Promise<void>
   }
 
   /** @throws {unknown} */
   export async function startAnthropicServer(
     respond: (captured: CapturedRequest, req: IncomingMessage, res: ServerResponse) => void,
+    modelLimits: Readonly<Record<string, number>> = {},
   ): Promise<CapturedAnthropicServer> {
     const requests: CapturedRequest[] = []
+    const modelRequests: CapturedRequest[] = []
     const server = createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
@@ -70,6 +125,19 @@ module node {
           raw,
           json,
         }
+        if (entry.method === "GET" && entry.url.startsWith("/v1/models/")) {
+          modelRequests.push(entry)
+          const model = decodeURIComponent(entry.url.slice("/v1/models/".length))
+          if (model === "broken-meta") {
+            res.writeHead(500)
+            res.end()
+            return
+          }
+          res.writeHead(200, { "content-type": "application/json" })
+          const maxTokens = modelLimits[model] ?? 128_000
+          res.end(JSON.stringify({ id: model, max_tokens: maxTokens }))
+          return
+        }
         requests.push(entry)
         respond(entry, req, res)
       })
@@ -81,11 +149,12 @@ module node {
     return {
       baseUrl: `http://127.0.0.1:${port}/v1`,
       requests,
+      modelRequests,
       close: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
     }
   }
 }
-import { startAnthropicServer } from node
+import { startAnthropicServer, withClaudeFixture } from node
 
 const LONE_SURROGATE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/
 
@@ -125,6 +194,30 @@ function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: u
   if (validate) obj.validate = validate
   return obj
 }
+
+it('Return only complete reported Anthropic workflow usage from the same response (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {
+  let complete = true
+  const server = await startAnthropicServer((_captured, _req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      content: [{ type: "text", text: "Done." }], stop_reason: "end_turn",
+      usage: complete ? { input_tokens: 7, output_tokens: 11, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 } : undefined,
+    }))
+  })
+  try {
+    const runtime = makeRuntime(server.baseUrl)
+    const ordinary = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37 })
+    const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    complete = false
+    const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    assert.deepStrictEqual([ordinary, counted.text, counted.usage, missing.text, missing.usage, server.requests.length], [
+      "Done.", "Done.", { promptTokens: 15, completionTokens: 11, totalTokens: 26, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 },
+      "Done.", undefined, 3,
+    ])
+  } finally {
+    await server.close()
+  }
+})
 
 describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
   it('emits ephemeral cache_control on system block and final tool entry, emits MODEL_USED, and returns cache token usage (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {
@@ -252,6 +345,25 @@ describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index
 })
 
 describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive")', () => {
+  it('Completes a long CLI stream before reading its duplicated text and terminal usage (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
+    await withClaudeFixture(async () => {
+      const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
+      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", maxTokens: 37 }), "whole reply")
+      const stream = (await handleTextSmall(runtime, { prompt: "long completion", stream: true, maxTokens: 90_000 })) as TextStreamResult
+      const text = await stream.text
+      const usage = await stream.usage
+      assert.isTrue(text === ("X" + " ".repeat(128) + "\n").repeat(256 * 96))
+      assert.deepStrictEqual([await stream.finishReason, usage?.promptTokens, usage?.completionTokens], ["end_turn", 12, 84_000])
+      const oversized = handleTextSmall(runtime, { prompt: "oversized event", stream: true, maxTokens: 90_000 })
+        .then((reply) => (reply as TextStreamResult).text)
+      const refusal = await oversized.then(() => undefined, (error: unknown) => error)
+      assert.instanceOf(refusal, Error)
+      const terminal = await handleTextSmall(runtime, { prompt: "oversized terminal", stream: true, maxTokens: 90_000 }) as TextStreamResult
+      const refused = await Promise.allSettled([terminal.text, terminal.usage, terminal.finishReason])
+      assert.deepEqual(refused.map((part) => part.status), ["rejected", "rejected", "rejected"])
+    })
+  }, 30_000)
+
   it('resolves model tiers, enforces output caps, applies adaptive and CoT thinking, and enforces sampling mutual exclusion (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive")', async () => {
     const server = await startAnthropicServer((captured, _req, res) => {
       const thinking = captured.json?.thinking as { type?: string; budget_tokens?: number } | undefined
@@ -263,7 +375,7 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }
       res.writeHead(200, { "content-type": "application/json" })
       res.end(JSON.stringify({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }))
-    })
+    }, { "claude-sonnet-4-5-20250929": 64_000, "invalid-meta": 0 })
     try {
       assert.strictEqual(shouldEnable({ env: { ANTHROPIC_API_KEY: "sk-ant" } }), true)
       assert.strictEqual(shouldEnable({ env: { CLAUDE_API_KEY: "sk-claude" } }), true)
@@ -271,8 +383,6 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       assert.strictEqual(plugin.modelMetadata?.[ModelType.TEXT_LARGE]?.streamable, true)
 
       const plannerModel = "claude-sonnet-4-5-20250929"
-      const expectedCap = resolveAnthropicMaxOutputTokens(makeRuntime(server.baseUrl), plannerModel)
-      assert.strictEqual(expectedCap, 64_000)
 
       await handleActionPlanner(
         makeRuntime(server.baseUrl, { ANTHROPIC_ACTION_PLANNER_MODEL: plannerModel, ANTHROPIC_COT_BUDGET: "10000" }),
@@ -332,26 +442,14 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       assert.strictEqual(server.requests[5]?.json?.temperature, 1)
       assert.strictEqual("top_p" in (server.requests[5]?.json ?? {}), false)
 
-      let budgetErr: unknown
-      try {
-        await handleTextSmall(makeRuntime(server.baseUrl, { ANTHROPIC_MAX_OUTPUT_TOKENS: "claude-sonnet-5:4096" }), {
-          prompt: "too big",
-          maxTokens: 5000,
-        })
-      } catch (err) {
-        budgetErr = err
+      assert.strictEqual(server.modelRequests[0]?.url, `/v1/models/${plannerModel}`)
+      assert.strictEqual(server.modelRequests[0]?.headers["x-api-key"], "test-anthropic-key")
+      for (const model of ["broken-meta", "invalid-meta"]) {
+        const unavailable = await handleTextSmall(makeRuntime(server.baseUrl, { ANTHROPIC_SMALL_MODEL: model }), {
+          prompt: "requires verified model capacity",
+        }).then(() => undefined, (error: unknown) => error)
+        assert.strictEqual((unavailable as { code?: string })?.code, "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       }
-      assert.strictEqual((budgetErr as { code?: string })?.code, "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED")
-
-      let invalidOverrideErr: unknown
-      try {
-        await handleTextSmall(makeRuntime(server.baseUrl, { ANTHROPIC_MAX_OUTPUT_TOKENS: "claude-sonnet-5:4096,other:8192junk" }), {
-          prompt: "bad override",
-        })
-      } catch (err) {
-        invalidOverrideErr = err
-      }
-      assert.strictEqual((invalidOverrideErr as { code?: string })?.code, "ANTHROPIC_MAX_OUTPUT_TOKENS_INVALID")
 
       let invalidCotErr: unknown
       try {
@@ -363,6 +461,29 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }
       assert.strictEqual((invalidCotErr as { code?: string })?.code, "ANTHROPIC_COT_BUDGET_INVALID")
       assert.strictEqual(server.requests.length, 6)
+
+      const compatibleModel = "anthropic/claude-opus-4.6"
+      const compatible = makeRuntime(server.baseUrl, { ANTHROPIC_LARGE_MODEL: compatibleModel })
+      assert.strictEqual(await handleTextLarge(compatible, { prompt: "use the proxy budget", maxTokens: 100_000 }), "ok")
+      const wire = server.requests.at(-1)?.json
+      assert.deepStrictEqual([wire?.model, wire?.max_tokens], [compatibleModel, 100_000])
+
+      const missingMetadata = makeRuntime(server.baseUrl, { ANTHROPIC_SMALL_MODEL: "broken-meta" })
+      const metadataRequests = server.modelRequests.length
+      assert.strictEqual(await handleTextSmall(missingMetadata, { prompt: "explicit proxy limit", maxTokens: 37 }), "ok")
+      assert.strictEqual(server.modelRequests.length, metadataRequests)
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 37)
+
+      await handleTextLarge(compatible, { prompt: "look up capacity for the exact proxy id" })
+      assert.strictEqual(server.modelRequests.at(-1)?.url, "/v1/models/anthropic%2Fclaude-opus-4.6")
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 128_000)
+
+      const noCliCapacity = await handleTextLarge(makeRuntime(server.baseUrl, {
+        ANTHROPIC_AUTH_MODE: "cli",
+        ANTHROPIC_LARGE_MODEL: "unknown-cli-model",
+      }), { prompt: "do not fall back to a guessed CLI limit" }).then(() => undefined, (error: unknown) => error)
+      assert.strictEqual((noCliCapacity as { code?: string })?.code, "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
+      assert.strictEqual(server.requests.length, 9)
     } finally {
       await server.close()
     }
@@ -376,6 +497,7 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
     type Mode =
       | { kind: "credit-400" }
       | { kind: "http-401" }
+      | { kind: "http-client"; status: number; message: string }
       | { kind: "http-429" }
       | { kind: "sse-rate-limit" }
       | { kind: "sse-overloaded" }
@@ -394,6 +516,11 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
       if (mode.kind === "http-401") {
         res.writeHead(401, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }))
+        return
+      }
+      if (mode.kind === "http-client") {
+        res.writeHead(mode.status, { "content-type": "application/json" })
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: mode.message } }))
         return
       }
       if (mode.kind === "http-429") {
@@ -493,16 +620,42 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
       )
       assert.strictEqual(isRateLimitError(sseRateErr), true)
 
-      mode = { kind: "sse-overloaded" }
       const failoverAgent = await makeAgent()
       failoverAgent.registerModel(ModelType.TEXT_LARGE, handleTextLarge, "anthropic", 10, { streamable: true })
-      failoverAgent.registerModel(ModelType.TEXT_LARGE, async () => "backup reply", "backup", 0)
+      let backupCalls = 0
+      failoverAgent.registerModel(ModelType.TEXT_LARGE, async () => {
+        backupCalls += 1
+        return "backup reply"
+      }, "backup", 0)
+      const clientRefusals = [
+        { status: 400, message: "timeout_seconds must be <= 600" },
+        { status: 404, message: "Overloaded model not found" },
+      ]
+      const observedRefusals = []
+      for (const refusal of clientRefusals) {
+        mode = { kind: "http-client", ...refusal }
+        const before = attempts
+        const result = await failoverAgent.useModel(ModelType.TEXT_LARGE, {
+          prompt: "Say hi",
+          stream: true,
+          onStreamChunk: () => undefined,
+        }).then((reply) => ({ reply }), (error: unknown) => ({ error }))
+        const detail = "error" in result ? modelProviderErrorDetail(result.error) : undefined
+        observedRefusals.push({ status: detail?.status, message: detail?.providerMessage, attempts: attempts - before })
+      }
+      assert.deepStrictEqual({ observedRefusals, backupCalls }, {
+        observedRefusals: clientRefusals.map((refusal) => ({ ...refusal, attempts: 1 })),
+        backupCalls: 0,
+      })
+
+      mode = { kind: "sse-overloaded" }
       const failoverOut = await failoverAgent.useModel(ModelType.TEXT_LARGE, {
         prompt: "Say hi",
         stream: true,
         onStreamChunk: () => undefined,
       })
       assert.strictEqual(failoverOut, "backup reply")
+      assert.strictEqual(backupCalls, 1)
 
       mode = { kind: "retry-then-ok" }
       attempts = 0
@@ -676,16 +829,6 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
 
   it('supports multimodal attachments, UTF-8 text/plain base64, image description title/description parsing, AnthropicVisionProvider error boundary, and OAuth multi- and single-account 401/429 handling (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
     const server = await startAnthropicServer((captured, _req, res) => {
-      if (captured.method === "GET" && captured.url.includes("/models/broken-meta")) {
-        res.writeHead(500, { "content-type": "text/plain" })
-        res.end("metadata backend down")
-        return
-      }
-      if (captured.method === "GET" && captured.url.includes("/models/")) {
-        res.writeHead(200, { "content-type": "application/json" })
-        res.end(JSON.stringify({ id: "claude-opus-4-7", max_tokens: 32000 }))
-        return
-      }
       if (captured.headers.authorization === "Bearer bad-token") {
         res.writeHead(401, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "expired" } }))
@@ -712,25 +855,66 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         stop_reason: "end_turn",
         usage: { input_tokens: 20, output_tokens: 10 },
       }))
-    })
+    }, { "claude-opus-4-7": 32_000 })
     try {
       const rt = makeRuntime(server.baseUrl)
       const utf8TextB64 = "aMOpbGxvIPCfkLA="
       const attachReply = await handleTextSmall(rt, {
         prompt: "Read attached PDF, text, and image",
         attachments: [
-          { mediaType: "application/pdf", data: "JVBERi0xLjQ=", filename: "doc.pdf" },
-          { mediaType: "image/png", data: "https://example.com/pic.png" },
+          { mediaType: "application/pdf; name=doc.pdf", data: "JVBE\r\nRi0x\tLjQ=", filename: "doc.pdf" },
+          { mediaType: "image/png", data: "HTTPS://example.com/pic.png" },
           { mediaType: "text/plain", data: `data:text/plain;base64,${utf8TextB64}`, filename: "note.txt" },
+          { mediaType: "image/jpg; name=photo.jpg", data: "AQID\r\n BAUG" },
+          { mediaType: "image/jpeg", data: "data:IMAGE/JPG;name=photo.jpg;base64,AQID\r\nBAUG" },
+          { mediaType: "application/pdf", data: "data:application/pdf;name=doc.pdf;base64,JVBERi0x\nLjQ=" },
         ],
       })
       assert.strictEqual(attachReply, "attachment-ok")
       const attachContent = (server.requests[0]?.json?.messages as Array<{ content: Array<Record<string, unknown>> }>)[0]?.content
-      assert.strictEqual(attachContent?.[1]?.type, "document")
-      assert.strictEqual(attachContent?.[2]?.type, "image")
-      assert.strictEqual((attachContent?.[3]?.source as { data?: string })?.data, "héllo 🐰")
+      assert.deepStrictEqual(attachContent?.slice(1), [
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" }, title: "doc.pdf" },
+        { type: "image", source: { type: "url", url: "HTTPS://example.com/pic.png" } },
+        { type: "document", source: { type: "text", media_type: "text/plain", data: "héllo 🐰" }, title: "note.txt" },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" } },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" } },
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" } },
+      ])
+
+      const replayReply = await handleTextSmall(rt, {
+        messages: [
+          { role: "user", content: "Resume the recorded tools" },
+          {
+            role: "assistant",
+            content: [
+              { type: "tool-call", toolCallId: "city", toolName: "weather", args: '{"city":"New York"}' },
+              { type: "tool_use", id: "batch", name: "weather", input: [1, 2] },
+              { type: "tool_use", id: "encoded", name: "weather", input: "null" },
+            ],
+            toolCalls: [
+              { id: "absent", name: "weather", arguments: "null" },
+              { id: "invalid", name: "weather", arguments: "{unparsed" },
+              { id: "legacy", name: "weather", arguments: { units: "metric" } },
+            ],
+          },
+          { role: "tool", content: ["city", "batch", "encoded", "absent", "invalid", "legacy"].map((id) => ({
+            type: "tool_result", tool_use_id: id, content: "done",
+          })) },
+        ],
+      })
+      assert.strictEqual(typeof replayReply === "string" ? replayReply : replayReply.text, "attachment-ok")
+      const replayMessages = server.requests.at(-1)?.json?.messages as Array<{ content: unknown }>
+      assert.deepStrictEqual(replayMessages[1]?.content, [
+        { type: "tool_use", id: "city", name: "weather", input: { city: "New York" } },
+        { type: "tool_use", id: "batch", name: "weather", input: { value: [1, 2] } },
+        { type: "tool_use", id: "encoded", name: "weather", input: {} },
+        { type: "tool_use", id: "absent", name: "weather", input: {} },
+        { type: "tool_use", id: "invalid", name: "weather", input: { raw: "{unparsed" } },
+        { type: "tool_use", id: "legacy", name: "weather", input: { units: "metric" } },
+      ])
 
       const described = await handleImageDescription(rt, { imageUrl: "https://example.com/bridge.png" })
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 128_000)
       assert.deepStrictEqual(described, {
         title: "Golden Bridge",
         description: "A photo showing a book whose title: Sunset is visible.",
@@ -739,6 +923,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       const vision = new AnthropicVisionProvider({ apiKey: "vision-key", baseUrl: server.baseUrl })
       const visionOk = await vision.analyze({ imageUrl: "https://example.com/bridge.png", maxTokens: 1024 })
       assert.strictEqual(visionOk.success, true)
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 1024)
       const visionTooHigh = await vision.analyze({ imageUrl: "https://example.com/bridge.png", maxTokens: 64000 }).then(
         () => undefined,
         (e: unknown) => e,

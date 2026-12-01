@@ -1,13 +1,12 @@
 // spec/maps/cloudConnection.md, "Story: Keep Cloud Maps on the account that requested it"
-import { type Clock, Effect } from "effect";
+import { type Clock, Effect, Result } from "effect";
 import { CloudError } from "@elizaos/cloud";
-import { parseLaunch, startAgent, type AgentPlugin, type CloudLinkReply, type CloudLinkRequest, type RunningAgent } from "@elizaos/agent-host";
+import { parseLaunch, startAgent, type AgentPlugin, type CloudLinkReply, type CloudLinkRequest, type ModuleFactory, type RunningAgent } from "@elizaos/agent-host";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
-import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
@@ -71,7 +70,7 @@ export function mapsToolCall(name: string, args: Record<string, string>): ChatRe
 const key = "maps-test-cloud-key";
 const execute = promisify(execFile);
 
-async function listen(server: ReturnType<typeof createNetServer>): Promise<number> {
+async function listen(server: ReturnType<typeof createServer>): Promise<number> {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -96,6 +95,7 @@ async function testCertificate(directory: string) {
 export async function mapsChat(
   plugin: AgentPlugin,
   maps: (request: CloudLinkRequest) => Promise<CloudLinkReply>,
+  module?: ModuleFactory<never>,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "maps-chat-"));
   const authorities = getCACertificates("default");
@@ -146,25 +146,45 @@ export async function mapsChat(
       }
     });
     const cloudPort = await listen(server);
-    const portProbe = createNetServer();
-    const port = await listen(portProbe);
-    await new Promise<void>((resolve) => portProbe.close(() => resolve()));
-    const parsed = await Effect.runPromise(parseLaunch(JSON.stringify({
+    const launch = (persistMemory: boolean) => Effect.flatMap(parseLaunch(JSON.stringify({
       schema: 1, character: { name: "Eliza", system: "Help the owner use Maps." },
-      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_NAVIGATION_START"] }, plugins: { load: [plugin.name] } },
+      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_NAVIGATION_START", "MAPS_SAVE", "MAPS_SAVED"] }, plugins: { load: [plugin.name] } },
       model: { backend: "cloud", cloudBaseUrl: `https://localhost:${cloudPort}`, smallModel: "small", largeModel: "large", imageModel: "small" },
-      account: { userId: "maps-owner", organizationId: "maps-test" }, embeddings: "none", persistMemory: false, callerRole: "owner",
-    }), JSON.stringify({ version: 1, token, epoch: 1, credential: { version: 1, value: key } })));
-    running = await Effect.runPromise(startAgent({ ...parsed, binding: { kind: "http", port }, stateDirectory: directory, bundled: new Map([[plugin.name, plugin]]) }));
+      account: { userId: "maps-owner", organizationId: "maps-test" }, embeddings: "none", persistMemory, callerRole: "owner",
+    }), JSON.stringify({ version: 1, token, epoch: 1, credential: { version: 1, value: key } })), (parsed) => startAgent({
+      ...parsed, binding: { kind: "http", port: 0 }, stateDirectory: directory, bundled: new Map([[plugin.name, plugin]]),
+      ...(module === undefined ? {} : { hostModules: new Map([[plugin.name, module]]) }),
+    }));
+    const restart = async (durable: boolean) => {
+      await running?.stop();
+      running = await Effect.runPromise(launch(durable));
+    };
+    const contend = async () => {
+      const result = await Effect.runPromise(Effect.result(launch(true)));
+      if (Result.isFailure(result)) return true;
+      await result.success.stop();
+      return false;
+    };
+    const savesRoot = join(directory, "maps", "saved-places");
+    const saves = async () => {
+      const names = await readdir(savesRoot).catch((error: unknown) => {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return [];
+        throw error;
+      });
+      return Promise.all(names.sort().map(async (name) => ({ name, body: await readFile(join(savesRoot, name), "utf8") })));
+    };
+    const setSave = (name: string, body: string) => writeFile(join(savesRoot, name), body);
+    await restart(false);
     const post = async (path: string, body: object) => {
-      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      if (running?.binding.kind !== "http") throw new Error("The Maps test agent did not open an HTTP listener");
+      const response = await fetch(`http://127.0.0.1:${running.binding.port}${path}`, {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),
       });
       const answer: unknown = await response.json();
       return { status: response.status, body: answer };
     };
     const script = (...messages: ChatReply[]) => { answers.push(...messages); };
-    return { post, script, prompts, close };
+    return { post, script, prompts, restart, contend, saves, setSave, close };
   } catch (cause) {
     await close();
     throw cause;

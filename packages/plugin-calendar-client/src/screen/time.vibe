@@ -1,0 +1,108 @@
+// spec/calendar/screen/presentation.md, "A read for a day covers the month before it through the month after next"; spec/calendar/screen/writing.md, "A missing or repeated wall time is refused, and nothing is saved"; spec/calendar/screen/writing.md, "An existing event whose timing cannot be shown as a wall-clock span keeps its original time"
+import { windowFirstMonth, windowLastMonth } from "../../gen/calendar__screen__presentation.ts"
+import type { WallTime } from "../../gen/calendar__screen__writing.ts"
+import { deviceTimeZone } from "../clock.vibe"
+
+const dayMs = 86_400_000
+const ambiguityShifts = [-3_600_000, -1_800_000, 1_800_000, 3_600_000] as const
+
+export interface ResolvedWallTime {
+  readonly kind: WallTime
+  readonly ms: number
+}
+
+export const utcStart = (civil: number) => civil * dayMs
+
+export function civilDay(ms: number): number {
+  const at = new Date(ms)
+  return Math.round(Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / dayMs)
+}
+
+export function dateOf(civil: number): Date {
+  const utc = new Date(utcStart(civil))
+  return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate())
+}
+
+export function dayStart(civil: number): number {
+  return dateOf(civil).getTime()
+}
+
+export function utcDate(civil: number): string {
+  return new Date(utcStart(civil)).toISOString()
+}
+
+function matchesWall(at: Date, year: number, month: number, date: number, hour: number, minute: number): boolean {
+  return at.getFullYear() === year && at.getMonth() === month && at.getDate() === date && at.getHours() === hour && at.getMinutes() === minute
+}
+
+export function localWallTime(civil: number, hour: number, minute: number): ResolvedWallTime {
+  const base = dateOf(civil)
+  const year = base.getFullYear()
+  const month = base.getMonth()
+  const date = base.getDate()
+  const candidate = new Date(year, month, date, hour, minute, 0, 0)
+  const ms = candidate.getTime()
+  if (!matchesWall(candidate, year, month, date, hour, minute)) return { kind: "WallMissing", ms }
+  const twice = ambiguityShifts.some((delta) => matchesWall(new Date(ms + delta), year, month, date, hour, minute))
+  return { kind: twice ? "WallTwice" : "WallExists", ms }
+}
+
+export function wallDateTime(civil: number, hour: number, minute: number): number {
+  return localWallTime(civil, hour, minute).ms
+}
+
+export function shiftDays(ms: number, days: number): ResolvedWallTime {
+  const at = new Date(ms)
+  return localWallTime(civilDay(ms) + days, at.getHours(), at.getMinutes())
+}
+
+export function monthStart(civil: number, months: number): number {
+  const date = dateOf(civil)
+  return civilDay(new Date(date.getFullYear(), date.getMonth() + months, 1).getTime())
+}
+
+export function readWindow(day: number): { begin: number; end: number } {
+  return { begin: dayStart(monthStart(day, windowFirstMonth(0))), end: dayStart(monthStart(day, windowLastMonth(0) + 1)) }
+}
+
+export function readHolds(begin: number, day: number): boolean {
+  const window = readWindow(day)
+  return begin >= window.begin && begin < window.end
+}
+
+export function feedParams(day: number): { timeMin: string; timeMax: string; timeZone: string } {
+  const range = readWindow(day)
+  return { timeMin: new Date(range.begin).toISOString(), timeMax: new Date(range.end).toISOString(), timeZone: deviceTimeZone() }
+}
+
+export function weekStart(civil: number): number {
+  return civil - ((dateOf(civil).getDay() + 6) % 7)
+}
+
+export function localDateStart(iso: string): number {
+  const day = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(iso)
+  if (day === null || day[0] !== iso || !Number.isFinite(Date.parse(iso.replace(" ", "T")))) return Number.NaN
+  const midnight = new Date(`${iso.slice(0, 10)}T00:00:00`)
+  return midnight.getFullYear() === Number(day[1]) && midnight.getMonth() === Number(day[2]) - 1 && midnight.getDate() === Number(day[3])
+    ? midnight.getTime()
+    : Number.NaN
+}
+
+export function plainHttps(url: string): boolean {
+  if (!URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return parsed.protocol === "https:" && parsed.username === "" && parsed.password === ""
+}
+
+export function minutesOf(ms: number): number {
+  const at = new Date(ms)
+  return at.getHours() * 60 + at.getMinutes()
+}
+
+export function wallSpan(begin: number, end: number): number {
+  const wall = (ms: number) => {
+    const at = new Date(ms)
+    return Date.UTC(at.getFullYear(), at.getMonth(), at.getDate(), at.getHours(), at.getMinutes())
+  }
+  return Math.round((wall(end) - wall(begin)) / 60_000)
+}

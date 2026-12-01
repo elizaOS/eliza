@@ -106,9 +106,14 @@ one of them still emitted bytes, the build fails, so no package row names it.
 The builder's own bundler, Vite, is one of them: agent-host's root exports
 this builder, so every plugin that imports that root reaches it, and the
 device bundle carries a Vite whose `build` and `parseAst` refuse to run.
+So is `encoding`, the optional peer `node-fetch` 2 loads inside a guard
+and uses only to convert a legacy charset: Telegram's Bot API transport,
+telegraf, reaches `node-fetch`, and without the stub the absent peer
+becomes an unreadable input that refuses every build carrying
+`@elizaos/plugin-telegram`.
 
 ```quint
-pure val excludedPackages = Set("canvas", "sharp", "node-llama-cpp", "@node-llama-cpp/linux-arm64", "@node-llama-cpp/linux-x64", "llama-cpp-capacitor", "pty-manager", "@node-rs/argon2", "fsevents", "zlib-sync", "@napi-rs/keyring", "@snazzah/davey", "puppeteer-core", "vite")
+pure val excludedPackages = Set("canvas", "sharp", "node-llama-cpp", "@node-llama-cpp/linux-arm64", "@node-llama-cpp/linux-x64", "llama-cpp-capacitor", "pty-manager", "@node-rs/argon2", "fsevents", "zlib-sync", "@napi-rs/keyring", "@snazzah/davey", "puppeteer-core", "vite", "encoding")
 pure val nameValues = Set("canvas", "core")
 pure def contributesExcluded(b: Build): bool =
   b.inputs.some(i => inputDisposition(i) == Contributes and excludedPackages.contains(rowOf(i).name))
@@ -174,6 +179,10 @@ pure def requiredFilesPresent(b: Build): bool =
 The load smoke boots the finished bundle in memory with model backend
 `none` and loads every listed plugin, the agent's own modules and the
 product plugin, so its registry holds every action a launch can register.
+The smoke supplies the device launcher's base environment. It takes
+`PATH` from the host and sets `HOME` and `TMPDIR` to its scratch state
+directory. It exercises this baseline before the device supplies its
+own deployment settings.
 
 ```quint
 pure def bundledPlugins(b: Build): List[str] = { val product = b.productPlugin

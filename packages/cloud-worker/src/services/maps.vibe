@@ -10,7 +10,8 @@ import {
 } from "@elizaos/cloud"
 import { describeMaps, mapsProvider, providerKindOf, specModeOf, type MapsContext, type MapsProvider, type MapsReply, type MapsTile, type LostReplyRefusal, type ProviderRefusal } from "../providers/maps.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
-import { markDispatched, reserveIn, settle, type HoldTicket, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { MapsFundingRequired, markDispatched, renderHoldKey, reserveIn, reserveMapsFromLeaseIn, settle, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { reclaimFundingForMaps } from "./inference-metering.vibe"
 import { admitCheck, admitAll, minute, perWindow } from "../shared/rate-limit.vibe"
 import { Store, toInt, toText, type Tx } from "../store/connection.vibe"
 
@@ -174,9 +175,11 @@ type OpenRequest =
   | { readonly kind: "fresh"; readonly ticket: Extract<HoldTicket, { replayed: false }> }
   | { readonly kind: "prior"; readonly digest: string | undefined; readonly answer: unknown; readonly key: string }
 
-effect function openRequest(tx: Tx, entered: Entered, id: string, call: Call, quote: number, digest: string, now: number): OpenRequest!MeteringFailure {
+effect function openRequest(tx: Tx, entered: Entered, id: string, call: Call, quote: number, digest: string, now: number, returned?: MapsFundingReturn): OpenRequest!MeteringFailure {
   const caller = entered.caller
-  const ticket = try reserveIn(tx, caller, mapsHoldKey(entered.credential, id), quote, now, digest)
+  const key = mapsHoldKey(entered.credential, id)
+  const ticket = returned === undefined ? try reserveIn(tx, caller, key, quote, now, digest) :
+    try reserveMapsFromLeaseIn(tx, caller, key, quote, now, digest, returned)
   if (!ticket.replayed) {
     try tx.query(
       "INSERT INTO maps_requests (hold_key, operation, request_digest, status, created_at) VALUES ($1, $2, $3, 'running', $4)",
@@ -219,7 +222,15 @@ effect function metered(context: RouteContext, entered: Entered, call: Call): Ti
   const digest = requestDigest({ operation: call.op, request: call.request })
   const store = try Store
   const reservedAt = try Clock.currentTimeMillis
-  const opened = try store.transaction((tx) => openRequest(tx, entered, key, call, quote, digest, reservedAt))
+  const opened = store.transaction((tx) => openRequest(tx, entered, key, call, quote, digest, reservedAt)) catch effect (failure) => {
+    if (!(failure instanceof MapsFundingRequired)) throw failure
+    const cache = context.inferenceCache
+    if (cache === undefined) throw refused("ServiceUnavailable", "NoReason", reservedAt + 1000)
+    const rendered = renderHoldKey(entered.caller, mapsHoldKey(entered.credential, key))
+    const returned = try reclaimFundingForMaps(cache, failure, rendered, digest)
+    const now = try Clock.currentTimeMillis
+    return try store.transaction((tx) => openRequest(tx, entered, key, call, quote, digest, now, returned))
+  }
   const admitted = (at: number): ReadonlyArray<Phase> => [{ name: "maps_auth", ms: entered.enteredAt - context.now }, { name: "maps_admission", ms: at - entered.enteredAt }]
   if (opened.kind === "prior") {
     if (courseOf(true, opened.digest === digest, opened.answer !== undefined) === "RepeatKept") {

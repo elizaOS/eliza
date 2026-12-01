@@ -1,0 +1,383 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"; spec/calendar/screen/deletions.md, "Deletions hold the owner they are for, the deletion under review, the one waiting with its Undo window and whether its notice shows, the one being sent, and the one sent that a read has yet to confirm"; spec/calendar/screen/presentation.md, "The agent's calendar goes by the name the agent lists for it"
+import type { AndroidCalendarDeletionScope, CalendarPick } from "@elizaos/os-bridges"
+import type { Source } from "../../gen/calendar__screen.ts"
+import type { Reach } from "../../gen/calendar__screen__deletions.ts"
+import type { Scope } from "../../gen/calendar__screen__editor.ts"
+import { rowShown } from "../../gen/calendar__screen__presentation.ts"
+import type { Cancellation, OwnAnswer } from "../../gen/calendar__screen__writing.ts"
+import { changes } from "./changes.vibe"
+import { civilDay, dayStart, utcStart } from "./time.vibe"
+
+export interface ShownPerson {
+  readonly name: string
+  readonly email?: string
+  readonly organizer: boolean
+  readonly status: string
+}
+
+export interface ShownRow {
+  readonly id: number
+  readonly source: Source
+  readonly key: string
+  readonly calendarId: string
+  readonly creationId?: string
+  readonly calendar: number
+  readonly title: string
+  readonly place: string
+  readonly notes: string
+  readonly begin: number
+  readonly end: number
+  readonly allDay: boolean
+  readonly recurring: boolean
+  readonly repeat: string
+  readonly link: string
+  readonly video: string
+  readonly people: ReadonlyArray<ShownPerson>
+  readonly answer: OwnAnswer
+  readonly answerable: boolean
+  readonly managed: boolean
+  readonly series: string
+  readonly editable: boolean
+  readonly cancel: Cancellation
+  readonly version: string
+  readonly revision: number
+}
+
+export type ShownRead = Omit<ShownRow, "id" | "source" | "revision" | "calendar"> & { readonly changedAt?: number }
+
+// spec/calendar/screen/index.md, "Calendar shows the reminders it is told of for the day it shows, among that day's events"
+export function reminderSpan(due: number): { readonly begin: number; readonly end: number } {
+  return { begin: due, end: Math.min(due + 15 * 60_000, dayStart(civilDay(due) + 1)) }
+}
+
+const weekdays: Readonly<Record<string, string>> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" }
+const units: Readonly<Record<string, readonly [string, string]>> = { DAILY: ["daily", "days"], WEEKLY: ["weekly", "weeks"], MONTHLY: ["monthly", "months"], YEARLY: ["yearly", "years"] }
+
+export function repeatText(recurrence: ReadonlyArray<string>, recurring: boolean): string {
+  const rules = recurrence.filter((rule) => rule.startsWith("RRULE:"))
+  if (rules.length !== 1) return recurring || recurrence.length > 0 ? "Repeats" : ""
+  const parts = new Map((rules[0] ?? "").slice(6).split(";").map((part) => part.split("=") as [string, string]))
+  const frequency = parts.get("FREQ") ?? ""
+  const unit = Object.hasOwn(units, frequency) ? units[frequency] : undefined
+  const interval = Number(parts.get("INTERVAL") ?? 1)
+  if (!unit || !Number.isInteger(interval) || interval < 1) return "Repeats"
+  const days = parts.get("BYDAY")?.split(",") ?? []
+  if (frequency === "WEEKLY" && days.length > 0 && days.every((day) => Object.hasOwn(weekdays, day))) {
+    if (interval === 1 && days.join(",") === "MO,TU,WE,TH,FR") return "Repeats every weekday"
+    return `${interval === 1 ? "Repeats weekly" : `Repeats every ${interval} weeks`} on ${days.map((day) => weekdays[day]).join(", ")}`
+  }
+  return interval === 1 ? `Repeats ${unit[0]}` : `Repeats every ${interval} ${unit[1]}`
+}
+
+export function rowOnDay(row: Pick<ShownRow, "begin" | "end">, day: number): boolean {
+  const first = civilDay(row.begin)
+  const last = civilDay(Math.max(row.begin, row.end - 1))
+  return first <= day && day <= last
+}
+
+export function searchWords(query: string): ReadonlyArray<string> {
+  return query.toLocaleLowerCase().split(/\s+/).filter((word) => word !== "")
+}
+
+export function matchesSearch(row: Pick<ShownRow, "title" | "place" | "notes">, words: ReadonlyArray<string>): boolean {
+  const text = `${row.title} ${row.place} ${row.notes}`.toLocaleLowerCase()
+  return words.every((word) => text.includes(word))
+}
+
+export function androidWindowOf({ begin, end, allDay }: Pick<ShownRow, "begin" | "end" | "allDay">): { begin: number; end: number } {
+  return allDay ? { begin: utcStart(civilDay(begin)), end: utcStart(civilDay(end)) } : { begin, end }
+}
+
+export function pickOf(row: ShownRow): CalendarPick {
+  return {
+    event: { id: row.key, calendarId: row.calendarId, title: row.title, body: row.notes, location: row.place, ...androidWindowOf(row), allDay: row.allDay, recurring: row.recurring },
+    calendar: { id: row.calendarId, writable: true, local: true },
+  }
+}
+
+export function scopeOf(reach: Reach): Scope {
+  return reach === "WholeSeries" ? "WholeSeries" : reach === "FromThisOn" ? "ThisAndFollowing" : "ThisOne"
+}
+
+export function deletionScope(scope: Scope, recurring: boolean): AndroidCalendarDeletionScope | undefined {
+  return scope === "ThisOne" ? (recurring ? "occurrence" : "event") : scope === "WholeSeries" ? "series" : undefined
+}
+
+export interface KeptNumbers {
+  readonly last: number
+  readonly numbers: ReadonlyArray<readonly [name: string, id: number, begin?: number]>
+  readonly seen?: ReadonlyArray<readonly [name: string, begin: number]>
+}
+
+const startGap = 2 ** 20
+const ceiling = Number.MAX_SAFE_INTEGER - 2 ** 40
+const restartFloor = 2 ** 32
+const keptNumbers = 10_000
+const ownCalendarId = "primary"
+
+function timeFloor(now: number): number {
+  const at = 2 ** 52 + Math.floor(now) * 2 ** 10
+  return Number.isSafeInteger(at) && at <= ceiling ? at : restartFloor
+}
+
+export function exactNumbers(read: KeptNumbers): KeptNumbers | undefined {
+  const exact = Number.isSafeInteger(read.last) && read.last > 0
+    && read.numbers.every(([, id, begin]) => Number.isSafeInteger(id) && id > 0 && id <= read.last && (begin === undefined || Number.isFinite(begin)))
+    && (read.seen ?? []).every(([, begin]) => Number.isFinite(begin))
+  return exact ? read : undefined
+}
+
+export function numbersUnreadAt(now: number): KeptNumbers {
+  const at = timeFloor(now)
+  return { last: at === restartFloor ? ceiling + (Math.floor(now) % 2 ** 29) * 2 ** 10 : at, numbers: [] }
+}
+
+export function numbersStartAt(read: KeptNumbers | undefined, now: number): KeptNumbers {
+  const from = Math.max(read?.last ?? 0, timeFloor(now))
+  return from + startGap <= ceiling ? { last: from, numbers: read?.numbers ?? [], seen: read?.seen ?? [] } : { last: restartFloor, numbers: [] }
+}
+
+export function occurrenceOf(source: Source, read: Pick<ShownRead, "key" | "recurring" | "begin">): string {
+  return source === "Phone" && read.recurring ? `${read.key}@${read.begin}` : read.key
+}
+
+export interface ListedCalendar {
+  readonly calendarId: string
+  readonly summary?: string
+  readonly primary?: boolean
+}
+
+export interface ShownStore {
+  readonly snapshot: () => number
+  readonly subscribe: (listener: () => void) => () => void
+  readonly keep: (source: Source, day: number, read: ReadonlyArray<ShownRead>, partial?: boolean) => ReadonlyArray<ShownRow>
+  readonly mergeOne: (source: Source, read: ShownRead) => ShownRow
+  readonly toRow: (source: Source, read: ShownRead) => ShownRow
+  readonly of: (source: Source, day: number) => ReadonlyArray<ShownRow>
+  readonly all: (source: Source) => ReadonlyArray<ShownRow>
+  readonly visible: (hidden: ReadonlyArray<number>, phone: boolean, google: boolean) => ReadonlyArray<ShownRow>
+  readonly partial: (source: Source) => boolean
+  readonly drop: (source: Source) => void
+  readonly present: () => boolean
+  readonly phone: (has: boolean) => void
+  readonly revisions: () => ReadonlyArray<readonly [string, string, number]>
+  readonly restore: (kept: ReadonlyArray<readonly [string, string, number]>) => void
+  readonly number: (source: Source, key: string) => number
+  readonly known: (id: number) => boolean
+  readonly forgets: (id: number) => boolean
+  readonly seenAt: (id: number) => { readonly source: Source; readonly begin: number } | undefined
+  readonly lastSeen: (id: number) => ShownRow | undefined
+  readonly find: (id: number) => ShownRow | undefined
+  readonly listed: (calendars: ReadonlyArray<ListedCalendar>) => void
+  readonly listedName: (calendarId: string) => string
+  readonly listedSummary: (calendarId: string) => string
+  readonly reset: () => void
+}
+
+export interface ShownStoreOptions {
+  readonly kept?: KeptNumbers
+  readonly keepNumbers?: (numbers: KeptNumbers) => void
+  readonly onReset?: () => void
+}
+
+export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptions = {}): ShownStore {
+  const numbers = new Map<string, number>((kept?.numbers ?? []).map(([name, id]) => [name, id] as const))
+  const begins = new Map<string, number>([
+    ...(kept?.numbers ?? []).flatMap(([name, , begin]) => (begin === undefined ? [] : [[name, begin] as const])),
+    ...(kept?.seen ?? []),
+  ])
+  const named = new Map<number, string>([...numbers].map(([name, id]) => [id, name] as const))
+  const given = new Set(numbers.values())
+  const trusted = keepNumbers !== undefined
+  const calendars = new Map<string, number>()
+  const seen = new Map<string, { readonly content: string; readonly revision: number }>()
+  const windows = new Map<Source, ReadonlyArray<ShownRow>>()
+  const last = new Map<number, ShownRow>()
+  const cut = new Set<Source>()
+  const names = new Map<string, string>()
+  const version = changes()
+  let ownName = ""
+  let nextNumber = kept === undefined ? 0 : kept.last + startGap
+  let present = false
+  let unkept = trusted
+  let open = true
+
+  function keepGiven(): void {
+    if (!unkept || !open) return
+    unkept = false
+    for (const [name, id] of numbers) {
+      if (numbers.size <= keptNumbers) break
+      numbers.delete(name)
+      begins.delete(name)
+      named.delete(id)
+      given.delete(id)
+    }
+    keepNumbers?.({
+      last: nextNumber,
+      numbers: [...numbers],
+      seen: [...numbers.keys()].flatMap((name) => {
+        const begin = begins.get(name)
+        return begin === undefined ? [] : [[name, begin] as const]
+      }),
+    })
+  }
+
+  function numbered(source: Source, key: string, begin?: number): number {
+    const name = `${source}:${key}`
+    const known = numbers.get(name)
+    numbers.delete(name)
+    if (begin !== undefined && begins.get(name) !== begin) {
+      begins.set(name, begin)
+      unkept = trusted
+    }
+    if (known !== undefined) {
+      numbers.set(name, known)
+      return known
+    }
+    const made = ++nextNumber
+    numbers.set(name, made)
+    named.set(made, name)
+    given.add(made)
+    unkept = trusted
+    return made
+  }
+
+  function calendarNumber(source: Source, calendarId: string): number {
+    if (source === "Google") return 0
+    const own = Number(calendarId)
+    if (Number.isInteger(own) && own > 0) return own
+    const known = calendars.get(calendarId)
+    if (known !== undefined) return known
+    const made = 1_000_000 + calendars.size
+    calendars.set(calendarId, made)
+    return made
+  }
+
+  function revised(source: Source, row: ShownRead): number {
+    if (row.changedAt !== undefined && Number.isFinite(row.changedAt)) return Math.trunc(row.changedAt)
+    const name = `${source}:${row.key}`
+    const series = source === "Phone" && row.recurring
+    const content = JSON.stringify(series ? [row.title, row.place, row.notes, row.allDay] : [row.title, row.place, row.notes, row.begin, row.end, row.allDay])
+    const before = seen.get(name)
+    const revision = before === undefined ? 0 : before.content === content ? before.revision : before.revision + 1
+    seen.set(name, { content, revision })
+    return revision
+  }
+
+  function toRow(source: Source, read: ShownRead): ShownRow {
+    const { changedAt, ...rest } = read
+    return {
+      ...rest,
+      source,
+      id: numbered(source, occurrenceOf(source, read), read.begin),
+      calendar: calendarNumber(source, read.calendarId),
+      revision: revised(source, { ...rest, changedAt }),
+    }
+  }
+
+  const store: ShownStore = {
+    snapshot: version.snapshot,
+    subscribe: version.subscribe,
+    keep(source, day, read, partial = false) {
+      if (partial) cut.add(source)
+      else cut.delete(source)
+      const rows = read.map((one) => toRow(source, one))
+      windows.set(source, [...rows].sort((a, b) => a.begin - b.begin))
+      for (const row of rows) last.set(row.id, row)
+      keepGiven()
+      version.told()
+      return rows.filter((row) => rowOnDay(row, day))
+    },
+    mergeOne(source, read) {
+      const row = toRow(source, read)
+      const existing = windows.get(source) ?? []
+      const next = existing.some((candidate) => candidate.id === row.id)
+        ? existing.map((candidate) => (candidate.id === row.id ? row : candidate))
+        : [...existing, row]
+      windows.set(source, [...next].sort((a, b) => a.begin - b.begin))
+      last.set(row.id, row)
+      keepGiven()
+      version.told()
+      return row
+    },
+    toRow(source, read) {
+      const row = toRow(source, read)
+      keepGiven()
+      return row
+    },
+    of: (source, day) => (windows.get(source) ?? []).filter((row) => rowOnDay(row, day)),
+    all: (source) => windows.get(source) ?? [],
+    visible(hidden, phone, google) {
+      const both = [...(phone ? store.all("Phone") : []), ...(google ? store.all("Google") : [])]
+      return both.filter((row) => rowShown(row.calendar, [...hidden])).sort((a, b) => a.begin - b.begin)
+    },
+    partial: (source) => cut.has(source),
+    drop(source) {
+      windows.delete(source)
+      cut.delete(source)
+      const prefix = `${source}:`
+      for (const [id, row] of [...last]) if (row.source === source) last.delete(id)
+      for (const key of [...seen.keys()]) if (key.startsWith(prefix)) seen.delete(key)
+      if (source === "Phone") calendars.clear()
+      version.told()
+    },
+    present: () => present,
+    phone(has) {
+      present = has
+      version.told()
+    },
+    revisions: () => [...seen].map(([name, { content, revision }]) => [name, content, revision] as const),
+    restore(keptRevisions) {
+      for (const [name, content, revision] of keptRevisions) if (!seen.has(name)) seen.set(name, { content, revision })
+    },
+    number(source, key) {
+      const id = numbered(source, key)
+      keepGiven()
+      return id
+    },
+    known: (id) => given.has(id),
+    forgets: (id) => trusted && !given.has(id),
+    seenAt(id) {
+      const name = named.get(id)
+      const begin = name === undefined ? undefined : begins.get(name)
+      return name === undefined || begin === undefined ? undefined : { source: name.startsWith("Phone:") ? "Phone" : "Google", begin }
+    },
+    lastSeen: (id) => last.get(id),
+    find(id) {
+      for (const rows of windows.values()) {
+        const row = rows.find((candidate) => candidate.id === id)
+        if (row !== undefined) return row
+      }
+      return undefined
+    },
+    listed(list) {
+      names.clear()
+      const summarized = list.map((one) => ({ ...one, summary: one.summary?.trim() ?? "" })).filter((one) => one.summary !== "")
+      for (const one of summarized) names.set(one.calendarId, one.summary)
+      ownName = (summarized.find((one) => one.calendarId === ownCalendarId) ?? summarized.find((one) => one.primary === true) ?? summarized[0])?.summary ?? ""
+      version.told()
+    },
+    listedName: (calendarId) => names.get(calendarId) ?? ownName,
+    listedSummary: (calendarId) => names.get(calendarId) ?? "",
+    reset() {
+      open = false
+      names.clear()
+      ownName = ""
+      numbers.clear()
+      begins.clear()
+      named.clear()
+      given.clear()
+      calendars.clear()
+      seen.clear()
+      windows.clear()
+      last.clear()
+      cut.clear()
+      nextNumber = 0
+      present = false
+      version.reset()
+      onReset?.()
+    },
+  }
+  keepGiven()
+  return store
+}

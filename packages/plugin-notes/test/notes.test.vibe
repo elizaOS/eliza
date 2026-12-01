@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { negotiation, validate, type DeviceOperation, type LocalRoute } from "@elizaos/agent"
 import type { DeviceTurn, EarlierRequest } from "@elizaos/agent-host"
 import { satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
-import { noteChangeResult, notesPlugin, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
+import { noteChangeResult, notesInteract, notesPlugin, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
 import { notesDeviceFamily } from "../src/device-proposals.vibe"
 import {
   createNotesClient, noteScheduleText, recordNoteOriginFor, authoredNoteText, noteShareText, parseNoteFormat, decodeNotesOrganizeOperation, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeOffered, notesOrganizeRunsDirectly, readNoteFolders, noteLimits, type NotesOrganizeType, NotesReadRefused, selectedNotes, StoredDocument, type NotesAuthority, type NotesClaim, type NotesOwner, type NotesReadOperation, type NotesReadPorts, type NotesTarget, type StickyNote,
@@ -294,6 +294,13 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const byNearId = try getting(message("open the note about taco night"), { noteId: plan.value.note.id })
   const shopping = try notes.create({ content: "Taco Night Shopping\nCilantro, onions" })
   const twoNear = try getting(message("open the note about taco night"), { title: "Taco Night" })
+  const friday = try notes.create({ content: "Friday Movie Night\nBring popcorn" })
+  const snacks = try notes.create({ content: "Snacks\nfor movie night" })
+  const endTitled = try getting(message("open the note about movie night"), { title: "Movie Night" })
+  const joinedBody = try notes.update({ id: friday.value.note.id }, { textEdit: { field: "body", oldText: "\n", newText: "" } })
+  const uniqueEditedTitle = try getting(message("open the note about movie night"), { title: "Movie Night" })
+  const planForMovie = try notes.create({ content: "Movie Night Plan\nPick a film" })
+  const twoEditedTitles = try getting(message("open the note about movie night"), { title: "Movie Night" })
   const editor = (try promise(() => notesServiceClass(notes).start(undefined as never))) as unknown as { matchesSavedEditor(noteId: string, query: string): Promise<boolean> }
   const opensBy = (query: string) => promise(() => editor.matchesSavedEditor(plan.value.note.id, query))
   const editorMatches = [try opensBy(plan.value.note.id), try opensBy("Taco Night Plan"), try opensBy("Taco Night"), try opensBy(shopping.value.note.id)]
@@ -309,6 +316,9 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     [nearTitle.success, nearTitle.data?.code, nearTitle.data?.readOnlyOperation, nearTitle.data?.noteId, nearTitle.data?.awaitingUserInput, nearTitle.data?.candidateIds, nearTitle.text?.includes(`(noteId ${plan.value.note.id})`), nearTitle.text?.includes("Before changing, adding to, moving or deleting it"), nearTitle.text?.includes("carnitas")],
     [byNearId.success, byNearId.data?.noteId],
     [twoNear.success, twoNear.data?.code, twoNear.data?.awaitingUserInput, Array.isArray(twoNear.data?.candidateIds) ? [...twoNear.data.candidateIds].sort() : undefined],
+    [endTitled.success, endTitled.data?.code, endTitled.data?.candidateIds, endTitled.text?.includes(`(noteId ${friday.value.note.id})`)],
+    [joinedBody.value.body, uniqueEditedTitle.data?.code, uniqueEditedTitle.data?.candidateIds, uniqueEditedTitle.text?.includes("Bring popcorn")],
+    [twoEditedTitles.data?.code, twoEditedTitles.data?.awaitingUserInput, Array.isArray(twoEditedTitles.data?.candidateIds) ? [...twoEditedTitles.data.candidateIds].sort() : undefined],
     editorMatches,
   ], [
     [true, "NOTES_TITLE_NOT_FOUND", true, true, [weekend.value.note.id], [{ id: weekend.value.note.id, title: "Weekend" }], false],
@@ -319,6 +329,9 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     [true, "NOTES_NEAR_TITLE", true, undefined, undefined, [plan.value.note.id], true, true, false],
     [true, plan.value.note.id],
     [true, "NOTES_TITLE_NOT_FOUND", true, [plan.value.note.id, shopping.value.note.id].sort()],
+    [true, "NOTES_NEAR_TITLE", [friday.value.note.id], true],
+    ["Bring popcorn", "NOTES_NEAR_TITLE", [friday.value.note.id], false],
+    ["NOTES_TITLE_NOT_FOUND", true, [friday.value.note.id, planForMovie.value.note.id, snacks.value.note.id].sort()],
     [true, true, false, false],
   ])
 
@@ -352,6 +365,19 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   assert.deepEqual(
     [lone.value.note.title, lone.value.note.body, retitled.value.title, literalLone.value.body, titled.value.note.title, (try notes.create({ title: "Hike \uDC00", body: "boots" })).value.note.id],
     ["Trip �", "\nTent � poles 🏕", "Camp � trip", "\nTent � pegs � 🏕", "Hike �", titled.value.note.id])
+})
+
+it.effect('Search notes by their written text (spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  try notes.create({ content: "Buy milk\ntwo litres", color: "yellow" })
+  try notes.create({ content: "Call mom\nSunday", color: "green" })
+  const byColor = try notes.list({ content: "yellow" })
+  const byText = try notes.list({ content: "milk" })
+  try Effect.try(() => assert.deepStrictEqual(
+    [byColor.notes.map((note) => note.title), byText.notes.map((note) => note.title)],
+    [[], ["Buy milk"]],
+  ))
 })
 
 it.effect('The edit forms the Notes actions describe pass their own parameter schemas, so an item can be added and removed (spec/notes/records.md, "Removing one item from a list is an edit of that note, never a delete")', effect () => {
@@ -616,6 +642,63 @@ it.effect('Read and save through the owner\'s client, adopting only the committe
   const erased = try promise(() => client.eraseTrash({ scope: "entry", expectedRevision: state.revision, id: row.note.id, deletedAt: row.deletedAt }))
   assert.deepEqual([erased.erased, erased.recordingCleanup, erased.state.trash], [1, [], []])
   assert.deepEqual(try promise(() => client.readTrashRecordingCleanup()), [])
+})
+
+it.effect('Read one note via get-note by exact title, unique query, or ID and refuse ambiguous matches (spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const weekend = (try notes.create({ content: "Weekend\nbring the gear bag" })).value.note
+  const taco = (try notes.create({ content: "Taco Night Plan\ntortillas" })).value.note
+  try notes.create({ content: "Errands\nbank" })
+  try notes.create({ content: "Errands\npost office" })
+  try notes.create({ content: "Groceries\nwhole milk" })
+  try notes.create({ content: "Bakery\nalmond milk" })
+  const supplies = (try notes.create({ content: "Supplies\nyarn" })).value.note
+  try notes.create({ content: "Reminder\norder supplies on Monday" })
+  const duplicateA = (try notes.create({ content: "Copy\nsame text", forceNew: true })).value.note
+  const duplicateB = (try notes.create({ content: "Copy\nsame text", forceNew: true })).value.note
+  const interactRoute = notesRoutes(notes).find((route) => route.path === "/api/notes/interact" && route.method === "POST")!
+  const callRoute = (params: Record<string, unknown>) => promise(async () => (await interactRoute.handler({
+    parameters: new Map(), query: new Map(), headers: new Map(), body: { capability: "get-note", params }, signal: new AbortController().signal,
+  })) as { status: number; body: { success: boolean; result: { success: boolean; code?: string; data?: { note: StickyNote } } } })
+
+  const bodyOnlyTitle = try callRoute({ title: "gear" })
+  const partialTitle = try callRoute({ title: "Taco Night" })
+  const exactTitle = try callRoute({ title: "  weekend  " })
+  const uniqueQuery = try callRoute({ query: "gear bag" })
+  const byId = try callRoute({ id: taco.id })
+  const missingId = try callRoute({ id: "note-999" })
+  const ambiguousTitle = try callRoute({ title: "errands" })
+  const ambiguousQuery = try callRoute({ query: "milk" })
+  const mixedQuery = try callRoute({ query: "supplies" })
+  const suppliesTitle = try callRoute({ title: "supplies" })
+  const identicalCopy = try promise(() => notesInteract(notes, "get-note", { title: "copy" }))
+
+  assert.deepEqual([
+    [bodyOnlyTitle.status, bodyOnlyTitle.body.result.success, bodyOnlyTitle.body.result.code],
+    [partialTitle.status, partialTitle.body.result.success, partialTitle.body.result.code],
+    [exactTitle.status, exactTitle.body.result.success, exactTitle.body.result.data?.note.id],
+    [uniqueQuery.status, uniqueQuery.body.result.success, uniqueQuery.body.result.data?.note.id],
+    [byId.status, byId.body.result.success, byId.body.result.data?.note.id],
+    [missingId.status, missingId.body.result.success, missingId.body.result.code],
+    [ambiguousTitle.status, ambiguousTitle.body.result.success, ambiguousTitle.body.result.code],
+    [ambiguousQuery.status, ambiguousQuery.body.result.success, ambiguousQuery.body.result.code],
+    [mixedQuery.status, mixedQuery.body.result.success, mixedQuery.body.result.code],
+    [suppliesTitle.status, suppliesTitle.body.result.success, suppliesTitle.body.result.data?.note.id],
+    [identicalCopy.success, identicalCopy.success && [duplicateA.id, duplicateB.id].includes(identicalCopy.data?.note.id ?? "")],
+  ], [
+    [404, false, "NOTES_NOT_FOUND"],
+    [404, false, "NOTES_NOT_FOUND"],
+    [200, true, weekend.id],
+    [200, true, weekend.id],
+    [200, true, taco.id],
+    [404, false, "NOTES_NOT_FOUND"],
+    [409, false, "NOTES_AMBIGUOUS_NOTE"],
+    [409, false, "NOTES_AMBIGUOUS_NOTE"],
+    [409, false, "NOTES_AMBIGUOUS_NOTE"],
+    [200, true, supplies.id],
+    [true, true],
+  ])
 })
 
 const collection = "11111111-1111-4111-8111-111111111111"
@@ -946,4 +1029,49 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
     undefined,
   ])
   assert.deepEqual(model.asked, ["Find my Shopping note and add eggs", "Add eggs to my Shopping note", "Add eggs to this note", "Change this note"])
+})
+
+it.effect('Apply color updates alongside textEdit and authoredEdit and require expectedRevision when color changes (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const checklist = try notes.create({ content: "Packing", checklist: ["passport", "charger"], color: "yellow" })
+  const listId = checklist.value.note.id
+  const toggled = try notes.update({ id: listId }, { authoredEdit: { field: "checklist", index: 0, expectedText: "passport", done: true }, color: "green" }, checklist.snapshot.revision)
+  const interacted = try Effect.promise(() => notesInteract(notes, "update-note", {
+    id: listId,
+    authoredEdit: { field: "checklist", action: "append", text: "adapter" },
+    color: "rose",
+    expectedRevision: toggled.snapshot.revision,
+  }))
+  const plain = try notes.create({ content: "Errands\n- milk", color: "yellow" })
+  const plainId = plain.value.note.id
+  const appended = try notes.update({ id: plainId }, { textEdit: { action: "append", field: "item", text: "eggs" }, color: "rose" }, plain.snapshot.revision)
+  const missingRevision = try code(notes.update({ id: plainId }, { textEdit: { action: "replace", field: "body", oldText: "milk", newText: "oat milk" }, color: "slate" }))
+  const replaced = try notes.update({ id: plainId }, { textEdit: { action: "replace", field: "body", oldText: "milk", newText: "oat milk" }, color: "slate" }, appended.snapshot.revision)
+  const literalOnly = try notes.update({ id: plainId }, { textEdit: { action: "replace", field: "body", oldText: "eggs", newText: "bread" } })
+  assert.deepEqual([
+    toggled.value.color,
+    toggled.value.format?.data.items,
+    interacted.success ? interacted.data?.note.color : undefined,
+    interacted.success ? interacted.data?.note.format?.data.items : undefined,
+    appended.value.color,
+    appended.value.body,
+    missingRevision,
+    replaced.value.color,
+    replaced.value.body,
+    literalOnly.value.color,
+    literalOnly.value.body,
+  ], [
+    "green",
+    [{ t: "passport", done: true }, { t: "charger", done: false }],
+    "rose",
+    [{ t: "passport", done: true }, { t: "charger", done: false }, { t: "adapter", done: false }],
+    "rose",
+    "\n- milk\n- eggs",
+    "NOTES_EDIT_REVISION_REQUIRED",
+    "slate",
+    "\n- oat milk\n- eggs",
+    "slate",
+    "\n- oat milk\n- bread",
+  ])
 })

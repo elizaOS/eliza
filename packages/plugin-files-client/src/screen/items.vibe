@@ -1,0 +1,48 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"; spec/files/screen/preview.md, "Showing a file opens a new viewer, closing the one before, and reads it for that viewer"; spec/files/screen/preview.md, "Use in Messages offers the exact readable PNG or JPEG to the owner’s recipient picker"
+import { MMS_MAX_TOTAL_BYTES } from "@elizaos/os-bridges"
+import { DOCUMENT_MIME_TYPES } from "../storage/model.vibe"
+import type { Kind } from "../../gen/files__screen__shared.effect.vibe"
+import type { Kind as PreviewKind } from "../../gen/files__screen__preview.effect.vibe"
+
+const collator = new Intl.Collator()
+
+export function nameContains(name: string, text: string): boolean {
+  return name.toLocaleLowerCase().includes(text.toLocaleLowerCase())
+}
+
+export function compareFileNames(first: string, second: string): number {
+  return collator.compare(first, second)
+}
+
+export function itemKindOf(entry: { readonly directory: boolean; readonly mimeType: string }): Kind {
+  if (entry.directory) return "Folder"
+  const { mimeType } = entry
+  if (mimeType.startsWith("image/")) return "Image"
+  if (mimeType.startsWith("video/")) return "Video"
+  if (mimeType.startsWith("audio/")) return "Audio"
+  if (mimeType === "application/pdf") return "Pdf"
+  if (DOCUMENT_MIME_TYPES.includes(mimeType)) return "Document"
+  return "Other"
+}
+
+export function itemChildrenOf(entry: { readonly directory: boolean; readonly children?: number }): number {
+  return entry.directory ? Math.max(0, Math.trunc(entry.children ?? 0)) : 0
+}
+
+export function previewKindOf(mimeType: string): PreviewKind {
+  if (mimeType === "application/pdf") return "Pdf"
+  if (mimeType.startsWith("image/")) return "Photo"
+  if (mimeType.startsWith("audio/") || mimeType.startsWith("video/")) return "Media"
+  if (mimeType === "application/zip" || mimeType.includes("compressed") || mimeType.includes("archive")) return "Archive"
+  return "Text"
+}
+
+export function previewsInFiles(mimeType: string): boolean {
+  return mimeType === "application/pdf" || mimeType === "application/json" || mimeType === "application/xml"
+    || ["text/", "image/", "audio/", "video/"].some((prefix) => mimeType.startsWith(prefix))
+}
+
+export function pictureFitsMessage(file: { readonly mimeType: string; readonly bytes?: number } | undefined): boolean {
+  const size = file?.bytes
+  return (file?.mimeType === "image/png" || file?.mimeType === "image/jpeg") && size !== undefined && Number.isSafeInteger(size) && size > 0 && size <= MMS_MAX_TOTAL_BYTES
+}

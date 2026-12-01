@@ -3,7 +3,7 @@
   "version": "4.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "description": "Browser-safe Maps contracts, cards, location, guidance voice, saved places and cloud maps client.",
+  "description": "Browser-safe Maps contracts, cards, location, guidance voice, saved places, cloud maps client and the device's Maps screen.",
   "license": "MIT",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -33,13 +33,24 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@elizaos/agent": "workspace:*",
     "@elizaos/cloud": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "react": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
     "vibestack": "workspace:*",

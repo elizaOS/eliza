@@ -37,17 +37,28 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 
 ### A request needs an active account and sufficient funding for its quote
 
-The deployment uses the [shared hold](./shared/metering.md) to reserve the
-quote before contacting a provider. A paid period supplies its remaining
-[allowance](./billing/allowance.md) first. Other readable plans use the
-account's [funded credits](./billing/funds.md). An active complimentary
-grant can sponsor inference through the same hold with the deployment as
-the payer. An `Idempotency-Key` UUID
-or the request ID identifies the chat within its organization. A repeated key
-returns `409 already_dispatched` without sending or charging another call. The chat
+The deployment authenticates the caller and checks funding against the
+quote before contacting a provider. Read-only Workers check cached funding,
+limits and replay state in one read. Eligible requests can reach the provider
+concurrently. Their responses finish independently of account validation and
+usage recording.
+
+A database-backed deployment reserves a hold covering the quote in its ledger and
+marks it dispatched before making the call. A Worker with durable reservations
+reads the cached grant and requires an active funding lease. An account-funded
+call reserves a hold covering the quote against that lease. An active
+complimentary grant can sponsor inference with the deployment as payer, using
+no organization allowance or credits. Both durable funding lanes record the
+[shared dispatch receipt](./shared/metering.md) before making the call. The
+ledger reconciles actual usage asynchronously. For account-funded calls, a paid
+period uses its remaining [allowance](./billing/allowance.md) before the
+account's [funded credits](./billing/funds.md). Other readable plans use funded
+credits. An `Idempotency-Key` UUID or the request ID identifies the chat within
+its organization. A repeated key returns `409 already_dispatched` once
+admission can see its replay record. The chat
 request is bounded to 256 KiB and a listed model and prompt are priced before
-the hold is reserved. Model prices and reported token counts follow the
-[model catalog](./services/models.md).
+dispatch. The hold model below describes reservation-backed admission. Model
+prices and reported token counts follow the [model catalog](./services/models.md).
 
 ```quint
 pure def mayDispatchFundedRequest(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
@@ -62,17 +73,24 @@ pure def lawDuplicateCannotSpendAgain(authenticated: bool, dispatched: bool): bo
 
 The caller can see each complete data frame while the provider is still
 working. Frames remain whole across upstream chunks, including split UTF-8
-characters. The cloud bounds frame and response size. A finished answer ends
-with one `[DONE]`, preceded by one reported usage chunk if the caller asked
+characters. The cloud bounds each frame's size and the stream's duration; a
+long answer is never cut short by its total size. A finished answer ends with
+one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
-refusal. A truncated or unreadable stream sends one error frame and then
-`[DONE]`.
-The original hold settles once at the billed cost when usable counts were
-reported, including after a stream failure. It settles at the quote when no
-usable report arrived. A caller disconnect releases the provider connection
-and charges the greater of quoted and reported input tokens, plus the
-output tokens estimated from delivered text. Between dispatch and the
-provider's response headers, a disconnect charges only quoted input.
+refusal and is charged nothing. A truncated or unreadable stream sends one
+error frame and then `[DONE]`.
+On deployments that reserve a hold, a call that was never dispatched releases
+the hold uncharged. A durable dispatch with a confirmed unsent request settles
+at zero. The original hold settles once. A finished answer or failed provider
+exchange settles at the
+billed cost when usable counts were reported, or at the quote when no usable
+report arrived. A caller disconnect releases the provider connection and is
+billed the greater of quoted and reported input tokens, plus the output
+tokens estimated from delivered text. Between transport start and the provider's
+response headers, a disconnect is billed only quoted input. An account-funded
+call's cost beyond the hold is collected only from credits no other call
+holds, and the rest is left uncollected. For sponsored inference the
+deployment pays the billed cost in full.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)
@@ -95,6 +113,7 @@ pure def lawInferenceStreamHangUpChargesDeliveredText(reportedInput: int, delive
 pure def lawInferenceStreamClosesTheOriginalHold(lane: Holds::FundingLane, quote: int, allowanceAvailable: int, creditAvailable: int,
   dispatched: bool, end: Chat::CompletionEnd, quoted: Models::TokenCounts, creditFree: int): bool =
   Chat::lawAMissingReportChargesTheQuote(dispatched, end, quoted)
+  and Chat::lawADispatchThatNeverStartsCostsNothing(quoted)
   and Chat::lawEveryCallClosesItsHoldOnce(lane, quote, allowanceAvailable, creditAvailable, dispatched, end, quoted, creditFree)
 ```
 
@@ -171,7 +190,7 @@ pure def cloudDeviceAllows(deviceEndsAt: int, nowAt: int, acknowledged: bool, in
 
 > As a signed-in person, I can choose to connect Google mail, my primary
 > calendar or both. I can read my Gmail folders and Calendar events I
-> approved, and disconnect the access I granted.
+> approved, ask Google for access again, and disconnect the access I granted.
 
 ### Google sign-in and read access require separate permission
 
@@ -180,6 +199,11 @@ person approves each requested capability. A deployment can use its sign-in OAut
 client for this separate exchange. The exchange requests only the selected scopes and identity needed to link the right account. The verified Google subject
 must match a Google sign-in account. For email or SMS sign-in the verified
 Google email must match the email chosen for the connection.
+When Google approves some of the requested scopes, Grace keeps those
+permissions and makes the related features available. Sending and moving
+mail to Trash also require reading mail, and changing Calendar events
+requires reading Calendar. Cancellation or an answer with no usable
+permission leaves any existing connection in place.
 
 ```quint
 type CloudGoogleReadScope = GoogleReadMail | GoogleReadCalendar
@@ -194,15 +218,15 @@ for the account that consented. The device lease is read-only. Only an
 authorized browser session may use the provider's write capabilities.
 The service keeps the refresh credential encrypted for that deployment,
 account and approved scopes. Disconnecting removes the local credential and any
-pending consent authorizations. Browser and native inference credentials
-have separate permissions: every mail and calendar route refuses the device
-key with `403 device_key_not_allowed`, even beside a browser session, except
-the five the device itself calls with its key: inbox arrival notices,
-attachment handoff redemption, its reminder schedule, native connect and, on
-the Grace Google mount (`deployment`), disconnecting its own owner's
-connection. A device key never disconnects another account's connection. A
-request that carries an `Authorization` header is authenticated by that
-header alone, never by a cookie. The owner can search Inbox, Sent, Drafts or Trash.
+pending consent authorizations. A request with an `Authorization` header is
+authenticated by that header alone. A live device key on a `Mail` route
+receives `403 access_denied` with reason `device_key_not_allowed`, even if
+the request also carries a browser session cookie. Writes to Google through
+the connection require the owner's browser session. The device uses
+separate routes with its key for inbox arrival notices, attachment handoff
+redemption, its reminder schedule and native connect. The Grace Google
+mount (`deployment`) also lets a device key disconnect its own owner's
+connection only. The owner can search Inbox, Sent, Drafts or Trash.
 Counts show the provider’s unread Inbox messages and total draft messages across
 the mailbox, including messages beyond the displayed page. A Gmail message read returns named attachment
 descriptors without attachment bytes. Fetching a supported part requires the
@@ -225,24 +249,25 @@ pure def canReadCloudGoogle(ownerSessionOrLeaseActive: bool, connectionPresent: 
 ### Managed mail dispatch requires separate consent and explicit approval
 
 The owner may separately grant permission to send email. A request from the
-owner's browser session or the device's mail lease dispatches one reviewed
+owner's browser session dispatches one reviewed
 plain-text draft to one exact address through the current Gmail connection.
 A reply is threaded only after Cloud re-reads the
 selected message and matches the reviewed recipient and subject. Cloud builds
-the thread headers from that verified message. The device inference key cannot dispatch a draft.
+the thread headers from that verified message. The device inference key and
+device mail lease cannot dispatch a draft.
 Cloud reserves the operation ID before calling Gmail and records provider
 acceptance by message ID. An unknown outcome cannot cause the operation to be
 dispatched again.
 
 ```quint
-pure def canSendCloudGoogle(ownerSessionOrLeaseActive: bool, grantMatches: bool, sendConsent: bool, confirmedDraft: bool, reserved: bool): bool =
-  ownerSessionOrLeaseActive and grantMatches and sendConsent and confirmedDraft and not(reserved)
+pure def canSendCloudGoogle(ownerSessionActive: bool, grantMatches: bool, sendConsent: bool, confirmedDraft: bool, reserved: bool): bool =
+  ownerSessionActive and grantMatches and sendConsent and confirmedDraft and not(reserved)
 ```
 
 ### Trash and calendar changes require their own permissions
 
 Moving a message to Trash and undoing that change requires Gmail modify
-permission and the owner's browser session or the device's mail lease. Google requires Gmail modify scope for Trash. Undo names the successful Trash receipt and checks the current
+permission and the owner's browser session. Google requires Gmail modify scope for Trash. Undo names the successful Trash receipt and checks the current
 provider revision. Cloud offers no permanent deletion here.
 
 Creating, changing or removing an appointment requires Calendar event
@@ -256,8 +281,8 @@ reviewed event version, and Google must accept that version. Cloud reports
 success only after provider evidence matches the selected event.
 
 ```quint
-pure def canChangeCloudGoogle(ownerSessionOrLeaseActive: bool, grantMatches: bool, allowed: bool, reviewedTarget: bool, versionMatches: bool): bool =
-  ownerSessionOrLeaseActive and grantMatches and allowed and reviewedTarget and versionMatches
+pure def canChangeCloudGoogle(ownerSessionActive: bool, grantMatches: bool, allowed: bool, reviewedTarget: bool, versionMatches: bool): bool =
+  ownerSessionActive and grantMatches and allowed and reviewedTarget and versionMatches
 ```
 
 ### A device reminder follows the reviewed event occurrence
@@ -290,10 +315,12 @@ Both hosts answer it with the server's speech session and relay routes, as
 Worker runs the relay on a socket pair (`deployment`, "Story: Serve the
 deployment from a Worker").
 
-### Consent and an allowance are required before speech is sent
+### Speech requires consent and the applicable daily allowance
 
 The Cloud binds consent to the signed-in account and its current credential,
-and consumes the consent once to admit a bounded speech window. Signing out or
+and consumes the consent once to admit a bounded speech window. An approved
+complimentary account can exceed the daily speech cap. A recorded window
+counts toward the day and records the cost of both provider directions. Signing out or
 revoking that device credential prevents an unopened window from starting. Provider connections open only after the
 relay consumes the window credential. A session reaches its deadline,
 closes on request, and cannot open again.
@@ -308,8 +335,9 @@ pure def canOpenCloudSpeech(credentialMatches: bool, windowOpen: bool, alreadyOp
 
 ### A speech window bounds the audio and text sent to providers
 
-The service reserves funds at the deployment's reviewed provider rate before
-admitting the window. A window allows at most sixty seconds of 16 kHz mono
+A window checks both directional quotes at the reviewed provider rates.
+Reservation-backed deployments hold the funds at admission. Read-only Workers
+check observed funding at admission and record usage after the window ends. A window allows at most sixty seconds of 16 kHz mono
 PCM16, 4,096 text characters and eight MiB of generated audio. The relay
 records the PCM and text attempted with the providers. The metering owner
 settles a confirmed outcome as measured and an uncertain one at its quote.
@@ -330,8 +358,8 @@ pure def cloudSpeechUsageFits(pcmBytes: int, textCharacters: int, outputBytes: i
 The service parses the upload and prepares the provider's multipart body
 before entering the funded-call path. A preparation failure returns a typed
 unavailable answer without reserving funding or contacting a provider. A
-prepared call still needs the current authenticated account, a fresh hold
-and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
+prepared call still needs an eligible account. Reservation-backed admission
+also requires a fresh hold and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
 starts when the service runs the prepared provider request.
 
 Discovered during boundary review: building the multipart body after marking
@@ -550,9 +578,9 @@ a twenty-five-second Worker AI wait and time for transport.
 
 The deployment's Workers AI binding enables Clef decisions with
 `@cf/cloudflare/clef-flash`. An unavailable binding or invalid
-answer yields a typed unavailable result. Each dispatch counts against
-thirty calls per minute per account and two thousand per day per
-organization. An unavailable limiter blocks dispatch.
+answer yields a typed unavailable result. Each dispatch counts against the
+per-account minute and per-organization daily quotas below. An unavailable
+limiter blocks dispatch.
 
 
 ### A parsed decision request stays within its text and candidate bounds
@@ -710,6 +738,34 @@ pure def lawOnlyASubscriptionContinuesPastTheDailyLimit(decisionCounters: Decisi
 }
 pure def lawAGrantOrSmallFundingKeepsTheBaseLimit(addedCredits: Micros): bool =
   addedCredits < decisionFundedCredits implies decisionDailyLimit(decisionFundingOf(0, addedCredits)) == decisionOrganizationLimit
+```
+
+### A durable cached Clef decision records the provider attempt before calling the model
+
+The cached Worker that reserves usage writes the attempt identity, owner,
+admission time, credential observation time, quota scope and recovery
+deadline in the same cache mutation that counts the quota. It calls the model only after that mutation answers
+successfully and the current observed credential still permits the call.
+This record carries no request, answer or credit debit. A confirmed unsent
+attempt records zero use, even if quota was already counted. A Worker that
+loses the admission acknowledgement does not call the model and tries to
+settle its exact attempt as unsent. A provider response records one attempt even if the result cannot be used. A failed
+or lost result after the provider may have started records unknown use,
+bounded by one attempt. An unclosed record has no expiry. After two minutes
+it is eligible for the scheduled cache sweep to settle as unknown. A
+settled record remains for one day and cannot be settled twice.
+
+```quint
+type DecisionAttemptOutcome = DecisionUnsent | DecisionResponded | DecisionUnknown
+pure val decisionAttemptRecoveryMs = 120000
+pure val decisionAttemptRetentionMs = millisPerDay
+pure def decisionAttemptOutcome(started: bool, answered: bool): DecisionAttemptOutcome =
+  if (not(started)) DecisionUnsent else if (answered) DecisionResponded else DecisionUnknown
+pure def decisionAttemptUnits(ended: DecisionAttemptOutcome): int = if (ended == DecisionUnsent) 0 else 1
+pure def lawUnsentDecisionUsesZero(started: bool, answered: bool): bool =
+  (decisionAttemptUnits(decisionAttemptOutcome(started, answered)) == 0) iff not(started)
+pure def lawDecisionSilenceAfterStartIsUnknown(started: bool, answered: bool): bool =
+  (decisionAttemptOutcome(started, answered) == DecisionUnknown) iff (started and not(answered))
 ```
 
 ### A choice answer names an offered candidate or no match and authorizes no browser action

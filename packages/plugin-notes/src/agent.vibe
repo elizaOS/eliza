@@ -3,12 +3,12 @@ import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agen
 import { type AgentModule, type AgentPlugin, type ModuleFactory, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import type { Action, ActionResult, EffectReceipt, IAgentRuntime, Memory, Provider, ProviderResult, ViewCapability, ViewDeclaration } from "@elizaos/core"
 import { displayZoneSource, emptyCollectionObserved, localTimesShown, notesCapability, receiptOperation, receiptOutcome, refusalKind, titledRead, titledReadAnswered, type NotesCapability, type NotesRefusal, type NotesWrite } from "../gen/notes__records.effect.vibe"
-import { sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
+import { listIn, resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
 import { notesDeviceFamily } from "./device-proposals.vibe"
 import {
   json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyNote,
 } from "@elizaos/plugin-notes-client"
-import { notesNamedIn, titleAppearsAsNamedPhrase } from "./lookup.vibe"
+import { lookupMatches, notesNamedIn, titleAppearsAsNamedPhrase } from "./lookup.vibe"
 import {
   notesCollection, notesServiceClass, notesStateUpdatedEvent, runtimeNotesHost,
   type NotesCollection, type NotesFailure, type NotesOptions,
@@ -309,11 +309,11 @@ function readAction(notes: NotesCollection): Action[] {
           : text(params, "noteId") !== undefined || text(params, "content") !== undefined ? "both"
           : { selector: "title" as const, value: title }
         if (typeof target === "string") return target === "both" ? { success: false, text: "Identify the note by exactly one of noteId, title or content." } : missingTarget(target)
-        const { notes: found, revision } = try notes.list("id" in target ? { noteId: target.id } : target.selector === "title" ? { title: target.value } : { content: target.value })
+        const { notes: saved, revision } = try notes.snapshot()
+        const found = try listIn(saved, "id" in target ? { noteId: target.id } : target.selector === "title" ? { title: target.value } : { content: target.value })
         const first = found[0]
         const asked = "id" in target || target.selector !== "title" ? undefined : target.value
-        const mentioning = asked !== undefined && found.length === 0 ? (try notes.list({ content: asked })).notes : []
-        const nearTitled = asked === undefined ? [] : mentioning.filter((note) => titleAppearsAsNamedPhrase(note.title, asked))
+        const nearTitled = asked === undefined || found.length > 0 ? [] : saved.filter((note) => titleAppearsAsNamedPhrase(note.title, asked))
         const titled = asked === undefined ? undefined : titledRead(found.length, nearTitled.length)
         if (asked !== undefined && titled === "OffersNearTitle" && nearTitled[0] !== undefined) {
           const near = nearTitled[0]
@@ -324,6 +324,7 @@ function readAction(notes: NotesCollection): Action[] {
           }
         }
         if (asked !== undefined && titled === "AsksWhichNote") {
+          const mentioning = [...new Set([...nearTitled, ...lookupMatches(saved, "read-text", asked).map(({ note }) => note)])]
           return {
             success: titledReadAnswered(titled),
             text: `No saved note is titled ${json(asked.trim())}${mentioning.length === 0 ? "" : `; notes that mention it: ${mentioning.map((note) => json(note.title)).join(", ")}`}. Ask the owner which note to use before citing another one.`,
@@ -370,16 +371,16 @@ function writeActions(notes: NotesCollection): Action[] {
       name: "NOTES_UPDATE",
       writes: true,
       similes: ["NOTES_PATCH", "NOTES_APPEND", "NOTES_EDIT"],
-      description: "Edit one note (noteId or content, not both). Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask—never guess noteId for shared titles, even on retry. One edit form; all except literal textEdit need fresh expectedRevision. textEdit {action:append,field:item,text} adds one list item in the note's own form, to a note the owner named, never as a new checklist the owner asked for (that is NOTES_CREATE with checklist). To take one item off a note, edit it: authoredEdit {field:checklist,action:remove,index,expectedText} for a checklist item (index and text from a read), or literal textEdit replacing that line with empty text in a plain note; never NOTES_DELETE. Prefer literal textEdit for word/phrase edits; never answer edits with a read.",
+      description: "Edit one note (noteId or content, not both). Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask—never guess noteId for shared titles, even on retry. Choose one content edit form. A literal substitution by itself needs no revision. A color replacement or any other edit needs a fresh expectedRevision. textEdit {action:append,field:item,text} adds one list item in the note's own form, to a note the owner named, never as a new checklist the owner asked for (that is NOTES_CREATE with checklist). To take one item off a note, edit it: authoredEdit {field:checklist,action:remove,index,expectedText} for a checklist item (index and text from a read), or literal textEdit replacing that line with empty text in a plain note; never NOTES_DELETE. Prefer literal textEdit for word/phrase edits; never answer edits with a read.",
       parameters: [
         idParameter(),
         contentParameter("Title/unique text to locate note."),
-        { name: "textEdit", description: "{field,oldText,newText} (unique match, no revision) or {action:append,field:body|item,text} (exact append).", required: false, schema: { type: "object", properties: { action: { type: "string", enum: ["replace", "append"] }, field: { type: "string", enum: ["title", "body", "item"] }, oldText: { type: "string" }, newText: { type: "string" }, text: { type: "string" } } } },
+        { name: "textEdit", description: "{field,oldText,newText} (unique match, no revision when used alone) or {action:append,field:body|item,text} (exact append).", required: false, schema: { type: "object", properties: { action: { type: "string", enum: ["replace", "append"] }, field: { type: "string", enum: ["title", "body", "item"] }, oldText: { type: "string" }, newText: { type: "string" }, text: { type: "string" } } } },
         { name: "authoredEdit", description: "Indexed checklist/transcript/summary/action/clip edit, checklist append, or checklist item remove {field:checklist,action:remove,index,expectedText}.", required: false, schema: { type: "object", properties: { action: { type: "string", enum: ["replace", "append", "remove"] }, field: { type: "string", enum: ["checklist", "voice-line", "voice-summary", "voice-action", "link-clip"] }, index: { type: "integer" }, expectedText: { type: "string" }, text: { type: "string" }, done: { type: "boolean" } }, required: ["field"] } },
         { name: "replacementContent", description: "Full replacement text from read.", required: false, schema: { type: "string" } },
         { name: "title", description: "New first-line title.", required: false, schema: { type: "string" } },
         { name: "body", description: "New body (keeps title, no leading newline).", required: false, schema: { type: "string" } },
-        { name: "color", description: "", required: false, schema: { type: "string", enum: ["yellow", "green", "rose", "slate"] } },
+        { name: "color", description: "Replace the note color. Supply expectedRevision, including when setting color with a text edit.", required: false, schema: { type: "string", enum: ["yellow", "green", "rose", "slate"] } },
         revisionParameter,
       ],
       run: effect (params, _message, pick) => {
@@ -572,8 +573,9 @@ effect function interactWith(notes: NotesCollection, capability: string, params:
       const target = interactTarget(params)
       if (target === undefined) return noTarget
       const state = try notes.snapshot()
-      const found = "id" in target ? state.notes.find((note) => note.id === target.id)
-        : (try notes.list({ content: target.value })).notes.find(() => true)
+      const index = try resolveIndex(state.notes, "selector" in target && target.selector === "query"
+        ? { selector: "read-text", value: target.value } : target)
+      const found = state.notes[index]
       if (found === undefined) return { success: false, text: "No note matches.", code: "NOTES_NOT_FOUND" }
       return done("Read", found, state)
     }

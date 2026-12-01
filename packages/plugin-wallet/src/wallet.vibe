@@ -3,18 +3,30 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   atomicOf, shownUnits,
   type WalletAccount, type WalletDecided, type WalletDecision, type WalletFamilyName, type WalletHolding, type WalletHoldings, type WalletOperation,
-  type WalletQuote, type WalletRequestRow, type WalletReview, type WalletStatus,
+  type WalletKeyAddress,
+  type WalletNativeExport, type WalletNativeExported, type WalletNativeImportFinish, type WalletNativeImportFinished,
+  type WalletNativeImportPreview, type WalletNativeImportPreviewed, type WalletQuote, type WalletRequestRow, type WalletReview, type WalletStatus,
 } from "@elizaos/plugin-wallet-client"
-import { Machine as CustodyMachine, stored as storedCustody, walletServes, type Custody } from "../gen/wallet__custody.effect.vibe"
-import { Machine as DeskMachine, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
+import {
+  heldAccountsMatch, Machine as CustodyMachine, mayOpenNativeImportPreview, nativeExportAllowed, nativeImportAllowed,
+  nativeImportPreviewExpiresAt, nativeImportPreviewLifetime, recoverNativeImport, reviewedSenderMatches, stored as storedCustody,
+  useNativeImportPreview, walletAccountHeld, walletServes, type Custody, type ImportPreview,
+} from "../gen/wallet__custody.effect.vibe"
+import { Machine as DeskMachine, requestAccount, requestChainMatches, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
 import { Machine, atMostAtomic, machine, parseState, validAtomicAmount, walletObservationMatches, type WalletFamily, type WalletIntent, type WalletRun } from "../gen/wallet.effect.vibe"
 import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type TransferQuote, type WalletAsset } from "./chain.vibe"
-import { evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from "./evm.vibe"
-import { OperationOutcome, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
-import { newSolanaSeed, openKeystore } from "./keystore.vibe"
+import { canonicalEvmAddress, evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from "./evm.vibe"
+import { OperationOutcome, OperationReservation, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
+import { newSolanaSeed, openKeystore, type Keystore, type WalletKeys } from "./keystore.vibe"
 import { allowedRecipients, familyNames, networkPlan, type NetworkPlan, type Setting } from "./networks.vibe"
-import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "./solana.vibe"
+import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
 
+module node {
+  import { randomUUID } from "node:crypto"
+
+  export const importPreviewIdentity = randomUUID
+}
+import { importPreviewIdentity } from node
 
 export error WalletRefused { reason: string }
 export error WalletUnreachable { cause: unknown }
@@ -26,10 +38,14 @@ export interface WalletHost {
   readonly storageKey: Uint8Array | undefined
   readonly setting: Setting
   readonly ownerPresent: () => Promise<boolean>
+  readonly authorizeExport?: (claim: WalletNativeExport, now: number) => boolean
+  readonly authorizeImportPreview?: (claim: Omit<WalletNativeImportPreview, "privateKey">, now: number) => boolean
+  readonly authorizeImportFinish?: (claim: WalletNativeImportFinish, now: number) => boolean
 }
 
 export interface WalletTransferInput {
   readonly family: WalletFamily
+  readonly account?: string
   readonly token: string
   readonly recipient: string
   readonly amount: string
@@ -61,8 +77,20 @@ interface OpenReview {
   readonly run: WalletRun
 }
 
+type HeldAccount =
+  | { readonly kind: "primary"; readonly address: string }
+  | { readonly kind: "imported"; readonly address: string; readonly privateKey: Redacted.Redacted<string> }
+
+type HeldOperation = WalletOperation & { readonly account: string }
+
+interface HoldingsScope {
+  readonly family: WalletFamily
+  readonly address: string
+}
+
 const reviewTtlMs = 60000
 const holdingsTtlMs = 30000
+const decodeReservation = Schema.decodeUnknownOption(OperationReservation, { onExcessProperty: "error" })
 const families: readonly WalletFamily[] = ["EvmWallet", "SolanaWallet"]
 const largest: Record<WalletFamily, string> = {
   EvmWallet: "115792089237316195423570985008687907853269984665640564039457584007913129639935",
@@ -79,9 +107,10 @@ function accountOf(state: Custody, family: WalletFamily): string {
   return family === "EvmWallet" ? state.evmAccount : state.solanaAccount
 }
 
-function rowOf(request: TransferRequest): WalletRequestRow {
+function rowOf(request: TransferRequest, state: Custody): WalletRequestRow {
   return {
-    id: request.id, family: familyNames[request.family], asset: request.assetId, symbol: request.symbol,
+    id: request.id, family: familyNames[request.family], account: requestAccount(request.sender, accountOf(state, request.family)),
+    asset: request.assetId, symbol: request.symbol,
     recipient: request.recipient, amount: request.amount, asker: request.asker === "OwnerAsks" ? "owner" : "agent",
   }
 }
@@ -90,17 +119,23 @@ function validSubmission(operationRef: string): boolean {
   return /^0x[a-fA-F0-9]{64}$/.test(operationRef) || /^[1-9A-HJ-NP-Za-km-z]{63,100}$/.test(operationRef)
 }
 
-function operationOf(rows: JournalRows, state: Custody): WalletOperation[] {
-  const reserved = parseState(rows.reservation)
+function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[], canReadOperation: Keystore["canReadOperation"]): HeldOperation[] {
+  const reservation = Option.getOrUndefined(decodeReservation(rows.reservation))
+  const reserved = parseState(reservation === undefined ? rows.reservation : reservation.run)
   const terms = Option.getOrUndefined(Schema.decodeUnknownOption(OperationTerms)(rows.terms))
   if (reserved === undefined || terms === undefined || terms.intentId !== reserved.intent.intentId) return []
-  if (reserved.intent.account !== accountOf(state, reserved.intent.family)) return []
+  const { account, family, chainId, commitment, intentId } = reserved.intent
+  if (!canReadOperation(reserved.intent, reservation === undefined
+    ? { kind: "legacy", accountHeld: accounts.some((held) => held.family === familyNames[family] && held.address === account) }
+    : { kind: "sealed", seal: reservation.ownershipSeal })) return []
   const submitted = parseState(rows.submission)
-  const sent = submitted !== undefined && submitted.intent.intentId === terms.intentId && validSubmission(submitted.operationRef)
+  const sent = submitted !== undefined && submitted.intent.intentId === intentId &&
+    submitted.intent.family === family && submitted.intent.chainId === chainId && submitted.intent.account === account &&
+    submitted.intent.commitment === commitment && validSubmission(submitted.operationRef)
   const outcome = Option.getOrUndefined(Schema.decodeUnknownOption(OperationOutcome)(rows.outcome))
   const settled = sent && outcome !== undefined && outcome.intentId === terms.intentId
   return [{
-    intentId: terms.intentId, family: familyNames[reserved.intent.family], chainId: reserved.intent.chainId,
+    intentId, family: familyNames[family], chainId, account,
     asset: terms.asset, symbol: terms.symbol, decimals: terms.decimals, atomicUnits: terms.atomicUnits,
     recipient: terms.recipient, maximumFee: terms.maximumFee, reservedAt: terms.reservedAt,
     status: settled ? outcome.receipt : sent ? "pending" : "notSent",
@@ -120,8 +155,41 @@ effect function allowed<A, E>(sent: A!E, reason: string): A!WalletRefused {
   return sent catch effect () => { throw new WalletRefused({ reason }) }
 }
 
+const requestsKey = "requests"
+const requestsVersion = "wallet-requests-v3\n"
+const sendersVersion = "wallet-requests-v2\n"
+const LegacyDeskRow = Schema.Record(Schema.String, Schema.Unknown)
+schema LegacyDeskEnvelope {
+  readonly waiting: readonly LegacyDeskRow[]
+  readonly issued: Schema.Int
+}
+const decodeRequestEnvelope = Schema.decodeUnknownOption(LegacyDeskEnvelope, { onExcessProperty: "error" })
+
+// spec/wallet/requests.md, "A request waits with the exact terms it was asked with"
+const readableDesk = Layer.effect(KeyValueStore.KeyValueStore, effect {
+  const store = try KeyValueStore.KeyValueStore
+  effect function get(key: string) {
+    const raw = try store.get(key)
+    if (key !== requestsKey || raw === undefined) return raw
+    if (raw.startsWith(requestsVersion)) return raw.slice(requestsVersion.length)
+    const keptSenders = raw.startsWith(sendersVersion)
+    const parsed = Effect.try((): unknown => JSON.parse(keptSenders ? raw.slice(sendersVersion.length) : raw)) catch () => undefined
+    const envelope = Option.getOrUndefined(decodeRequestEnvelope(parsed))
+    if (envelope === undefined || envelope.waiting.some((row) => "chain" in row || ("sender" in row) !== keptSenders)) {
+      throw new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "The wallet request desk has an unrecognized format." })
+    }
+    const waiting = envelope.waiting.map((row) => ({ sender: { tag: "PrimaryAccount" }, ...row, chain: { tag: "LegacyChain" } }))
+    return JSON.stringify({ ...envelope, waiting })
+  }
+  return KeyValueStore.makeStringOnly({
+    ...store, get,
+    set: (key, value) => store.set(key, key === requestsKey ? requestsVersion + value : value),
+  })
+})
+
 effect function machinesAt(directory: string) {
-  provide Layer.provide(Layer.mergeAll(storedCustody("custody"), storedDesk("requests")), KeyValueStore.layerFileSystem(directory)) {
+  const storage = Layer.provide(readableDesk, KeyValueStore.layerFileSystem(directory))
+  provide Layer.provide(Layer.mergeAll(storedCustody("custody"), storedDesk(requestsKey)), storage) {
     return { custody: try CustodyMachine, desk: try DeskMachine }
   }
 }
@@ -129,7 +197,7 @@ effect function machinesAt(directory: string) {
 effect function walletCustody(host: WalletHost) {
   const directory = `${host.stateDirectory}/wallet`
   const journal = try checked(() => walletJournalDirectory(host.stateDirectory, host.agentId), "The wallet journal has no place on this device.")
-  const keystore = try checked(() => openKeystore(directory, host.storageKey, host.agentId), "The wallet keystore has no place on this device.")
+  const keystore = try checked(() => openKeystore(directory, host.storageKey, host.agentId, host.ownerId), "The wallet keystore has no place on this device.")
   const { custody, desk } = try machinesAt(`${directory}/state`)
   const turn = (try Semaphore.make(1)).withPermits(1)
   const reviews = new Map<number, OpenReview>()
@@ -145,33 +213,57 @@ effect function walletCustody(host: WalletHost) {
     return state
   }
 
-  function statusOf(state: Custody): WalletStatus {
+  effect function accountsFor(keys: WalletKeys) {
+    return {
+      evmAccount: try checked(() => evmAccountOf(keys.evmKey), "The sealed wallet keys are not readable."),
+      solanaAccount: try reach(() => solanaAccountOf(keys.solanaSeed)),
+    }
+  }
+
+  // spec/wallet/custody.md, "The wallet can sign only when its opened keys match the held accounts"
+  effect function openedKeys(state: Custody) {
+    const keys = try tryPromise({ try: () => keystore.read(), catch: () => new WalletRefused({ reason: "The wallet's sealed keys cannot be opened on this launch." }) })
+    if (keys === undefined) throw new WalletRefused({ reason: "The wallet's keys are not on this device." })
+    const { evmAccount, solanaAccount } = try accountsFor(keys)
+    if (!heldAccountsMatch(state, evmAccount, solanaAccount)) throw new WalletRefused({ reason: "The wallet's keys do not match its held accounts." })
+    return keys
+  }
+
+  effect function statusOf(state: Custody): WalletStatus!! {
+    const keys = keystore.seals && walletServes(state) ? (openedKeys(state) catch () => undefined) : undefined
+    keys?.solanaSeed.fill(0)
+    const canReadKeys = keys !== undefined
     const accounts = !state.held ? [] : families.map((family): WalletAccount => {
       const net = networkPlan(host.setting, family)
       const evm = family === "EvmWallet"
       return {
         family: familyNames[family], address: accountOf(state, family), connected: net !== undefined,
         chainId: net?.chainId ?? "", network: net?.label ?? "", nativeSymbol: evm ? "ETH" : "SOL", nativeDecimals: evm ? 18 : 9,
-        canSend: net !== undefined && state.on && keystore.seals && (!evm || evmSigns(net.chainId, net.rpc)),
+        canSend: net !== undefined && canReadKeys && (!evm || evmSigns(net.chainId, net.rpc)),
       }
     })
-    return { custody: !state.held ? "none" : !keystore.seals ? "unavailable" : state.on ? "ready" : "off", canHold: keystore.seals, accounts }
+    return { custody: !state.held ? "none" : !state.on ? "off" : canReadKeys ? "ready" : "unavailable", canHold: keystore.seals, accounts }
   }
 
-  effect function status() {
-    return statusOf(try custody.get())
+  // spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"
+  effect function status(): WalletStatus!! {
+    const state = try custody.get()
+    const result = try statusOf(state)
+    if (!walletServes(state) || !keystore.seals || host.authorizeImportPreview === undefined || host.authorizeImportFinish === undefined ||
+      !(reach(host.ownerPresent) catch () => false)) return result
+    const importedKeys = reach(() => keystore.imported()) catch () => undefined
+    return importedKeys === undefined ? result : { ...result, importedKeys }
   }
 
   effect function create() {
     return try turn(effect {
       try present()
       const state = try custody.get()
-      if (state.held) return statusOf(state)
+      if (state.held) return try statusOf(state)
       if (!keystore.seals) throw new WalletRefused({ reason: "This device gave no storage key to seal a wallet under." })
       const keys = try reach(async () => (await keystore.read()) ?? keystore.keep({ evmKey: newEvmKey(), solanaSeed: newSolanaSeed() }))
-      const evmAccount = try checked(() => evmAccountOf(keys.evmKey), "The sealed wallet keys are not readable.")
-      const solanaAccount = try reach(() => solanaAccountOf(keys.solanaSeed))
-      return statusOf(try allowed(custody.send({ type: "adopt", evmAccount, solanaAccount, sealed: true }, "Owner"), "This wallet was already made."))
+      const accounts = try accountsFor(keys)
+      return try statusOf(try allowed(custody.send({ type: "adopt", ...accounts, sealed: true }, "Owner"), "This wallet was already made."))
     })
   }
 
@@ -180,10 +272,10 @@ effect function walletCustody(host: WalletHost) {
       try present()
       const state = try custody.get()
       if (!state.held) throw new WalletRefused({ reason: "There is no wallet on this device yet." })
-      if (state.on === wanted) return statusOf(state)
+      if (state.on === wanted) return try statusOf(state)
       reviews.clear()
       read.holdings = undefined
-      return statusOf(try allowed(custody.send({ type: "switchWallet", wanted }, "Owner"), "Only the owner switches the wallet."))
+      return try statusOf(try allowed(custody.send({ type: "switchWallet", wanted }, "Owner"), "Only the owner switches the wallet."))
     })
   }
 
@@ -193,21 +285,173 @@ effect function walletCustody(host: WalletHost) {
     return net
   }
 
-  effect function reader(net: NetworkPlan, state: Custody): ChainAccount!WalletUnreachable {
-    const address = accountOf(state, net.family)
+  // spec/wallet/custody.md, "The wallet can sign only when its opened keys match the held accounts"
+  effect function heldAccount(state: Custody, family: WalletFamily, requested?: string): HeldAccount!WalletRefused {
+    const primary = accountOf(state, family)
+    const address = requested === undefined ? primary : family === "EvmWallet"
+      ? try checked(() => canonicalEvmAddress(requested), "The requested account is not a valid EVM address.")
+      : requested
+    const name = familyNames[family]
+    if (walletAccountHeld(state, name, address, false)) return { kind: "primary", address }
+    const privateKey = try tryPromise({
+      try: () => keystore.readImported({ family: name, address }),
+      catch: () => new WalletRefused({ reason: "The sealed key for the requested account cannot be opened on this launch." }),
+    })
+    if (privateKey === undefined || !walletAccountHeld(state, name, address, true)) {
+      throw new WalletRefused({ reason: "The requested account is not held by this wallet." })
+    }
+    return { kind: "imported", address, privateKey }
+  }
+
+  effect function reader(net: NetworkPlan, address: string): ChainAccount!WalletUnreachable {
     return try reach(() => net.family === "EvmWallet" ? openEvmAccount(net, address) : openSolanaAccount(net, address))
   }
 
-  effect function signer(net: NetworkPlan): ChainSigner!(WalletRefused | WalletUnreachable) {
-    const keys = try tryPromise({ try: () => keystore.read(), catch: () => new WalletRefused({ reason: "The wallet's sealed keys cannot be opened on this launch." }) })
-    if (keys === undefined) throw new WalletRefused({ reason: "The wallet's keys are not on this device." })
-    return try reach(() => net.family === "EvmWallet" ? openEvmSigner(net, keys.evmKey) : openSolanaSigner(net, keys.solanaSeed))
+  effect function signer(net: NetworkPlan, sender: string): ChainSigner!(WalletRefused | WalletUnreachable) {
+    const state = try serving()
+    const held = try heldAccount(state, net.family, sender)
+    const keys = try openedKeys(state)
+    return try ensuring(effect {
+      const chain = held.kind === "primary"
+        ? try reach(() => net.family === "EvmWallet" ? openEvmSigner(net, keys.evmKey) : openSolanaSigner(net, keys.solanaSeed))
+        : try reach(() => net.family === "EvmWallet"
+          ? openEvmSigner(net, Redacted.value(held.privateKey))
+          : openImportedSolanaSigner(net, Redacted.value(held.privateKey)))
+      if (reviewedSenderMatches(sender, chain.account)) return chain
+      chain.close()
+      throw new WalletRefused({ reason: "The signing wallet differs from the reviewed one." })
+    }, sync(() => { keys.solanaSeed.fill(0) }))
   }
 
-  return { host, journal, keystore, custody, desk, turn, reviews, read, present, serving, statusOf, status, create, switchTo, planOf, reader, signer }
+  return { host, journal, keystore, custody, desk, turn, reviews, read, present, serving, statusOf, status, create, switchTo, planOf, reader, signer, openedKeys, heldAccount }
 }
 
 type WalletCustody = Effect.Success<ReturnType<typeof walletCustody>>
+
+interface PendingWalletImport {
+  readonly view: WalletNativeImportPreviewed
+  readonly privateKey: Redacted.Redacted<string>
+  readonly expiry: Fiber.Fiber<void>
+}
+
+function previewState(staged: PendingWalletImport | undefined): ImportPreview {
+  if (staged === undefined) return { tag: "NoImportPreview" }
+  const { expiresAt, ...identity } = staged.view
+  return { tag: "OpenImportPreview", identity, expiresAt }
+}
+
+function walletKeyManagement({ host, custody, keystore, openedKeys, present, serving, turn }: WalletCustody) {
+  let pending: PendingWalletImport | undefined
+  const denied = "Wallet key import was not authorized for this exact key."
+
+  effect function clearPreview(id: string) {
+    try sleep(nativeImportPreviewLifetime)
+    if (pending?.view.previewId === id) pending = undefined
+  }
+
+  effect function exactKeyText(input: Redacted.Redacted<string>, keyDigest: string) {
+    const text = Redacted.value(input)
+    if (text.length > 512 ||
+      (try checked(() => walletDigest(["wallet-key-import-v1", text]), denied)) !== keyDigest) throw new WalletRefused({ reason: denied })
+    return text.trim()
+  }
+
+  effect function keyForImport(family: WalletFamilyName, text: string) {
+    if (family === "solana") return try tryPromise({
+      try: () => importedSolanaKeypair(text), catch: () => new WalletRefused({ reason: "This is not a matching Solana CLI keypair." }),
+    })
+    if (!/^(?:0x)?[0-9a-fA-F]{64}$/.test(text)) throw new WalletRefused({ reason: "This is not an EVM private key." })
+    const privateKey = `0x${text.replace(/^0x/, "").toLowerCase()}`
+    const address = try checked(() => evmAccountOf(privateKey), "This is not an EVM private key.")
+    return { address, privateKey }
+  }
+
+  effect function keepKey(state: Custody, identity: WalletNativeImportPreviewed, privateKey: Redacted.Redacted<string>): WalletNativeImportFinished!(WalletRefused | WalletUnreachable) {
+    const original = try openedKeys(state)
+    original.solanaSeed.fill(0)
+    const { family, address } = identity
+    const kind = nativeExportAllowed(state, true, family, address, false)
+      ? try reach(() => keystore.keepHeldImport(identity))
+      : try reach(() => keystore.keepImported(identity, privateKey))
+    return { family, address, kind }
+  }
+
+  // spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"
+  effect function previewImport({ privateKey, ...claim }: WalletNativeImportPreview): WalletNativeImportPreviewed!(WalletRefused | WalletUnreachable) {
+    return try turn(effect {
+      try present()
+      const state = try serving()
+      const now = try Clock.currentTimeMillis
+      const verify = host.authorizeImportPreview
+      if (verify === undefined || !(try sync(() => verify(claim, now)))) throw new WalletRefused({ reason: denied })
+      if (!mayOpenNativeImportPreview(previewState(pending), now)) throw new WalletRefused({ reason: "The current wallet import must be finished or cancelled first." })
+      const original = try openedKeys(state)
+      original.solanaSeed.fill(0)
+      const text = try exactKeyText(privateKey, claim.keyDigest)
+      const normalized = try keyForImport(claim.family, text)
+      const previewId = try sync(importPreviewIdentity)
+      const expiresAt = nativeImportPreviewExpiresAt(try Clock.currentTimeMillis)
+      const view = { previewId, family: claim.family, address: normalized.address, keyDigest: claim.keyDigest, expiresAt }
+      const expiry = fork.detached clearPreview(previewId)
+      pending = { view, privateKey: Redacted.make(normalized.privateKey), expiry }
+      return view
+    })
+  }
+
+  // spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"
+  effect function finishImport(claim: WalletNativeImportFinish): WalletNativeImportFinished!(WalletRefused | WalletUnreachable) {
+    return try turn(effect {
+      try present()
+      const now = try Clock.currentTimeMillis
+      const verify = host.authorizeImportFinish
+      const authorized = verify !== undefined && (try sync(() => verify(claim, now)))
+      if (!authorized) throw new WalletRefused({ reason: denied })
+      if (claim.action === "recover") {
+        const state = try serving()
+        const receipt = try reach(() => keystore.readImportReceipt(claim))
+        const outcome = recoverNativeImport(state, authorized, claim, receipt)
+        if (outcome === "ImportUnknown") {
+          throw new WalletRefused({ reason: "The device has no matching durable result for this wallet import." })
+        }
+        return { family: claim.family, address: claim.address, kind: outcome === "ImportAdded" ? "added" : "alreadyHeld" }
+      }
+      const staged = pending
+      const used = useNativeImportPreview(previewState(staged), claim, claim.action === "cancel" ? "CancelImport" : "CommitImport", now)
+      if (staged === undefined || used.tag === "PreviewRefused") {
+        throw new WalletRefused({ reason: "This wallet import confirmation expired or no longer matches the previewed address." })
+      }
+      pending = undefined
+      try Fiber.interrupt(staged.expiry)
+      const { family, address } = staged.view
+      if (used.decision === "CancelImport") return { kind: "cancelled", family, address }
+      const state = try serving()
+      if (!nativeImportAllowed(state, true, family, claim.address, address)) throw new WalletRefused({ reason: denied })
+      return try Effect.uninterruptible(keepKey(state, staged.view, staged.privateKey))
+    })
+  }
+
+  // spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval"
+  effect function exportKey(input: WalletNativeExport): WalletNativeExported!(WalletRefused | WalletUnreachable) {
+    return try turn(effect {
+      try present()
+      const verify = host.authorizeExport
+      const now = try Clock.currentTimeMillis
+      const approved = verify !== undefined && (try sync(() => verify(input, now)))
+      const state = try custody.get()
+      const primary = nativeExportAllowed(state, approved, input.family, input.address, false)
+      const imported = approved && walletServes(state) && !primary ? try reach(() => keystore.readImported(input)) : undefined
+      if (!nativeExportAllowed(state, approved, input.family, input.address, imported !== undefined)) throw new WalletRefused({ reason: "Wallet key export was not authorized for this account." })
+      if (imported !== undefined) return { family: input.family, address: input.address, privateKey: imported }
+      const keys = try openedKeys(state)
+      return try ensuring(effect {
+        const privateKey = input.family === "evm" ? keys.evmKey : try checked(() => solanaKeypairText(keys.solanaSeed, input.address), "The sealed wallet keys are not readable.")
+        return { family: input.family, address: input.address, privateKey: Redacted.make(privateKey) }
+      }, sync(() => { keys.solanaSeed.fill(0) }))
+    })
+  }
+
+  return { exportKey, previewImport, finishImport }
+}
 
 function walletTerms(host: WalletHost) {
   effect function assetOf(net: NetworkPlan, chain: ChainAccount, token: string): AssetFacts!(WalletRefused | WalletUnreachable) {
@@ -270,12 +514,13 @@ function walletTerms(host: WalletHost) {
 }
 
 function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, priced }: ReturnType<typeof walletTerms>) {
-  const { host, journal, desk, turn, reviews, read, present, serving, planOf, reader, signer } = base
+  const { host, journal, desk, turn, reviews, read, present, serving, planOf, reader, signer, heldAccount, keystore } = base
 
   effect function quote(input: WalletTransferInput) {
     const state = try serving()
     const net = try planOf(input.family)
-    const chain = try reader(net, state)
+    const { address } = try heldAccount(state, net.family, input.account)
+    const chain = try reader(net, address)
     return try ensuring(effect {
       const terms = try termsOf(net, chain, input.token, input.recipient, input.amount)
       return quoteOf(net, chain.account, terms, try priced(net, chain, terms))
@@ -285,17 +530,22 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
   effect function ask(input: WalletTransferInput, asker: Asker) {
     const state = try serving()
     const net = try planOf(input.family)
-    const chain = try reader(net, state)
+    const { address } = try heldAccount(state, net.family, input.account)
+    const chain = try reader(net, address)
     const terms = try ensuring(termsOf(net, chain, input.token, input.recipient, input.amount), sync(() => chain.close()))
     const after = try allowed(desk.send({
-      type: "ask", family: net.family, assetId: assetId(terms.facts.asset), symbol: terms.facts.symbol,
-      recipient: terms.transfer.recipient, amount: terms.amount, asker,
+      type: "ask", family: net.family, chainId: net.chainId, assetId: assetId(terms.facts.asset), symbol: terms.facts.symbol,
+      sender: { tag: "ExactAccount", address }, recipient: terms.transfer.recipient, amount: terms.amount, asker,
     }), "The desk is full: decide the requests that wait first.")
-    return rowOf(after.waiting[after.waiting.length - 1] ?? { id: after.issued, family: net.family, assetId: "", symbol: "", recipient: "", amount: "", asker })
+    const kept = after.waiting.find((request) => request.id === after.issued)
+    if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
+    return rowOf(kept, state)
   }
 
-  effect function intentOf(request: TransferRequest) {
-    return try checked(() => walletDigest([host.agentId, host.ownerId, String(request.id), request.family, request.assetId, request.recipient, request.amount]), "The request has no identity.")
+  effect function intentOf(request: TransferRequest, chainId: string) {
+    const binding = [host.agentId, host.ownerId, String(request.id), request.family, chainId, request.assetId, request.recipient, request.amount]
+    if (request.sender.tag === "ExactAccount") binding.push(request.sender.address)
+    return try checked(() => walletDigest(binding), "The request has no identity.")
   }
 
   effect function reserved(intentId: string) {
@@ -313,22 +563,25 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
   }
 
   effect function requests() {
-    try serving()
-    return (try desk.get()).waiting.map(rowOf)
+    const state = try serving()
+    return (try desk.get()).waiting.map((request) => rowOf(request, state))
   }
 
   effect function review(id: number) {
     return try turn(effect {
       try present()
-      try serving()
+      const state = try serving()
       const request = try waiting(id)
-      const intentId = try intentOf(request)
+      const net = try planOf(request.family)
+      if (!requestChainMatches(request.chain, net.chainId)) {
+        throw new WalletRefused({ reason: "This request belongs to another or unknown network. Decline it and make a new request." })
+      }
+      const intentId = try intentOf(request, net.chainId)
       if (try reserved(intentId)) {
         try leave(id)
         throw new WalletRefused({ reason: "That request was already decided." })
       }
-      const net = try planOf(request.family)
-      const chain = try signer(net)
+      const chain = try signer(net, requestAccount(request.sender, accountOf(state, net.family)))
       return try ensuring(effect {
         if (!chain.supportsSigning) throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
         const terms = try termsOf(net, chain, request.assetId, request.recipient, request.amount)
@@ -383,7 +636,8 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       const reservation = try allowed(operation.send({
         type: "reserveWalletSigning", intentId: intent.intentId, commitment: intent.commitment, wallTime: try Clock.currentTimeMillis,
       }), "This wallet review expired.")
-      if (!(try reach(() => reserveWalletSigning(journal, reservation)))) {
+      const ownershipSeal = try checked(() => keystore.sealOperation(intent), "The wallet operation could not be bound to its owner.")
+      if (!(try reach(() => reserveWalletSigning(journal, reservation, ownershipSeal)))) {
         const previous = try journalEntry(intent.intentId)
         if (previous !== undefined) return { status: "unresolved", operationRef: previous.operationRef }
         throw new WalletRefused({ reason: "Another attempt already reserved this wallet operation." })
@@ -427,7 +681,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: closedReview })
       }
       reviews.delete(id)
-      const chain = try signer(open.net)
+      const chain = try signer(open.net, open.run.intent.account)
       read.holdings = undefined
       const leaveOnceReserved = ignore(effect { if (try reserved(open.run.intent.intentId)) try leave(id) })
       return try ensuring(ensuring(submit(open, chain), sync(() => chain.close())), leaveOnceReserved)
@@ -438,14 +692,15 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
 }
 
 function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof walletDesk>["journalEntry"]) {
-  const { host, journal, custody, desk, serving, statusOf, reader, read } = base
+  const { host, journal, custody, desk, serving, statusOf, reader, read, heldAccount, present, planOf, keystore } = base
 
-  effect function settle(operation: WalletOperation, state: Custody) {
+  effect function settle(operation: HeldOperation): HeldOperation!(WalletRefused | WalletUnreachable) {
     const family = families.find((candidate) => familyNames[candidate] === operation.family)
     const net = family === undefined ? undefined : networkPlan(host.setting, family)
     const entry = try journalEntry(operation.intentId)
-    if (net === undefined || entry === undefined || net.chainId !== operation.chainId) return operation
-    const chain = try reader(net, state)
+    if (net === undefined || entry === undefined || net.chainId !== operation.chainId ||
+      entry.intent.chainId !== operation.chainId || entry.intent.account !== operation.account || entry.operationRef !== operation.operationRef) return operation
+    const chain = try reader(net, operation.account)
     const receipt = try ensuring(reach(() => chain.receipt(entry.operationRef)), sync(() => chain.close()))
     if (receipt === "unresolved") return operation
     provide machine(entry) {
@@ -454,12 +709,14 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       }), "The receipt does not belong to this operation.")
     }
     try reach(() => writeJournalRow(journal, operation.intentId, "outcome", { intentId: operation.intentId, receipt } satisfies OperationOutcome))
-    return { ...operation, status: receipt } satisfies WalletOperation
+    return { ...operation, status: receipt }
   }
 
   effect function journaled(state: Custody) {
+    const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
+    const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
     const rows = try reach(() => listJournal(journal))
-    return rows.flatMap((row) => operationOf(row, state)).sort((a, b) => b.reservedAt - a.reservedAt)
+    return rows.flatMap((row) => operationOf(row, held, keystore.canReadOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
   }
 
   effect function activity() {
@@ -467,7 +724,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     const operations = try journaled(state)
     return try Effect.forEach(operations, effect (operation, index) => {
       if (operation.status !== "pending" || index >= 12) return operation
-      return settle(operation, state) catch () => operation
+      return settle(operation) catch () => operation
     })
   }
 
@@ -475,13 +732,13 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     const state = try serving()
     const operation = (try journaled(state)).find((held) => held.intentId === intentId)
     if (operation === undefined) throw new WalletRefused({ reason: "There is no matching operation in this wallet's journal." })
-    return operation.status === "pending" ? try settle(operation, state) : operation
+    return operation.status === "pending" ? try settle(operation) : operation
   }
 
-  effect function familyHoldings(net: NetworkPlan, state: Custody) {
-    const chain = try reader(net, state)
+  effect function familyHoldings(net: NetworkPlan, address: string) {
+    const chain = try reader(net, address)
     return try ensuring(effect {
-      const scope = { ownerAccount: accountOf(state, net.family), chains: [net.chainId], readKind: "ReadBalances" as const }
+      const scope = { ownerAccount: address, chains: [net.chainId], readKind: "ReadBalances" as const }
       const native: WalletHolding = {
         family: net.name, chainId: chain.chainId, asset: "native", symbol: net.nativeSymbol, decimals: net.nativeDecimals,
         atomicUnits: try reach(() => chain.nativeBalance()),
@@ -493,15 +750,22 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     }, sync(() => chain.close()))
   }
 
-  effect function holdings() {
+  effect function holdings(selected?: HoldingsScope): WalletHoldings!(WalletRefused | WalletUnreachable) {
     const state = try serving()
+    if (selected !== undefined) {
+      try present()
+      const net = try planOf(selected.family)
+      const { address } = try heldAccount(state, selected.family, selected.address)
+      const rows = familyHoldings(net, address) catch () => undefined
+      return { account: { family: net.name, address }, holdings: rows ?? [], unread: rows === undefined ? [net.name] : [] }
+    }
     const now = try Clock.currentTimeMillis
     if (read.holdings !== undefined && now - read.at < holdingsTtlMs) return read.holdings
     const each = try Effect.forEach(families, effect (family) => {
       const net = networkPlan(host.setting, family)
       const unread: WalletFamilyName[] = []
       if (net === undefined) return { rows: [] as WalletHolding[], unread }
-      const rows = familyHoldings(net, state) catch () => undefined
+      const rows = familyHoldings(net, accountOf(state, family)) catch () => undefined
       return rows === undefined ? { rows: [], unread: [net.name] } : { rows, unread }
     }, { concurrency: 2 })
     const found: WalletHoldings = { holdings: each.flatMap((family) => family.rows), unread: each.flatMap((family) => family.unread) }
@@ -514,9 +778,9 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     const state = try custody.get()
     if (!walletServes(state)) return undefined
     return {
-      status: statusOf(state),
+      status: try statusOf(state),
       holdings: holdings() catch (): WalletHoldings | undefined => undefined,
-      requests: (try desk.get()).waiting.map(rowOf),
+      requests: (try desk.get()).waiting.map((request) => rowOf(request, state)),
       operations: (journaled(state) catch (): WalletOperation[] => []).slice(0, 5),
     } satisfies WalletContext
   }
@@ -527,7 +791,10 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
 export effect function openWallet(host: WalletHost) {
   const base = try walletCustody(host)
   const { journalEntry, ...asking } = walletDesk(base, walletTerms(host))
-  return { status: base.status, create: base.create, switchTo: base.switchTo, ...asking, ...walletJournal(base, journalEntry) }
+  const { exportKey, previewImport, finishImport } = walletKeyManagement(base)
+  return { status: base.status, create: base.create, switchTo: base.switchTo, ...asking, ...walletJournal(base, journalEntry),
+    ...(host.authorizeExport === undefined ? {} : { exportKey }),
+    ...(host.authorizeImportPreview === undefined || host.authorizeImportFinish === undefined ? {} : { previewImport, finishImport }) }
 }
 
 export type Wallet = Effect.Success<ReturnType<typeof openWallet>>

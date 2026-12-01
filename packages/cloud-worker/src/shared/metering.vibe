@@ -1,6 +1,10 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/shared/metering.md, "A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
-import { type NotAState, type Rejected, admission, apply, decodeState, initial, allowanceCharge, creditCharge, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
+import { reconcilePublicPermit } from "../services/public-inference-capacity.vibe"
+import { type NotAState, type Rejected, admission, apply, decodeState, deploymentFunded, initial, holdAmount, laneOffers, allowanceCharge, creditCharge, nextDisposition, nextFencedDisposition, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { NotAState as NotAPeriod, type Rejected as PeriodRejected, apply as applyPeriod, decodeState as decodePeriod, initial as initialPeriod, type ClawbackCause, type Event as PeriodEvent, type Period, type PeriodPhase } from "../../gen/cloud__billing__allowance.effect.vibe"
+import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+import { dailySpeechAfterReceipt, payableDailySpeechReceipt } from "../../gen/cloud__services__speechSession.effect.vibe"
+import { synthesisCourseOf, synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
 import type { HoldKey } from "../../gen/cloud__shared__types.ts"
 import { creditAvailable, readFunds, stepFunds, type FundsFailure } from "../billing/funds.vibe"
 import { laneFor, type FundingLane } from "../billing/policy.vibe"
@@ -8,7 +12,9 @@ import type { WireAllowanceState } from "@elizaos/cloud"
 import { refused, type Refused, wireName } from "../http/refusal.vibe"
 import { recheckAccess, type Signed } from "../http/request-auth.vibe"
 import { loadRow, machineRows, type RowConflict, RowCorrupt, stepRow } from "../store/rows.vibe"
-import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
+import { Store, type Row, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
+import { requestDigest } from "./dispatch-once.vibe"
+import { newId } from "./sealing.vibe"
 
 export type { Hold, HoldKey, WireAllowanceState }
 
@@ -62,7 +68,7 @@ export const periodRows = {
 
 export error HoldUnknown { key: string }
 
-export type MeteringFailure = FundsFailure | Refused | HoldUnknown | StoreFailure | RowCorrupt | RowConflict | Rejected | PeriodRejected
+export type MeteringFailure = FundsFailure | Refused | HoldUnknown | StoreFailure | RowCorrupt | RowConflict | Rejected | PeriodRejected | MapsFundingRequired | FundingLeaseConflict
 
 export interface HoldOwner {
   readonly organizationId: string
@@ -77,7 +83,7 @@ export type HoldTicket = {
   | { readonly replayed: false; readonly lane: FundingLane }
 )
 
-export function renderHoldKey(owner: HoldOwner, key: HoldKey): string {
+export function renderHoldKey(owner: Pick<HoldOwner, "organizationId">, key: HoldKey): string {
   const part = key.part.tag === "WholeRequest" ? "request" : [key.part.direction, key.part.window].join("-")
   return [owner.organizationId, serviceName(key.service), key.caller, key.requestId, part].map(encodeURIComponent).join("/")
 }
@@ -155,21 +161,49 @@ effect function priorHold(tx: Tx, owner: HoldOwner, key: HoldKey, rendered: stri
   return found === undefined ? undefined : try storedHold(tx, owner, found)
 }
 
+type ReservationPayer = { readonly kind: "projected"; readonly lane: FundingLane } | { readonly kind: "synthesisRepeat" }
+
 export effect function reserveIn(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string): HoldTicket!MeteringFailure {
+  return try reserveWithFunding(tx, owner, requested, quote, now, digest)
+}
+
+export effect function reserveMapsFromLeaseIn(tx: Tx, owner: HoldOwner, key: HoldKey, quote: number, now: number, digest: string, returned: MapsFundingReturn): HoldTicket!MeteringFailure {
+  if (key.service !== "MeteredMaps" || owner.organizationId !== returned.organizationId || renderHoldKey(owner, key) !== returned.key ||
+    quote !== returned.quote || digest !== returned.requestDigest) throw new FundingLeaseConflict({ leaseId: returned.leaseId })
+  return try reserveWithFunding(tx, owner, key, quote, now, digest, undefined, returned)
+}
+
+effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string, payer?: ReservationPayer, returned?: MapsFundingReturn): HoldTicket!MeteringFailure {
   const key = requested.service === "MeteredMaps" ? requested : { ...requested, caller: owner.organizationId }
   const rendered = renderHoldKey(owner, key)
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner.organizationId])
   const prior = try priorHold(tx, owner, key, rendered, now)
-  const lane = try laneFor(tx, owner.organizationId, key.service, now)
-  const credit = lane === "SponsoredInference" ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
+  const sameRequest = digest === undefined || prior?.digest === undefined || prior.digest === digest
+  if (prior !== undefined) {
+    if (!sameRequest) throw refused("IdempotencyConflict")
+    if (returned !== undefined) try applyMapsFundingReturnIn(tx, returned, now)
+    return { key: prior.key, hold: prior.hold, replayed: true }
+  }
+  const lane = payer?.kind === "synthesisRepeat"
+    ? synthesisReplayLane
+    : payer?.lane ?? (try laneFor(tx, owner.organizationId, key.service, now, owner.userId))
+  if (returned !== undefined && lane !== returned.lane) throw refused("BillingStateConflict")
+  const applied = returned === undefined ? false : try applyMapsFundingReturnIn(tx, returned, now)
+  const sponsored = deploymentFunded(lane)
+  const credit = sponsored ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
   const open = lane === "AllowanceThenCredits" ? try openPeriod(tx, owner.organizationId, now) : undefined
   const allowanceAvailable = open?.period.available ?? 0
-  const sameRequest = digest === undefined || prior?.digest === undefined || prior.digest === digest
-  const admitted = admission(prior?.hold ?? initial, sameRequest, lane, quote, allowanceAvailable, credit)
+  const heldQuote = payer?.kind === "projected" && !sponsored ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
+  const admitted = admission(initial, true, lane, heldQuote, allowanceAvailable, credit)
+  const lease = payer?.kind === "projected" ? undefined : try readActiveFundingLease(tx, owner.organizationId)
+  if (lease !== undefined) {
+    if (key.service !== "MeteredMaps") throw refused("ServiceUnavailable", "NoReason", now + 5000)
+    const coordinated = applied && returned?.allowanceExhausted === true && returned.leaseId === lease.id && lease.phase === "open" && now < lease.expiresAt
+    try checkMapsFunding(lease, lane, quote, allowanceAvailable, credit, open?.key, coordinated, now)
+  }
   if (admitted.tag === "RefuseHold") throw refused(admitted.code, "NoReason", admitted.code === "ServiceUnavailable" ? now + 5000 : 0)
-  if (admitted.tag === "ReplayHold" && prior !== undefined) return { key: prior.key, hold: prior.hold, replayed: true }
   const row: HoldRow = { organizationId: owner.organizationId, userId: owner.userId, service: serviceName(key.service), period: open?.key, createdAt: now }
-  const { state: hold } = try stepRow(tx, holdRows, rendered, { type: "reserve", key, quote, lane, allowanceAvailable, creditAvailable: credit, now }, (reserved) => ({ ...columns(row, now)(reserved), request_digest: digest ?? null }))
+  const { state: hold } = try stepRow(tx, holdRows, rendered, { type: "reserve", key, quote: heldQuote, lane, allowanceAvailable, creditAvailable: credit, now }, (reserved) => ({ ...columns(row, now)(reserved), request_digest: digest ?? null }))
   if (hold.fromAllowance > 0 && open !== undefined) try stepPeriod(tx, open.key, { type: "reserveHold", amount: hold.fromAllowance, now }, now)
   if (hold.fromCredits > 0) try stepFunds(tx, owner.organizationId, { type: "holdCredits", fromCredits: hold.fromCredits }, now, rendered)
   return { key: rendered, hold, replayed: false, lane }
@@ -194,15 +228,36 @@ effect function holdRow(tx: Tx, key: string): HoldRow!(StoreFailure | HoldUnknow
   }
 }
 
-export effect function markDispatchedIn(tx: Tx, key: string, now: number): Hold!MeteringFailure {
-  const row = try holdRow(tx, key)
+effect function markHoldDispatched(tx: Tx, key: string, row: HoldRow, now: number): Hold!MeteringFailure {
   return (try stepRow(tx, holdRows, key, { type: "markDispatched", now }, columns(row, now))).state
+}
+
+export effect function markDispatchedIn(tx: Tx, key: string, now: number): Hold!MeteringFailure {
+  return try markHoldDispatched(tx, key, try holdRow(tx, key), now)
 }
 
 export effect function markDispatched(key: string): Hold!MeteringFailure!Store {
   const store = try Store
   const now = try Clock.currentTimeMillis
   return try store.transaction((tx) => markDispatchedIn(tx, key, now))
+}
+
+// spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"
+export effect function dispatchSynthesisRepeat(authorization: string | undefined, caller: Signed, parent: Extract<HoldTicket, { replayed: true }>, quote: number) {
+  try recheckAccess(authorization, caller, "ServiceAccess")
+  const store = try Store
+  return try store.transaction(effect (tx: Tx) => {
+    try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
+    const now = try Clock.currentTimeMillis
+    const key = { ...parent.hold.key, caller: caller.organizationId }
+    if (key.service !== "MeteredSpeech" || key.part.tag !== "WholeRequest") throw refused("IdempotencyConflict")
+    const original = try priorHold(tx, caller, key, renderHoldKey(caller, key), now)
+    if (original === undefined || original.key !== parent.key || synthesisCourseOf(true, original.hold) !== "SpeakAgain") throw refused("IdempotencyConflict")
+    const attempt = try reserveWithFunding(tx, caller, { ...key, requestId: newId() }, quote, now, undefined, { kind: "synthesisRepeat" })
+    if (attempt.replayed) throw refused("IdempotencyConflict")
+    try markDispatchedIn(tx, attempt.key, now)
+    return attempt.key
+  })
 }
 
 export type Settlement =
@@ -236,6 +291,13 @@ effect function settleIn(tx: Tx, key: string, settlement: Settlement, now: numbe
   if (hold.fromCredits > 0 || fromCredits > 0) {
     try stepFunds(tx, row.organizationId, { type: "settleCredits", fromCredits: hold.fromCredits, charged: fromCredits }, now, key)
   }
+  try writeUsage(tx, key, row, hold, settlement, now)
+  return hold
+}
+
+effect function writeUsage(tx: Tx, key: string, row: HoldRow, hold: Hold, settlement: Settlement, now: number) {
+  const fromAllowance = allowanceCharge(hold)
+  const fromCredits = creditCharge(hold)
   try tx.query(
     "INSERT INTO usage_records (hold_key, organization_id, user_id, service, quote, charged, from_allowance, from_credits, uncollected, outcome, settled_at, sponsored_cost) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (hold_key) DO NOTHING",
     [key, row.organizationId, row.userId, row.service, hold.quote, fromAllowance + fromCredits, fromAllowance, fromCredits, hold.uncollected, settlement.kind === "release" ? "released" : settlement.kind, now, hold.sponsored ? hold.charged : null]
@@ -243,7 +305,6 @@ effect function settleIn(tx: Tx, key: string, settlement: Settlement, now: numbe
   if (hold.uncollected > 0) {
     try annotateLogs(logWarning("a settled call charged more than the account held"), { holdKey: key, uncollected: hold.uncollected })
   }
-  return hold
 }
 
 export effect function settle(key: string, settlement: Settlement): Hold!MeteringFailure!Store {
@@ -252,13 +313,494 @@ export effect function settle(key: string, settlement: Settlement): Hold!Meterin
   return try store.transaction((tx) => settleIn(tx, key, settlement, now))
 }
 
-export effect function keepStanding(authorization: string | undefined, caller: Signed, service: HoldKey["service"], ticket: Extract<HoldTicket, { replayed: false }>) {
+export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey, quote: number, lane: FundingLane, at: number, settlement: Settlement, now: number,
+  publicPermitId?: string, publicUnsent?: true) {
+  const store = try Store
+  try store.transaction(effect (tx: Tx) => {
+    const ticket = try reserveWithFunding(tx, owner, requested, quote, at, undefined, { kind: "projected", lane })
+    if (ticket.hold.phase === "Released" || ticket.hold.phase === "Settled") return
+    if (settlement.kind !== "release" && ticket.hold.phase === "Reserved") try markDispatchedIn(tx, ticket.key, at)
+    const outcome = settlement.kind === "unknown" && ticket.hold.quote < quote ? { kind: "known" as const, actual: quote } : settlement
+    const settled = try settleIn(tx, ticket.key, outcome, now)
+    if (!ticket.replayed && publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled), publicUnsent ? 0 : undefined)
+    if (ticket.hold.quote !== quote) {
+      try tx.query("UPDATE usage_records SET quote = $2, outcome = $3 WHERE hold_key = $1", [ticket.key, quote, settlement.kind === "release" ? "released" : settlement.kind])
+    }
+  })
+}
+
+// spec/cloud/shared/metering.md, "Durable cache admission requires reserved organization funds for an account-funded call"
+const Unsigned = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const FundingLeaseShape = Schema.Struct({
+  id: Schema.NonEmptyString, organizationId: Schema.NonEmptyString, cacheScope: Schema.NonEmptyString, allowancePeriod: Schema.NullOr(Schema.NonEmptyString),
+  issuedAt: Unsigned, expiresAt: Unsigned, allowanceMicros: Unsigned, creditMicros: Unsigned,
+  remainingAllowanceMicros: Unsigned, remainingCreditMicros: Unsigned, appliedThrough: Unsigned,
+  phase: Schema.Literals(["prepared", "open", "fenced", "released"]), activationNonce: Schema.NullOr(Schema.NonEmptyString),
+  fenceThrough: Schema.NullOr(Unsigned)
+})
+const decodeLease = Schema.decodeUnknownOption(FundingLeaseShape)
+
+export type FundingLease = typeof FundingLeaseShape.Type
+export const fundingLeaseLifetime = 60_000
+export const fundingLeaseRenewalLead = 15_000
+export interface FundingReceipt {
+  readonly leaseId: string
+  readonly sequence: number
+  readonly owner: HoldOwner
+  readonly admittedAt: number
+  readonly hold: Hold
+  readonly settlement: Settlement
+  readonly publicPermitId?: string
+  readonly publicUnsent?: true
+}
+
+interface LeaseOwner {
+  readonly organizationId: string
+  readonly leaseId: string
+}
+
+interface LeaseFence extends LeaseOwner {
+  readonly activationNonce: string | null
+  readonly fenceThrough: number
+}
+
+interface LeaseRelease extends LeaseFence {
+  readonly remainingAllowanceMicros: number
+  readonly remainingCreditMicros: number
+}
+
+export error FundingLeaseConflict { leaseId: string }
+
+type MapsFundingLane = "AllowanceThenCredits" | "CreditsOnly"
+
+export error MapsFundingRequired {
+  organizationId: string
+  leaseId: string
+  activationNonce: string
+  lane: MapsFundingLane
+  allowanceAvailable: number
+  creditAvailable: number
+  quote: number
+}
+
+export interface MapsFundingReturn extends LeaseOwner {
+  readonly activationNonce: string
+  readonly sequence: number
+  readonly receiptId: string
+  readonly returnedAt: number
+  readonly allowanceMicros: number
+  readonly creditMicros: number
+  readonly key: string
+  readonly requestDigest: string
+  readonly quote: number
+  readonly lane: MapsFundingLane
+  readonly allowanceExhausted: boolean
+}
+
+effect function checkMapsFunding(lease: FundingLease, lane: FundingLane, quote: number, allowanceAvailable: number, creditAvailable: number,
+  period: string | undefined, coordinated: boolean, now: number) {
+  if ((lane !== "AllowanceThenCredits" && lane !== "CreditsOnly") || !Number.isSafeInteger(quote) || quote < 0) return
+  const leasedAllowance = lane === "AllowanceThenCredits" && lease.allowancePeriod === period ? lease.remainingAllowanceMicros : 0
+  const unescrowed = laneOffers(lane, allowanceAvailable, creditAvailable)
+  const shortfall = unescrowed < quote && unescrowed + leasedAllowance + lease.remainingCreditMicros >= quote
+  const needsAllowance = !coordinated && leasedAllowance > 0 && unescrowed >= quote && holdAmount(lane, quote, allowanceAvailable, creditAvailable) > allowanceAvailable
+  if (!shortfall && !needsAllowance) return
+  if (lease.phase !== "open" || lease.activationNonce === null || now >= lease.expiresAt) throw refused("ServiceUnavailable", "NoReason", now + 5000)
+  throw new MapsFundingRequired({ organizationId: lease.organizationId, leaseId: lease.id, activationNonce: lease.activationNonce,
+    lane, allowanceAvailable, creditAvailable, quote })
+}
+
+effect function persistedLease(row: Row | undefined): FundingLease!RowCorrupt {
+  const lease = decodeLease({
+    id: row?.id, organizationId: row?.organization_id, cacheScope: row?.cache_scope, allowancePeriod: row?.allowance_period,
+    issuedAt: toInt(row?.issued_at), expiresAt: toInt(row?.expires_at),
+    allowanceMicros: toInt(row?.allowance_micros), creditMicros: toInt(row?.credit_micros),
+    remainingAllowanceMicros: toInt(row?.remaining_allowance_micros), remainingCreditMicros: toInt(row?.remaining_credit_micros),
+    appliedThrough: toInt(row?.applied_through), phase: row?.phase, activationNonce: row?.activation_nonce,
+    fenceThrough: row?.fence_through === null ? null : toInt(row?.fence_through)
+  })
+  if (Option.isNone(lease)) throw new RowCorrupt({ table: "metering_leases", key: toText(row?.id) ?? "", cause: "invalid lease row" })
+  return lease.value
+}
+
+export effect function readActiveFundingLease(tx: Tx, organizationId: string) {
+  const [row] = try tx.query("SELECT * FROM metering_leases WHERE organization_id = $1 AND phase <> 'released'", [organizationId])
+  return row === undefined ? undefined : try persistedLease(row)
+}
+
+effect function lockLeaseOwner(tx: Tx, { organizationId, leaseId }: LeaseOwner) {
+  const found = try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
+  if (found.length !== 1) throw new FundingLeaseConflict({ leaseId })
+}
+
+effect function loadLease(tx: Tx, owner: LeaseOwner) {
+  try lockLeaseOwner(tx, owner)
+  const [row] = try tx.query("SELECT * FROM metering_leases WHERE id = $1 AND organization_id = $2 FOR UPDATE", [owner.leaseId, owner.organizationId])
+  if (row === undefined) throw new FundingLeaseConflict({ leaseId: owner.leaseId })
+  return try persistedLease(row)
+}
+
+export effect function issueFundingLease({ id, organizationId, cacheScope, expiresAt }: {
+  readonly id: string
+  readonly organizationId: string
+  readonly cacheScope: string
+  readonly expiresAt: number
+}) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  return try store.transaction(effect (tx: Tx) => {
+    try lockLeaseOwner(tx, { leaseId: id, organizationId })
+    const current = try readActiveFundingLease(tx, organizationId)
+    if (current !== undefined) {
+      if (current.cacheScope !== cacheScope) throw new FundingLeaseConflict({ leaseId: current.id })
+      if (current.phase !== "prepared" || current.expiresAt > now) return current
+      try returnIdleFunding(tx, current, now)
+    }
+    const [prior] = try tx.query("SELECT * FROM metering_leases WHERE id = $1 AND organization_id = $2", [id, organizationId])
+    if (prior !== undefined) {
+      const known = try persistedLease(prior)
+      if (known.cacheScope !== cacheScope) throw new FundingLeaseConflict({ leaseId: known.id })
+      return known
+    }
+    const lane = try laneFor(tx, organizationId, "MeteredSpeech", now)
+    const open = lane === "AllowanceThenCredits" ? try openPeriod(tx, organizationId, now) : undefined
+    const expiry = Math.min(expiresAt, now + fundingLeaseLifetime, open?.period.endsAt ?? expiresAt)
+    if (lane === "Refused" || !Number.isSafeInteger(expiry) || expiry <= now) throw new FundingLeaseConflict({ leaseId: id })
+    const allowance = open?.period.available ?? 0
+    const credits = creditAvailable(try readFunds(tx, organizationId))
+    if (open !== undefined && allowance > 0) try stepPeriod(tx, open.key, { type: "reserveHold", amount: allowance, now }, now)
+    if (credits > 0) try stepFunds(tx, organizationId, { type: "holdCredits", fromCredits: credits }, now, id)
+    const [created] = try tx.query(
+      `INSERT INTO metering_leases (id, organization_id, cache_scope, allowance_period, issued_at, expires_at, allowance_micros, credit_micros, remaining_allowance_micros, remaining_credit_micros, phase)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $7, $8, 'prepared') RETURNING *`,
+      [id, organizationId, cacheScope, open?.key ?? null, now, expiry, allowance, credits]
+    )
+    return try persistedLease(created)
+  })
+}
+
+export effect function activateFundingLease(owner: LeaseOwner & { readonly activationNonce: string }) {
+  const store = try Store
+  return try store.transaction(effect (tx: Tx) => {
+    const lease = try loadLease(tx, owner)
+    const now = try Clock.currentTimeMillis
+    if (lease.phase === "open" && lease.activationNonce === owner.activationNonce) return lease
+    if (lease.phase !== "prepared" || now >= lease.expiresAt || owner.activationNonce === "") throw new FundingLeaseConflict({ leaseId: owner.leaseId })
+    const [opened] = try tx.query("UPDATE metering_leases SET phase = 'open', activation_nonce = $2 WHERE id = $1 RETURNING *", [lease.id, owner.activationNonce])
+    return try persistedLease(opened)
+  })
+}
+
+export effect function renewFundingLease(input: LeaseOwner & { readonly activationNonce: string; readonly expiresAt: number }) {
+  const store = try Store
+  return try store.transaction(effect (tx: Tx) => {
+    const lease = try loadLease(tx, input)
+    const now = try Clock.currentTimeMillis
+    if (lease.phase !== "open" || lease.activationNonce !== input.activationNonce || now >= lease.expiresAt || !Number.isSafeInteger(input.expiresAt)) {
+      throw new FundingLeaseConflict({ leaseId: lease.id })
+    }
+    if (lease.expiresAt - now > fundingLeaseRenewalLead || input.expiresAt <= lease.expiresAt) return lease
+    const lane = try laneFor(tx, lease.organizationId, "MeteredSpeech", now)
+    const open = lane === "AllowanceThenCredits" ? try openPeriod(tx, lease.organizationId, now) : undefined
+    if (lane === "Refused" || (open?.key ?? null) !== lease.allowancePeriod) throw new FundingLeaseConflict({ leaseId: lease.id })
+    if ((open?.period.available ?? 0) > 0 || creditAvailable(try readFunds(tx, lease.organizationId, false)) > 0) return lease
+    const expiresAt = Math.min(input.expiresAt, now + fundingLeaseLifetime, open?.period.endsAt ?? input.expiresAt)
+    if (expiresAt <= lease.expiresAt) return lease
+    const [renewed] = try tx.query("UPDATE metering_leases SET expires_at = $2 WHERE id = $1 RETURNING *", [lease.id, expiresAt])
+    return try persistedLease(renewed)
+  })
+}
+
+effect function terminalOf({ hold, admittedAt, settlement }: FundingReceipt, extraCredits = 0) {
+  const reserved = try apply(initial, { type: "reserve", key: hold.key, quote: hold.quote, lane: "AllowanceThenCredits",
+    allowanceAvailable: hold.fromAllowance, creditAvailable: hold.fromCredits, now: admittedAt })
+  const before = settlement.kind === "release" ? reserved : try apply(reserved, { type: "markDispatched", now: hold.since })
+  return try apply(before, settleEvent(settlement, Math.max(0, hold.charged - hold.reserved) + extraCredits))
+}
+
+export effect function applyFundingReceipt(receipt: FundingReceipt) {
+  const { owner, leaseId, sequence, admittedAt, hold, settlement, publicPermitId, publicUnsent } = receipt
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  return try store.transaction(effect (tx: Tx) => {
+    const lease = try loadLease(tx, { leaseId, organizationId: owner.organizationId })
+    const key = renderHoldKey(owner, hold.key)
+    const digest = requestDigest(receipt)
+    if (sequence <= lease.appliedThrough) {
+      const [seen] = try tx.query("SELECT digest, hold_key FROM metering_lease_receipts WHERE lease_id = $1 AND sequence = $2", [leaseId, sequence])
+      if (seen?.digest !== digest || seen.hold_key !== key) throw new FundingLeaseConflict({ leaseId })
+      return (try storedHold(tx, owner, key)).hold
+    }
+    const valid = try terminalOf(receipt)
+    if ((lease.phase !== "open" && lease.phase !== "fenced") || !advancesFundingLease(lease, sequence) || hold.key.caller !== owner.organizationId ||
+      admittedAt < lease.issuedAt || admittedAt >= lease.expiresAt || hold.since < admittedAt || hold.fromAllowance > lease.remainingAllowanceMicros ||
+      hold.fromCredits > lease.remainingCreditMicros || creditCharge(hold) > lease.remainingCreditMicros ||
+      requestDigest(valid) !== requestDigest(hold) || (try priorHold(tx, owner, hold.key, key, now)) !== undefined) {
+      throw new FundingLeaseConflict({ leaseId })
+    }
+    const fromAllowance = allowanceCharge(hold)
+    const fromCredits = creditCharge(hold)
+    const extraCredits = settlement.kind === "known" && hold.uncollected > 0
+      ? Math.min(hold.uncollected, creditAvailable(try readFunds(tx, owner.organizationId))) : 0
+    const settled = extraCredits > 0 ? try terminalOf(receipt, extraCredits) : hold
+    const row: HoldRow = { ...owner, service: serviceName(hold.key.service), period: hold.fromAllowance > 0 ? lease.allowancePeriod ?? undefined : undefined, createdAt: admittedAt }
+    try tx.query(
+      `INSERT INTO holds (key, state, revision, organization_id, user_id, service, phase, allowance_period, created_at, dispatched_at, updated_at)
+       VALUES ($1, $2::jsonb, 1, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [key, JSON.stringify(holdRows.encodeState(settled)), row.organizationId, row.userId, row.service, wireName(settled.phase), row.period ?? null, admittedAt, settled.phase === "Settled" ? settled.since : 0, now]
+    )
+    if (row.period !== undefined && fromAllowance > 0) try stepPeriod(tx, row.period, { type: "settleHold", held: fromAllowance, used: fromAllowance, now }, now)
+    if (fromCredits + extraCredits > 0) try stepFunds(tx, owner.organizationId, { type: "settleCredits", fromCredits, charged: creditCharge(settled) }, now, key)
+    try writeUsage(tx, key, row, settled, settlement, now)
+    if (publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled), publicUnsent ? 0 : undefined)
+    try tx.query("INSERT INTO metering_lease_receipts (lease_id, sequence, hold_key, digest) VALUES ($1, $2, $3, $4)", [leaseId, sequence, key, digest])
+    try advanceFundingLease(tx, leaseId, sequence, fromAllowance, fromCredits)
+    return settled
+  })
+}
+
+function advancesFundingLease(lease: FundingLease, sequence: number): boolean {
+  return lease.fenceThrough === null ? nextDisposition(lease.appliedThrough, sequence) : nextFencedDisposition(lease.appliedThrough, sequence, lease.fenceThrough)
+}
+
+effect function advanceFundingLease(tx: Tx, leaseId: string, sequence: number, allowance: number, credits: number) {
+  try tx.query(
+    `UPDATE metering_leases SET applied_through = $2, remaining_allowance_micros = remaining_allowance_micros - $3,
+     remaining_credit_micros = remaining_credit_micros - $4 WHERE id = $1`, [leaseId, sequence, allowance, credits]
+  )
+}
+
+effect function applyMapsFundingReturnIn(tx: Tx, input: MapsFundingReturn, now: number) {
+  const { leaseId, activationNonce, sequence, receiptId, returnedAt, allowanceMicros, creditMicros, key, quote, lane } = input
+  if ([sequence, returnedAt, allowanceMicros, creditMicros, quote].some((amount) => !Number.isSafeInteger(amount) || amount < 0) ||
+    sequence === 0 || receiptId === "" || key === "" || input.requestDigest === "" || activationNonce === "" ||
+    (lane === "CreditsOnly" && allowanceMicros !== 0)) throw new FundingLeaseConflict({ leaseId })
+  const lease = try loadLease(tx, input)
+  if (lease.activationNonce !== activationNonce || returnedAt < lease.issuedAt || returnedAt >= lease.expiresAt || returnedAt > now) {
+    throw new FundingLeaseConflict({ leaseId })
+  }
+  const digest = requestDigest(input)
+  if (sequence <= lease.appliedThrough) {
+    const [seen] = try tx.query("SELECT digest, return_id FROM metering_lease_receipts WHERE lease_id = $1 AND sequence = $2", [leaseId, sequence])
+    if (seen?.digest !== digest || seen.return_id !== receiptId) throw new FundingLeaseConflict({ leaseId })
+    return false
+  }
+  if ((lease.phase !== "open" && lease.phase !== "fenced") || !advancesFundingLease(lease, sequence) ||
+    allowanceMicros > lease.remainingAllowanceMicros || creditMicros > lease.remainingCreditMicros) {
+    throw new FundingLeaseConflict({ leaseId })
+  }
+  const receipt = try tx.query(
+    `INSERT INTO metering_lease_receipts (lease_id, sequence, return_id, digest) VALUES ($1, $2, $3, $4)
+     ON CONFLICT DO NOTHING RETURNING sequence`, [leaseId, sequence, receiptId, digest]
+  )
+  if (receipt.length !== 1) throw new FundingLeaseConflict({ leaseId })
+  if (lease.allowancePeriod !== null && allowanceMicros > 0) try stepPeriod(tx, lease.allowancePeriod, { type: "settleHold", held: allowanceMicros, used: 0, now }, now)
+  if (creditMicros > 0) try stepFunds(tx, lease.organizationId, { type: "settleCredits", fromCredits: creditMicros, charged: 0 }, now, receiptId)
+  try advanceFundingLease(tx, leaseId, sequence, allowanceMicros, creditMicros)
+  return true
+}
+
+export effect function applyMapsFundingReturn(input: MapsFundingReturn) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  return try store.transaction((tx) => applyMapsFundingReturnIn(tx, input, now))
+}
+
+export effect function fenceFundingLease(input: LeaseFence) {
+  const store = try Store
+  return try store.transaction(effect (tx: Tx) => {
+    const lease = try loadLease(tx, input)
+    if (lease.phase !== "prepared" && lease.activationNonce !== input.activationNonce) throw new FundingLeaseConflict({ leaseId: lease.id })
+    if (lease.fenceThrough === input.fenceThrough) return lease
+    if ((lease.phase !== "open" && lease.phase !== "prepared") || !Number.isSafeInteger(input.fenceThrough) ||
+      input.fenceThrough < lease.appliedThrough || (lease.phase === "prepared" && input.fenceThrough !== 0)) throw new FundingLeaseConflict({ leaseId: lease.id })
+    const [fenced] = try tx.query("UPDATE metering_leases SET phase = 'fenced', fence_through = $2, activation_nonce = $3 WHERE id = $1 RETURNING *", [lease.id, input.fenceThrough, input.activationNonce])
+    return try persistedLease(fenced)
+  })
+}
+
+export effect function releaseFundingLease(input: LeaseRelease) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  return try store.transaction(effect (tx: Tx) => {
+    const lease = try loadLease(tx, input)
+    const barrier = lease.phase === "prepared" && lease.activationNonce === null ? 0 : lease.fenceThrough
+    if (lease.activationNonce !== input.activationNonce || barrier !== input.fenceThrough || lease.appliedThrough !== input.fenceThrough ||
+      lease.remainingAllowanceMicros !== input.remainingAllowanceMicros || lease.remainingCreditMicros !== input.remainingCreditMicros) {
+      throw new FundingLeaseConflict({ leaseId: lease.id })
+    }
+    return lease.phase === "released" ? lease : try returnIdleFunding(tx, lease, now)
+  })
+}
+
+effect function returnIdleFunding(tx: Tx, lease: FundingLease, now: number) {
+  const allowance = lease.remainingAllowanceMicros
+  const credits = lease.remainingCreditMicros
+  if (lease.allowancePeriod !== null && allowance > 0) try stepPeriod(tx, lease.allowancePeriod, { type: "settleHold", held: allowance, used: 0, now }, now)
+  if (credits > 0) try stepFunds(tx, lease.organizationId, { type: "settleCredits", fromCredits: credits, charged: 0 }, now, lease.id)
+  const [released] = try tx.query("UPDATE metering_leases SET phase = 'released', fence_through = COALESCE(fence_through, 0) WHERE id = $1 RETURNING *", [lease.id])
+  return try persistedLease(released)
+}
+
+// spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"
+const SpeechDayOwnerShape = Schema.Struct({
+  id: Schema.NonEmptyString, userId: Schema.NonEmptyString, day: Unsigned, cacheScope: Schema.NonEmptyString,
+  seedMs: Unsigned, usedMs: Unsigned, appliedThrough: Unsigned, phase: Schema.Literals(["prepared", "open", "released"]),
+  activationNonce: Schema.NullOr(Schema.NonEmptyString)
+})
+const decodeSpeechDay = Schema.decodeUnknownOption(SpeechDayOwnerShape)
+type SpeechDayOwner = typeof SpeechDayOwnerShape.Type
+
+interface SpeechDayKey {
+  readonly userId: string
+  readonly day: number
+}
+
+interface SpeechDayIdentity extends SpeechDayKey {
+  readonly id: string
+}
+
+interface SpeechDayActivation extends SpeechDayIdentity {
+  readonly activationNonce: string
+}
+
+export interface SpeechDayReceipt extends SpeechDayActivation {
+  readonly sequence: number
+  readonly sessionId: string
+  readonly window: number
+  readonly admittedAt: number
+  readonly complimentary?: boolean
+}
+
+error SpeechDayConflict { id: string }
+
+effect function lockedSpeechUsage(tx: Tx, { userId, day }: SpeechDayKey, now: number) {
+  try tx.query("INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, 0, $3) ON CONFLICT DO NOTHING", [userId, day, now])
+  const [row] = try tx.query("SELECT used_ms FROM speech_usage_days WHERE user_id = $1 AND usage_day = $2 FOR UPDATE", [userId, day])
+  const used = toInt(row?.used_ms)
+  if (!Number.isSafeInteger(used) || used < 0) throw new RowCorrupt({ table: "speech_usage_days", key: `${userId}:${day}`, cause: "invalid speech usage" })
+  return used
+}
+
+export effect function lockLegacySpeechDay(tx: Tx, input: SpeechDayKey & { readonly now: number }) {
+  const used = try lockedSpeechUsage(tx, input, input.now)
+  const rows = try tx.query("SELECT id FROM metering_speech_days WHERE user_id = $1 AND usage_day = $2 AND phase <> 'released'", [input.userId, input.day])
+  if (rows.length > 0) throw refused("ServiceUnavailable", "NoReason", input.now + 5000)
+  return used
+}
+
+effect function persistedSpeechDay(row: Row | undefined): SpeechDayOwner!RowCorrupt {
+  const owned = decodeSpeechDay({
+    id: row?.id, userId: row?.user_id, day: toInt(row?.usage_day), cacheScope: row?.cache_scope,
+    seedMs: toInt(row?.seed_ms), usedMs: toInt(row?.used_ms), phase: row?.phase,
+    activationNonce: row?.activation_nonce, appliedThrough: toInt(row?.applied_through)
+  })
+  if (Option.isNone(owned)) throw new RowCorrupt({ table: "metering_speech_days", key: toText(row?.id) ?? "", cause: "invalid speech owner row" })
+  return owned.value
+}
+
+effect function loadSpeechDay(tx: Tx, { id, userId, day }: SpeechDayIdentity) {
+  const [row] = try tx.query("SELECT * FROM metering_speech_days WHERE id = $1 AND user_id = $2 AND usage_day = $3 FOR UPDATE", [id, userId, day])
+  if (row === undefined) throw new SpeechDayConflict({ id })
+  return try persistedSpeechDay(row)
+}
+
+export effect function claimSpeechDay(input: SpeechDayIdentity & { readonly cacheScope: string }) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const { id, userId, day, cacheScope } = input
+  if (day !== utcDayStart(now)) throw new SpeechDayConflict({ id })
+  return try store.transaction(effect (tx: Tx) => {
+    const seed = try lockedSpeechUsage(tx, input, now)
+    const [prior] = try tx.query(
+      `SELECT * FROM metering_speech_days WHERE user_id = $1 AND usage_day = $2 AND (phase <> 'released' OR id = $3)
+       ORDER BY (phase <> 'released') DESC LIMIT 1`, [userId, day, id]
+    )
+    if (prior !== undefined) {
+      const current = try persistedSpeechDay(prior)
+      if (current.cacheScope !== cacheScope || (current.phase !== "released" && current.usedMs !== seed)) throw new SpeechDayConflict({ id: current.id })
+      return current
+    }
+    const [created] = try tx.query(
+      `INSERT INTO metering_speech_days (id, user_id, usage_day, cache_scope, seed_ms, used_ms, phase)
+       VALUES ($1, $2, $3, $4, $5, $5, 'prepared') RETURNING *`, [id, userId, day, cacheScope, seed]
+    )
+    return try persistedSpeechDay(created)
+  })
+}
+
+export effect function activateSpeechDay(input: SpeechDayActivation) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  return try store.transaction(effect (tx: Tx) => {
+    const used = try lockedSpeechUsage(tx, input, now)
+    const owned = try loadSpeechDay(tx, input)
+    if (owned.phase === "open" && owned.activationNonce === input.activationNonce) return owned
+    if (owned.phase !== "prepared" || owned.usedMs !== used || input.day !== utcDayStart(now) || input.activationNonce === "") {
+      throw new SpeechDayConflict({ id: input.id })
+    }
+    const [opened] = try tx.query("UPDATE metering_speech_days SET phase = 'open', activation_nonce = $2 WHERE id = $1 RETURNING *", [input.id, input.activationNonce])
+    return try persistedSpeechDay(opened)
+  })
+}
+
+export effect function applySpeechDayReceipt(input: SpeechDayReceipt) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const { id, userId, day, activationNonce, sequence, sessionId, window, admittedAt } = input
+  const complimentaryCompute = input.complimentary === true
+  if (!Number.isSafeInteger(sequence) || sequence <= 0 || !Number.isSafeInteger(window) || window <= 0 ||
+    !Number.isSafeInteger(admittedAt) || admittedAt < 0 || utcDayStart(admittedAt) !== day || sessionId === "") throw new SpeechDayConflict({ id })
+  return try store.transaction(effect (tx: Tx) => {
+    const used = try lockedSpeechUsage(tx, input, now)
+    const owned = try loadSpeechDay(tx, input)
+    if (owned.activationNonce !== activationNonce) throw new SpeechDayConflict({ id })
+    if (sequence <= owned.appliedThrough) {
+      const [seen] = try tx.query("SELECT session_id, window_number, admitted_at, used_ms, complimentary FROM metering_speech_day_receipts WHERE day_id = $1 AND sequence = $2", [id, sequence])
+      if (seen?.session_id !== sessionId || toInt(seen.window_number) !== window || toInt(seen.admitted_at) !== admittedAt || seen.complimentary !== complimentaryCompute) throw new SpeechDayConflict({ id })
+      return toInt(seen.used_ms)
+    }
+    if (owned.phase !== "open" || owned.usedMs !== used || !payableDailySpeechReceipt(used, owned.appliedThrough, sequence, complimentaryCompute) ||
+      (try tx.query("SELECT 1 FROM speech_windows WHERE session_id = $1 AND number = $2", [sessionId, window])).length > 0) throw new SpeechDayConflict({ id })
+    const next = dailySpeechAfterReceipt(used, owned.appliedThrough, sequence, complimentaryCompute)
+    const inserted = try tx.query(
+      `INSERT INTO metering_speech_day_receipts (day_id, sequence, session_id, window_number, admitted_at, used_ms, complimentary)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING sequence`, [id, sequence, sessionId, window, admittedAt, next, complimentaryCompute]
+    )
+    if (inserted.length !== 1) throw new SpeechDayConflict({ id })
+    try tx.query("UPDATE speech_usage_days SET used_ms = $3, updated_at = $4 WHERE user_id = $1 AND usage_day = $2", [userId, day, next, now])
+    try tx.query("UPDATE metering_speech_days SET used_ms = $2, applied_through = $3 WHERE id = $1", [id, next, sequence])
+    return next
+  })
+}
+
+export effect function releaseSpeechDay(input: SpeechDayIdentity & { readonly activationNonce: string | null; readonly fenceThrough: number; readonly usedMs: number }) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const { id, activationNonce, fenceThrough, usedMs } = input
+  return try store.transaction(effect (tx: Tx) => {
+    const used = try lockedSpeechUsage(tx, input, now)
+    const owned = try loadSpeechDay(tx, input)
+    if (owned.appliedThrough !== fenceThrough || owned.usedMs !== usedMs ||
+      (owned.phase !== "prepared" && owned.activationNonce !== activationNonce)) throw new SpeechDayConflict({ id })
+    if (owned.phase === "released") return owned
+    if (owned.usedMs !== used) throw new SpeechDayConflict({ id })
+    const [released] = try tx.query("UPDATE metering_speech_days SET phase = 'released', activation_nonce = $2 WHERE id = $1 RETURNING *", [id, activationNonce])
+    return try persistedSpeechDay(released)
+  })
+}
+
+export effect function dispatchWhileStanding(authorization: string | undefined, caller: Signed, ticket: Extract<HoldTicket, { replayed: false }>) {
   const standing = effect {
     try recheckAccess(authorization, caller, "ServiceAccess")
     const store = try Store
-    const now = try Clock.currentTimeMillis
-    const lane = try store.transaction((tx) => laneFor(tx, caller.organizationId, service, now))
-    if (lane !== ticket.lane) throw refused("BillingStateConflict")
+    try store.transaction(effect (tx: Tx) => {
+      const row = try holdRow(tx, ticket.key)
+      const now = try Clock.currentTimeMillis
+      const lane = try laneFor(tx, caller.organizationId, ticket.hold.key.service, now, caller.userId)
+      if (lane !== ticket.lane) throw refused("BillingStateConflict")
+      try markHoldDispatched(tx, ticket.key, row, now)
+    })
   }
   standing catch effect (failure) => {
     settle(ticket.key, { kind: "release" }) catch effect (unreleased) => {

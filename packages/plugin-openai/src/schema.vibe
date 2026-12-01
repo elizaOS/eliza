@@ -64,18 +64,23 @@ export function isCerebrasSchemaUnbounded(error: unknown): boolean {
 
 const WIRE_STRICT_LIST_KEYS = ["anyOf", "oneOf", "allOf", "prefixItems"] as const
 const WIRE_STRICT_SINGLE_KEYS = ["additionalProperties", "additionalItems", "contains", "propertyNames", "not", "if", "then", "else"] as const
-const WIRE_STRICT_MAP_KEYS = ["patternProperties", "$defs", "definitions", "dependentSchemas"] as const
+const WIRE_STRICT_MAP_KEYS = ["patternProperties", "$defs", "definitions"] as const
 
 function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean {
-  if (typeof schema !== "object" || schema === null) return false
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return false
   if (visiting.has(schema)) return false
   visiting.add(schema)
   try {
     const record = schema as Record<string, unknown>
-    if (record.type === "object" || record.properties !== undefined) {
+    if (record.dependencies !== undefined || record.dependentSchemas !== undefined || record.dependentRequired !== undefined) return false
+    const isObject = record.type === "object"
+      || (Array.isArray(record.type) && record.type.includes("object"))
+      || record.properties !== undefined
+    if (isObject) {
       if (record.additionalProperties !== false) return false
       const props = record.properties
-      if (typeof props === "object" && props !== null) {
+      if (props !== undefined) {
+        if (typeof props !== "object" || props === null || Array.isArray(props)) return false
         const required = new Set(
           Array.isArray(record.required)
             ? record.required.filter((item): item is string => typeof item === "string")
@@ -86,7 +91,7 @@ function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean 
         }
       }
     }
-    if (record.type === "array" && record.items !== undefined && !checkWireStrictSchema(record.items, visiting)) return false
+    if (record.items !== undefined && !checkWireStrictSchema(record.items, visiting)) return false
     for (const key of WIRE_STRICT_LIST_KEYS) {
       const list = record[key]
       if (Array.isArray(list)) {
@@ -218,9 +223,13 @@ module node {
   }
 
   function enforceStrictObject(node: Record<string, unknown>): void {
-    const isObject = node.type === "object" || node.properties !== undefined
+    const hasObjectType = node.type === "object"
+      || (isPlainArray(node.type) && ownArrayValues(node.type).includes("object"))
+    const isObject = hasObjectType || node.properties !== undefined
     if (!isObject) return
-    node.type = "object"
+    if (node.type === undefined) {
+      node.type = "object"
+    }
     if (node.additionalProperties === undefined || node.additionalProperties === true) {
       node.additionalProperties = false
     }
@@ -235,16 +244,23 @@ module node {
     }
   }
 
+  const nullableNumberFields = new Set([
+    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "title", "description",
+  ])
+
   function normalizeNullableNumber(node: Record<string, unknown>): void {
-    if (!Array.isArray(node.anyOf)) return
-    const items = node.anyOf as unknown[]
-    if (items.length !== 2) return
-    const hasNull = items.some((entry) => isPlainRecord(entry) && entry.type === "null")
-    const numEntry = items.find((entry) => isPlainRecord(entry) && (entry.type === "number" || entry.type === "integer"))
-    if (hasNull && isPlainRecord(numEntry)) {
-      node.type = [numEntry.type as string, "null"]
-      delete node.anyOf
-    }
+    if (node.type !== undefined || !isPlainArray(node.anyOf) || node.anyOf.length !== 2) return
+    const branches = node.anyOf.filter(isPlainRecord)
+    const nullBranch = branches.find((branch) => branch.type === "null")
+    const numberBranch = branches.find((branch) => branch.type === "number" || branch.type === "integer")
+    const type = numberBranch?.type
+    if (nullBranch === undefined || Object.keys(nullBranch).length !== 1 || numberBranch === undefined
+        || (type !== "number" && type !== "integer")) return
+    const fields = Object.entries(numberBranch).filter(([key]) => key !== "type")
+    if (!fields.every(([key, value]) => nullableNumberFields.has(key) && (!Object.hasOwn(node, key) || node[key] === value))) return
+    for (const [key, value] of fields) defineData(node, key, value)
+    node.type = [type, "null"]
+    delete node.anyOf
   }
 
   function walk(schema: unknown, isRoot: boolean, strict: boolean, depth: number, ctx: WalkCtx): unknown {
@@ -778,7 +794,7 @@ function normalizeMessageContentToWire(
               type: "function",
               function: {
                 name: toWellFormedUnicode(wireName),
-                arguments: serializeToolCallArguments("input" in record ? record.input : record.arguments),
+                arguments: serializeToolCallArguments(record.input ?? record.arguments ?? record.args),
               },
             })
           }

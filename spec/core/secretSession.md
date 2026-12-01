@@ -188,15 +188,38 @@ A phone-shaped digit run is a map coordinate, and stays as it is, when it
 lies inside a Maps card (the `[MAPSCARD]` marker and the one complete JSON
 line after it), follows a latitude or longitude key, or is a single decimal
 with at least four fractional digits that follows a minus sign, sits beside
-the other half of a coordinate pair, or has a geographic word within the 160
-characters before it. A card marker with no complete JSON line after it
-exempts nothing, so a number the owner writes after a truncated card is
-still a phone number. Every other phone-shaped run is a phone number, which
-the session swaps for a contact reference.
+the other half of a coordinate pair, has a geographic word within the 160
+characters before it, or is followed on the same line by a degree sign and
+a single cardinal direction, with optional spaces or tabs before the sign
+and before the direction. In degree notation, the magnitude is at most 90
+for N or S and at most 180 for E or W. A card marker with no complete JSON
+line after it exempts nothing, so a number the owner writes after a truncated
+card is still a phone number.
+Every other phone-shaped run is a phone number, which the session swaps for
+a contact reference.
 
 ```quint
-type PhoneShapedContext = InMapsCard | AfterCoordinateKey | SignedDecimal | PairedDecimal | GeoWordDecimal | AfterOpenCardMarker | PlainText
-pure def mapCoordinate(phoneContext: PhoneShapedContext): bool = phoneContext != PlainText and phoneContext != AfterOpenCardMarker
+type DegreeAxis = LatitudeAxis | LongitudeAxis
+type DegreeMagnitude = { axis: DegreeAxis, wholeDegrees: int, fractionNonzero: bool }
+type PhoneShapedContext = InMapsCard | AfterCoordinateKey | SignedDecimal | PairedDecimal | GeoWordDecimal | DegreeDecimal(DegreeMagnitude) | AfterOpenCardMarker | PlainText
+pure val phoneContextValues = Set(
+  InMapsCard, AfterCoordinateKey, SignedDecimal, PairedDecimal, GeoWordDecimal, AfterOpenCardMarker, PlainText,
+  DegreeDecimal({ axis: LatitudeAxis, wholeDegrees: 89, fractionNonzero: true }),
+  DegreeDecimal({ axis: LatitudeAxis, wholeDegrees: 90, fractionNonzero: false }),
+  DegreeDecimal({ axis: LatitudeAxis, wholeDegrees: 90, fractionNonzero: true }),
+  DegreeDecimal({ axis: LongitudeAxis, wholeDegrees: 139, fractionNonzero: true }),
+  DegreeDecimal({ axis: LongitudeAxis, wholeDegrees: 180, fractionNonzero: false }),
+  DegreeDecimal({ axis: LongitudeAxis, wholeDegrees: 180, fractionNonzero: true }),
+  DegreeDecimal({ axis: LongitudeAxis, wholeDegrees: 181, fractionNonzero: false })
+)
+pure def degreeMagnitudeFits(axis: DegreeAxis, wholeDegrees: int, fractionNonzero: bool): bool = {
+  val limit = if (axis == LatitudeAxis) 90 else 180
+  wholeDegrees >= 0 and (wholeDegrees < limit or (wholeDegrees == limit and not(fractionNonzero)))
+}
+pure def mapCoordinate(phoneContext: PhoneShapedContext): bool = match phoneContext {
+  | DegreeDecimal(d) => degreeMagnitudeFits(d.axis, d.wholeDegrees, d.fractionNonzero)
+  | _ => phoneContext != PlainText and phoneContext != AfterOpenCardMarker
+}
 pure def detectedPhone(phoneContext: PhoneShapedContext): bool = not(mapCoordinate(phoneContext))
 pure def lawACoordinateNeverBecomesAContact(phoneContext: PhoneShapedContext): bool = mapCoordinate(phoneContext) implies not(detectedPhone(phoneContext))
 pure def lawAnOpenCardMarkerHidesNoPhone(phoneContext: PhoneShapedContext): bool = (phoneContext == AfterOpenCardMarker or phoneContext == PlainText) implies detectedPhone(phoneContext)

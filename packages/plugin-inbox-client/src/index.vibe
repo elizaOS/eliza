@@ -1,3 +1,4 @@
-// spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"
+// spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/screen/index.md, "Story: See my mail"
 export * from "./mailbox/index.vibe"
 export * from "./client/index.vibe"
+export * from "./screen/index.vibe"

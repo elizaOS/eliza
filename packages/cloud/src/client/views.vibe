@@ -82,6 +82,7 @@ const billingSnapshotSchema = Schema.Struct({
   grant: Schema.NullOr(snapshotGrantSchema),
   allowance: Schema.NullOr(snapshotAllowanceSchema),
   funding: Schema.Struct({ inference: wireFundingLaneSchema, speech: wireFundingLaneSchema, maps: wireFundingLaneSchema }),
+  complimentaryCompute: Schema.optionalKey(Schema.Struct({ priceMicros: Schema.Literal(0), effectiveUntil: Schema.Null })),
   sponsoredInference: Schema.optionalKey(Schema.Literal(true))
 })
 
@@ -211,7 +212,7 @@ export function snapshotView(snapshot: BillingSnapshot): SnapshotView {
     source: planSources[snapshot.plan.source],
     subscription: snapshot.subscription === null ? "NoSubscription" : subscriptionStatuses[snapshot.subscription.status],
     allowanceAvailable: allowance !== null && allowance.state === "open" ? allowance.available : 0,
-    inference: snapshot.sponsoredInference === true ? "SponsoredInference" : fundingLanes[snapshot.funding.inference],
+    inference: snapshot.complimentaryCompute !== undefined || snapshot.sponsoredInference === true ? "SponsoredInference" : fundingLanes[snapshot.funding.inference],
     observedAt: snapshot.observedAt
   }
 }
@@ -274,6 +275,7 @@ export interface SubscriptionView {
   readonly observedAt: Millis
   readonly plan: PlanView
   readonly admission: PlanAdmission
+  readonly complimentaryCompute?: BillingSnapshot["complimentaryCompute"]
   readonly usable: boolean
   readonly planKey: WirePlanKey
   readonly planSource: WirePlanSource
@@ -292,6 +294,7 @@ export function subscriptionView(snapshot: BillingSnapshot, now: Millis): Subscr
     plan,
     admission: planAdmission(plan),
     usable: usableView(view),
+    ...(snapshot.complimentaryCompute ? { complimentaryCompute: snapshot.complimentaryCompute } : {}),
     planKey: snapshot.plan.key,
     planSource: snapshot.plan.source,
     planEffectiveUntil: snapshot.plan.effectiveUntil,

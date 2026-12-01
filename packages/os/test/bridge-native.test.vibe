@@ -1,9 +1,10 @@
-// spec/os/android/camera.md, "A preview binds its photo stream only at an aspect ratio the device lists"; spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one"; spec/os/android/notificationProjection.md, "A new-mail count counts the notices still unread, a notice the shade cap withdrew included"; spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A mail or calendar route is sent only with the lease, never with the device key"; spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/calendar.md, "The provider resolves the selected instance and decides the permitted scope"; spec/os/android/calendar.md, "A confirmed deletion is staged on the review clock and dispatched only through its claim"
+// spec/os/android/camera.md, "A preview binds its photo stream only at an aspect ratio the device lists"; spec/os/android/noticeRoutes.md, "An approval notice's title is part of its receipt, and a call that names no title means the configured one"; spec/os/android/notificationProjection.md, "A new-mail count counts the notices still unread, a notice the shade cap withdrew included"; spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"; spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/calendar.md, "The provider resolves the selected instance and decides the permitted scope"; spec/os/android/calendar.md, "A confirmed deletion is staged on the review clock and dispatched only through its claim"; spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/os/android/notificationProjection.md, "Story: Show the agent's notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"
 import { assert, it } from "@effect/vitest"
-import { ANDROID_CALENDAR_METHODS } from "@elizaos/os-bridges"
+import { ANDROID_CALENDAR_CREATION_METHODS, ANDROID_CALENDAR_METHODS } from "@elizaos/os-bridges"
 
 module node {
   import { execFileSync } from "node:child_process"
+  import { readFileSync } from "node:fs"
   import path from "node:path"
   import { compileAdapter, orgJsonAdapterClasspath } from "./drivers/jvm-adapter.ts"
   import { androidTools } from "./support/android-tools.ts"
@@ -15,7 +16,7 @@ module node {
     return execFileSync(java, ["-cp", compileAdapter(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
   }
 
-  export async function hostChecks(check: "NoticeTitlesTest" | "MailCountTest" | "MailBackgroundDeliveryTest"): Promise<string> {
+  export async function hostChecks(check: "NoticeTitlesTest" | "MailCountTest" | "MailBackgroundDeliveryTest" | "AgentNoticeProjectionTest"): Promise<string> {
     const main = `ai.eliza.plugins.notifications.${check}`
     return execFileSync(java, ["-cp", await orgJsonAdapterClasspath(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
   }
@@ -28,12 +29,16 @@ module node {
     return JSON.parse(execFileSync(java, ["-cp", classpath, main, ...methods], { encoding: "utf8", timeout: 120_000 }))
   }
 
+  export function calendarSelectedReceipt(directory: string): unknown {
+    return JSON.parse(readFileSync(path.join(directory, "fixtures/calendar-deletion/selected-read.json"), "utf8"))
+  }
+
   export async function storageBrowsing(): Promise<string> {
     const main = "ai.eliza.files.StorageBrowsingCheck"
     return execFileSync(java, ["-cp", await orgJsonAdapterClasspath(main), main], { encoding: "utf8", timeout: 120_000 }).trim()
   }
 }
-import { aspectRatioChecks, calendarDeletion, hostChecks, storageBrowsing } from node
+import { aspectRatioChecks, calendarDeletion, calendarSelectedReceipt, hostChecks, storageBrowsing } from node
 
 it.effect("A preview binds its photo stream only at an aspect ratio the device lists (spec/os/android/camera.md, \"A preview binds its photo stream only at an aspect ratio the device lists\")", () => effect {
   const answer = try Effect.try(() => aspectRatioChecks())
@@ -50,14 +55,19 @@ it.effect('A new-mail count counts the notices still unread, a notice the shade 
   try Effect.try(() => assert.strictEqual(answer, "MailCountTest checks: 6"))
 }, 180_000)
 
-it.effect('A leased background mail check is admitted only in the foreground for the lease\'s owner, reads only the account list and inbox-v1 history, and retires its notices once the lease rotates (spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A mail or calendar route is sent only with the lease, never with the device key")', () => effect {
+it.effect('Show the agent\'s messaging notices once, open their own views and withdraw them when read (spec/os/android/notificationProjection.md, "Story: Show the agent\'s notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it")', () => effect {
+  const answer = try tryPromise(() => hostChecks("AgentNoticeProjectionTest"))
+  try Effect.try(() => assert.strictEqual(answer, "AgentNoticeProjectionTest checks: 26"))
+}, 180_000)
+
+it.effect('A leased background mail check is admitted only in the foreground for the lease\'s owner, reads only the account list and inbox-v1 history, and retires its notices once the lease rotates (spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key")', () => effect {
   const answer = try tryPromise(() => hostChecks("MailBackgroundDeliveryTest"))
   try Effect.try(() => assert.strictEqual(answer, "MailBackgroundDeliveryTest checks: 34"))
 }, 180_000)
 
-it.effect('Browse hidden entries only when asked, never the Trash, and move or copy into another volume (spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume")', () => effect {
+it.effect('Browse stored files and preserve unreadable Trash data (spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/files/storage.md, "Listing erases only an entry past its 30 days, and removes the record only after the data is gone")', () => effect {
   const answer = try tryPromise(() => storageBrowsing())
-  try Effect.try(() => assert.match(answer, /^StorageBrowsingCheck checks: (18|21)$/))
+  try Effect.try(() => assert.match(answer, /^StorageBrowsingCheck checks: (21|24)$/))
 }, 180_000)
 
 const HOUR = 3_600_000
@@ -79,11 +89,13 @@ const GONE = { row: null, instanceHours: [] }
 const after = (batches: number, rows: object, exceptionsOf5 = 1) => ({ ...rows, batches, exceptionsOf5 })
 const SECOND_WEEK = evidence({ begin: FIRST + WEEK, finish: FIRST + WEEK + HOUR })
 
-it.effect('Delete one event, one occurrence or the whole series through the compiled ElizaCalendar plugin, which has every method the bridge calls (spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/calendar.md, "The provider resolves the selected instance and decides the permitted scope"; spec/os/android/calendar.md, "A confirmed deletion is staged on the review clock and dispatched only through its claim")', () => effect {
-  const seen = try tryPromise(() => calendarDeletion(ANDROID_CALENDAR_METHODS))
+it.effect('Delete one event, one occurrence or the whole series through the compiled ElizaCalendar plugin, check all its bridge methods and share only the current, complete selected event (spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/calendar.md, "The provider resolves the selected instance and decides the permitted scope"; spec/os/android/calendar.md, "A confirmed deletion is staged on the review clock and dispatched only through its claim")', () => effect {
+  const seen = try tryPromise(() => calendarDeletion([...new Set([...ANDROID_CALENDAR_METHODS, ...ANDROID_CALENDAR_CREATION_METHODS])]))
+  const selectedRead = try Effect.try(() => calendarSelectedReceipt(import.meta.dirname))
   try Effect.try(() => assert.deepStrictEqual(seen, {
     missing: [],
     journeys: {
+      selectedRead,
       single: { inspected: ready("one-off", evidence()), dispatched: committed({ parentAfter: "ParentGone" }), again: CONFLICT, after: after(1, { 1: GONE, 2: kept("Probe single conflict", [2]) }) },
       singleChangedSince: { dispatched: CONFLICT, staleSelection: CONFLICT, after: after(0, { 2: kept("Probe single conflict, moved", [2]) }) },
       localOccurrence: { inspected: ready("rule", SECOND_WEEK), dispatched: committed({ exclusionExact: true }), after: after(1, { 3: kept("Probe weekly", [0, 336, 504], { exdate: "20261019T010000Z" }) }) },

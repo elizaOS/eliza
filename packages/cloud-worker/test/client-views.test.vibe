@@ -1,16 +1,23 @@
 // spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
 import { assert, describe, it } from "@effect/vitest"
 import { addCredits } from "../src/billing/funds.vibe"
+import { routes as entitlementRoutes } from "../src/billing/entitlements.vibe"
+import { routes as snapshotRoutes } from "../src/billing/snapshot.vibe"
 import { operate } from "../src/operator/admin.vibe"
-import { reserveIn } from "../src/shared/metering.vibe"
+import { loadInferenceGrant } from "../src/services/inference-admission.vibe"
+import { inferenceCache } from "../src/services/inference-cache.vibe"
+import { cachedDispatch, finishInference, refreshInferenceFunding, type CachedInference } from "../src/services/inference-metering.vibe"
+import { issueFundingLease, reserveIn, settle } from "../src/shared/metering.vibe"
 import { Store } from "../src/store/store.vibe"
-import { check, testCloud } from "./support/cloud.vibe"
+import { check, serveOnStore, testCloud } from "./support/cloud.vibe"
+import { serveInferenceCache } from "./support/database.ts"
+import { callCloud } from "./support/http.ts"
 import { signedIn } from "./support/identity-fixture.ts"
-import { accountUsable, creditFromSnapshot, grantFromSnapshot, planFromSnapshot, redeemFailureForStatus, redeemResultFromResponse, snapshotFromResponse, subscriptionView } from "@elizaos/cloud"
+import { accountUsable, checkEntitlement, creditFromSnapshot, grantFromSnapshot, parseEntitlementKeys, planFromSnapshot, redeemFailureForStatus, redeemResultFromResponse, snapshotFromResponse, subscriptionView } from "@elizaos/cloud"
 import { CloudError } from "@elizaos/cloud"
 
 describe("Cloud account views (spec/cloud/client.md, \"Story: Tell an account that needs attention from a failing service\")", () => {
-  it.live("Read free, granted and sponsored accounts from cloud snapshots, and refuse a snapshot of another version", () => scoped(effect {
+  it.live(`Read free, granted and sponsored accounts through a hosted funding lease, and refuse a snapshot of another version (spec/cloud/billing/entitlements.md, "Story: Read my billing state in one snapshot"; spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source")`, () => scoped(effect {
     const cloud = try testCloud()
     const now = try Clock.currentTimeMillis
     const signed = try signedIn(cloud, "views@example.com")
@@ -29,7 +36,7 @@ describe("Cloud account views (spec/cloud/client.md, \"Story: Tell an account th
     const withAllowance = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: sponsoredHeaders })).body)
     const allowance = withAllowance.allowance?.available ?? 0
     const reservedAt = try Clock.currentTimeMillis
-    try cloud.store.transaction((tx) => reserveIn(tx, { userId: sponsor.user.id, organizationId: sponsor.organizationId }, {
+    const reserved = try cloud.store.transaction((tx) => reserveIn(tx, { userId: sponsor.user.id, organizationId: sponsor.organizationId }, {
       service: "MeteredSpeech", caller: sponsor.organizationId, requestId: "hold-entire-allowance", part: { tag: "WholeRequest" }
     }, allowance, reservedAt))
     const sponsored = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: sponsoredHeaders })).body)
@@ -54,5 +61,45 @@ describe("Cloud account views (spec/cloud/client.md, \"Story: Tell an account th
         refusal: { kind: "PaidPlanActive" }
       }
     ))
+
+    provide Store = cloud.store {
+      try settle(reserved.key, { kind: "release" })
+      try addCredits({ organizationId: sponsor.organizationId, amount: 2_000_000, requestKey: "hosted-views-credits" })
+    }
+    const limits = "/api/v1/billing/limits"
+    const redis = try acquireRelease(promise(() => serveInferenceCache()), (fixture) => promise(() => fixture.close()))
+    const cache = inferenceCache({ INFERENCE_CACHE_URL: redis.url, INFERENCE_CACHE_TOKEN: redis.token }, "client-views", "default")
+    if (cache === undefined) return try Effect.die("The billing test needs a Redis cache")
+    const expiresAt = (try Clock.currentTimeMillis) + 60_000
+    const prepared = try cloud.inside(issueFundingLease({ id: "views-escrow", organizationId: sponsor.organizationId, cacheScope: cache.prefix, expiresAt }))
+    const before = try snapshotFromResponse((try cloud.call(limits, { headers: sponsoredHeaders })).body)
+    const fundingLeaseId = try cloud.inside(refreshInferenceFunding(cache, sponsor.organizationId))
+    const host = try serveOnStore(cloud, [...snapshotRoutes, ...entitlementRoutes], undefined, cache)
+    const hosted = (path: string) => promise(() => callCloud(host, path, { headers: sponsoredHeaders }))
+    const view = effect () => try snapshotFromResponse((try hosted(limits)).body)
+    const ready = try view()
+    const absent = try cloud.call(limits, { headers: sponsoredHeaders })
+    const absentEntitlement = try cloud.call("/api/v1/subscription/entitlement", { headers: sponsoredHeaders })
+    const decision = try cloud.inside(loadInferenceGrant(sponsoredHeaders.authorization))
+    if (decision.kind !== "allowed" || fundingLeaseId === undefined) return try Effect.die("The billing test needs a funded credential")
+    const access: CachedInference = { cache, grant: { ...decision.grant, fundingLeaseId, checkedAt: try Clock.currentTimeMillis }, background: () => undefined }
+    const ticket = try cachedDispatch(access, { service: "MeteredSpeech", caller: sponsor.organizationId, requestId: "hold-escrow-for-views", part: { tag: "WholeRequest" } },
+      allowance + 1_000_000, try Clock.currentTimeMillis)
+    const inFlight = try view()
+    try finishInference(access, ticket.key, { kind: "known", actual: 1_000_000 })
+    const beforeFlush = try view()
+    const keys = try hosted("/api/v1/subscription/entitlement-keys")
+    const signedView = try hosted("/api/v1/subscription/entitlement")
+    const { entitlement } = try Schema.decodeUnknownEffect(Schema.Struct({ entitlement: Schema.String }))(signedView.body)
+    const checked = try tryPromise(() => checkEntitlement(entitlement, { keys: parseEntitlementKeys(keys.body) ?? [],
+      issuer: "https://api.staging.example.com", audience: "cloud-subscription", userId: sponsor.user.id, organizationId: sponsor.organizationId, now }))
+    const visible = (snapshot: typeof ready) => [snapshot.balance.usdMicros, snapshot.allowance?.available, snapshot.allowance?.reserved]
+    try check(() => assert.deepStrictEqual({
+      prepared: [prepared.phase, fundingLeaseId === prepared.id, visible(before)], ready: visible(ready),
+      noRedis: [absent.status, absentEntitlement.status], inFlight: visible(inFlight), beforeFlush: visible(beforeFlush), entitlement: checked.allowance?.remaining
+    }, {
+      prepared: ["prepared", true, [2_000_000, allowance, 0]], ready: [2_000_000, allowance, 0],
+      noRedis: [503, 503], inFlight: [0, 0, allowance], beforeFlush: [2_000_000, allowance - 1_000_000, 1_000_000], entitlement: allowance - 1_000_000
+    }))
   }))
 })

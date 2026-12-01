@@ -164,11 +164,13 @@ bridge alone, for a host that speaks and listens only through the cloud: it
 compiles local inference's `SpeechStreamBridgePlugin` and `CloudSpeechWire`
 over `voice-io`, with no inference engine, native library or model, so it
 needs only `voice-io`; such a host takes the bridge from it and does not
-enable local inference's own speech bridges.
+enable local inference's own speech bridges. `clock` keeps the device's own
+alarm and timer deadlines sealed with the secure store's key frame, so it
+needs `secure-store`.
 
 ```quint
 pure val osModuleNames = List("agent-service", "runtime-files", "sign-in", "secure-store", "system", "camera", "browser-surface", "calendar", "contacts", "reminders",
-  "action-journal", "notifications", "messages", "phone", "passwords", "media", "filesystem", "location", "wifi", "network-policy", "voice-io", "local-inference", "cloud-speech", "app-update")
+  "action-journal", "notifications", "messages", "phone", "passwords", "media", "filesystem", "location", "wifi", "network-policy", "voice-io", "local-inference", "cloud-speech", "app-update", "clock")
 type OsModuleEntry = { osModule: str, sources: List[List[str]] }
 pure def builtAsProject(entry: OsModuleEntry): bool = not(entry.sources.some(s => s.nthOr(1, "") == "main"))
 pure def moduleNeeds(osModule: str): List[str] =
@@ -176,7 +178,8 @@ pure def moduleNeeds(osModule: str): List[str] =
   else if (osModule == "sign-in") List("agent-service", "secure-store")
   else if (osModule == "voice-io") List("sign-in")
   else if (osModule == "local-inference") List("agent-service", "voice-io")
-  else if (osModule == "cloud-speech") List("voice-io") else List()
+  else if (osModule == "cloud-speech") List("voice-io")
+  else if (osModule == "clock") List("secure-store") else List()
 pure def osModulesAdmitted(entries: List[OsModuleEntry]): bool = {
   val selected = entries.listMap(e => e.osModule)
   distinctNames(selected) and selected.every(m => moduleNeeds(m).every(n => selected.includes(n))) and
@@ -293,7 +296,7 @@ become `agentService.{notification,launchHook}`, and `settingsAdmission`
 commands run first among the admission commands.
 `residentHost.{classes,sockets,helpers}` left with the second process,
 the payload inventory covers `preserveRuntimeBytes` and `generationInputs`,
-and a versioned coordinate has no toolchain key: setting one is
+`testMocks` was removed, and a versioned coordinate has no toolchain key: setting one is
 `FieldDropped`. An `upstream` path maps through a prefix table, first match
 first: a module that kept its layout keeps the rest as a `sources` entry, a
 rewritten one is selected whole, no match is `UpstreamUnmapped`.

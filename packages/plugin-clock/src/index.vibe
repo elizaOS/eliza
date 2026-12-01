@@ -1,0 +1,4 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"
+export { clockModule, clockModuleName, clockModuleWith, clockServiceType, type ClockModuleOptions } from "./module.vibe"
+export { clockAlarmActionName, clockContext, clockContextProviderName, clockTimerActionName, clockWorldActionName } from "./agent.vibe"
+export { ClockChangeRefused, openClockKeeper, type ClockKeeper, type ClockKeeperOptions, type ClockNotices } from "./keeper.vibe"

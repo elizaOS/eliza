@@ -1,0 +1,101 @@
+// spec/telegram/account.md, "Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble"; spec/telegram/chats.md, "The chat list holds the signed-in credential, the selection, the ticketed read, the cursor, the spent cursors, the mute attempt, the muted chats and the counts"; spec/telegram/agent.md, "The agent holds whether the account is signed in, the review of its proposed send, the proposal pending and the one being sent, the send attempt, its read-back and what the owner was told"
+const Text = Schema.String
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Id = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const PeerKeyWire = Schema.String.check(Schema.isPattern(/^(?:user|chat|channel):[1-9][0-9]{0,15}$/))
+
+export const StepWire = Schema.Literals(["SignedOut", "PhoneEntry", "CodePending", "QrPending", "TwoFactorRequired", "Authenticated", "SessionExpired"])
+export const WorkWire = Schema.Literals(["Idle", "Restoring", "SendingCode", "VerifyingCode", "CheckingPassword", "PollingQr", "LoggingOut"])
+export const TroubleWire = Schema.Literals(["Fine", "InvalidPhone", "WrongCode", "ExpiredCode", "WrongPassword", "FloodWait", "Unreachable", "BotRefused", "SessionRevoked"])
+
+export const AuthWire = Schema.Struct({
+  stage: StepWire, work: WorkWire, ticket: Count, account: Count, credentialRev: Count,
+  floodUntil: Count, resendAt: Count, qrExpiresAt: Count, clock: Count, trouble: TroubleWire,
+})
+
+export const PersonWire = Schema.Struct({
+  id: Id, firstName: Text, lastName: Schema.optionalKey(Text), username: Schema.optionalKey(Text), phone: Schema.optionalKey(Text),
+})
+
+export const CodeWire = Schema.Struct({ delivery: Text, length: Count, phone: Text })
+
+export const StatusWire = Schema.Struct({
+  configured: Schema.Boolean,
+  auth: AuthWire,
+  now: Count,
+  user: Schema.optionalKey(PersonWire),
+  code: Schema.optionalKey(CodeWire),
+  passwordHint: Schema.optionalKey(Text),
+  qrUrl: Schema.optionalKey(Text),
+})
+
+export const ChatKindWire = Schema.Literals(["DirectMessage", "GroupChat", "Supergroup", "BroadcastChannel"])
+
+export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
+
+export const MessageWire = Schema.Struct({
+  id: Id, chat: PeerKeyWire, from: Schema.optionalKey(PeerKeyWire), fromName: Schema.optionalKey(Text), date: Count, text: Text, out: Schema.Boolean,
+  mentioned: Schema.Boolean, replyTo: Schema.optionalKey(Id), editDate: Schema.optionalKey(Count), reactions: Schema.Array(ReactionWire),
+})
+
+export const ChatWire = Schema.Struct({
+  chat: PeerKeyWire, title: Text, kind: ChatKindWire, username: Schema.optionalKey(Text),
+  unread: Count, mentions: Count, pinned: Schema.Boolean, archived: Schema.Boolean, muteUntil: Count, canPost: Schema.Boolean,
+  readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
+})
+
+export const FolderWire = Schema.Struct({ id: Id, title: Text })
+
+export const FilterWire = Schema.Literals(["all", "unread", "personal", "groups", "channels", "archived", "folder"])
+
+export const ChatPageWire = Schema.Struct({
+  chats: Schema.Array(ChatWire), folders: Schema.Array(FolderWire), cursor: Text, found: Count, unread: Count, mentions: Count, now: Count,
+})
+
+export const MessagePageWire = Schema.Struct({ messages: Schema.Array(MessageWire), cursor: Text, unread: Count, readUpTo: Count })
+
+export const SearchPageWire = Schema.Struct({ messages: Schema.Array(MessageWire), chats: Schema.Array(ChatWire), cursor: Text })
+
+export const OutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
+
+export const ChangeWire = Schema.Struct({ outcome: OutcomeWire, message: Schema.optionalKey(MessageWire), reason: Schema.optionalKey(Text) })
+
+export const MuteWire = Schema.Struct({ outcome: OutcomeWire, chat: PeerKeyWire, muteUntil: Count })
+
+export const ReadWire = Schema.Struct({ chat: PeerKeyWire, unread: Count, readUpTo: Count })
+
+export const ProposalWire = Schema.Struct({ id: Id, chat: PeerKeyWire, title: Text, text: Text, revision: Id })
+
+export const ProposalsWire = Schema.Struct({ pending: Schema.optionalKey(ProposalWire) })
+
+export const ToldWire = Schema.Literals(["Untold", "Delivered", "NotDelivered", "Unsure", "Stale"])
+
+export const DecisionWire = Schema.Struct({ id: Id, told: ToldWire })
+
+export const AccountEventWire = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("status"), status: StatusWire }),
+  Schema.Struct({ kind: Schema.Literal("messages"), chat: PeerKeyWire }),
+  Schema.Struct({ kind: Schema.Literal("chats") }),
+  Schema.Struct({ kind: Schema.Literal("proposal"), pending: Schema.optionalKey(ProposalWire), decided: Schema.optionalKey(DecisionWire) }),
+])
+
+export type Status = typeof StatusWire.Type
+export type Auth = typeof AuthWire.Type
+export type Person = typeof PersonWire.Type
+export type ChatKind = typeof ChatKindWire.Type
+export type TelegramMessage = typeof MessageWire.Type
+export type TelegramChat = typeof ChatWire.Type
+export type Folder = typeof FolderWire.Type
+export type ChatFilter = typeof FilterWire.Type
+export type ChatPage = typeof ChatPageWire.Type
+export type MessagePage = typeof MessagePageWire.Type
+export type SearchPage = typeof SearchPageWire.Type
+export type ChangeOutcome = typeof OutcomeWire.Type
+export type Change = typeof ChangeWire.Type
+export type Muted = typeof MuteWire.Type
+export type Marked = typeof ReadWire.Type
+export type Proposal = typeof ProposalWire.Type
+export type Proposals = typeof ProposalsWire.Type
+export type Told = typeof ToldWire.Type
+export type AccountEvent = typeof AccountEventWire.Type

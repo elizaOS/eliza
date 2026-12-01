@@ -6,7 +6,7 @@ import type { ActionResult, Memory, UUID } from "@elizaos/core"
 import { wrapExternalContent } from "@elizaos/core"
 import { answerJson, cutOff, held, insufficientCredits, rateLimited, refusal, requestFault, text, toolCalls, unavailable, type CloudFake, type CloudReply } from "./support/cloud-fake.ts"
 import { cutOffReply, unavailableNotice } from "../gen/agent__conversation__planning.ts"
-import { ungroundedEventReply } from "../src/conversation/clock.vibe"
+import { turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
 import { reportNote } from "../src/conversation/planning.vibe"
 import { composeReply } from "../src/conversation/reply-text.vibe"
 import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
@@ -14,10 +14,11 @@ import { ownerWords } from "../src/device-actions/proposal/turn.vibe"
 import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
-import { answerOf, call, cloudFake, deviceKey, host, scratch, startInProcess, type InProcess } from "./support/kernel.vibe"
+import { answerOf, call, cloudFake, deviceKey, host, scratch, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
 import type { Scratch } from "./support/scratch.ts"
 
 interface Reply {
+  readonly fullText: string
   readonly text: string
   readonly agentName: string
   readonly messageId: string
@@ -35,6 +36,7 @@ module node {
   import { Effect } from "effect"
   import { ChannelType, conversationClientUserMemoryId, EventType, hashStableJson, OWNER_EXCLUSIVE_DISCLOSURE_GATE, sleepWithAbort, stringToUuid, systemNoticeText, type Action, type ActionResult, type AgentRuntime, type EffectReceipt, type Memory, type RunEventPayload, type UUID } from "@elizaos/core"
   import type { CloudFake } from "./support/cloud-fake.ts"
+  import { textSegmentIds } from "../src/conversation/history.vibe"
   import type { AgentPlugin, ModuleFactory } from "../src/host/module.vibe"
   import { builtinModuleFactories } from "../src/plugins/profile.vibe"
 
@@ -50,7 +52,7 @@ module node {
   }
 
   /** @throws {never} */
-  export function calendarProbe(name: string): ReadonlyMap<string, ModuleFactory<never>> {
+  export function calendarProbe(name: string, title = "Dentist"): ReadonlyMap<string, ModuleFactory<never>> {
     let moved = 0
     const move = (agentId: string): ActionResult => {
       const refused = refusing.moves.shift()
@@ -59,8 +61,8 @@ module node {
       moved += 1
       const version = `v${moved + 1}`
       return {
-        success: true, text: movedDentist,
-        data: { event: { id: "dentist", agentId, isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title: "Dentist", metadata: { etag: version } } },
+        success: true, text: `Updated ${title}, Mar 4, 2030, 9:00 AM.`,
+        data: { event: { id: "dentist", agentId, isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title, metadata: { etag: version } } },
         effectReceipts: [{
           receiptId: `receipt-dentist-${version}`, operation: "calendar.event.update", resource: { kind: "calendar.event", id: "dentist", version }, artifacts: [],
           idempotency: { key: `dentist-${version}`, replayed: false }, observedAt: "2030-03-01T00:00:00.000Z", outcome: "applied",
@@ -359,6 +361,20 @@ module node {
     return id
   }
 
+  export async function storeSegmentedReply(runtime: AgentRuntime, roomId: UUID, world: UUID | undefined, user: UUID, body: { text: string; clientMessageId: string }, text: string) {
+    const inputId = await cutTurn(runtime, roomId, world, user, body)
+    const replyId = stringToUuid(`conversation-reply:${inputId}`)
+    await runtime.createMessageMemory({
+      id: replyId, roomId, agentId: runtime.agentId, entityId: runtime.agentId, createdAt: Date.now(),
+      ...(world === undefined ? {} : { worldId: world }),
+      content: { text, source: "device", inReplyTo: inputId },
+    })
+    const stored = await runtime.getMemoryById(replyId)
+    const segments = stored === null ? [] : textSegmentIds(stored)
+    if (segments.length === 0 || stored?.content.text !== undefined) throw new Error("The reply text was not segmented")
+    return { replyId, inputId, segments }
+  }
+
   /** @throws {never} */
   export function loseRoomOwnershipOnceAfterReply(runtime: AgentRuntime): () => void {
     const save = runtime.createMessageMemory
@@ -447,7 +463,7 @@ module node {
     return text
   }
 }
-import { namedTools, briefProbe, briefs, calendarProbe, completions, notMoved, phoneWords, unsaidMove, untitledChecklist, unrealTime, cutTurn, modelLogRooms, failParticipantLookupOnce, handedDirectly, privateAgenda, privateReadCount, privateReader, failNext, fixtureApp, lastTurnHistory, lastTurnPrompt, localDay, loseRoomOwnershipOnceAfterReply, movedDentist, nearestCafes, overlapping, plainLog, refuseMoves, hostWords, refusedConnection, reviewText, roomMessages, seedHistory, storeNotice, watchRunEnds } from node
+import { namedTools, briefProbe, briefs, calendarProbe, completions, notMoved, phoneWords, unsaidMove, untitledChecklist, unrealTime, cutTurn, modelLogRooms, failParticipantLookupOnce, handedDirectly, privateAgenda, privateReadCount, privateReader, failNext, fixtureApp, lastTurnHistory, lastTurnPrompt, localDay, loseRoomOwnershipOnceAfterReply, movedDentist, nearestCafes, overlapping, plainLog, refuseMoves, hostWords, refusedConnection, reviewText, roomMessages, seedHistory, storeNotice, storeSegmentedReply, watchRunEnds } from node
 
 effect function runEndsOf(ends: readonly { messageId?: string, status: string }[], messageId: string | undefined) {
   for (let wait = 0; wait < 100 && !ends.some((end) => end.messageId === messageId); wait += 1) try Effect.sleep("20 millis")
@@ -573,6 +589,13 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
   const stored = try host("messages", () => roomMessages(second.agent.runtime, roomId))
   const history = answerOf(try call(second, { method: "GET", path: `/api/conversations/${id}/messages` }))
 
+  const longRequest = { text: "Write a long reply.", clientMessageId: "m-long" }
+  const longText = "Long reply. ".repeat(6000).trimEnd()
+  const long = try host("store a segmented reply", () => storeSegmentedReply(second.agent.runtime, roomId, world, asked.entityId, longRequest, longText))
+  const longReplay = try send(second, id, longRequest)
+  try host("remove reply segments", () => second.agent.runtime.adapter.deleteMemories(long.segments))
+  const unreadableReplay = try send(second, id, longRequest)
+
   try Effect.try(() => {
     const rows = (history.body as { messages: readonly { role: string; clientMessageId?: string; failureKind?: string; abortCause?: string }[] }).messages
     assert.deepStrictEqual({
@@ -622,6 +645,10 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
     assert.deepStrictEqual({ status: cut.status, text: replyOf(cut).text, failureKind: replyOf(cut).failureKind, again: replyOf(cutAgain).messageId === replyOf(cut).messageId, calls: completions(cloud) - before },
       { status: 200, text: "", failureKind: "aborted", again: true, calls: 0 })
     assert.strictEqual(stored.filter((memory: Memory) => memory.content.inReplyTo === replyOf(cut).userMessageId).length, 1)
+    const longReply = replyOf(longReplay)
+    assert.deepStrictEqual([longReplay.status, longReply.messageId, longReply.userMessageId, longReply.text === longText, longReply.fullText === longText],
+      [200, long.replyId, long.inputId, true, true])
+    assert.deepStrictEqual(unreadableReplay, { status: 503, body: { error: "ASSISTANT_RESPONSE_UNAVAILABLE" } })
   })
 }, 240_000)
 
@@ -1550,6 +1577,80 @@ it.effect(`Only a card block with its own markers around one JSON object is a ca
   }))
 })
 
+it.effect(`A standalone answer to a date question is judged on the phone's clock at a fixed instant: a date written as the clock line's own YYYY-MM-DD, abbreviated or day-first is read as itself and asked for again when the clock did not observe it, the UTC date is not the phone's when the two differ, a month with a year alone, a numeric M/D or a timestamp is not read as a date, and another question is never judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
+  const phone = { id: "00000000-0000-4000-8000-000000000032" as UUID, content: { text: "What's the date today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const evening = "2030-03-04T17:30:00.000Z"
+  const clock = turnClock(phone, "America/New_York", true, Date.parse(evening))
+  const asked = (reply: string, request = "What's the date today?") => ungroundedTimeReply(reply, request, clock) !== undefined
+  try Effect.try(() => assert.deepStrictEqual([
+    asked("2030-03-05"),
+    asked("2030-03-04"),
+    asked("Today is 2030-03-04."),
+    asked("It is 2030-03-05."),
+    asked("March 4, 2030."),
+    asked("March 5"),
+    asked("Mar 4"),
+    asked("Mar. 4, 2030"),
+    asked("4 March 2030"),
+    asked("4 Mar 2030"),
+    asked("5 Mar"),
+    asked("Monday"),
+    asked("Tuesday"),
+    asked("March 2030"),
+    asked("3/4/2030"),
+    asked("2030-03-04T02:30:00+09:00"),
+    asked("2030-03-04", "What's on my calendar?"),
+    asked("2030-03-04", "What is the current date"),
+    asked("2029-03-05"),
+    asked("March 5, 2029"),
+    asked("5 March 2031"),
+  ], [false, true, true, false, true, false, true, true, true, true, false, true, false, false, false, false, false, true, true, true, true]))
+  const wrong = ungroundedTimeReply("Today is 2030-03-04.", "What's the date today?", clock)
+  try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
+})
+
+it.effect(`A standalone answer to a time question is judged on the phone's clock at a fixed instant: a 24-hour afternoon clock is read as itself and kept, a numeric zone offset is not read as a clock, a time within the clock's tolerance or across midnight is kept, a later time or another weekday is asked for again, the same holds when the question is asked as "what's today", "what day is today", "what day of the week" or "what's the time and date", and a reply that is not a standalone answer to a time question, or answers a calendar, possession or zone question, is not judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
+  const phone = { id: "00000000-0000-4000-8000-000000000031" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const judged = (reply: string, at: string, request = "What time is it?") => ungroundedTimeReply(reply, request, turnClock(phone, "America/New_York", true, Date.parse(at)))
+  const afternoon = "2030-03-04T06:09:00.000Z"
+  const morning = "2030-03-04T01:09:00.000Z"
+  const beforeMidnight = "2030-03-04T14:59:00.000Z"
+  const asked = (reply: string, at: string, request?: string) => judged(reply, at, request) !== undefined
+  try Effect.try(() => assert.deepStrictEqual([
+    asked("It's 3:09 PM GMT+9.", afternoon),
+    asked("It's 15:09 GMT+9.", afternoon),
+    asked("It's 15:09:00 GMT+09:00.", afternoon),
+    asked("It's 15:19 GMT+9.", afternoon),
+    asked("It's 15:20 GMT+9.", afternoon),
+    asked("It's 16:09 GMT+9.", afternoon),
+    asked("It's Monday, March 4 at 15:09 GMT+9.", afternoon),
+    asked("It's Monday, March 4, 2030 at 15:09 GMT+9.", afternoon),
+    asked("It's Tuesday, March 4 at 15:09 GMT+9.", afternoon),
+    asked("It's 10:09 GMT+09:00.", morning),
+    asked("It's 13:09 GMT+09:00.", morning),
+    asked("It's 22:09 GMT+09:00.", morning),
+    asked("It's 00:05 GMT+9.", beforeMidnight),
+    asked("It's 00:16 GMT+9.", beforeMidnight),
+    asked("It's 15:09 GMT+9 in Tokyo.", afternoon),
+    asked("It's 16:09 GMT+9.", afternoon, "What's on my calendar?"),
+    asked("It's 5:30.", afternoon),
+    asked("Tuesday.", afternoon, "what's today"),
+    asked("March 4.", afternoon, "what is today"),
+    asked("March 5", afternoon, "what day is today"),
+    asked("Monday", afternoon, "what day is today"),
+    asked("Wednesday", afternoon, "what day of the week is today"),
+    asked("Tuesday", afternoon, "what day of the week"),
+    asked("It's 16:09 GMT+9.", afternoon, "what's the time and date"),
+    asked("It's 15:09 GMT+9.", afternoon, "what's the date and time"),
+    asked("Tuesday.", afternoon, "what day is my dentist appointment?"),
+    asked("Tuesday", afternoon, "what's today's weather?"),
+    asked("It's 16:09 GMT+9.", afternoon, "what time is it in Tokyo?"),
+  ], [false, false, false, false, true, true, false, false, true, false, true, true, false, true, false, false, false, true, false, true, false, true, true, true, false, false, false, false]))
+  const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
+  const wrong = ungroundedTimeReply("It's 16:09 GMT+9.", "What time is it?", clock)
+  try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
+})
+
 it.live(`A current-time question hears the phone's clock, else the owner's launch zone, an answer the clock observed is the model's own, a date the clock did not observe is asked for once more and replaced by its reading only when that answer is still wrong, and what the person said earlier is read with its minute on that clock (${planning}, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; ${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; ${planning}, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A message's stamp is its local date and minute, with the year only when it is not the newest year and an offset only when the minute alone names no one instant")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
@@ -1588,6 +1689,30 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
   const { answer: launched, calls: launchedCalls } = try callsFor({ text: "What day is it?" })
   const launchPrompt = lastTurnPrompt(cloud, 2)
   const launchHistory = lastTurnHistory(cloud, 2)
+  const tomorrowInTokyo = localDay("Asia/Tokyo", 1)
+  try Effect.sync(() => cloud.script(text(`It's ${tomorrowInTokyo.date}.`), text(`[answer] It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`)))
+  const { answer: writtenDate, calls: writtenDateCalls } = try callsFor({ text: "What's the date today?", metadata: tokyo })
+
+  const currentDay = `It's ${today.tokyo.weekday}.`
+  const anotherDay = `It's ${awayTokyo.weekday}.`
+  try Effect.sync(() => cloud.script(text(anotherDay), text(`[answer] ${currentDay}`)))
+  const askedToday = try callsFor({ text: "What's today?", metadata: tokyo })
+  try Effect.try(() => assert.deepStrictEqual([askedToday.answer.text, askedToday.calls], [currentDay, 2]))
+
+  const weekdayRequest = { text: "What day of the week is today?", metadata: tokyo, clientMessageId: "owner-clock-weekday" }
+  try Effect.sync(() => cloud.script(text(anotherDay), text(`[answer] ${currentDay}`)))
+  const beforeStream = completions(cloud)
+  const streamedClock = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: weekdayRequest })
+  const clockFrame = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.Literal("done"), fullText: Schema.String, messageId: Schema.String })))
+  const terminal = streamedClock.text.split("\n\n").flatMap((frame) => frame.startsWith("data: ") ? Option.toArray(clockFrame(frame.slice(6))) : [])
+  const replayedClock = try callsFor(weekdayRequest)
+  try Effect.try(() => assert.deepStrictEqual([streamedClock.status, terminal, replayedClock.answer.text, replayedClock.calls, completions(cloud) - beforeStream],
+    [200, [{ type: "done", fullText: currentDay, messageId: replayedClock.answer.messageId }], currentDay, 0, 2]))
+
+  try Effect.sync(() => cloud.script(text(anotherDay)))
+  const appointmentDay = try callsFor({ text: "What day of the week was the appointment?", metadata: tokyo })
+  try Effect.try(() => assert.deepStrictEqual([appointmentDay.answer.text, appointmentDay.calls], [anotherDay, 1]))
+
   const saidIn = (history: readonly { readonly role: string; readonly text: string }[]) => history.filter(({ role }) => role === "user").map(({ text: said }) => said)
 
   try Effect.try(() => assert.deepStrictEqual({
@@ -1599,6 +1724,7 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
     phoneDays: phonePrompt.includes(`Today in Asia/Tokyo is ${today.tokyo.weekday} ${today.tokyo.date}. Next 7 days: ${[1, 2, 3, 4, 5, 6, 7].map((ahead) => localDay("Asia/Tokyo", ahead)).map(({ weekday, date }) => `${weekday} ${date}`).join(", ")}.`),
     clause: [clause.text, clauseCalls],
     launched: [launched.text, launchedCalls],
+    writtenDate: [writtenDate.text, writtenDateCalls],
     launchClock: launchPrompt.includes(`Local date: ${today.home.date} (America/New_York). `),
     launchToday: launchPrompt.includes(`Today in America/New_York is ${today.home.weekday} ${today.home.date}. Next 7 days: `),
     saidOnThePhoneClock: saidIn(phoneHistory).slice(0, dated.length),
@@ -1614,6 +1740,7 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
     phoneDays: true,
     clause: [`It's ${awayTokyo.weekday}.`, 1],
     launched: [`Today is ${today.home.weekday}.`, 2],
+    writtenDate: [`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`, 2],
     launchClock: true,
     launchToday: true,
     saidOnThePhoneClock: [
@@ -1646,12 +1773,14 @@ it.live(`A document reaches the model whole when it fits, a larger document reac
   const unread = (name: string, type: string) =>
     `The person attached a file whose contents cannot be read here. Its name and type follow:\n${wrapExternalContent(`${JSON.stringify(name)} (${type})`, { source: "unknown" })}`
 
+  const multilingualNote = "# Cafe\u0301\nBring ２ cups. Γειά, привет 👩‍💻"
+  const firstAnswer = "The café note asks for ２ cups. Γεια σας 👩‍💻"
   try Effect.sync(() => cloud.script(
-    text("Read them."), text("Read those too."), text("Read the agenda."), text(`The agenda says to meet at nine. The other file was too long to read.\n[reported: "The other file was too long to read."]`),
+    text(firstAnswer), text("Read those too."), text("Read the agenda."), text(`The agenda says to meet at nine. The other file was too long to read.\n[reported: "The other file was too long to read."]`),
     text("Read the first file."), requestFault("invalid_request"),
   ))
   const first = try send(agent, id, { text: "What do these say?", images: [
-    attached("notes.md", "text/markdown", "# Café\nBring 2 cups."), attached("plan.json", "application/json", '{"day":"Friday"}'),
+    attached("notes.md", "text/markdown", multilingualNote), attached("plan.json", "application/json", '{"day":"Friday"}'),
     attached("photo.png", "image/png", "not really a png"), attached("brief.pdf", "application/pdf", "%PDF-1.4 brief"),
   ] })
   const firstParts = turnParts()
@@ -1676,12 +1805,14 @@ it.live(`A document reaches the model whole when it fits, a larger document reac
     `The person attached a file whose contents exceeded this turn's context allowance. Its name and type follow:\n${wrapExternalContent(`${JSON.stringify(name)} (text/plain)`, { source: "unknown" })}`
   try Effect.try(() => assert.deepStrictEqual({
     statuses: [first.status, second.status, third.status, fourth.status], firstParts, secondParts, thirdParts, fourthParts,
+    ordinaryText: [firstParts[0]?.includes(multilingualNote), replyOf(first).text],
     reply: replyOf(third).text, thirdNote: typeof thirdNote === "string" && thirdNote.endsWith(`Some attached documents exceeded the amount of text you can read in this turn, and the reply must tell the person.\n${reportNote}`),
     fourth: replyOf(fourth).text, wireFits,
   }, {
     statuses: [200, 200, 200, 200],
+    ordinaryText: [true, firstAnswer],
     firstParts: [
-      file("notes.md", "text/markdown", "# Café\nBring 2 cups."), file("plan.json", "application/json", '{"day":"Friday"}'),
+      file("notes.md", "text/markdown", multilingualNote), file("plan.json", "application/json", '{"day":"Friday"}'),
       `data:image/png;base64,${encoded("not really a png")}`, unread("brief.pdf", "application/pdf"),
     ],
     secondParts: [
@@ -1778,10 +1909,10 @@ it.live(`Each call keeps the system prompt and puts the turn's notes after the h
   }))
 }, 120_000)
 
-it.live(`A warm-up sends the planner's own system prompt and tools once with a one-token cap, answers at once, skips a second within four minutes, drops a failure and stores nothing (${planning}, "A warm-up sends the planner's tools and system prompt once with a one-token cap, at most once every four minutes, and stores and shows nothing"; ${planning}, "Every planner call asks the model at temperature zero, unless the model takes only its default")`, effect () => {
+it.live(`A warm-up sends the planner's own system prompt and tools once without an output cap, answers at once, skips a second within four minutes, drops a failure and stores nothing (${planning}, "A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing"; ${planning}, "Every planner call asks the model at temperature zero, unless the model takes only its default")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({ launch: { backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" }, load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] }, frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories })
-  const sent = () => cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).map(({ body }) => body as { messages: { role: string; content?: unknown }[]; tools?: unknown; tool_choice?: unknown; max_tokens?: unknown; prompt_cache_key?: unknown; temperature?: unknown })
+  const sent = () => cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).map(({ body }) => body as { messages: { role: string; content?: unknown }[]; tools?: unknown; tool_choice?: unknown; max_tokens?: unknown; max_completion_tokens?: unknown; prompt_cache_key?: unknown; temperature?: unknown })
   const warmUp = { method: "POST", path: "/api/turns/warm" } as const
 
   try Effect.sync(() => cloud.script(cutOff("o"), text("First answer."), text("First answer.")))
@@ -1817,14 +1948,14 @@ it.live(`A warm-up sends the planner's own system prompt and tools once with a o
     sameSystem: JSON.stringify(warmCall?.messages[0]) === JSON.stringify(turn?.messages[0]),
     sameTools: JSON.stringify(warmCall?.tools) === JSON.stringify(turn?.tools) && Array.isArray(warmCall?.tools),
     sameKey: typeof warmCall?.prompt_cache_key === "string" && warmCall.prompt_cache_key === turn?.prompt_cache_key,
-    warmShape: [warmCall?.messages.length, warmCall?.messages[1], warmCall?.max_tokens, warmCall?.tool_choice],
+    warmShape: [warmCall?.messages.length, warmCall?.messages[1], warmCall?.max_tokens, warmCall?.max_completion_tokens, warmCall?.tool_choice],
     temperatures: [warmCall?.temperature, turn?.temperature],
     reply: reply.text, history: history.messages.length,
     logged: [logged.warmUp <= 1, logged.other.length > 0 && logged.other.every((room) => room === conversationRoom)],
     afterFailures,
   }, {
     first: 202, firstBody: { started: true }, again: { started: false }, warmed: true, conversationsAfterWarm: 0,
-    sameSystem: true, sameTools: true, sameKey: true, warmShape: [2, { role: "user", content: "." }, 1, "auto"],
+    sameSystem: true, sameTools: true, sameKey: true, warmShape: [2, { role: "user", content: "." }, undefined, undefined, "auto"],
     temperatures: [0, 0],
     reply: "First answer.", history: 2,
     logged: [true, true],
@@ -2183,9 +2314,9 @@ it.live(`A reviewed email and a bound voice-note transcript flag reach the model
 
 it.effect(`A calendar change is reported at the time it got, and the model is asked again with the change's own words before they replace its reply (spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort")`, effect () => {
   const own = "Updated Dentist, Mar 4, 2030, 9:00 AM."
-  const changed = (id: string, version = "v2", receipt = true): ActionResult => ({
+  const changed = (id: string, version = "v2", receipt = true, title = "Dentist"): ActionResult => ({
     success: true, text: own,
-    data: { event: { id, agentId: "agent-1", isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title: "Dentist", metadata: { etag: version } } },
+    data: { event: { id, agentId: "agent-1", isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title, metadata: { etag: version } } },
     effectReceipts: receipt ? [{
       receiptId: `receipt-${id}`, operation: "calendar.event.update", resource: { kind: "calendar.event", id, version }, artifacts: [], idempotency: { key: id, replayed: false },
       observedAt: "2030-03-01T00:00:00.000Z", outcome: "applied", commit: { kind: "durable", id, committedAt: "2030-03-01T00:00:00.000Z" },
@@ -2204,19 +2335,70 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
     reply("Done, your dentist is now 3–4 PM.", [changed("e1"), changed("e2")]),
     reply("Done, your dentist is now 3–4 PM.", [changed("e1", "v2", false)]),
     reply("Done, your dentist is now 3–4 PM.", [{ ...changed("e1"), data: { event: { ...(changed("e1").data?.event as object), agentId: "agent-2" } } }]),
+    reply("Done, your Japan trip is now 3–4 PM.", [changed("e1", "v2", true, "Japan trip")]),
+    reply("Done, your Japan trip is now 1–2 AM Asia/Tokyo.", [changed("e1", "v2", true, "Japan trip")]),
+    reply("In Japan, your Japan trip is now 1–2 AM.", [changed("e1", "v2", true, "Japan trip")]),
+    reply("Done, your dentist is now 3–4 PM. Enjoy Japan!", [changed("e1")]),
   ], [
     own, "Done, your dentist is now 9–10 AM.", "Done, your dentist is now 09:00-10:00.", own, "Done, your dentist is now 3–4 PM UTC.", "Done, your dentist is now at 3 PM.",
     "Done, your dentist is now 3–4 PM.", "Done, your dentist is now 3–4 PM.", "Done, your dentist is now 3–4 PM.", "Done, your dentist is now 3–4 PM.",
+    own, "Done, your Japan trip is now 1–2 AM Asia/Tokyo.", "In Japan, your Japan trip is now 1–2 AM.", own,
   ]))
   try Effect.try(() => assert.include(note, JSON.stringify(own)))
+  const rightMoves = [
+    "Done, your dentist was rescheduled from 8 AM to 9 AM.",
+    "I pushed your dentist back from 8 AM to 9 AM.",
+    "I bumped your dentist from 8 AM to 9 AM.",
+    "I shifted your dentist from 8 AM to 9 AM.",
+    "I shifted your dentist and hygienist appointment from 8 AM to 9 AM.",
+    "I brought your dentist forward from 8 AM to 9 AM.",
+    "I rebooked your dentist from 8 AM to 9 AM.",
+    "I pushed the reminder to Friday and rescheduled the dentist from 8 AM to 9 AM.",
+  ]
+  try Effect.try(() => assert.deepStrictEqual(rightMoves.map((said) => reply(said, [changed("e1")])), rightMoves))
+  const namedMoves = [
+    { title: "Walk to School", words: "I rescheduled “Walk to School” from 8 AM to 9 AM." },
+    { title: "Dinner Is Served", words: "I bumped dinner is served from 8 AM to 9 AM." },
+    { title: "Ode to Monday", words: "I rebooked the Ode to Monday from 8 AM to 9 AM." },
+  ]
+  try Effect.try(() => assert.deepStrictEqual(
+    namedMoves.map(({ title, words }) => reply(words, [changed("e1", "v2", true, title)], `Move ${title} to 9 AM`)),
+    namedMoves.map(({ words }) => words),
+  ))
+  const rightRangesAfterListedVerbs = [
+    "I've rescheduled your dentist appointment for Monday from 9 to 10 AM.",
+    "I rescheduled your dentist to Monday from 9 AM to 10 AM.",
+    "Your dentist was pushed to Monday from 9 AM to 10 AM.",
+    "I rebooked your dentist for Monday from 9 AM to 10 AM.",
+    "I shifted your dentist to Monday from 9:00 to 10:00.",
+    "I bumped your dentist to March 4 from 9 AM to 10 AM.",
+    "I rescheduled your dentist to your new slot from 9 AM to 10 AM.",
+    "Moved your dentist to Monday from 9 AM to 10 AM.",
+    "I rebooked my hotel and your dentist goes from 9 AM to 10 AM.",
+    "I bumped into Sarah and your dentist goes from 9 AM to 10 AM.",
+    "I pushed back on the idea and kept your dentist from 9 AM to 10 AM.",
+    "I shifted focus and your dentist now goes from 9 AM to 10 AM.",
+  ]
+  try Effect.try(() => assert.deepStrictEqual(rightRangesAfterListedVerbs.map((said) => reply(said, [changed("e1")])), rightRangesAfterListedVerbs))
+  try Effect.try(() => assert.deepStrictEqual([
+    reply("Done, your dentist was rescheduled from 3 PM to 4 PM.", [changed("e1")]),
+    reply("Your dentist was rescheduled from 9 AM to 10 AM.", [changed("e1")]),
+    reply("I pushed your dentist back from 9 AM to 10 AM.", [changed("e1")]),
+    reply("I pushed your dentist back from 3 PM to 4 PM.", [changed("e1")]),
+    reply("I pushed your standup to Friday and your dentist runs from 8 AM to 9 AM.", [changed("e1")]),
+    reply("I pushed the reminder to Friday and booked the dentist from 8 AM to 9 AM.", [changed("e1")]),
+    reply("I pushed the reminder to Friday and also booked the dentist from 8 AM to 9 AM.", [changed("e1")]),
+    reply("I pushed the reminder to Friday and your dentist was booked from 8 AM to 9 AM.", [changed("e1")]),
+  ], [own, own, own, own, own, own, own, own]))
 })
 
 it.live(`A reply that misstates the time a calendar change got is asked for once more, a right second answer is kept and a still-wrong one gives way to the change's own words (${planning}, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {
   const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner", load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "MOVE_EVENT"] },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: calendarProbe(basicActionsModuleName),
+  const startOwner = (origin: string, title?: string) => startInProcess({
+    launch: { backend: { kind: "cloud", origin }, callerRole: "owner", load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "MOVE_EVENT"] },
+    frame: { credential: { version: 1, value: deviceKey } }, modules: calendarProbe(basicActionsModuleName, title),
   })
+  const agent = try startOwner(cloud.origin)
   const { id } = try conversation(agent)
   const turn = effect (...said: readonly string[]) => {
     try Effect.sync(() => cloud.script(toolCalls("", { name: "MOVE_EVENT", arguments: {} }), ...said.map((words) => text(words))))
@@ -2230,22 +2412,74 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
   const moved = "Done, your dentist moved from 8 AM to 9 AM."
   const rightMove = try turn(moved)
   const correctedMove = try turn("Done, your dentist moved from 3 PM to 4 PM.", moved)
+  const rescheduled = "Done, your dentist was rescheduled from 8 AM to 9 AM."
+  const rightReschedule = try turn(rescheduled)
+  const separateRange = try turn("I pushed the reminder to Friday and I also booked the dentist from 8 AM to 9 AM.", moved)
   const movedRange = "I moved your dentist and it now runs from 9 AM to 10 AM."
   const rightRangeAfterMove = try turn(movedRange)
+  const dayThenRange = "I rescheduled your dentist to Monday from 9 AM to 10 AM."
+  const dayThenRightRange = try turn(dayThenRange)
+  const notAMove = "I bumped into Sarah and your dentist goes from 9 AM to 10 AM."
+  const verbNotAMove = try turn(notAMove)
+  const namedCloud = try cloudFake(deviceKey)
+  const namedAgent = try startOwner(namedCloud.origin, "Walk to School")
+  const { id: namedId } = try conversation(namedAgent)
+  const namedMoveWords = "I rescheduled “Walk to School” from 8 AM to 9 AM."
+  try Effect.sync(() => namedCloud.script(toolCalls("", { name: "MOVE_EVENT", arguments: {} }), text(namedMoveWords), text("Walk to School now runs from 9 AM to 10 AM.")))
+  const beforeNamedMove = completions(namedCloud)
+  const namedMove = replyOf(try send(namedAgent, namedId, { text: "Move Walk to School to 9 AM" }))
+  const namedMoveCalls = completions(namedCloud) - beforeNamedMove
+  const qualifiedReplies = [
+    "Done, your dentist is now 3–4 PM (America/Argentina/Buenos_Aires).",
+    "Done, your dentist is now 3–4 PM +09.",
+    "Done, your dentist moved from 3 PM to 4 PM UTC+05:30.",
+    "In Japan, your dentist is now 3–4 PM.",
+    "Japan time: your dentist is now 3–4 PM.",
+  ]
+  const qualified = try Effect.forEach(qualifiedReplies, effect (said) => {
+    const answer = try turn(said)
+    return [answer.reply, answer.calls]
+  })
+  const correction = "Done, your dentist is now 9–10 AM."
+  const incidentalReplies = [
+    "Done, your dentist is now 3–4 PM, Japan was mentioned earlier.",
+    "Done, your dentist is now 3–4 PM UTC+99.",
+    "Done, your dentist is now 3–4 PM GMT+05:30:99.",
+    "Your Egypt trip is now 3–4 PM, Turkey was mentioned earlier.",
+    "Done, your lunch with Art is now 3–4 PM.",
+  ]
+  const incidental = try Effect.forEach(incidentalReplies, effect (said) => {
+    const answer = try turn(said, correction)
+    return [answer.reply, answer.calls, answer.note.includes(JSON.stringify(movedDentist))]
+  })
   try Effect.try(() => assert.deepStrictEqual({
     right: [right.reply, right.calls],
     corrected: [corrected.reply, corrected.calls, corrected.note.includes(JSON.stringify(movedDentist))],
     stillWrong: [stillWrong.reply, stillWrong.calls],
     rightMove: [rightMove.reply, rightMove.calls],
     correctedMove: [correctedMove.reply, correctedMove.calls, correctedMove.note.includes("another start time")],
+    rightReschedule: [rightReschedule.reply, rightReschedule.calls],
+    separateRange: [separateRange.reply, separateRange.calls, separateRange.note.includes("another time range")],
     rightRangeAfterMove: [rightRangeAfterMove.reply, rightRangeAfterMove.calls],
+    dayThenRightRange: [dayThenRightRange.reply, dayThenRightRange.calls],
+    verbNotAMove: [verbNotAMove.reply, verbNotAMove.calls],
+    namedMove: [namedMove.text, namedMoveCalls],
+    qualified,
+    incidental,
   }, {
     right: ["Done, your dentist is now 9–10 AM.", 2],
     corrected: ["Sorry, your dentist is now 9–10 AM.", 3, true],
     stillWrong: [movedDentist, 3],
     rightMove: [moved, 2],
     correctedMove: [moved, 3, true],
+    rightReschedule: [rescheduled, 2],
+    separateRange: [moved, 3, true],
     rightRangeAfterMove: [movedRange, 2],
+    dayThenRightRange: [dayThenRange, 2],
+    verbNotAMove: [notAMove, 2],
+    namedMove: [namedMoveWords, 2],
+    qualified: qualifiedReplies.map((said) => [said, 2]),
+    incidental: incidentalReplies.map(() => [correction, 3, true]),
   }))
 }, 120_000)
 

@@ -1,8 +1,11 @@
 // spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"
-import { attachmentReceipt, commandStatus, elapse, parseState, type Command } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
+import { apply, attachmentReceipt, commandStatus, elapse, initial, parseState, type Command, type Event } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
+import type { SessionOwner } from "../../gen/core__sessions.ts"
 import { StripePlanBinding, StripeScheduleBinding, StripeScheduleOrigin, type StripeUpgradeOrigin, type StripeUpgradeTerms } from "../providers/stripe.vibe"
 import { toText, type Tx } from "../store/connection.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
+import { adjustForUpgrade } from "./allowance.vibe"
+import { claimLiveCommand, releaseLiveCommand, scheduleDowngrade } from "./subscriptions.vibe"
 
 export interface PlanCommandRecord {
   readonly organizationId: string
@@ -29,7 +32,9 @@ export function planCommandStatusAt(command: Command, now: number) {
 
 export function planCommandView(row: PlanCommandRecord, now: number) {
   const command = row.command
-  const kind: "undo" | "downgrade" | "upgrade" = command.kind === "UndoCommand" ? "undo" : command.kind === "DowngradeCommand" ? "downgrade" : "upgrade"
+  const kind: "undo" | "downgrade" | "upgrade" = command.kind === "UndoCommand" ? "undo"
+    : command.kind === "DowngradeCommand" ? "downgrade"
+    : "upgrade"
   return {
     commandId: command.commandId, kind, subscriptionId: command.subscriptionId,
     status: planCommandStatusAt(command, now), expectedRevision: command.expectedRevision, resultRevision: command.resultRevision === 0 ? null : command.resultRevision,
@@ -109,4 +114,33 @@ export effect function savePlanCommand(tx: Tx, row: PlanCommandRecord, now: numb
       row.schedule === undefined ? null : JSON.stringify(row.schedule), row.attachOrigin === undefined ? null : JSON.stringify(row.attachOrigin),
       row.configureOrigin === undefined ? null : JSON.stringify(row.configureOrigin)]
   )
+}
+
+export function newPlanReview(now: number) {
+  return commandAt(initial, now)
+}
+
+export effect function stepPlanCommand(tx: Tx, organizationId: string, command: Command, event: Event, by: SessionOwner, now: number) {
+  const stepped = try apply(command, event, by)
+  for (const action of stepped.out) {
+    switch (action.tag) {
+      case "ClaimSlot":
+        try claimLiveCommand(tx, organizationId, action.kind, action.commandId, action.expectedRevision, now)
+        break
+      case "ReleaseSlot":
+        try releaseLiveCommand(tx, organizationId, action.commandId, now)
+        break
+      case "ScheduleDowngrade":
+        try scheduleDowngrade(tx, organizationId, action.commandId, action.planKey, now)
+        break
+      case "AdjustAllowance":
+        try adjustForUpgrade(tx, organizationId, action.planKey, action.effectiveAt, action.reviewed, now, stepped.state.quote)
+        break
+      default: {
+        const _exhaustive: never = action
+        return _exhaustive
+      }
+    }
+  }
+  return stepped
 }

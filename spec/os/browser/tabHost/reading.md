@@ -101,10 +101,10 @@ pure def sometimesDocumentReady(s: ReadingLease): bool = s.world == DocumentRead
 A new reading replaces the previous one, playback included. Admission
 refuses, in this order: no isolated world; for speech, a binding that is
 not valid; a sensitive page (not a secure web address, a password service
-or a credential route); a document not yet ready. On-device speech is
-bound to an owner and session of 1 to 256 units, no origin, expiring
-within two minutes; speech through a route also names a bare secure
-origin. Once support is confirmed unavailable, the renderer starts
+or a credential route); a document not yet ready. Speech bindings name an
+owner and session of 1 to 256 units with a positive expiry: on-device
+speech has no origin and expires within two minutes; speech through a route
+names a bare secure origin. Once support is confirmed unavailable, the renderer starts
 nothing.
 
 ```quint

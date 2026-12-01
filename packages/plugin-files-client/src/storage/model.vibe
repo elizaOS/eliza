@@ -11,20 +11,7 @@ export type StorageEntry = {
   readonly modified: number
   readonly children?: number
 }
-export type TrashEntry = {
-  readonly id: string
-  readonly name: string
-  readonly origin: string
-  readonly directory: boolean
-  readonly mimeType: string
-  readonly size: number
-  readonly deletedAt: number
-  readonly unreadable?: undefined
-} | {
-  readonly id: string
-  readonly name: string
-  readonly unreadable: true
-}
+export type { TrashEntry } from "@elizaos/os-bridges"
 export type StorageVolume = {
   readonly id: string
   readonly name: string
@@ -222,7 +209,7 @@ const FilterFields = {
 }
 const filterChecks = Schema.makeFilter(({ text, kind, folder, from, to }: { text?: string; kind?: FilterKind; folder?: string; from?: string; to?: string }) =>
   (text !== undefined || kind !== undefined || folder !== undefined || from !== undefined || to !== undefined) &&
-  (from === undefined || to === undefined || Date.parse(from) <= Date.parse(to)))
+  (from === undefined || to === undefined || filterTime(from) <= filterTime(to, true)))
 export const FilesFilter = Schema.Struct(FilterFields).check(filterChecks)
 export type FilesFilter = typeof FilesFilter.Type
 export const FilesFilterOperation = Schema.Struct({ type: Schema.Literal("files_filter"), ...FilterFields }).check(filterChecks)
@@ -242,8 +229,7 @@ export effect function decodeFilesFilter(input: unknown): FilesFilter!FilterRefu
 
 export function filterTime(value: string, end = false): number {
   if (value.length !== 10) return Date.parse(value)
-  const [year, month, day] = value.split("-").map(Number)
-  return end ? new Date(year, month - 1, day + 1).getTime() - 1 : new Date(year, month - 1, day).getTime()
+  return end ? Date.parse(`${value}T24:00`) - 1 : Date.parse(`${value}T00:00`)
 }
 
 const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word !== "")

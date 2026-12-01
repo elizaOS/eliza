@@ -15,7 +15,12 @@
   "types": "./dist/src/index.d.ts",
   "imports": {
     "#chromium-component": "./browser/chromium/component/chromium-component.mjs",
-    "#chromium-android-host": "./browser/chromium/component/android-host.mjs"
+    "#chromium-android-host": "./browser/chromium/component/android-host.mjs",
+    "#protection-model": {
+      "types": "./gen/os__browser__protection.ts",
+      "eliza-source": "./gen/os__browser__protection.ts",
+      "default": "./dist/gen/os__browser__protection.js"
+    }
   },
   "files": [
     "dist",
@@ -77,7 +82,8 @@
     "jsonc-parser": "3.3.1",
     "punycode": "catalog:",
     "tldts": "catalog:",
-    "vibelang-runtime": "0.0.13"
+    "vibelang-runtime": "0.0.13",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@effect/vitest": "4.1.1",
@@ -85,6 +91,7 @@
     "@elizaos/agent-host": "workspace:*",
     "@elizaos/os-bridges": "workspace:*",
     "@types/node": "catalog:",
+    "@types/yauzl": "3.4.0",
     "playwright": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",

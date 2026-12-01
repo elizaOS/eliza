@@ -1,17 +1,19 @@
-// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit"
-import { addFrame, mayEnd, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, synthesisCourseOf, ttsCheck, ttsHeaders, ttsQuote, type Pick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
+// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
+import { Sink } from "effect"
+import { addFrame, maxSttBodyBytes, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick as SpeechPick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
-import { jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
-import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } from "@elizaos/cloud"
-import { synthesize, synthesizeTimed, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type TimedFrame, type Transcription } from "../providers/speech.vibe"
+import { baseType, jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
+import { Deployment, type EnvironmentProfile, IdempotencyKey, offersSpeech, SynthesisBody } from "@elizaos/cloud"
+import { synthesize, timedFrames, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
-import { keepStanding, markDispatched, reserve, settle, type Settlement } from "../shared/metering.vibe"
+import type { Settlement } from "../shared/metering.vibe"
+import type { PublicInferenceOperation } from "./public-inference-capacity.vibe"
+import { takeProviderCapacity, dispatchInference } from "./inference-metering.vibe"
 import { newId } from "../shared/sealing.vibe"
 
 type SpeechSettings = NonNullable<EnvironmentProfile["speech"]>
 
-const uploadLimit = 25 * 1024 * 1024
 const uploadFields: ReadonlyArray<string> = ["audio", "languageCode", "provider"]
 const kilobitsPerSecond: Readonly<Record<string, number>> = { "audio/wav": 1411, "audio/x-wav": 1411, "audio/webm": 96, "audio/ogg": 96 }
 const encoder = new TextEncoder()
@@ -38,7 +40,7 @@ function profileOf(settings: SpeechSettings): SpeechProfile {
   }
 }
 
-function pickOf(id: string | undefined): Pick {
+function pickOf(id: string | undefined): SpeechPick {
   return id === undefined ? { tag: "ProfileDefault" } : { tag: "Named", id }
 }
 
@@ -114,6 +116,90 @@ function wavDurationMs(bytes: Uint8Array): number | undefined {
   return undefined
 }
 
+let oggChecksums: Uint32Array | undefined
+
+function verifiedOggPage(bytes: Uint8Array, start: number, end: number): boolean {
+  oggChecksums ??= Uint32Array.from({ length: 256 }, (_, value) => {
+    let bits = value << 24
+    for (let i = 0; i < 8; i++) bits = (bits << 1) ^ (bits < 0 ? 0x04c11db7 : 0)
+    return bits >>> 0
+  })
+  let checksum = 0
+  for (let i = start; i < end; i++) {
+    const byte = i >= start + 22 && i < start + 26 ? 0 : bytes[i]
+    checksum = (checksum << 8) ^ oggChecksums[(checksum >>> 24) ^ byte]
+  }
+  return (checksum >>> 0) === readUint32(bytes, start + 22)
+}
+
+function opusMaximumSeconds(bytes: Uint8Array): number | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let offset = 0
+  let serial = 0
+  let sequence = 0
+  let packets = 0
+  let continued = false
+  let granule = 0n
+  let channels = 0
+  while (offset + 27 <= bytes.length) {
+    if (ascii(bytes, offset, 4) !== "OggS" || bytes[offset + 4] !== 0) return undefined
+    const flags = bytes[offset + 5]
+    const first = sequence === 0
+    const segments = bytes[offset + 26]
+    let body = offset + 27 + segments
+    if (body > bytes.length || !segments || flags > 7 || Boolean(flags & 2) !== first || Boolean(flags & 1) !== continued) return undefined
+    if (first) serial = readUint32(bytes, offset + 14)
+    if (readUint32(bytes, offset + 14) !== serial || readUint32(bytes, offset + 18) !== sequence) return undefined
+    sequence++
+    const previousPackets = packets
+    for (let i = 0; i < segments; i++) {
+      const size = bytes[offset + 27 + i]
+      if (body + size > bytes.length) return undefined
+      if (!continued && packets === 0) {
+        if (!first || segments !== 1 || size !== 19 || ascii(bytes, body, 8) !== "OpusHead" || bytes[body + 8] !== 1 || bytes[body + 18] !== 0) return undefined
+        channels = bytes[body + 9]
+        if (channels !== 1 && channels !== 2) return undefined
+      } else if (!continued && packets === 1 && (size < 8 || ascii(bytes, body, 8) !== "OpusTags")) return undefined
+      continued = size === 255
+      if (!continued) packets++
+      body += size
+    }
+    if (!verifiedOggPage(bytes, offset, body)) return undefined
+    const timestamp = view.getBigInt64(offset + 6, true)
+    const maximumSamples = Math.max(0, packets - 2) * 5760
+    if (timestamp === -1n) {
+      if (packets !== previousPackets) return undefined
+    } else {
+      if (timestamp < granule || Number(timestamp) > maximumSamples) return undefined
+      granule = timestamp
+    }
+    offset = body
+    if (flags & 4) return offset === bytes.length && !continued && packets > 2 && timestamp >= 0n ? Math.ceil(maximumSamples / 48000) * channels : undefined
+  }
+  return undefined
+}
+
+function transcriptionOperation(upload: Upload): PublicInferenceOperation {
+  const fallback = { provider: "cartesia", operation: "transcription/" + upload.mimeType }
+  const bytes = upload.audio
+  if (upload.mimeType === "audio/ogg") {
+    const maximumAudioSeconds = opusMaximumSeconds(bytes)
+    return maximumAudioSeconds === undefined ? fallback : { provider: "cartesia", operation: "transcription/opus", maximumAudioSeconds }
+  }
+  if ((upload.mimeType !== "audio/wav" && upload.mimeType !== "audio/x-wav") || bytes.length <= 44 ||
+    !isWav(bytes) || readUint32(bytes, 4) !== bytes.length - 8 || ascii(bytes, 12, 4) !== "fmt " ||
+    readUint32(bytes, 16) !== 16 || bytes[20] !== 1 || bytes[21] !== 0 || ascii(bytes, 36, 4) !== "data") return fallback
+  const channels = bytes[22] + bytes[23] * 256
+  const sampleRate = readUint32(bytes, 24)
+  const bits = bytes[34] + bytes[35] * 256
+  const align = channels * bits / 8
+  const size = bytes.length - 44
+  if ((channels !== 1 && channels !== 2) || sampleRate < 8000 || sampleRate > 192000 || ![8, 16, 24, 32].includes(bits) ||
+    bytes[32] + bytes[33] * 256 !== align || readUint32(bytes, 28) !== sampleRate * align ||
+    readUint32(bytes, 40) !== size || size % align !== 0) return fallback
+  return { provider: "cartesia", operation: "transcription/pcm", maximumAudioSeconds: Math.ceil(size / align / sampleRate) * channels }
+}
+
 function uploadDurationMs(audio: Uint8Array, mimeType: string): number | undefined {
   if (mimeType === "audio/wav" || mimeType === "audio/x-wav") return wavDurationMs(audio)
   return Math.max(1000, Math.ceil(audio.length * 8 / (kilobitsPerSecond[mimeType] ?? 128)))
@@ -141,26 +227,23 @@ function providerRefusal(failure: SpeechFailure, now: number): Refused {
   }
 }
 
-effect function heldCall<A, R>(context: RouteContext, requestId: string, quote: number, call: A!SpeechFailure!R, measure: (answer: A) => number, repeatable: boolean) {
+effect function heldTranscription<R>(context: RouteContext, quote: number, operation: PublicInferenceOperation | undefined, call: (beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!R, measure: (answer: Transcription) => number) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
-  const ticket = try reserve(caller, speechHoldKey(caller.organizationId, requestId), quote)
-  if (ticket.replayed) {
-    if (!repeatable || synthesisCourseOf(true, ticket.hold) !== "SpeakAgain") throw refused("IdempotencyConflict")
-    const again = call catch effect (failure) => { throw providerRefusal(failure, try Clock.currentTimeMillis) }
-    return again
-  }
-  try keepStanding(context.request.headers.authorization, caller, "MeteredSpeech", ticket)
-  try markDispatched(ticket.key)
-  const answer = call catch effect (failure) => {
-    try settle(ticket.key, meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
+  const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, newId()), quote, "transcription", operation)
+  const answer = call(effect {
+    try ticket.beforeProviderStart
+    if (operation) try takeProviderCapacity(context.inference, operation)
+  }) catch effect (failure) => {
+    if (failure instanceof Refused) throw failure
+    try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
   }
-  try settle(ticket.key, meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
+  try ticket.finish(meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
   return answer
 }
 
-effect function synthesisRequestId(context: RouteContext, synthesis: Synthesis, timed: boolean): string!Refused {
+effect function synthesisRequestId(context: Pick<RouteContext, "request">, synthesis: Synthesis, timed: boolean): string!Refused {
   const given = context.request.headers["idempotency-key"]
   if (given === undefined) return newId()
   const key = Option.getOrUndefined(decodeKey(given))
@@ -172,21 +255,26 @@ function audioBytesOf(audioBase64: string): number {
   return audioBase64.length / 4 * 3 - (audioBase64.endsWith("==") ? 2 : audioBase64.endsWith("=") ? 1 : 0)
 }
 
-effect function timedLines<R>(frames: ReadonlyArray<TimedFrame>!SpeechFailure!R): Uint8Array!SpeechFailure!R {
-  const read = try frames
+function timedLines(source: Stream.Stream<Uint8Array, SpeechFailure>) {
   let sent: TimedStream = { frames: 0, audioBytes: 0 }
-  const lines: Array<string> = []
-  for (const frame of read) {
+  return Stream.flatMap(timedFrames(source), (frame) => {
     const step = addFrame(sent, audioBytesOf(frame.audioBase64))
-    if (step.tag === "StreamBroken") throw new ProviderInvalidResponse()
-    lines.push(JSON.stringify({ type: "audio", sequence: step.sequence, audioBase64: frame.audioBase64, alignment: frame.alignment }))
+    if (step.tag === "StreamBroken") return Stream.fail(new ProviderInvalidResponse())
     sent = step.stream
-  }
-  if (!mayEnd(sent)) throw new ProviderInvalidResponse()
-  return encoder.encode([...lines, JSON.stringify({ type: "done" })].map((line) => `${line}\n`).join(""))
+    return Stream.succeed(encoder.encode(JSON.stringify({ type: "audio", sequence: step.sequence, audioBase64: frame.audioBase64, alignment: frame.alignment }) + "\n"))
+  })
 }
 
-effect function speak(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext {
+export interface PreparedSynthesis {
+  readonly settings: SpeechSettings
+  readonly synthesis: Synthesis
+  readonly requestId: string
+  readonly quote: number
+  readonly timed: boolean
+  readonly headers: Readonly<Record<string, string>>
+}
+
+export effect function prepareSynthesis(context: Pick<RouteContext, "request">): PreparedSynthesis!Refused!Deployment {
   const settings = try speechSettings()
   const body = try jsonBody(context, SynthesisBody)
   const profile = profileOf(settings)
@@ -211,16 +299,54 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
     ...(served.paceHeader.tag === "PaceHundredths" ? { "x-eliza-tts-speed": String(served.paceHeader.hundredths / 100) } : {}),
     ...(served.timingHeader ? { "x-eliza-tts-timing": "character-v1" } : {})
   }
-  if (served.timingHeader) {
-    const timed = try heldCall(context, requestId, quote, timedLines(synthesizeTimed(settings, synthesis)), () => quote, true)
-    return HttpServerResponse.uint8Array(timed, { status: 200, contentType: "application/x-ndjson", headers })
-  }
-  const audio = try heldCall(context, requestId, quote, synthesize(settings, synthesis), () => quote, true)
-  return HttpServerResponse.uint8Array(audio.audio, { status: 200, contentType: audio.contentType, headers })
+  return { settings, synthesis, requestId, quote, timed: served.timingHeader, headers }
 }
 
-function baseType(contentType: string): string {
-  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
+effect function speak(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!(CloudContext | Scope.Scope) {
+  const { settings, synthesis, requestId, quote, timed, headers } = context.synthesis ?? (try prepareSynthesis(context))
+  const caller = signed(context.caller)
+  if (caller === undefined) throw refused("AuthenticationRequired")
+  const operation = { provider: "cartesia", operation: "synthesis/" + synthesis.modelId + "/" + synthesis.voiceId }
+  const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, "synthesis", operation)
+  let phase: "prepared" | "started" | "settled" = "prepared"
+  const finish = (outcome: Settlement) => Effect.uninterruptible(effect {
+    if (phase === "settled") return
+    phase = "settled"
+    try ticket.finish(outcome)
+  })
+  const beforeStart = effect {
+    ticket.beforeProviderStart catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
+    takeProviderCapacity(context.inference, operation) catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
+    phase = "started"
+  }
+  const abandoned = Effect.ignore(effect {
+    try finish(phase === "started" ? { kind: "unknown" } : { kind: "known", actual: 0 })
+  })
+  try Scope.addFinalizer(try Scope.Scope, abandoned)
+  const open = effect {
+    const upstream = try synthesize(settings, synthesis, timed, beforeStart)
+    const body = timed ? timedLines(upstream) : Stream.filter(upstream, (bytes) => bytes.byteLength > 0)
+    const [first, rest] = try Stream.peel(body, Sink.head<Uint8Array>())
+    if (Option.isNone(first)) throw new ProviderInvalidResponse()
+    return Stream.concat(Stream.succeed(first.value), rest)
+  }
+  const audio = open catch effect (failure) => {
+    if (failure instanceof Refused) throw failure
+    try finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
+    throw providerRefusal(failure, try Clock.currentTimeMillis)
+  }
+  const settlement = Stream.fromEffect(finish({ kind: "known", actual: quote }))
+  const terminal = timed ? Stream.map(settlement, () => encoder.encode('{"type":"done"}\n')) : Stream.drain(settlement)
+  const delivered = Stream.concat(audio, terminal).pipe(Stream.ensuring(abandoned))
+  return HttpServerResponse.stream(timed ? Stream.catch(delivered, () => Stream.empty) : delivered, {
+    status: 200, headers, contentType: timed ? "application/x-ndjson" : synthesis.format === "mp3" ? "audio/mpeg" : "audio/wav"
+  })
 }
 
 effect function readUpload(context: RouteContext, profile: SpeechProfile): Upload!Refused {
@@ -250,7 +376,7 @@ effect function readUpload(context: RouteContext, profile: SpeechProfile): Uploa
     when Refused: throw failure;
     default: throw failure.reason._tag === "BodyTooLarge" || failure.reason._tag === "FileTooLarge" ? refused("ContentTooLarge") : refused("InvalidRequest");
   }
-  if (audio !== undefined && audio.bytes.length > uploadLimit) throw refused("ContentTooLarge")
+  if (audio !== undefined && audio.bytes.length > maxSttBodyBytes) throw refused("ContentTooLarge")
   if (audio === undefined) throw refused("InvalidRequest")
   const durationMs = uploadDurationMs(audio.bytes, audio.mimeType)
   if (durationMs === undefined || durationMs <= 0) throw refused("InvalidRequest")
@@ -268,10 +394,16 @@ effect function hear(context: RouteContext): HttpServerResponse.HttpServerRespon
   const settings = try speechSettings()
   const profile = profileOf(settings)
   const upload = try readUpload(context, profile)
+  const offered = settings.operations
+  let operation = context.inference?.durableProvider || context.inference?.readOnly?.capacity || offered ? transcriptionOperation(upload) : undefined
+  if (offered && operation && !offersSpeech(offered, { tag: "RecordedFile", format: operation.operation.slice("transcription/".length) })) {
+    if (!offersSpeech(offered, { tag: "RecordedFile", format: upload.mimeType })) throw refused("InvalidRequest")
+    operation = { provider: "cartesia", operation: "transcription/" + upload.mimeType }
+  }
   const request = { audio: upload.audio, mimeType: upload.mimeType, ...(upload.languageCode === undefined ? {} : { languageCode: upload.languageCode }) }
   const call = prepareTranscription(settings, request) catch effect (failure) => { throw providerRefusal(failure, context.now) }
   const quote = sttCost(profile, upload.durationMs)
-  const heard: Transcription = try heldCall(context, newId(), quote, call, (answer: Transcription) => sttMeasured(profile, { tag: "DurationReported", ms: answer.durationMs }, quote), false)
+  const heard: Transcription = try heldTranscription(context, quote, operation, call, (answer) => sttMeasured(profile, { tag: "DurationReported", ms: answer.durationMs }, quote))
   return HttpServerResponse.jsonUnsafe({
     transcript: heard.transcript,
     duration_ms: heard.durationMs,
@@ -282,5 +414,5 @@ effect function hear(context: RouteContext): HttpServerResponse.HttpServerRespon
 
 export const batchSpeechRoutes: ReadonlyArray<Route> = [
   { method: "POST", path: "/api/v1/voice/tts", auth: "ServiceAccess", area: "BatchSpeechRoutes", rateClass: "StandardRequests", handler: speak },
-  { method: "POST", path: "/api/v1/voice/stt", auth: "ServiceAccess", area: "BatchSpeechRoutes", rateClass: "StandardRequests", maxBodyBytes: uploadLimit, handler: hear }
+  { method: "POST", path: "/api/v1/voice/stt", auth: "ServiceAccess", area: "BatchSpeechRoutes", rateClass: "StandardRequests", maxBodyBytes: maxSttBodyBytes, handler: hear }
 ]

@@ -61,6 +61,10 @@ module node {
       sleep: async (call, ms) => { await request({kind: "sleep", call, ms}); },
     });
   }`
+  const lockdown = `(() => {
+    for (const made of [function () {}, async function () {}, function* () {}, async function* () {}]) Object.defineProperty(Object.getPrototypeOf(made), "constructor", { value: undefined });
+    delete globalThis.eval;
+  })()`
   const finishProgram = `(() => {
     const stringify = JSON.stringify;
     return async (program, context) => stringify((await program(context)) ?? null);
@@ -142,6 +146,7 @@ module node {
     using create = bounded(() => vm.unwrapResult(vm.evalCode(makeContext)))
     using context = bounded(() => vm.unwrapResult(vm.callFunction(create, vm.undefined, send, inputText)))
     using finish = bounded(() => vm.unwrapResult(vm.evalCode(finishProgram)))
+    using _locked = bounded(() => vm.unwrapResult(vm.evalCode(lockdown)))
     using loaded = bounded(() => vm.unwrapResult(vm.evalCode(source, "reviewed.mjs", { type: "module" })))
     using namespace = evaluatedProgram(loaded)
     using program = vm.getProp(namespace, "default")

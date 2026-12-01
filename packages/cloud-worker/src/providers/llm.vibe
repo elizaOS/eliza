@@ -8,7 +8,7 @@ import { boundedText } from "./bounded-body.vibe"
 
 export type LlmProvider = (typeof InferenceSettings.Type)["providers"][number]
 export type ChatBody = Readonly<Record<string, unknown>>
-type ProviderBody = ChatBody & { readonly model: string; readonly max_completion_tokens?: number }
+type ProviderBody = ChatBody & { readonly model: string; readonly max_tokens?: number; readonly max_completion_tokens?: number }
 
 export error ProviderRefused { status: number; retryAfter?: Millis; fault?: ProviderFault }
 export error ProviderUnreachable
@@ -21,7 +21,7 @@ export interface LlmAnswer {
   readonly usage?: unknown
 }
 
-export const maxReplyBytes = 16 * 1024 * 1024
+const maxReplyBytes = 16 * 1024 * 1024
 const refusalBytes = 64 * 1024
 const FaultFields = Schema.Struct({ code: Schema.optionalKey(Schema.Unknown), param: Schema.optionalKey(Schema.Unknown) })
 const readNestedFault = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ error: FaultFields })))
@@ -82,34 +82,42 @@ effect function refusalFault(response: HttpClientResponse.HttpClientResponse): P
   return passedFault(response.status, word(fields?.code), word(fields?.param))
 }
 
-effect function workersAiResponse(name: string, { model, max_completion_tokens, ...body }: ProviderBody) {
+effect function workersAiResponse<E>(name: string, { model, max_completion_tokens, ...body }: ProviderBody, beforeStart: void!E) {
   const binding = try orDie((try Deployment).workersAiBinding(name))
   const input = max_completion_tokens === undefined ? body : { ...body, max_tokens: max_completion_tokens }
+  try beforeStart
   const response = try tryPromise({ try: (signal) => binding.run(model, input, { returnRawResponse: true, signal }), catch: () => new ProviderUnreachable() })
   if (!(response instanceof WorkerResponse)) throw new ProviderInvalidResponse()
   return HttpClientResponse.fromWeb(HttpClientRequest.post("workers-ai:/chat/completions"), response)
 }
 
-effect function httpResponse(provider: Exclude<LlmProvider, { kind: "workers-ai" }>, body: ProviderBody) {
+effect function httpResponse<E>(provider: Exclude<LlmProvider, { kind: "workers-ai" }>, body: ProviderBody, beforeStart: void!E) {
   const key = try orDie((try Deployment).secret(provider.apiKeyEnv))
-  const request = HttpClientRequest.post(`${provider.baseUrl}/chat/completions`).pipe(
+  const target = `${provider.baseUrl}/chat/completions`
+  let input = body
+  if (body.max_tokens !== undefined && URL.parse(target)?.href === "https://api.openai.com/v1/chat/completions") {
+    const { max_tokens, ...completion } = body
+    input = { ...completion, max_completion_tokens: completion.max_completion_tokens ?? max_tokens }
+  }
+  const request = HttpClientRequest.post(target).pipe(
     HttpClientRequest.bearerToken(key),
-    HttpClientRequest.bodyText(JSON.stringify(body), "application/json")
+    HttpClientRequest.bodyText(JSON.stringify(input), "application/json")
   )
+  try beforeStart
   return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "manual" }) catch effect () => { throw new ProviderUnreachable() }
 }
 
-effect function accepted(provider: LlmProvider, body: ProviderBody) {
-  const response = provider.kind === "workers-ai" ? try workersAiResponse(provider.binding, body) : try httpResponse(provider, body)
+effect function accepted<E>(provider: LlmProvider, body: ProviderBody, beforeStart: void!E) {
+  const response = provider.kind === "workers-ai" ? try workersAiResponse(provider.binding, body, beforeStart) : try httpResponse(provider, body, beforeStart)
   if (response.status >= 200 && response.status < 300) return response
   const fault = try refusalFault(response)
   const wait = retryAfter(response.headers["retry-after"])
   throw new ProviderRefused({ status: response.status, fault, ...(wait === undefined ? {} : { retryAfter: wait }) })
 }
 
-export effect function complete(provider: LlmProvider, body: ProviderBody): LlmAnswer!LlmFailure!LlmContext {
+export effect function complete<E = never>(provider: LlmProvider, body: ProviderBody, beforeStart: void!E = Effect.void): LlmAnswer!(LlmFailure | E)!LlmContext {
   const answer = effect {
-    const response = try accepted(provider, body)
+    const response = try accepted(provider, body, beforeStart)
     const chunks: string[] = []
     let length = 0
     const decoder = new TextDecoder()
@@ -126,10 +134,10 @@ export effect function complete(provider: LlmProvider, body: ProviderBody): LlmA
   return try timeoutOrElse(answer, { duration: providerTimeout, orElse: () => fail(new ProviderTimedOut()) })
 }
 
-export effect function stream(provider: LlmProvider, body: ProviderBody): Stream.Stream<Uint8Array, LlmFailure>!LlmFailure!LlmContext {
+export effect function stream<E = never>(provider: LlmProvider, body: ProviderBody, beforeStart: void!E = Effect.void): Stream.Stream<Uint8Array, LlmFailure>!(LlmFailure | E)!LlmContext {
   const deadline = (try Clock.currentTimeMillis) + providerTimeout
   const forced = { ...body, stream: true, stream_options: { include_usage: true } }
-  const response = try timeoutOrElse(accepted(provider, forced), { duration: providerTimeout, orElse: () => fail(new ProviderTimedOut()) })
+  const response = try timeoutOrElse(accepted(provider, forced, beforeStart), { duration: providerTimeout, orElse: () => fail(new ProviderTimedOut()) })
   if (!(response.headers["content-type"] ?? "").toLowerCase().startsWith("text/event-stream")) {
     try released(response)
     throw new ProviderInvalidResponse()

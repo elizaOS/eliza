@@ -123,9 +123,7 @@ public final class CloudDeviceAccount {
 
  public SpeechSession startSpeech() throws Exception {
   String credential = requireCredential();
-  JSONObject consent = new JSONObject(post("/api/v1/voice/speech/consent", new JSONObject(), credential, 200).body());
-  String nonce = identifier(consent, "consentNonce");
-  JSONObject session = new JSONObject(post("/api/v1/voice/speech/session", new JSONObject().put("consentNonce", nonce), credential, 200).body());
+  JSONObject session = new JSONObject(post("/api/v1/voice/speech/session", new JSONObject().put("consent", true), credential, 200).body());
   String id = identifier(session, "sessionId");
   String token = session.getString("token"), expiresAt = session.getString("expiresAt"), url = session.getString("wsUrl");
   URI socket = URI.create(url);

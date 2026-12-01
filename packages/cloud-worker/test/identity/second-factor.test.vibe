@@ -256,4 +256,36 @@ describe("WP1 Identity: second factor", () => {
       }
     ))
   }))
+
+  it.live("A wrong SMS code during login MFA does not erase the live SMS challenge code (spec/cloud/identity/secondFactor.md, \"Story: Finish sign-in with my second factor\")", () => scoped(effect {
+    const cloud = try testCloud()
+    const phone = "+15555550199"
+    const first = try signedIn(cloud, "mfa-retry@example.com")
+    const token = first.accessToken
+    try asOwner(cloud, token, "/api/v1/auth/mfa/sms/enroll", { phone })
+    const setupCode = try latestCode(cloud, phone)
+    try asOwner(cloud, token, "/api/v1/auth/mfa/sms/confirm", { code: setupCode })
+    const challenge = (try signInAgain(cloud, "mfa-retry@example.com")) as Challenge
+    const sent = try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: challenge.challengeId } })
+    const code = try latestCode(cloud, phone)
+    const wrongCode = code === "000000" ? "111111" : "000000"
+    const wrong = try cloud.call("/api/v1/auth/mfa/complete", { json: { challengeId: challenge.challengeId, method: "sms", code: wrongCode } })
+    const completed = try cloud.call("/api/v1/auth/mfa/complete", { json: { challengeId: challenge.challengeId, method: "sms", code } })
+    const again = try cloud.call("/api/v1/auth/mfa/complete", { json: { challengeId: challenge.challengeId, method: "sms", code } })
+    const session = completed.body as { status?: string; mfaAt?: number | null }
+    try check(() => assert.deepStrictEqual(
+      {
+        sent: sent.status,
+        wrong: refusal(wrong),
+        completed: [completed.status, session.status, typeof session.mfaAt === "number"],
+        again: refusal(again)
+      },
+      {
+        sent: 200,
+        wrong: "401 credential_proof_invalid",
+        completed: [200, "signed_in", true],
+        again: "401 authentication_required credential_unknown"
+      }
+    ))
+  }))
 })

@@ -203,8 +203,9 @@ capabilities route stays open and answers `{available: false}` with maps off
 (`services/maps`). Managed Google gates the Google routes and their callback.
 Text inference needs no capability but inference. An inference model’s optional
 `defaultMaxTokens` is its provider’s verified maximum generation length for
-that exact upstream model, between 1 and 2,000,000. Profiles that omit it
-continue to serve requests with an explicit output limit. Sign-in, native client,
+that exact upstream model, between 1 and 2,000,000. HTTPS models can serve
+uncapped requests with or without that value. Workers AI models use it when
+the caller leaves the output limit unset. Sign-in, native client,
 public service and return page routes need none.
 
 ```quint
@@ -226,6 +227,36 @@ pure val alwaysOpenAreas: Set[RouteArea] = Set(MapsCapabilityRoute, BillingSnaps
 pure def lawTextInferenceNeedsOnlyInference(area: RouteArea): bool =
   Set(ChatCompletionRoutes, ModelListRoutes).contains(area) implies routeOpen(Set(InferenceCapability), gateOf(area))
 pure def lawBalanceAndSignInNeedNoCapability(area: RouteArea): bool = routeOpen(Set(), gateOf(area)) iff alwaysOpenAreas.contains(area)
+```
+
+### A deployment serves the speech operations it advertises
+
+An environment can publish its speech operations under `service.speech` in
+`/api/public/service`. Synthesis and realtime speech each have their own
+switch. The transcription list names each accepted recording format. `pcm`
+means mono or stereo linear PCM in a WAV file. `opus` means a complete
+single-stream Ogg Opus recording. An advertised MIME type also accepts
+recordings handled by that format's general adapter. Omitting the declaration
+keeps the deployment's full speech service. A disabled operation returns the
+capability refusal. An enabled transcription route refuses unadvertised file
+formats before contacting the supplier. The document also gives the maximum
+upload body in bytes. An existing session can still be
+revoked. A public release requires supplier cost limits for every operation
+and format it advertises.
+
+```quint
+type SpeechDelivery = SpokenReply | LiveConversation | RecordedFile({ format: str })
+type SpeechOffer = { synthesis: bool, realtime: bool, transcription: Set[str] }
+pure def speechDeliveryOffered(offer: SpeechOffer, delivery: SpeechDelivery): bool = match delivery {
+  | SpokenReply => offer.synthesis
+  | LiveConversation => offer.realtime
+  | RecordedFile(file) => offer.transcription.contains(file.format)
+}
+pure def lawTranscriptionOnlyAdmitsItsRecordingFormats(formats: Set[str], format: str): bool = {
+  val offer = { synthesis: false, realtime: false, transcription: formats }
+  not(speechDeliveryOffered(offer, SpokenReply)) and not(speechDeliveryOffered(offer, LiveConversation)) and
+  (speechDeliveryOffered(offer, RecordedFile({ format: format })) iff formats.contains(format))
+}
 ```
 
 ### The entitlement's services claim names the enabled capabilities in one fixed order
@@ -333,9 +364,27 @@ pure def lawAnAcceptedProfileServesCompleteDocuments(p: Profile, environment: En
 The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_PROFILE` binding (the profile's JSON) and its environment from
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
-the Worker's other bindings, and its database from Hyperdrive. Each request
-gets one connection to the database,
-held until the answer's body ends. It never migrates and never seeds:
+the Worker's other bindings, and its database from Hyperdrive. The standalone
+Eliza Worker uses `cachedCloudWorker` in staging and production. Before
+chat, batch speech or realtime speech reaches a provider, it records durable
+dispatch with the exact public supplier permit. A realtime window records
+both directions before starting either provider. Clef records each provider
+attempt before calling the model. These rules apply to account-funded and
+sponsored work.
+
+An Alpha release can use `readOnlyCloudWorker` when it pins that Worker and
+supplies its cache bindings. Grace uses `cachedGraceReadOnlyCloudWorker`
+to include its Google mount. Those Workers dispatch after one read-only
+cache decision and schedule validation and usage recording outside the
+response path. Concurrent paid requests can spend against the same
+observation and a terminated Worker can lose a receipt. Chat, model
+discovery, batch speech, the speech relay and Clef use the deployment’s
+shared Redis-compatible cache.
+The Worker reads a credential decision once and schedules revalidation with
+its own database connection. Identity, price and funding refreshes and usage
+receipts run under the Worker lifetime. A miss returns a retry time while
+the cache fills. A missing cache binding refuses the request. The remaining
+routes use one database connection held until the answer’s body ends. It never migrates and never seeds:
 `elizaos-cloud migrate` and `elizaos-cloud client apply` (`operator`) prepare
 the database first. Its bindings `PUBLIC_API_ORIGIN`, `WEB_ORIGIN` and
 `CLOUD_IDENTITY_DIGEST`, which its Worker-only routes read, repeat the profile's API origin, web origin and database
@@ -345,16 +394,43 @@ database's registrations. Its return pages are the package's built pages
 assets `ASSETS`, with the Worker run first so no template is served bare;
 `serve` reads the same files from the package.
 
+### Public Eliza Cloud serves each chat model through its configured provider
+
+The standalone release bundles a reviewed profile for staging and production.
+Each environment enables inference and speech. Every advertised chat model names
+a provider in that environment and a nonempty upstream model. This allows
+multiple providers and preserves the model a caller selects. Alpha and Grace
+select their Cerebras Qwen routes in their own product profiles. The standalone
+speech adapter uses the environment's Cartesia binding and Clef uses its
+separate decision binding. A traffic-bearing standalone release checks
+each advertised chat route against its configured provider. A route without
+a protected qualification stops the release before it reaches traffic.
+
+```quint
+pure def publicChatRoute(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != ""
+pure def lawPublicChatUsesTheConfiguredProvider(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  publicChatRoute(configuredProviders, publicProvider, upstream) iff (configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != "")
+pure val configuredProvidersValues = Set(Set("cerebras"), Set("openai", "openrouter"), Set("cerebras", "anthropic"))
+pure val publicProviderValues = Set("", "cerebras", "openai", "openrouter", "anthropic")
+pure val upstreamValues = Set("", "qwen-3.8-27b", "another-model")
+```
+
 ### A Worker serves only after the server's own start checks pass and its bindings agree with its profile
 
-The first request of an isolate runs the start checks of `serve` for a
+The first authoritative check of an isolate runs the start checks of `serve` for a
 Postgres store without a seed: the profile, the database identity, loopback
 delivery, the secrets, configured mail and inference bindings and, with
 billing on, the payment catalog. Each named Workers AI inference binding
 must provide a callable `run` method. Starting `serve` with a profile that
 requires such a binding in its selected environment fails the binding
-check. Until the Worker's checks pass, and while a binding disagrees with
-the profile, every request is answered `503 service_unavailable`, retryable.
+check. A cache-backed deployment can also use an unexpired decision made
+after these checks against the same deployment identity and reviewed profile.
+The `INFERENCE_CACHE_URL` and `INFERENCE_CACHE_TOKEN` bindings name its
+authenticated Redis REST endpoint. Cache data for pending usage and replay
+decisions must survive restarts and have eviction disabled. If the Worker
+cannot establish readiness or a binding disagrees, it returns a retryable
+`503 service_unavailable`.
 
 ```quint
 type WorkerStart = WorkerServes | WorkerBindingsDisagree | WorkerRefused({ problem: StartProblem })
@@ -376,9 +452,13 @@ pure def lawAWorkerNeverOpensTheOtherEnvironmentsDatabase(p: Profile, environmen
 The table is every route `serve` mounts. The relay socket
 (`services/speechRelay`) runs the same route on the server half of a Worker
 socket pair, answered `101` once the route upgrades and kept running after
-that answer with its own database connection; the provider's realtime sockets
-are dialed by fetch upgrade, the Worker's way to send handshake headers. The
-Worker-only routes are the device enrollment
+that answer with the session state of the selected deployment. Only GET can
+enter the speech WebSocket route. Ordinary GET routes also accept HEAD.
+Other methods on the speech socket path receive the usual HTTP refusal or
+CORS preflight response before the Worker connects to the database or claims
+a speech session. The provider's realtime sockets are dialed by fetch
+upgrade, the Worker's way to send handshake headers. The Worker-only routes
+are the device enrollment
 under `/api/auth/` with the native Google challenge, password backup,
 bounded decisions, the device's calendar reminders and selected Google
 attachments, a product's own `/api/product/` routes and `/health`. A path in
@@ -407,6 +487,16 @@ Other Workers and other paths use the server table and Worker-only routes
 in their usual order.
 
 ```quint
+pure def routeMethodMatches(declared: str, received: str, websocket: bool): bool =
+  if (websocket) declared == "GET" and received == "GET"
+  else received == declared or (received == "HEAD" and declared == "GET")
+pure val declaredValues = Set("GET", "POST", "PATCH", "DELETE")
+pure val receivedValues = Set("GET", "HEAD", "OPTIONS", "POST", "PATCH", "DELETE")
+pure def lawOnlyGetMatchesAWebSocketRoute(declared: str, received: str): bool =
+  routeMethodMatches(declared, received, true) iff (declared == "GET" and received == "GET")
+pure def lawHeadCanMatchAnOrdinaryGet(declared: str): bool =
+  routeMethodMatches(declared, "HEAD", false) iff (declared == "GET" or declared == "HEAD")
+
 type WorkerAnswer = FromGraceGoogle | FromServerTable | FromWorkerOnly | FromServerFallback
 pure def workerAnswer(inTable: bool, workerOnly: bool, graceGoogle: bool): WorkerAnswer =
   if (graceGoogle) FromGraceGoogle else if (inTable) FromServerTable else if (workerOnly) FromWorkerOnly else FromServerFallback

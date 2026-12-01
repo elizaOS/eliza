@@ -10,11 +10,16 @@ import { until } from "../support/gates.ts";
 type View = Omit<MapRequests, "lastReply">;
 const view = ({ lastReply: _reply, ...rest }: MapRequests): View => rest;
 
+interface HeldSearch {
+  readonly fiber: Fiber.Fiber<unknown, unknown>;
+  readonly gate: ReturnType<typeof heldCloud>["searches"][number];
+}
+
 interface Phone {
   readonly maps: CloudMaps;
   readonly cloud: ReturnType<typeof heldCloud>;
   readonly clock: ReturnType<typeof manualClock>;
-  readonly searches: Array<{ readonly fiber: Fiber.Fiber<unknown, unknown>; readonly index: number }>;
+  readonly searches: Map<number, HeldSearch>;
   provider?: MapsProvider;
   account: number;
 }
@@ -31,16 +36,26 @@ async function connect(owner: Phone): Promise<void> {
 async function phone(key: string): Promise<Phone> {
   const known = phones.get(key);
   if (known !== undefined) return known;
-  const made = { cloud: heldCloud(true), clock: manualClock(), searches: [], account: 0 } as unknown as Phone;
-  (made as { maps: CloudMaps }).maps = Effect.runSync(cloudMaps((_config, provider) => { made.provider = provider; }));
+  const made: Phone = {
+    cloud: heldCloud(true),
+    clock: manualClock(),
+    searches: new Map(),
+    account: 0,
+    maps: Effect.runSync(cloudMaps((_config, provider) => { made.provider = provider; })),
+  };
   phones.set(key, made);
   await connect(made);
   return made;
 }
 
 export const driver: Driver<View> = {
-  reset() {
+  async reset() {
+    const searches = [...phones.values()].flatMap((owner) => [...owner.searches.values()]);
     phones.clear();
+    await Promise.all(searches.map(async ({ fiber, gate }) => {
+      await gate.open(Exit.succeed([]));
+      await Effect.runPromise(Fiber.await(fiber));
+    }));
   },
   async dispatch(key, event) {
     const owner = await phone(key);
@@ -48,10 +63,26 @@ export const driver: Driver<View> = {
     switch (event.type) {
       case "request": {
         const provider = owner.provider;
-        if (before.now < before.until || provider === undefined) return "refused";
+        if (provider === undefined) throw new Error("The connected phone has no Maps provider");
         const index = owner.cloud.searches.length;
-        owner.searches.push({ fiber: Effect.runFork(on(owner, provider.search("pharmacy"))), index });
-        await until(async () => (await Effect.runPromise(on(owner, owner.maps.requests()))).calls > before.calls);
+        const fiber = Effect.runFork(on(owner, provider.search("pharmacy")));
+        if (!(await until(() => owner.cloud.searches.length > index || fiber.pollUnsafe() !== undefined))) {
+          await Effect.runPromise(Fiber.interrupt(fiber));
+          throw new Error("The Maps request neither reached the provider nor answered");
+        }
+        const gate = owner.cloud.searches[index];
+        if (gate === undefined) {
+          const failed = Exit.findErrorOption(await Effect.runPromise(Fiber.await(fiber)));
+          if (before.now < before.until && failed._tag === "Some" && failed.value.code === "rate-limited") return "refused";
+          throw new Error("Maps refused a request without the expected active pause");
+        }
+        const sent = await Effect.runPromise(on(owner, owner.maps.requests()));
+        if (before.now < before.until || sent.pending <= before.calls || owner.searches.has(sent.pending)) {
+          await gate.open(Exit.succeed([]));
+          await Effect.runPromise(Fiber.await(fiber));
+          throw new Error("Maps dispatched during a pause or reused a request token");
+        }
+        owner.searches.set(sent.pending, { fiber, gate });
         return "accepted";
       }
       case "tick": {
@@ -60,11 +91,20 @@ export const driver: Driver<View> = {
       }
       case "refusal": {
         if (event.retryAfter <= 0) return "refused";
-        const latest = owner.searches.at(-1);
-        const held = latest === undefined ? undefined : owner.cloud.searches[latest.index];
-        if (event.token !== before.generation || before.pending !== event.token || latest === undefined || held === undefined) return "accepted";
-        await held.open(Exit.fail(cloudFailure({ tag: "CloudRateLimited", retryAt: owner.clock.time.now + event.retryAfter })));
-        await Effect.runPromise(Fiber.await(latest.fiber));
+        const held = owner.searches.get(event.token);
+        if (held === undefined) return "accepted";
+        owner.searches.delete(event.token);
+        await held.gate.open(Exit.fail(cloudFailure({ tag: "CloudRateLimited", retryAt: owner.clock.time.now + event.retryAfter })));
+        await Effect.runPromise(Fiber.await(held.fiber));
+        return "accepted";
+      }
+      case "settleRequest": {
+        if (event.token <= 0 || before.pending !== event.token) return "refused";
+        const held = owner.searches.get(event.token);
+        if (held === undefined) throw new Error("The pending Maps request has no provider call");
+        owner.searches.delete(event.token);
+        await held.gate.open(Exit.succeed([]));
+        await Effect.runPromise(Fiber.await(held.fiber));
         return "accepted";
       }
       case "reopen": {
@@ -73,7 +113,6 @@ export const driver: Driver<View> = {
       }
       case "retireSession": {
         await connect(owner);
-        owner.searches.length = 0;
         return "accepted";
       }
       default: {

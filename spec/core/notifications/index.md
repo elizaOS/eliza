@@ -300,8 +300,8 @@ pure def lawCategorySetsDefaultPriority(category: str): bool =
 ## Story: Hand my device only the notice data it can act on
 
 > As the owner, I want my device's copy of a notice to carry only what it
-> needs to present and route it, so that producer data never reaches the
-> device and a workflow notice still names the exact run it was posted for.
+> needs to present and route it, so that unrelated producer fields never reach
+> the device and a workflow notice still names the exact run it was posted for.
 
 ### A native record carries only closed presentation data, and a workflow notice its exact run route
 
@@ -343,4 +343,28 @@ pure def lawACarriedRouteIsTheProducersOwn(produced: ProducedRoute): bool =
   }
 pure def lawAnIncompleteRouteIsNotCarried(produced: ProducedRoute): bool =
   not(routeIdGiven(produced.runId)) implies nativeRoute(produced) == NoRoute
+```
+
+### A native record keeps a deep link only when the device can open it
+
+The record keeps the producer's deep link only when it is one of the
+device's views: a fixed one (`/chat`, `/automations`, `/clock`, `/notes`,
+`/calendar`, `/reminders`, `/tasks`, `/apps/tasks`), or a link to one
+conversation or one waiting send of the owner's own messaging accounts:
+`/slack/conversations/<team>/<conversation>`, with `/<thread ts>` for a
+thread, `/slack/drafts/<draft>`, `/telegram/chats/<peer>` and
+`/telegram/proposals/<proposal>`. Every part must be well formed: a Slack
+team, conversation and message time as Slack writes them, a Slack draft as
+`slack-draft-<uuid>`, a Telegram peer as `user:`, `chat:` or `channel:` and
+a positive number, a proposal as a positive number. Any other link, or one
+with a malformed part, is dropped, and the notice still crosses without it.
+
+```quint
+type LinkText = FixedViewLink | SlackConversationLink | SlackThreadLink | SlackDraftLink | TelegramChatLink | TelegramProposalLink | MalformedLink | ForeignLink
+pure def deviceOpens(link: LinkText): bool = link != MalformedLink and link != ForeignLink
+pure def keptLink(given: bool, link: LinkText): bool = given and deviceOpens(link)
+pure val linkValues = Set(FixedViewLink, SlackConversationLink, SlackThreadLink, SlackDraftLink, TelegramChatLink, TelegramProposalLink, MalformedLink, ForeignLink)
+pure def lawAMalformedOrForeignLinkIsDropped(given: bool, link: LinkText): bool =
+  (link == MalformedLink or link == ForeignLink) implies not(keptLink(given, link))
+pure def lawNoLinkIsMadeUp(link: LinkText): bool = not(keptLink(false, link))
 ```

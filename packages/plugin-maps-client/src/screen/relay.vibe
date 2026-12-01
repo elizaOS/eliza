@@ -1,0 +1,71 @@
+// spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone's map once Maps is on screen, never over navigation"; spec/maps/screen/index.md, "The agent may propose a route to a place from coordinates, another place or the phone, which is put to the owner when it arrives"; spec/maps/screen/index.md, "The agent may reroute the guidance the owner started, from a fix that can guide when the reroute is sent, or stop it"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import * as Screen from "../../gen/maps__screen.effect.vibe"
+import type { Event as Ev } from "../../gen/maps__screen.effect.vibe"
+import type { Travel } from "../../gen/maps__screen__navigation.effect.vibe"
+import type { TravelMode } from "../client/contracts.vibe"
+import { type AgentPlaceRef, type DeviceNavigationOperation, DeviceNavigationFailure, type MapsDeviceNavigationStatus, type MapsRelayHost } from "../client/device-navigation.vibe"
+import { Atlas } from "./atlas.vibe"
+import { MapsScreenHost } from "./host.vibe"
+import { spotOfRef, untilOnScreen } from "./jobs.vibe"
+
+export interface MapsScreenOwner {
+  readonly account: number
+}
+
+type Needs = MapsScreenHost | Screen.Machine | Atlas
+
+const travels: Record<TravelMode, Travel> = { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" }
+const modes: Record<Travel, TravelMode> = { Drive: "drive", Walk: "walk", Bicycle: "bicycle", Transit: "transit" }
+
+const refusal = (message: string) => new DeviceNavigationFailure({ code: "MAPS_DEVICE_UNAVAILABLE", message })
+
+effect function told(event: Ev, message: string): void!DeviceNavigationFailure!Screen.Machine {
+  try Effect.mapError((try Screen.Machine).send(event), () => refusal(message))
+}
+
+effect function shown(place: AgentPlaceRef): number!!Needs {
+  try (try MapsScreenHost).showMaps()
+  const number = (try Atlas).numberOf(spotOfRef({ ...place, ...place.coordinates }))
+  try untilOnScreen()
+  return number
+}
+
+effect function navigated(operation: DeviceNavigationOperation): MapsDeviceNavigationStatus!DeviceNavigationFailure!Needs {
+  const screen = try Screen.Machine
+  if (operation.kind === "select") {
+    try told({ type: "openFromChat", place: try shown(operation.place) }, "Maps cannot show the place while it guides.")
+    return { state: "selected", placeName: operation.place.name }
+  }
+  if (operation.kind === "start") {
+    const { destination, travelMode } = operation.request
+    try told({ type: "proposeRoute", place: try shown(destination), origin: "MyLocation", lat: 0, lng: 0 }, "Maps cannot propose a route from the phone now.")
+    const travel = travels[travelMode]
+    const proposed = try screen.get()
+    if (proposed.trip.travel !== travel && Screen.canChooseTravel(proposed, travel)) try told({ type: "chooseTravel", travel }, "Maps does not offer that way of travelling.")
+    return { state: "awaiting-confirmation", placeName: destination.name, travelMode: modes[(try screen.get()).trip.travel] }
+  }
+  if (operation.kind === "reroute") {
+    const here = (try Atlas).snapshot().here
+    const ageMs = here === undefined ? 0 : (try Clock.currentTimeMillis) - here.taken
+    try told({ type: "agentReroute", precise: here !== undefined && !here.approximate, ageMs, accuracy: here?.accuracy ?? 0 }, "No guidance is running to reroute.")
+    return { state: "navigating" }
+  }
+  try told({ type: "agentStop" }, "No guidance is running to stop.")
+  return { state: "stopped" }
+}
+
+export effect function mapsScreenRelay(): MapsRelayHost<MapsScreenOwner>!!Needs {
+  const context = try Effect.context<Needs>()
+  const screen = try Screen.Machine
+  let owner: MapsScreenOwner | undefined
+  return {
+    current: () => {
+      const { link } = Effect.runSync(screen.get())
+      if (link.account === 0 || link.provider === 0) return undefined
+      if (owner?.account !== link.account) owner = { account: link.account }
+      return owner
+    },
+    execute: (_owner, operation) => Effect.provideContext(navigated(operation), context),
+    connected: () => undefined,
+  }
+}

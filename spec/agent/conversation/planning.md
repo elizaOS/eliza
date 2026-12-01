@@ -33,9 +33,10 @@ unexpected argument, or an action whose own check declines the message,
 
 ### A turn offers the model only registered actions the launch allows, and plans at most eight steps
 
-The message service's own `REPLY`, `IGNORE` and `NONE` are never offered
-as tools; a `REPLY` call the model makes anyway ends planning with its
-text, and an owner turn always ends with one reply. A step whose model
+The message service's own `REPLY`, `IGNORE`, `NONE` and `RESTORE_CONTEXT`
+are never offered as tools through this filter (`RESTORE_CONTEXT` is offered
+separately below); a `REPLY` call the model makes anyway ends planning with
+its text, and an owner turn always ends with one reply. A step whose model
 call returns no tool call ends planning with that text.
 
 Every other registered action the launch allows is offered whatever the
@@ -209,7 +210,7 @@ pure def replyStyleNote(spoken: bool): ReplyStyleNote = if (spoken) SpokenTurnNo
 pure def lawOnlyASpokenMessageAsksForASpokenTurn(spoken: bool): bool = (replyStyleNote(spoken) == SpokenTurnNote) iff spoken
 ```
 
-### A warm-up sends the planner's tools and system prompt once with a one-token cap, at most once every four minutes, and stores and shows nothing
+### A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing
 
 A page that expects the owner to talk soon (the app opened, returned to
 the foreground, Ask Alpha raised) asks the agent to warm up, so the first
@@ -219,10 +220,11 @@ turn of that page carries, so a warm-up of the enrolled device runs under
 that device's turn, as a first turn of a new conversation would: it builds
 the tools and the system prompt exactly as that turn does, the
 device-dependent tools included, and sends one planning call with them,
-one placeholder message, an output cap of one token and the planner's own
+one placeholder message, and the planner's own
 choice of tools (Cerebras leaves the tools out of the prompt of a call
 that may call none, which would warm only the system prompt), under the
-agent's planning cache key, the one that turn names. Its answer is
+agent's planning cache key, the one that turn names. The call leaves its
+completion limit unset. Its answer is
 dropped: it starts no run, stores and publishes no message, writes its
 model-call log row under a room of its own and never a conversation's,
 changes no account state ([binding](../models/binding.md)), and a failure
@@ -234,7 +236,6 @@ once, saying only whether a warm-up was started; it never waits for the
 model.
 
 ```quint
-pure val warmUpOutputCap = 1
 pure val warmUpSpacingMs = 240000
 pure val warmUpDeadlineMs = 20000
 pure def warmUpStarts(running: bool, lastStartedAt: int, now: int): bool =
@@ -1027,8 +1028,8 @@ confirms the destination (`Maps is open.`). Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
 work still done, when the person asked for silence; later tool calls carry
 an empty cue. The rule tells the model to write no text beside tool calls,
-which is never heard. A response with no tool call carries no cue field, so
-it is always the reply. When no offered tool can do what was asked,
+which is never heard. A response with no tool call carries no cue field;
+its text is read using the reply rules below. When no offered tool can do what was asked,
 the model calls none and says plainly, in its own words, that it can't.
 The same rule asks the model to say that something was saved, sent,
 opened or changed only when a tool result of this turn shows it.
@@ -1404,8 +1405,9 @@ given (a note, a page, a tool result or an earlier message), so none of it
 was sent and none of it ran, to answer the person's latest message in its
 own words or make the call with an offered tool. Both say never to
 repeat the agent host's notes, and, if the person asked for a tool result
-as it is, to give that result again as it was. A
-response after the re-ask, or when the re-ask is spent or no step is left,
+as it is, to give that result again as it was. A qualifying call still runs
+after the re-ask while free tool choice remains; a response that does not
+run as a call after the re-ask, or when the re-ask is spent or no step is left,
 and every other response, including an object naming an offered tool by
 its only key whose arguments do not fit, is read as written (the cue rule
 above): a JSON object that names no offered tool and copies none of the
@@ -1733,19 +1735,25 @@ pure def lawWhatThePersonSaidAtAKnownTimeIsStamped(storedAt: int): bool = stored
 
 ### A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort
 
-The question is the whole message: `what time is it`, `what's the time`,
-`what is the current`, `local` or `today's` `time`, `day` or `date`, or
-`what day of the week is it`, followed only by `right now`, `now`,
-`today`, `for me` or `please` and closing punctuation. "What time is it now
+The question is the whole message. It starts with `what`, `what is`, `what's`
+or `whats`, followed by `time`, `day`, `date` or `today`. An optional
+`the` and an optional `current`, `local` or `today's` can precede that
+word in that order.
+`And` with an optional `the` can join a second `time`, `day` or `date`.
+`What day of the week` also qualifies. Either form can end in `is it` or
+`is today`, followed only by `right now`, `now`, `today`, `for me` or
+`please` and closing punctuation. "What time is it now
 that the meeting has ended?" is not one. The answer is standalone when
-nothing is left after removing its month-day dates, weekdays and clock
-times (minutes optional, so `5 PM` is one), the fillers `it's`, `it is`,
+nothing is left after removing its dates, weekdays and clock times
+(minutes optional, so `5 PM` is one), the fillers `it's`, `it is`,
 `today is`, `currently`, `right now`, `about`, `at`, `for you`, `in your
 local time` and `your local time`, `AM` and `PM`, every zone label the
 clock renders (`EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST`, `PDT`,
 `AKST`, `AKDT`, `HST`, `HAST`, `HADT`, `AST`, `ADT`, and `UTC` or `GMT`
 alone or with an offset such as `GMT+9` or `GMT+5:30`), and spaces and
-`,.!():`. A stated date disagrees when its month or day, or a year it
+`,.!():`. A date can be `YYYY-MM-DD` or a full or abbreviated month name
+before or after the day, with an optional four-digit year.
+A stated date disagrees when its month or day, or a year it
 states, is not the local date's; a weekday when it is not today's; a clock
 when it is more than ten minutes from the local time, counted the short
 way around midnight. The model is then asked once more with the clock's

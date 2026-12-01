@@ -1,50 +1,57 @@
-// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
-const LOOPBACK_BIND_RE = /^(localhost|127(?:\.\d{1,3}){3}|::1|\[::1\]|0:0:0:0:0:0:0:1|::ffff:127(?:\.\d{1,3}){3})$/i
-const WILDCARD_BIND_RE = /^(0\.0\.0\.0|::|0:0:0:0:0:0:0:0)$/i
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Story: Trust only a request from this machine"
+import { parseIpv4 } from "../network/ssrf.vibe"
+
+const BRACKETED_HOST = /^\[([^\]]+)\](?::(\d+))?$/
+const HOST_PORT = /^([^:]+):(\d+)$/
+const IPV6_LITERAL = /^[0-9a-f:.]+$/
+const MAPPED_LOOPBACK = /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/
+
+function isValidPort(raw: string): boolean {
+  const port = Number(raw)
+  return Number.isInteger(port) && port >= 0 && port <= 65535
+}
+
+function urlHostname(raw: string): string | null {
+  try {
+    const hostname = new URL(raw).hostname
+    return hostname.startsWith("[") ? hostname.slice(1, -1) : hostname
+  } catch {
+    return null
+  }
+}
+
+function canonicalIpv6(address: string): string | null {
+  return address.includes(":") && IPV6_LITERAL.test(address)
+    ? urlHostname(`http://[${address}]/`)
+    : null
+}
 
 export function stripOptionalHostPort(value: string): string {
-  const trimmed = value.trim()
-  if (!trimmed) return ""
+  const host = value.trim().toLowerCase()
+  if (host.startsWith("http://") || host.startsWith("https://")) return urlHostname(host) ?? host
 
-  const lower = trimmed.toLowerCase()
-  if (lower.startsWith("http://") || lower.startsWith("https://")) {
-    try {
-      return new URL(lower).hostname.toLowerCase()
-    } catch {
-      return lower
-    }
+  const bracketed = BRACKETED_HOST.exec(host)
+  if (bracketed) {
+    if (bracketed[2] !== undefined && !isValidPort(bracketed[2])) return host
+    return canonicalIpv6(bracketed[1]) ?? host
   }
-
-  if (lower.startsWith("[")) {
-    const close = lower.indexOf("]")
-    return close > 0 ? lower.slice(1, close) : lower.slice(1)
+  const canonical = canonicalIpv6(host)
+  if (canonical !== null) return canonical
+  const hostPort = HOST_PORT.exec(host)
+  if (hostPort) {
+    return isValidPort(hostPort[2]) ? hostPort[1] : host
   }
-
-  if ((lower.match(/:/g) || []).length >= 2) {
-    return lower
-  }
-
-  return lower.replace(/:\d+$/, "")
+  return host
 }
 
 export function isLoopbackBindHost(host: string): boolean {
-  const normalized = stripOptionalHostPort(host)
-  if (!normalized) return true
-  if (!LOOPBACK_BIND_RE.test(normalized)) return false
-  const ipv4 = normalized.startsWith("::ffff:")
-    ? normalized.slice("::ffff:".length)
-    : normalized
-  if (/^127(?:\.\d{1,3}){3}$/.test(ipv4)) {
-    return ipv4
-      .split(".")
-      .every(
-        (octet) => Number.isInteger(Number(octet)) && Number(octet) <= 255,
-      )
-  }
-  return true
+  const address = stripOptionalHostPort(host)
+  return address === "" || address === "localhost" || address === "localhost."
+    || address === "::1" || MAPPED_LOOPBACK.test(address)
+    || parseIpv4(address)?.[0] === 127
 }
 
 export function isWildcardBindHost(host: string): boolean {
-  const normalized = stripOptionalHostPort(host)
-  return WILDCARD_BIND_RE.test(normalized)
+  const address = stripOptionalHostPort(host)
+  return address === "0.0.0.0" || address === "::" || address === "::ffff:0:0"
 }

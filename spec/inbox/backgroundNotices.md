@@ -22,7 +22,9 @@ one before review.
 
 An ordinary tap consumes the token first. Only a successful consume
 under the still-current scope opens the Inbox list for the selected
-grant. That path performs no message read or mark-read. A failed or
+grant. That path performs no message read or mark-read. A device whose
+Inbox screen shows one message opens the notified message there instead,
+as [its notices](./screen/notices.md) say. A failed or
 stale request has no visible navigation. For an Ask tap, the current
 agent, enrollment and non-sensitive foreground must also hold.
 It reads the exact message and thread. A definite initial read failure
@@ -87,12 +89,14 @@ refused. The confirmation rechecks the underlying unedited selection.
 
 The recheck first requires the same pending Ask token and notice
 generation, then the same provider history, message, thread, subject
-and snippet from a fresh read. A user cancellation or scope loss
-before consumption prevents it. Only an explicit dismissal releases the
+and snippet from a fresh read. A user cancellation or scope loss before
+the consume request is sent prevents it. Only an explicit dismissal releases the
 question; the view merely being hidden does not. A recheck or consume
-failure reports the changed notification. Once the device acknowledges
-consumption the tap is spent, and that final step checks the current
-scope. A scope loss or compose failure after
+failure reports the changed notification. Once the consume request is in
+flight, completion gates on device acknowledgement, current scope, and
+composer success (rather than a mid-flight cancellation); once the device
+acknowledges consumption the tap is spent, and that final step checks the
+current scope. A scope loss or compose failure after
 consumption reports that the question could not be kept. The Ask
 flow places a draft in the composer and performs no send.
 

@@ -204,6 +204,51 @@ pure val resultValues: Set[DownloadResult] = Set(Downloaded({ downloadedAt: 6000
 pure val nowValues = Set(0, 60000, 21600000, 21700000)
 ```
 
+### The warning shows the oldest known publication date when a loaded list was published more than seven days ago
+
+The warning uses the publication dates supplied by the loaded lists and
+ignores missing dates. The age disclosure leaves the existing rules in use.
+
+```quint
+type Publication = UnknownPublication | PublishedAt({ at: int })
+pure def earlierPublication(oldest: Publication, candidate: Publication): Publication = match candidate {
+  | UnknownPublication => oldest
+  | PublishedAt(chosen) => match oldest {
+      | UnknownPublication => candidate
+      | PublishedAt(prior) => if (chosen.at < prior.at) candidate else oldest
+    }
+}
+pure def oldestKnownPublication(publications: List[Publication]): Publication =
+  publications.foldl(UnknownPublication, earlierPublication)
+pure def isUnknownPublication(publication: Publication): bool = match publication {
+  | UnknownPublication => true
+  | PublishedAt(_) => false
+}
+pure def publicationIsAtLeast(publication: Publication, at: int): bool = match publication {
+  | UnknownPublication => true
+  | PublishedAt(date) => date.at >= at
+}
+pure def lawOldestPublicationIsAbsentOrAnInputMinimum(publications: List[Publication]): bool = {
+  val oldest = oldestKnownPublication(publications)
+  match oldest {
+    | UnknownPublication => publications.every(isUnknownPublication)
+    | PublishedAt(date) => publications.includes(oldest) and
+        publications.every((publication) => publicationIsAtLeast(publication, date.at))
+  }
+}
+pure val publicationsValues: Set[List[Publication]] = Set(
+  List(), List(UnknownPublication), List(PublishedAt({ at: 0 })),
+  List(PublishedAt({ at: 1000 }), UnknownPublication, PublishedAt({ at: 0 })),
+  List(PublishedAt({ at: 0 }), PublishedAt({ at: 1000 }), PublishedAt({ at: 0 })))
+pure val publicationNoticeAfterMs = 604800000
+pure def publishedListIsStale(publishedAt: int, now: int): bool =
+  now - publishedAt > publicationNoticeAfterMs
+pure def lawAtSevenDaysPublicationNoticeIsHidden(publishedAt: int): bool =
+  not(publishedListIsStale(publishedAt, publishedAt + publicationNoticeAfterMs))
+pure def lawAfterSevenDaysPublicationNoticeIsShown(publishedAt: int): bool =
+  publishedListIsStale(publishedAt, publishedAt + publicationNoticeAfterMs + 1)
+```
+
 ### A hit in any loaded list blocks, a loaded list without a hit is no known threat, and with no list loaded the site is unscanned, never clean
 
 Only an HTTPS web address of at most 4,096 units is checked; a host with

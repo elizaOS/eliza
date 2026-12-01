@@ -9,9 +9,12 @@ import {
   EventType,
   getStreamingContext,
   getTrajectoryContext,
+  isLoopbackBindHost,
+  isWildcardBindHost,
   runWithStreamingContext,
   runWithTrajectoryContext,
   SsrfBlockedError,
+  stripOptionalHostPort,
 } from "@elizaos/core"
 import {
   createHash,
@@ -125,8 +128,8 @@ module node {
 import { closeLoopback, fakeRequest, makeTempDir, randomBytesOf, removeDir, startLoopback, swapPath, writeBin } from node
 
 module proxyClient {
-  export async function trustVerdict(url: string, forwardedFor: string | undefined): Promise<unknown> {
-    const response = await fetch(url, { headers: forwardedFor === undefined ? {} : { "x-forwarded-for": forwardedFor } })
+  export async function trustVerdict(url: string, headers: Record<string, string>): Promise<unknown> {
+    const response = await fetch(url, { headers })
     return await response.json()
   }
 }
@@ -273,7 +276,38 @@ it.live('Media fetch, SSRF guard, loopback trust, request token and MCP config e
 
     const mcp = try Effect.promise(() => validateMcpServerConfig({ type: "stdio", command: "node", args: ["server.js"] }))
     assert.isNull(mcp)
+    for (const allowedServer of [
+      { type: "stdio", command: "python3", args: ["-uB", "server.py"] },
+      { type: "stdio", command: "python3", args: ["-Wignore", "server.py"] },
+      { type: "stdio", command: "docker", args: ["run", "-it", "alpine"] },
+      { type: "stdio", command: "deno", args: ["run", "https://93.184.216.34/ok.ts"] },
+    ]) {
+      assert.isNull(try Effect.promise(() => validateMcpServerConfig(allowedServer)), JSON.stringify(allowedServer))
+    }
+    for (const blockedServer of [
+      { type: "stdio", command: "python3", args: ["-uc", "import os"] },
+      { type: "stdio", command: "python3", args: ["-uWignore", "-c", "x"] },
+      { type: "stdio", command: "python3", args: ["-Bm", "http.server"] },
+      { type: "stdio", command: "node", args: ["-ie", "process.exit(1)"] },
+      { type: "stdio", command: "docker", args: ["run", "-iv", "/:/host", "alpine"] },
+      { type: "stdio", command: "deno", args: ["run", "-qA", "server.ts"] },
+      { type: "stdio", command: "npx", args: ["-yc", "id"] },
+      { type: "stdio", command: "deno", args: ["cache", "https://93.184.216.34/ok.ts", "http://127.0.0.1:8080/internal.ts"] },
+      { type: "stdio", command: "deno", args: ["run", "--import-map=http://127.0.0.1/map.json", "app.ts"] },
+    ]) {
+      assert.isNotNull(try Effect.promise(() => validateMcpServerConfig(blockedServer)), JSON.stringify(blockedServer))
+    }
   }, Effect.promise(() => closeLoopback(site.server)))
+})
+
+it.live('Reject blocked environment declarations for a stdio MCP server (spec/core/security.md, "A spawned process never inherits a blocked environment key")', () => effect {
+  const server = { type: "stdio", command: "node", args: ["server.js"] }
+  const allowed = try Effect.promise(() => validateMcpServerConfig({ ...server, env: { LANG: "C", APP_PROFILE: "review-fixture" } }))
+  assert.isNull(allowed)
+  for (const name of ["Env", "PERL5DB", "DYLD_FALLBACK_LIBRARY_PATH", "Git_Config", "SSH_ASKPASS", "Requests_Ca_Bundle", "HTTPS_PROXY"]) {
+    const problem = try Effect.promise(() => validateMcpServerConfig({ ...server, env: { [name]: "review-fixture" } }))
+    assert.isNotNull(problem, name)
+  }
 })
 
 it.live('HookService and first-party catalog registry run on Node (spec/core/plugins.md, "Story: Load and roll back a plugin"; spec/core/catalog.md, "Story: Discover and register first-party capabilities")', () => effect {
@@ -320,6 +354,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     "attachment; filename=\"a;b \\\"c\\\".txt\"; size=5",
     "attachment; filename=\"../../etc/passwd.png\"",
   ]
+  const loops: Record<string, string> = { "/loop/self": "/loop/self", "/loop/a": "/loop/b", "/loop/b": "/loop/a", "/loop/frag": "#second" }
   const handler: Handler = (request, response) => {
     const path = new URL(request.url ?? "", "http://loopback").pathname
     if (path === "/photo") {
@@ -367,6 +402,15 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     } else if (path.startsWith("/name/")) {
       response.writeHead(200, { "content-disposition": dispositions[Number(path.slice(6))] })
       response.end("hello")
+    } else if (Object.hasOwn(loops, path)) {
+      response.writeHead(302, { location: loops[path] })
+      response.end()
+    } else if (path === "/form") {
+      request.once("end", () => {
+        if (request.method === "POST") response.writeHead(303, { location: "/form" })
+        else response.writeHead(204)
+        response.end()
+      })
     } else {
       response.writeHead(404)
       response.end()
@@ -434,12 +478,23 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     ),
     try timed(() => fetchRemoteMedia({ url: at("/photo"), lookupFn: pinnedLookup({}, { never: true }), ssrfPolicy: allowImage, timeoutMs: 300 })),
   ]
-  const statuses = try forEach([599, 600, 999], (status) => outcome(async () => {
-    const guarded = await fetchWithSsrfGuard({ url: at(`/status/${status}`), lookupFn: imageLookup(), policy: allowImage })
+  const guardedStatus = (path: string, extra: { maxRedirects?: number; init?: RequestInit } = {}) => outcome(async () => {
+    const guarded = await fetchWithSsrfGuard({ url: at(path), lookupFn: imageLookup(), policy: allowImage, ...extra })
     await guarded.response.body?.cancel()
     await guarded.release()
     return guarded.response.status
-  }))
+  })
+  const statuses = try forEach([599, 600, 999], (status) => guardedStatus(`/status/${status}`))
+
+  const redirects = [
+    try guardedStatus("/loop/self", { maxRedirects: 1 }),
+    try guardedStatus("/loop/a", { maxRedirects: 2 }),
+    try guardedStatus("/loop/frag", { maxRedirects: 1 }),
+    try guardedStatus("/form", { maxRedirects: 1, init: { method: "POST", body: "choice=daily" } }),
+  ]
+  const redirectRequests = server.requests
+    .filter((request) => request.path.startsWith("/loop/") || request.path === "/form")
+    .map((request) => ({ method: request.method, path: request.path, body: request.body }))
 
   const errorBodies = [try media("/long-error"), try timed(fetchMedia("/endless-error"))]
 
@@ -461,7 +516,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     Effect.as(Effect.sleep("2 seconds"), false),
   ))
 
-  try Effect.try(() => assert.deepStrictEqual({ inferred, screened, bounded, statuses, errorBodies, names, handles, closed }, {
+  try Effect.try(() => assert.deepStrictEqual({ inferred, screened, bounded, statuses, redirects, errorBodies, names, handles, closed }, {
     inferred: [
       { resolved: { bytes: [...png], contentType: "image/png", fileName: "photo.png" } },
       { resolved: { bytes: [...zip], contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", fileName: "report.docx" } },
@@ -490,6 +545,12 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
       { rejected: { Error: undefined, message: "invalid upstream HTTP status 600" } },
       { rejected: { Error: undefined, message: "invalid upstream HTTP status 999" } },
     ],
+    redirects: [
+      { rejected: { SsrfBlockedError: "Redirect loop detected" } },
+      { rejected: { SsrfBlockedError: "Redirect loop detected" } },
+      { rejected: { SsrfBlockedError: "Redirect loop detected" } },
+      { resolved: 204 },
+    ],
     errorBodies: [
       failure(at("/long-error"), `HTTP 500 Internal Server Error; body: ${"x".repeat(199)}…`, "http_error"),
       { value: failure(at("/endless-error"), `HTTP 502 Bad Gateway; body: ${"y".repeat(199)}…`, "http_error"), withinDeadline: true },
@@ -504,6 +565,14 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     ],
     closed: [true, true, true, true],
   }))
+  try Effect.try(() => assert.deepStrictEqual(redirectRequests, [
+    { method: "GET", path: "/loop/self", body: "" },
+    { method: "GET", path: "/loop/a", body: "" },
+    { method: "GET", path: "/loop/b", body: "" },
+    { method: "GET", path: "/loop/frag", body: "" },
+    { method: "POST", path: "/form", body: "choice=daily" },
+    { method: "GET", path: "/form", body: "" },
+  ]))
 
   // spec/core/media.md, "Transport host spelling preserves DNS and IP certificate semantics"
   const secure = try acquireRelease(host(() => loopbackTls((_request, response) => {
@@ -901,15 +970,66 @@ it.live('A request from this machine keeps its trust only while every proxy clie
     response.writeHead(200, { "content-type": "application/json" })
     response.end(JSON.stringify(isTrustedLocalRequest(request, { localAuthRequired: false, cloudProvisioned: false })))
   })), (opened) => orDie(host(() => opened.close())))
-  const judged = (forwardedFor?: string) => host(async () => [forwardedFor, await trustVerdict(server.url("127.0.0.1"), forwardedFor)])
-  const sent = [undefined, "for=127.0.0.1, 203.0.113.5", "for=\"[::1]:4000\", 2001:db8::7", "for=127.0.0.1, xfor=127.0.0.1", "for=127.0.0.1, ::1", "127.0.0.1, unknown"]
-  const verdicts = try Effect.forEach(sent, judged)
-  try Effect.try(() => assert.deepStrictEqual(verdicts, [
-    [undefined, true],
-    ["for=127.0.0.1, 203.0.113.5", false],
-    ["for=\"[::1]:4000\", 2001:db8::7", false],
-    ["for=127.0.0.1, xfor=127.0.0.1", false],
-    ["for=127.0.0.1, ::1", true],
-    ["127.0.0.1, unknown", true],
-  ]))
+  const judged = (headers: Record<string, string>) => host(async () => [headers, await trustVerdict(server.url("127.0.0.1"), headers)])
+  const expected: Array<[Record<string, string>, boolean]> = [
+    [{}, true],
+    [{ "x-forwarded-for": "for=127.0.0.1, 203.0.113.5" }, false],
+    [{ "x-forwarded-for": "for=\"[::1]:4000\", 2001:db8::7" }, false],
+    [{ "x-forwarded-for": "for=127.0.0.1, xfor=127.0.0.1" }, false],
+    [{ "x-forwarded-for": "for=127.0.0.1, ::1" }, true],
+    [{ "x-forwarded-for": "127.0.0.1, unknown" }, true],
+    [{ "x-forwarded-for": "[::1]garbage" }, false],
+    [{ "x-forwarded-for": "[::1]:99999" }, false],
+    [{ "x-forwarded-for": "127.0.0.1:99999" }, false],
+    [{ "x-forwarded-for": "127.0.0.1:8080" }, true],
+    [{ forwarded: "for=\"[::1]:notaport\"" }, false],
+    [{ forwarded: "by=\"fixture\" trailing" }, false],
+    [{ forwarded: "by=\"fixture" }, false],
+    [{ forwarded: "by=" }, false],
+    [{ forwarded: "by=\"a, b; c\";proto=https" }, true],
+    [{ forwarded: "For=\"[::1]:4400\";proto=https, for=127.0.0.1" }, true],
+    [{ forwarded: "for=\"[::1]:4000\"" }, true],
+    [{ "x-real-ip": "[::1%fixture0]:4000" }, true],
+  ]
+  const verdicts = try Effect.forEach(expected.map(([headers]) => headers), judged)
+  try Effect.try(() => assert.deepStrictEqual(verdicts, expected))
 }))
+
+it.effect('Bind settings and browser requests preserve the local authority boundary (spec/core/security.md, "Story: Trust only a request from this machine")', effect () => {
+  const policy = { localAuthRequired: false, cloudProvisioned: false }
+  const local = (headers: Record<string, string>, remoteAddress = "::1") => isTrustedLocalRequest(fakeRequest(remoteAddress, headers), policy)
+  assert.deepStrictEqual([
+    ["localhost:0", "localhost.:65535", "::1", "[::1]:0", "127.0.0.1:65535", "[::ffff:127.0.0.1]:65535"].filter(isLoopbackBindHost),
+    ["0.0.0.0:0", "[::]:0", "[::ffff:0:0]:0"].filter(isWildcardBindHost),
+    ["localhost:65536", "[::1]:65536", "service.localhost", "::ffff:0:7f00:1"].filter(isLoopbackBindHost),
+    ["[::]:65536", "::ffff:0:0:0"].filter(isWildcardBindHost),
+    ["localhost:0", "[::1]:65535", "localhost:65536"].map(stripOptionalHostPort),
+  ], [
+    ["localhost:0", "localhost.:65535", "::1", "[::1]:0", "127.0.0.1:65535", "[::ffff:127.0.0.1]:65535"],
+    ["0.0.0.0:0", "[::]:0", "[::ffff:0:0]:0"],
+    [],
+    [],
+    ["localhost", "::1", "localhost:65536"],
+  ])
+  assert.deepStrictEqual([
+    local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://[::1]:3000" }),
+    local({ host: "[::0:1]:80", origin: "http://[::1]" }),
+    local({ host: "[0:0:0:0:0:ffff:127.0.0.1]:3000", referer: "http://[::ffff:7f00:1]:3000/settings" }),
+    local({ host: "localhost.:3000", origin: "http://localhost.:3000" }),
+    local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://[::1]:3001" }),
+    local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://localhost:3000" }),
+    local({ host: "[::1]:65535" }),
+    local({ host: "localhost:0" }),
+    local({ host: "[::1]:65536" }),
+    local({}, "::ffff:7f00:1"),
+  ], [true, true, true, true, false, false, true, false, false, true])
+  assert.deepStrictEqual([
+    "::ffff:7f00:1",
+    "0000:0000:0000:0000:0000:0000:0000:0001",
+    "0::1",
+    "::ffff:0:127.0.0.1",
+    "::ffff:0:7f00:1",
+    "203.0.113.5",
+    "::",
+  ].map(isLoopbackRemoteAddress), [true, true, true, true, false, false, false])
+})

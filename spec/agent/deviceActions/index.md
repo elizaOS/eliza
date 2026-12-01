@@ -261,8 +261,9 @@ receipt for the same operation would be (the
 [operations' rule](./operations.md)), and only on an applied review: a not
 applied or unresolved review that carries evidence, or evidence that would
 not settle applied, is refused and records nothing. The agent keeps
-admitted evidence as the request's receipt and result, so a read confirmed
-applied this way is answered from its own result. A review without
+admitted evidence as the request's receipt and result; automatic read
+completion below answers only a directly applied receipt, while a reviewed
+request keeps its saved evidence on record. A review without
 evidence is admitted as before and leaves the uncertain receipt in place.
 
 ```quint
@@ -676,8 +677,8 @@ pure def lawAFollowUpIsTheReadFamilysOwn(delivered: bool, admitted: bool): bool 
 An owner turn of the enrolled device carries, beside the screen context, a
 note of the newest outcomes of this conversation's own requests: each one
 that settled applied and changed something on the phone, and each one the
-owner declined or that expired before it ran. A read, a view change or an
-opened review settled applied changes nothing
+owner declined, or that expired or retired before it ran. An applied read,
+listed screen-inspection step, or opened Photos review changes nothing
 ([device operations](./operations.md)) and is never named as an effect; an
 open, running, uncertain or otherwise settled request is not named either.
 Only a request that still stands is named: its original message is still

@@ -89,6 +89,107 @@ type AuthStatus = { authenticated: bool, serverInstanceId: str }
 pure def authStatus(caller: Caller, serverInstanceId: str): AuthStatus = { authenticated: caller == Root, serverInstanceId: serverInstanceId }
 ```
 
+### A wallet key export carries one fresh native approval for this launch and address
+
+Only an owner launch with a storage key and a local socket can authorize a
+wallet key export. The verifier also needs the signed-in account and a
+separate native approval key from that launch. Native owner authentication
+precedes a proof bound to that key, the epoch, owner account, chain family,
+address, request ID and expiry. The agent consumes a valid approval once and
+refuses one that expires or is more than 30 seconds ahead of its last observed
+time. Moving the clock back does not extend approval.
+
+```quint
+type NativeWalletHost = { localSocket: bool, role: L::CallerRole, hasStorageKey: bool, account: L::OwnerAccount }
+pure def nativeWalletOwner(host: NativeWalletHost): L::OwnerAccount =
+  if (host.localSocket and L::chatRole(host.role) == Z::Owner and host.hasStorageKey) host.account else L::NoAccount
+pure val signedWalletHost: NativeWalletHost = { localSocket: true, role: L::ChatAsOwner, hasStorageKey: true,
+  account: L::SignedIn({ userId: "owner", organizationId: "org" }) }
+pure val hostValues = Set(signedWalletHost, { ...signedWalletHost, localSocket: false },
+  { ...signedWalletHost, role: L::ChatAsUser }, { ...signedWalletHost, hasStorageKey: false }, { ...signedWalletHost, account: L::NoAccount })
+pure def lawNativeWalletRequiresTheOwnerSocket(host: NativeWalletHost): bool =
+  nativeWalletOwner(host) != L::NoAccount implies
+    host.localSocket and host.role == L::ChatAsOwner and host.hasStorageKey and nativeWalletOwner(host) == host.account
+```
+
+### Each stage of a wallet key import carries its own native approval
+
+The native wallet authority binds a preview to its exact input digest and
+binds a finish to that digest, the preview identifier, the confirmed public
+address and the choice to commit, cancel or recover the durable result. Each
+proof is for one launch, owner, chain family and operation. The verifier
+supplies the exact scope authenticated by the native signature. A missing or
+different scope refuses approval. Each proof is fresh for at most 30 seconds
+and consumed once across all operations of the launch. The verifier retains
+at most 32 live consumed request IDs, and refuses another approval while 32
+are live. A refused proof cannot fill that set.
+
+```quint
+type NativeWalletOperation = NativeExport | NativeImportPreview | NativeImportCommit | NativeImportCancel | NativeImportRecover
+type NativeWalletFinish = CommitNativeWalletImport | CancelNativeWalletImport | RecoverNativeWalletImport
+type NativeWalletTarget =
+  | ExportWalletAddress({ family: str, address: str })
+  | PreviewWalletDigest({ family: str, keyDigest: str })
+  | FinishWalletPreview({ family: str, address: str, keyDigest: str, previewId: str, decision: NativeWalletFinish })
+type NativeWalletScope = { epoch: int, userId: str, organizationId: str, target: NativeWalletTarget, requestId: str, expiresAt: int }
+type NativeWalletProof = NoVerifiedWalletScope | VerifiedWalletScope({ scope: NativeWalletScope })
+type UsedWalletApproval = { requestId: str, expiresAt: int }
+type NativeWalletReplay = { observedAt: int, used: List[UsedWalletApproval] }
+type NativeWalletApproval = { accepted: bool, replay: NativeWalletReplay }
+pure val initialNativeWalletReplay: NativeWalletReplay = { observedAt: 0, used: List() }
+pure def observeNativeWalletTime(s: NativeWalletReplay, now: int): NativeWalletReplay =
+  { ...s, observedAt: if (now > s.observedAt) now else s.observedAt }
+pure def nativeWalletFinishOperation(decision: NativeWalletFinish): NativeWalletOperation = match decision {
+  | CommitNativeWalletImport => NativeImportCommit
+  | CancelNativeWalletImport => NativeImportCancel
+  | RecoverNativeWalletImport => NativeImportRecover
+}
+pure def nativeWalletOperationOf(target: NativeWalletTarget): NativeWalletOperation = match target {
+  | ExportWalletAddress(_) => NativeExport
+  | PreviewWalletDigest(_) => NativeImportPreview
+  | FinishWalletPreview(finish) => nativeWalletFinishOperation(finish.decision)
+}
+pure def nativeWalletPurpose(operation: NativeWalletOperation): str = match operation {
+  | NativeExport => "eliza.native.wallet-export.v1"
+  | NativeImportPreview => "eliza.native.wallet-import-preview.v1"
+  | NativeImportCommit => "eliza.native.wallet-import-commit.v1"
+  | NativeImportCancel => "eliza.native.wallet-import-cancel.v1"
+  | NativeImportRecover => "eliza.native.wallet-import-recover.v1"
+}
+pure def lawNativeWalletApprovalIsPurposeBound(requested: NativeWalletOperation, approved: NativeWalletOperation): bool =
+  nativeWalletPurpose(requested) == nativeWalletPurpose(approved) implies requested == approved
+pure def nativeWalletApprovalCurrent(s: NativeWalletReplay, scope: NativeWalletScope): bool =
+  s.observedAt < scope.expiresAt and scope.expiresAt - s.observedAt <= 30000
+    and not(s.used.some(entry => entry.requestId == scope.requestId))
+pure def nativeWalletProofMatches(requested: NativeWalletScope, proof: NativeWalletProof): bool = match proof {
+  | NoVerifiedWalletScope => false
+  | VerifiedWalletScope(verified) => verified.scope == requested
+}
+pure def consumeNativeWalletApproval(s: NativeWalletReplay, requested: NativeWalletScope, proof: NativeWalletProof): NativeWalletApproval = {
+  val live = s.used.select(entry => entry.expiresAt > s.observedAt)
+  if (not(nativeWalletApprovalCurrent(s, requested)) or not(nativeWalletProofMatches(requested, proof))) { accepted: false, replay: s }
+  else if (live.length() >= 32) { accepted: false, replay: { ...s, used: live } }
+  else { accepted: true, replay: { ...s, used: live.append({ requestId: requested.requestId, expiresAt: requested.expiresAt }) } }
+}
+pure val exportScope: NativeWalletScope = { epoch: 1, userId: "owner", organizationId: "org", requestId: "request", expiresAt: 20000,
+  target: ExportWalletAddress({ family: "evm", address: "address" }) }
+pure val previewScope: NativeWalletScope = { ...exportScope, target: PreviewWalletDigest({ family: "evm", keyDigest: "digest" }) }
+pure val requestedScopeValues = Set(exportScope, previewScope, { ...exportScope, epoch: 2 }, { ...exportScope, userId: "another" })
+pure val anotherScopeValues = requestedScopeValues
+pure val proofValues = Set(NoVerifiedWalletScope, VerifiedWalletScope({ scope: exportScope }), VerifiedWalletScope({ scope: previewScope }))
+pure val sValues = Set(initialNativeWalletReplay, { ...initialNativeWalletReplay, observedAt: 20000 },
+  { ...initialNativeWalletReplay, used: List({ requestId: "request", expiresAt: 20000 }) })
+pure def lawWalletApprovalMatchesItsCompleteScope(s: NativeWalletReplay, requestedScope: NativeWalletScope, proof: NativeWalletProof): bool =
+  consumeNativeWalletApproval(s, requestedScope, proof).accepted implies proof == VerifiedWalletScope({ scope: requestedScope })
+pure def lawWalletApprovalConsumesTheRequestId(s: NativeWalletReplay, requestedScope: NativeWalletScope, anotherScope: NativeWalletScope): bool = {
+  val proof = VerifiedWalletScope({ scope: requestedScope })
+  val consumed = consumeNativeWalletApproval(s, requestedScope, proof)
+  (consumed.accepted and requestedScope.requestId == anotherScope.requestId) implies not(nativeWalletApprovalCurrent(consumed.replay, anotherScope))
+}
+pure def lawWalletApprovalClockNeverGoesBack(s: NativeWalletReplay, now: int): bool =
+  observeNativeWalletTime(s, now).observedAt >= s.observedAt
+```
+
 ### The Root caller is the local owner of this agent
 
 `GET /api/auth/me` is Root-only and answers

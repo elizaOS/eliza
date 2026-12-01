@@ -94,7 +94,7 @@ lemma FilterTwiceKeepsLength<T>(rows: seq<T>, first: T -> bool, second: T -> boo
 lemma ActiveCountMatchesLaw(rows: seq<GrantView>, organization: string)
   ensures lawNoGrantIsGuessedAmongSeveral(rows, organization) ==
     (|ProofLib.Filter((r: GrantView) => ((r.organization == organization) && r.status.Active?), rows)| > 1 ==>
-      selectGrant(rows, organization, Side.OwnerSide, GrantChoice.AnyGrant) == typed3_cloud__services__google__connection(SelectionRefused(SelectionFault.SeveralActiveGrants)))
+      selectGrant(rows, organization, Side.OwnerSide, GrantChoice.AnyGrant) == SelectionRefused(SelectionFault.SeveralActiveGrants))
 {}
 
 lemma GrantSelectionMatchesFilters(rows: seq<GrantView>, organization: string, side: Side, choice: GrantChoice)

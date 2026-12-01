@@ -19,6 +19,7 @@ events to feeds; it never reaches the wire. The streams are:
 | `notification` | an acknowledged inbox change `{id}` | core notifications' fan-out |
 | `view-interact` | `{clientId, frame}` for one client | the agent's view routes |
 | `voice-transcript` | speech-start, partial, final, error | a plugin, through the agent's `publishEvent` service |
+| `module` | `{stream, payload}`: a hosted module's own event, under the stream name the module gave it | a hosted module, through its context's `publishEvent` |
 
 Delivery is live only: nothing is buffered for replay, and a client that
 sees its feed end subscribes again.
@@ -39,9 +40,9 @@ drops repeated names, as develop does. An empty list, an unknown name, or
 last and never fed it.
 
 ```quint
-type StreamName = ConversationStream | NotificationStream | ViewInteractStream | VoiceTranscriptStream
+type StreamName = ConversationStream | NotificationStream | ViewInteractStream | VoiceTranscriptStream | ModuleStream
 type NoticeKind = ModelUnavailable | RuntimeError
-type FeedEvent = ConversationUpdated | ProactiveMessage | SystemNotice({ kind: NoticeKind }) | InboxChanged | ViewInteraction({ clientId: str }) | Transcript
+type FeedEvent = ConversationUpdated | ProactiveMessage | SystemNotice({ kind: NoticeKind }) | InboxChanged | ViewInteraction({ clientId: str }) | Transcript | ModuleEvent
 type FeedKind = RendererFeed({ clientId: str }) | StreamFeed({ streams: Set[StreamName] })
 type Feed = { id: int, kind: FeedKind, since: int, lastSeq: int }
 type EndReason = PeerClosed | Overflowed | FrameTooLarge | Stopped
@@ -61,7 +62,7 @@ pure def kindValid(k: FeedKind): bool = match k {
   | StreamFeed(x) => x.streams.size() > 0 and not(x.streams.contains(ViewInteractStream)) }
 pure def isRenderer(k: FeedKind): bool = match k { | RendererFeed(_) => true | _ => false }
 pure def rendererOf(k: FeedKind, clientId: str): bool = match k { | RendererFeed(r) => r.clientId == clientId | _ => false }
-pure val streamsValues = Set(Set(ConversationStream), Set(ViewInteractStream), Set(ConversationStream, NotificationStream), Set(VoiceTranscriptStream), Set(ViewInteractStream, ConversationStream), Set())
+pure val streamsValues = Set(Set(ConversationStream), Set(ViewInteractStream), Set(ConversationStream, NotificationStream), Set(VoiceTranscriptStream), Set(ModuleStream), Set(ViewInteractStream, ConversationStream), Set())
 pure val clientIdValues = Set("", "c1", "c2")
 pure def alwaysFeedsAskedValidly(s: EventFeed): bool = s.feeds.every(f => kindValid(f.kind))
 pure def canSubscribe(s: EventFeed, streams: Set[StreamName], clientId: str): bool = not(s.stopped) and validRequest(streams, clientId)
@@ -94,7 +95,7 @@ feed hears an event twice, and an event nobody wants writes no frame.
 ```quint
 pure def streamOf(news: FeedEvent): StreamName = match news {
   | ConversationUpdated => ConversationStream | ProactiveMessage => ConversationStream | SystemNotice(_) => ConversationStream
-  | InboxChanged => NotificationStream | ViewInteraction(_) => ViewInteractStream | Transcript => VoiceTranscriptStream }
+  | InboxChanged => NotificationStream | ViewInteraction(_) => ViewInteractStream | Transcript => VoiceTranscriptStream | ModuleEvent => ModuleStream }
 pure def interactionFor(news: FeedEvent, clientId: str): bool = match news { | ViewInteraction(v) => v.clientId == clientId | _ => false }
 pure def kindWants(k: FeedKind, news: FeedEvent): bool = match k {
   | RendererFeed(r) => interactionFor(news, r.clientId)
@@ -108,7 +109,7 @@ pure def deliver(news: FeedEvent, s: EventFeed): FeedStep = {
   { state: { ...s, published: seq, feeds: s.feeds.listMap(f => if (wants(f, news)) { ...f, lastSeq: seq } else f) },
     out: if (hearers.size() > 0) List(Delivered({ feeds: hearers, seq: seq, news: news })) else List() }
 }
-pure val newsValues = Set(ConversationUpdated, ProactiveMessage, InboxChanged, ViewInteraction({ clientId: "c1" }), ViewInteraction({ clientId: "c2" }), ViewInteraction({ clientId: "" }), Transcript, SystemNotice({ kind: RuntimeError }))
+pure val newsValues = Set(ConversationUpdated, ProactiveMessage, InboxChanged, ViewInteraction({ clientId: "c1" }), ViewInteraction({ clientId: "c2" }), ViewInteraction({ clientId: "" }), Transcript, ModuleEvent, SystemNotice({ kind: RuntimeError }))
 pure def stepDeliveryReachesExactlyTheAskers(before: EventFeed, after: EventFeed, out: List[Frame]): bool =
   out.every(fr => match fr {
     | Delivered(d) => d.feeds.size() > 0 and d.feeds.forall(id => before.feeds.some(f => f.id == id)) and before.feeds.every(f => d.feeds.contains(f.id) == wants(f, d.news))
@@ -130,8 +131,9 @@ pure def stepPublicationOrderGrows(before: EventFeed, after: EventFeed): bool = 
 
 ### Only the voice-transcript stream is open to plugins
 
-Conversation, notification and view events come from the agent itself, and
-a view interaction always names its client. A system notice is never
+Conversation, notification, view and module events come from the agent
+itself (a hosted module runs inside the agent and publishes through its
+context), and a view interaction always names its client. A system notice is never
 published directly: only a repeated runtime error raises one (below).
 
 ```quint

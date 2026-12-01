@@ -55,7 +55,7 @@ const Paths = Schema.Array(FilePath).check(
 const Reviewed = Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)))
 const FileDate = Schema.String.check(
   Schema.isMaxLength(40), Schema.isPattern(/^\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:\d\d))?$/),
-  Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value)))
+  Schema.makeFilter((value: string) => realDate(value.slice(0, 10)) && Number.isFinite(Date.parse(value)))
 )
 const FilterText = Schema.String.check(
   Schema.isMaxLength(120), Schema.makeFilter((value: string) => noControl(value) && value.trim() !== "")

@@ -1,13 +1,15 @@
 # Browser request grounding
 
-The browser opens a destination only when the current message grounds it.
-The device's [browser tab document](../os/browser/tabHost/reading.md)
-owns which visits commit; this spec owns admission from the current message.
+The browser opens a destination directly when the current message or a
+carried page link grounds it, or after owner review for a proposed host.
+The device's [browser tab document](../os/browser/tabHost/document.md)
+owns which visits commit; this spec owns admission from the current turn.
 
 ## Story: Open a destination stated in this message
 
-> As the person, I want the browser to open only a destination I wrote in this
-> message, and never one I said not to open.
+> As the person, I want the browser to open only a destination grounded in
+> this message or a carried page link (or confirmed after review), and
+> never one I said not to open.
 
 ### A negated destination cannot be authorized by a proposal
 

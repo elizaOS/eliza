@@ -10,12 +10,22 @@ import { assert, describe, it } from "@effect/vitest"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { drainProviderEvents, queuedState, webhookPath } from "../src/billing/provider-events.vibe"
 import { createStripeFake, fakeSecretKey } from "./support/fakes/stripe.ts"
-import { refusalBody } from "../src/http/refusal.vibe"
-import { markDispatched, reserve, settle } from "../src/shared/metering.vibe"
+import { Refused, refusalBody, refused } from "../src/http/refusal.vibe"
+import { claimSpeechDay, dispatchWhileStanding, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
 import { migrate, observeIdentity, Store, StoreFailure, storeLayer, type StoreLocation, type Tx } from "../src/store/store.vibe"
 import { migrateDeployment } from "../src/operator/admin.vibe"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
-import { serveDatabase } from "./support/database.ts"
+import { serveDatabase, serveInferenceCache } from "./support/database.ts"
+import { workerBindings } from "./support/worker.ts"
+import { webRequest } from "./support/password-backup.ts"
+import { cachedCloudWorker } from "../src/worker.vibe"
+import { computeRuntime, keepWorking } from "../src/worker/canonical.vibe"
+import { loadInferenceGrant, readInferenceGrant } from "../src/services/inference-admission.vibe"
+import { cachedRelaySession, flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay, relaySession } from "../src/services/speech-session.vibe"
+import { flushInferenceFunding, flushInferenceUsage, refreshInferenceFunding } from "../src/services/inference-metering.vibe"
+import { inferenceDrainKey } from "../src/services/inference-cache.vibe"
+import { admit, minute, windowEndOf } from "../src/shared/rate-limit.vibe"
+import { windowLength } from "../gen/cloud__services__speechRelay.effect.vibe"
 import { check, clientFailure, organization, outcomeTag, serveOnStore, sql, testCloud, type Answer, type FakeServer, type ProfileEdit, type TestCloud } from "./support/cloud.vibe"
 import { seeded } from "./support/seeding.vibe"
 import type { FakeRequest } from "./support/fakes.ts"
@@ -47,6 +57,8 @@ import { secrets } from "./support/profile.ts"
 import { leasedCaller, signedCaller } from "./support/caller.vibe"
 import { callCloud, callDeclaring, openCloud } from "./support/http.ts"
 import { speechFake, spokenTranscript } from "./support/fake-speech.ts"
+import { ProviderSockets } from "../src/providers/speech.vibe"
+import { Socket } from "effect/socket"
 import { holdFirstTtsClose } from "./support/held-provider-close.ts"
 import { oneSecondWav, recordingBytes, recordingForm } from "./support/recording.ts"
 import { openRelay, upgradeStatus, type Received, type RelaySocket } from "./support/relay-socket.ts"
@@ -54,7 +66,7 @@ import { realtimeSpeechPerDay, utcDayStart } from "../gen/cloud__billing__plans.
 import { googleMapsFake, tilePng } from "./support/maps-fake.ts"
 import { mapsSweeps } from "../src/services/maps.vibe"
 import { osmFake } from "./support/maps-osm-fake.ts"
-import { refused, type Refused } from "../src/http/refusal.vibe"
+import { authenticate } from "../src/http/request-auth.vibe"
 import { matchRoute, type Route } from "../src/http/routes.vibe"
 import { ownsWorkerOnly } from "../src/worker/legacy.vibe"
 import { areas } from "../src/http/server.vibe"
@@ -191,6 +203,188 @@ describe("WP0 Foundation", () => {
   }))
 
   const withoutLoopback: ProfileEdit = (profile) => ({ ...profile, environments: { ...profile.environments, staging: { ...profile.environments.staging, mail: profile.environments.production.mail, sms: { kind: "none" } } } })
+
+  it.live('Carry consent across the cache handoff and claim and revoke a speech session while Postgres is offline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech")', () => scoped(effect {
+    const cloud = try testCloud()
+    const redis = try acquireRelease(promise(() => serveInferenceCache()), (served) => promise(() => served.close()))
+    const caller = try signedCaller(cloud, "speech-cache")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 1_000_000, requestKey: "speech-funding" }))
+    const api = "https://api.staging.example.com"
+    const deployment = try Effect.try(() => workerBindings({ api, web: "https://www.staging.example.com", digest: testDatabaseIdentity, fakeUrl: cloud.fakes.url }))
+    const offline = { ...deployment, DATABASE_URL: "postgres://127.0.0.1:1/unavailable", INFERENCE_CACHE_URL: redis.url, INFERENCE_CACHE_TOKEN: redis.token }
+    const worker = cachedCloudWorker()
+    const work: Promise<unknown>[] = []
+    const lifetime = { waitUntil: (task: Promise<unknown>) => { work.push(task) } }
+    const path = "/api/v1/voice/speech/"
+    const send = (env: typeof offline, route: string, body: unknown = {}, subject = caller) =>
+      tryPromise(() => worker.fetch(webRequest(api + path + route, { method: "POST", headers: { ...subject.headers, "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, lifetime))
+    const consentNonce = Schema.decodeUnknownEffect(Schema.Struct({ consentNonce: Schema.String }))
+    const session = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
+    const offeredBeforeCutover = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
+    const olderSocket = try session((try cloud.call(path + "session", { headers: caller.headers, json: offeredBeforeCutover })).body)
+    const prior = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
+    const runtime = try computeRuntime(offline, keepWorking(lifetime))
+    const refresh = (subject: typeof caller) => effect {
+      const decision = try loadInferenceGrant(subject.headers.authorization)
+      if (decision.kind === "denied") return decision
+      const fundingLeaseId = try refreshInferenceFunding(runtime.cache, subject.organizationId)
+      const speechDayOwnerId = try refreshSpeechDay(runtime.cache, subject.userId, decision.grant.speechUsageDay)
+      return { kind: "allowed", grant: { ...decision.grant, ...fundingLeaseId && { fundingLeaseId }, ...speechDayOwnerId && { speechDayOwnerId } } } as const
+    }
+    const warm = (subject: typeof caller, forceRefresh = false) => promise(() => readInferenceGrant({ cache: runtime.cache, authorization: subject.headers.authorization, now: Date.now(), forceRefresh,
+      waitUntil: lifetime.waitUntil, refresh: () => runPromise(cloud.inside(refresh(subject))) }))
+    const cold = try warm(caller)
+    try tryPromise(() => Promise.all(work.splice(0)))
+    try cloud.inside(migrateSpeechTickets(runtime.cache))
+    const migratedSocket = cachedRelaySession(runtime)
+    try cloud.inside(migratedSocket.openSocket(olderSocket.sessionId))
+    const migratedHello = try cloud.inside(migratedSocket.tokenMatches(olderSocket.sessionId, olderSocket.token))
+    try check(() => assert.strictEqual(migratedHello, true))
+    try cloud.inside(migratedSocket.retire(olderSocket.sessionId))
+    const minted = try send(offline, "session", prior)
+    const answer = try tryPromise(() => minted.json())
+    try check(() => assert.strictEqual(minted.status, 200, JSON.stringify(answer)))
+    const oldTicket = try session(answer)
+    const duplicate = try send(offline, "session", prior)
+    const offered = try send(offline, "consent")
+    const nonce = try consentNonce(try tryPromise(() => offered.json()))
+    const competing = try.all [send(offline, "session", nonce), send(offline, "session", nonce)]
+    const explicit = try send(offline, "session", { consent: true })
+    const impossible = try send(offline, "session", { ...nonce, consent: false })
+    try check(() => assert.deepStrictEqual([
+      cold.kind, minted.status, duplicate.status, offered.status, competing.map((response) => response.status).sort(), explicit.status, impossible.status,
+    ], ["denied", 200, 403, 200, [200, 403], 200, 400]))
+    const relay = cachedRelaySession(runtime)
+    try cloud.inside(relay.openSocket(oldTicket.sessionId))
+    const same = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, oldTicket.token))
+    const other = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, "wrong"))
+    const replay = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
+    const window = try cloud.inside(relay.openFirstWindow(oldTicket.sessionId))
+    const repeatedDispatch = try cloud.inside(Effect.flip(relay.dispatchWindow(oldTicket.sessionId, 1)))
+    const sponsored = try signedCaller(cloud, "sponsored-speech")
+    const ordinary = try signedCaller(cloud, "ordinary-speech-at-cap")
+    const dayNow = try Clock.currentTimeMillis
+    const usageDay = try Effect.try(() => utcDayStart(dayNow))
+    for (const account of [sponsored, ordinary]) {
+      try sql(cloud, "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4)",
+        [account.userId, usageDay, realtimeSpeechPerDay, dayNow])
+    }
+    const standaloneNonce = try consentNonce((try cloud.call(path + "consent", { headers: sponsored.headers, json: {} })).body)
+    const capped = try cloud.call(path + "session", { headers: sponsored.headers, json: standaloneNonce })
+    try check(() => assert.equal(capped.status, 402, JSON.stringify(capped.body)))
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('google', $1, $2)", ["sponsored-speech", sponsored.userId])
+    const granted = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", sponsored.userId]))
+    try check(() => assert.ok(Exit.isSuccess(granted.exit), granted.err.join("\n")))
+    for (const account of [sponsored, ordinary]) {
+      try cloud.inside(admit({ subject: account.organizationId, scope: "plan-StandardRequests", limit: 10000, widthMs: minute }))
+      try sql(cloud, "UPDATE rate_windows SET state = jsonb_set(state, '{count}', state->'ceiling') WHERE key = $1", [`plan-StandardRequests|${account.organizationId}`])
+    }
+    const standalone = try cloud.call(path + "session", { headers: sponsored.headers, json: standaloneNonce })
+    const cappedOrganization = try cloud.call(path + "consent", { headers: ordinary.headers, json: {} })
+    const unrelatedRoute = try cloud.call("/api/v1/billing/limits", { headers: sponsored.headers })
+    try check(() => assert.deepStrictEqual([standalone.status, cappedOrganization.status, unrelatedRoute.status], [200, 429, 429]))
+    const standaloneTicket = try session(standalone.body)
+    try cloud.inside(relaySession.openSocket(standaloneTicket.sessionId))
+    const standaloneWindow = try cloud.inside(relaySession.openFirstWindow(standaloneTicket.sessionId))
+    try check(() => assert.equal(standaloneWindow.kind, "admitted"))
+    try cloud.inside(relaySession.retire(standaloneTicket.sessionId))
+    try cloud.inside(relaySession.settleWindow(standaloneTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true, started: { stt: true, tts: true } }))
+    try warm(sponsored)
+    try warm(ordinary)
+    try tryPromise(() => Promise.all(work.splice(0)))
+    const ordinaryConsent = try send(offline, "consent", {}, ordinary)
+    const ordinaryNonce = try consentNonce(try tryPromise(() => ordinaryConsent.json()))
+    const cappedCached = try send(offline, "session", ordinaryNonce, ordinary)
+    const rateEnd = try sync(() => windowEndOf(Date.now(), minute))
+    const deviceCounter = (end: number) => `${runtime.cache.prefix}:rate:${end}:key:${tokenDigest(sponsored.bearer)}`
+    for (const end of [rateEnd, rateEnd + minute]) try tryPromise(() => runtime.cache.command(["SET", deviceCounter(end), 120, "PX", 2 * minute]))
+    const cappedDevice = try send(offline, "consent", {}, sponsored)
+    try tryPromise(() => runtime.cache.command(["DEL", deviceCounter(rateEnd), deviceCounter(rateEnd + minute)]))
+    try tryPromise(() => Promise.all([cappedCached, cappedDevice].map((response) => response.text())))
+    try check(() => assert.deepStrictEqual([cappedCached.status, cappedDevice.status], [402, 429]))
+    const sponsorSession = try send(offline, "session", { consent: true }, sponsored)
+    try check(() => assert.equal(sponsorSession.status, 200))
+    const sponsorTicket = try session(try tryPromise(() => sponsorSession.json()))
+    const sponsorRelay = cachedRelaySession(runtime)
+    try cloud.inside(sponsorRelay.openSocket(sponsorTicket.sessionId))
+    const sponsorWindow = try cloud.inside(sponsorRelay.openFirstWindow(sponsorTicket.sessionId))
+    try check(() => assert.equal(sponsorWindow.kind, "admitted"))
+    const grantId = granted.out[0] ?? ""
+    const revoked = try printed(operator(cloud, ["grants", "revoke", "--grant-id", grantId, "--reason", "end sponsorship"]))
+    const refusedReassignment = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", sponsored.userId]))
+    try check(() => assert.deepStrictEqual([revoked.out.at(-1), refusedReassignment.out], ["1 grants revoked", ["assignment retired"]]))
+    try tryPromise(() => Promise.all(work.splice(0)))
+    try warm(sponsored, true)
+    try tryPromise(() => Promise.all(work.splice(0)))
+    const laterConsent = try send(offline, "consent", {}, sponsored)
+    const laterNonce = try consentNonce(try tryPromise(() => laterConsent.json()))
+    const afterRevocation = try send(offline, "session", laterNonce, sponsored)
+    try tryPromise(() => afterRevocation.text())
+    try check(() => assert.equal(afterRevocation.status, 402))
+    try cloud.inside(sponsorRelay.retire(sponsorTicket.sessionId))
+    try cloud.inside(sponsorRelay.settleWindow(sponsorTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 0, sttFinal: true, ttsFinal: false, dispatched: true, started: { stt: true, tts: true } }))
+    const interrupted = try signedCaller(cloud, "speech-cache-unprepared")
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(addCredits({ organizationId: interrupted.organizationId, amount: 1000, requestKey: "unprepared-funding" }))
+    const abandonedFunding = try cloud.inside(issueFundingLease({
+      id: "unprepared-funding", organizationId: interrupted.organizationId, cacheScope: runtime.cache.prefix, expiresAt: now + 60_000
+    }))
+    const day = try Effect.try(() => utcDayStart(now))
+    const abandonedDay = try cloud.inside(claimSpeechDay({ id: "unprepared-day", userId: interrupted.userId, day, cacheScope: runtime.cache.prefix }))
+    const lostConsent = try consentNonce((try cloud.call(path + "consent", { headers: interrupted.headers, json: {} })).body)
+    const oldOffer = try consentNonce((try cloud.call(path + "consent", { headers: interrupted.headers, json: {} })).body)
+    const lostTicket = try session((try cloud.call(path + "session", { headers: interrupted.headers, json: oldOffer })).body)
+    const rollbackStore: Store.Shape = {
+      ...cloud.store,
+      transaction: (body) => cloud.store.transaction(effect (tx: Tx) => {
+        try body(tx)
+        throw new StoreFailure({ operation: "commit", cause: "interrupted speech transfer" })
+      })
+    }
+    const interruptedTransfer = try cloud.inside(Effect.flip(Effect.provideService(migrateSpeechTickets(runtime.cache), Store, rollbackStore)))
+    const beforeTransfer = try sql(cloud, "SELECT c.consumed_at IS NULL AS unused, s.phase FROM speech_consents c, speech_sessions s WHERE c.nonce = $1 AND s.key = $2",
+      [lostConsent.consentNonce, lostTicket.sessionId])
+    try tryPromise(() => runtime.cache.command(["SET", inferenceDrainKey(runtime.cache), "draining"]))
+    const refusedWhileDraining = try send(offline, "consent")
+    const stopped = try send(offline, "session/" + oldTicket.sessionId + "/revoke")
+    try cloud.inside(relay.retire(oldTicket.sessionId))
+    try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true, started: { stt: true, tts: true } }))
+    try cloud.inside(migrateSpeechTickets(runtime.cache))
+    const closed = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
+    const dispatched = repeatedDispatch instanceof Refused ? repeatedDispatch.refusal.code : repeatedDispatch._tag
+    try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, dispatched, refusedWhileDraining.status, stopped.status, closed.refusal.code],
+      [true, false, "SessionClosed", "admitted", "AlreadyDispatched", 503, 200, "SessionClosed"]))
+    try tryPromise(() => Promise.all([duplicate, explicit, impossible, refusedWhileDraining, stopped, ...competing].map((response) => response.arrayBuffer())))
+    try promise(() => Promise.all(work))
+    const before = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [caller.userId])
+    try cloud.inside(flushInferenceUsage(runtime.cache))
+    try cloud.inside(flushSpeechDailyUse(runtime.cache, true))
+    try cloud.inside(flushInferenceFunding(runtime.cache, true))
+    const afterTransfer = try sql(cloud, "SELECT c.consumed_at IS NULL AS unused, s.phase FROM speech_consents c, speech_sessions s WHERE c.nonce = $1 AND s.key = $2",
+      [lostConsent.consentNonce, lostTicket.sessionId])
+    try cloud.inside(flushSpeechDailyUse(runtime.cache, true))
+    try cloud.inside(flushInferenceFunding(runtime.cache, true))
+    const after = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [caller.userId])
+    const settled = try sql(cloud, "SELECT outcome FROM usage_records WHERE organization_id = $1 AND service = 'speech'", [caller.organizationId])
+    const owners = try sql(cloud, "SELECT phase FROM metering_speech_days WHERE user_id = $1", [caller.userId])
+    const leases = try sql(cloud, "SELECT phase FROM metering_leases WHERE organization_id = $1", [caller.organizationId])
+    const interruptedOwners = try sql(cloud, "SELECT phase FROM metering_speech_days WHERE id = $1", [abandonedDay.id])
+    const interruptedLeases = try sql(cloud, "SELECT l.phase, o.credit_balance FROM metering_leases l JOIN organizations o ON l.organization_id = o.id WHERE l.id = $1", [abandonedFunding.id])
+    try check(() => assert.deepStrictEqual([Number(before[0]?.used_ms), Number(after[0]?.used_ms), settled.map((row) => row.outcome), owners[0]?.phase, leases[0]?.phase],
+      [0, windowLength, ["known", "known"], "released", "released"]))
+    try check(() => assert.deepStrictEqual([abandonedDay.phase, abandonedFunding.phase, interruptedOwners[0]?.phase, interruptedLeases[0]?.phase, Number(interruptedLeases[0]?.credit_balance)],
+      ["prepared", "prepared", "released", "released", 1000]))
+    try check(() => assert.deepStrictEqual([interruptedTransfer._tag, beforeTransfer, afterTransfer],
+      ["StoreFailure", [{ unused: true, phase: "minted" }], [{ unused: false, phase: "closed" }]]))
+    const sponsoredUse = try sql(cloud, `SELECT outcome, sponsored_cost > 0 AND charged = 0 AND from_allowance = 0 AND from_credits = 0 AND uncollected = 0 AS sponsored
+      FROM usage_records WHERE user_id = $1 ORDER BY outcome`, [sponsored.userId])
+    const sponsorDay = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [sponsored.userId])
+    const approvedReceipt = try sql(cloud, `SELECT r.complimentary, d.phase FROM metering_speech_day_receipts r
+      JOIN metering_speech_days d ON d.id = r.day_id WHERE d.user_id = $1`, [sponsored.userId])
+    try check(() => assert.deepStrictEqual([sponsoredUse, Number(sponsorDay[0]?.used_ms), approvedReceipt],
+      [[{ outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "unknown", sponsored: true }],
+        realtimeSpeechPerDay + 2 * windowLength, [{ complimentary: true, phase: "released" }]]))
+  }), 90_000)
 
   it.live("Refuse an unreadable or different deployment database before reading the catalog (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", () => scoped(effect {
     const productionDigest = "b".repeat(64)
@@ -1029,8 +1223,8 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const appState = "s".repeat(43)
       const redirectUrl = `${registration.connectReturn}?state=${appState}`
       const requested = { side: "owner", capabilities: ["google.gmail.triage", "google.calendar.read"], redirectUrl }
-      const offered = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.read"), ...scopeFor("google.gmail.triage")]
-      const granted = [offered[0] ?? "", offered[3] ?? ""]
+      const granted = [googleScopeOrigin + "userinfo.email", googleScopeOrigin + "gmail.readonly"]
+      const offered = [granted[0], googleScopeOrigin + "userinfo.profile", calendarEventsScope, calendarListReadScope, granted[1]]
       const issued = (answer: { readonly body: unknown }) => answer.body as { readonly authUrl: string; readonly appReturn?: number }
       const visitLocal = (url: string) => tryPromise(() => visit(url))
       const returnToCloud = (location: string) => {
@@ -1545,7 +1739,9 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
     const heardSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
     const heardAgainSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
 
-    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 ORDER BY settled_at, hold_key", [caller.organizationId])
+    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NULL ORDER BY settled_at, hold_key", [caller.organizationId])
+    const repeats = (owner: typeof caller) => sql(cloud, `SELECT charged::int AS charged, sponsored_cost::int AS cost, outcome
+      FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NOT NULL ORDER BY outcome, settled_at`, [owner.organizationId])
     try check(() => assert.deepStrictEqual(
       {
         plain: [plain.status, plain.headers["content-type"], plain.headers["x-eliza-tts-provider"], plain.headers["x-eliza-tts-speed"], String(plain.body).length > 0],
@@ -1611,12 +1807,48 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
         ]
       }
     ))
+    try sync(() => speech.script({ kind: "refuse", status: 503 }))
+    const lostRepeat = try keyed("utterance-1", "Table at seven")
+    const paidRepeats = try repeats(caller)
+    const complimentary = try signedCaller(cloud, "sponsored-batch-speech")
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('google', $1, $2)", ["sponsored-batch-speech", complimentary.userId])
+    const approval = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", complimentary.userId]))
+    try check(() => assert.ok(Exit.isSuccess(approval.exit), approval.err.join("\n")))
+    const sponsoredRequest = () => cloud.call("/api/v1/voice/tts", { json: { text: "Table at seven" },
+      headers: { ...complimentary.headers, "idempotency-key": "sponsored-utterance" } })
+    const sponsoredFirst = try sponsoredRequest()
+    const sponsoredAgain = try sponsoredRequest()
+    const complimentaryRows = try repeats(complimentary)
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(issueFundingLease({ id: "speech-repeat-fence", organizationId: caller.organizationId, cacheScope: "speech-repeat-fixture", expiresAt: now + 60_000 }))
+    const beforeFence = speech.synthesized.length
+    const fencedRepeat = try keyed("utterance-1", "Table at seven")
+    try check(() => assert.deepStrictEqual(
+      [lostRepeat.status, paidRepeats, sponsoredFirst.status, sponsoredAgain.status, sponsoredAgain.body === sponsoredFirst.body,
+        complimentaryRows, fencedRepeat.status, speech.synthesized.length - beforeFence],
+      [503, [{ charged: 0, cost: 504, outcome: "known" }, { charged: 0, cost: 504, outcome: "unknown" }], 200, 200, true,
+        [{ charged: 0, cost: 504, outcome: "known" }, { charged: 0, cost: 504, outcome: "known" }], 503, 0]))
+    const undispatched = try cloud.inside(reserve(complimentary,
+      { service: "MeteredSpeech", caller: complimentary.organizationId, requestId: "held-before-revocation", part: { tag: "WholeRequest" } }, 504))
+    if (undispatched.replayed) throw refused("IdempotencyConflict")
+    const grantId = approval.out.at(-1) ?? ""
+    const revoked = try printed(operator(cloud, ["grants", "revoke", "--grant-id", grantId, "--reason", "verify dispatch standing"]))
+    const standing = try cloud.inside(authenticate(complimentary.headers.authorization, "ServiceAccess", false))
+    if (standing.kind === "anonymous") throw refused("AuthenticationRequired", "CredentialUnknown")
+    const blocked = try cloud.inside(Effect.flip(dispatchWhileStanding(complimentary.headers.authorization, standing, undispatched)))
+    const afterStandingLost = try sql(cloud, "SELECT phase FROM holds WHERE key = $1", [undispatched.key])
+    const beforeRevokedCalls = speech.synthesized.length
+    const unfundedFresh = try cloud.call("/api/v1/voice/tts", { json: { text: "Another request" }, headers: complimentary.headers })
+    const retainedReplay = try sponsoredRequest()
+    try check(() => assert.deepStrictEqual([revoked.out.at(-1), blocked instanceof Refused ? blocked.refusal.code : blocked._tag,
+      afterStandingLost, unfundedFresh.status, retainedReplay.status, speech.synthesized.length - beforeRevokedCalls],
+      ["1 grants revoked", "BillingStateConflict", [{ phase: "released" }], 402, 200, 1]))
   }), 60_000)
 })
-effect function relayCloud(options?: Parameters<typeof speechFake>[0]) {
+effect function relayCloud(options?: Parameters<typeof speechFake>[0], providerSockets?: ProviderSockets.Shape) {
   try TestClock.setTime(Date.UTC(2026, 10, 19, 12))
   const speech = try sync(() => speechFake(options))
-  const cloud = try testCloud({ mount: (fakes) => speech.install(fakes) })
+  const cloud = try testCloud({ mount: (fakes) => speech.install(fakes), ...providerSockets === undefined ? {} : { providerSockets } })
   try TestClock.adjust(Duration.seconds(5))
   return { speech, cloud }
 }
@@ -1631,12 +1863,17 @@ effect function closedPhase(cloud: TestCloud, sessionId: string) {
 }
 
 describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
-  it.effect('A listening socket that closes before connected ends the relay as unavailable (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => scoped(effect {
-    const { speech, cloud } = try relayCloud({ sendSttConnected: false })
+  it.effect('Close an unavailable speech relay and settle by whether each provider was attempted (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts")', () => scoped(effect {
+    let refuseBeforeOpen = false
+    const defaultSockets = ProviderSockets.defaultValue()
+    const { speech, cloud } = try relayCloud({ sendSttConnected: false }, {
+      open: (url, headers, beforeStart) => refuseBeforeOpen
+        ? Socket.fromWebSocket(fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause: "provider did not start" }) })))
+        : defaultSockets.open(url, headers, beforeStart)
+    })
     const caller = try signedCaller(cloud, "startup-close")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "startup-close-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1650,6 +1887,26 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       { kind: "text", frame: { t: "error", code: "unavailable" } },
       { kind: "close", code: 1008 },
     ]))
+    const firstPhase = try closedPhase(cloud, session.sessionId)
+    const before = speech.connections.length
+    try sync(() => { refuseBeforeOpen = true })
+    const secondMint = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
+    const second = secondMint.body as { readonly sessionId: string; readonly token: string }
+    const blocked = try acquireRelease(promise(() => openRelay(cloud.url, second.sessionId)), (relay) => sync(() => relay.close()))
+    try sync(() => blocked.send({ t: "hello", token: second.token, errorReasons: true, extend: true }))
+    const refusedStream = try TestClock.withLive(timeout(promise(() => blocked.until((received) => received.kind === "close")), "5 seconds"))
+    const secondPhase = try closedPhase(cloud, second.sessionId)
+    const records = (sessionId: string) => sql(cloud, `SELECT u.outcome, u.charged::int AS charged, u.quote::int AS quote
+      FROM speech_windows w JOIN usage_records u ON u.hold_key IN (w.transcribe_hold, w.synthesize_hold)
+      WHERE w.session_id = $1 ORDER BY u.quote`, [sessionId])
+    const attempted = try records(session.sessionId)
+    const unsent = try records(second.sessionId)
+    try check(() => assert.deepStrictEqual([
+      firstPhase, secondMint.status, secondPhase, before, speech.connections.length, refusedStream, attempted, unsent,
+    ], ["closed", 200, "closed", 2, 2, ending,
+      [{ outcome: "unknown", charged: 6000, quote: 6000 }, { outcome: "unknown", charged: 122880, quote: 122880 }],
+      [{ outcome: "known", charged: 0, quote: 6000 }, { outcome: "known", charged: 0, quote: 122880 }],
+    ]))
   }), 60_000)
 
   it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\"; spec/cloud/services/speechSession.md, \"A window is admitted only when the day has room for it and both its holds are funded\")", () => scoped(effect {
@@ -1657,8 +1914,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const caller = try signedCaller(cloud, "talker")
     const reservedPerWindow = reservedFor(60 * 100) + reservedFor(4096 * 30)
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * reservedPerWindow + 1_000, requestKey: "talk-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string; readonly wsUrl: string }
     const mintedAt = Date.parse(session.expiresAt) - 60_000
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -1691,7 +1947,20 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     try promise(() => socket.until((received) => received.kind === "text" && received.frame.t === "complete"))
     try TestClock.adjust(Duration.seconds(40))
     const extendedAgain = try promise(() => socket.next())
-    for (const step of [10, 40, 10]) {
+    try sql(cloud, "CREATE SEQUENCE blocked_window_settlement", [])
+    try sql(cloud, "ALTER TABLE usage_records ADD CONSTRAINT block_window_settlement CHECK (nextval('blocked_window_settlement') < 1) NOT VALID", [])
+    try TestClock.adjust(Duration.seconds(10))
+    const earlierSettlementFailed = effect {
+      for (;;) {
+        const [attempt] = try sql(cloud, "SELECT is_called FROM blocked_window_settlement", [])
+        if (attempt?.is_called === true) return
+        try sleep(Duration.millis(20))
+      }
+    }
+    try TestClock.withLive(timeout(earlierSettlementFailed, "5 seconds"))
+    try sql(cloud, "ALTER TABLE usage_records DROP CONSTRAINT block_window_settlement", [])
+    try sql(cloud, "DROP SEQUENCE blocked_window_settlement", [])
+    for (const step of [40, 10]) {
       try TestClock.withLive(sleep(Duration.millis(200)))
       try TestClock.adjust(Duration.seconds(step))
     }
@@ -1707,14 +1976,13 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const now = try Clock.currentTimeMillis
     const today = try Effect.try(() => utcDayStart(now))
     try sql(cloud, "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4)", [spender.userId, today, realtimeSpeechPerDay, now])
-    const spentConsent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: spender.headers })
-    const spent = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (spentConsent.body as { readonly consentNonce: string }).consentNonce }, headers: spender.headers })
+    const spent = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: spender.headers })
 
     const shown = (seen: ReadonlyArray<Received>) => seen.map((received) => received.kind === "text" ? received.frame : received.kind === "binary" ? { audio: received.bytes.length, head: Array.from(received.bytes.subarray(0, 9)) } : { close: received.code })
     try check(() => assert.deepStrictEqual(
       {
         minted: [minted.status, minted.headers["x-eliza-speech-extend"], session.wsUrl.endsWith(`/api/v1/voice/speech/ws?sessionId=${session.sessionId}`), /^[A-Za-z0-9_-]{43}$/.test(session.token)],
-        phases: [consent.headers["server-timing"], minted.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
+        phases: [minted.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
         second: [second.status, (second.body as { readonly error?: string }).error],
         opened: shown(opened),
         heard: shown(heard),
@@ -1729,7 +1997,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       },
       {
         minted: [200, "1", true, true],
-        phases: [["speech_identity_rate", "speech_consent_write"], ["speech_identity_rate", "speech_consent_consume"]],
+        phases: [["speech_identity_rate", "speech_consent_mint"]],
         second: [410, "session_closed"],
         opened: [
           { t: "ready", version: 1, sampleRate: 16_000, channels: 1, expiresAt: session.expiresAt },
@@ -1765,8 +2033,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const { cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "stopper")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 4 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "stop-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1787,8 +2054,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "closed-first-write")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "closed-first-write-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const gate = try acquireRelease(sync(() => holdFirstTtsClose(cloud.fakes.url)), (held) => sync(held.restore))
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -1845,8 +2111,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const talk = effect (who: string) => {
       const caller = try signedCaller(cloud, who)
       try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: `${who}-funding` }))
-      const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
       const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
       const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
       try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1969,8 +2234,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       amount: reservedFor(60 * 100) + reservedFor(4096 * 30),
       requestKey: "interrupted-listener-funding"
     }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => {
@@ -2422,6 +2686,63 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
       }
     ))
   }), 60_000)
+
+  it.live('Reject invalid Google tile sessions at zero cost and forward a fresh session exactly (spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused")', () => scoped(effect {
+    const now = Math.floor((try Clock.currentTimeMillis) / 1000)
+    const expires = now + 7200
+    const token = " opaque +/=_tile "
+    const badSessions = [
+      { session: token, expiry: "not-a-number" },
+      { session: token, expiry: String(now - 5) },
+      { session: token, expiry: String(Number.MAX_SAFE_INTEGER) },
+      { session: "   ", expiry: expires },
+    ]
+    let session: { session: string; expiry: number | string; imageFormat?: string } = badSessions[0]
+    let tileHeader: string | undefined = "Image/WebP; charset=binary"
+    let sessions = 0
+    const forwarded: Array<string | null> = []
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", (request) => {
+      if (request.path === "/tile.googleapis.com/v1/createSession") {
+        sessions += 1
+        return { status: 200, body: session }
+      }
+      if (request.path === "/tile.googleapis.com/v1/2dtiles/1/1/0") {
+        const sent = request.query.get("session")
+        forwarded.push(sent)
+        if (sent !== token) return { status: 401 }
+        return {
+          status: 200,
+          ...(tileHeader === undefined ? {} : { headers: { "content-type": tileHeader } }),
+          body: "tile-bytes",
+        }
+      }
+      return undefined
+    }) })
+    const caller = try signedCaller(cloud, "tile-session")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 100_000, requestKey: "tile-session-funds" }))
+    const tile = (key: string) => cloud.call("/api/v1/maps/tiles/1/1/0", { headers: { ...caller.headers, "idempotency-key": key } })
+    const refusals: Array<readonly [number, unknown]> = []
+    for (const [index, bad] of badSessions.entries()) {
+      session = bad
+      const reply = try tile(`bad-session-${index}`)
+      refusals.push([reply.status, reply.body])
+    }
+    const attemptedBeforeValid = forwarded.length
+    const refusedUsage = try sql(cloud, "SELECT count(*)::int AS settled, sum(u.charged)::int AS charged FROM maps_requests r JOIN usage_records u ON u.hold_key = r.hold_key WHERE r.operation = 'tile' AND r.status = 'refused' AND u.outcome = 'known' AND r.result IS NULL", [])
+
+    session = { session: token, expiry: expires, imageFormat: "JPEG" }
+    const mixedCase = try tile("mixed-case-tile-type")
+    const sessionsAfterFirst = sessions
+    tileHeader = undefined
+    const fallback = try tile("negotiated-tile-type")
+
+    try check(() => {
+      assert.deepStrictEqual(refusals.map(([status, body]) => [status, (body as { readonly error?: string }).error]), badSessions.map(() => [502, "provider_invalid_response"]))
+      assert.deepStrictEqual([attemptedBeforeValid, Number(refusedUsage[0]?.settled), Number(refusedUsage[0]?.charged)], [0, badSessions.length, 0])
+      assert.deepStrictEqual([mixedCase.status, mixedCase.headers["content-type"], mixedCase.headers["cache-control"], mixedCase.body], [200, "image/webp", "no-store", "tile-bytes"])
+      assert.deepStrictEqual([fallback.status, fallback.headers["content-type"], fallback.headers["cache-control"], fallback.body, sessions - sessionsAfterFirst, forwarded], [200, "image/jpeg", "no-store", "tile-bytes", 0, [token, token]])
+    })
+  }), 60_000)
 })
 describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\")", () => {
   it.live('Notice new inbox mail through the Node service (spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately")', () => scoped(effect {
@@ -2636,6 +2957,70 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
       assert.deepStrictEqual([disconnected.status, errorOf(lostDuringRead)], [200, [409, "google_reauth_required"]])
       assert.deepStrictEqual([revoked.status, errorOf(revokedDuringRead)], [204, [401, "authentication_required"]])
     })
+  }))
+
+  it.live('A message read sees revocation and a same-millisecond relink, and survives a refresh of the same grant (spec/cloud/services/google/mailRead.md, "A message read answers the message whole, with inert HTML whole or absent, or is refused as too large")', () => scoped(effect {
+    const start = 1_800_000_000_000
+    const clock = try sync(() => manualClock())
+    try sync(() => clock.set(start))
+    provide Clock.Clock = clock.clock {
+    const google = try sync(() => googleFakeState())
+    const mailbox = try sync(() => readableMailbox([{
+      id: "private-message", threadId: "private-thread", internalDate: start, labelIds: ["INBOX"],
+      headers: { From: "Ada <ada@example.org>", Subject: "Private plan" }, bodyText: "Private message body",
+    }]))
+    let providerRead = Promise.withResolvers<void>()
+    let releaseProvider = Promise.withResolvers<void>()
+    const cloud = try testCloud({ mount: (fakes) => {
+      const mailProvider = gmailReads(mailbox)
+      fakes.mount("/google/", mountGoogleToken(google))
+      fakes.mount("/google/api/", async (request) => {
+        providerRead.resolve()
+        await releaseProvider.promise
+        return mailProvider(request)
+      })
+    } })
+    const { token, owner } = try sessionMailCaller("mail-generation")(cloud, start)
+    const headers = { authorization: `Bearer ${token}` }
+    const connectionId = "mail-generation"
+    const subject = "subject-mail-generation"
+    const email = "mail-generation@example.com"
+    const scopes = scopeFor("google.gmail.triage")
+    const refreshToken = try sync(() => seedGrant(google, { subject, email, scopes }))
+    const link = (accessToken: string) => cloud.inside(cloud.store.transaction((tx) => storeGrant(tx, {
+      connectionId, owner, subject, email, grantedScopes: scopes, now: start,
+      tokens: { refreshToken, accessToken, expiresAt: start + 6 * 60_000 },
+    })))
+    const heldRead = <A, E, R>(during: A!E!R) => effect {
+      providerRead = Promise.withResolvers<void>()
+      releaseProvider = Promise.withResolvers<void>()
+      const read = try forkChild(cloud.call("/api/v1/eliza/google/gmail/read?messageId=private-message", { headers }))
+      try timeout(promise(() => providerRead.promise), "5 seconds")
+      try during.pipe(Effect.ensuring(sync(() => releaseProvider.resolve())))
+      return try Fiber.join(read)
+    }
+    const marker = () => sql(cloud, "SELECT linked_at, revision FROM google_connections WHERE key = $1", [connectionId])
+
+    try link("first")
+    const replaced = try heldRead(link("second"))
+    const afterReplacement = (try marker())[0]
+    const refreshed = try heldRead(effect {
+      try sync(() => clock.set(start + 2 * 60_000))
+      try cloud.inside(useGrant(owner, connectionId, "google.gmail.triage"))
+    })
+    const afterRefresh = (try marker())[0]
+    const revoked = try heldRead(cloud.call("/api/v1/eliza/google/disconnect", { headers, json: { grantId: connectionId } }))
+
+    try check(() => {
+      assert.deepStrictEqual([errorOf(replaced), errorOf(revoked)], [[409, "stale_revision"], [409, "stale_revision"]])
+      assert.strictEqual(Number(afterReplacement?.linked_at), start + 1)
+      assert.strictEqual(Number(afterRefresh?.linked_at), start + 1)
+      assert.ok(Number(afterRefresh?.revision) > Number(afterReplacement?.revision))
+      assert.strictEqual(google.tokenCalls, 1)
+      assert.strictEqual(refreshed.status, 200)
+      assert.strictEqual((refreshed.body as { readonly bodyText: string }).bodyText, "Private message body")
+    })
+    }
   }))
 
   it.live("Triage, search and read my mail at the history Google answered, refusing a stale attachment and an oversized body (spec/cloud/services/google/mailRead.md, \"Story: Read my mail through the grant I chose\")", () => scoped(effect {
@@ -2916,6 +3301,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
     const reviewDigest = (prepared.body as OperationAnswer).receipt.reviewDigest
     const again = try operation("", { grantId, requestId, proposal })
     const otherKind = try operation("", { grantId, requestId, proposal: { ...proposal, kind: "archive" } })
+    const protoKind = try operation("", { grantId, requestId: "7f1c2a3b-4d5e-4f60-8a7b-1c2d3e4f5a6c", proposal: { ...proposal, kind: "toString" } })
     const wrongDigest = try operation(`/${requestId}/dispatch`, { grantId, reviewDigest: "0".repeat(64), proposal })
     try check(() => assert.deepStrictEqual(switches.calls, []))
     switches.dropNextReply = true
@@ -2929,6 +3315,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
         prepared: [prepared.status, receiptOf(prepared), (prepared.body as OperationAnswer).review, (prepared.body as OperationAnswer).providerExactlyOnce, (prepared.body as OperationAnswer).version],
         again: [again.status, (again.body as OperationAnswer).receipt.reviewDigest === reviewDigest, receiptOf(again)],
         otherKind: errorOf(otherKind),
+        protoKind: errorOf(protoKind),
         wrongDigest: errorOf(wrongDigest),
         lost: [lost.status, receiptOf(lost)],
         looked: [looked.status, receiptOf(looked), (looked.body as OperationAnswer).receipt.providerResult],
@@ -2940,6 +3327,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
         prepared: [200, ["trash", "prepared", null, false, false], { kind: "trash", messageId: "msg-plan", expectedHistoryId: "1001", from: "ops-ops-trash@example.com" }, false, 1],
         again: [200, true, ["trash", "prepared", null, false, false]],
         otherKind: [409, "idempotency_conflict"],
+        protoKind: [400, "invalid_request"],
         wrongDigest: [409, "stale_revision"],
         lost: [200, ["trash", "outcome-unknown", null, true, false]],
         looked: [200, ["trash", "succeeded", null, true, true], { messageId: "msg-plan", threadId: "thr-plan", labelIds: ["UNREAD", "TRASH"], historyId: "1002" }],
@@ -3261,7 +3649,11 @@ describe("WP8 Managed Google: grant access (spec/cloud/services/google/connectio
     }
   }))
 })
-effect function calendarSetup(email: string) {
+const googleScopeOrigin = "https://www.googleapis.com/auth/"
+const calendarEventsScope = googleScopeOrigin + "calendar.events"
+const calendarListReadScope = googleScopeOrigin + "calendar.calendarlist.readonly"
+
+effect function calendarSetup(email: string, options: { readonly extraScopes?: ReadonlyArray<string>; readonly primaryId?: string; readonly calendarScopes?: ReadonlyArray<string> } = {}) {
   const google = try Effect.try(() => googleFakeState())
   const cloud = try testCloud({ mount: (fakes) => {
     fakes.mount("/google/", mountGoogleToken(google))
@@ -3269,14 +3661,15 @@ effect function calendarSetup(email: string) {
   } })
   const signed = try signedIn(cloud, email)
   const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
-  const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.write")]
+  const scopes = [...scopeFor("google.basic_identity"), ...(options.calendarScopes ?? scopeFor("google.calendar.write")), ...(options.extraScopes ?? ["https://www.googleapis.com/auth/calendar.readonly"])]
+  const primaryId = options.primaryId ?? "own@example.com"
   const refreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-cal", email: "cal@example.com", scopes }))
   const now = try Clock.currentTimeMillis
   try cloud.inside(linkedGrant(cloud, owner, "cal", refreshToken, scopes, now - 1000))
   try Effect.try(() => {
-    seedCalendar(google, { id: "own@example.com", summary: "Own", accessRole: "owner", primary: true, timeZone: "Europe/Berlin" })
+    seedCalendar(google, { id: primaryId, summary: "Own", accessRole: "owner", primary: true, timeZone: "Europe/Berlin" })
     seedCalendar(google, { id: "team@example.com", summary: "Team", accessRole: "reader", timeZone: "UTC" })
-    seedEvent(google, "own@example.com", "standup", { summary: "Standup", start: { dateTime: "2026-12-01T09:00:00Z" }, end: { dateTime: "2026-12-01T09:15:00Z" } })
+    seedEvent(google, primaryId, "standup", { summary: "Standup", start: { dateTime: "2026-12-01T09:00:00Z" }, end: { dateTime: "2026-12-01T09:15:00Z" } })
   })
   return { google, cloud, accountId: signed.user.id, headers: { authorization: `Bearer ${signed.accessToken}` } }
 }
@@ -3290,10 +3683,12 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
   const calendarBase = "/api/v1/eliza/google/calendar"
 
   it.live("Read my calendars, a window of events and one event, refusing a window that is empty or in no time zone (spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\")", () => scoped(effect {
-    const { google, cloud, accountId, headers } = try calendarSetup("calendar-reads@example.com")
+    const { google, cloud, accountId, headers } = try calendarSetup("calendar-reads@example.com", { calendarScopes: [calendarEventsScope] })
     try Effect.try(() => {
       seedCalendar(google, { id: "busy@example.com", summary: "Busy", accessRole: "freeBusyReader", timeZone: "UTC" })
       seedCalendar(google, { id: "plain@example.com", summary: "Plain", timeZone: "UTC" })
+      seedEvent(google, "busy@example.com", "private-busy", { summary: "Private sync", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T11:00:00Z" } })
+      seedEvent(google, "team@example.com", "team-sync", { summary: "Team sync", start: { dateTime: "2026-12-01T13:00:00Z" }, end: { dateTime: "2026-12-01T13:30:00Z" } })
       seedEvent(google, "own@example.com", "standup-moved", {
         summary: "Moved standup", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T10:15:00Z" },
         recurringEventId: "daily-standup", originalStartTime: { dateTime: "2026-12-01T09:00:00Z" },
@@ -3306,6 +3701,8 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     const empty = try cloud.call(`${calendarBase}/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-01T00:00:00Z`, { headers })
     const noZone = try cloud.call(`${calendarBase}/feed?${window}&timeZone=Mars/Olympus`, { headers })
     const busyFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=busy@example.com`, { headers })
+    const busyEvent = try cloud.call(`${calendarBase}/events/private-busy?calendarId=busy@example.com`, { headers })
+    const teamEvent = try cloud.call(`${calendarBase}/events/team-sync?calendarId=team@example.com`, { headers })
     const plainFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=plain@example.com`, { headers })
     const one = try cloud.call(`${calendarBase}/events/standup?expectedAccountId=subject-cal`, { headers })
     const wrongOwner = try cloud.call(`${calendarBase}/feed?${window}&expectedAccountId=subject-other`, { headers })
@@ -3326,7 +3723,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: [feedBody.events[1]?.seriesId, feedBody.events[1]?.metadata.originalStartTime],
         wrongOwner: [wrongOwner, wrongEventOwner].map((reply) => [reply.status, ...calendarRefusal(reply.body)]),
         refused: [reversed.status, empty.status, noZone.status, calendarRefusal(reversed.body)],
-        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), plainFeed.status],
+        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status, teamEvent.status],
         one: [one.status, (one.body as { readonly event: { readonly externalId: string } }).event.externalId],
         missing: [missing.status, calendarRefusal(missing.body)],
         anonymous: anonymous.status
@@ -3342,10 +3739,54 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: ["daily-standup", "2026-12-01T09:00:00Z"],
         wrongOwner: [[403, "access_denied", "google_account_changed", undefined], [403, "access_denied", "google_account_changed", undefined]],
         refused: [400, 400, 400, ["invalid_request", undefined, undefined]],
-        rowAccess: [403, ["access_denied", undefined, undefined], 200],
+        rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200, 200],
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
         anonymous: 401
+      }
+    ))
+  }))
+
+  it.live("List every calendar and read a secondary feed with only the scopes a calendar grant asks for (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\"; spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\"; spec/cloud/services/google/calendar.md, \"Story: Change an event only at the revision I read\")", () => scoped(effect {
+    const { google, cloud, headers } = try calendarSetup("calendar-asked-scopes@example.com", { extraScopes: [] })
+    try Effect.try(() => {
+      seedCalendar(google, { id: "busy@example.com", summary: "Busy", accessRole: "freeBusyReader", timeZone: "UTC" })
+      seedCalendar(google, { id: "plain@example.com", summary: "Plain", timeZone: "UTC" })
+    })
+    const window = "timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z"
+    const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
+    const plainFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=plain@example.com`, { headers })
+    const plainBody = plainFeed.body as { readonly calendarId?: string; readonly events?: ReadonlyArray<unknown> }
+    const event = try Effect.try(() => seedEvent(google, "plain@example.com", "planning", {
+      summary: "Planning", start: { dateTime: "2026-12-01T09:00:00Z" }, end: { dateTime: "2026-12-01T10:00:00Z" }
+    }))
+    const patch = (target: typeof cloud, caller: typeof headers) => target.call(`${calendarBase}/events/planning`, {
+      method: "PATCH", headers: { ...caller, "if-match": event.etag }, json: { calendarId: "plain@example.com", title: "Updated planning" }
+    })
+    const readerUpdate = try patch(cloud, headers)
+    try Effect.try(() => seedCalendar(google, { id: "plain@example.com", summary: "Plain", accessRole: "writer", timeZone: "UTC" }))
+    const writerUpdate = try patch(cloud, headers)
+    const listOnly = try calendarSetup("calendar-list-only@example.com", { calendarScopes: [calendarListReadScope], extraScopes: [] })
+    const listOnlyRead = try listOnly.cloud.call(`${calendarBase}/feed?${window}`, { headers: listOnly.headers })
+    const listOnlyUpdate = try patch(listOnly.cloud, listOnly.headers)
+    const eventsCalled = (calls: typeof google.calls) => calls.filter((call) => call.path.includes("/calendars/"))
+    try check(() => assert.deepStrictEqual(
+      {
+        calendars: [calendars.status, calendars.body],
+        plainFeed: [plainFeed.status, plainBody.calendarId, plainBody.events?.length ?? null],
+        roleUpdate: [readerUpdate.status, calendarRefusal(readerUpdate.body), writerUpdate.status, event.body.summary, eventsCalled(google.calls).filter((call) => call.method === "PATCH").length],
+        listOnly: [listOnlyRead.status, calendarRefusal(listOnlyRead.body), listOnlyUpdate.status, calendarRefusal(listOnlyUpdate.body), eventsCalled(listOnly.google.calls).length]
+      },
+      {
+        calendars: [200, [
+          { calendarId: "own@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Own", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true },
+          { calendarId: "team@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Team", accessRole: "reader", read: true, write: false },
+          { calendarId: "busy@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Busy", accessRole: "freeBusyReader", read: false, write: false },
+          { calendarId: "plain@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Plain", accessRole: "reader", read: true, write: false }
+        ]],
+        plainFeed: [200, "plain@example.com", 0],
+        roleUpdate: [403, ["access_denied", undefined, "not_accepted"], 200, "Updated planning", 1],
+        listOnly: [403, ["access_denied", "capability_missing", undefined], 403, ["access_denied", "capability_missing", "not_accepted"], 0]
       }
     ))
   }))
@@ -3457,6 +3898,57 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
       patches: 0,
       inserts: 2,
       patch: 400,
+    }))
+  }))
+
+  it.live("Serve primary calendar reads and writes with calendar.events alone without failing on calendarList (spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\"; spec/cloud/services/google/calendar.md, \"Story: Change an event only at the revision I read\")", () => scoped(effect {
+    const { google, cloud, headers } = try calendarSetup("calendar-events-only@example.com", { extraScopes: [], primaryId: "cal@example.com", calendarScopes: [calendarEventsScope] })
+    const window = "timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z"
+    const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
+    const feedPrimary = try cloud.call(`${calendarBase}/feed?${window}`, { headers })
+    const feedByEmail = try cloud.call(`${calendarBase}/feed?${window}&calendarId=cal@example.com`, { headers })
+    const feedSecondary = try cloud.call(`${calendarBase}/feed?${window}&calendarId=team@example.com`, { headers })
+    const eventSecondary = try cloud.call(`${calendarBase}/events/standup?calendarId=team@example.com`, { headers })
+    const lunch = { title: "Sync", startAt: "2026-12-01T12:00:00Z", endAt: "2026-12-01T12:30:00Z" }
+    const created = try cloud.call(`${calendarBase}/events`, { method: "POST", headers: { ...headers, "idempotency-key": "events-only-create-01" }, json: lunch })
+    const secondaryWrite = try cloud.call(`${calendarBase}/events`, { method: "POST", headers: { ...headers, "idempotency-key": "events-only-team-01" }, json: { ...lunch, calendarId: "team@example.com" } })
+    try check(() => assert.equal(created.status, 201, JSON.stringify(created.body)))
+    const made = (created.body as { readonly event: { readonly externalId: string; readonly etag: string } }).event
+    const updated = try cloud.call(`${calendarBase}/events/${made.externalId}`, { method: "PATCH", headers: { ...headers, "if-match": made.etag }, json: { title: "Long sync" } })
+    const nextEtag = (updated.body as { readonly event: { readonly etag: string; readonly title: string } }).event.etag
+    const deleted = try cloud.call(`${calendarBase}/events/${made.externalId}`, { method: "DELETE", headers: { ...headers, "if-match": nextEtag } })
+    const calendarListCalls = google.calls.filter((call) => call.path.includes("/users/me/calendarList")).length
+
+    const fallback = try calendarSetup("calendar-403-fallback@example.com")
+    try fallback.cloud.call(`${calendarBase}/events/standup`, { headers: fallback.headers })
+    fallback.google.switches.failNext = { status: 403, body: { error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "insufficientPermissions" }] } } }
+    const fallbackCalendars = try fallback.cloud.call(`${calendarBase}/calendars`, { headers: fallback.headers })
+    fallback.google.switches.failNext = { status: 403, body: { error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "insufficientPermissions" }] } } }
+    const fallbackFeed = try fallback.cloud.call(`${calendarBase}/feed?${window}`, { headers: fallback.headers })
+
+    const eventIds = (body: unknown) => (body as { readonly events?: ReadonlyArray<{ readonly externalId: string }> }).events?.map((event) => event.externalId)
+    try check(() => assert.deepStrictEqual({
+      calendars: [calendars.status, calendars.body],
+      feedPrimary: [feedPrimary.status, eventIds(feedPrimary.body)],
+      feedByEmail: [feedByEmail.status, eventIds(feedByEmail.body)],
+      feedSecondary: [feedSecondary.status, calendarRefusal(feedSecondary.body)],
+      eventSecondary: [eventSecondary.status, calendarRefusal(eventSecondary.body)],
+      secondaryWrite: [secondaryWrite.status, calendarRefusal(secondaryWrite.body)],
+      writes: [created.status, updated.status, (updated.body as { readonly event: { readonly title: string } }).event.title, deleted.status],
+      calendarListCalls,
+      fallbackCalendars: [fallbackCalendars.status, fallbackCalendars.body],
+      fallbackFeed: [fallbackFeed.status, eventIds(fallbackFeed.body)]
+    }, {
+      calendars: [200, [{ calendarId: "primary", accountId: "subject-cal", accountEmail: "cal@example.com", label: "cal@example.com", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true }]],
+      feedPrimary: [200, ["standup"]],
+      feedByEmail: [200, ["standup"]],
+      feedSecondary: [403, ["access_denied", undefined, undefined]],
+      eventSecondary: [403, ["access_denied", undefined, undefined]],
+      secondaryWrite: [403, ["access_denied", undefined, "not_accepted"]],
+      writes: [201, 200, "Long sync", 200],
+      calendarListCalls: 0,
+      fallbackCalendars: [200, [{ calendarId: "primary", accountId: "subject-cal", accountEmail: "cal@example.com", label: "cal@example.com", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true }]],
+      fallbackFeed: [200, ["standup"]]
     }))
   }))
 })
@@ -3712,6 +4204,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const assignedAddress = "user-leaving@gmail.com"
     const assignment = ["grants", "assign", "--email", assignedAddress, "--family", "erase-leaving-assignment"]
     const scheduled = try printed(operator(cloud, assignment))
+    try printed(operator(cloud, ["grants", "complimentary-compute", "--email", assignedAddress]))
     try openAccount(cloud, owner)
     const subscribed = try Effect.try(() => providers.subscribe(catalogPrices[0].priceId))
     const replacement = try Effect.try(() => providers.subscribe(catalogPrices[0].priceId))
@@ -3742,6 +4235,9 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const before = try entitlement()
     const unconfirmed = try printed(operator(cloud, remove))
     try sql(cloud, "UPDATE accounts SET email = $2 WHERE key = $1", [owner.userId, assignedAddress])
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (account_id,provider,provider_subject) VALUES ($1,'email',$2) ON CONFLICT (account_id,provider) DO UPDATE SET provider_subject=EXCLUDED.provider_subject", [owner.userId, assignedAddress])
+    try printed(operator(cloud, ["grants", "complimentary-compute", "--email", assignedAddress]))
+    const assigned = try sql(cloud, "SELECT 1 FROM personal_compute_grants WHERE user_id=$1 AND revoked_at IS NULL", [owner.userId])
     const requested = try printed(operator(cloud, [...remove, "--confirmed-with-owner"]))
     const fenced = try entitlement()
     const status = effect () => (try sql(cloud, "SELECT status, email, phone, name, device_epoch::int FROM accounts WHERE key = $1", [owner.userId]))[0]
@@ -3780,6 +4276,8 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const afterGoogle = try phase()
     const erasing = try sweep()
     const idle = try sweep()
+    const forgotten = try sql(cloud, "SELECT 1 FROM personal_compute_grants WHERE user_id=$1 UNION ALL SELECT 1 FROM complimentary_compute_assignments WHERE claimed_user=$1", [owner.userId])
+    try check(() => assert.deepStrictEqual([assigned.length, forgotten.length], [1,0]))
     const again = try printed(operator(cloud, [...remove, "--confirmed-with-owner"]))
     const erased = try status()
     const scrubbedAssignment = (try sql(cloud, "SELECT disabled, recipient_digest FROM grant_codes WHERE family = 'erase-leaving-assignment'", []))[0]
@@ -4728,17 +5226,20 @@ module node {
       let folder = "INBOX"
       let verifiedSubject = subject
       let revokeDuringConsent: (() => Promise<void>) | undefined
+      let verifiedEmail = email
+      let tokenScopes = scopes
+      let issueRefreshToken = true
       const selectedMessage = "https://gmail.googleapis.com/gmail/v1/users/me/messages/selected-mail"
       const providerFetch: typeof fetch = async (input, init) => {
         const request = new Request(input, init)
         const url = new URL(request.url)
         calls.push(`${request.method} ${url.origin}${url.pathname}`)
         if (url.href === "https://oauth2.googleapis.com/token") {
-          return Response.json({ access_token: "fixture-access", refresh_token: "fixture-refresh", scope: scopes.join(" ") })
+          return Response.json({ access_token: "fixture-access", ...(issueRefreshToken ? { refresh_token: "fixture-refresh" } : {}), scope: tokenScopes.join(" ") })
         }
         if (url.href === "https://openidconnect.googleapis.com/v1/userinfo") {
           await revokeDuringConsent?.()
-          return Response.json({ sub: verifiedSubject, email, email_verified: true })
+          return Response.json({ sub: verifiedSubject, email: verifiedEmail, email_verified: true })
         }
         if (url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") return Response.json({ id: "sent-from-grace" })
         const address = url.origin + url.pathname
@@ -4770,13 +5271,17 @@ module node {
         await grace.fetch(new Request(web + "/api/v1/eliza/google/status", { headers: browser }), env),
       ].map((response) => response.status)
       const preflight = await grace.fetch(new Request(root + "connect/initiate", { method: "OPTIONS", headers: { origin: web, "access-control-request-method": "POST" } }), env)
-      const opened = await grace.fetch(start(browser), env)
-      const { authorizeUrl } = Schema.decodeUnknownSync(Schema.Struct({ authorizeUrl: Schema.String }))(await opened.json())
-      const authorization = new URL(authorizeUrl)
-      const callback = new URL(authorization.searchParams.get("redirect_uri") ?? "")
-      const flow = opened.headers.get("set-cookie")?.split(";", 1)[0]
-      if (!flow) throw new Error("The Google consent flow cookie is absent")
-      const callbackCookie = { cookie: cookie + "; " + flow }
+      const openBrowserConsent = async () => {
+        const opened = await grace.fetch(start(browser), env)
+        const { authorizeUrl } = Schema.decodeUnknownSync(Schema.Struct({ authorizeUrl: Schema.String }))(await opened.json())
+        const authorization = new URL(authorizeUrl)
+        const callback = new URL(authorization.searchParams.get("redirect_uri") ?? "")
+        const flow = opened.headers.get("set-cookie")?.split(";", 1)[0]
+        if (!flow) throw new Error("The Google consent flow cookie is absent")
+        const callbackCookie = { cookie: cookie + "; " + flow }
+        return { opened, authorization, callback, callbackCookie }
+      }
+      const { opened, authorization, callback, callbackCookie } = await openBrowserConsent()
       const denied = await grace.fetch(new Request(callback + "?code=fixture-code&state=wrong", { headers: callbackCookie }), env)
       const beforeConsent = calls.length
       callback.search = new URLSearchParams({ code: "fixture-code", state: authorization.searchParams.get("state") ?? "" }).toString()
@@ -4798,6 +5303,26 @@ module node {
       const trashId = "d00b7b70-fabd-4fb6-a93e-d65759b38ea1"
       const trash = await change("gmail/trash", { operationId: trashId, messageId: "selected-mail", version: "789" })
       const undo = await change("gmail/trash", { operationId: "bcd5b8c0-99f5-4b9d-883e-1a905f1ffd40", messageId: "selected-mail", version: "790", undoOf: trashId })
+      const completeBrowserRetry = async (result: { code: string } | { error: string }) => {
+        const { authorization, callback, callbackCookie } = await openBrowserConsent()
+        callback.search = new URLSearchParams({ ...result, state: authorization.searchParams.get("state") ?? "" }).toString()
+        const response = await grace.fetch(new Request(callback, { headers: callbackCookie }), env)
+        return [response.headers.get("location"), authorization.searchParams.get("prompt")?.split(" ").includes("consent")]
+      }
+      tokenScopes = scopes.filter((scope) => scope === "openid" || scope === "email" || scope.endsWith("/gmail.readonly") || scope.endsWith("/calendar.events.owned"))
+      const partialConsent = await completeBrowserRetry({ code: "partial-code" })
+      const partialLink = await status()
+      const cancelled = await completeBrowserRetry({ error: "access_denied" })
+      tokenScopes = ["openid", "email"]
+      const noAccess = await completeBrowserRetry({ code: "no-access-code" })
+      tokenScopes = scopes
+      issueRefreshToken = false
+      const noRefresh = await completeBrowserRetry({ code: "missing-refresh-code" })
+      issueRefreshToken = true
+      verifiedEmail = "wrong-mailbox@example.test"
+      const wrongMailbox = await completeBrowserRetry({ code: "wrong-mailbox-code" })
+      const afterRefusals = await status()
+      verifiedEmail = email
       const disconnect = (headers: Record<string, string>) => grace.fetch(new Request(root + "disconnect", { method: "POST", headers }), env)
       const disconnected = await disconnect(browser)
       const disconnectedInBrowser = (await status()).connected
@@ -4871,6 +5396,11 @@ module node {
         sent: [...receipts, await receipt.json()].map((body) => Schema.decodeUnknownSync(Schema.Struct({ messageId: Schema.String }))(body).messageId),
         calls: calls.filter((line) => line.endsWith("/messages/send")).length,
         trash: [trash.status, undo.status, folder, version],
+        consentAgain: {
+          partial: partialConsent, replaced: partialLink.connectionId !== linked.connectionId, scopes: partialLink.grantedScopes,
+          cancelled, refused: [noAccess, noRefresh, wrongMailbox],
+          retained: afterRefusals.connectionId === partialLink.connectionId && afterRefusals.grantedScopes.join(" ") === partialLink.grantedScopes.join(" "),
+        },
         disconnected: [disconnected.status, disconnectedInBrowser],
         native: {
           signedIn: [challenge.status, signed.status, key.accountCreated, key.user.id === owner.account.id, acknowledged.status],
@@ -5454,7 +5984,7 @@ it.live('A reviewed link decision stays within the current account and candidate
 }, 30_000)
 
 
-it.live(`Use Grace Google consent on the web and tablet, send once, then disconnect (spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/identity/accounts.md, "A sign-in lands on the account holding its subject, else on the one holding its proven address, else on a new account, and never on an account that is not active"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"; spec/cloud/index.md, "An approved connection grants the owner only the selected reads")`, () => effect {
+it.live(`Use Grace Google consent on the web and tablet, send once, ask for access again, then disconnect (spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/identity/accounts.md, "A sign-in lands on the account holding its subject, else on the one holding its proven address, else on a new account, and never on an account that is not active"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"; spec/cloud/index.md, "An approved connection grants the owner only the selected reads"; spec/cloud/index.md, "Story: Connect Google mail and calendar"; spec/cloud/index.md, "Google sign-in and read access require separate permission")`, () => effect {
   const got = try tryPromise(() => openGraceGoogleConnector())
   try check(() => assert.deepStrictEqual(got, {
     refusals: [403, 403, 401, 401, 404, 404],
@@ -5464,6 +5994,13 @@ it.live(`Use Grace Google consent on the web and tablet, send once, then disconn
     complete: [303, "https://app.example.test/#account"],
     linked: [true, true, "grace-owner@example.test", true, true],
     sent: ["sent-from-grace", "sent-from-grace", "sent-from-grace"], calls: 1,
+    consentAgain: {
+      partial: ["https://app.example.test/#account", true], replaced: true,
+      scopes: ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
+      cancelled: ["https://app.example.test/#account", true],
+      refused: Array.from({ length: 3 }, () => ["https://app.example.test/?googleConnectionError=authorization_failed#account", true]),
+      retained: true,
+    },
     trash: [200, 200, "INBOX", 791], disconnected: [200, false],
     native: {
       signedIn: [200, 200, false, true, 200],

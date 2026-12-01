@@ -14,6 +14,7 @@ export const ANSWER_WITHIN_MS = 10_000;
 const PACKAGE = path.resolve(import.meta.dirname, "../..");
 const SOURCE_TREES = ["android", "aosp", "test/drivers/java"] as const;
 const ADAPTERS = "test/drivers/java";
+const NATIVE_ASK = "ai.eliza.os.agent.NativeAsk";
 const CACHE = path.join(PACKAGE, ".cache", "jvm");
 const ARRANGED = path.join(CACHE, "sources");
 
@@ -251,13 +252,22 @@ function compile(main: string, found: Sources, dependencies: readonly string[], 
   if (adapter === undefined) throw new Error(`no JVM adapter ${main} under ${ADAPTERS}`);
   const tools = androidTools();
   const classpath = [...dependencies, ...(tools.kind === "present" ? [tools.androidJar] : [])];
+  const fallbackRoot = tools.kind === "missing" && main === NATIVE_ASK
+    ? path.join(PACKAGE, "test/fixtures/agent-service")
+    : undefined;
+  const fallbackInputs = fallbackRoot === undefined ? [] : javaFiles(fallbackRoot).sort()
+    .map((file) => ({ file, stamp: fileStamp(file) }));
+  const fixtureHash = createHash("sha256");
+  for (const { file } of fallbackInputs) {
+    fixtureHash.update(path.relative(PACKAGE, file)).update("\0").update(readFileSync(file)).update("\0");
+  }
   const jars = classpath.map(identifyJar);
   const compiler = compilerInputs();
-  const inputs = [...compiler.inputs, ...jars];
+  const inputs = [...compiler.inputs, ...jars, ...fallbackInputs];
   const options = [process.env.JDK_JAVAC_OPTIONS, process.env.JAVA_TOOL_OPTIONS, process.env._JAVA_OPTIONS];
   const external = options.some(Boolean) || process.env.JDK_ALTERNATE_VM
     || Object.entries(process.env).some(([name, value]) => value && (name.endsWith("JAVA_OPTIONS") || /^(LD_|DYLD_)/.test(name)));
-  const key = [compiler.inputs.map((input) => input.stamp), jars.map((jar) => jar.digest), ...options];
+  const key = [compiler.inputs.map((input) => input.stamp), jars.map((jar) => jar.digest), ...options, ...(fallbackRoot === undefined ? [] : [fixtureHash.digest("hex")])];
   const dependencyKey = createHash("sha256").update(JSON.stringify(key)).digest("hex");
   const classes = !external && compiler.stockLauncher && jars.every((jar) => jar.selfContained)
     ? path.join(CACHE, `arranged-sources-v1-${found.digest}-${main}-${dependencyKey}`) : undefined;
@@ -272,7 +282,7 @@ function compile(main: string, found: Sources, dependencies: readonly string[], 
     execFileSync(compiler.command, [
       "--release", "21", "-encoding", "UTF-8", "-nowarn", "-implicit:class", "-d", staging,
       "-classpath", classpath.length ? classpath.join(path.delimiter) : staging,
-      "-sourcepath", roots().join(path.delimiter), adapter,
+      "-sourcepath", (fallbackRoot === undefined ? roots() : [...roots(), fallbackRoot]).join(path.delimiter), adapter,
     ], { stdio: ["ignore", "ignore", "pipe"] });
     assertInputs(inputs);
     published = classes ?? compiledClasses(staging);
@@ -294,7 +304,7 @@ export async function orgJsonAdapterClasspath(main: string, trees?: readonly str
 }
 
 const needsOrgJson = (main: string) =>
-  main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay"
+  main === NATIVE_ASK || main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay"
   || main === "ai.eliza.files.StorageBrowsingCheck" || main === "ai.eliza.files.StorageWatchReplay";
 
 export async function compileAdapters(): Promise<{ readonly compiled: readonly string[]; readonly failed: readonly string[] }> {

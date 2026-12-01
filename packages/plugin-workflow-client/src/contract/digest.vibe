@@ -56,8 +56,24 @@ export function isDigestNotRunStatus(status: unknown): status is DigestNotRunSta
   return typeof status === "string" && (DIGEST_NOT_RUN_STATUSES as readonly string[]).includes(status)
 }
 
-export function digestSourceState(source: { readonly revoked: boolean; readonly expiresAt: string }, now: number): DigestSourceState {
-  const freshness = sourceFreshness(source.revoked, Date.parse(source.expiresAt), now)
+const digestWrittenDay = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
+
+export function parseDigestTimestamp(value: unknown): number {
+  if (typeof value !== "string") return Number.NaN
+  const match = digestWrittenDay.exec(value)
+  if (match !== null) {
+    const month = Number(match[2]) - 1
+    const day = Number(match[3])
+    const written = new Date(Date.UTC(2000 + Number(match[1]) % 400, month, day))
+    if (written.getUTCMonth() !== month || written.getUTCDate() !== day) return Number.NaN
+  }
+  return Date.parse(value)
+}
+
+export function digestSourceState(source: Pick<DigestSourceRecord, "revoked" | "observedAt" | "expiresAt">, now: number): DigestSourceState {
+  const expiresAt = parseDigestTimestamp(source.expiresAt)
+  const valid = Number.isFinite(expiresAt) && Number.isFinite(parseDigestTimestamp(source.observedAt))
+  const freshness = sourceFreshness(source.revoked, valid ? expiresAt : now, now)
   return freshness === "SourceRevoked" ? "revoked" : freshness === "SourceExpired" ? "expired" : "current"
 }
 

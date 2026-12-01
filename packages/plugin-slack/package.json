@@ -3,7 +3,7 @@
   "version": "4.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "description": "Account-scoped Slack Socket Mode and Web API transport.",
+  "description": "Slack bot installation and the owner's own Slack accounts: sign-in, reads, reviewed sends and activity notices.",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
@@ -11,8 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@elizaos/agent-host": "workspace:*",
     "@elizaos/core": "workspace:*",
     "@elizaos/core-node": "workspace:*",
+    "@elizaos/plugin-slack-client": "workspace:*",
     "@slack/bolt": "^5.0.0",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"

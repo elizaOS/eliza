@@ -13,12 +13,11 @@ import {
 } from "../providers/stripe.vibe"
 import { dispatchOnce, receiptOwner, renderProviderKey, replyOf, requestDigest, type ProviderReply } from "../shared/dispatch-once.vibe"
 import { Store, type Tx } from "../store/connection.vibe"
-import { adjustForUpgrade } from "./allowance.vibe"
 import { commandIdOf, idempotencyKeyPattern, readRetainedCommand, refuseRetainedCommandConflict } from "./commands.vibe"
-import { commandAt, insertPlanCommand, lockOrganization, planCommandView, readPlanCommand, savePlanCommand, upgradeTerms, type PlanCommandRecord } from "./plan-command-state.vibe"
+import { commandAt, stepPlanCommand, insertPlanCommand, lockOrganization, planCommandView, readPlanCommand, savePlanCommand, upgradeTerms, type PlanCommandRecord } from "./plan-command-state.vibe"
 import { consumeReviewedPlanQuote, freshOwner, PlanConfirmation, PlanReviewBody, readReviewedPlanQuote, readSubscriptionForConfirmation, reviewPlanChange, type ReviewedPlanQuote } from "./plan-quotes.vibe"
 import { wirePlanKey } from "./plans.vibe"
-import { claimLiveCommand, readSubscription, reconcileSubscription, releaseLiveCommand } from "./subscriptions.vibe"
+import { readSubscription, reconcileSubscription } from "./subscriptions.vibe"
 
 const providerRead = { timeout: 8_000 }
 const commandIdPattern = /^cmd_[0-9a-f]{32}$/
@@ -121,13 +120,7 @@ effect function settleUpgrade(row: PlanCommandRecord, evidence: UpgradeEvidence,
       }, at, { kind: "ReviewedUpgrade", commandId: command.commandId, source: terms.sourcePlanKey, target: terms.targetPlanKey })
       revision = updated.revision
     }
-    const finished = try apply(command, { type: "finish", invoice, resultRevision: revision }, command.receipt.session.owner)
-    for (const action of finished.out) {
-      if (action.tag === "AdjustAllowance") {
-        try adjustForUpgrade(tx, row.organizationId, action.planKey, action.effectiveAt, action.reviewed, at, terms)
-      } else if (action.tag === "ReleaseSlot") try releaseLiveCommand(tx, row.organizationId, action.commandId, at)
-      else throw refused("BillingStateConflict")
-    }
+    const finished = try stepPlanCommand(tx, row.organizationId, command, { type: "finish", invoice, resultRevision: revision }, command.receipt.session.owner, at)
     const settled = { ...current, command: finished.state, origin } satisfies PlanCommandRecord
     try savePlanCommand(tx, settled, at)
     return settled
@@ -193,14 +186,10 @@ effect function confirmUpgrade(authorization: string | undefined, input: PlanCon
     const revision = quoted.expectedRevision
     if (!canConfirm(quoted, by, subscription, "UpgradeCommand", commandId, input.quoteId, revision, "", digest, true))
       throw refused("BillingStateConflict")
-    const started = try apply(quoted, {
+    const started = try stepPlanCommand(tx, own.organizationId, quoted, {
       type: "confirm", sub: subscription, kind: "UpgradeCommand", commandId,
       quoteId: input.quoteId, expectedRevision: revision, attachmentProviderId: "", digest, freshOwner: true
-    }, by)
-    for (const action of started.out) {
-      if (action.tag !== "ClaimSlot") throw refused("BillingStateConflict")
-      try claimLiveCommand(tx, own.organizationId, action.kind, action.commandId, action.expectedRevision, now)
-    }
+    }, by, now)
     const sent = (try apply(started.state, { type: "send", claimToken: started.state.receipt.session.currentClaim }, by)).state
     const row = { organizationId: own.organizationId, command: sent, binding: retained.binding } satisfies PlanCommandRecord
     try insertPlanCommand(tx, row, now)

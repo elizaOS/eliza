@@ -18,6 +18,7 @@ export interface FakeAnswer {
   readonly headers?: Readonly<Record<string, string>>;
   readonly chunks?: ReadonlyArray<string | Uint8Array>;
   readonly hangAfter?: number;
+  readonly afterFirstChunk?: Promise<void>;
   readonly onClose?: (finished: boolean) => void;
 }
 
@@ -52,14 +53,18 @@ async function sendChunks(response: ServerResponse, answer: FakeAnswer, chunks: 
   }));
   response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", ...answer.headers });
   response.flushHeaders();
-  for (const chunk of chunks.slice(0, answer.hangAfter ?? chunks.length)) {
+  for (const [index, chunk] of chunks.slice(0, answer.hangAfter ?? chunks.length).entries()) {
     await new Promise<void>((resolve) => response.write(chunk, () => resolve()));
+    if (index === 0 && answer.afterFirstChunk) {
+      await Promise.race([closed, answer.afterFirstChunk]);
+      if (response.destroyed) return;
+    }
   }
   if (answer.hangAfter === undefined) response.end();
   await closed;
 }
 
-export async function startFakeServer(): Promise<FakeServer> {
+export async function startFakeServer(adjust?: (reply: FakeAnswer) => FakeAnswer): Promise<FakeServer> {
   const mounts: Array<{ prefix: string; handler: FakeHandler }> = [];
   const seen: FakeRequest[] = [];
   const server = createServer((request, response) => {
@@ -70,8 +75,10 @@ export async function startFakeServer(): Promise<FakeServer> {
       seen.push(fake);
       for (const { prefix, handler } of mounts) {
         if (!fake.path.startsWith(prefix)) continue;
-        const answer = await handler({ ...fake, path: fake.path.slice(prefix.length - 1) });
-        if (answer !== undefined) return answer.chunks === undefined ? send(response, answer) : await sendChunks(response, answer, answer.chunks);
+        const reply = await handler({ ...fake, path: fake.path.slice(prefix.length - 1) });
+        if (reply === undefined) continue;
+        const answer = adjust?.(reply) ?? reply;
+        return answer.chunks === undefined ? send(response, answer) : await sendChunks(response, answer, answer.chunks);
       }
       send(response, { status: 404, body: { error: { type: "invalid_request_error", message: `no fake for ${fake.method} ${fake.path}` } } });
     })().catch((cause: unknown) => send(response, { status: 500, body: { error: String(cause) } }));

@@ -3,13 +3,13 @@
 One message in, one reply out. `POST /api/conversations/:id/messages`
 (Root) takes `{text, images?, channelType, metadata?, task?,
 clientMessageId?}` and answers `{text, agentName, messageId, userMessageId,
-actionResults: [{action, data}], taskChoices?, failureKind?, planAction?,
-retryAfterMs?}`. The boundary
+actionResults: [{action, data}], taskChoices?, failureKind?, cloudCode?,
+planAction?, retryAfterMs?, cutOffEffect?, action?}`. The boundary
 checks the body before this machine sees it: `channelType` is `DM` or
 `VOICE_DM`; images follow core's chat-upload limits; `metadata` is a JSON
-object of at most 64 KiB stored with the user message, of which only
-`observation` and `voiceUi` are decoded ([turn context](./turnContext.md))
-and no key grants anything; `clientMessageId` has at most 128 characters;
+object of at most 64 KiB stored with the user message, of which only the
+documented turn-context keys ([turn context](./turnContext.md)) and
+`replyToMessageId` are decoded and no key grants anything; `clientMessageId` has at most 128 characters;
 the optional header `X-ElizaOS-Client-Id` (`[A-Za-z0-9._-]{1,128}`) binds
 view interactions of this turn to one client; `task` goes to the tasks
 module. A conversation is its room ([conversations](./conversations.md)).
@@ -48,13 +48,17 @@ pure def lawAQuoteStaysWithThisConversation(sameRoom: bool, participant: bool, o
 ### A message is refused, joined, replayed or admitted by its key, its room and the backend
 
 A launch without a text backend answers 503 `INFERENCE_UNAVAILABLE` and
-stores nothing. A key whose turn is running joins it and waits; a key
-answered in this process within five minutes replays its reply even while
-the room is busy; a key seen with another body is 409
-`CHAT_IDEMPOTENCY_CONFLICT`. Otherwise a busy room is 429, so a 429 means
-the message was not taken. A stored key whose turn left no reply (it ended
-without one, or a restart cut it) is answered with an empty reply of kind
-`aborted`, written then, and never run again.
+stores nothing. A key whose turn is running joins it and waits, or answers
+409 `CHAT_IDEMPOTENCY_CONFLICT` on another body; a key answered in this
+process within five minutes replays its reply even while the room is busy,
+or answers 409 `CHAT_IDEMPOTENCY_CONFLICT` on another body. Otherwise a
+busy room is 429, so a 429 means the message was not taken; when the room
+is free, a stored key seen with another body is 409
+`CHAT_IDEMPOTENCY_CONFLICT`, and a stored key whose turn left no reply (it
+ended without one, or a restart cut it) is answered with an empty reply of
+kind `aborted`, written then, and never run again. A replay answers the
+reply's whole stored text, however it was stored, and a stored reply whose
+text can no longer be read answers 503 `ASSISTANT_RESPONSE_UNAVAILABLE`.
 
 ```quint
 import binding as B from "../models/binding"
@@ -357,7 +361,8 @@ An `aborted` reply stores `abortCause`, a code naming what ended its turn,
 so a stopped reply can be told from a dropped one afterwards: `stop` for a
 Stop, `client_left` when the client that sent or streams the turn left,
 `runtime` when the runtime ended the turn's work without either, and
-`restart` for a turn a restart cut. Whichever reached the turn first names
+`restart` for a stored unanswered turn recovered without a reply (such as
+after a restart or ending without writing a reply). Whichever reached the turn first names
 it. A Stop's reason is stored with it as `stopReason` when the reason is a
 code: a letter, then at most 63 letters, digits, `_`, `-`, `.` or `:`. A
 `timeout` and every other kind store no cause. The cause is never part of

@@ -6,7 +6,7 @@
 
 ### Interval summaries include only valid observations for the owner and requested time range
 
-Observations use UTC milliseconds. The shell decodes provider samples and normalizes device identities and local day boundaries. Time inside an interval is counted once when samples overlap.
+Observations use UTC milliseconds. The shell decodes provider samples, normalizes device identities and local day boundaries, and orders valid observations by start time before the model counts overlapping time inside an interval once.
 
 ```quint
 type ObservationKind = SleepInterval | ScreenInterval | ActivityInterval

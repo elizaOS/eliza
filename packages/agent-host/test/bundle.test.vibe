@@ -5,7 +5,7 @@ import { admitPayload, buildAgentBundle, BundleManifestUnreadable, BundleRefused
 import { migrations } from "../src/storage/schema.vibe"
 import { AGENT_EXIT_CODES } from "../src/host/launch.vibe"
 import { boot, host, scratch } from "./support/kernel.vibe"
-import { productActionName, productPlugin } from "./support/product-plugin/index.ts"
+import productPlugin, { productActionName } from "./support/product-plugin/index.ts"
 import { hostedFixtureName } from "./support/hosted-fixture/index.ts"
 
 module node {
@@ -32,6 +32,17 @@ module node {
     for (const [name] of fixtureLinks) await rm(path.join(sourceRoot, "node_modules", name), { force: true })
   }
 
+  export async function withBuilderMarker<A>(build: () => Promise<A>): Promise<A> {
+    const prior = process.env.ELIZA_BUNDLE_BUILDER_FIXTURE
+    process.env.ELIZA_BUNDLE_BUILDER_FIXTURE = "present"
+    try {
+      return await build()
+    } finally {
+      if (prior === undefined) delete process.env.ELIZA_BUNDLE_BUILDER_FIXTURE
+      else process.env.ELIZA_BUNDLE_BUILDER_FIXTURE = prior
+    }
+  }
+
   export async function plant(dir: string, files: readonly string[]): Promise<void> {
     for (const file of files) {
       await mkdir(path.dirname(path.join(dir, file)), { recursive: true })
@@ -52,7 +63,7 @@ module node {
     await writeFile(file, `${await readFile(file, "utf8")}\n`)
   }
 }
-import { consumerEntry, consumerEntryFile, linkFixture, listing, plant, sourceCommit, sourceRoot, tamper, unlinkFixture, writeManifest } from node
+import { consumerEntry, consumerEntryFile, linkFixture, listing, plant, sourceCommit, sourceRoot, tamper, unlinkFixture, withBuilderMarker, writeManifest } from node
 
 effect function fixturePackage() {
   return try acquireRelease(host("product package link", () => linkFixture()), () => orDie(host("product package unlink", () => unlinkFixture())))
@@ -117,14 +128,16 @@ it.effect('The payload refuses weights, addons and, without local inference, ver
   })
 })
 
-it.effect(`A consumer entry inside a named source package starts the agent with a host module built over its device service, and the smoke registers that module's action (spec/agent/plugins/bundle.md, "A consumer entry ships only as a named package's code inside the source root, and passes the same load smoke as the generated entry"; spec/agent/plugins/bundle.md, "A host module is named only for a bundled package that is not an agent module, and runs with its entry's services over the resident's platform layer")`, effect () => {
+it.effect(`A consumer entry inside a named source package starts the agent with a host module built over its device service, and the smoke registers that module's action (spec/agent/plugins/bundle.md, "A consumer entry ships only as a named package's code inside the source root, and passes the same load smoke as the generated entry"; spec/agent/plugins/bundle.md, "A host module is named only for a bundled package that is not an agent module, and runs with its entry's services over the resident's platform layer"; spec/agent/plugins/bundle.md, "An excluded package never ships"; spec/agent/plugins/bundle.md, "A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them")`, effect () => {
   try fixturePackage()
   const out = try scratch("bundle-entry-out")
-  const manifest = try host("bundle build with a consumer entry", () =>
-    buildAgentBundle({ plugins: [hostedFixtureName], productPlugin: productPlugin.name, entry: consumerEntry, outDir: out.path, sourceCommit, sourceRoot }))
+  const manifest = try host("bundle build with a consumer entry", () => withBuilderMarker(() =>
+    buildAgentBundle({ plugins: [hostedFixtureName], productPlugin: productPlugin.name, entry: consumerEntry, outDir: out.path, sourceCommit, sourceRoot })))
   try Effect.try(() => {
     assert.deepStrictEqual({ plugins: manifest.plugins, productPlugin: manifest.productPlugin }, { plugins: [hostedFixtureName], productPlugin: productPlugin.name })
-    assert.includeMembers(manifest.packages.map(({ name }) => name), [productPlugin.name, hostedFixtureName])
+    const packages = manifest.packages.map(({ name }) => name)
+    assert.includeMembers(packages, [productPlugin.name, hostedFixtureName])
+    assert.notInclude(packages, "encoding")
     assert.includeDeepMembers([...manifest.actions], [{ name: "HOSTED_SOCKET" }, { name: productActionName }])
   })
 }, 1_500_000)

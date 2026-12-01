@@ -181,9 +181,10 @@ pure def alwaysACredentialExistsExactlyOnceExchanged(g: Grant): bool = hasCreden
 
 ### Until the acknowledgement, the sealed copy is the only way a key is answered again, and nothing mints a second key
 
-Only the first exchange or the native sign-in mints the key and seals it; a
-repeated exchange answers from the copy and changes nothing; the
-acknowledgement or the grant lapsing erases it. So an acknowledged key is
+Only the first exchange, the native sign-in, or a renewal mints the key
+and seals it; a repeated exchange or repeated renewal answers from the copy
+and changes nothing; the acknowledgement, the grant lapsing, or cancelling
+a legacy successor erases it. So an acknowledged key is
 never revealed again, and a credential keeps its id.
 
 ```quint
@@ -198,9 +199,9 @@ pure def sometimesAwaitingAcknowledgement(g: Grant): bool = g.phase == Exchanged
 ### A key becomes usable only when acknowledged before its code's deadline, and then lives the client's key lifetime
 
 The acknowledgement proves the code, verifier, credential id and key
-(`proofMatches`), names the client of its grant, makes the lease offered
-with the key live, and answers `{status: "acknowledged", credentialId,
-expiresAt, scopes}`; a repeated one with the
+(`proofMatches`), names the client of its grant, activates the lease offered
+with a non-renewal grant (or supersedes the predecessor for a renewal), and
+answers `{status: "acknowledged", credentialId, expiresAt, scopes}`; a repeated one with the
 right proof while the key is live answers the same and changes nothing. A
 wrong proof is `401 credential_proof_invalid`. A key not acknowledged in time
 is never usable.

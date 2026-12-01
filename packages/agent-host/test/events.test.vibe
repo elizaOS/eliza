@@ -185,6 +185,15 @@ it.live(`Hear conversation, view, transcript and notice events over the socket, 
   const noticesHeard = try Effect.try(() => heardCount(chat, "conversation", "system-notice"))
 
   try Effect.sync(() => { chat.close(); voice.close() })
+  const modules = try events(agent, ["module"])
+  try host("module subscribed", () => subscribed(modules))
+  try Effect.try(() => {
+    probe.interact("conversation", { marker: "spoofed-conversation" })
+    probe.interact("notes:state", { marker: "notes-changed" })
+  })
+  const moduleEvent = try host("module event", () => nextEvent(modules, "module", "notes-changed"))
+  const spoofed = try Effect.try(() => heardCount(modules, "module", "spoofed-conversation"))
+  try Effect.sync(() => modules.close())
   const storedBefore = try host("stored notices", () => within(30_000, "first stored notice", storedBeyond(runtime, 0)))
   try Effect.try(() => failRepeatedly(runtime, 3))
   const storedAfter = try host("stored notices after", () => within(30_000, "stored notice", storedBeyond(runtime, storedBefore)))
@@ -212,6 +221,7 @@ it.live(`Hear conversation, view, transcript and notice events over the socket, 
     assert.strictEqual(strayed, 0)
     assert.deepStrictEqual(published, [true, false])
     assert.strictEqual(transcript?.stream, "voice-transcript")
+    assert.deepStrictEqual({ stream: moduleEvent?.stream, payload: moduleEvent?.payload, spoofed }, { stream: "module", payload: { stream: "notes:state", payload: { marker: "notes-changed" } }, spoofed: 0 })
     assert.strictEqual(notice?.stream, "conversation")
     assert.strictEqual(noticesHeard, 1)
     assert.isAtLeast(storedBefore, 1)

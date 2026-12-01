@@ -1,0 +1,68 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import { clockLabelAdmitted } from "../gen/agent__deviceActions__operations.effect.vibe"
+import { cityById } from "./cities.vibe"
+import { decodeState as decodeAlarms, type Alarms } from "../gen/clock__alarms.effect.vibe"
+import { decodeState as decodeTimers, type Timers } from "../gen/clock__timers.effect.vibe"
+import { decodeState as decodeWorld, type WorldClock } from "../gen/clock__world.effect.vibe"
+
+const Id = Schema.Int.check(Schema.isGreaterThan(0))
+const hasControl = (text: string) => [...text].some((character) => { const code = character.charCodeAt(0); return code < 32 || code === 127 })
+export const ClockLabel = Schema.String.check(Schema.makeFilter((label: string) => clockLabelAdmitted(label.length, hasControl(label))))
+export const ClockSound = Schema.Literals(["Radar", "Chime", "Pulse", "Gentle", "Classic"])
+
+const wall = {
+  hour: Schema.Int, minute: Schema.Int, daysMask: Schema.Int, snoozeMinutes: Schema.Int,
+  vibrate: Schema.Boolean, label: ClockLabel, sound: ClockSound,
+}
+const target = { id: Id }
+
+export const AlarmIntent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("create"), ...wall }),
+  Schema.Struct({ type: Schema.Literal("update"), ...target, ...wall }),
+  Schema.Struct({ type: Schema.Literal("toggle"), ...target, on: Schema.Boolean }),
+  Schema.Struct({ type: Schema.Literals(["requestDelete", "snooze", "dismiss", "ackMissed"]), ...target }),
+  Schema.Struct({ type: Schema.Literal("undoDelete") }),
+])
+export type AlarmIntent = typeof AlarmIntent.Type
+
+export const TimerIntent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("create"), durationMs: Schema.Int, autoStart: Schema.Boolean, label: ClockLabel }),
+  Schema.Struct({ type: Schema.Literal("addTime"), ...target, deltaMs: Schema.Int }),
+  Schema.Struct({ type: Schema.Literals(["start", "pause", "resume", "dismiss", "reset", "remove"]), ...target }),
+])
+export type TimerIntent = typeof TimerIntent.Type
+
+const CatalogCity = Schema.Int.check(Schema.makeFilter((id: number) => cityById(id) !== undefined))
+
+export schema WorldIntent =
+  | { readonly type: "addCity" | "removeCity"; readonly cityId: CatalogCity }
+  | { readonly type: "moveCity"; readonly cityId: CatalogCity; readonly onto: CatalogCity; readonly behind: boolean }
+
+export interface ClockSnapshot {
+  readonly now: number
+  readonly zone: string
+  readonly alarms: Alarms
+  readonly timers: Timers
+  readonly world: WorldClock
+}
+
+schema SnapshotFrame {
+  readonly now: Schema.Int
+  readonly zone: string
+  readonly alarms: Schema.Unknown
+  readonly timers: Schema.Unknown
+  readonly world: Schema.Unknown
+}
+
+export error ClockSnapshotUnreadable { reason: string }
+
+export effect function decodeSnapshot(body: unknown) {
+  const frame = Schema.decodeUnknownEffect(SnapshotFrame)(body) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "frame" }) }
+  return {
+    now: frame.now,
+    zone: frame.zone,
+    alarms: decodeAlarms(frame.alarms) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "alarms" }) },
+    timers: decodeTimers(frame.timers) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "timers" }) },
+    world: decodeWorld(frame.world) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "world" }) },
+  } satisfies ClockSnapshot
+}

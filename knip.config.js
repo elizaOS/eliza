@@ -5,6 +5,7 @@
 //   ignoreIssues server.vibe exports        AGENTS is used in its own file, in a body ignoreExportsUsedInFile cannot see
 //   ignoreIssues sse.ts, relay-frames.ts exports  verified //@ modules whose laws and helpers the proof stage reads, not another module
 //   ignoreIssues assistant host.vibe exports  RecordUnreadable is thrown only in its own file, yet the declarations of the exported reads must name it
+//   ignoreIssues clock adopt.vibe exports  ClockEarlierUnreadable is thrown only in its own file, yet the declarations of the keeper's exported reads must name it
 //   root lemmascript                       run as an executable by vibestack/prove.ts
 //   root @vitest/browser                    loaded by Vitest's browser mode, beside @vitest/browser-playwright
 //   root @repo/design-system                read as files by vibestack/design/test/design.test.ts
@@ -29,7 +30,7 @@ export default {
     "packages/cloud/src/services/sse.ts": ["exports"],
     "packages/cloud/src/client/relay-frames.ts": ["exports"],
     "packages/plugin-assistant/src/host.vibe": ["exports"],
-    "packages/agent-host/test/support/product-plugin/entry.ts": ["unlisted"],
+    "packages/plugin-clock/src/adopt.vibe": ["exports"],
     "packages/plugin-agent-orchestrator/src/index.vibe": ["duplicates"],
     "packages/plugin-anthropic/src/index.vibe": ["duplicates"],
     "packages/plugin-coding-tools/src/index.vibe": ["duplicates"],
@@ -149,6 +150,7 @@ export default {
       ]
     },
     "packages/cloud-worker": {
+      "ignoreBinaries": ["redis-server"],
       "entry": [
         "alchemy.run.ts",
         "deploy/**/*.ts",
@@ -198,17 +200,24 @@ export default {
         "@effect/platform-node-shared"
       ]
     },
+    "packages/agent-host/test/support/product-plugin": {
+      "entry": ["entry.ts"]
+    },
+    "packages/agent-host/test/support/hosted-fixture": {},
     "packages/plugin-assistant": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-calendar-client": {
-      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+      "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-inbox-client": {
+      "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-telegram-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-maps-client": {
-      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+      "entry": ["gen/maps__screen{,__credits}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-network": {
       "ignoreDependencies": ["@mockoon/cli"]
@@ -242,6 +251,7 @@ export default {
     },
     "packages/os-bridges": {
       "entry": [
+        "gen/os__launcherUpdate{,__page}.react.ts",
         "test/**/*.test.{ts,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"
       ],

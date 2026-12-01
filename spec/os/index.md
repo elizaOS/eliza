@@ -34,6 +34,7 @@ of them.
 | Android host build | [Android host profile](./build/androidHost.md), [Source integrity](./build/sourceIntegrity.md), [runtime payload](./build/runtimePayload.md), [Android build and APK publication](./build/androidBuild.md) |
 | Updates | [System updater](./update/updater.md), [operator update by cable](./update/operator.md) |
 | App updates | [Trust and publication authorization](./appUpdate/admission.md), [installation journal](./appUpdate/install.md), [update health](./appUpdate/health.md), [update policy](./appUpdate/policy.md) |
+| Launcher self-update | [Launcher updates](./launcherUpdate/index.md): the channel read, the offer and automatic installs; [page](./launcherUpdate/page.md): a page during an activation |
 | Voice | [Listening indicator lease](./voice/indicatorLease.md), [invocation](./voice/invocation.md), [microphone](./voice/microphone.md), [speech output](./voice/speechOutput.md), [wake listener](./voice/listener.md), [cloud speech](./voice/cloudSpeech.md), [live capture](./voice/liveCapture.md) |
 
 ## Story: Sign in with a saved password in the private browser

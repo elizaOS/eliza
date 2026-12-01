@@ -6,13 +6,12 @@ import { goalStanding, listGoals } from "./goals.vibe"
 import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
 import { liveReminders, reminderDueWithin, reminderWhen, remindersDoneSince } from "./reminders.vibe"
 import { listRoutines, routineTimes } from "./routines.vibe"
-import { civilDate, localMinutes, longDate, wallText, zonedInstant } from "./time.vibe"
+import { civilDate, dayStart, localMinutes, longDate, nextDate, wallText } from "./time.vibe"
 import { forTheOwner } from "./replies.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
 
 const briefActionName = "BRIEF"
-const dayMs = 86_400_000
 const asks = { compose_morning: "AskedMorning", compose_evening: "AskedEvening", compose_weekly: "AskedWeekly" } as const satisfies Record<string, BriefAsked>
 const periods = { today: "PeriodToday", tomorrow: "PeriodTomorrow", this_week: "PeriodThisWeek" } as const satisfies Record<string, BriefPeriod>
 const kindWords: Readonly<Record<BriefKind, string>> = { MorningBrief: "morning", EveningBrief: "evening", WeeklyBrief: "weekly" }
@@ -28,14 +27,19 @@ const askedIn = (action: unknown): BriefAsked =>
 const periodAsked = (period: unknown): BriefPeriod =>
   typeof period === "string" && Object.hasOwn(periods, period) ? periods[period as keyof typeof periods] : "PeriodUnstated"
 
-const nextDate = (date: string, days: number) => civilDate(Date.parse(`${date}T12:00:00Z`) + days * dayMs, "UTC")
+error BriefDayHasNoStart { date: string; zone: string }
 
-function daysOf(period: BriefPeriod, now: number, zone: string): { readonly from: string; readonly startAt: number; readonly endAt: number } {
+effect function startOfDay(date: string, zone: string) {
+  const at = dayStart(date, zone)
+  if (at === undefined) throw new BriefDayHasNoStart({ date, zone })
+  return at
+}
+
+effect function daysOf(period: BriefPeriod, now: number, zone: string) {
   const today = civilDate(now, zone)
   const from = period === "PeriodTomorrow" ? nextDate(today, 1) : today
   const until = nextDate(from, period === "PeriodThisWeek" ? 7 : 1)
-  const midnight = (date: string) => zonedInstant(date, "00:00", zone) ?? Date.parse(`${date}T00:00:00Z`)
-  return { from, startAt: midnight(from), endAt: midnight(until) }
+  return { from, startAt: try startOfDay(from, zone), endAt: try startOfDay(until, zone) } as const
 }
 
 const decodeHidden = Schema.decodeUnknownOption(Schema.Struct({ sections: Schema.Array(Schema.Literals(sectionNames)) }))
@@ -49,9 +53,9 @@ const unchecked = (title: string) => `# ${title}\nThis could not be read; say it
 const listed = (title: string, empty: string, lines: readonly string[]) => lines.length === 0 ? `# ${title}\n${empty}` : [`# ${title}`, ...lines].join("\n")
 
 effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zone: string) {
-  const { startAt, endAt } = daysOf(covers, now, zone)
-  const todayStart = daysOf("PeriodToday", now, zone).startAt
-  const hidden = hiddenSections() catch () => new Set<Section>()
+  const { startAt, endAt } = try daysOf(covers, now, zone)
+  const todayStart = (try daysOf("PeriodToday", now, zone)).startAt
+  const hidden = try hiddenSections()
   const events = (try Calendar).events(startAt, endAt) catch () => undefined
   const list = currentTodos() catch () => undefined
   const goals = listGoals() catch () => undefined
@@ -73,15 +77,18 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   }
   const today = (at: number | undefined) => at !== undefined && at >= todayStart && at <= now
   const recap = [
-    ...(list === undefined ? ["- To-dos: could not be read; say they were not checked."] : list.todos.filter((todo) => todo.todoStatus === "TodoCompleted" && today(todo.completedAt)).map((todo) => `- To-do done: ${todo.content}`)),
-    ...(routines === undefined ? ["- Routines: could not be read; say they were not checked."] : routines.flatMap((routine) => routine.done.filter(today).map((at) => `- Routine done: ${routine.title}, ${timeOf(at)}`))),
-    ...(remindersDone === undefined ? ["- Reminders: could not be read; say they were not checked."] : remindersDone.map(({ title, at }) => `- Reminder done: ${title}, ${timeOf(at)}`)),
-    ...(goals === undefined ? ["- Goal check-ins: could not be read; say they were not checked."]
+    ...(hidden.has("todos") ? [] : list === undefined ? ["- To-dos: could not be read; say they were not checked."] : list.todos.filter((todo) => todo.todoStatus === "TodoCompleted" && today(todo.completedAt)).map((todo) => `- To-do done: ${todo.content}`)),
+    ...(hidden.has("routines") ? [] : routines === undefined ? ["- Routines: could not be read; say they were not checked."] : routines.flatMap((routine) => routine.done.filter(today).map((at) => `- Routine done: ${routine.title}, ${timeOf(at)}`))),
+    ...(hidden.has("reminders") ? [] : remindersDone === undefined ? ["- Reminders: could not be read; say they were not checked."] : remindersDone.map(({ title, at }) => `- Reminder done: ${title}, ${timeOf(at)}`)),
+    ...(hidden.has("goals") ? [] : goals === undefined ? ["- Goal check-ins: could not be read; say they were not checked."]
       : goals.flatMap(({ record }) => record.log.filter((entry) => today(entry.at)).map(({ progress, note }) => `- Goal check-in: ${record.title}, ${progress.replace("_", " ")}${note === "" ? "" : ` (${note})`}`))),
   ]
+  const recapSections = ["todos", "routines", "reminders", "goals"] as const
+  const visibleRecapCount = recapSections.filter((name) => !hidden.has(name)).length
+  const emptyRecap = visibleRecapCount === recapSections.length ? "Nothing was marked done today." : "Nothing was marked done today in the sections shown."
   return [
     ...sectionNames.filter((name) => !hidden.has(name)).map((name) => sections[name]),
-    ...(recapsTheDay(kind) ? [listed("Done today", "Nothing was marked done today.", recap)] : []),
+    ...(recapsTheDay(kind) && visibleRecapCount > 0 ? [listed("Done today", emptyRecap, recap)] : []),
   ]
 }
 
@@ -90,12 +97,12 @@ export effect function composeBrief(action: unknown, period: unknown) {
   const zone = try ownerClockAt(now)
   const kind = briefKind(askedIn(action), localMinutes(now, zone) % 1440)
   const covers = briefPeriod(kind, periodAsked(period))
-  const { from } = daysOf(covers, now, zone)
+  const { from } = try daysOf(covers, now, zone)
   const days = covers === "PeriodThisWeek" ? `the week from ${longDate(from)}` : `${periodWords[covers]}, ${longDate(from)}`
   const facts = try briefFacts(kind, covers, now, zone)
   const system = [
     `Write the owner's ${kindWords[kind]} brief for ${days}, on ${zone} time, to them directly in plain conversational language.`,
-    "Use only the facts given and name nothing they do not hold. For an evening brief, start with what was done today.",
+    "Use only the facts given and name nothing they do not hold. If the facts include a Done today section, start there.",
     "A section that could not be read was not checked: say so in one short clause and tell the rest. Do not mention sections that are not given.",
   ].join("\n")
   const data = { kind: kindWords[kind], period: periodWords[covers], zone }
@@ -105,14 +112,15 @@ export effect function composeBrief(action: unknown, period: unknown) {
 }
 
 export effect function recalibrateBrief(op: "recalibrate" | "reset_recalibration", section: unknown) {
-  const hidden = try hiddenSections()
   if (op === "reset_recalibration") {
+    const previous = hiddenSections() catch () => undefined
     try writeRecord(hiddenKey, { sections: [] })
-    return { success: true, text: hidden.size === 0 ? "Your briefs already include everything." : "Your briefs include every section again.", data: { hidden: [] } } satisfies ActionResult
+    return { success: true, text: previous?.size === 0 ? "Your briefs already include everything." : "Your briefs include every section again.", data: { hidden: [] } } satisfies ActionResult
   }
   if (!isSection(section)) {
     return { success: false, text: `Say which part to leave out of your briefs: ${sectionNames.join(", ")}.`, data: { outcome: "BRIEF_SECTION_INVALID" } } satisfies ActionResult
   }
+  const hidden = try hiddenSections()
   const sections = [...new Set([...hidden, section])]
   try writeRecord(hiddenKey, { sections })
   return { success: true, text: `Your briefs leave out ${section} until you ask for it back.`, data: { hidden: sections } } satisfies ActionResult

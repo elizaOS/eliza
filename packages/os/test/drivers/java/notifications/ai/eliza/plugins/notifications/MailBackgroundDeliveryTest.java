@@ -1,4 +1,4 @@
-// spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A mail or calendar route is sent only with the lease, never with the device key"
+// spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"; spec/os/signIn/cloudRequests.md, "A Mail route is sent only with the lease, never with the device key"
 package ai.eliza.plugins.notifications;
 
 import java.nio.charset.StandardCharsets;

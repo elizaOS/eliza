@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { activityLabel, parseLaunch, startAgent } from "@elizaos/agent-host"
-import { computeNextCronRunAtMs, ContextRegistry, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
+import { assertModelOutputComplete, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
@@ -25,6 +25,7 @@ module node {
   import { mkdtemp, mkdir, readdir, realpath, rm, writeFile, chmod } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
+  import { vi } from "vitest"
   import type { LocalRoute } from "@elizaos/agent-host"
   import type { WorkflowSql } from "../src/index.vibe"
 
@@ -139,8 +140,34 @@ module node {
     }
     return { status: 404, body: { error: "No route" } }
   }
+
+  export async function publishDigestSourcesAt(routes: readonly LocalRoute[], time: number, invalid: object, valid: object,
+    historical: readonly { readonly id: string; readonly revision: string; readonly submitted: object }[]) {
+    const path = "/api/workflow/hosted/sources"
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(time)
+      const refused = await call(routes, path, invalid)
+      const saved = await call(routes, path, valid)
+      const replayed = await call(routes, path, valid)
+      const historicalStatuses: number[][] = []
+      for (const source of historical) {
+        const replay = await call(routes, path, source.submitted)
+        const loop = await call(routes, "/api/workflow/hosted/loops", { mutationId: `${source.id}-loop`, confirmed: true, spec: {
+          version: 1, template: "morning", sourceId: source.id, sourceRevision: source.revision, timeZone: "UTC", localTime: "06:00", enabled: true,
+        } })
+        const dossier = await call(routes, "/api/workflow/hosted/dossier", { mutationId: `${source.id}-dossier`, confirmed: true,
+          sourceId: source.id, sourceRevision: source.revision })
+        historicalStatuses.push([replay.status, loop.status, dossier.status])
+      }
+      const listed = await call(routes, path, undefined)
+      return { refused, saved, replayed, listed, historicalStatuses }
+    } finally {
+      vi.useRealTimers()
+    }
+  }
 }
-import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
+import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
 
 const owner = "owner"
 const device = { installationId: "phone-1", enrollmentId: "enrollment-1" }
@@ -154,7 +181,7 @@ interface Phone {
   notes: readonly { readonly id: string; readonly title: string; readonly text: string }[]
 }
 
-effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string, opts?: WorkflowDraftOptions) => string | undefined; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly earlier?: EarlierStore } = {}) {
+effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string, opts?: WorkflowDraftOptions) => string | undefined; readonly providerDraft?: WorkflowHost["draft"]; readonly providerDraftWithUsage?: WorkflowHost["draftWithUsage"]; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly earlier?: EarlierStore } = {}) {
   const db = try acquireRelease(promise(() => openDatabase()), (opened) => promise(() => opened.close()))
   const earlier = options.earlier
   if (earlier !== undefined) try promise(() => writeEarlierStore(db.sql as WorkflowSql, earlier))
@@ -174,10 +201,11 @@ effect function harness(options: { readonly phone?: Phone; readonly draft?: (pro
   const draft = options.draft
   const host: WorkflowHost = {
     sql: db.sql as WorkflowSql, owner, agentId: "agent", origin: "agent:test", worker: options.worker ?? try inProcessWorkerPort(), device: port,
-    draft: draft === undefined ? undefined : (prompt, opts) => Effect.suspend(() => {
+    draft: options.providerDraft ?? (draft === undefined ? undefined : (prompt, opts) => Effect.suspend(() => {
       const text = draft(prompt, opts)
       return text === undefined ? Effect.never : succeed(text)
-    }), nativeDigests: options.native, google: options.google,
+    })), ...(options.providerDraftWithUsage === undefined ? {} : { draftWithUsage: options.providerDraftWithUsage }),
+    nativeDigests: options.native, google: options.google,
     notify: (notice) => sync(() => { notices.push(notice) }),
     scheduler: {
       set: (key, dueAt, metadata) => sync(() => { wakeups.set(key, { dueAt, metadata }) }),
@@ -381,6 +409,32 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
   const back = try rig.client.detail(receipt.workflowId)
   try check(() => assert.deepStrictEqual([back.removed, back.active, back.versionId], [false, false, restored.versionId]))
   try check(() => assert.deepStrictEqual(phone.performed, []))
+
+  const readGeneratedReceipt = Schema.decodeUnknownEffect(Schema.Struct({ receipt: Schema.Struct({ workflowId: Schema.String, versionId: Schema.String }) }))
+  const first = (try readGeneratedReceipt(try rig.request("/api/workflow/workflows", {
+    name: "Generated note", description: "v1", source: generatedSource, mutationId: "12121212-1212-4121-8121-121212121212",
+  }))).receipt
+  const original = try rig.client.generatedSource(first.workflowId)
+  const second = (try readGeneratedReceipt(try rig.request(`/api/workflow/workflows/${first.workflowId}`, {
+    name: "Generated note", description: "v2", source: generatedSource.replace("() => 2", "() => 3"),
+    mutationId: "23232323-2323-4232-8232-232323232323", expectedVersionId: first.versionId,
+  }))).receipt
+  const retired = try rig.client.lifecycle(first.workflowId, second.versionId, "remove", () => succeed(undefined))
+  const removedSource = try rig.client.generatedSource(first.workflowId)
+  const removedHistory = try rig.client.revisions(first.workflowId)
+  const refusedRevision = try Effect.flip(rig.client.restoreRevision(first.workflowId, first.versionId))
+  const untouched = try rig.client.detail(first.workflowId)
+  const currentSource = try rig.client.generatedSource(first.workflowId)
+  const currentHistory = try rig.client.revisions(first.workflowId)
+  try check(() => assert.deepStrictEqual({
+    refusal: refusedRevision._tag === "WorkflowHttpError" ? [refusedRevision.status, refusedRevision.code] : [],
+    removed: untouched.removed, version: untouched.versionId, source: currentSource, history: currentHistory,
+  }, { refusal: [409, "WORKFLOW_GENERATED_NOT_APPLIED"], removed: true, version: retired.versionId, source: removedSource, history: removedHistory }))
+  try rig.client.lifecycle(first.workflowId, retired.versionId, "restore", () => succeed(undefined))
+  const restoredRevision = try rig.client.restoreRevision(first.workflowId, first.versionId)
+  const restoredSource = try rig.client.generatedSource(first.workflowId)
+  try check(() => assert.deepStrictEqual([restoredRevision.removed, restoredRevision.active, restoredSource.sourceDigest],
+    [false, false, original.sourceDigest]))
 })
 
 it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")`, effect () => {
@@ -633,9 +687,11 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
       calendarFeed: () => Promise.resolve({ calendarId: "work@example.com", events: [], syncedAt: new Date().toISOString() }),
     } as unknown as ManagedGoogleReads
     const reads: string[] = []
+    const nativeExpiries: number[] = []
     let held: { readonly granting: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> } | undefined
     const native: WorkflowNativeDigests = {
-      grant: () => effect {
+      grant: (_selection, expiresAt) => effect {
+        nativeExpiries.push(expiresAt)
         const gate = held
         if (gate !== undefined) {
           try Deferred.succeed(gate.granting, undefined)
@@ -647,6 +703,45 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
     }
     const rig = try harness({ google, native, draft: (prompt) => { prompts.push(prompt); return "Your morning brief" } })
     const protocol = hostedDigestProtocol(rig.request)
+    const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
+    const legacyWindow = { observedAt: "2026-03-02t11:00+0000", expiresAt: "Thu, 05 Mar 2026 12:00:00 GMT" }
+    const legacySource = { id: "phone-legacy", kind: "tasks", label: "Earlier phone source", ...legacyWindow, live: phoneLive, confirmed: true }
+    const earlierSources = [
+      { id: "phone-before-update", observedAt: "2026-03-02T11:00:00.000Z", expiresAt: "2026-02-30T13:00:00.000Z" },
+      { id: "phone-before-update-observed", observedAt: "2026-02-30T11:00:00.000Z", expiresAt: "2026-03-05T12:00:00.000Z" },
+    ]
+    const historical: { id: string; revision: string; submitted: object }[] = []
+    for (const earlierSource of earlierSources) {
+      const { id, observedAt, expiresAt } = earlierSource
+      const fields = { id, kind: "tasks", label: "Previously stored phone source",
+        text: "Fresh selected-account read is resolved only at the scheduled occurrence.", live: phoneLive, observedAt, expiresAt }
+      const { text: _text, ...source } = fields
+      const revision = try workflowSha(fields)
+      const row = { ...fields, revision, revoked: false }
+      try promise(() => rig.host.sql.transaction((db) => db.query("INSERT INTO workflow_digest_sources (owner, id, data) VALUES ($1, $2, $3::jsonb)",
+        [owner, source.id, JSON.stringify(row)])))
+      historical.push({ id: source.id, revision, submitted: { ...source, confirmed: true } })
+    }
+    const attempted = try promise(() => publishDigestSourcesAt(rig.routes, Date.parse("2026-03-02T12:00:00.000Z"),
+      { ...legacySource, id: "phone-impossible", observedAt: "2026-02-30T11:00:00.000Z" }, legacySource, historical))
+    try check(() => {
+      const listed = Schema.decodeUnknownSync(Schema.Struct({ sources: Schema.Array(Schema.Struct({
+        id: Schema.String, observedAt: Schema.String, expiresAt: Schema.String,
+      })) }))(attempted.listed.body)
+      assert.deepStrictEqual(attempted.replayed.body, attempted.saved.body)
+      assert.deepStrictEqual({
+        refusals: [attempted.refused.status, attempted.refused.body], accepted: attempted.saved.status,
+        replay: attempted.replayed.status,
+        historical: attempted.historicalStatuses,
+        stored: listed.sources, nativeExpiries,
+      }, {
+        refusals: [400, { error: "Source must have a valid explicit freshness window of at most seven days",
+          code: "HOSTED_SOURCE_NOT_SAVED", mutationId: "phone-impossible" }], accepted: 200,
+        replay: 200, historical: [[200, 409, 409], [200, 409, 409]],
+        stored: [...earlierSources, { id: legacySource.id, ...legacyWindow }],
+        nativeExpiries: [Date.parse(legacyWindow.expiresAt)],
+      })
+    })
     const [account] = try protocol.liveAccounts()
     const calendars = try protocol.liveCalendars(account)
     try check(() => assert.deepStrictEqual([account.kinds, calendars.calendars.map((calendar) => calendar.calendarId)], [["email", "calendar"], ["work@example.com"]]))
@@ -666,7 +761,6 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
     const results = try inbox.sync(protocol, 1)
     try check(() => assert.deepStrictEqual([done.status, results.map((result) => result.status), prompts.some((prompt) => prompt.includes("live_selected_google_read") && prompt.includes("Release"))], ["finished", ["finished"], true], done.error))
 
-    const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
     const phoneSaved = try protocol.mutate("sources", { id: "phone-1", kind: "tasks", label: "Tasks", observedAt: new Date(Date.now() - 1000).toISOString(), expiresAt, live: phoneLive, confirmed: true })
     const phoneRevision = (phoneSaved.source as { readonly revision: string }).revision
     const evening = try protocol.mutate("loops", { mutationId: "loop-evening", confirmed: true, spec: { version: 1, template: "evening", sourceId: "phone-1", sourceRevision: phoneRevision, timeZone: "UTC", localTime, enabled: true } })
@@ -721,6 +815,14 @@ it.live('Turn on generated code only after review and resume it without repeatin
   const refusedImport = try Effect.flip(rig.request("/api/workflow/workflows", { name: "Leaky", source: `import { readFileSync } from "node:fs"\n${generatedSource}`, mutationId: "33333333-3333-4333-8333-333333333333" }))
   const refusedGlobal = try Effect.flip(rig.request("/api/workflow/workflows", { name: "Exit", source: generatedSource.replace("return { text, signal }", "process.exit(0)"), mutationId: "33333333-3333-4333-8333-333333333334" }))
   try check(() => assert.deepStrictEqual([refusedImport._tag === "WorkflowHttpError" ? refusedImport.status : 0, refusedGlobal._tag === "WorkflowHttpError" ? refusedGlobal.status : 0], [422, 422]))
+  const bypassConst = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassConst", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; const obj = ({} as any)[key] as any; const fnMaker = obj[key] as any; return String((fnMaker(\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999991" }))
+  const bypassLiteral = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassLiteral", source: generatedSource.replace("return { text, signal }", "const obj = ({} as any)[\"constructor\"] as any; return String((obj[\"constructor\"](\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999992" }))
+  const bypassContext = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassContext", source: generatedSource.replace("return { text, signal }", "const key = \"constructor\"; return String(((ctx.compact as any)[key](\"return 1 + 1\") as () => number)())"), mutationId: "99999999-9999-4999-8999-999999999993" }))
+  try check(() => assert.deepStrictEqual(
+  [bypassConst, bypassLiteral, bypassContext].map((refused) => refused._tag === "WorkflowHttpError" ? refused.status : 0),
+  [422, 422, 422]))
+  const legitIndex = (try rig.request("/api/workflow/workflows", { name: "LegitIndex", description: "Indexes", source: generatedSource.replace("return { text, signal }", "const items = [1, 2, 3]; const i = 1; return String(items[i])"), mutationId: "88888888-8888-4888-8888-888888888888" })) as { readonly receipt: { readonly workflowId: string } }
+  try check(() => assert.isString(legitIndex.receipt.workflowId))
   const created = try rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444444" })
   const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
   const replay = try rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444444" })
@@ -776,6 +878,59 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try sleep("2 seconds")
   const limited = try settled(rig.client, longRun)
   try check(() => assert.deepStrictEqual([limited.status, drafts], ["failed", 1]))
+
+  const reflectiveSource = `export default async function (): Promise<string> {
+  const key = "constr" + "uctor"
+  const make = ((() => 1) as unknown as Record<string, unknown>)[key] as (body: string) => () => number
+  return String(make("return 1 + 1")())
+}
+`
+  const reflective = try rig.request("/api/workflow/workflows", { name: "Reflective", description: "", source: reflectiveSource, mutationId: "99999999-9999-4999-8999-999999999994" })
+  const reflectiveReceipt = (reflective as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${reflectiveReceipt.workflowId}/review`, { expectedVersionId: reflectiveReceipt.versionId, sourceDigest: reflectiveReceipt.sourceDigest })
+  const reflectiveOn = try rig.client.activate(reflectiveReceipt.workflowId, reflectiveReceipt.versionId)
+  const reflectiveRun = try rig.client.run(reflectiveReceipt.workflowId, reflectiveOn.versionId, () => succeed(undefined))
+  const reflected = try settled(rig.client, reflectiveRun)
+  try check(() => assert.deepStrictEqual([reflected.status, drafts], ["failed", 1]))
+})
+
+it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
+  const rig = try harness()
+  const request = (path: string, body: object) => promise(() => call(rig.routes, path, body))
+  const save = { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444441" }
+  const [firstCreate, secondCreate] = try Effect.all([
+    request("/api/workflow/workflows", save), request("/api/workflow/workflows", save),
+  ], { concurrency: 2 })
+  const created = (firstCreate.body as { readonly receipt: { readonly workflowId: string; readonly versionId: string } }).receipt
+  const path = `/api/workflow/workflows/${created.workflowId}`
+  const editedSource = generatedSource.replace("Summarize ", "Outline ")
+  const edit = { ...save, description: "Edited", source: editedSource, mutationId: "44444444-4444-4444-8444-444444444442", expectedVersionId: created.versionId }
+  const [firstEdit, secondEdit] = try Effect.all([request(path, edit), request(path, edit)], { concurrency: 2 })
+  const edited = (firstEdit.body as { readonly receipt: { readonly versionId: string; readonly previousVersionId: string } }).receipt
+  const [replayEdit, reboundEdit] = try Effect.all([
+    request(path, edit), request(path, { ...edit, expectedVersionId: edited.versionId }),
+  ], { concurrency: 2 })
+  const conflict = { ...save, mutationId: "44444444-4444-4444-8444-444444444443" }
+  const conflictOutcomes = try Effect.all([
+    request("/api/workflow/workflows", conflict),
+    request("/api/workflow/workflows", { ...conflict, source: editedSource }),
+  ], { concurrency: 2 })
+  const typed = try saved(rig, greeting)
+  const crossKindCreate = try request("/api/workflow/workflows", { ...save, mutationId: typed.mutationId })
+  const crossKindEdit = try request(path, { ...edit, mutationId: typed.mutationId, expectedVersionId: edited.versionId })
+  try check(() => assert.deepStrictEqual({
+    creates: [firstCreate.status, secondCreate.status, secondCreate.body],
+    edits: [firstEdit.status, secondEdit.status, replayEdit.status, reboundEdit.status, secondEdit.body, replayEdit.body],
+    previousVersionId: edited.previousVersionId,
+    conflicts: conflictOutcomes.map(({ status }) => status).sort((a, b) => a - b),
+    crossKind: [crossKindCreate.status, crossKindEdit.status],
+  }, {
+    creates: [201, 201, firstCreate.body],
+    edits: [200, 200, 200, 409, firstEdit.body, firstEdit.body],
+    previousVersionId: created.versionId,
+    conflicts: [201, 409],
+    crossKind: [409, 409],
+  }))
 })
 
 it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "Story: End a run whose worker stops answering"; spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped")', effect () => {
@@ -815,7 +970,7 @@ export default async function (ctx: WorkflowContext) {
 }
 `
 
-it.live(`Recover a parked workflow without creating a second execution, past rows it cannot read, and keep each run storable and bounded (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "One unreadable run or schedule does not stop the recovery of the others"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"; spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped")`, effect () => {
+it.live(`Recover a parked workflow without creating a second execution, past rows it cannot read, and keep each run storable and bounded (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "One unreadable run or schedule does not stop the recovery of the others"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"; spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped"; spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings")`, effect () => {
   const nul = String.fromCharCode(0)
   const rig = try harness({ draft: () => `Invoice 42${nul} paid` })
   const invoice = (try saved(rig, manual("Invoice summary", [
@@ -882,7 +1037,49 @@ it.live(`Recover a parked workflow without creating a second execution, past row
   try check(() => assert.deepStrictEqual(
     restored?.journalValues,
     { result: [{ a: "first", [`a${nul}`]: "second", ["a\\u0000"]: "literal", ["__proto__"]: "own data" }] }))
-})
+
+  const usageBegan = try Deferred.make<void>()
+  const overageBegan = try Deferred.make<void>()
+  let usageSent = 0
+  const budgetRig = try harness({ draft: () => "Ordinary draft", providerDraftWithUsage: effect () => {
+    usageSent += 1
+    try Deferred.succeed(usageSent === 1 ? usageBegan : overageBegan, undefined)
+    return try Effect.never
+  } })
+  const budgetSpec = manual("Budgeted restart", [
+    { id: "text", kind: "Read", operation: "supplied_text", text: "One line" },
+    { id: "draft", kind: "Write", operation: "model_draft", source: "text", instruction: "Summarize" },
+  ])
+  const budgetReceipt = (try saved(budgetRig, budgetSpec)).receipt
+  const budgetRun = try budgetRig.service.run(budgetReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000 } }, submissionId: "72727272-7272-4272-8272-727272727272", expectedVersionId: budgetReceipt.versionId,
+  })
+  try Deferred.await(usageBegan)
+  const budgetPending = (try budgetRig.service.runOf(budgetRun.execution.id)).budget
+  const overageReceipt = (try saved(budgetRig, manual("Overage restart", budgetSpec.steps))).receipt
+  const overageRun = try budgetRig.service.run(overageReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000 } }, submissionId: "75757575-7575-4575-8757-757575757575", expectedVersionId: overageReceipt.versionId,
+  })
+  try Deferred.await(overageBegan)
+  const overageHeld = try budgetRig.service.runOf(overageRun.execution.id)
+  if (budgetPending === undefined || overageHeld.budget === undefined) return try die(new Error("The provider call did not reserve a budget slot"))
+  const providerUsageOverage = { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }
+  try budgetRig.service.store.writeRun({ ...overageHeld, budget: { ...overageHeld.budget, phase: "BudgetUsageOverage" }, providerUsageOverage })
+  try budgetRig.service.stop()
+  const budgetRestarted = try openWorkflows(budgetRig.host)
+  try addFinalizer(() => budgetRestarted.stop())
+  try budgetRestarted.start()
+  const budgetRecovered = (try budgetRestarted.runOf(budgetRun.execution.id)).budget
+  const { execution: overageRecovered } = try budgetRestarted.execution(overageRun.execution.id)
+  try check(() => assert.deepStrictEqual([budgetPending.phase, budgetPending.modelCallsUsed, budgetRecovered?.phase, budgetRecovered?.modelCallsUsed, usageSent],
+    ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 2]))
+  try check(() => assert.deepStrictEqual(
+    [
+      overageRecovered.status, overageRecovered.finished, overageRecovered.reconciliation?.state,
+      overageRecovered.budget?.phase, overageRecovered.budget?.modelCallsUsed, overageRecovered.budget?.tokensUsed, overageRecovered.budget?.providerUsageOverage,
+    ],
+    ["running", false, "outcome-unknown", "BudgetUsageOverage", 1, 0, providerUsageOverage]))
+}, 120_000)
 
 it.live('Import only complete reviewed workflow source, and run only a worker built and installed intact (spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source"; spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
   {
@@ -1110,13 +1307,28 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
 })
 
 it.live('Bound workflow budgets, compact oversized context, execute parallel DAG waves and keep prompt prefixes cache-stable (spec/workflow/budget.md, "Story: Bound workflow tokens, model calls and cost across multi-step runs"; spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
-  const seenCalls: { readonly prompt: string; readonly modelClass: string | undefined; readonly purpose: string | undefined; readonly maxTokens: number | undefined }[] = []
-  const rig = try harness({
-    draft: (prompt, opts) => {
-      seenCalls.push({ prompt, modelClass: opts?.modelClass, purpose: opts?.purpose, maxTokens: opts?.maxTokens })
-      return `ok:${seenCalls.length}`
+  const seenCalls: { readonly prompt: string; readonly modelClass: string; readonly maxTokens: number | undefined; readonly includeUsage: boolean | undefined }[] = []
+  let usageMode: "normal" | "overshoot" | "incomplete" | "missing" = "normal"
+  const providerRuntime = {
+    ...chatRuntime(),
+    async useModel(modelClass: string, params: { readonly prompt: string; readonly maxTokens?: number; readonly [MODEL_USAGE_RESULT]?: boolean }) {
+      seenCalls.push({ prompt: params.prompt, modelClass, maxTokens: params.maxTokens, includeUsage: params[MODEL_USAGE_RESULT] })
+      const text = `ok:${seenCalls.length}`
+      if (!params[MODEL_USAGE_RESULT] || usageMode === "missing") return text
+      const usage = usageMode === "overshoot" || usageMode === "incomplete"
+        ? { promptTokens: 500, completionTokens: 20_000, totalTokens: 20_500 }
+        : { promptTokens: 4_000, completionTokens: 100, totalTokens: 4_100 }
+      if (usageMode === "incomplete") assertModelOutputComplete({ finishReason: "length", provider: "workflow test model", usage })
+      return { text, usage }
     },
-  })
+  } as unknown as IAgentRuntime
+  const provider = runtimeWorkflowHost(providerRuntime)
+  const rig = try harness({ providerDraft: provider.draft, providerDraftWithUsage: provider.draftWithUsage })
+  const waitForWorker = effect (id: string) => {
+    const done = try rig.service.settle(id)
+    try check(() => assert.isTrue(done.finished, `Workflow ${id} should settle`))
+    return try rig.client.receipt(id, done.workflowId)
+  }
 
   const parallelSpec = manual("Parallel DAG", [
     { id: "root", kind: "Read", operation: "supplied_text", text: "alpha data" },
@@ -1126,7 +1338,7 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   ])
   const { receipt: dagReceipt } = try saved(rig, parallelSpec)
   const dagRun = try rig.client.run(dagReceipt.workflowId, dagReceipt.versionId, () => succeed(undefined))
-  const dagDone = try settled(rig.client, dagRun)
+  const dagDone = try waitForWorker(dagRun.id)
   const dagStored = try rig.service.runOf(dagDone.id)
 
   const bigText = "HEAD-MARKER " + "x".repeat(15_500) + " TAIL-MARKER"
@@ -1136,15 +1348,69 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   ])
   const { receipt: compactReceipt } = try saved(rig, compactSpec)
   const compactRun = try rig.client.run(compactReceipt.workflowId, compactReceipt.versionId, () => succeed(undefined))
-  const compactDone = try settled(rig.client, compactRun)
+  const compactDone = try waitForWorker(compactRun.id)
   const compactStored = try rig.service.runOf(compactDone.id)
 
+  const explicitCallAt = seenCalls.length
+  const explicitBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000, maxStepTokens: 10_000, maxModelCalls: 1, maxCostMicros: 500_000 } },
+    submissionId: "77777777-7777-4777-8777-777777777777",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const explicitDone = try waitForWorker(explicitBudget.execution.id)
+  const explicitCall = seenCalls[explicitCallAt]
+  const explicitUsage = (try rig.service.runOf(explicitDone.id)).budget
+
+  const costCallAt = seenCalls.length
+  const costBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxCostMicros: 20_000 } },
+    submissionId: "76767676-7676-4676-8767-767676767676",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const costDone = try waitForWorker(costBudget.execution.id)
+  const costCall = seenCalls[costCallAt]
+  const costUsage = (try rig.service.runOf(costDone.id)).budget
+
+  const checkWave = effect (mode: typeof usageMode, submissionId: string, maxRunTokens = 10_000) => {
+    usageMode = mode
+    const firstCall = seenCalls.length
+    const sent = try rig.service.run(dagReceipt.workflowId, {
+      input: { budget: { maxRunTokens } }, submissionId, expectedVersionId: dagReceipt.versionId,
+    })
+    const done = try waitForWorker(sent.execution.id)
+    const stored = try rig.service.runOf(done.id)
+    const ranges = seenCalls.slice(firstCall).map((call, index) =>
+      (call.maxTokens ?? -1) + Math.ceil(call.prompt.length / 3.5) + (mode === "normal" ? 4_100 * index : 0))
+    return { providerCalls: ranges.length, ranges, budget: stored.budget, overage: stored.providerUsageOverage, status: done.status }
+  }
+  const remaining = try checkWave("normal", "71717171-7171-4171-8171-717171717171", 20_000)
+  const overshoot = try checkWave("overshoot", "74747474-7474-4474-8474-747474747474")
+  const incomplete = try checkWave("incomplete", "76767676-7676-4676-8676-767676767676")
+  const unknown = try checkWave("missing", "73737373-7373-4373-8373-737373737373")
+  usageMode = "normal"
+
+  const callsBeforeRefusals = seenCalls.length
+  const exactPrompt = Math.ceil((explicitCall?.prompt.length ?? 0) / 3.5)
+  const noOutput = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxStepTokens: exactPrompt } },
+    submissionId: "78787878-7878-4878-8878-787878787878",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const noOutputDone = try waitForWorker(noOutput.execution.id)
+  const promptBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxStepTokens: 1 } },
+    submissionId: "75757575-7575-4575-8757-757575757575",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const promptDone = try waitForWorker(promptBudget.execution.id)
+
   const overBudget = try rig.service.run(dagReceipt.workflowId, {
-    input: { budget: { maxRunTokens: 10000, maxStepTokens: 10000, maxModelCalls: 1, maxCostMicros: 500000 } },
+    input: { budget: { maxModelCalls: 1 } },
     submissionId: "88888888-8888-4888-8888-888888888888",
     expectedVersionId: dagReceipt.versionId,
   })
-  const overDone = try settled(rig.client, { id: overBudget.execution.id, workflowId: dagReceipt.workflowId })
+  const overDone = try waitForWorker(overBudget.execution.id)
+  const callsAfterRefusals = seenCalls.length
 
   const batchGenSource = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
@@ -1159,7 +1425,7 @@ export default async function (ctx: WorkflowContext) {
   const genRec = (genSaved as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
   try rig.client.reviewGenerated(genRec.workflowId, genRec.versionId, genRec.sourceDigest)
   const genRun = try rig.client.run(genRec.workflowId, genRec.versionId, () => succeed(undefined))
-  const genDone = try settled(rig.client, genRun)
+  const genDone = try waitForWorker(genRun.id)
 
   const runtime = chatRuntime()
   workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
@@ -1173,13 +1439,27 @@ export default async function (ctx: WorkflowContext) {
   const shortDraftCalls = seenCalls.slice(0, 3)
   const bigDraftCall = seenCalls[3]
 
+  try provider.draftWithUsage!("Explicit caller limit", { maxTokens: 37 })
+
   const paramNames = (workflowAction.parameters ?? []).map((p) => p.name)
   const paramsSorted = paramNames.every((name, i) => i === 0 || paramNames[i - 1]! < name)
   const inputOpenObject = workflowAction.parameters?.find((p) => p.name === "input")?.schema.additionalProperties === true
   try check(() => assert.deepStrictEqual({
     dagStatus: dagDone.status,
     dagModelCalls: dagStored.budget?.modelCallsUsed,
-    draftsBounded: seenCalls.filter((call) => call.purpose === "step_draft").every((call) => call.maxTokens !== undefined && call.maxTokens >= 1 && call.maxTokens <= 4096),
+    draftsUseFullCompletionCapacity: shortDraftCalls.every((call) => call.maxTokens === undefined),
+    tokenBudgetUsed: [explicitDone.status, explicitCall?.includeUsage, (explicitCall?.maxTokens ?? -1) + exactPrompt],
+    costBudgetUsed: [costDone.status, costCall?.includeUsage, ((costCall?.maxTokens ?? -1) + Math.ceil((costCall?.prompt.length ?? 0) / 3.5)) * 3],
+    noOutputRefused: noOutputDone.status === "failed" && (noOutputDone.error ?? "").includes("budget"),
+    tokensSettled: explicitUsage?.tokensUsed,
+    estimatedCostSettled: costUsage?.costMicrosUsed,
+    remaining: [remaining.ranges, remaining.budget?.tokensUsed, remaining.budget?.phase],
+    overshoot: [overshoot.ranges, overshoot.budget?.tokensUsed, overshoot.budget?.phase, overshoot.overage, overshoot.status],
+    incomplete: [incomplete.ranges, incomplete.budget?.tokensUsed, incomplete.budget?.phase, incomplete.overage, incomplete.status],
+    unknown: [unknown.providerCalls, unknown.budget?.modelCallsUsed, unknown.budget?.phase, unknown.overage],
+    explicitCallerLimit: seenCalls.at(-1)?.maxTokens,
+    promptAboveBudgetFailed: promptDone.status === "failed" && (promptDone.error ?? "").includes("budget"),
+    refusedCallsReachedProvider: callsAfterRefusals - callsBeforeRefusals,
     dagAllFastTier: shortDraftCalls.every((call) => call.modelClass === "TEXT_SMALL" && call.prompt.startsWith(WORKFLOW_MODEL_DRAFT_STATIC_PREFIX)),
     compactStatus: compactDone.status,
     compactCount: compactStored.compactedSteps,
@@ -1194,7 +1474,19 @@ export default async function (ctx: WorkflowContext) {
   }, {
     dagStatus: "finished",
     dagModelCalls: 3,
-    draftsBounded: true,
+    draftsUseFullCompletionCapacity: true,
+    tokenBudgetUsed: ["finished", true, 10_000],
+    costBudgetUsed: ["finished", true, 19_998],
+    noOutputRefused: true,
+    tokensSettled: 4_100,
+    estimatedCostSettled: 12_300,
+    remaining: [[20_000, 20_000, 20_000], 12_300, "BudgetOpen"],
+    overshoot: [[10_000], 0, "BudgetUsageOverage", { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }, "failed"],
+    incomplete: [[10_000], 0, "BudgetUsageOverage", { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }, "failed"],
+    unknown: [1, 1, "BudgetUsageUnknown", undefined],
+    explicitCallerLimit: 37,
+    promptAboveBudgetFailed: true,
+    refusedCallsReachedProvider: 0,
     dagAllFastTier: true,
     compactStatus: "finished",
     compactCount: 1,

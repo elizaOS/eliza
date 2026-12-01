@@ -22,7 +22,8 @@ The speech profile's `realtimeUrl` is the provider's WebSocket base, such as
 
 ### The wire is version 1 with 16 kHz mono PCM16 and bounded frames
 
-Control frames are JSON of at most 8192 UTF-8 bytes. The device sends
+Control frames are JSON; device-to-relay control frames are at most 8192
+UTF-8 bytes. The device sends
 `{t: "hello", token, errorReasons?: true, extend?: true}` (token 1 to 6144
 chars, no other key; develop's `timings` flag is gone), `{t: "prepare" |
 "finish" | "cancel", id}`, `{t: "tts", id, text, flush?}` (text 1 to 1024
@@ -375,15 +376,16 @@ pure def lawTheListeningLinkThatClosesBeforeConnectedIsAnOutage(r: Relay): bool 
 ## Story: Start speech only from a consent I gave
 
 > As a person, I want a speech session to spend a fresh consent for my own
-> current credential once, so that nobody can start listening for me by
-> sending a session request alone.
+> current credential once, so that nobody can start listening for me
+> without my consent.
 
 ### Consent lasts five minutes, is bound to its account and credential, and is consumed atomically before a session is minted
 
-The consent row belongs to the signed-in account and credential. Minting
-checks that binding, its expiry and unused status in the same transaction
-that inserts the session. A refused or failed mint rolls the consumption
-back. The session model starts unminted; that state never stands for consent.
+The consent row belongs to the signed-in account, organization and credential.
+The session request can record consent directly or use the nonce an installed
+client acquired earlier with that credential. The transaction that inserts
+the session also spends the consent. A refused or failed mint rolls the
+consumption back. The session starts unminted and minting requires spent consent.
 The initial window lives at most one minute and never past the credential.
 Only a digest of the newly drawn session token is stored.
 
@@ -440,19 +442,25 @@ pure def sometimesSocketClaimed(s: Session): bool = s.phase == Starting
 
 ### Window funding, daily use and the admitted window commit together
 
-The service locks the organization before the session, reads the current
-clock and daily usage, and reserves both speech directions in that same
-transaction. It writes the consecutive window, session state and daily
-usage before committing. This also serializes the first daily window when
+On a database-backed deployment, the service locks the organization before
+the session, reads the current clock and daily usage, and reserves both
+speech directions in that same transaction. It writes the consecutive
+window, session state and daily usage before committing. This also serializes the first daily window when
 no usage row exists. An unsettled, current window can be retried while the
 session is active and before its deadline without reserving or counting it
 again. An expired or settled window cannot be reopened. A failed admission
 rolls back its own funding; it never releases another attempt's holds.
+Window 1's admission and the dispatch of its holds commit in one
+transaction before either provider link opens. The relay admits a renewed
+window ahead and dispatches it when it begins to serve. Deployments with
+durable cache reservations commit the equivalent records in the cache.
+Deployments using read-only admission read funding and daily use once,
+then queue the window outcome after delivery under the [read-only admission rule](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time).
 
 The first window ends at the session's deadline. A later window ends one
-window after the moment it is admitted, never past the credential, so a
-renewal asked for before the live window ends never reaches further than one
-window: the device refuses an `extended` end further away than that and its
+window after the moment it is admitted, never past the credential. A renewal
+must extend the live window’s deadline. A renewal asked for before the live
+window ends never reaches further than one window: the device refuses an `extended` end further away than that and its
 clock slack, and ends the session as a protocol error.
 
 Discovered during boundary review: reserving shared hold keys before the

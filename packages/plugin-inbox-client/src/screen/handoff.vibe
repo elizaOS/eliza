@@ -1,0 +1,140 @@
+// spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"; spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"
+import { type Mailbox, accessOf, readable } from "../../gen/inbox__screen.effect.vibe"
+import { type Composer, canStartedWith } from "../../gen/inbox__screen__drafts.effect.vibe"
+import { acceptable } from "./words.vibe"
+
+export const inboxComposeActionName = "INBOX_COMPOSE_EMAIL"
+
+export interface EmailDraftHandoff {
+  readonly version: 1
+  readonly requestMessageId: string
+  readonly to: readonly string[]
+  readonly subject: string
+  readonly body: string
+}
+
+export interface EmailDraftOffer {
+  readonly id: string
+  readonly conversation: number
+  readonly conversationId: string
+  readonly message: string
+  readonly from?: string
+  readonly draft: EmailDraftHandoff
+  readonly status: "pending" | "opened" | "dismissed"
+}
+
+export type EmailDraftAvailability = "ready" | "draft-open" | "signed-out" | "not-connected" | "choose-account" | "checking" | "unreachable"
+
+const maxRecipients = 20
+const maxAddressLength = 254
+const maxSubjectLength = 998
+const maxBodyLength = 64_000
+const headerBreak = /[\r\n]/
+
+const DraftPayload = Schema.Struct({
+  version: Schema.Literal(1),
+  requestMessageId: Schema.String,
+  to: Schema.Array(Schema.String),
+  subject: Schema.optionalKey(Schema.String),
+  body: Schema.String,
+})
+
+const ComposeValues = Schema.Struct({
+  mode: Schema.Literal("local-compose"),
+  targetId: Schema.optionalKey(Schema.Literal("inbox")),
+  emailDraft: DraftPayload,
+})
+
+const StoredOffer = Schema.Struct({
+  id: Schema.String,
+  conversation: Schema.Number,
+  conversationId: Schema.String,
+  message: Schema.String,
+  from: Schema.optionalKey(Schema.String),
+  draft: Schema.Struct({ ...DraftPayload.fields, subject: Schema.String }),
+  status: Schema.Literals(["pending", "opened", "dismissed"]),
+})
+
+const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ values: ComposeValues }))
+const decodeDirect = Schema.decodeUnknownOption(ComposeValues)
+const decodeStoredOffers = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(StoredOffer)))
+
+const subjectFits = (subject: string) => subject.length <= maxSubjectLength && !headerBreak.test(subject)
+const bodyFits = (body: string) => body.trim() !== "" && body.length <= maxBodyLength
+
+function recipientsOf(addresses: readonly string[]): string[] | undefined {
+  if (addresses.length === 0 || addresses.length > maxRecipients) return undefined
+  const seen = new Set<string>()
+  const recipients: string[] = []
+  for (const raw of addresses) {
+    if (headerBreak.test(raw) || raw.length > maxAddressLength) return undefined
+    const address = raw.trim()
+    if (!acceptable(address)) return undefined
+    const key = address.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    recipients.push(address)
+  }
+  return recipients
+}
+
+export function admitEmailDraft(draft: { readonly requestMessageId: string; readonly to: readonly string[]; readonly subject: string; readonly body: string }): EmailDraftHandoff | undefined {
+  const to = recipientsOf(draft.to)
+  return to === undefined || !subjectFits(draft.subject) || !bodyFits(draft.body)
+    ? undefined
+    : { version: 1, requestMessageId: draft.requestMessageId, to, subject: draft.subject, body: draft.body }
+}
+
+export function emailDraftIn(
+  actionResults: ReadonlyArray<{ readonly action: string; readonly data: unknown }>,
+  requestMessageId: string | undefined,
+): EmailDraftHandoff | undefined {
+  const expected = requestMessageId?.trim().toLowerCase() ?? ""
+  if (expected === "") return undefined
+  const found: EmailDraftHandoff[] = []
+  for (const entry of actionResults) {
+    if (entry.action !== inboxComposeActionName) continue
+    const values = Option.getOrUndefined(Option.orElse(Option.map(decodeWrapped(entry.data), (wrapped) => wrapped.values), () => decodeDirect(entry.data)))
+    if (values === undefined) continue
+    const { emailDraft } = values
+    if (emailDraft.requestMessageId.trim().toLowerCase() !== expected) return undefined
+    const admitted = admitEmailDraft({ requestMessageId: expected, to: emailDraft.to, subject: emailDraft.subject ?? "", body: emailDraft.body })
+    if (admitted === undefined) return undefined
+    found.push(admitted)
+  }
+  return found.length === 1 ? found[0] : undefined
+}
+
+export function decodeEmailDraftOffers(raw: string | undefined): ReadonlyArray<EmailDraftOffer> {
+  const parsed = raw === undefined ? Option.none() : decodeStoredOffers(raw)
+  if (Option.isNone(parsed)) return []
+  return parsed.value.flatMap((item) => {
+    const to = recipientsOf(item.draft.to)
+    if (item.id.trim() === "" || item.conversationId.trim() === "" || to === undefined || !subjectFits(item.draft.subject) || !bodyFits(item.draft.body)) return []
+    return [{ ...item, draft: { ...item.draft, to } }]
+  })
+}
+
+export function emailDraftAvailability(mailbox: Mailbox | undefined, composer: Composer | undefined, ownerConfirmed: boolean): EmailDraftAvailability {
+  if (mailbox === undefined || !mailbox.signedIn) return "signed-out"
+  if (mailbox.accounts.status === "Idle" || mailbox.accounts.status === "Loading") return "checking"
+  if (!ownerConfirmed || mailbox.accounts.status === "Failed" || mailbox.failure === "Revoked" || mailbox.failure === "LeaseNeeded") return "unreachable"
+  if (mailbox.connected.length === 0) return "not-connected"
+  const account = mailbox.selected.account
+  if (account <= 0 || !readable(mailbox)) return "choose-account"
+  if (composer === undefined || composer.open || !canStartedWith(composer, "Fresh", account)) return "draft-open"
+  return "ready"
+}
+
+export interface EmailDestination {
+  readonly account: number
+  readonly draft: number
+  readonly session: number
+}
+
+export function emailDestination(mailbox: Mailbox | undefined, composer: Composer | undefined): EmailDestination | undefined {
+  if (!mailbox?.signedIn || mailbox.accounts.status !== "Loaded" || mailbox.failure === "Revoked" || composer === undefined) return undefined
+  const account = composer.open ? composer.letter.account : mailbox.selected.account
+  if (!accessOf(mailbox, account).grant.read || (!composer.open && !canStartedWith(composer, "Fresh", account))) return undefined
+  return { account, draft: composer.open ? composer.letter.id : 0, session: composer.session }
+}

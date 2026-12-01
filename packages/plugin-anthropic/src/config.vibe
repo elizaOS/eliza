@@ -310,72 +310,17 @@ export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: stri
   return raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
 }
 
-export function getAnthropicModelOutputLimit(modelName: string): number {
-  const name = modelName.toLowerCase()
-  if (
-    name === "claude-fable-5"
-    || name === "claude-opus-5"
-    || name === "claude-opus-4-8"
-    || name === "claude-opus-4-7"
-    || name === "claude-opus-4-6"
-    || name === "claude-sonnet-5"
-    || name === "claude-sonnet-4-6"
-  ) {
-    return 128_000
-  }
-  return isOpus4Model(modelName) ? 32_000 : 64_000
+const modelsWith128kOutput = new Set([
+  "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+  "claude-opus-5", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+  "claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-4-6", "claude-haiku-5-5",
+])
+
+export function getAnthropicModelOutputLimit(modelName: string): number | undefined {
+  const name = modelName.trim().toLowerCase()
+  const publishedId = name.startsWith("anthropic/") ? name.slice("anthropic/".length).replaceAll(".", "-") : name
+  return modelsWith128kOutput.has(publishedId) ? 128_000 : undefined
 }
-
-effect function getMaxOutputTokensOverrideEffect(
-  runtime: IAgentRuntime,
-  modelName: string,
-): (number | undefined)!ElizaError {
-  const raw = getRawSetting(runtime, "ANTHROPIC_MAX_OUTPUT_TOKENS")
-  if (!raw) return undefined
-  const target = modelName.toLowerCase()
-  let selected: number | undefined
-  let fallback: number | undefined
-  for (const entry of raw.split(",")) {
-    const trimmed = entry.trim()
-    if (!trimmed) continue
-    const separator = trimmed.lastIndexOf(":")
-    const modelSelector = separator === -1 ? undefined : trimmed.slice(0, separator).trim()
-    if (modelSelector !== undefined && modelSelector.length === 0) {
-      throw new ElizaError(
-        `Invalid ANTHROPIC_MAX_OUTPUT_TOKENS entry ${JSON.stringify(trimmed)}; model id is required before ':'`,
-        {
-          code: "ANTHROPIC_MAX_OUTPUT_TOKENS_INVALID",
-          context: { setting: "ANTHROPIC_MAX_OUTPUT_TOKENS", value: raw, entry: trimmed },
-          severity: "fatal",
-        },
-      )
-    }
-    const parsed = try parseIntegerSettingEffect({
-      code: "ANTHROPIC_MAX_OUTPUT_TOKENS_INVALID",
-      setting: "ANTHROPIC_MAX_OUTPUT_TOKENS",
-      value: separator === -1 ? trimmed : trimmed.slice(separator + 1),
-      allowZero: false,
-      entry: trimmed,
-    })
-    if (modelSelector === undefined) {
-      fallback = parsed
-    } else if (selected === undefined && modelSelector.toLowerCase() === target) {
-      selected = parsed
-    }
-  }
-  return selected ?? fallback
-}
-
-export const getMaxOutputTokensOverride = thrown(getMaxOutputTokensOverrideEffect)
-
-export effect function resolveAnthropicMaxOutputTokensEffect(
-  runtime: IAgentRuntime,
-  modelName: string,
-): number!ElizaError {
-  return (try getMaxOutputTokensOverrideEffect(runtime, modelName)) ?? getAnthropicModelOutputLimit(modelName)
-}
-
-export const resolveAnthropicMaxOutputTokens = thrown(resolveAnthropicMaxOutputTokensEffect)
 
 export function getAuthMode(runtime: IAgentRuntime): AnthropicAuthMode {
   const mode = getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")?.toLowerCase()

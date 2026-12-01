@@ -30,6 +30,7 @@ where ownership stays acyclic. Base packages never import plugins.
 | `@elizaos/plugin-calendar` | [Calendar](./calendar/) |
 | `@elizaos/plugin-inbox` | [Inbox](./inbox/) |
 | `@elizaos/plugin-notes` | [Notes](./notes/) |
+| `@elizaos/plugin-clock` | [Clock: alarms, timers, stopwatch and world clock](./clock/) |
 | `@elizaos/plugin-maps` | [Maps](./maps/) |
 | `@elizaos/plugin-files` | [Files](./files/) |
 | `@elizaos/plugin-personal-assistant` | [Personal assistance](./assistant/) |
@@ -85,7 +86,7 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/plugin-pdf` | [PDF extraction](./pdf/) |
 | `@elizaos/plugin-pty` | [Interactive terminals](./pty/) |
 | `@elizaos/plugin-relationships` | [Relationship graph](./relationships/) |
-| `@elizaos/plugin-reminders` | [Reminder delivery records](./reminders/) |
+| `@elizaos/plugin-reminders` | [Reminders](./reminders/) |
 | `@elizaos/plugin-scheduling` | [Scheduled task delivery](./scheduling/) |
 | `@elizaos/plugin-slack` | [Slack](./slack/) |
 | `@elizaos/plugin-sql` | [PostgreSQL and PGlite persistence](./sql/) |

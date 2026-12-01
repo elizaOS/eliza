@@ -1,7 +1,7 @@
-// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Story: Trust only a request from this machine"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
 import type http from "node:http"
 import { headerAllowsLocalTrust, type ProxyElement } from "../../gen/core__security.effect.vibe"
-import { isLoopbackBindHost } from "@elizaos/core"
+import { isLoopbackBindHost, stripOptionalHostPort } from "@elizaos/core"
 import { firstHeaderValue } from "./request-token.vibe"
 
 module node {
@@ -117,26 +117,50 @@ function isClientIpProxyHeaderName(name: string): boolean {
   )
 }
 
-function extractForwardedForCandidates(raw: string): string[] {
+function splitProxyFields(raw: string, separator: "," | ";"): string[] | null {
+  const fields: string[] = []
+  let start = 0
+  let quoted = false
+  for (let index = 0; index < raw.length; index++) {
+    const character = raw[index]
+    if (quoted && character === "\\") index++
+    else if (character === '"') quoted = !quoted
+    else if (!quoted && character === separator) {
+      fields.push(raw.slice(start, index))
+      start = index + 1
+    }
+  }
+  if (quoted) return null
+  fields.push(raw.slice(start))
+  return fields
+}
+
+const FORWARDED_PAIR = /^([!#$%&'*+.^_`|~0-9a-z-]+)[ \t]*=[ \t]*("(?:[^"\\\r\n]|\\[^\r\n])*"|[!#$%&'*+.^_`|~0-9a-z:[\]-]*)$/i
+
+function extractForwardedForCandidates(member: string): string[] | null {
+  const fields = splitProxyFields(member, ";")
+  if (!fields) return null
   const candidates: string[] = []
-  const pattern = /(?:^|[;,])\s*for=(?:"([^"]*)"|([^;,]*))/gi
-  for (const match of raw.matchAll(pattern)) {
-    candidates.push(match[1] ?? match[2] ?? "")
+  for (const field of fields) {
+    const parameter = field.trim()
+    if (!parameter) continue
+    const pair = FORWARDED_PAIR.exec(parameter)
+    if (!pair) return null
+    if (pair[1].toLowerCase() === "for") candidates.push(pair[2])
+    else if (pair[2] === "") return null
   }
   return candidates
 }
 
-function extractProxyClientAddressCandidates(
-  headerName: string,
-  raw: string,
-): string[] {
-  if (headerName === "forwarded") {
-    return extractForwardedForCandidates(raw)
-  }
-
-  return raw.split(",").flatMap((element) => {
-    const forwardedCandidates = extractForwardedForCandidates(element)
-    return forwardedCandidates.length > 0 ? forwardedCandidates : [element]
+function proxyHeaderElements(headerName: string, raw: string): ProxyElement[] {
+  const members = splitProxyFields(raw, ",")
+  if (!members) return ["UnparseableElement"]
+  return members.flatMap((member): ProxyElement[] => {
+    if (isNeutralProxyClientAddress(member)) return ["NeutralElement"]
+    const candidates = extractForwardedForCandidates(member)
+    if (candidates && candidates.length > 0) return candidates.map(proxyElement)
+    if (headerName === "forwarded") return [candidates ? "NeutralElement" : "UnparseableElement"]
+    return [proxyElement(member)]
   })
 }
 
@@ -157,33 +181,43 @@ function isNeutralProxyClientAddress(raw: string): boolean {
     !normalized
     || normalized === "unknown"
     || normalized === "null"
-    || normalized.startsWith("_")
+    || /^_[a-z0-9._-]+$/.test(normalized)
   )
+}
+
+function isValidPort(portText: string): boolean {
+  if (!/^\d+$/.test(portText)) return false
+  const port = Number(portText)
+  return Number.isInteger(port) && port >= 1 && port <= 65_535
 }
 
 function normalizeProxyClientIp(raw: string): string | null {
   let normalized = stripMatchingQuotes(raw).trim()
   if (!normalized) return null
 
-  if (normalized.startsWith("[")) {
+  const bracketed = normalized.startsWith("[")
+  if (bracketed) {
     const close = normalized.indexOf("]")
-    if (close > 0) {
-      normalized = normalized.slice(1, close)
+    if (close <= 1) return null
+    const suffix = normalized.slice(close + 1)
+    if (suffix) {
+      if (!suffix.startsWith(":") || !isValidPort(suffix.slice(1))) {
+        return null
+      }
     }
+    normalized = normalized.slice(1, close)
   } else {
-    const ipv4HostPort = /^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)$/.exec(normalized)
-    if (ipv4HostPort?.[1]) {
+    const ipv4HostPort = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/.exec(normalized)
+    if (ipv4HostPort?.[1] && ipv4HostPort[2]) {
+      if (!isValidPort(ipv4HostPort[2])) return null
       normalized = ipv4HostPort[1]
     }
   }
 
+  const family = ipFamily(normalized)
+  if (family === 0 || (bracketed && family !== 6)) return null
   const zoneIndex = normalized.indexOf("%")
-  if (zoneIndex >= 0) {
-    normalized = normalized.slice(0, zoneIndex)
-  }
-
-  normalized = normalized.trim().toLowerCase()
-  return ipFamily(normalized) ? normalized : null
+  return (zoneIndex < 0 ? normalized : normalized.slice(0, zoneIndex)).toLowerCase()
 }
 
 export function proxyClientHeaderBlocksLocalTrust(
@@ -195,14 +229,7 @@ export function proxyClientHeaderBlocksLocalTrust(
     if (!isClientIpProxyHeaderName(headerName)) continue
 
     for (const value of headerValues(rawValue)) {
-      for (
-        const candidate of extractProxyClientAddressCandidates(
-          headerName,
-          value,
-        )
-      ) {
-        elements.push(proxyElement(candidate))
-      }
+      for (const element of proxyHeaderElements(headerName, value)) elements.push(element)
     }
   }
 
@@ -222,13 +249,7 @@ export function isLoopbackRemoteAddress(
   if (!remoteAddress) return false
   const normalized = remoteAddress.trim().toLowerCase()
   if (ipFamily(normalized) === 0) return false
-  return (
-    normalized.startsWith("127.")
-    || normalized === "::1"
-    || normalized === "0:0:0:0:0:0:0:1"
-    || normalized.startsWith("::ffff:127.")
-    || normalized.startsWith("::ffff:0:127.")
-  )
+  return isLoopbackBindHost(normalized) || normalized.startsWith("::ffff:0:127.")
 }
 
 const LOCAL_APP_PROTOCOLS = new Set([
@@ -244,13 +265,6 @@ type LocalHttpAuthority = {
   port: number | null
 }
 
-function normalizeAuthorityHostname(hostname: string): string {
-  const normalized = hostname.trim().toLowerCase()
-  return normalized.startsWith("[") && normalized.endsWith("]")
-    ? normalized.slice(1, -1)
-    : normalized
-}
-
 function parseLoopbackHostAuthority(raw: string): LocalHttpAuthority | null {
   const trimmed = raw.trim().toLowerCase()
   if (!trimmed || /[/\\?#@]/.test(trimmed)) return null
@@ -260,7 +274,7 @@ function parseLoopbackHostAuthority(raw: string): LocalHttpAuthority | null {
   if (trimmed.startsWith("[")) {
     const closingBracket = trimmed.indexOf("]")
     if (closingBracket < 0) return null
-    hostname = trimmed.slice(1, closingBracket)
+    hostname = trimmed.slice(0, closingBracket + 1)
     const suffix = trimmed.slice(closingBracket + 1)
     if (suffix) {
       if (!/^:\d+$/.test(suffix)) return null
@@ -273,11 +287,11 @@ function parseLoopbackHostAuthority(raw: string): LocalHttpAuthority | null {
     portText = match[2] ?? null
   }
 
-  if (!isLoopbackBindHost(hostname)) return null
+  hostname = stripOptionalHostPort(hostname)
+  if (!hostname || !isLoopbackBindHost(hostname)) return null
   if (portText === null) return { hostname, port: null }
-  const port = Number(portText)
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) return null
-  return { hostname, port }
+  if (!isValidPort(portText)) return null
+  return { hostname, port: Number(portText) }
 }
 
 function isTrustedLocalBrowserUrl(
@@ -302,7 +316,7 @@ function isTrustedLocalBrowserUrl(
     return false
   }
 
-  const originHostname = normalizeAuthorityHostname(parsed.hostname)
+  const originHostname = stripOptionalHostPort(parsed.hostname)
   if (
     !isLoopbackBindHost(originHostname)
     || originHostname !== hostAuthority.hostname
@@ -344,7 +358,7 @@ export function isTrustedLocalRequest(
   if (proxyClientHeaderBlocksLocalTrust(req.headers)) return false
 
   const host = firstHeaderValue(req.headers.host)
-  if (host && !isLoopbackBindHost(host)) return false
+  if (host && !parseLoopbackHostAuthority(host)) return false
 
   const secFetchSite = firstHeaderValue(
     req.headers["sec-fetch-site"],

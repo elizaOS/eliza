@@ -134,16 +134,34 @@ lemma lawEveryStagedPersonKeepsAPseudonym_ensures(stagedPeople: seq<string>)
   CorpusStageFold([], stagedPeople);
 }
 
+lemma OneAtATimeTokens(stagedPeople: seq<string>)
+  ensures forall i :: 0 <= i < |oneAtATime(stagedPeople)| ==> oneAtATime(stagedPeople)[i].token == i + 1
+{
+  CorpusStageFold([], stagedPeople);
+  ProofLib.FoldLeftPointwise(
+    (stored: seq<MapEntry>, person: string) => stageItem(stored, person, true),
+    (stored: seq<MapEntry>, person: string) => stageItem(stored, person, true),
+    [],
+    stagedPeople,
+    stagedPeople
+  );
+}
+
 lemma lawTwoPeopleNeverShareAPseudonym_ensures(stagedPeople: seq<string>)
   ensures (lawTwoPeopleNeverShareAPseudonym(stagedPeople) == true)
 {
-  CorpusStageFold([], stagedPeople);
+  OneAtATimeTokens(stagedPeople);
   CorpusTwoPeopleFilter(stagedPeople);
   var res := oneAtATime(stagedPeople);
   forall entry | entry in res
     ensures |ProofLib.Filter((other: MapEntry) => (other.token == entry.token), res)| == 1
   {
     var i :| 0 <= i < |res| && res[i] == entry;
+    forall j | 0 <= j < |res| && j != i
+      ensures res[j].token != entry.token
+    {
+      assert res[j].token == j + 1 && res[i].token == i + 1;
+    }
     ProofLib.FilterOne((other: MapEntry) => (other.token == entry.token), res, i);
   }
 }

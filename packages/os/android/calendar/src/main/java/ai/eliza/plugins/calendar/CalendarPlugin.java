@@ -187,6 +187,21 @@ public abstract class CalendarPlugin extends Plugin {
  private static String agentText(org.json.JSONObject value,String key,int maximum,boolean empty)throws Exception{Object raw=value.get(key);if(!(raw instanceof String))throw new IllegalArgumentException();String text=(String)raw;if(text.length()>maximum||(!empty&&text.trim().isEmpty())||text.indexOf(0)>=0)throw new IllegalArgumentException();return text;}
  private static long agentInstant(org.json.JSONObject value,String key)throws Exception{String text=agentText(value,key,24,false);long at=java.time.Instant.parse(text).toEpochMilli();String canonical=new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(java.time.Instant.ofEpochMilli(at));if(!text.equals(canonical)||at<0)throw new IllegalArgumentException();return at;}
  private static org.json.JSONObject agentFields(CalendarEventGuard.Snapshot snapshot)throws Exception{return new org.json.JSONObject().put("title",snapshot.event.getAsString("title")).put("description",snapshot.event.getAsString("description")==null?"":snapshot.event.getAsString("description")).put("location",snapshot.event.getAsString("eventLocation")==null?"":snapshot.event.getAsString("eventLocation")).put("start",new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(java.time.Instant.ofEpochMilli(snapshot.event.getAsLong("dtstart")))).put("end",new java.time.format.DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(java.time.Instant.ofEpochMilli(snapshot.event.getAsLong("dtend")))).put("timeZone",snapshot.event.getAsString("eventTimezone"));}
+ JSObject selectedReadReceipt(ContentResolver resolver,CalendarEventGuard.Snapshot reviewed)throws Exception{
+  CalendarEventGuard.Snapshot current=CalendarEventGuard.read(resolver,reviewed.id,reviewed.calendarId);
+  if(current==null||!current.revision.equals(reviewed.revision))throw new IllegalStateException("Selected event changed");
+  org.json.JSONObject fields=agentFields(current);
+  agentKeys(fields,"title","description","location","start","end","timeZone");
+  agentText(fields,"title",500,false);agentText(fields,"description",16000,true);agentText(fields,"location",2000,true);
+  long begin=agentInstant(fields,"start"),end=agentInstant(fields,"end");
+  if(end<=begin||end-begin>370L*86400000)throw new IllegalStateException("Selected event has an invalid time span");
+  java.time.ZoneId.of(agentText(fields,"timeZone",128,false));
+  JSObject value=statusValue("applied");
+  value.put("result",new org.json.JSONObject().put("version",1).put("kind","calendar_read_selected").put("sourceId",Long.toString(current.calendarId))
+    .put("eventId",Long.toString(current.id)).put("revision",current.revision).put("fields",fields));
+  value.put("feedComplete",true);
+  return value;
+ }
  @PluginMethod public void cancelAgent(PluginCall c){String id=c.getString("operationId","");getActivity().runOnUiThread(()->{if(id.equals(activeAgentOperation)){activeAgentOperation=null;if(deleteDialog!=null)deleteDialog.dismiss();}status(c,"cancelled");});}
  private static boolean sameAgentFields(org.json.JSONObject a,org.json.JSONObject b){for(String key:new String[]{"title","description","location","start","end","timeZone"})if(!a.optString(key).equals(b.optString(key)))return false;return true;}
  /** Same native provider boundary for reviewed agent operations. No caller flag bypasses confirmation. */
@@ -253,15 +268,19 @@ public abstract class CalendarPlugin extends Plugin {
      boolean dispatched=false;
      try{
       if(!sourceRevision.equals(CalendarEventGuard.sourceRevision(getContext().getContentResolver(),sourceId,configuration.accountName,configuration.localCalendarName)))throw new IllegalStateException();
+      if(read){
+       if(!workflowForeground(ownedDialog[0]))throw new IllegalStateException();
+       outcome[0]=selectedReadReceipt(getContext().getContentResolver(),snapshot);
+       return;
+      }
       if(!create){CalendarEventGuard.Snapshot latest=CalendarEventGuard.read(getContext().getContentResolver(),snapshot.id,sourceId);if(latest==null||!latest.revision.equals(snapshot.revision))throw new IllegalStateException();}
       if(remove&&deferReviewedDeletion()){outcome[0]=enqueueReviewedDeletion(deletionTarget(snapshot),operationId);return;}
-      long eventId=create?0:snapshot.id;CalendarEventGuard.Snapshot after=snapshot;
-      if(!read){ArrayList<ContentProviderOperation> operations=create?new ArrayList<>():snapshot.assertions();if(create){operations.add(CalendarEventGuard.sourceAssertion(getContext().getContentResolver(),sourceId,sourceRevision));operations.add(ContentProviderOperation.newInsert(CalendarContract.Events.CONTENT_URI).withValues(changed).build());}else if(update)operations.add(ContentProviderOperation.newUpdate(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,eventId)).withValues(changed).withExpectedCount(1).build());else operations.add(ContentProviderOperation.newDelete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,eventId)).withExpectedCount(1).build());
-       dispatched=true;android.content.ContentProviderResult[] result=getContext().getContentResolver().applyBatch(CalendarContract.AUTHORITY,operations);if(create)eventId=ContentUris.parseId(result[result.length-1].uri);
-       after=CalendarEventGuard.read(getContext().getContentResolver(),eventId,sourceId);
-       if(remove){if(after!=null&&after.event.getAsInteger("deleted")==0)throw new IllegalStateException();}else if(after==null||!after.direct(configuration.accountName,configuration.localCalendarName)||!sameAgentFields(agentFields(after),reviewed))throw new IllegalStateException();
-      }
-      JSObject value=new JSObject();value.put("status","applied");value.put("result",new org.json.JSONObject().put("version",1).put("kind",kind).put("sourceId",Long.toString(sourceId)).put("eventId",Long.toString(eventId)).put("revision",remove||read?snapshot.revision:after.revision));if(read)value.getJSONObject("result").put("fields",agentFields(snapshot));outcome[0]=value;
+      long eventId=create?0:snapshot.id;
+      ArrayList<ContentProviderOperation> operations=create?new ArrayList<>():snapshot.assertions();if(create){operations.add(CalendarEventGuard.sourceAssertion(getContext().getContentResolver(),sourceId,sourceRevision));operations.add(ContentProviderOperation.newInsert(CalendarContract.Events.CONTENT_URI).withValues(changed).build());}else if(update)operations.add(ContentProviderOperation.newUpdate(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,eventId)).withValues(changed).withExpectedCount(1).build());else operations.add(ContentProviderOperation.newDelete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,eventId)).withExpectedCount(1).build());
+      dispatched=true;android.content.ContentProviderResult[] result=getContext().getContentResolver().applyBatch(CalendarContract.AUTHORITY,operations);if(create)eventId=ContentUris.parseId(result[result.length-1].uri);
+      CalendarEventGuard.Snapshot after=CalendarEventGuard.read(getContext().getContentResolver(),eventId,sourceId);
+      if(remove){if(after!=null&&after.event.getAsInteger("deleted")==0)throw new IllegalStateException();}else if(after==null||!after.direct(configuration.accountName,configuration.localCalendarName)||!sameAgentFields(agentFields(after),reviewed))throw new IllegalStateException();
+      JSObject value=new JSObject();value.put("status","applied");value.put("result",new org.json.JSONObject().put("version",1).put("kind",kind).put("sourceId",Long.toString(sourceId)).put("eventId",Long.toString(eventId)).put("revision",remove?snapshot.revision:after.revision));outcome[0]=value;
      }catch(android.content.OperationApplicationException conflict){outcome[0]=statusValue("conflict");}catch(Exception failure){outcome[0]=statusValue(dispatched?"unknown":"conflict");}
     }).create();ownedDialog[0]=deleteDialog;deleteDialog.setOnDismissListener(dialog->{if(deleteDialog==ownedDialog[0]){if(operationId.equals(activeAgentOperation))activeAgentOperation=null;deleteDialog=null;deleting.set(false);}if(delivered.compareAndSet(false,true))c.resolve(outcome[0]!=null?outcome[0]:statusValue(resolved[0]?"unknown":"cancelled"));});deleteDialog.show();
    }catch(Exception unavailable){if(deleteDialog==ownedDialog[0]){deleteDialog=null;deleting.set(false);}if(delivered.compareAndSet(false,true))c.resolve(outcome[0]!=null?outcome[0]:statusValue("unavailable"));}});

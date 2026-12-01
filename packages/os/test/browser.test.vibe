@@ -216,7 +216,7 @@ it.effect(`Build the protection module with esbuild and embed its complete inven
     assert.includeMembers(typeof manifest === "object" && manifest !== null && "permissions" in manifest && Array.isArray(manifest.permissions) ? manifest.permissions : [], ["declarativeNetRequest", "unlimitedStorage"], "spent request identities are kept without a storage quota")
     assert.notInclude(text("warning.html"), "{{", "every warning slot is filled")
     assert.include(text("licenses.html"), "tldts")
-    assert.include(text("protection.mjs"), "installBrowserProtection({chrome:globalThis.chrome")
+    assert.match(text("protection.mjs"), /installBrowserProtection\(\{\s*chrome:\s*globalThis\.chrome/)
 
     const staged = path.join(work, "protected")
     try writeAssets(staged, composed)

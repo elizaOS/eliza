@@ -1,0 +1,107 @@
+// spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
+import { HttpClient, HttpClientRequest } from "effect/http"
+
+export error SlackRefused { code: string }
+export error SlackTokenEnded { code: string }
+export error SlackTokenExpired { code: string }
+export error SlackLost { stage: string }
+export type SlackFailure = SlackRefused | SlackTokenEnded | SlackTokenExpired | SlackLost
+
+export interface SlackWeb {
+  readonly api: string
+  readonly authorize: string
+  readonly http: Layer.Layer<HttpClient.HttpClient>
+}
+
+const endedCodes = new Set(["token_revoked", "invalid_auth", "not_authed", "account_inactive", "invalid_refresh_token", "user_removed_from_team", "team_disabled"])
+const rateLimitTries = 4
+const longestWaitSeconds = 60
+
+const SlackAnswer = Schema.Struct({ ok: Schema.Boolean, error: Schema.optionalKey(Schema.String) })
+
+export type SlackFields = Readonly<Record<string, string | number | boolean | undefined>>
+
+function formOf(fields: SlackFields): Record<string, string> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, value]) => value === undefined ? [] : [[key, String(value)]]))
+}
+
+function failureOf(code: string): SlackFailure {
+  if (code === "token_expired") return new SlackTokenExpired({ code })
+  if (endedCodes.has(code)) return new SlackTokenEnded({ code })
+  return new SlackRefused({ code })
+}
+
+function waitOf(header: string | undefined): number {
+  const seconds = Number(header ?? "1")
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds, longestWaitSeconds) : 1
+}
+
+effect function within<A, E>(web: SlackWeb, work: A!E!HttpClient.HttpClient): A!E {
+  provide web.http {
+    return try work
+  }
+}
+
+effect function answered(web: SlackWeb, request: HttpClientRequest.HttpClientRequest): unknown!SlackFailure {
+  for (let attempt = 1; ; attempt++) {
+    const exchange = effect {
+      const response = HttpClient.execute(request) catch effect () => { throw new SlackLost({ stage: "request" }) }
+      if (response.status === 429) return { kind: "limited" as const, wait: waitOf(response.headers["retry-after"]) }
+      if (response.status >= 500) throw new SlackLost({ stage: `status ${response.status}` })
+      const unread = response.status >= 400 ? new SlackRefused({ code: `status ${response.status}` }) : new SlackLost({ stage: "answer" })
+      const body = response.json catch effect () => { throw unread }
+      return { kind: "answered" as const, body, unread }
+    }
+    const outcome = try within(web, exchange)
+    if (outcome.kind === "answered") {
+      const answer = Schema.decodeUnknownOption(SlackAnswer)(outcome.body)
+      if (answer._tag === "None") throw outcome.unread
+      if (answer.value.ok) return outcome.body
+      if (answer.value.error === "ratelimited" && attempt < rateLimitTries) { try sleep(Duration.seconds(1)); continue }
+      throw failureOf(answer.value.error ?? "unknown_error")
+    }
+    if (attempt >= rateLimitTries) throw new SlackRefused({ code: "ratelimited" })
+    try sleep(Duration.seconds(outcome.wait))
+  }
+}
+
+export effect function slackForm(web: SlackWeb, url: string, fields: SlackFields, token?: Redacted.Redacted<string>): unknown!SlackFailure {
+  const form = HttpClientRequest.bodyUrlParams(HttpClientRequest.post(url), formOf(fields))
+  return try answered(web, token === undefined ? form : HttpClientRequest.setHeader(form, "authorization", `Bearer ${Redacted.value(token)}`))
+}
+
+effect function jsonFrom(web: SlackWeb, request: HttpClientRequest.HttpClientRequest): unknown!SlackLost {
+  return try within(web, effect {
+    const response = HttpClient.execute(request) catch effect () => { throw new SlackLost({ stage: "request" }) }
+    if (response.status < 200 || response.status >= 300) throw new SlackLost({ stage: `status ${response.status}` })
+    return response.json catch effect () => { throw new SlackLost({ stage: "answer" }) }
+  })
+}
+
+export function slackJson(web: SlackWeb, url: string, body: unknown, token: Redacted.Redacted<string>): unknown!SlackLost {
+  return jsonFrom(web, HttpClientRequest.setHeader(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url), body), "authorization", `Bearer ${Redacted.value(token)}`))
+}
+
+export function slackGetJson(web: SlackWeb, url: string): unknown!SlackLost {
+  return jsonFrom(web, HttpClientRequest.get(url))
+}
+
+export effect function slackMethod<A, I>(web: SlackWeb, method: string, fields: SlackFields, token: Redacted.Redacted<string>, shape: Schema.Codec<A, I>): A!SlackFailure {
+  const body = try slackForm(web, web.api + method, fields, token)
+  return Schema.decodeUnknownEffect(shape)(body) catch effect () => { throw new SlackLost({ stage: `${method} answer` }) }
+}
+
+export function isSlackUserToken(token: string): boolean {
+  return token.startsWith("xoxp-") || token.startsWith("xoxe.xoxp-")
+}
+
+export function slackTsOf(micros: number): string {
+  return `${Math.floor(micros / 1_000_000)}.${String(micros % 1_000_000).padStart(6, "0")}`
+}
+
+export function slackTsMicros(ts: string): number {
+  const [seconds = "0", fraction = ""] = ts.split(".")
+  const whole = Number(seconds)
+  const part = Number(fraction.padEnd(6, "0").slice(0, 6))
+  return Number.isSafeInteger(whole) && Number.isSafeInteger(part) ? whole * 1_000_000 + part : 0
+}

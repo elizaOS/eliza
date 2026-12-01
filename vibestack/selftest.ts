@@ -3647,7 +3647,10 @@ function eachCheck() {
       fs.writeFileSync(path.join(watchedRoot, "spec/app/index.md"), "");
       await waitFor(() => checks() > runs);
       fs.mkdirSync(path.join(watchedRoot, "apps/app"), { recursive: true });
-      fs.writeFileSync(path.join(watchedRoot, "apps/app/package.json"), '{"name":"watched-app","type":"module"}');
+      const manifest = path.join(watchedRoot, "apps/app/package.json");
+      fs.writeFileSync(manifest, '{"name":');
+      await waitFor(() => said.output.includes(`${manifest}: Unexpected end of JSON input`));
+      fs.writeFileSync(manifest, '{"name":"watched-app","type":"module"}');
       await waitFor(() => said.output.includes("apps/app: skipped: there is no tsconfig.json"));
       said.output = "";
       fs.writeFileSync(path.join(watchedRoot, "apps/app/tsconfig.json"), '{"compilerOptions":{"unknownOption":true}}');

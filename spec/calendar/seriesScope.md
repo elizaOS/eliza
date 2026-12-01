@@ -31,7 +31,7 @@ inspection with the selected row's event ID, calendar ID, title,
 body, location, start and end. Default delete omits scope; the device
 calendar chooses an event or occurrence. The user can explicitly choose
 series deletion on a repeating device row. Complex, non-local,
-all-day and repeating native edit goes to the external Calendar
+non-app-account, all-day and repeating native edit goes to the external Calendar
 editor with the exact event ID and begin and end. A native
 inspection response requiring external review goes there too.
 
@@ -81,8 +81,9 @@ pure val inspectedTicketValues = Set(
 
 Only the captured owner adopts a reply. A queued reply does not prove
 deletion; only a verified deleted reply does. A refusal before the
-mutation was invoked leaves nothing uncertain, but an unknown result or a
-failure after invocation holds the captured event: no further write to it
+mutation was invoked leaves nothing uncertain, but an unknown result for
+the captured owner, or a failure after invocation even if the owner
+changed, holds the captured event: no further write to it
 until a requested or forced read settles it. A complete read clears the
 hold if it lists the event, or for a deletion if its range covers the
 event's start, end exclusive. A truncated read, an ordinary read or another

@@ -126,8 +126,9 @@ A well-formed release of the configured product, repository, channel and
 distribution at or above the lane's sequence, rollout revision and security
 is remembered even when it is not eligible, so a later sequence still
 withdraws an older prepared release. A release that drops a remembered
-revocation, or reuses the remembered sequence with another core or the
-remembered revision with another rollout, is refused and changes nothing.
+revocation, or reuses the remembered sequence with another core, is refused
+and changes nothing; at the same sequence, reusing the remembered revision
+with another rollout is also refused and changes nothing.
 Only a fetch advances the refresh time; stored bytes never do.
 
 ```quint
