@@ -476,3 +476,32 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
     })
   }
 })
+
+it.effect(`Transfer and restore never clobber or write through an existing symlink of the same name (spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, fs, at } = try storage({ "Download/memo.txt": "new copy", "Download/move.txt": "moved body", "Archive/keep.txt": "keep" })
+      const path = try Path.Path
+      const outside = try fs.makeTempDirectoryScoped({ prefix: "files-link-target-" })
+      const victim = path.join(outside, "victim.txt")
+      try fs.writeFileString(victim, "outside secret")
+      try fs.symlink(victim, at("Archive/memo.txt"))
+      try fs.symlink(victim, at("Archive/move.txt"))
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const copied = try volume.transfer({ paths: ["Download/memo.txt"], dest: "Archive", copy: true })
+        const moved = try volume.transfer({ paths: ["Download/move.txt"], dest: "Archive", copy: false })
+        const victimText = try fs.readFileString(victim)
+        const copiedText = try fs.readFileString(at("Archive/memo (1).txt"))
+        const movedText = try fs.readFileString(at("Archive/move (1).txt"))
+        try check(() => {
+          assert.deepEqual(copied, [{ path: "Download/memo.txt", status: "copied", to: "Archive/memo (1).txt" }])
+          assert.deepEqual(moved, [{ path: "Download/move.txt", status: "moved", to: "Archive/move (1).txt" }])
+          assert.equal(victimText, "outside secret")
+          assert.equal(copiedText, "new copy")
+          assert.equal(movedText, "moved body")
+        })
+      }
+    })
+  }
+})
