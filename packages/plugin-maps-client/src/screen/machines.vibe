@@ -1,0 +1,18 @@
+// spec/maps/screen/index.md, "Story: Move between the screen's modes"; spec/maps/screen/connection.md, "Story: Serve Maps through my cloud account"; spec/maps/screen/navigation.md, "Story: Navigate"; spec/maps/screen/credits.md, "Story: See the map for what I am looking at"; spec/maps/screen/places.md, "Story: Keep my saved places"
+export * as MapsScreen from "../../gen/maps__screen.effect.vibe"
+export * as MapsConnection from "../../gen/maps__screen__connection.effect.vibe"
+export * as MapsTrip from "../../gen/maps__screen__navigation.effect.vibe"
+export * as MapsCredits from "../../gen/maps__screen__credits.effect.vibe"
+export * as MapsPlaces from "../../gen/maps__screen__places.effect.vibe"
+
+module renderer {
+  export async function loadMapsScreenHooks() {
+    const [screen, credits] = await Promise.all([
+      import("../../gen/maps__screen.react.ts"),
+      import("../../gen/maps__screen__credits.react.ts"),
+    ])
+    return { useMapsScreen: screen.useMachine, useMapsCredits: credits.useMachine }
+  }
+}
+import { loadMapsScreenHooks } from renderer
+export { loadMapsScreenHooks }

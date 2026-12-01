@@ -217,7 +217,7 @@ export default {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-maps-client": {
-      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+      "entry": ["gen/maps__screen{,__credits}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-network": {
       "ignoreDependencies": ["@mockoon/cli"]
