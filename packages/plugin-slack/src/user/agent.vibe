@@ -2,7 +2,7 @@
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, redactSensitiveLogText, type Action, type ActionResult, type ContextDefinition, type IAgentRuntime, type Memory, type Provider, type ProviderResult } from "@elizaos/core"
 import { SlackSectionName, type SlackMessageView, type SlackSectionName as Section } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
-import type { SlackDrafts } from "./drafts.vibe"
+import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
 import type { SlackFailure } from "./web.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
@@ -200,6 +200,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
   }, validate, effect (parameters) => {
       const text = textOf(parameters.text)
       if (text === "") throw new SlackAsked({ text: "Say what the Slack message should say.", reason: "no-text" })
+  if (slackMessageTooLong(text)) throw new SlackAsked({ text: "Say a shorter Slack message, under 40,000 characters.", reason: "too-long" })
       const account = try workspaceOf(accounts, parameters)
       const destination = try destinationOf(workspaces, account, parameters, true)
       const draft = try drafts.create({ accountId: account.accountId, teamName: account.teamName, channel: destination.channel, destination: destination.label, text, ...(destination.threadTs === undefined ? {} : { threadTs: destination.threadTs }) })
