@@ -81,13 +81,16 @@ export function generatedWorkflows(service: WorkflowService) {
     const source = try text(p.source, 65_536)
     const trigger = try mapError(validatePhoneWorkflowTrigger(p.trigger ?? { kind: "manual" }), (error) => new WorkflowRefused({ status: 400, message: error.message }))
     const sourceDigest = try workflowSha(source)
-    const prior = try receiptOf(mutationId)
-    if (prior !== undefined) {
+    const priorReceipt = effect () => {
+      const prior = try receiptOf(mutationId)
+      if (prior === undefined) return undefined
       if (prior.sourceDigest !== sourceDigest || prior.operation !== (workflowId === undefined ? "create" : "edit") || (workflowId !== undefined && prior.workflowId !== workflowId)) {
         throw new WorkflowRefused({ status: 409, message: "This save identity was used for another change", ...notApplied })
       }
       return { receipt: prior }
     }
+    const existing = try priorReceipt()
+    if (existing !== undefined) return existing
     const result = try checked(source)
     const code: GeneratedDefinition = {
       source, sourceDigest, js: result.js, jsDigest: try workflowSha(result.js), compilerRevision: result.compilerRevision, calls: result.calls, reviewedDigest: "", reviewedVersion: 0,
@@ -97,6 +100,8 @@ export function generatedWorkflows(service: WorkflowService) {
     const timed = trigger.kind === "time"
     const scheduleMatches = trigger.kind !== "time" || host.nextCron(phoneTimeTriggerCron(trigger), 0, trigger.timeZone) !== undefined
     return try lock(effect {
+      const replayed = try priorReceipt()
+      if (replayed !== undefined) return replayed
       const at = new Date(try now).toISOString()
       if (workflowId === undefined) {
         const id = try workflowUuid()

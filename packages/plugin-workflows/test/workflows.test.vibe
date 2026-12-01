@@ -845,6 +845,34 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual([limited.status, drafts], ["failed", 1]))
 })
 
+it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
+  const rig = try harness()
+  const [firstCreate, secondCreate] = try Effect.all([
+    rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444441" }),
+    rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444441" }),
+  ], { concurrency: 2 })
+  const created = (firstCreate as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  const editedSource = generatedSource.replace("Summarize ", "Outline ")
+  const [firstEdit, secondEdit] = try Effect.all([
+    rig.request(`/api/workflow/workflows/${created.workflowId}`, { name: "Summary", description: "Edited", source: editedSource, mutationId: "44444444-4444-4444-8444-444444444442", expectedVersionId: created.versionId }),
+    rig.request(`/api/workflow/workflows/${created.workflowId}`, { name: "Summary", description: "Edited", source: editedSource, mutationId: "44444444-4444-4444-8444-444444444442", expectedVersionId: created.versionId }),
+  ], { concurrency: 2 })
+  const conflictOutcomes = try Effect.all([
+    Effect.result(rig.request("/api/workflow/workflows", { name: "A", description: "", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444443" })),
+    Effect.result(rig.request("/api/workflow/workflows", { name: "B", description: "", source: editedSource, mutationId: "44444444-4444-4444-8444-444444444443" })),
+  ], { concurrency: 2 })
+  const conflictStatuses = conflictOutcomes.map((outcome) => outcome._tag === "Success" ? 200 : outcome.failure._tag === "WorkflowHttpError" ? outcome.failure.status : 0).sort((a, b) => a - b)
+  try check(() => assert.deepStrictEqual([
+    (secondCreate as { readonly receipt: unknown }).receipt,
+    (secondEdit as { readonly receipt: unknown }).receipt,
+    conflictStatuses,
+  ], [
+    created,
+    (firstEdit as { readonly receipt: unknown }).receipt,
+    [200, 409],
+  ]))
+})
+
 it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "Story: End a run whose worker stops answering"; spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped")', effect () => {
   try TestClock.setTime(Date.now())
   const silent: WorkflowWorkerPort = { open: () => succeed({ send: () => Effect.void, next: Effect.never, alive: succeed(true), close: Effect.void }) }
