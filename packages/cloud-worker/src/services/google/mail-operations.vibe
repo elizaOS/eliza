@@ -235,7 +235,7 @@ effect function readOperation(tx: Tx, scope: Scope) {
   if (!loaded.found) return undefined
   const row: Row | undefined = (try tx.query("SELECT kind, provider_result FROM mail_operations WHERE key = $1", [rowKey(scope)]))[0]
   const kind = toText(row?.kind) as OperationKind | undefined
-  if (kind === undefined || !(kind in capabilityOf)) return undefined
+  if (kind === undefined || !Object.hasOwn(capabilityOf, kind)) return undefined
   return { receipt: loaded.state, kind, reviewDigest: loaded.state.digest, providerResult: try storedResult(row?.provider_result) } satisfies Operation
 }
 
@@ -391,7 +391,7 @@ effect function composeOperation(grant: Grant, kind: ComposeKind, raw: unknown, 
 
 function kindOf(raw: unknown): OperationKind | undefined {
   const kind = raw !== null && typeof raw === "object" && "kind" in raw ? raw.kind : undefined
-  return typeof kind === "string" && kind in capabilityOf ? kind as OperationKind : undefined
+  return typeof kind === "string" && Object.hasOwn(capabilityOf, kind) ? kind as OperationKind : undefined
 }
 
 effect function reviewProposal(owner: Owner, grantId: string, raw: unknown, requestId: string, fresh: boolean) {
@@ -442,7 +442,7 @@ effect function lookupSeen(scope: Scope, kind: OperationKind, target: Target) {
   if (grant === undefined) return nothingSeen
   switch (target.kind) {
     case "message": {
-      const change = kind in labelChanges ? labelChanges[kind as LabelKind] : undefined
+      const change = Object.hasOwn(labelChanges, kind) ? labelChanges[kind as LabelKind] : undefined
       const found = try message(grant, target.id)
       if (change === undefined || found === undefined || (found.labelIds ?? []).includes(change.label) !== change.present) return nothingSeen
       return effectSeen(messageResult(found, change.label === "UNREAD"))

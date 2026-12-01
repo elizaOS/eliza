@@ -3301,6 +3301,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
     const reviewDigest = (prepared.body as OperationAnswer).receipt.reviewDigest
     const again = try operation("", { grantId, requestId, proposal })
     const otherKind = try operation("", { grantId, requestId, proposal: { ...proposal, kind: "archive" } })
+    const protoKind = try operation("", { grantId, requestId: "7f1c2a3b-4d5e-4f60-8a7b-1c2d3e4f5a6c", proposal: { ...proposal, kind: "toString" } })
     const wrongDigest = try operation(`/${requestId}/dispatch`, { grantId, reviewDigest: "0".repeat(64), proposal })
     try check(() => assert.deepStrictEqual(switches.calls, []))
     switches.dropNextReply = true
@@ -3314,6 +3315,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
         prepared: [prepared.status, receiptOf(prepared), (prepared.body as OperationAnswer).review, (prepared.body as OperationAnswer).providerExactlyOnce, (prepared.body as OperationAnswer).version],
         again: [again.status, (again.body as OperationAnswer).receipt.reviewDigest === reviewDigest, receiptOf(again)],
         otherKind: errorOf(otherKind),
+        protoKind: errorOf(protoKind),
         wrongDigest: errorOf(wrongDigest),
         lost: [lost.status, receiptOf(lost)],
         looked: [looked.status, receiptOf(looked), (looked.body as OperationAnswer).receipt.providerResult],
@@ -3325,6 +3327,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
         prepared: [200, ["trash", "prepared", null, false, false], { kind: "trash", messageId: "msg-plan", expectedHistoryId: "1001", from: "ops-ops-trash@example.com" }, false, 1],
         again: [200, true, ["trash", "prepared", null, false, false]],
         otherKind: [409, "idempotency_conflict"],
+        protoKind: [400, "invalid_request"],
         wrongDigest: [409, "stale_revision"],
         lost: [200, ["trash", "outcome-unknown", null, true, false]],
         looked: [200, ["trash", "succeeded", null, true, true], { messageId: "msg-plan", threadId: "thr-plan", labelIds: ["UNREAD", "TRASH"], historyId: "1002" }],
