@@ -20,14 +20,18 @@ type Answer = { readonly status: number; readonly body: object }
 
 const param = (input: RouteInput, name: string) => input.parameters.get(name) ?? ""
 
+const any = { kind: "any" } as const
+
 function routeOver(target: ComputerUseRouteTarget) {
   return (
     method: "GET" | "POST" | "DELETE",
     path: string,
     handle: (input: RouteInput, service: ComputerUseService) => Promise<Answer> | Answer,
+    query?: LocalRoute["query"],
   ): LocalRoute => ({
     method,
     path,
+    ...(query === undefined ? {} : { query }),
     handler: async (input) => {
       const service = target()
       if (!service) return { status: 503, body: { error: "ComputerUseService is starting" } }
@@ -55,7 +59,7 @@ export function computerUseRoutes(target: ComputerUseRouteTarget): LocalRoute[] 
       } catch (err) {
         return failureAnswer(err, 404)
       }
-    }),
+    }, [{ key: "app", accepts: any }, { key: "disableDiff", accepts: any }]),
     route("GET", "/api/computer-use/sessions", (_input, service) => ({
       status: 200,
       body: { sessions: service.listSessions(), approvals: service.getApprovalSnapshot() },
