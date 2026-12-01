@@ -88,6 +88,9 @@ it.effect("detectPii leaves a BEGIN marker with no key data alone", effect () =>
   assert.deepStrictEqual(spans(markerThenProse), [])
 
   assert.deepStrictEqual(spans("the file starts with the -----BEGIN marker line and nothing else"), [])
+
+  const headerLikeProse = `-----BEGIN OPENSSH PRIVATE KEY-----\n${"Host: build-7\r\n\r\n".repeat(40)}why does this fail?`
+  assert.deepStrictEqual(spans(headerLikeProse), [])
 })
 
 it.effect('SecretSwapSession swaps and restores a private key block that ends without its END marker (spec/core/secretSession.md, "Every new secret has one stable placeholder in its session")', effect () => {
