@@ -16,6 +16,7 @@
 //   design-system eslint, eslint-plugin-better-tailwindcss, typescript-eslint  loaded by name in vibestack/design/test/design.test.ts
 //   plugin root duplicate exports          named and default entry points for the same factory
 //   network @mockoon/cli                   spawned in the VibeLang relay test
+//   os-bridges react, @types/react         imported only by its gen/*.react.ts hooks, which Knip skips as git-ignored
 import vibelang from "vibelang/knip"
 
 export default {
@@ -254,6 +255,10 @@ export default {
       "project": [
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
+      ],
+      "ignoreDependencies": [
+        "react",
+        "@types/react"
       ]
     }
   }
