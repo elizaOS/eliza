@@ -28,7 +28,7 @@ const googleStatusSchema = Schema.Struct({
 })
 export type GoogleStatus = typeof googleStatusSchema.Type
 
-const mailCardSchema = Schema.Struct({
+export const mailCardSchema = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,
   subject: Schema.String,
