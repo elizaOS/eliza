@@ -608,25 +608,32 @@ it.effect("A page refuses an update during a recording and, once the manual upda
   } |> Effect.provide(%, paging(device, host))
 })
 
-it.effect("A pending update state missing activation or bridge IDs holds as unreadable instead of mounting the page (spec/os/launcherUpdate/page.md, \"A page that cannot read the update state holds rather than mount\")", () => {
-  const device = phone()
-  const host: Host = { saved: true, saves: 0, reconnects: 0, told: [] }
-  device.state = { pending: true, phase: "preparing", idle: false }
-  return effect {
-    try Effect.forkScoped(followLauncherPage(Stream.never))
-    try settle()
-    const incomplete = try page()
-    device.state = { pending: true, phase: "preparing", activationId: "a9", bridgeId: "b9", automatic: true }
-    try later(1_000)
-    const identified = try page()
-    assert.deepStrictEqual({
-      incomplete: { mount: incomplete.mount, editors: LauncherUpdatePage.editorsMounted(incomplete), dialog: LauncherUpdatePage.dialogShown(incomplete) },
-      identified: { mount: identified.mount, reply: identified.reply },
-      answers: device.answers,
-    }, {
-      incomplete: { mount: "Holding", editors: false, dialog: true },
-      identified: { mount: "Holding", reply: "Readied" },
-      answers: [{ activationId: "a9", ready: true }],
-    })
-  } |> Effect.scoped(%) |> Effect.provide(%, paging(device, host))
-})
+it.effect("A pending update missing either identity holds the launcher until the identified update settles (spec/os/launcherUpdate/page.md, \"A page that cannot read the update state holds rather than mount\"; spec/os/launcherUpdate/page.md, \"Story: Open the launcher while an update is pending\")", () =>
+  Effect.forEach([{ activationId: "a9" }, { bridgeId: "b9" }], (partialIds) => {
+    const device = phone()
+    const host: Host = { saved: true, saves: 0, reconnects: 0, told: [] }
+    device.state = { ...partialIds, pending: true, phase: "preparing", idle: false }
+    return effect {
+      try Effect.forkScoped(followLauncherPage(Stream.never))
+      try settle()
+      const incomplete = try page()
+      const earlyAnswers = [...device.answers]
+      device.state = { pending: true, phase: "preparing", activationId: "a9", bridgeId: "b9", automatic: true }
+      try later(1_000)
+      const identified = try page()
+      device.state = { activationId: "a9", bridgeId: "b9", outcome: "installed", idle: true }
+      try later(1_000)
+      const settled = try page()
+      const shown = (at: LauncherUpdatePage.Page) => ({ mount: at.mount, editors: LauncherUpdatePage.editorsMounted(at), dialog: LauncherUpdatePage.dialogShown(at) })
+      assert.deepStrictEqual({
+        incomplete: shown(incomplete), earlyAnswers,
+        identified: { ...shown(identified), reply: identified.reply },
+        settled: shown(settled), answers: device.answers,
+      }, {
+        incomplete: { mount: "Holding", editors: false, dialog: true }, earlyAnswers: [],
+        identified: { mount: "Holding", editors: false, dialog: true, reply: "Readied" },
+        settled: { mount: "Mounted", editors: true, dialog: false },
+        answers: [{ activationId: "a9", ready: true }],
+      })
+    } |> Effect.scoped(%) |> Effect.provide(%, paging(device, host))
+  }, { discard: true }))
