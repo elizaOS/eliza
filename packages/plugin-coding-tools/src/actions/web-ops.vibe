@@ -99,17 +99,23 @@ function resolveJsonPath(root: unknown, expr: string): unknown {
   return current
 }
 
+const webSearchKillSwitches = ["ELIZA_WEB_SEARCH", "ELIZA_INLINE_WEB_SEARCH"] as const
+
+function webKillSwitchTriggered(name: "ELIZA_WEB_FETCH" | typeof webSearchKillSwitches[number]): boolean {
+  const raw = (envVar(name) ?? "").trim().toLowerCase()
+  return raw === "0" || raw === "false" || raw === "off"
+}
+
 export function isCodingWebFetchEnabled(): boolean {
-  const raw = (envVar("ELIZA_WEB_FETCH") ?? "").trim().toLowerCase()
-  return !(raw === "0" || raw === "false" || raw === "off")
+  return !webKillSwitchTriggered("ELIZA_WEB_FETCH")
+}
+
+function webSearchDisabledBy() {
+  return webSearchKillSwitches.find(webKillSwitchTriggered)
 }
 
 export function isCodingWebSearchEnabled(): boolean {
-  const master = (envVar("ELIZA_WEB_SEARCH") ?? "").trim().toLowerCase()
-  if (master === "0" || master === "false" || master === "off") return false
-  const inline = (envVar("ELIZA_INLINE_WEB_SEARCH") ?? "").trim().toLowerCase()
-  if (inline === "0" || inline === "false" || inline === "off") return false
-  return true
+  return webSearchDisabledBy() === undefined
 }
 
 function validatePublicUrl(rawUrl: string, killSwitchOff: boolean, isRedirectDowngrade = false): { readonly ok: true; readonly url: URL } | { readonly ok: false; readonly message: string } {
@@ -474,8 +480,9 @@ export const webSearchAction: Action = {
   validate: async () => isCodingWebSearchEnabled(),
   summarize: (result, params) => result?.success && typeof params.query === "string" ? `WEB_SEARCH ${params.query}` : undefined,
   handler: async (_runtime, _message, _state, options): Promise<ActionResult> => {
-    if (!isCodingWebSearchEnabled()) {
-      return failureToActionResult({ reason: "disabled", message: "WEB_SEARCH disabled via ELIZA_WEB_SEARCH" })
+    const disabledBy = webSearchDisabledBy()
+    if (disabledBy !== undefined) {
+      return failureToActionResult({ reason: "disabled", message: `WEB_SEARCH disabled via ${disabledBy}` })
     }
     const query = readStringParam(options, "query") ?? readStringParam(options, "q") ?? readStringParam(options, "objective")
     if (!query || query.trim().length === 0) {
