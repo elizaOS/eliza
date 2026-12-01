@@ -199,10 +199,11 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
       ...(dayOwner === undefined ? {} : { speechDayOwnerId: dayOwner })
     } } satisfies InferenceDecision
   })), "12 seconds"))
+  const capacity = publicInferenceCapacity(env, cache.grantsPrefix, run)
   if (afterReply !== undefined) {
     const defer = (start: () => Promise<void>) => keepAlive(afterReply.then(start))
     return {
-      cache, readOnly: { defer, capacity: publicInferenceCapacity(env, cache.grantsPrefix, run) },
+      cache, readOnly: { defer, capacity },
       background: (work) => defer(() => run(work)),
       admit: (authorization, rate) => readOnlyInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization, true)) }),
       lookup: (credential, forceRefresh, rate, afterWindow = defer) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: afterWindow, refresh: () => refresh(loadInferenceGrantFor(credential, true)) })
@@ -210,6 +211,7 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
   }
   return {
     cache,
+    ...(capacity === undefined ? {} : { durableProvider: { capacity, defer: (start: () => Promise<void>) => keepAlive(start()) } }),
     background: (work) => keepAlive(run(work)),
     admit: (authorization, rate) => readInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrant(authorization)) }),
     lookup: (credential, forceRefresh) => readInferenceGrant({ credential, forceRefresh, cache, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrantFor(credential)) })

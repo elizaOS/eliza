@@ -349,6 +349,7 @@ export interface FundingReceipt {
   readonly admittedAt: number
   readonly hold: Hold
   readonly settlement: Settlement
+  readonly publicPermitId?: string
 }
 
 interface LeaseOwner {
@@ -516,7 +517,7 @@ effect function terminalOf({ hold, admittedAt, settlement }: FundingReceipt, ext
 }
 
 export effect function applyFundingReceipt(receipt: FundingReceipt) {
-  const { owner, leaseId, sequence, admittedAt, hold, settlement } = receipt
+  const { owner, leaseId, sequence, admittedAt, hold, settlement, publicPermitId } = receipt
   const store = try Store
   const now = try Clock.currentTimeMillis
   return try store.transaction(effect (tx: Tx) => {
@@ -549,6 +550,7 @@ export effect function applyFundingReceipt(receipt: FundingReceipt) {
     if (row.period !== undefined && fromAllowance > 0) try stepPeriod(tx, row.period, { type: "settleHold", held: fromAllowance, used: fromAllowance, now }, now)
     if (fromCredits + extraCredits > 0) try stepFunds(tx, owner.organizationId, { type: "settleCredits", fromCredits, charged: creditCharge(settled) }, now, key)
     try writeUsage(tx, key, row, settled, settlement, now)
+    if (publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled))
     try tx.query("INSERT INTO metering_lease_receipts (lease_id, sequence, hold_key, digest) VALUES ($1, $2, $3, $4)", [leaseId, sequence, key, digest])
     try advanceFundingLease(tx, leaseId, sequence, fromAllowance, fromCredits)
     return settled

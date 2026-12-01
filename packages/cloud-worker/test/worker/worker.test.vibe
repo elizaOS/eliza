@@ -138,6 +138,7 @@ module cachedJourney {
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
+  import { requirePublicInferenceCapacity } from "../../src/services/public-inference-capacity.vibe"
   import { requestDigest } from "../../src/shared/dispatch-once.vibe"
   import { renderHoldKey } from "../../src/shared/metering.vibe"
   import { minute, windowEndOf } from "../../src/shared/rate-limit.vibe"
@@ -957,6 +958,52 @@ module cachedJourney {
       await warm(next.access)
       const afterRevocation = await targetCall(next.access, "chat/completions", question)
       assert.equal(afterRevocation.status, 402, await afterRevocation.text())
+
+      const exposure = JSON.stringify({
+        globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000 }, maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 } },
+      })
+      const publicOnline = { ...env, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
+      const publicOffline = { ...offline, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
+      requirePublicInferenceCapacity(publicOnline)
+      requirePublicInferenceCapacity(publicOffline)
+      const publicKey = "00000000-0000-4000-8000-000000000198"
+      const publicInit = { ...json(prompt), headers: { ...bearer, "content-type": "application/json", "idempotency-key": publicKey } }
+      const beforePublic = llm.bodies.length
+      const warming = await call("chat/completions", publicInit, publicOnline)
+      assert.equal(warming.status, 503, await warming.text())
+      await drain()
+      const grantRuntime = await Effect.runPromise(computeRuntime(publicOnline, keepWorking(lifetime)))
+      const publicReceipts = await grantRuntime.cache.command(["KEYS", grantRuntime.cache.prefix + "usage:call:*" + publicKey + "*"])
+      assert.deepEqual([publicReceipts, llm.bodies.length], [[], beforePublic])
+      const dispatchShape = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({ publicPermitId: Schema.NonEmptyString }))])
+      let permitId: string | undefined
+      afterReceipt = async (args, result) => {
+        const key = args[3]
+        if (args[0] !== "EVAL" || result !== "fresh" || typeof key !== "string" || !key.includes(publicKey)) return
+        const stored = await grantRuntime.cache.command(["HMGET", key, "state", "receipt"])
+        const [, receipt] = Schema.decodeUnknownSync(dispatchShape)(stored)
+        permitId = receipt.publicPermitId
+      }
+      try {
+        nextProviderReply = (reply) => {
+          assert.ok(permitId)
+          return reply
+        }
+        const publicAnswer = await call("chat/completions", publicInit, publicOffline)
+        assert.equal(publicAnswer.status, 200, await publicAnswer.text())
+        const duplicate = await call("chat/completions", publicInit, publicOffline)
+        assert.equal(duplicate.status, 409, await duplicate.text())
+        assert.equal(llm.bodies.length, beforePublic + 1)
+      } finally {
+        afterReceipt = undefined
+        nextProviderReply = undefined
+      }
+      await worker.scheduled({ scheduledTime: Date.now() }, publicOnline)
+      const captured = await database.db.query(
+        "SELECT p.captured::integer, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2",
+        ["%" + publicKey + "%", permitId]
+      )
+      assert.deepEqual(captured.rows.map((row) => [row.captured === row.charged, Number(row.captured) > 0]), [[true, true]])
     } finally {
       await drain()
       await resources.disposeAsync()
@@ -965,6 +1012,6 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices(false)), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation")', () => tryPromise(() => useCachedServices(false)), 180_000)
 
 it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)
