@@ -479,6 +479,12 @@ pure def undoAction(s: Reminders, now: int): Moved =
 
 ### Once the five-second window expires, a held deletion is committed and a held completion settles
 
+Reminders times this window with the app's clock. App time holds its prior
+reading during backward wall-clock adjustments. Its latest saved reading
+sets a floor across restarts. At startup, if the wall clock reads
+January 1, 2026 at 00:00 UTC or later and the saved floor is more than
+366 days ahead, the app discards that floor and uses the wall-clock reading.
+
 ```quint
 pure def canExpireUndo(s: Reminders, now: int): bool =
   U::canRelease(s.undo, now) and not(writing(s))
