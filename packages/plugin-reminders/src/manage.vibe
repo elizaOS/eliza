@@ -53,17 +53,20 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   return Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
 }
 
-export function dueMinuteOf(params: Params): number | null | undefined {
+export function dueMinuteOf(params: Params): number | null | undefined | "invalid" {
   if (params.dueMinute === null) return null
   const minute = count(params, "dueMinute")
   if (minute !== undefined) return clamp(minute, 0, 1439)
   const written = text(params, "dueTime") ?? text(params, "time")
-  const match = written === undefined ? null : /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)
-  if (match === null) return undefined
+  if (written === undefined) return undefined
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)
+  if (match === null) return "invalid"
   const meridiem = match[3]?.toLowerCase()
-  const hour = Number(match[1]) % (meridiem === undefined ? 24 : 12) + (meridiem === "pm" ? 12 : 0)
+  const rawHour = Number(match[1])
   const minutes = match[2] === undefined ? 0 : Number(match[2])
-  return Number(match[1]) > 23 || minutes > 59 ? undefined : hour * 60 + minutes
+  if (minutes > 59 || (meridiem === undefined ? rawHour > 23 : rawHour < 1 || rawHour > 12)) return "invalid"
+  const hour = rawHour % (meridiem === undefined ? 24 : 12) + (meridiem === "pm" ? 12 : 0)
+  return hour * 60 + minutes
 }
 
 export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
@@ -158,6 +161,7 @@ function receipted(result: ActionResult, op: string, now: number): ActionResult 
 }
 
 const refused = (message: string, data?: ActionResult["data"]): ActionResult => ({ success: false, text: message, ...(data === undefined ? {} : { data }) })
+const invalidDueTime = "Please give a valid reminder time, such as 9 AM or 21:00."
 
 export effect function deleteListFollowing(book: Book, listId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
   if (removal === "cascade" && listId !== defaultListId) {
@@ -253,8 +257,10 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       const named = params.listId !== undefined || params.listName !== undefined || params.list !== undefined
       const list = named ? listNamed(try book.store.read(), params) : undefined
       if (named && list === undefined) return refused("Reminder list not found.")
+      const dueMinute = dueMinuteOf(params)
+      if (dueMinute === "invalid") return refused(invalidDueTime)
       const updated = try patchItem(book, target.id, {
-        title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate: dueDateOf(params, now, zone), dueMinute: dueMinuteOf(params),
+        title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate: dueDateOf(params, now, zone), dueMinute,
         alertMinutes: params.alertMinutes === null ? null : count(params, "alertMinutes"), recurrence: recurrenceOf(params.recurrence),
         priority: priorityOf(params.priority), flagged: flag(params, "flagged"), listId: list?.id, subtasks: subtasksOf(params.subtasks),
       })
@@ -280,10 +286,12 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
   if (op === "create") {
     const title = text(params, "title")
     if (title === undefined) return refused("A reminder needs a title: pass it as title.")
+    const dueMinute = dueMinuteOf(params)
+    if (dueMinute === "invalid") return refused(invalidDueTime)
     const list = listNamed(try book.store.read(), params)
     const created = try book.store.change((document, at) => createItem(document, at, {
       id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDateOf(params, now, book.timeZone) ?? null,
-      dueMinute: dueMinuteOf(params) ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),
+      dueMinute: dueMinute ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),
       priority: priorityOf(params.priority), flagged: flag(params, "flagged"), subtasks: subtasksOf(params.subtasks) ?? [],
     }))
     const followed = try followTask(book, undefined, created)

@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import type { ScheduledTaskView, VerbRequest } from "@elizaos/agent-host"
 import type { IAgentRuntime, Memory } from "@elizaos/core"
-import { readReminders, writeReminder, type ReminderItem, type ReminderWrite, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
+import { readReminders, writeReminder, ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderWrite, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
@@ -434,5 +434,59 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
     afterDismiss: ["Take vitamins", "Water plants"],
     rent: "scheduled_task_not_made", unscheduled: { success: false, text: true },
     backfilled: { rent: { kind: "once", atIso: "2026-12-05T14:00:00.000Z" }, flights: { kind: "once", atIso: "2026-12-04T15:00:00.000Z" } },
+  }))
+})
+
+it.effect("An invalid written due time leaves reminders and their scheduled tasks untouched (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const dueDate = "2026-12-04"
+  const items = "/api/reminders/items"
+  const results = try tryPromise(async () => {
+    const create = (title: string, dueTime: string) => run({ op: "create", title, dueDate, dueTime })
+    await create("Midnight check", "12:30am")
+    await create("Noon check", "12:15pm")
+    await create("Evening check", "23:45")
+    const listed = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items)
+    const prior = listed.find((item) => item.title === "Midnight check")
+    if (prior === undefined) throw new Error("Missing midnight reminder")
+    const valid = listed.map((item) => [item.title, item.dueMinute, scheduled.tasks.get(item.agentTaskId ?? "")?.trigger])
+    const before = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const zeroAm = await create("Zero am", "0am")
+    const thirteenAm = await create("Thirteen am", "13am")
+    const thirteenPm = await create("Thirteen pm", "13pm")
+    const routeCreate = await phone.call("POST", items, { title: "Invalid clock", dueDate, time: "24:01", alertMinutes: 0 })
+    const routeEdit = await phone.call("PATCH", `${items}/${prior.id}`, { title: "Changed from the phone", dueDate, dueTime: "13pm", expectedRevision: prior.revision })
+    const chatEdit = await run({ op: "update", id: prior.id, newTitle: "Changed from chat", dueDate, dueTime: "00pm" })
+    const after = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const dateOnly = await run({ op: "create", title: "Date only", dueDate })
+    const dateOnlyRows = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items)
+    const dateOnlyItem = dateOnlyRows.find((item) => item.title === "Date only")
+    const dateOnlyTask = scheduled.tasks.get(dateOnlyItem?.agentTaskId ?? "")?.trigger
+    const cleared = await phone.call("PATCH", `${items}/${prior.id}`, { dueMinute: null, expectedRevision: prior.revision })
+    const clearItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(cleared.body.item))
+    return {
+      valid,
+      chat: [zeroAm?.success, thirteenAm?.success, thirteenPm?.success, chatEdit?.success],
+      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error]],
+      kept: JSON.stringify(after) === JSON.stringify(before),
+      dateOnly: [dateOnly?.success, dateOnlyItem?.dueMinute, dateOnlyTask],
+      cleared: [cleared.status, clearItem?.dueMinute, clearItem?.agentTaskId === prior.agentTaskId, scheduled.tasks.get(prior.agentTaskId ?? "")?.trigger],
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    valid: [
+      ["Midnight check", 30, { kind: "once", atIso: "2026-12-04T05:30:00.000Z" }],
+      ["Noon check", 12 * 60 + 15, { kind: "once", atIso: "2026-12-04T17:15:00.000Z" }],
+      ["Evening check", 23 * 60 + 45, { kind: "once", atIso: "2026-12-05T04:45:00.000Z" }],
+    ],
+    chat: [false, false, false, false],
+    api: [[400, "invalid_reminder_due_time"], [400, "invalid_reminder_due_time"]],
+    kept: true,
+    dateOnly: [true, null, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
+    cleared: [200, null, true, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
   }))
 })
