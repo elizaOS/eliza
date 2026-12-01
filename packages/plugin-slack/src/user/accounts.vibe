@@ -1,6 +1,6 @@
 // spec/slack/accounts.md, "A sign-in waits ten minutes for its code, and only a pending sign-in's code is exchanged, once"; spec/slack/accounts.md, "Only a user token connects a workspace, as one account per team"; spec/slack/accounts.md, "A rotated token replaces the credential it was refreshed from, and nothing else"; spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"
 import { Machine as AccountsMachine, decodeState, machine as accountsMachine, type SlackAccounts, type SlackTokenKind } from "../../gen/slack__accounts.effect.vibe"
-import { SlackLost, SlackTokenEnded, isSlackUserToken, slackForm, slackGetJson, slackMethod, type SlackFailure, type SlackWeb } from "./web.vibe"
+import { SlackLost, SlackTokenEnded, SlackTokenExpired, isSlackUserToken, slackForm, slackGetJson, slackMethod, type SlackFailure, type SlackWeb } from "./web.vibe"
 
 module node {
   import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto"
@@ -215,7 +215,7 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       }
       const step = model.send({ type: "rotated", team: current.team, credential: current.credential }) catch effect () => { throw new SlackTokenEnded({ code: "credential_replaced" }) }
       const at = try Clock.currentTimeMillis
-      const { expiresAt: _oldExpiresAt, ...base } = current
+      const { expiresAt: _expiresAt, ...base } = current
       const next: SlackAccount = {
         ...base, credential: step.state.credentials, token: Redacted.make(rotation.value.access_token), refresh: Redacted.make(rotation.value.refresh_token),
         ...(rotation.value.expires_in === undefined ? {} : { expiresAt: at + rotation.value.expires_in * 1000 }),
@@ -305,16 +305,14 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       const held = try find(accountId)
       const at = try Clock.currentTimeMillis
       const fresh = held.expiresAt !== undefined && at >= held.expiresAt - refreshAhead ? try refreshed(held) : held
-      return work(fresh) catch effect (failure) => {
-        if (typeof failure !== "object" || failure === null || !("_tag" in failure)) throw failure
-        if (failure._tag === "SlackTokenExpired") {
-          const rotated = try refreshed(fresh)
-          return work(rotated) catch effect (retryFailure) => {
-            if (retryFailure instanceof SlackTokenEnded) try ended(rotated, retryFailure.code)
-            throw retryFailure
-          }
+      const attempt = effect (account: SlackAccount) => {
+        return work(account) catch effect (failure) => {
+          if (failure instanceof SlackTokenEnded) try ended(account, failure.code)
+          throw failure
         }
-        if (failure._tag === "SlackTokenEnded" && failure instanceof SlackTokenEnded) try ended(fresh, failure.code)
+      }
+      return attempt(fresh) catch effect (failure) => {
+        if (failure instanceof SlackTokenExpired) return try attempt(try refreshed(fresh))
         throw failure
       }
     },
