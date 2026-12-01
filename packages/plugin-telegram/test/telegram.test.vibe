@@ -92,7 +92,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
       const route = routes.find((r) => r.method === method && r.path === path)
       assert.isDefined(route, `${method} ${path}`)
       assert.strictEqual(admitRoute(listed, { method, target, streamed: route!.stream === true, body: body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(body)) }).tag, "Admitted", `${method} ${target}`)
-      const reply = await route!.handler({ parameters: new Map(), query: new Map(new URLSearchParams(search)), headers: new Map(), body, signal })
+      const reply = await route!.handler({ parameters: new Map(), query: new Map(new URLSearchParams(search.replaceAll("+", "%2B"))), headers: new Map(), body, signal })
       return "status" in reply && "body" in reply ? { status: reply.status, body: reply.body } : { status: 500, body: {} }
     }),
   })
@@ -173,6 +173,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([(await run(phone.resolve("@bochen"))).id, (await run(phone.resolve("+1 555 000 2001"))).id, await refusal(phone.resolve("nobody_here"))], [2001, 2001, 404])
     assert.deepStrictEqual((await run(phone.contacts())).map((person) => person.firstName), ["Bo", "Cy", "Mom"])
     assert.deepStrictEqual((await run(phone.search("map", "user:2001"))).messages.map((m) => m.id), [109])
+    assert.deepStrictEqual((await run(phone.search("bring the map", "user:2001"))).messages.map((m) => m.id), [109])
     assert.isFalse((await agent.act(telegramListChatsActionName, { limit: 51 })).success)
     assert.include((await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
     assert.notInclude((await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })).text ?? "", "54321")
