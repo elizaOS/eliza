@@ -12,7 +12,8 @@ The shell reads the facts below from the trimmed text with the patterns of
 `packages/os-bridges/src/browser/address.ts` and the platform URL parser, in this order;
 the spec decides what the facts mean. "Address-shaped" text names a
 scheme, a dotted domain, a host with a numeric port or a bracketed IPv6
-literal, or starts with `//`. No top-level-domain list is consulted.
+literal, or starts with `//`. A number or a time of day is digits, then at
+most one dot or colon and more digits. No top-level-domain list is consulted.
 
 ## Story: Classify what I typed
 
@@ -24,7 +25,8 @@ literal, or starts with `//`. No top-level-domain list is consulted.
 
 Blank text is refused, then text holding a control character or a
 backslash, before URL normalization can hide it. A search operator such as
-`site:`, or text that is not address-shaped, is a search. A host with a
+`site:`, a number or a time of day, or text that is not address-shaped, is a
+search. A host with a
 numeric port is an address, never a scheme. Address-shaped text the parser
 refuses is refused, except a bracketed literal that only looked like IPv6,
 which is a search. A parsed address opens only with HTTP or HTTPS and
@@ -35,7 +37,7 @@ caller's default protocol.
 type WebScheme = HttpScheme | HttpsScheme | OtherScheme
 type DefaultProtocol = DefaultHttp | DefaultHttps
 type AddressRefusal = EmptyAddress | InvalidAddressInput | InvalidAddressUrl | AddressCredentials | UnsupportedProtocol
-type AddressFacts = { text: str, blank: bool, hasControl: bool, searchOperator: bool, hasAt: bool, hostPort: bool,
+type AddressFacts = { text: str, blank: bool, hasControl: bool, searchOperator: bool, numeric: bool, hasAt: bool, hostPort: bool,
   schemeShaped: bool, typedScheme: WebScheme, dottedDomain: bool, protocolRelative: bool, bracketed: bool,
   parses: bool, userInfo: bool, href: str }
 type AddressInput = AddressUrl({ href: str, scheme: WebScheme }) | AddressSearch({ query: str }) | AddressRejected({ reason: AddressRefusal })
@@ -50,7 +52,7 @@ pure def searchFor(facts: AddressFacts): AddressInput =
 pure def classifyAddress(facts: AddressFacts, fallback: DefaultProtocol): AddressInput =
   if (facts.blank) AddressRejected({ reason: EmptyAddress })
   else if (facts.hasControl) AddressRejected({ reason: InvalidAddressInput })
-  else if (facts.searchOperator or not(addressShaped(facts))) searchFor(facts)
+  else if (facts.searchOperator or facts.numeric or not(addressShaped(facts))) searchFor(facts)
   else if (not(facts.parses))
     (if (facts.bracketed and not(explicitScheme(facts)) and not(facts.dottedDomain)) searchFor(facts)
      else AddressRejected({ reason: InvalidAddressUrl }))
@@ -61,7 +63,7 @@ pure def opensWith(result: AddressInput, scheme: WebScheme): bool = match result
 pure def opensAddress(result: AddressInput): bool = opensWith(result, HttpScheme) or opensWith(result, HttpsScheme) or opensWith(result, OtherScheme)
 pure def isSearch(result: AddressInput): bool = match result { | AddressSearch(q) => true | _ => false }
 pure def refusedFor(result: AddressInput, reason: AddressRefusal): bool = match result { | AddressRejected(r) => r.reason == reason | _ => false }
-pure val plainWords: AddressFacts = { text: "dinner at eight", blank: false, hasControl: false, searchOperator: false, hasAt: false,
+pure val plainWords: AddressFacts = { text: "dinner at eight", blank: false, hasControl: false, searchOperator: false, numeric: false, hasAt: false,
   hostPort: false, schemeShaped: false, typedScheme: OtherScheme, dottedDomain: false, protocolRelative: false, bracketed: false,
   parses: false, userInfo: false, href: "" }
 pure val webDomain: AddressFacts = { ...plainWords, text: "example.test", dottedDomain: true, parses: true, href: "https://example.test/" }
@@ -76,6 +78,8 @@ pure val factsValues: Set[AddressFacts] = List(
   { ...webDomain, schemeShaped: true, typedScheme: HttpScheme },
   { ...plainWords, schemeShaped: true, typedScheme: OtherScheme, parses: true },
   { ...plainWords, hostPort: true, schemeShaped: true, parses: true, href: "http://localhost:3000/" },
+  { ...plainWords, text: "10:30", numeric: true, hostPort: true, parses: true, href: "https://10:30/" },
+  { ...webDomain, text: "3.14", numeric: true, href: "https://3.0.0.14/" },
   { ...webDomain, protocolRelative: true },
   { ...plainWords, bracketed: true, hostPort: true },
   { ...plainWords, bracketed: true, hostPort: true, hasAt: true },
@@ -122,8 +126,18 @@ pure def lawImplicitAddressUsesDefaultProtocol(facts: AddressFacts, fallback: De
   (opensAddress(result) and not(explicitScheme(facts))) implies opensWith(result, defaultScheme(fallback))
 }
 pure def lawHostWithPortOpens(facts: AddressFacts, fallback: DefaultProtocol): bool =
-  (facts.hostPort and facts.parses and not(facts.userInfo) and not(facts.blank) and not(facts.hasControl) and not(facts.searchOperator))
+  (facts.hostPort and facts.parses and not(facts.userInfo) and not(facts.blank) and not(facts.hasControl) and not(facts.searchOperator) and not(facts.numeric))
     implies opensWith(classifyAddress(facts, fallback), defaultScheme(fallback))
+```
+
+### A number or a time of day is searched, never opened
+
+"3.14" and "10:30" are words to search for, though a parser would read
+them as an address; "192.168.1.1" and "127.0.0.1:8080" are addresses.
+
+```quint
+pure def lawANumberOrATimeIsSearched(facts: AddressFacts, fallback: DefaultProtocol): bool =
+  (facts.numeric and not(facts.blank) and not(facts.hasControl) and not(facts.hasAt)) implies isSearch(classifyAddress(facts, fallback))
 ```
 
 ### A search never carries an at sign to the search provider
