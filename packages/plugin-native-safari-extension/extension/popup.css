@@ -1,0 +1,44 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: #0e1015;
+  color: #f3f4f6;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+}
+
+.wrap { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.hdr { display: flex; justify-content: space-between; align-items: center; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand h1 { font-size: 15px; margin: 0; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #fa732e; }
+
+.badge {
+  font-size: 11px; padding: 3px 8px; border-radius: 999px;
+  background: rgb(250 115 46 / 16%); color: #ffb38a;
+}
+
+.actions { display: flex; gap: 8px; }
+.ask-box { display: flex; gap: 6px; }
+
+.ask-box input {
+  flex: 1; padding: 9px 10px; border-radius: 10px; border: 1px solid #2a2f3d;
+  background: #171a23; color: #fff; font-size: 13px;
+}
+
+.btn {
+  padding: 9px 12px; border-radius: 10px; border: none; font-size: 13px;
+  font-weight: 600; background: #232735; color: #fff; cursor: pointer; flex: 1;
+}
+
+.ask-box .btn { flex: 0 0 auto; }
+.btn.primary { background: #fa732e; color: #fff; }
+
+.output {
+  background: #171a23; border: 1px solid #262b38; border-radius: 12px;
+  padding: 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap;
+  max-height: 220px; overflow-y: auto; color: #e5e7eb;
+}
+
+.stats { font-size: 11px; color: #9ca3af; text-align: center; }

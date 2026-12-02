@@ -1,0 +1,32 @@
+export interface PhotoGraphRecord {
+  readonly id: string
+  readonly source: string
+  readonly kind: string
+  readonly title: string
+  readonly summary: string
+  readonly url: string | null
+  readonly placeName: string | null
+  readonly merchant: string | null
+  readonly amountText: string | null
+  readonly latitude: number | null
+  readonly longitude: number | null
+  readonly deadlineAt: string | null
+  readonly capturedAt: string
+}
+
+export interface PhotoGraphScanResult {
+  readonly totalAssets: number
+  readonly scannedAssets: number
+  readonly newlyIndexed: number
+  readonly statusText: string
+}
+
+export interface PhotoGraphPlugin {
+  scanScreenshots(options?: { readonly screenshotsOnly?: boolean; readonly limit?: number }): Promise<PhotoGraphScanResult>
+  runDemoOCR(): Promise<{ readonly indexed: number }>
+  searchMemory(options?: { readonly query?: string; readonly limit?: number }): Promise<{ readonly records: readonly PhotoGraphRecord[] }>
+  getSavedPlaces(): Promise<{ readonly places: readonly PhotoGraphRecord[] }>
+  getUpcomingDeadlines(options?: { readonly withinDays?: number }): Promise<{ readonly deadlines: readonly PhotoGraphRecord[] }>
+  armGeofences(): Promise<{ readonly ok: boolean }>
+  askMemory(options: { readonly question: string }): Promise<{ readonly answer: string; readonly engine: string }>
+}
