@@ -1,0 +1,4 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const gateway: Sender<"DiscordGateway"> = authenticated("DiscordGateway")

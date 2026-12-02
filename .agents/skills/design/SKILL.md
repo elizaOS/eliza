@@ -63,7 +63,7 @@ repository they are `@repo/ui`; a standalone project keeps its own.
 
 | | Source, kept in Git | Generated, never committed | Command, in the project |
 |---|---|---|---|
-| Tokens | `tokens.json`, and `design.md` describing them | `generated/tokens.css`, `generated/theme.css` (the Tailwind v4 entry) | `spec tokens build`, `check` |
+| Tokens | `tokens.json`, and `design.md` describing them | `generated/tokens.css`, `generated/theme.css` (the Tailwind v4 entry) | `spec tokens build`, `check`; under `vibestackVite` (`vibestack/vite.ts`), the app's dev server rebuilds the CSS and hot-reloads it when `tokens.json` is saved |
 | Stories | the component, and `<Name>.meta.tsx` where its types are not enough | `generated/stories/`: Storybook stories, `catalog.json`, and a mount test and a browser test (accessibility) of every story; a disabled or loading story is played to check that it refuses clicks and keys | `spec stories gen [--watch] [--check]` |
 
 `spec` is the tool's command (`pnpm exec spec`). In `@repo/ui`: `pnpm gen` (the stories),

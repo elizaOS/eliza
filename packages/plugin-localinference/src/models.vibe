@@ -415,7 +415,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       const text = try readText(assignmentsFile)
       const repaired = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
       if (repaired === undefined) throw new AssignmentsUnreadable({ path: assignmentsFile })
-      let state = try models.send({ type: "assignmentsRepaired" })
+      let state: LocalModels = try models.send({ type: "assignmentsRepaired" })
       for (const slot of allSlots) {
         const name = repaired[slotNames[slot]]
         const model = name === undefined ? undefined : modelNamed(name, catalog)

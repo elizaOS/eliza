@@ -687,6 +687,36 @@ function isReadOnlyForUnauthoredTurn(callName: string, action: Action | undefine
   return isDiscoveryActionName(callName) || isSafeParallelReadCall(action, params)
 }
 
+function expectsObjectSchema(schema: ActionParameterSchema | undefined): boolean {
+  if (schema === undefined) return false
+  if (schema.type === "object") return true
+  if (schema.type !== undefined) return false
+  const branches = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
+  return branches.length > 0 && branches.every((branch) => branch.type === "object")
+}
+
+function recordedParams(action: Action | undefined, params: Record<string, unknown>): Record<string, unknown> {
+  const parameters = action?.parameters
+  if (parameters === undefined || parameters.length === 0) return params
+  const objectNames = new Set(parameters.filter(({ schema }) => expectsObjectSchema(schema)).map(({ name }) => name))
+  if (objectNames.size === 0) return params
+  let changed = false
+  const entries = Object.entries(params).map(([key, value]): [string, unknown] => {
+    if (!objectNames.has(key) || typeof value !== "string") return [key, value]
+    try {
+      const parsed: unknown = JSON.parse(value)
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        changed = true
+        return [key, parsed]
+      }
+    } catch {
+      return [key, value]
+    }
+    return [key, value]
+  })
+  return changed ? Object.fromEntries(entries) : params
+}
+
 function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: ReadonlyMap<string, string>) {
   const { runtime, message, state, roles, signal } = input
   const turnContext = readTurnContext(message)
@@ -742,7 +772,7 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
       if (!plannerOnlyCoaching(result.transcriptVisibility === "internal", result.data?.coachingFailure === true, result.success, (result.effectReceipts?.length ?? 0) > 0)) {
         await input.onStepResult?.(result)
         const outcomes = planStepsOf(item.call.name, item.params, result)
-        steps.push({ action: item.call.name, cue: cues.get(item.call.id) ?? "", params: item.params, result, shown: shownBy(result, captured), outcomes, response })
+        steps.push({ action: item.call.name, cue: cues.get(item.call.id) ?? "", params: recordedParams(named.get(item.call.name), item.params), result, shown: shownBy(result, captured), outcomes, response })
         if (outcomes.some(({ outcome }) => outcome === "Failed" || outcome === "Rejected")) failedStep = steps.length
       }
     }

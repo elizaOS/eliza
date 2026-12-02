@@ -73,8 +73,9 @@ function mappedAfterExit(afterExit: AdapterAfterExit): AfterExit {
     case "Start": return "ToStart";
     case "Restart": return "ToRestart";
     case "Fail":
-      if (afterExit.cause !== "Credential") throw new Error(`Unexpected Fail afterExit cause ${afterExit.cause}`);
-      return "ToCredentialFailure";
+      if (afterExit.cause === "Credential") return "ToCredentialFailure";
+      if (afterExit.cause === "Runtime") return "ToRuntimeFailure";
+      throw new Error(`Unexpected Fail afterExit cause ${afterExit.cause}`);
     default: {
       const unreachable: never = afterExit;
       return unreachable;

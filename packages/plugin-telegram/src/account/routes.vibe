@@ -1,8 +1,15 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
-import { FilterWire, PeerKeyWire, telegramAccountRoot } from "@elizaos/plugin-telegram-client"
+import { FilterWire, PeerKeyWire, PhotoVersionWire, telegramAccountRoot } from "@elizaos/plugin-telegram-client"
 import type { ProposalRefused, TelegramAgent } from "./agent.vibe"
 import type { SignInStep, TelegramAccount, TelegramAccountRefused } from "./service.vibe"
+
+module node {
+  export function privatePhotoReply(status: number, body: object): Response {
+    return Response.json(body, { status, headers: { "cache-control": "private, no-store" } })
+  }
+}
+import { privatePhotoReply } from node
 
 const strict = { onExcessProperty: "error" } as const
 const Chat = PeerKeyWire
@@ -90,6 +97,18 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
         if (filter === "folder" && (!Number.isSafeInteger(folderId) || folderId <= 0)) throw invalid("folder")
         return try account.chats({ filter, folderId, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
       }),
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/photo`,
+      query: [{ key: "chat", accepts: { kind: "pattern", pattern: "(?:user|chat|channel):[1-9][0-9]{0,15}" } }, { key: "revision", accepts: { kind: "pattern", pattern: "-?[1-9][0-9]{0,19}" } }],
+      async handler(input) {
+        const result = await answer(effect {
+          const revision = Schema.decodeUnknownEffect(PhotoVersionWire)(queryText(input, "revision")) catch effect () => { throw invalid("photo revision") }
+          const photo = try account.chatPhoto(try chatQuery(input, "chat", true), revision, input.signal)
+          return photo === undefined ? {} : { photo }
+        })
+        return privatePhotoReply(result.status, result.body)
+      },
     },
     {
       method: "GET", path: `${telegramAccountRoot}/history`,

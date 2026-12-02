@@ -104,15 +104,15 @@ sensitive screen, or a Calendar screen whose selection is malformed or a
 calendar record of another kind, is about no records the agent may name.
 A Calendar screen with a phone event or phone calendar selected is about
 the phone's records; any other screen is about the app's records. The next
-event read may be proposed from any screen; a new event on the phone's own
-calendar, a named event and an availability check from Home or Calendar;
+event read and a new event, which only opens Calendar's new-event form, may
+be proposed from any screen; a named event and an availability check from
+Home or Calendar;
 a selected read, delete or new event in a chosen calendar only with that
 phone record selected. A selected app calendar record is never proposed to
-the phone. The tool form for a new event on the phone's own calendar is
-advertised wherever the phone negotiated it, beside the agent's own
-calendar, and admitted from Home or Calendar: the model reads from
-the owner's request which calendar it names, so one request writes one
-store, and code matches no calendar words.
+the phone. The tool form for a new event is advertised wherever the phone
+negotiated `calendar.draft.v1`: there every new event the owner asks for,
+in whichever calendar, is that form, and the owner chooses the calendar
+and saves it in Calendar's own form.
 
 ```quint
 type CalendarView = HomeView | CalendarAppView | OtherView
@@ -172,21 +172,21 @@ pure def lawADenseNameIsNamedByItsWholeDelete(wholeWordsSaid: bool): bool = name
 
 ### A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock
 
-A new event is proposed with the title, start and end the model read from
-the owner's request; code reads no day or time from the words. It is
-proposed only when the phone reported its zone for the turn and the model
+A new event (`calendar_create_local`) opens Calendar's new-event form on the
+phone filled with only the title, start and end the model read from the
+owner's request, any of them or none, so a bare "create an event" is
+proposed at once; the owner checks and saves it there, and the agent learns
+only that the form opened, never that an event was saved. Code reads no day
+or time from the words. A start is proposed only when the phone reported its zone for the turn and the model
 placed the event on that zone (a time in another zone the owner named,
 "3pm Tokyo time", offers nothing and asks for the phone's clock), its
 start on that clock is no time the owner's words contradict, as a
 [stated clock is
 checked](./readClock.md#a-stated-clock-time-is-refused-only-where-the-owners-words-give-another),
-its start is still ahead of the turn, and the title's words are among
-the owner's; the phone's operation already holds an end
-after its start. One phone event holds
-no repeat, guests or all-day time, so the model sends those to the
-Calendar action instead; code reads no repeat words, so a one-off phone
-event the model sent for a repeating request is proposed as that one
-event, which the owner sees as one event on the review before it is saved. A description or location is kept only when its
+its start is still ahead of the turn, and a title only when its words are
+among the owner's; a start comes with its end after it and its zone. The
+form opens with no repeat, guests or all-day time, which the owner sets
+there before saving. A description or location is kept only when its
 words are among the owner's, and is otherwise left empty. A start or end
 the model wrote with its offset ("2026-11-27T12:00:00-08:00") is that same
 instant, written in UTC before the operation is checked, for a new event

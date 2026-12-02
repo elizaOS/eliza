@@ -115,7 +115,7 @@ const wireOf: Readonly<Record<FactorMethod, WireMethod>> = { Totp: "totp", Sms: 
 const factorMethods: ReadonlyArray<FactorMethod> = ["Totp", "Sms"]
 const missed: Observed = { codeMatches: false, matchedStep: noTotpStep }
 
-export const storedFactorRows = outputRows("second_factors", { initial, decodeState, apply })
+export const storedFactorRows = outputRows<SecondFactor, Event, FactorStep["out"], Rejected, NotAState>("second_factors", { initial, decodeState, apply })
 
 function factorRows(caller: Family, personEpoch: number): MachineRows<SecondFactor, Event, FactorStep, Rejected, NotAState> {
   return {

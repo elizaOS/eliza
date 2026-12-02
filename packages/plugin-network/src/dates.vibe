@@ -1,18 +1,18 @@
 // spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Availability uses the member's own evidence and calendar window"
 import { parseIsoInstant } from "@elizaos/core"
-import { absentDay, statedNetworkWeekday, type AvailabilityWindow } from "../gen/network.effect.vibe"
+import { absentDay, statedNetworkDayOfMonth, statedNetworkWeekday, type AvailabilityWindow, type NetworkDayMonth } from "../gen/network.effect.vibe"
 
 const dayMs = 86_400_000
 const weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-const month = String.raw`(next\s+month|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+const month = String.raw`(next\s+month|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
 const weekday = String.raw`(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|sday|urday|rsday)?`
 const expression = new RegExp(String.raw`^(?:(\d{4}-\d{2}-\d{2})\b|(next\s+week(?:'s)?,?\s+(?:on\s+)?)?(next\s+)?${weekday}\b(,?\s+(?:of\s+)?next\s+week\b)?|(the\s+)?(\d{1,2})(st|nd|rd|th)?(?:\s+(?:of\s+)?${month})?\b)`, "u")
 
 type Reading =
   | { readonly kind: "fixed"; readonly day: number }
   | { readonly kind: "weekday"; readonly weekday: number; readonly nextWeek: boolean }
-  | { readonly kind: "dayOfMonth"; readonly dayOfMonth: number; readonly month?: number | "next" }
+  | { readonly kind: "dayOfMonth"; readonly dayOfMonth: number; readonly month: NetworkDayMonth }
 
 export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
@@ -22,45 +22,27 @@ export function isoEpochDay(value: string | undefined): number {
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }
 
+function monthOf(named: string | undefined): NetworkDayMonth {
+  if (named === undefined) return { tag: "AnyMonth" }
+  if (named.startsWith("next")) return { tag: "InNextMonth" }
+  return { tag: "InMonth", month: months.indexOf(named.slice(0, 3)) + 1 }
+}
+
 function readExpression(words: string): Reading | undefined {
   const found = expression.exec(words)
   if (found === null) return undefined
   const [, iso, weekBefore, next, named, weekAfter, the, dayOfMonth, ordinal, namedMonth] = found
   if (iso !== undefined) return { kind: "fixed", day: isoEpochDay(iso) }
   if (named !== undefined) return { kind: "weekday", weekday: weekdays.indexOf(named.slice(0, 3)), nextWeek: weekBefore !== undefined || next !== undefined || weekAfter !== undefined }
-  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), ...(namedMonth === undefined ? {} : { month: namedMonth.startsWith("next") ? "next" as const : months.indexOf(namedMonth.slice(0, 3)) }) }
+  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }
   return undefined
-}
-
-function nextDayOfMonth(dayOfMonth: number, today: number, month?: number | "next"): number {
-  if (dayOfMonth < 1 || dayOfMonth > 31) return absentDay
-  const start = new Date(today * dayMs)
-  if (month === "next") {
-    const candidate = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, dayOfMonth))
-    return candidate.getUTCDate() === dayOfMonth ? Math.floor(candidate.getTime() / dayMs) : absentDay
-  }
-  if (month !== undefined) {
-    const monthIndex: number = month
-    for (let ahead = 0; ahead < 5; ahead += 1) {
-      const candidate = new Date(Date.UTC(start.getUTCFullYear() + ahead, monthIndex, dayOfMonth))
-      const epochDay = Math.floor(candidate.getTime() / dayMs)
-      if (candidate.getUTCMonth() === monthIndex && candidate.getUTCDate() === dayOfMonth && epochDay >= today) return epochDay
-    }
-    return absentDay
-  }
-  for (let ahead = 0; ahead < 13; ahead += 1) {
-    const candidate = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + ahead, dayOfMonth))
-    const epochDay = Math.floor(candidate.getTime() / dayMs)
-    if (candidate.getUTCDate() === dayOfMonth && epochDay >= today) return epochDay
-  }
-  return absentDay
 }
 
 function dayOf(reading: Reading, today: number): number {
   switch (reading.kind) {
     case "fixed": return reading.day
     case "weekday": return reading.weekday < 0 ? absentDay : statedNetworkWeekday(today, reading.weekday, reading.nextWeek)
-    case "dayOfMonth": return nextDayOfMonth(reading.dayOfMonth, today, reading.month)
+    case "dayOfMonth": return statedNetworkDayOfMonth(today, reading.dayOfMonth, reading.month)
   }
 }
 

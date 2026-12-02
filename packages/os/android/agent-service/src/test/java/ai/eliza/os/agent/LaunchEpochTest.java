@@ -1,4 +1,4 @@
-// spec/os/agentService/lifecycle.md, "The agent runs only once it answers ready for this launch, and a launch that never does is restarted after the health delay"; spec/os/agentService/channel.md, "Retiring the serving launch fails every pending call with Restarted and drops its late frames"
+// spec/os/agentService/lifecycle.md, "A start begins a new launch only from Stopped or Failed, and a start asked during a stop runs after the exit"; spec/os/agentService/lifecycle.md, "A failure no check names fails a checking launch as Runtime at once, and a spawned or running one after its child exits"; spec/os/agentService/channel.md, "Retiring the serving launch fails every pending call with Restarted and drops its late frames"
 package ai.eliza.os.agent;
 
 import static org.junit.Assert.assertEquals;

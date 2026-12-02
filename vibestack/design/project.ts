@@ -6,21 +6,28 @@ import { parseTokens } from "./tokens.ts"
 
 const read = (file: string) => readFileSync(file, "utf8")
 
-export function writeTextIfChanged(file: string, text: string): void {
-  if (!existsSync(file) || read(file) !== text) writeWhole(file, text)
+/** Writes `text` unless the file already holds it, and says whether it wrote. */
+export function writeTextIfChanged(file: string, text: string): boolean {
+  if (existsSync(file) && read(file) === text) return false
+  writeWhole(file, text)
+  return true
 }
 
 export function loadTokens(directory: string) {
   return parseTokens(JSON.parse(read(join(directory, "tokens.json"))))
 }
 
-export function buildTokenProject(directory: string, tokens = loadTokens(directory)): void {
+/** Brings the generated CSS and design.md up to date with the tokens, and returns the files it rewrote. */
+export function buildTokenProject(directory: string, tokens = loadTokens(directory)): string[] {
   const generated = join(directory, "generated")
   mkdirSync(generated, { recursive: true })
-  writeTextIfChanged(join(generated, "tokens.css"), tokensCss(tokens))
-  writeTextIfChanged(join(generated, "theme.css"), themeCss(tokens))
   const design = join(directory, "design.md")
-  if (existsSync(design)) writeTextIfChanged(design, syncDoc(read(design), tokens))
+  const outputs: [string, string][] = [
+    [join(generated, "tokens.css"), tokensCss(tokens)],
+    [join(generated, "theme.css"), themeCss(tokens)],
+  ]
+  if (existsSync(design)) outputs.push([design, syncDoc(read(design), tokens)])
+  return outputs.filter(([file, text]) => writeTextIfChanged(file, text)).map(([file]) => file)
 }
 
 export function checkTokenProject(directory: string): string[] {

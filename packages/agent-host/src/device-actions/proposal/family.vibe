@@ -3,8 +3,9 @@ import type { ActionParameterSchema, AgentContext, IAgentRuntime, Memory, Provid
 import { directRequestOf, type ProposalGrounding } from "../../../gen/agent__deviceActions.effect.vibe"
 import { negotiatedHas, type Negotiation, type ViewProfile } from "../../../gen/agent__deviceActions__capabilities.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.effect.vibe"
-import { readTurnContext, type Observation, type CheckedOperation, type DeviceOperation, type DeviceOperationType } from "@elizaos/agent"
+import { opensConversation, readTurnContext, type Observation, type CheckedOperation, type DeviceOperation, type DeviceOperationType } from "@elizaos/agent"
 import type { DeviceStoreUnavailable } from "../store.vibe"
+import type { Sender } from "../../../gen/_machine.ts"
 
 export type { ProposalGrounding }
 
@@ -31,7 +32,7 @@ export interface NegotiatedDevice {
 
 export interface DeviceTurn extends NegotiatedDevice {
   readonly runtime: IAgentRuntime
-  readonly by: SessionOwner
+  readonly by: Sender<SessionOwner>
   readonly message: Memory & { readonly id: UUID }
   readonly ownerText: string
   readonly observation: typeof Observation.Type | undefined
@@ -97,10 +98,18 @@ export interface DeviceProposalFamily {
   continueAfterRead?(read: EarlierRequest, original: Pick<DeviceTurn, "ownerText" | "message" | "negotiation" | "startedAt" | "timeZone">): (ReadContinuation | undefined)!DeviceStoreUnavailable
 }
 
-export function directRequests(turn: Pick<DeviceTurn, "message" | "negotiation">, family: FamilyName, type?: DeviceOperationType): boolean {
+function ownersScreen(operation: DeviceOperation | undefined): boolean {
+  switch (operation?.type) {
+    case "phone_keypad": case "contact_create": case "calendar_create_local": return true
+    case "sms_compose": return opensConversation(operation)
+    default: return false
+  }
+}
+
+export function directRequests(turn: Pick<DeviceTurn, "message" | "negotiation">, family: FamilyName, operation?: DeviceOperation): boolean {
   const mode = readTurnContext(turn.message).voiceUi?.agentActionMode
   const scope = mode === "direct-request-v1" ? "DirectForEveryFamily" : mode === "direct-files-v1" || mode === "direct-files-only-v1" ? "DirectForFiles" : "NoDirectRequest"
-  return directRequestOf(scope, family === "files", type === "browser_navigate", negotiatedHas(turn.negotiation, "BrowserOpenDirectV1"))
+  return directRequestOf(scope, family === "files", operation?.type === "browser_navigate", negotiatedHas(turn.negotiation, "BrowserOpenDirectV1"), ownersScreen(operation))
 }
 
 export function showsReviewCards(turn: Pick<DeviceTurn, "message">): boolean {

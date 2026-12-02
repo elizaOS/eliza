@@ -6,3 +6,7 @@ import { CALENDAR_CAPABILITY } from "@elizaos/plugin-calendar-client"
 export function phoneCalendarOffered(runtime: IAgentRuntime, message: Memory): boolean {
   return deviceTurnFor(runtime, message)?.capabilities.includes(CALENDAR_CAPABILITY) === true
 }
+
+export function calendarDraftOffered(runtime: IAgentRuntime, message: Memory): boolean {
+  return deviceTurnFor(runtime, message)?.capabilities.includes("calendar.draft.v1") === true
+}

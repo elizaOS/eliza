@@ -3,6 +3,7 @@ import { Client, Events, GatewayIntentBits, Partials, type AttachmentPayload, ty
 import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import { initial, machineOver, discordStalenessDecision, type DiscordPolicy } from "../gen/discord.effect.vibe"
+import * as From from "./senders.auth.vibe"
 
 module node {
   import { randomBytes } from "node:crypto"
@@ -43,7 +44,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
   const client = try Effect.try({ try: () => new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.DirectMessages, GatewayIntentBits.MessageContent], partials: [Partials.Channel] }), catch: () => new DiscordRequestFailed({ stage: "client" }) })
   const state = try Ref.make(initial)
   const admission = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
-  const epoch = (try admission.send({ type: "connectDiscord", accountId: config.accountId }, "DiscordGateway")).state.epoch
+  const epoch = (try admission.send({ type: "connectDiscord", accountId: config.accountId }, From.gateway)).state.epoch
   const sequence = new Map<string, number>()
 
   effect function send(target: TargetInfo, content: Content): SendHandlerOutcome!DiscordRequestFailed {
@@ -89,7 +90,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
     const pairing = message.guildId === null && config.dmMode === "DiscordDmPairing" && !config.directSenderIds.has(message.author.id) ? tryPromise(() => checkPairingAllowed(runtime, { channel: "discord", senderId: message.author.id, metadata: { username: message.author.username } })) catch () => undefined : undefined
     if (pairing?.replyMessage) send({ source: "discord", accountId: config.accountId, channelId: message.channelId }, { text: pairing.replyMessage }) catch () => undefined
     const policy: DiscordPolicy = { dmMode: config.dmMode, groupMode: config.groupMode, guildAllowed: message.guildId !== null && (config.guildIds.size === 0 || config.guildIds.has(message.guildId)), channelListConfigured: config.channelIds.size > 0, channelAllowed, actorAllowed: config.directSenderIds.has(message.author.id), admin: false, paired: pairing?.allowed === true, channelAddressing: config.requireMention ? "DiscordRequireMention" : "DiscordDoNotRequireMention", guildAddressing: "DiscordDefaultMention", botAutoThread: config.allowAutoThreads && thread?.ownerId === bot.id }
-    const accepted = admission.send({ type: "admitDiscord", inbound: { accountId: config.accountId, epoch, channelId: message.channelId, messageId: message.id, senderId: message.author.id, scope: thread !== undefined ? "DiscordThread" : message.guildId === null ? "DiscordDirect" : "DiscordGuild", inboundKind: "DiscordMessage", mentioned: message.mentions.users.has(bot.id), commandAllowed: false }, policy }, "DiscordGateway") catch () => undefined
+    const accepted = admission.send({ type: "admitDiscord", inbound: { accountId: config.accountId, epoch, channelId: message.channelId, messageId: message.id, senderId: message.author.id, scope: thread !== undefined ? "DiscordThread" : message.guildId === null ? "DiscordDirect" : "DiscordGuild", inboundKind: "DiscordMessage", mentioned: message.mentions.users.has(bot.id), commandAllowed: false }, policy }, From.gateway) catch () => undefined
     if (accepted === undefined) return
     const scope = `discord:${config.accountId}`
     const id = try Effect.try(() => createUniqueUuid(runtime, `${scope}:message:${message.id}`))
@@ -118,7 +119,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
   return {
     send,
     effect stop() {
-      admission.send({ type: "disconnectDiscord" }, "DiscordGateway") catch () => undefined
+      admission.send({ type: "disconnectDiscord" }, From.gateway) catch () => undefined
       try tryPromise({ try: () => client.destroy(), catch: () => new DiscordRequestFailed({ stage: "stop" }) })
     },
   }

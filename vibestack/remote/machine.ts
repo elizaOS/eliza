@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { withLock } from "./lock.ts";
+import type { PackRemote } from "./packs.ts";
 import { parseRemoteProject, type RemoteProject } from "./project.ts";
 
 export interface Worktree {
@@ -23,6 +24,8 @@ export interface Worktree {
 
 export interface PoolBox { name: string; host: string; user?: string; port?: number; identityFile?: string; knownHostsFile?: string }
 export type BoatType = "small" | "default" | "large" | "xlarge";
+/** What boxes may do with the shared store of spec results: publish and import, import only, or neither. */
+export type SpecSharing = PackRemote["mode"] | "off";
 export type ProviderConfig =
   | { kind: "ssh"; boxes: PoolBox[] }
   | { kind: "boat"; idleMinutes?: number; maxType?: BoatType; templates?: Record<string, string> };
@@ -30,10 +33,12 @@ export type ProviderConfig =
 export interface MachineConfig {
   defaultProvider: string;
   providers: Record<string, ProviderConfig>;
-  /** Files under $HOME copied to the box's $HOME when they change (turbo cache credentials, .npmrc). */
+  /** Files under $HOME copied to the box's $HOME when they change (turbo cache credentials, .npmrc); see boxHomeFiles. */
   homeFiles: string[];
   /** What a shimmed command does when no box can run it. */
   onUnavailable: "fail" | "local";
+  /** Unset: "rw" when turbo-cache.json has a boxToken; without one boxes never share spec results. */
+  sharedCache?: { spec: SpecSharing };
 }
 
 /** The per-repository opt-in, in the git common dir so every worktree (and branch) sees it. */
@@ -133,10 +138,11 @@ export function readProject(root: string): RemoteProject | null {
   return null;
 }
 
+const TURBO_CACHE = ".config/vibestack/turbo-cache.json";
 const DEFAULT_MACHINE: MachineConfig = {
   defaultProvider: "",
   providers: {},
-  homeFiles: [".config/vibestack/turbo-cache.json"],
+  homeFiles: [TURBO_CACHE],
   onUnavailable: "fail",
 };
 
@@ -144,12 +150,39 @@ export function loadMachine(): MachineConfig {
   const file = machineConfigFile();
   if (!fs.existsSync(file)) return structuredClone(DEFAULT_MACHINE);
   const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<MachineConfig>;
+  const spec: unknown = typeof raw.sharedCache === "object" && raw.sharedCache !== null ? raw.sharedCache.spec : undefined;
   return {
     defaultProvider: typeof raw.defaultProvider === "string" ? raw.defaultProvider : "",
     providers: raw.providers && typeof raw.providers === "object" ? raw.providers : {},
     homeFiles: Array.isArray(raw.homeFiles) ? raw.homeFiles : DEFAULT_MACHINE.homeFiles,
     onUnavailable: raw.onUnavailable === "local" ? "local" : "fail",
+    ...spec === "rw" || spec === "r" || spec === "off" ? { sharedCache: { spec } } : {},
   };
+}
+
+/**
+ * The machine's home files as a box receives them, [name, contents]. A turbo-cache.json with a `boxToken` travels as
+ * its `apiUrl` and `boxToken` alone, so the write token never reaches a box; one that does not parse is not sent.
+ */
+export function boxHomeFiles(machine: Pick<MachineConfig, "homeFiles">, homeDir = home()): [string, Buffer][] {
+  return machine.homeFiles.flatMap((file): [string, Buffer][] => {
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(path.join(homeDir, file)); } catch { return []; }
+    if (path.normalize(file) !== TURBO_CACHE) return [[file, bytes]];
+    let cache: unknown;
+    try { cache = JSON.parse(bytes.toString("utf8")); } catch { return []; }
+    const { apiUrl, boxToken } = typeof cache === "object" && cache !== null ? cache as Record<string, unknown> : {};
+    return [[file, typeof boxToken === "string" ? Buffer.from(JSON.stringify({ apiUrl, boxToken }) + "\n") : bytes]];
+  });
+}
+
+/** The shared spec-result store a run's box may use: this machine's Turbo cache with its box token, as sharedCache.spec allows. */
+export function packRemote(machine: Pick<MachineConfig, "sharedCache">, homeDir = home()): PackRemote | null {
+  let cache: unknown;
+  try { cache = JSON.parse(fs.readFileSync(path.join(homeDir, TURBO_CACHE), "utf8")); } catch { return null; }
+  const { apiUrl, boxToken } = typeof cache === "object" && cache !== null ? cache as Record<string, unknown> : {};
+  const mode = machine.sharedCache?.spec ?? "rw";
+  return typeof apiUrl === "string" && typeof boxToken === "string" && mode !== "off" ? { apiUrl, token: boxToken, mode } : null;
 }
 
 export function saveMachine(config: MachineConfig) {

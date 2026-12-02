@@ -1,6 +1,7 @@
 // A directory lock for processes on one machine: the holder's pid is written
-// before the lock becomes visible (atomic rename), and a lock whose holder is
-// gone, or that is older than `staleMs`, is taken over. One waiter at a time
+// before the lock becomes visible (atomic rename), and the holder touches the
+// lock while it lives, so only a lock whose holder is gone, or that nobody
+// touched for `staleMs` (a reused pid), is taken over. One waiter at a time
 // breaks a stale lock, deciding again once it alone may, so a lock another
 // waiter has just taken over is never broken in its place. A lock is moved
 // aside before it is removed: a rename onto the emptied directory would
@@ -12,6 +13,9 @@ const holderAlive = (pid: number) => { try { process.kill(pid, 0); return true; 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const BREAKER_STALE_MS = 10_000;
 const unique = (lock: string) => `${lock}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+
+/** Marks a lock as held now: a waiter takes its lock with the time it last waited, not the time it began to. */
+const touch = (dir: string) => { const at = new Date(); try { fs.utimesSync(dir, at, at); } catch { /* removed under us */ } };
 
 function remove(lock: string) {
   const aside = `${unique(lock)}.gone`;
@@ -36,6 +40,7 @@ export async function withLock<T>(lock: string, body: () => T | Promise<T>, stal
   try {
     for (;;) {
       try {
+        touch(scratch);
         fs.renameSync(scratch, lock);
         acquired = true;
         break;
@@ -66,5 +71,10 @@ export async function withLock<T>(lock: string, body: () => T | Promise<T>, stal
   } finally {
     if (!acquired) fs.rmSync(scratch, { recursive: true, force: true });
   }
-  try { return await body(); } finally { remove(lock); }
+  const heartbeat = setInterval(() => touch(lock), Math.max(10, staleMs / 4));
+  heartbeat.unref();
+  try { return await body(); } finally {
+    clearInterval(heartbeat);
+    remove(lock);
+  }
 }

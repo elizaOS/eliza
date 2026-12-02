@@ -11,6 +11,10 @@ module host {
   import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, existsSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
+  import type { LocalRoute } from "@elizaos/agent-host"
+  export async function takeReply(reply: Awaited<ReturnType<LocalRoute["handler"]>>): Promise<{ readonly status: number; readonly body: unknown }> {
+    return { status: reply.status, body: reply instanceof Response ? await reply.json() : reply.body }
+  }
   /** @throws {never} */
   export function scratch(): string { return mkdtempSync(join(tmpdir(), "telegram-account-")) }
   export function sessionFile(dir: string): string { return join(dir, "telegram", "account-session") }
@@ -54,7 +58,7 @@ module host {
   /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
 }
-import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, interruptedInstall, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
+import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, interruptedInstall, keptFile, scratch, sessionFile, sessionMode, sessionText, takeReply } from host
 
 const stories = {
   signIn: 'spec/telegram/account.md, "Story: Sign in to my Telegram user account"',
@@ -129,7 +133,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
       assert.isDefined(route, `${method} ${path}`)
       assert.strictEqual(admitRoute(listed, { method, target, streamed: route!.stream === true, body: body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(body)) }).tag, "Admitted", `${method} ${target}`)
       const reply = await route!.handler({ parameters: new Map(), query: new Map(new URLSearchParams(search.replaceAll("+", "%2B"))), headers: new Map(), body, signal })
-      return "status" in reply && "body" in reply ? { status: reply.status, body: reply.body } : { status: 500, body: {} }
+      return takeReply(reply)
     }),
   })
   return {
@@ -180,12 +184,21 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
   }), sync(() => forget(dir)))
 })
 
-it.live(`Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (${stories.signIn}; ${stories.agent}; ${stories.notices}; ${stories.chats}; ${stories.conversation})`, () => effect {
+it.live(`Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (${stories.signIn}; ${stories.agent}; ${stories.notices}; ${stories.chats}; ${stories.conversation}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
     const agent = await startAgent(dir, fake)
     const phone = agent.phone
+    const encodedPhoto = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAWEAADAAAAAAAAAAAAAAAAAAAAFWL/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/EABURAQEAAAAAAAAAAAAAAAAAAAAT/9oADAMBAAIRAxEAPwClTSE0lymkJpKK4Sb/2Q=="
+    const decodedPhoto = Base64.decode(encodedPhoto)
+    if (Result.isFailure(decodedPhoto)) throw new Error("Invalid Telegram photo fixture")
+    const photo = decodedPhoto.success
+    fake.setPhoto("user:1001", 901, photo)
+    fake.setPhoto("user:2001", 902, photo)
+    fake.setPhoto("chat:3001", 903, photo)
+    fake.setPhoto("channel:4001", 904, photo)
+    assert.strictEqual(await refusal(phone.chatPhoto("user:1001", "901")), 409)
 
     const coded = await run(phone.sendPhone("+99966100001"))
     assert.deepStrictEqual([coded.auth.stage, coded.code], ["CodePending", { delivery: "app", length: 5, phone: "+99966100001" }])
@@ -199,6 +212,26 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([...agent.connectors.keys()], ["1001:personal"])
     assert.deepStrictEqual([agent.connectors.get("1001:personal")?.capabilities, agent.connectors.get("1001:personal")?.sendHandler], [["read_messages", "search_messages"], undefined])
     assert.deepStrictEqual(await agent.offered(), [true, true, true, true])
+
+    const jpeg = { mime: "image/jpeg", base64: encodedPhoto } as const
+    assert.deepStrictEqual([signed.user?.photoVersion, await run(phone.chatPhoto("user:1001", "901"))], ["901", jpeg])
+    const allChats = await run(phone.chats({}))
+    assert.deepStrictEqual(allChats.chats.filter((chat) => chat.photoVersion !== undefined).map((chat) => [chat.chat, chat.photoVersion]).sort(), [
+      ["channel:4001", "904"], ["chat:3001", "903"], ["user:2001", "902"],
+    ])
+    assert.deepStrictEqual(await Promise.all(["user:2001", "chat:3001", "channel:4001"].map((chat, index) => run(phone.chatPhoto(chat, String(902 + index))))), [jpeg, jpeg, jpeg])
+    const downloads = fake.asked.get("upload.getFile")
+    assert.deepStrictEqual([await run(phone.chatPhoto("user:777000", "902")), await run(phone.chatPhoto("user:2001", "999")), fake.asked.get("upload.getFile")], [undefined, undefined, downloads])
+    fake.setPhoto("user:2001", 905, photo)
+    const newPhotoPage = await run(phone.chats({}))
+    assert.deepStrictEqual([newPhotoPage.chats.find((chat) => chat.chat === "user:2001")?.photoVersion, await run(phone.chatPhoto("user:2001", "902")), await run(phone.chatPhoto("user:2001", "905"))], ["905", undefined, jpeg])
+    const oversized = new Uint8Array(65_537)
+    oversized.set(photo)
+    oversized.set(photo.subarray(-2), oversized.length - 2)
+    fake.setPhoto("chat:3001", 906, oversized)
+    fake.setPhoto("channel:4001", 907, new Uint8Array([1, 2, 3, 4, 5]))
+    await run(phone.chats({}))
+    assert.deepStrictEqual([await run(phone.chatPhoto("chat:3001", "906")), await run(phone.chatPhoto("channel:4001", "907"))], [undefined, undefined])
 
     const unread = await run(phone.chats({ filter: "unread", limit: 10 }))
     assert.deepStrictEqual(unread.chats.map((chat) => [chat.chat, chat.unread, chat.mentions]), [["user:2001", 2, 0], ["chat:3001", 2, 1], ["user:777000", 1, 0]])
@@ -351,11 +384,15 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const held = fake.holdNextChatList()
     const oldRead = refusal(phone.chats({}))
     await held.started
+    const heldPhoto = fake.holdNextPhoto()
+    const oldPhoto = refusal(phone.chatPhoto("user:2001", "905"))
+    await heldPhoto.started
     try {
       const out = await run(phone.signOut())
       assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut], ["SignedOut", undefined, [], 1])
       assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
       assert.strictEqual(await refusal(phone.chats({})), 409)
+      assert.strictEqual(await refusal(phone.chatPhoto("user:2001", "905")), 409)
       assert.isTrue(await runPromise(list.send({ type: "refresh" })))
       const revoked = await runPromise(list.view())
       assert.deepStrictEqual([revoked.state.failure, revoked.chats, revoked.folders], ["Revoked", [], []])
@@ -366,7 +403,9 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     } finally {
       held.finish()
       heldSend.finish()
+      heldPhoto.finish()
       assert.strictEqual(await oldRead, 409)
+      assert.strictEqual(await oldPhoto, 409)
       assert.notEqual((await lateSend).told, "Delivered")
       assert.isFalse(agent.events.some((event) => event.kind === "proposal" && event.decided?.id === pendingSend.id && event.decided.told === "Delivered"))
       assert.strictEqual(fake.sent.filter((m) => m.text === "See you at lunch").length, 1)

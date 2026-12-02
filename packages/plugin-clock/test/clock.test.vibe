@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type NotificationInput } from "@elizaos/core"
 import type { ModuleContext } from "@elizaos/agent-host"
-import { cities, cityById, clockClient, deviceAlerts, findCity, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
+import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, searchCities, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
 import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
 
 module host {
@@ -227,6 +227,10 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   const tokyo = findCity("tokyo")?.id ?? 0
   const paris = findCity("Paris")?.id ?? 0
   assert.deepStrictEqual([tokyo, paris, findCity("kabul")?.id, new Set(cities.map((entry) => entry.id)).size], [118, 45, 130, cities.length])
+  assert.deepStrictEqual(["São Paulo", "Zürich", "Bogotá", "Montréal", "San José", "São Paulo, Brazil"].map((name) => findCity(name)?.id), [37, 51, 30, 17, 25, 37])
+  assert.deepStrictEqual(searchCities("São Paulo").map((city) => city.id), [37])
+  assert.include(searchCities("Zürich").map((city) => city.id), 51)
+  assert.strictEqual(cityForZone("America/Sao_Paulo", "São Paulo")?.id, 37)
   const added = await agent.act(clockWorldActionName, { action: "add_city", city: "Tokyo" })
   assert.isTrue(added.success, added.text)
   await run(agent.phone.world({ type: "addCity", cityId: paris }))
@@ -236,6 +240,10 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   assert.deepStrictEqual(moved.world.cities, [paris, tokyo])
   const told = await agent.act(clockWorldActionName, { action: "time_in", city: "london" })
   assert.include(told.text ?? "", "in London")
+  assert.include((await agent.act(clockWorldActionName, { action: "time_in", city: "São Paulo" })).text ?? "", "in Sao Paulo")
+  const zurich = await agent.act(clockWorldActionName, { action: "add_city", city: "Zürich" })
+  assert.isTrue(zurich.success, zurich.text)
+  assert.isTrue((await agent.act(clockWorldActionName, { action: "remove_city", city: "Zürich" })).success)
   const removed = await agent.act(clockWorldActionName, { action: "remove_city", city: "tokyo" })
   assert.isTrue(removed.success, removed.text)
   assert.deepStrictEqual((await run(agent.phone.snapshot())).world.cities.map((id) => cityById(id)?.city), ["Paris"])

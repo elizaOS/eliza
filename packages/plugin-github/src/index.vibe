@@ -2,6 +2,7 @@
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { requireConfirmation, stableStringify, type Action, type ActionResult, type HandlerCallback, type IAgentRuntime, type Memory, type Plugin } from "@elizaos/core"
 import { initial, machineOver, effectiveGitHubAuthor, githubMissingNames, validGitHubRead, validGitHubRequest, type GitHubMutation, type GitHubRequest } from "../gen/github.effect.vibe"
+import * as From from "./senders.auth.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -124,21 +125,21 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   if (runtime.getSetting(tokenSetting) !== rawToken) return failed("The GitHub account changed during confirmation.")
   const state = try Ref.make(initial)
   const journal = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
-  try journal.send({ type: "previewGitHub", proposal }, "GitHubAdapter")
-  try journal.send({ type: "decideGitHub", proposal, approve: true, activeEpoch: 1 }, "GitHubOwner")
+  try journal.send({ type: "previewGitHub", proposal }, From.adapter)
+  try journal.send({ type: "decideGitHub", proposal, approve: true, activeEpoch: 1 }, From.owner)
   const key = `github/mutation/${account}/${proposal.requestId}`
   if (try tryPromise(() => runtime.getCache(key))) return failed("This GitHub request has already been reserved.")
   if (!(try tryPromise(() => runtime.setCache(key, "dispatching")))) return failed("The GitHub request could not be saved before dispatch.")
-  try journal.send({ type: "reserveGitHub", activeEpoch: 1 }, "GitHubAdapter")
+  try journal.send({ type: "reserveGitHub", activeEpoch: 1 }, From.adapter)
   if (runtime.getSetting(tokenSetting) !== rawToken) return failed("The GitHub account changed before dispatch.")
-  try journal.send({ type: "dispatchGitHub", activeEpoch: 1 }, "GitHubAdapter")
+  try journal.send({ type: "dispatchGitHub", activeEpoch: 1 }, From.adapter)
   const request = requestFor(proposal)
   const observed = try githubRequest(token, request.method, request.path, request.body)
   if (op.tag === "LabelIssue") {
     const labels = try Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int, name: Schema.String })))(observed)
     const first = labels[0]
     if (first === undefined) return failed("GitHub returned no expected label receipt.")
-    try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(first.id) } }, "GitHubAdapter")
+    try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(first.id) } }, From.adapter)
     const appliedLabels = labels.map(label => label.name)
     const omittedLabels = missingCaseInsensitive(op.labels, appliedLabels)
     if (omittedLabels.length > 0) return {
@@ -150,7 +151,7 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   }
   const receipt = try Schema.decodeUnknownEffect(MutationReceipt)(observed)
   if (receipt.id <= 0) return failed("GitHub did not return a mutation receipt.")
-  try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(receipt.id) } }, "GitHubAdapter")
+  try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(receipt.id) } }, From.adapter)
   const assigned = receipt.assignees?.map(user => user.login) ?? []
   const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
   if (op.tag === "AssignIssue") {

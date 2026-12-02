@@ -1,9 +1,10 @@
 import { assert, it, layer } from "@effect/vitest"
 import { type Role } from "../gen/index.effect.vibe"
 import { OrderBook, OrderBookMemory } from "../src/app.vibe"
+import { signedIn } from "../src/sign-in.auth.vibe"
 
 /** Sends `input` from `by` to order A1 of the journey's book. */
-effect function send(input: unknown, by: Role = "Shopper") { return try (try OrderBook).dispatch("A1", input, by) }
+effect function send(input: unknown, by: Role = "Shopper") { return try (try OrderBook).dispatch("A1", input, signedIn(by)) }
 /** The failure the book answers `input` from `by` with, or "accepted". */
 effect function refusal(input: unknown, by: Role = "Shopper") {
   return effect { try send(input, by); return "accepted" } catch (error) => error._tag

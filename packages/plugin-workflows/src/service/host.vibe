@@ -1,5 +1,6 @@
 // spec/agent/plugins/profile.md, "The worker is installed only after its executable digest matches the launch"; spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/workflow/execution.md, "Retirement releases host reservations without rewriting the terminal result"
 import type { GenerateTextResult, TokenUsage } from "@elizaos/core"
+import type { Sender } from "../../gen/_machine.ts"
 import type { WorkflowDeviceBinding, WorkflowDeviceOperation, PhoneDeviceTarget, DigestTemplate, HostedNativeSelection } from "@elizaos/plugin-workflow-client"
 import { decodeParentMessage, serveWorker, type ParentMessage, type WorkerChannel, type WorkerMessage } from "../worker/protocol.vibe"
 import type { WorkflowSql } from "./store.vibe"
@@ -51,7 +52,7 @@ export interface WorkflowDraftOptions {
 
 export interface WorkflowHost {
   readonly sql: WorkflowSql
-  readonly owner: string
+  readonly owner: Sender<string>
   readonly agentId: string
   readonly origin: string
   readonly worker: WorkflowWorkerPort | undefined

@@ -117,12 +117,15 @@ pure def lawSlackNoticesOnlyDirectMentionsAndOwnThreads(arrival: SlackArrival): 
 
 ### A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws
 
-A conversation has at most one notice up, and it opens that conversation,
-or the thread for a reply in one. It shows the first 200 characters of the
-message. A newer message that raises a notice replaces it; one that raises
-none leaves it. The owner reading the conversation, on the device or in
-another Slack client, the device opening the conversation or one of its
-threads, or the owner signing out of the workspace or Slack ending that
+A conversation has at most one notice up, and it opens that conversation, or
+the thread for a reply in one. It shows the message with each member it
+mentions written as @ and that member's name in Slack, or, when Slack does not
+know the member, as @ and the label the mention carries, or else as @member,
+never as a member ID, and then cut to its first 200 characters, so the cut
+counts the names as written. A newer message that raises a notice replaces it;
+one that raises none leaves it. The owner reading the conversation, on the
+device or in another Slack client, the device opening the conversation or one
+of its threads, or the owner signing out of the workspace or Slack ending that
 sign-in, withdraws its notice.
 
 ```quint

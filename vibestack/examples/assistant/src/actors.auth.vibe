@@ -1,0 +1,9 @@
+// spec/assistant.md, "Who sends an event"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+import type { Actor } from "../gen/assistant.effect.vibe"
+
+/**
+ * Who an event is from: the one place this package makes a sender. The program knows it from the service the event
+ * came through, the person's interface, the model or the outside world, and never from what was said.
+ */
+export function sentBy<const By extends Actor>(actor: By): Sender<By> { return authenticated(actor) }

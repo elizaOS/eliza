@@ -14,13 +14,14 @@ import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_R
 import { calendarContext } from "./actions.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
-type CalendarFields = Op<"calendar_create_local">["fields"]
+type CalendarFields = Op<"calendar_create">["fields"]
+type DraftFields = Op<"calendar_create_local">["fields"]
 type CalendarTarget = Op<"calendar_read_selected">["target"]
 type CalendarSource = Op<"calendar_create">["source"]
 type Refusal = Extract<Grounding, { readonly kind: "Refused" }>
 type FormKey = "next" | "createLocal" | "create" | "readSelected" | "delete" | "namedRead" | "namedDelete" | "availability"
 
-const createCapability = "calendar.create.v1"
+const draftCapability = "calendar.draft.v1"
 const nextRead = "calendar.next-read.v1"
 const namedTarget = "device.named-target.v1"
 
@@ -35,14 +36,16 @@ function object(properties: Record<string, ActionParameterSchema>, required: rea
 
 const targetSchema = object({ sourceId: string, sourceRevision: string, eventId: string, revision: string })
 const sourceSchema = object({ sourceId: string, sourceRevision: string })
-const fieldsSchema = object({
+const fieldsShape = {
   title: { type: "string", description: "Title in owner's words." },
   description: { type: "string", description: "Notes if stated, else empty." },
   location: { type: "string", description: "Place if stated, else empty." },
   start: { type: "string", description: "UTC ISO w/ 3ms (2026-10-04T15:00:00.000Z): stated day/clock on phone clock (today if day omitted)." },
   end: { type: "string", description: "UTC ISO w/ 3ms, > start (stated end/length, else +1h)." },
   timeZone: { type: "string", description: "Phone IANA zone this turn." },
-})
+} satisfies Record<string, ActionParameterSchema>
+const fieldsSchema = object(fieldsShape)
+const draftSchema = { ...object(fieldsShape, []), description: "Only what the owner gave; {} when nothing. start, end and timeZone go together." } satisfies ActionParameterSchema
 const typed = (type: string) => ({ type: "string", enum: [type] }) satisfies ActionParameterSchema
 const recordName = { type: "string", description: "Exact spoken event name; never an ID/revision." } satisfies ActionParameterSchema
 
@@ -83,11 +86,11 @@ function screenOf(turn: DeviceTurn): Screen | undefined {
 }
 
 const reachOf: Readonly<Record<FormKey, ProposalReach>> = {
-  next: "AnyView", createLocal: "HomeOrCalendar", create: "SelectedOnPhone", readSelected: "SelectedOnPhone", delete: "SelectedOnPhone",
+  next: "AnyView", createLocal: "AnyView", create: "SelectedOnPhone", readSelected: "SelectedOnPhone", delete: "SelectedOnPhone",
   namedRead: "HomeOrCalendar", namedDelete: "HomeOrCalendar", availability: "HomeOrCalendar",
 }
 const needOf: Readonly<Record<FormKey, readonly string[]>> = {
-  next: [nextRead], createLocal: [createCapability], create: [CALENDAR_CAPABILITY], readSelected: [CALENDAR_CAPABILITY], delete: [CALENDAR_CAPABILITY],
+  next: [nextRead], createLocal: [draftCapability], create: [CALENDAR_CAPABILITY], readSelected: [CALENDAR_CAPABILITY], delete: [CALENDAR_CAPABILITY],
   namedRead: [CALENDAR_NAMED_READ_CAPABILITY, CALENDAR_CAPABILITY], namedDelete: [namedTarget, CALENDAR_CAPABILITY], availability: [CALENDAR_AVAILABILITY_CAPABILITY],
 }
 
@@ -127,8 +130,8 @@ function form(key: FormKey, schema: ActionParameterSchema, type: DeviceOperation
 const forms: readonly ProposalForm[] = [
   form("next", object({ type: typed("calendar_read_next") }), "calendar_read_next",
     "calendar_read_next: next event in 30 local days via phone review; never infer from screen."),
-  form("createLocal", object({ type: typed("calendar_create_local"), fields: fieldsSchema }), "calendar_create_local",
-    "calendar_create_local: new timed event on phone's calendar ({type,fields:{title,description,location,start,end,timeZone}}, UTC instants, never startAt/length); title/clock in owner's words on phone clock, description/location empty unless stated. Repeats/guests/all-day use CALENDAR."),
+  form("createLocal", object({ type: typed("calendar_create_local"), fields: draftSchema }), "calendar_create_local",
+    "calendar_create_local (add/create/new event): opens Calendar's new-event form on the phone, filled only with what the owner gave ({type,fields:{title?,description?,location?,start?,end?,timeZone?}}, UTC instants on phone clock, never startAt/length; end = stated end/length, else +1h); any or none may be given: propose at once, never ask for missing details or invent any. The owner checks and saves it there. opened proves the form is showing, never that an event was saved: never say it was created, added, saved or set up."),
   form("create", object({ type: typed("calendar_create"), source: sourceSchema, fields: fieldsSchema }), "calendar_create",
     "calendar_create: add event to phone-selected calendar; copy exact source."),
   form("readSelected", object({ type: typed("calendar_read_selected"), target: targetSchema }), "calendar_read_selected",
@@ -175,24 +178,25 @@ function startUncontradicted(start: number, zone: string, text: string): boolean
   return wall !== undefined && statedClockCheck(true, true, clockSpelledInWords({ hour: wall.hour, minute: wall.minute }, text), wordsGiveAClock(text)) === "ClockAsSent"
 }
 
-function groundedFields(fields: CalendarFields, turn: DeviceTurn): CalendarFields | Refusal {
+function groundedFields<Fields extends DraftFields>(fields: Fields, turn: DeviceTurn): Fields | Refusal {
   const zone = phoneZone(turn)
   const text = turn.ownerText
-  const start = Date.parse(fields.start)
-  const onPhoneZone = zone !== undefined && fields.timeZone === zone
-  const startStands = zone !== undefined && startUncontradicted(start, zone, text)
-  const titled = wordsInWords(fields.title, text)
-  if (!newEventStated(zone !== undefined, onPhoneZone, startStands, start > turn.startedAt, titled)) {
-    return zone === undefined ? noZone : !onPhoneZone ? otherZone : !startStands ? unsaidStart : start <= turn.startedAt ? pastStart : untitled
+  const timed = fields.start !== undefined
+  const start = fields.start === undefined ? Number.NaN : Date.parse(fields.start)
+  const onPhoneZone = !timed || (zone !== undefined && fields.timeZone === zone)
+  const startStands = !timed || (zone !== undefined && startUncontradicted(start, zone, text))
+  const ahead = !timed || start > turn.startedAt
+  const titled = fields.title === undefined || wordsInWords(fields.title, text)
+  if (!newEventStated(!timed || zone !== undefined, onPhoneZone, startStands, ahead, titled)) {
+    return timed && zone === undefined ? noZone : !onPhoneZone ? otherZone : !startStands ? unsaidStart : !ahead ? pastStart : untitled
   }
-  return {
-    ...fields,
-    description: ownerWordsKept(wordsInWords(fields.description, text), fields.description),
-    location: ownerWordsKept(wordsInWords(fields.location, text), fields.location),
-  }
+  const kept = (said: string | undefined) => said === undefined ? undefined : ownerWordsKept(wordsInWords(said, text), said)
+  const description = kept(fields.description)
+  const location = kept(fields.location)
+  return { ...fields, ...(description === undefined ? {} : { description }), ...(location === undefined ? {} : { location }) }
 }
 
-const isRefusal = (value: CalendarFields | Refusal): value is Refusal => "kind" in value
+const isRefusal = (value: DraftFields | Refusal): value is Refusal => "kind" in value
 
 function groundAvailability(operation: Op<"calendar_availability">, turn: DeviceTurn): Grounding {
   const zone = phoneZone(turn)
@@ -344,7 +348,7 @@ function proposedCalendarText(operation: DeviceOperation): ProposalText | undefi
 function reviewSentence(operation: DeviceOperation): string | undefined {
   switch (operation.type) {
     case "calendar_read_next": return "Review sharing your next event on your phone."
-    case "calendar_create_local":
+    case "calendar_create_local": return operation.fields.title === undefined ? "Opening a new event in Calendar." : `Opening a new event “${operation.fields.title}” in Calendar.`
     case "calendar_create": return `Review the new event “${operation.fields.title}” on your phone before it is saved.`
     case "calendar_read_selected": return "Share the selected event on your phone to continue. Nothing has changed yet."
     case "calendar_update": return `Review the change to “${operation.fields.title}” on your phone. Nothing has changed yet.`
@@ -365,7 +369,7 @@ function settledCalendarText(operation: DeviceOperation, result: unknown): Propo
 
 function settledSentence(operation: DeviceOperation, result: unknown): string | undefined {
   switch (operation.type) {
-    case "calendar_create_local":
+    case "calendar_create_local": return "Calendar's new-event form is open on the phone for the owner to check, complete and save. Nothing is saved until the owner saves it there."
     case "calendar_create": return `Your phone saved “${operation.fields.title}”.`
     case "calendar_update": return `Your phone updated “${operation.fields.title}”.`
     case "calendar_delete": return "Your phone deleted that event."
@@ -396,7 +400,9 @@ export function calendarProposalFamily(runtime: IAgentRuntime): DeviceProposalFa
     app: calendarContext.id,
     types: ["calendar_read_next", "calendar_create_local", "calendar_create", "calendar_read_selected", "calendar_update", "calendar_delete", "calendar_availability", "calendar_named"],
     forms,
-    guidance: () => ["Phone-native Calendar device reviews: next-event works anywhere; named/availability/create_local work from Home or Calendar; exact event/calendar ops require phone selection. Other requests (incl. non-phone new events or app Calendar selections) use CALENDAR."],
+    guidance: (device) => [has(device, draftCapability)
+      ? "Phone Calendar: every new event (any calendar) is calendar_create_local, which opens the new-event form; next-event works anywhere; named/availability work from Home or Calendar; exact event/calendar ops require phone selection. Other requests (incl. app Calendar selections) use CALENDAR."
+      : "Phone-native Calendar device reviews: next-event works anywhere; named/availability work from Home or Calendar; exact event/calendar ops require phone selection. Other requests (incl. non-phone new events or app Calendar selections) use CALENDAR."],
     prepare: instantsInUtc,
     ground: (proposed, turn) => succeed(groundCalendar(proposed.operation, turn)),
     proposedText: proposedCalendarText,

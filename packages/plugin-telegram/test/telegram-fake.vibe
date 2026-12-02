@@ -53,6 +53,8 @@ module fake {
     readonly asked: Map<string, number>
     deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
     holdNextChatList(): { readonly started: Promise<void>; finish(): void }
+    holdNextPhoto(): { readonly started: Promise<void>; finish(): void }
+    setPhoto(chat: string, revision: number, bytes: Uint8Array): void
     holdNextSendAnswer(): { readonly started: Promise<void>; finish(): void }
     revokeSessions(): void
     scanQr(): void
@@ -157,6 +159,7 @@ module fake {
     const sent: { chat: string; text: string }[] = []
     const sendRandomIds: string[] = []
     const asked = new Map<string, number>()
+    const photos = new Map<string, { readonly revision: number; readonly bytes: Uint8Array }>()
     let pts = 10
     let loggedOut = 0
     let floodSeconds = 0
@@ -166,6 +169,7 @@ module fake {
     let srp: { b: bigint; B: bigint; v: bigint; salt1: Uint8Array; salt2: Uint8Array; id: Long } | undefined
     let heldList: { readonly started: () => void; readonly finished: Promise<void> } | undefined
     let heldSend: typeof heldList
+    let heldPhoto: typeof heldList
 
     const now = () => Math.floor(Date.now() / 1000)
     const chatOf = (key: string) => chats.find((chat) => chat.key === key)
@@ -174,16 +178,19 @@ module fake {
     const unread = (chat: Chat) => history(chat.key).filter((m) => !m.out && m.id > chat.readInboxMaxId)
 
     function userOf(person: Person): tl.RawUser {
+      const photo = photos.get(`user:${person.id}`)
       return {
         _: "user", id: person.id, accessHash: accessHash(person.id), firstName: person.firstName, ...(person.id === ownerId ? { self: true } : { contact: person.id !== 777000 }),
         ...(person.lastName === undefined ? {} : { lastName: person.lastName }), ...(person.username === undefined ? {} : { username: person.username }),
         ...(person.phone === undefined ? {} : { phone: person.phone }), ...(person.bot === true ? { bot: true, botInfoVersion: 1 } : {}),
+        ...(photo === undefined ? {} : { photo: { _: "userProfilePhoto", photoId: Long.fromNumber(photo.revision), dcId: 2 } }),
       }
     }
 
     function chatObject(chat: Chat): tl.TypeChat {
       const id = Number(chat.key.split(":")[1])
-      const photo = { _: "chatPhotoEmpty" as const }
+      const image = photos.get(chat.key)
+      const photo: tl.TypeChatPhoto = image === undefined ? { _: "chatPhotoEmpty" } : { _: "chatPhoto", photoId: Long.fromNumber(image.revision), dcId: 2 }
       if (chat.kind === "GroupChat") return { _: "chat", id, title: chat.title, photo, participantsCount: 3, date: base, version: 1 }
       return {
         _: "channel", id, accessHash: accessHash(id), title: chat.title, photo, date: base, ...(chat.username === undefined ? {} : { username: chat.username }),
@@ -332,6 +339,19 @@ module fake {
       switch (request._) {
         case "users.getUsers":
           return request.id.flatMap((input) => { const key = keyOfInput(input); const person = people.find((p) => `user:${p.id}` === key); return person === undefined ? [] : [userOf(person)] })
+        case "upload.getFile": {
+          if (request.location._ !== "inputPeerPhotoFileLocation" || request.location.big === true) return rpcError(400, "LOCATION_INVALID")
+          const image = photos.get(keyOfInput(request.location.peer))
+          if (image === undefined || request.location.photoId.toNumber() !== image.revision) return rpcError(400, "LOCATION_INVALID")
+          if (heldPhoto !== undefined) {
+            const held = heldPhoto
+            heldPhoto = undefined
+            held.started()
+            await held.finished
+          }
+          const offset = request.offset
+          return { _: "upload.file", type: { _: "storage.fileJpeg" }, mtime: base, bytes: image.bytes.slice(offset, offset + request.limit) }
+        }
         case "updates.getState":
           return state()
         case "updates.getDifference": {
@@ -518,6 +538,13 @@ module fake {
         heldSend = { started: started.resolve, finished: finished.promise }
         return { started: started.promise, finish: () => finished.resolve() }
       },
+      holdNextPhoto() {
+        const started = Promise.withResolvers<void>()
+        const finished = Promise.withResolvers<void>()
+        heldPhoto = { started: started.resolve, finished: finished.promise }
+        return { started: started.promise, finish: () => finished.resolve() }
+      },
+      setPhoto(chat, revision, bytes) { photos.set(chat, { revision, bytes }) },
       revokeSessions() {
         for (const session of sessions.values()) session.revoked = true
         live.clear()

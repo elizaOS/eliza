@@ -13,7 +13,7 @@ import { scopeChoice } from "../../gen/calendar__seriesScope.effect.vibe"
 import { addDaysToLocalDate, buildUtcDateFromLocalParts, createNeedsConfirmation, createTimeZone, deviceTimeZone, getZonedDateParts, knownTimeZone, requestTimeZone, startOfCivilDay, statedYearCreate, type LocalDate, type CalendarEvent, type CalendarEventFields, type CalendarMutationOutcome, type CalendarMutationReceipt, type CalendarMutationRequest, FieldsRecord, addressWrittenInWords, clockSpelledInWords, wordsGiveAClock, eventDayInWords, eventNamedInWords, guestIs, guestNamedInWords, windowWordsOf, zoneNamedIn, type StatedClockTime, type WindowWords, RecurrenceRecord, WriteScopeRecord, type CalendarWriteScope } from "@elizaos/plugin-calendar-client"
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
 import { tripEvents } from "./lookup.vibe"
-import { phoneCalendarOffered } from "./phone-turn.vibe"
+import { calendarDraftOffered, phoneCalendarOffered } from "./phone-turn.vibe"
 import { blockingSpans, hourOfDay, openingText, openings, spanText, windowFitsWeek } from "./free-time.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarSearch, CalendarSearchResult } from "./host.vibe"
 import { guestAddresses } from "./providers.vibe"
@@ -394,6 +394,7 @@ export interface CalendarAsk {
   readonly clientZone?: string
   readonly ownerZone?: string
   readonly phoneCalendar?: true
+  readonly calendarDraft?: true
 }
 
 function askTextOf(ask: CalendarAsk): string {
@@ -775,7 +776,12 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
     case "propose_times":
       return try freeTime(host, parameters, zone, text, now)
     case "create_event": {
-      if (createStore(parameters.phoneCalendar === true, ask.phoneCalendar === true) === "ProposeOnPhone") {
+      const store = createStore(parameters.phoneCalendar === true, ask.phoneCalendar === true, ask.calendarDraft === true)
+      if (store === "ProposeOnPhone" && ask.calendarDraft === true) {
+        return failed(subaction, "Nothing was saved and nothing is waiting for approval: a new event opens in Calendar's new-event form on the phone, where the owner saves it.",
+          { code: "CALENDAR_PHONE_FORM", next: "Propose it now with PROPOSE_DEVICE_ACTION as calendar_create_local, filled only with the title, day and time the owner gave, and do not call create_event for it. Never say the event was created, added, saved or set up; once the phone reports the form opened, say only that it is open to check and save." })
+      }
+      if (store === "ProposeOnPhone") {
         return failed(subaction, "Nothing was saved here: this event goes on your phone's own calendar, which you review on the phone.",
           { code: "CALENDAR_PHONE_CALENDAR_ASKED", next: "When the owner named the phone's own calendar, propose it now with PROPOSE_DEVICE_ACTION as calendar_create_local, with the title and the day and time the owner said on the phone's clock, and do not call create_event for it; the owner reviews it on the phone. When the owner named the agent's own Eliza calendar or a connected account, call create_event again without phoneCalendar." })
       }
@@ -799,10 +805,11 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
       const begin = sentEvent.startAt === undefined ? undefined : Date.parse(sentEvent.startAt)
       const finish = begin === undefined ? undefined
         : createEndMs(begin, length === "KeepEnd", sentEvent.endAt === undefined ? begin : Date.parse(sentEvent.endAt), length === "UseLength" ? minutes : 0, sentEvent.isAllDay === true)
+      const eventZone = sentEvent.isAllDay === true ? createZone : wall
       const fields = decodeFields({
         title: sentEvent.title ?? "", description: sentEvent.description ?? "", location: sentEvent.location ?? "",
         startAt: begin === undefined ? "" : new Date(begin).toISOString(), endAt: finish === undefined ? "" : new Date(finish).toISOString(),
-        isAllDay: sentEvent.isAllDay ?? false, timeZone: createZone, ...(guests.attendees === undefined ? {} : { attendees: guests.attendees }),
+        isAllDay: sentEvent.isAllDay ?? false, timeZone: eventZone, ...(guests.attendees === undefined ? {} : { attendees: guests.attendees }),
       })
       if (Option.isNone(fields) || !fieldsSpanValid(fields.value)) return failed(subaction, "A new event needs a title and a start before its end.")
       const stated = statedYearCreate(fields.value, text, new Date(now))
@@ -818,7 +825,7 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
       const source = try host.writeTarget(sentEvent.calendarId)
       if (source === undefined) return notDone(subaction, "There's no calendar this account can write to.")
       const result = host.change({ kind: "create", source, fields: asked, recurrence: recurrence.value, reviewFirst: chatCreateReviewed(sentEvent.reviewBeforeCreate === false && sentEvent.reviewBeforeSaving !== true), slotZone: createZone, askedBy, askId }) catch () => undefined
-      return result === undefined ? notDone(subaction, ledgerDown) : changeResult(subaction, result, createZone)
+      return result === undefined ? notDone(subaction, ledgerDown) : changeResult(subaction, result, eventZone)
     }
     case "update_event":
     case "delete_event": {
@@ -935,7 +942,8 @@ export const calendarAction: Action = {
     if (host === undefined) return { success: false, text: "The calendar isn't running.", userFacingText: "The calendar isn't running.", verifiedUserFacing: true }
     const input = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
     const phoneCalendar = phoneCalendarOffered(runtime, message)
-    return runPromise(runCalendarAction(host, { ...calendarAsk(message, await ownerZone(runtime)), ...(phoneCalendar ? { phoneCalendar } : {}) }, input, message))
+    const calendarDraft = calendarDraftOffered(runtime, message)
+    return runPromise(runCalendarAction(host, { ...calendarAsk(message, await ownerZone(runtime)), ...(phoneCalendar ? { phoneCalendar } : {}), ...(calendarDraft ? { calendarDraft } : {}) }, input, message))
   },
 }
 

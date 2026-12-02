@@ -1,7 +1,7 @@
 // spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another"; spec/calendar/readClock.md, "The owner's words are read for a free-time window only to note one they seem to give otherwise"; spec/calendar/readClock.md, "A stated year wins, a wrong extracted year is corrected, and a past start asks first"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock"; spec/calendar/reviewedReads.md, "A selected target, a chosen calendar and a named event are the ones the owner gave"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "A change finds its one event from a year back to five years ahead, and never calls an unread calendar empty"
 import { nameSaid } from "../gen/calendar__reviewedReads.effect.vibe"
-import { noteClockHeld } from "../gen/calendar__readClock.effect.vibe"
-import { addDaysToLocalDate, getZonedDateParts, knownTimeZone, type LocalDate } from "./clock.vibe"
+import { nextMeansNextYear, noteClockHeld } from "../gen/calendar__readClock.effect.vibe"
+import { addDaysToLocalDate, getZonedDateParts, knownTimeZone, notLaterThanToday, type LocalDate } from "./clock.vibe"
 
 export interface StatedClockTime {
   readonly hour: number
@@ -135,9 +135,15 @@ function realDay(year: number, month: number, day: number): boolean {
 function leadingYear(before: string, thisYear: number): number | undefined {
   const explicit = /(?<!\p{N})(\d{4})[년年]\s*$/u.exec(before)
   if (explicit !== null) return Number(explicit[1])
-  if (/(?:(?<![\p{L}\p{M}\p{N}_])내년|明年)\s*$/u.test(before)) return thisYear + 1
-  if (/(?:(?<![\p{L}\p{M}\p{N}_])올해|今年)\s*$/u.test(before)) return thisYear
+  if (/(?:(?<![\p{L}\p{M}\p{N}_])(?:next\s+year|내년)|明年)\s*$/u.test(before)) return thisYear + 1
+  if (/(?:(?<![\p{L}\p{M}\p{N}_])(?:this\s+year|올해)|今年)\s*$/u.test(before)) return thisYear
   return undefined
+}
+
+const nextBeforeDate = /(?<![\p{L}\p{M}\p{N}_])next\s*$/u
+
+function yearOfStatedDate(before: string, month: number, day: number, today: LocalDate): number {
+  return leadingYear(before, today.year) ?? (nextMeansNextYear(false, nextBeforeDate.test(before), notLaterThanToday(month, day, today)) ? today.year + 1 : today.year)
 }
 
 type ParsedLocalDate = LocalDate | "UnresolvedDate" | undefined
@@ -181,14 +187,14 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
   if (named !== null && (dayFirst === null || named.index <= dayFirst.index)) {
     const month = monthMap[lookupKey(named[1] ?? "")]
     if (month === undefined) return undefined
-    const year = named[3] !== undefined ? Number(named[3]) : leadingYear(text.slice(0, named.index), today.year) ?? today.year
+    const year = named[3] !== undefined ? Number(named[3]) : yearOfStatedDate(text.slice(0, named.index), month + 1, Number(named[2]), today)
     const date = { year, month: month + 1, day: Number(named[2]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   if (dayFirst !== null) {
     const month = monthMap[lookupKey(dayFirst[2] ?? "")]
     if (month === undefined) return undefined
-    const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : leadingYear(text.slice(0, dayFirst.index), today.year) ?? today.year
+    const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : yearOfStatedDate(text.slice(0, dayFirst.index), month + 1, Number(dayFirst[1]), today)
     const date = { year, month: month + 1, day: Number(dayFirst[1]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
@@ -198,7 +204,7 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
     const index = numeric.index ?? 0
     const before = text.slice(0, index)
     if (/\d:$/.test(before)) continue
-    const year = raw === undefined ? leadingYear(before, today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
+    const year = raw === undefined ? yearOfStatedDate(before, Number(numeric[1]), Number(numeric[3]), today) : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
     const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12
     const clockSuffix = leadingClockSuffix.test(text.slice(index + numeric[0].length))
@@ -271,7 +277,11 @@ const clockRange = compiled(
     + String.raw`${meridiem}?\s*${clockRangeJoin}\s*(\d{1,2})(?::(\d{2}))?(?:\s*${meridiem})?${clockRangeEnd}`,
   "iu",
 )
-const clockRange24 = compiled(String.raw`\b([01]?\d|2[0-3]):([0-5]\d)\s*${clockRangeJoin}\s*([01]?\d|2[0-3]):([0-5]\d)\b(?![a-z])`, "i")
+const clockRange24 = compiled(String.raw`\b(?<!\d[/.\-])([01]?\d|2[0-3])(?::([0-5]\d))?\s*${clockRangeJoin}\s*([01]?\d|2[0-3])(?::([0-5]\d))?\b${clockRangeEnd}`, "iu")
+const clockRange24Stated = (text: string): RegExpExecArray | null => {
+  const match = clockRange24.exec(text)
+  return match !== null && (match[2] !== undefined || match[4] !== undefined) ? match : null
+}
 
 function clockOf(hourText: string | undefined, minuteText: string | undefined, half: string | undefined): StatedClockTime | undefined {
   if (hourText === undefined) return undefined
@@ -298,7 +308,7 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
     }
     remainder = `${text.slice(0, range.index)} ${text.slice(range.index + range[0].length)}`
   } else {
-    const dayRange = clockRange24.exec(text)
+    const dayRange = clockRange24Stated(text)
     if (dayRange !== null) {
       start = clockOf(dayRange[1], dayRange[2], undefined)
       end = clockOf(dayRange[3], dayRange[4], undefined)
@@ -313,7 +323,7 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
     if (mention === undefined) return { kind: "several" }
     mentions.push(mention)
   }
-  if (start !== undefined) return mentions.length > 0 || clockRange.test(remainder) || clockRange24.test(remainder) ? { kind: "several" } : { kind: "one", start, ...(end === undefined ? {} : { end }) }
+  if (start !== undefined) return mentions.length > 0 || clockRange.test(remainder) || clockRange24Stated(remainder) !== null ? { kind: "several" } : { kind: "one", start, ...(end === undefined ? {} : { end }) }
   const distinct = new Set(mentions.map(({ hour, minute }) => `${hour}:${minute}`))
   const [only] = mentions
   if (distinct.size === 0 || only === undefined) return { kind: "none" }
