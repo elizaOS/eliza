@@ -1,5 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A pending operation accepts only the observation for its own identifier and session generation"
-import { getEnvValue, nextUniqueId } from "./platform-native.ts"
+import { nextUniqueId } from "./platform-native.ts"
 import { enumerateApps } from "./scene.vibe"
 
 export type AppControlRouteId =
@@ -42,8 +42,7 @@ export interface AppControlRoutePolicyOptions {
 export function getAppControlRouteMatrix(
   options: AppControlRoutePolicyOptions = {},
 ): AppControlRouteCapability[] {
-  const globalPhysicalFallbackEnabled = options.globalPhysicalFallbackEnabled
-    ?? getEnvValue("OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS") === "1"
+  const globalPhysicalFallbackEnabled = options.globalPhysicalFallbackEnabled ?? false
   const experimentalExactWindowComponentPresent = options.experimentalExactWindowComponentPresent ?? false
 
   return [

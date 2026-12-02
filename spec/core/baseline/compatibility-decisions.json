@@ -104,7 +104,7 @@
       "kind": "intentional-v4-surface-retirement-and-source-input-reconciliation",
       "source": "packages/core/src/catalog/{schema,loader,runtime-kernel,generate}.ts",
       "sourceBehavior": "The pinned source admitted app entries and app launch/session metadata. The current v4 implementation still exposes app schemas/getApps and the wire apps overlay despite the explicit v4 catalog retirement. Retained generated data includes ten stale app entries and cannot be reproduced from the current 24 maintained inputs.",
-      "targetBehavior": "One plugin/connector schema validates first-party and runtime entries. App entry schemas/getApps/app-only decoder options and wire app normalization retire. Restore 31 exact non-app input snapshots and define two explicit current plugin(feature) inputs for knowledge and personal-assistant, preserving npm identities and selfcontrol without launch/session/route metadata. Preserve valid registration overrides/cache invalidation, connector auth, display order, lookup, search and freshness behavior.",
+      "targetBehavior": "One plugin/connector schema validates first-party and runtime entries. App entry schemas/getApps/app-only decoder options and wire app normalization retire. Restore 31 non-app input snapshots, exact except for configuration keys their plugins no longer read (each listed in retiredConfigKeys beside its original sourceSha256), and define two explicit current plugin(feature) inputs for knowledge and personal-assistant, preserving npm identities and selfcontrol without launch/session/route metadata. Preserve valid registration overrides/cache invalidation, connector auth, display order, lookup, search and freshness behavior.",
       "specification": "spec/core/catalog.md",
       "publicResult": "Retire getApps, appEntrySchema and appLaunchSchema from the root and DecodeRuntimeRegistryOptions from root/protocol (five name occurrences). Keep all sixteen package export leaves and the independent restart asset. Historical imports and export declarations remain recorded with explicit retirement disposition.",
       "approval": "Reconciles the existing v4 catalog contract; implementation/provenance candidate prepared for review. No root acceptance or package qualification is implied.",
@@ -138,7 +138,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-anthropic/registry-entry.json",
             "sourceBlob": "388772f57dee96d150d01be30627b9b0c961b9b9",
-            "sha256": "9376aacebeeb000b3e9804b005825adbd238f7a2575981a986eec2eb1ceb4288",
+            "sha256": "559f5d7393b4e3d6f77ad6dedb6abd43c5bec48f8fa3c6735afef90a594c83f9",
+            "sourceSha256": "9376aacebeeb000b3e9804b005825adbd238f7a2575981a986eec2eb1ceb4288",
+            "retiredConfigKeys": [
+              "ANTHROPIC_EXPERIMENTAL_TELEMETRY"
+            ],
             "kind": "plugin"
           },
           {
@@ -162,7 +166,12 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-computeruse/registry-entry.json",
             "sourceBlob": "db0909adccfd1a6e1ff12297e0931cdecb87b714",
-            "sha256": "38409af1fa361b5e8cd7eb56b0a0e39128aaf19f5fb6cd7b9f49dde7129e68b3",
+            "sha256": "85115e9a706105270853279d8a75df6d17edf08540acc977f396aaf9e9111b52",
+            "sourceSha256": "38409af1fa361b5e8cd7eb56b0a0e39128aaf19f5fb6cd7b9f49dde7129e68b3",
+            "retiredConfigKeys": [
+              "COMPUTER_USE_ACTION_TIMEOUT_MS",
+              "COMPUTER_USE_BROWSER_HEADLESS"
+            ],
             "kind": "plugin"
           },
           {
@@ -234,7 +243,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-local-inference/registry-entry.json",
             "sourceBlob": "a8fe7f4d2cc891e3a8cd2010c560df8094e963b1",
-            "sha256": "c97ec717c9046d4c8831e54d7ed05e20f6be7d9fb6a1437ec2728d1e1780aff9",
+            "sha256": "dc92e2cd921023ca24dfe444c7dc2f33fa43fefc3ace47e00a56763be46bb450",
+            "sourceSha256": "c97ec717c9046d4c8831e54d7ed05e20f6be7d9fb6a1437ec2728d1e1780aff9",
+            "retiredConfigKeys": [
+              "ELIZA_LOCAL_LLAMA"
+            ],
             "kind": "plugin"
           },
           {
@@ -274,7 +287,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-openai/registry-entry.json",
             "sourceBlob": "213623aa4f9fb66f7f90017b7f499ef1874f81fc",
-            "sha256": "5e1c44a627d39fc5e441de1443cdaa6cfce8f75b27905673ca507d53d53c96ce",
+            "sha256": "1b550aa7a9d1df40830a5916650aee45ab086df0fdd680b468b08e7a8b3c4f78",
+            "sourceSha256": "5e1c44a627d39fc5e441de1443cdaa6cfce8f75b27905673ca507d53d53c96ce",
+            "retiredConfigKeys": [
+              "OPENAI_EXPERIMENTAL_TELEMETRY"
+            ],
             "kind": "plugin"
           },
           {
@@ -454,7 +471,19 @@
         ],
         "existingMaintainedInputs": {
           "count": 24,
-          "disposition": "All current bytes preserved; no eight viewer-app restoration and no raw app-kind pin activation."
+          "disposition": "All current bytes preserved except configuration keys their plugins no longer read (each listed in retiredConfigKeys beside its original sourceSha256); no eight viewer-app restoration and no raw app-kind pin activation.",
+          "reconciledInputs": [
+            {
+              "input": "packages/core/src/catalog/curated/plugins/nearai.json",
+              "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
+              "sha256": "d9ae43e7f9878ba7e8f96de1ff5efe506ee7abb5f87e9245dd76955d609d8524",
+              "sourceSha256": "c72891fbe641400846941ac30e85663ff78bb3287ed9f72e600325bec8faa987",
+              "retiredConfigKeys": [
+                "NEARAI_EXPERIMENTAL_TELEMETRY"
+              ],
+              "kind": "plugin"
+            }
+          ]
         },
         "retiredRawFacets": [
           {

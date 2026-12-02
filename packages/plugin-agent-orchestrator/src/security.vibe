@@ -119,8 +119,6 @@ export const CREDENTIAL_BRIDGE_TOKEN_ENV = "ELIZA_SESSION_BRIDGE_TOKEN"
 export const CREDENTIAL_BRIDGE_TOKEN_HASH_METADATA = "credentialBridgeTokenHash"
 const MODEL_GATEWAY_URL_KEY = "ELIZA_MODEL_GATEWAY_URL"
 const MODEL_GATEWAY_TOKEN_KEY = "ELIZA_MODEL_GATEWAY_TOKEN"
-const MODEL_GATEWAY_STRICT_KEY = "ELIZA_MODEL_GATEWAY_STRICT"
-const CODEX_NO_LANDLOCK_SANDBOX_MODE_ENV = "ELIZA_CODEX_ACP_NO_LANDLOCK_SANDBOX_MODE"
 const DEFAULT_GIT_IDENTITY_NAME = "Eliza Agent"
 const DEFAULT_GIT_IDENTITY_EMAIL = "eliza-agent@users.noreply.github.com"
 
@@ -183,24 +181,15 @@ export function isDeniedSubAgentEnvKey(key: string): boolean {
   return DENIED_ENV_PATTERNS.some((pattern) => pattern.test(key))
 }
 
-export function isCloudKeyForwardingOptIn(env: Readonly<Record<string, string | undefined>> = readEnvMap()): boolean {
-  const raw = env.ELIZA_FORWARD_CLOUD_KEYS?.trim().toLowerCase()
-  return raw === "1" || raw === "true" || raw === "yes"
-}
-
 export function forwardableSubAgentEnv(
   sourceEnv: Readonly<Record<string, string | undefined>> = readEnvMap(),
   overrides: Readonly<Record<string, string>> = {},
 ): Record<string, string> {
   const allowKeys = new Set([...SUB_AGENT_SYSTEM_ENV_KEYS, ...SUB_AGENT_PROVIDER_ENV_KEYS])
-  const cloudOptIn = isCloudKeyForwardingOptIn(sourceEnv)
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(sourceEnv)) {
-    if (value === undefined) continue
-    if (isDeniedSubAgentEnvKey(key) && !(cloudOptIn && key === "ELIZA_CLOUD_API_KEY")) continue
-    if (allowKeys.has(key) || (cloudOptIn && key === "ELIZA_CLOUD_API_KEY")) {
-      out[key] = value
-    }
+    if (value === undefined || isDeniedSubAgentEnvKey(key)) continue
+    if (allowKeys.has(key)) out[key] = value
   }
   for (const [key, value] of Object.entries(overrides)) {
     if (!isDeniedSubAgentEnvKey(key)) out[key] = value
@@ -211,7 +200,6 @@ export function forwardableSubAgentEnv(
 export interface ModelGatewayConfig {
   readonly url: string
   readonly token: string
-  readonly strict: boolean
 }
 
 export function resolveModelGatewayConfig(
@@ -220,12 +208,7 @@ export function resolveModelGatewayConfig(
   const url = env[MODEL_GATEWAY_URL_KEY]?.trim()
   const token = env[MODEL_GATEWAY_TOKEN_KEY]?.trim()
   if (!url || !token) return undefined
-  const strictRaw = env[MODEL_GATEWAY_STRICT_KEY]?.trim().toLowerCase()
-  return {
-    url: url.replace(/\/+$/u, ""),
-    token,
-    strict: strictRaw === "1" || strictRaw === "true",
-  }
+  return { url: url.replace(/\/+$/u, ""), token }
 }
 
 export function applyModelGatewayEnv(
@@ -591,19 +574,6 @@ export function resolveCodexSandboxApprovalPair(
     sandboxMode: mode,
     approvalPolicy: mode === "danger-full-access" ? "never" : "on-request",
   }
-}
-
-export function detectLandlockAvailability(env: Readonly<Record<string, string | undefined>> = readEnvMap()): "available" | "unavailable" | "not-applicable" {
-  const forced = env.ELIZA_CODEX_ACP_LANDLOCK?.trim().toLowerCase()
-  if (forced === "1" || forced === "true") return "available"
-  if (forced === "0" || forced === "false") return "unavailable"
-  return hostPlatform() === "linux" ? "available" : "not-applicable"
-}
-
-export function resolveNoLandlockSandboxMode(
-  env: Readonly<Record<string, string | undefined>> = readEnvMap(),
-): CodexSandboxMode | undefined {
-  return normalizeCodexSandboxMode(env[CODEX_NO_LANDLOCK_SANDBOX_MODE_ENV])
 }
 
 export function buildGitIdentityEnvPatch(
