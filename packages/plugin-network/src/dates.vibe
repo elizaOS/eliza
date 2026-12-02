@@ -40,10 +40,11 @@ function nextDayOfMonth(dayOfMonth: number, today: number, month?: number | "nex
     return candidate.getUTCDate() === dayOfMonth ? Math.floor(candidate.getTime() / dayMs) : absentDay
   }
   if (month !== undefined) {
+    const monthIndex: number = month
     for (let ahead = 0; ahead < 5; ahead += 1) {
-      const candidate = new Date(Date.UTC(start.getUTCFullYear() + ahead, month, dayOfMonth))
+      const candidate = new Date(Date.UTC(start.getUTCFullYear() + ahead, monthIndex, dayOfMonth))
       const epochDay = Math.floor(candidate.getTime() / dayMs)
-      if (candidate.getUTCMonth() === month && candidate.getUTCDate() === dayOfMonth && epochDay >= today) return epochDay
+      if (candidate.getUTCMonth() === monthIndex && candidate.getUTCDate() === dayOfMonth && epochDay >= today) return epochDay
     }
     return absentDay
   }
