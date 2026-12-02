@@ -172,6 +172,26 @@ pure def lawALapsedSubscriptionKeepsItsPlanButSpendsOnlyCredits(subscription: Su
     (policyFrom(subscription, grants, now).planKey == subscription.planKey and laneOf(policyFrom(subscription, grants, now)) == M::CreditsOnly)
 ```
 
+### Included Maps uses deployment funding for every readable plan
+
+A deployment can include Maps in all account plans. The Free plan, paid
+subscriptions and grants all receive included Maps. A payment problem with
+a paid subscription also leaves included Maps available. When Maps is
+account-funded, it uses the regular lane. An unreadable policy gives no
+funding lane in either deployment.
+
+```quint
+type MapsFunding = MapsFromAccount | MapsIncluded
+pure def mapsFundingLane(a: PolicyAnswer, funding: MapsFunding): M::FundingLane = match a {
+  | PolicyOf(x) => if (funding == MapsIncluded) M::SponsoredMaps else laneOf(x.policy)
+  | PolicyUnavailable => M::Refused
+}
+pure def lawEveryReadablePlanIncludesMapsWhenTheDeploymentDoes(a: PolicyAnswer): bool =
+  (mapsFundingLane(a, MapsIncluded) == M::SponsoredMaps) iff (a != PolicyUnavailable)
+pure def lawAccountFundedMapsKeepsTheRegularLane(a: PolicyAnswer): bool =
+  mapsFundingLane(a, MapsFromAccount) == serviceFundingLane(a, MeteredMaps)
+```
+
 ### A personal complimentary compute grant funds only its verified owner’s inference and speech
 
 An operator may grant lifetime compute at zero account cost to one active
@@ -312,10 +332,11 @@ The shell renders it as `schemaVersion: 3` (`spec/cloud` plan, section
 subscription with its cancel `control` (`Sub::controlOf`), the grant, the
 allowance period and `funding {inference, speech, maps}`. The funding
 fields show the regular lane. The optional `sponsoredInference: true`
-field marks either organization or personal inference sponsorship. The verified
-owner of an active personal grant also receives `complimentaryCompute` with
-zero price and no expiry. The allowance shows the organization's latest
-period and how much the regular lane can spend.
+field marks either organization or personal inference sponsorship. The optional
+`sponsoredMaps: true` field marks Maps included in an active account's plan.
+The verified owner of an active personal grant also receives
+`complimentaryCompute` with zero price and no expiry. The allowance shows the
+organization's latest period and how much the regular lane can spend.
 
 ```quint
 type AllowanceView = NoAllowanceView | AllowanceShown({ phase: A::PeriodPhase, granted: Micros, available: Micros, startsAt: Millis, resetsAt: Millis })

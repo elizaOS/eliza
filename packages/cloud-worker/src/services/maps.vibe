@@ -1,7 +1,7 @@
-// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/maps.md, "Story: Keep maps requests within the provider's terms"; spec/cloud/services/maps.md, "A search ranked by distance needs a point to measure from"; spec/cloud/services/maps.md, "A search ranked by distance reads the provider's largest page and answers its nearest places first"
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/maps.md, "Maps included with a valid plan costs the account nothing"; spec/cloud/services/maps.md, "Story: Keep maps requests within the provider's terms"; spec/cloud/services/maps.md, "A search ranked by distance needs a point to measure from"; spec/cloud/services/maps.md, "A search ranked by distance reads the provider's largest page and answers its nearest places first"
 import { answerKeptFor, closestFirst, courseOf, entryOf, keepsAnswer, limitOf, mapsHoldKey, mayDispatch, providerQuote, searchLimitDefault, searchPageSize, searchRankAccepted, settlementOf, stillKept, type MapsOperation, type MapsOutcome, type MapsSettlement, type SearchRank, type TravelMode as SpecMode } from "../../gen/cloud__services__maps.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
-import { laneFor, readPolicy } from "../billing/policy.vibe"
+import { laneFor, mapsFundingOf, readPolicy, type MapsFunding } from "../billing/policy.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
 import { recheckAccess, signed, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type CloudContext, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
@@ -10,7 +10,7 @@ import {
 } from "@elizaos/cloud"
 import { describeMaps, mapsProvider, providerKindOf, specModeOf, type MapsContext, type MapsProvider, type MapsReply, type MapsTile, type LostReplyRefusal, type ProviderRefusal } from "../providers/maps.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
-import { MapsFundingRequired, markDispatched, renderHoldKey, reserveIn, reserveMapsFromLeaseIn, settle, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { MapsFundingRequired, markDispatched, renderHoldKey, reserveMapsFromLeaseIn, reserveMapsIn, settle, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { reclaimFundingForMaps } from "./inference-metering.vibe"
 import { admitCheck, admitAll, minute, perWindow } from "../shared/rate-limit.vibe"
 import { Store, toInt, toText, type Tx } from "../store/connection.vibe"
@@ -27,6 +27,7 @@ interface Entered {
   readonly credential: string
   readonly provider: MapsProvider
   readonly kind: (typeof providerKindOf)[keyof typeof providerKindOf]
+  readonly funding: MapsFunding
   readonly key: string | undefined
 }
 
@@ -168,7 +169,7 @@ effect function enter(context: RouteContext, op: MapsOperation): Entered!Refused
   if (provider === undefined) throw refused("CapabilityUnavailable")
   const credential = credentialOf(caller)
   try admitLimits(caller, credential, op)
-  return { enteredAt, caller, credential, provider, kind, key }
+  return { enteredAt, caller, credential, provider, kind, funding: mapsFundingOf(maps), key }
 }
 
 type OpenRequest =
@@ -178,7 +179,7 @@ type OpenRequest =
 effect function openRequest(tx: Tx, entered: Entered, id: string, call: Call, quote: number, digest: string, now: number, returned?: MapsFundingReturn): OpenRequest!MeteringFailure {
   const caller = entered.caller
   const key = mapsHoldKey(entered.credential, id)
-  const ticket = returned === undefined ? try reserveIn(tx, caller, key, quote, now, digest) :
+  const ticket = returned === undefined ? try reserveMapsIn(tx, caller, key, quote, now, digest, entered.funding) :
     try reserveMapsFromLeaseIn(tx, caller, key, quote, now, digest, returned)
   if (!ticket.replayed) {
     try tx.query(
@@ -198,11 +199,11 @@ effect function repeatKept(holdKey: string, stored: unknown, now: number): Answe
   return { kind: "json", body: answer.body }
 }
 
-effect function keepStanding(context: RouteContext, caller: Signed, ticket: Extract<HoldTicket, { replayed: false }>) {
-  try recheckAccess(context.request.headers.authorization, caller, "ServiceAccess")
+effect function keepStanding(context: RouteContext, entered: Entered, ticket: Extract<HoldTicket, { replayed: false }>) {
+  try recheckAccess(context.request.headers.authorization, entered.caller, "ServiceAccess")
   const store = try Store
   const now = try Clock.currentTimeMillis
-  const lane = try store.transaction((tx) => laneFor(tx, caller.organizationId, "MeteredMaps", now))
+  const lane = try store.transaction((tx) => laneFor(tx, entered.caller.organizationId, "MeteredMaps", now, undefined, entered.funding))
   const laneUnchanged = lane === ticket.lane
   if (!mayDispatch(true, true, laneUnchanged)) throw refused("BillingStateConflict")
 }
@@ -240,7 +241,7 @@ effect function metered(context: RouteContext, entered: Entered, call: Call): Ti
     throw refused("IdempotencyConflict")
   }
   const ticket = opened.ticket
-  keepStanding(context, entered.caller, ticket) catch effect (failure) => {
+  keepStanding(context, entered, ticket) catch effect (failure) => {
     try settle(ticket.key, meteringOf(settlementOf(false, { tag: "ReplyLost" }, quote, 0)))
     try record(ticket.key, "released", undefined, context.now)
     throw failure
