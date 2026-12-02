@@ -12,7 +12,7 @@ import tseslint from "typescript-eslint"
 import vibelang from "vibelang/eslint"
 import { designSystem } from "./vibestack/design/eslint.ts"
 import { parseTokens } from "./vibestack/design/tokens.ts"
-import { withWorkspaceBarrels } from "./vibestack/eslint.ts"
+import { machineRules, withWorkspaceBarrels } from "./vibestack/eslint.ts"
 
 const stack = 'AGENTS.md, "The stack"'
 const monorepo = 'CONTRIBUTING.md, "The monorepo"'
@@ -268,6 +268,8 @@ export default withWorkspaceBarrels(defineConfig(
   },
   { files: own, ignores: ["**/*.{vibe,vibex}"], languageOptions: { parser: guarded(tseslint.parser) } },
   { files: ["{apps,packages}/**/*.{vibe,vibex}"], languageOptions: { parser: guarded(vibelang) } },
+  // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
+  machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },

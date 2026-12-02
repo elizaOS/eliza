@@ -1435,6 +1435,15 @@ function createMachinePlugin() {
   return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, own: ownRule } }
 }
 
+/** The machine rules on `files`: what `vibestackConfig` applies to every script, for a project that writes its own config. */
+export function machineRules(files: string[]): FlatConfig {
+  return {
+    files,
+    plugins: { machine: createMachinePlugin() },
+    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/own": "error" },
+  }
+}
+
 function asConfigArray(value: unknown): FlatConfig[] {
   if (!value) return []
   return Array.isArray(value) ? value as FlatConfig[] : [value as FlatConfig]
@@ -1628,11 +1637,7 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     })
   }
 
-  entries.push({
-    files: [...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])],
-    plugins: { machine: createMachinePlugin() },
-    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/own": "error" },
-  })
+  entries.push(machineRules([...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])]))
 
   if (own.length) {
     const codePlugin = createCodePlugin(root)
