@@ -243,8 +243,10 @@ selected. The model says how the owner pointed at the event (its title,
 its day, its current start on the phone's clock, at least one) and only
 what should change (a new start, day, length, title, place or notes, at
 least one), as wall-clock times and civil days on the phone's clock, never
-instants. It is proposed only when the title is among the owner's words,
-each clock time is one the owner's words do not contradict, and a new title
+instants. A title not among the owner's words, read from the screen
+instead, is dropped where the owner pointed by day or time, so the phone
+finds the event by those alone. It is proposed only when the title left
+is among the owner's words, each clock time is one the owner's words do not contradict, and a new title
 is among the owner's words; a new place or notes not among them is left
 out. Grounded as asked, it runs with no card: the phone finds the event on
 its own calendar (on the day given, else on the first day from today that
