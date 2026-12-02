@@ -14,8 +14,7 @@
     "https://*.airbnb.com/*",
     "https://*.reddit.com/*",
     "https://*.yelp.com/*",
-    "https://*.eliza.how/*",
-    "https://*.alphaphone.dev/*"
+    "https://*.eliza.how/*"
   ],
   "optional_host_permissions": [
     "https://*/*"
@@ -32,8 +31,7 @@
         "https://*.airbnb.com/*",
         "https://*.reddit.com/*",
         "https://*.yelp.com/*",
-        "https://*.eliza.how/*",
-        "https://*.alphaphone.dev/*"
+        "https://*.eliza.how/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle"

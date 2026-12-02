@@ -126,8 +126,7 @@ public struct SafariAllowlistPolicy: Codable, Equatable, Sendable {
             "airbnb.com",
             "reddit.com",
             "yelp.com",
-            "eliza.how",
-            "alphaphone.dev"
+            "eliza.how"
         ],
         blockedDomains: [String] = [
             "chase.com",

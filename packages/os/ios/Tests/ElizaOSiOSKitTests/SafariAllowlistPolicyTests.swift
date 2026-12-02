@@ -18,7 +18,9 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         XCTAssertTrue(policy.isAllowed("amazon.com"))
         XCTAssertTrue(policy.isAllowed("https://www.amazon.com/gp/cart"))
         XCTAssertTrue(policy.isAllowed("smile.amazon.com"))
-        XCTAssertTrue(policy.isAllowed("app.alphaphone.dev"))
+        XCTAssertFalse(policy.isAllowed("app.product.test"))
+        let configuredPolicy = SafariAllowlistPolicy(allowedDomains: ["product.test"])
+        XCTAssertTrue(configuredPolicy.isAllowed("app.product.test"))
         XCTAssertTrue(policy.isAllowed("https://old.reddit.com/r/localLLaMA"))
 
         XCTAssertFalse(policy.isAllowed("example.com"))
