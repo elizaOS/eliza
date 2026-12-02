@@ -4,7 +4,8 @@ import type { Answer, Effect as Out, Event, Opening } from "../../gen/workflow__
 import * as Listing from "../../gen/workflow__screen__list.effect.vibe"
 import * as Sheet from "../../gen/workflow__screen__sheet.effect.vibe"
 import { type WorkflowApproval, type WorkflowRun, WorkflowHttpError, workflowClient } from "../client/workflow-client.vibe"
-import { type WorkflowDeviceBinding, type WorkflowDeviceOperation, type WorkflowNotesReadOperation, type WorkflowReadResult, workflowOperationAdmitted } from "../contract/device.vibe"
+import { type WorkflowNoteSource, workflowNotesRead } from "../client/device-reads.vibe"
+import { type WorkflowDeviceBinding, type WorkflowDeviceOperation, workflowOperationAdmitted } from "../contract/device.vibe"
 import { type PhoneDeviceTarget, phoneWorkflowLocalDayBounds } from "../contract/phone.vibe"
 import { WorkflowsScreenHost } from "./host.vibe"
 import { type WorkflowsJob, answerJob, declinedStatus, runJob } from "./jobs.vibe"
@@ -111,7 +112,7 @@ export service WorkflowApprovalDevice {
   tapped(approval: WorkflowApproval): NoticeTap!!
   settleTap(approval: WorkflowApproval): void!!
   offers(runId: string, current: boolean!!): readonly WorkflowDeviceOffer[]!!
-  selectedNotes(operation: WorkflowNotesReadOperation, current: boolean!!): (Extract<WorkflowReadResult, { readonly kind: "notes" }> | undefined)!!
+  notes(): (readonly WorkflowNoteSource[] | undefined)!!
   decide(offer: WorkflowDeviceOffer, approved: boolean, current: boolean!!, authorized: boolean!!): boolean!!
   stopSpeech(digest: string): void!!
 }
@@ -140,7 +141,7 @@ effect function deviceDetail(offer: WorkflowDeviceOffer, current: boolean!!): (r
   const operation = offer.operation
   switch (operation.type) {
     case "read_selected_notes": {
-      const notes = try (try WorkflowApprovalDevice).selectedNotes(operation, current)
+      const notes = try workflowNotesRead(operation, (try WorkflowApprovalDevice).notes(), current)
       return notes?.notes.map(({ title, text }) => title + (text ? "\n" + text : ""))
     }
     case "read_calendar_range":

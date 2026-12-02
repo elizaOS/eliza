@@ -1,7 +1,10 @@
 // spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { WORKFLOW_ENGINE, validatePhoneWorkflowSpec, workflowHttpError, workflowSha, type WorkflowApproval, type WorkflowRun } from "../src/index.vibe"
+import {
+  WORKFLOW_ENGINE, validatePhoneWorkflowSpec, workflowCalendarRead, workflowHttpError, workflowNotesRead, workflowRemindersRead, workflowSha,
+  type WorkflowApproval, type WorkflowCalendarReadOperation, type WorkflowNoteSource, type WorkflowNotesReadOperation, type WorkflowReminderReadOperation, type WorkflowRun,
+} from "../src/index.vibe"
 import {
   type WorkflowDefinitions, WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
@@ -238,7 +241,7 @@ function listJob(fx: WorkflowsList.Effect): WorkflowsJob<WorkflowsList.Event, Ne
 
 const quietDevice: WorkflowApprovalDevice.Shape = {
   remind: () => Effect.void, notify: () => Effect.void, withdraw: () => Effect.void, tapped: () => succeed("Untapped"), settleTap: () => Effect.void,
-  offers: () => succeed([]), selectedNotes: () => succeed(undefined), decide: () => succeed(false), stopSpeech: () => Effect.void,
+  offers: () => succeed([]), notes: () => succeed(undefined), decide: () => succeed(false), stopSpeech: () => Effect.void,
 }
 
 function journeyServices(agent: Agent, device: WorkflowApprovalDevice.Shape = quietDevice) {
@@ -524,4 +527,55 @@ it.effect(`Open a run's approval from its notice, answer it, then confirm its de
       decisions: [{ id: "offer-2", approved: true, current: true, authorized: true }],
     })
   }
+})
+
+it.effect(`Share only the notes, calendar range and reminder day a step was reviewed for (spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/workflow/screen/approvals.md, "Story: Confirm exactly what this workflow does on my phone")`, effect () => {
+  const kept: readonly WorkflowNoteSource[] = [{ id: "groceries", title: "Groceries", text: "Milk" }, { id: "ideas", title: "Ideas", text: "" }]
+  const reviewed = try workflowSha(["Groceries", "Milk"])
+  const selected: WorkflowNotesReadOperation = { type: "read_selected_notes", notes: [{ id: "groceries", revision: reviewed }] }
+  let reads = 0
+  const editedWhileRead = sync(() => ++reads === 1 ? kept : [{ id: "groceries", title: "Groceries", text: "Eggs" }])
+  const notes = {
+    shared: (try workflowNotesRead(selected, succeed(kept), succeed(true)))?.notes,
+    edited: try workflowNotesRead(selected, editedWhileRead, succeed(true)),
+    missing: try workflowNotesRead({ ...selected, notes: [{ id: "gone", revision: reviewed }] }, succeed(kept), succeed(true)),
+  }
+
+  const range: WorkflowCalendarReadOperation = { type: "read_calendar_range", calendarIds: ["work"], start: "2026-12-01T00:00:00.000Z", end: "2026-12-02T00:00:00.000Z",
+    timeZone: "UTC", maximumEvents: 1 }
+  const standup = { id: "standup", calendarId: "work", title: "Standup", start: "2026-12-01T09:00:00.000Z", end: "2026-12-01T09:15:00.000Z", allDay: false }
+  const asked: unknown[] = []
+  const phoneCalendar = (events: readonly unknown[]) => (scope: unknown) => sync(() => {
+    asked.push(scope)
+    return { status: "ready", events }
+  })
+  const calendar = {
+    shared: (try workflowCalendarRead(range, phoneCalendar([standup]), succeed(true)))?.events.map(({ id, title }) => ({ id, title })),
+    tooMany: try workflowCalendarRead(range, phoneCalendar([standup, { ...standup, id: "review" }]), succeed(true)),
+    left: try workflowCalendarRead(range, phoneCalendar([standup]), succeed(false)),
+    asked,
+  }
+
+  const day: WorkflowReminderReadOperation = { type: "read_selected_reminders", window: "open_and_completed_today", day: "2026-12-01", timeZone: "UTC", maximumItems: 10 }
+  const at = (date: number, hour: number) => Date.UTC(2026, 11, date, hour)
+  const reminders = (try workflowRemindersRead(day, succeed([
+    { id: "rent", title: "Pay rent", dueAt: at(0, 9), completed: false, completedAt: null, history: [] },
+    { id: "dentist", title: "Dentist", dueAt: at(3, 9), completed: false, completedAt: null, history: [] },
+    { id: "call", title: "Call home", dueAt: at(1, 8), completed: true, completedAt: at(1, 10), history: [] },
+    { id: "plants", title: "Water plants", dueAt: at(2, 7), completed: false, completedAt: null,
+      history: [{ dueAt: at(1, 7), completedAt: at(1, 7) + 1_800_000 }, { dueAt: at(0, 7), completedAt: at(0, 8) }] },
+  ]), succeed(true)))?.reminders.map(({ id, status, dueAt }) => ({ id, status, dueAt }))
+
+  assert.deepStrictEqual({ notes, calendar, reminders }, {
+    notes: { shared: [{ id: "groceries", revision: reviewed, title: "Groceries", text: "Milk" }], edited: undefined, missing: undefined },
+    calendar: {
+      shared: [{ id: "standup", title: "Standup" }], tooMany: undefined, left: undefined,
+      asked: [1, 2].map(() => ({ calendarIds: ["work"], start: range.start, end: range.end, timeZone: "UTC", maximumEvents: 1 })),
+    },
+    reminders: [
+      { id: "rent", status: "open", dueAt: "2026-11-30T09:00:00.000Z" },
+      { id: "plants", status: "completed", dueAt: "2026-12-01T07:00:00.000Z" },
+      { id: "call", status: "completed", dueAt: "2026-12-01T08:00:00.000Z" },
+    ],
+  })
 })
