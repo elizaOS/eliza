@@ -447,7 +447,13 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
     try deliverReminder(dentist)
     try deliverReminder(pills)
     try deliverRoutine(rowsOf(seen, routineKind)[0])
-    const [firstNudge] = rowsOf(seen, routineNudgeKind)
+    const [initialNudge] = rowsOf(seen, routineNudgeKind)
+    const { routineId, occurrence } = initialNudge.metadata
+    const firstNudge = { ...initialNudge, metadata: { routineId, occurrence }, key: `routine-nudge:${String(routineId)}:${String(occurrence)}:60` }
+    seen.tasks.set(firstNudge.taskId, firstNudge)
+    try changeRoutine({ op: "mute", target: "stretch" }, "i13")
+    try changeRoutine({ op: "unmute", target: "stretch" }, "i14")
+    try equal(rowsOf(seen, routineNudgeKind).map((row) => row.trigger), [firstNudge.trigger])
     seen.now += 55 * 60_000
     try changeRoutine({ op: "snooze", target: "stretch" }, "i12")
     seen.now += 5 * 60_000
@@ -473,7 +479,7 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
         [true, 'Reminder intensity for the routine "Stretch" is now persistent.'],
       ],
       priorities: ["normal", "high"],
-      alerts: ["Call the dentist", "Take pills", "Stretch", "Stretch", "Stretch is still waiting for you", "Take pills"],
+      alerts: ["Call the dentist", "Take pills", "Stretch", "Stretch", "Stretch", "Stretch is still waiting for you", "Take pills"],
       steps: [[pills.taskId, "in_app", once(firstFiring, 90)], [pills.taskId, "push", once(firstFiring, 30)], [pills.taskId, "push", once(seen.now, 30)]],
       nudges: [once(firstFiring, 60), once(firstFiring, 125)],
     })
