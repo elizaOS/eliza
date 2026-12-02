@@ -128,10 +128,29 @@ function timerTarget(timers: readonly Timer[], params: Params, op: string): Time
   return label === undefined && running.length === 1 ? running[0] : undefined
 }
 
+const durationKeys = ["durationSeconds", "addSeconds", "hours", "minutes", "seconds"] as const
+
+function hasDurationParam(params: Params): boolean {
+  return durationKeys.some((key) => params[key] !== undefined && params[key] !== null)
+}
+
 function durationOf(params: Params): number | undefined {
-  const seconds = numberOf(params, "durationSeconds") ?? numberOf(params, "addSeconds")
-  if (seconds !== undefined && seconds > 0) return seconds * 1000
-  const total = (numberOf(params, "hours") ?? 0) * 3600 + (numberOf(params, "minutes") ?? 0) * 60 + (numberOf(params, "seconds") ?? 0)
+  if (params.durationSeconds !== undefined && params.durationSeconds !== null) {
+    const seconds = numberOf(params, "durationSeconds")
+    return seconds !== undefined && seconds > 0 ? seconds * 1000 : undefined
+  }
+  if (params.addSeconds !== undefined && params.addSeconds !== null) {
+    const seconds = numberOf(params, "addSeconds")
+    return seconds !== undefined && seconds > 0 ? seconds * 1000 : undefined
+  }
+  const parts = (["hours", "minutes", "seconds"] as const).map((key) => {
+    const raw = params[key]
+    if (raw === undefined || raw === null) return 0
+    const parsed = numberOf(params, key)
+    return parsed !== undefined && parsed >= 0 ? parsed : undefined
+  })
+  if (parts.some((value) => value === undefined)) return undefined
+  const total = (parts[0] ?? 0) * 3600 + (parts[1] ?? 0) * 60 + (parts[2] ?? 0)
   return total > 0 ? total * 1000 : undefined
 }
 
@@ -218,7 +237,9 @@ effect function timerAction(keeper: ClockKeeper, params: Params) {
   if (kind === undefined) return refused(`Unknown timer action "${op}".`)
   const timer = timerTarget(items, params, op)
   if (timer === undefined) return refused("No single timer matches: name it by its id from the Clock context.")
-  const intent: TimerIntent = kind === "addTime" ? { type: "addTime", id: timer.id, deltaMs: durationOf(params) ?? 60_000 } : { type: kind, id: timer.id }
+  const deltaMs = kind === "addTime" ? (hasDurationParam(params) ? durationOf(params) : 60_000) : undefined
+  if (kind === "addTime" && deltaMs === undefined) return refused("Adding time needs a positive durationSeconds.")
+  const intent: TimerIntent = kind === "addTime" ? { type: "addTime", id: timer.id, deltaMs: deltaMs ?? 60_000 } : { type: kind, id: timer.id }
   const after = keeper.timer(intent) catch () => undefined
   const name = timer.label ? ` (${timer.label})` : ""
   if (after === undefined) return refused(`Clock could not ${op.replace("_", " ")} that timer${name} while it is ${timer.status.toLowerCase()}.`)
