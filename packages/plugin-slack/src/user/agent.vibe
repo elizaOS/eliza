@@ -3,7 +3,7 @@ import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, redactSensitiveLogText, type Action, t
 import { SlackSectionName, type SlackMessageView, type SlackSectionName as Section } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
-import type { SlackFailure } from "./web.vibe"
+import { slackTsMicros, type SlackFailure } from "./web.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
 export const slackListActionName = "SLACK_LIST_CONVERSATIONS"
@@ -62,9 +62,15 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
   const thread = textOf(parameters.thread)
   const threaded = thread === "" ? {} : { threadTs: thread }
   if (channel !== "") {
-    const found = (try workspaces.recent(account.accountId, 1000)).find((conversation) => conversation.id === channel || conversation.name.toLowerCase() === channel.toLowerCase())
-    if (found === undefined) throw new SlackAsked({ text: `No Slack conversation named "${channel}" in ${account.teamName} that you are a member of.`, reason: "unknown-channel" })
-    return { channel: found.id, label: found.kind === "channel" || found.kind === "private" ? `#${found.name}` : found.name, ...threaded }
+    const lowered = channel.toLowerCase()
+    const found = (try workspaces.recent(account.accountId, 1000)).find((conversation) => conversation.id === channel || conversation.name.toLowerCase() === lowered)
+    if (found !== undefined) {
+      const shown = found.kind === "channel" || found.kind === "private" ? undefined : workspaces.info(account.accountId, found.id) catch () => undefined
+      return { channel: found.id, label: found.kind === "channel" || found.kind === "private" ? `#${found.name}` : shown?.title ?? found.name, ...threaded }
+    }
+    const byTitle = (try workspaces.conversations(account.accountId, "all", channel)).conversations.find((conversation) => conversation.title.toLowerCase() === lowered)
+    if (byTitle === undefined) throw new SlackAsked({ text: `No Slack conversation named "${channel}" in ${account.teamName} that you are a member of.`, reason: "unknown-channel" })
+    return { channel: byTitle.id, label: byTitle.kind === "channel" || byTitle.kind === "private" ? `#${byTitle.name}` : byTitle.title, ...threaded }
   }
   if (person !== "") {
     const people = try workspaces.users(account.accountId, person)
@@ -162,7 +168,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       return { account, destination, messages: page.messages.slice(0, limit) }
     }, ({ account, destination, messages }) => ({
       success: true,
-      text: messages.length === 0 ? "No messages there." : [`${untrusted}`, `${account.teamName} ${destination.label}${destination.threadTs === undefined ? "" : " thread"}:`, ...[...messages].reverse().map(line)].join("\n"),
+      text: messages.length === 0 ? "No messages there." : [`${untrusted}`, `${account.teamName} ${destination.label}${destination.threadTs === undefined ? "" : " thread"}:`, ...[...messages].sort((a, b) => slackTsMicros(a.ts) - slackTsMicros(b.ts)).map(line)].join("\n"),
       data: { workspace: account.teamName, channel: destination.channel, messages: messages.map((message) => ({ ts: message.ts, user: message.userName, text: redactSensitiveLogText(message.text), replies: message.replyCount })) },
     }))
   const search = slackAction({

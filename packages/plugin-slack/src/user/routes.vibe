@@ -126,6 +126,8 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     }) },
     { method: "POST", path: `${account}/messages/edit`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackEditWire)
+      if (given.text.trim() === "") throw new SlackBadRequest({ message: "A Slack message needs text." })
+      if (slackMessageTooLong(given.text)) throw new SlackBadRequest({ message: "A Slack message over 40,000 characters cannot be posted." })
       try workspaces.edit(parameter(input, "accountId"), given.channel, given.ts, given.text)
       return done
     }) },

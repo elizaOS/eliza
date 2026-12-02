@@ -5,25 +5,31 @@ import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts
 import { decodeSlackText } from "../text.vibe"
 import { slackMethod, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
 
+const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
 const Channel = Schema.Struct({
-  id: Schema.String, name: Schema.optionalKey(Schema.String), is_im: Schema.optionalKey(Schema.Boolean), is_mpim: Schema.optionalKey(Schema.Boolean),
-  is_private: Schema.optionalKey(Schema.Boolean), is_group: Schema.optionalKey(Schema.Boolean), user: Schema.optionalKey(Schema.String),
-  last_read: Schema.optionalKey(Schema.String), updated: Schema.optionalKey(Schema.Number), created: Schema.optionalKey(Schema.Number),
+  id: Schema.String, name: OptString, is_im: Schema.optionalKey(Schema.Boolean), is_mpim: Schema.optionalKey(Schema.Boolean),
+  is_private: Schema.optionalKey(Schema.Boolean), is_group: Schema.optionalKey(Schema.Boolean), user: OptString,
+  last_read: OptString, updated: Schema.optionalKey(Schema.Number), created: Schema.optionalKey(Schema.Number),
 })
-const Next = Schema.optionalKey(Schema.Struct({ next_cursor: Schema.optionalKey(Schema.String) }))
+const Next = Schema.optionalKey(Schema.Struct({ next_cursor: OptString }))
 const ChannelsPage = Schema.Struct({ channels: Schema.Array(Channel), response_metadata: Next })
 const ChannelInfo = Schema.Struct({ channel: Channel })
+const Attachment = Schema.Struct({ fallback: OptString, pretext: OptString, title: OptString, text: OptString })
+const FileItem = Schema.Struct({ name: OptString, title: OptString })
+const BotProfile = Schema.Struct({ name: OptString })
 const Message = Schema.Struct({
-  ts: Schema.String, user: Schema.optionalKey(Schema.String), bot_id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String),
+  ts: Schema.String, user: OptString, bot_id: OptString, username: OptString, bot_profile: Schema.optionalKey(Schema.NullOr(BotProfile)), text: OptString,
   thread_ts: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String), reply_count: Schema.optionalKey(Schema.Number),
   latest_reply: Schema.optionalKey(Schema.String), reply_users: Schema.optionalKey(Schema.Array(Schema.String)),
   reactions: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, users: Schema.optionalKey(Schema.Array(Schema.String)), count: Schema.Number }))),
   edited: Schema.optionalKey(Schema.Struct({ ts: Schema.String })),
+  attachments: Schema.optionalKey(Schema.NullOr(Schema.Array(Attachment))),
+  files: Schema.optionalKey(Schema.NullOr(Schema.Array(FileItem))),
 })
 const MessagesPage = Schema.Struct({ messages: Schema.Array(Message), has_more: Schema.optionalKey(Schema.Boolean), response_metadata: Next })
 const User = Schema.Struct({
-  id: Schema.String, name: Schema.optionalKey(Schema.String), real_name: Schema.optionalKey(Schema.String), deleted: Schema.optionalKey(Schema.Boolean),
-  profile: Schema.optionalKey(Schema.Struct({ real_name: Schema.optionalKey(Schema.String), display_name: Schema.optionalKey(Schema.String) })),
+  id: Schema.String, name: OptString, real_name: OptString, deleted: Schema.optionalKey(Schema.Boolean),
+  profile: Schema.optionalKey(Schema.NullOr(Schema.Struct({ real_name: OptString, display_name: OptString }))),
 })
 const UsersPage = Schema.Struct({ members: Schema.Array(User), response_metadata: Next })
 schema Posted {
@@ -39,8 +45,8 @@ const Found = Schema.Struct({
   messages: Schema.Struct({
     total: Schema.Number,
     matches: Schema.Array(Schema.Struct({
-      ts: Schema.String, user: Schema.optionalKey(Schema.String), username: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String),
-      channel: Schema.Struct({ id: Schema.String, name: Schema.optionalKey(Schema.String) }), permalink: Schema.optionalKey(Schema.String), thread_ts: Schema.optionalKey(Schema.String),
+      ts: Schema.String, user: OptString, username: OptString, text: OptString,
+      channel: Schema.Struct({ id: Schema.String, name: OptString }), permalink: OptString, thread_ts: Schema.optionalKey(Schema.String),
     })),
   }),
 })
@@ -51,8 +57,20 @@ export interface SlackConversation {
   readonly id: string
   readonly kind: SlackConversationKind
   readonly name: string
+  readonly members?: readonly string[]
   readonly peer?: string
   readonly activity: number
+}
+
+interface DirectoryUser {
+  readonly view: SlackUserView
+  readonly handle: string
+  readonly deleted: boolean
+}
+
+interface UserDirectory {
+  readonly byId: ReadonlyMap<string, DirectoryUser>
+  readonly byHandle: ReadonlyMap<string, DirectoryUser>
 }
 
 interface Counted {
@@ -67,7 +85,7 @@ interface Counted {
 
 interface Cache {
   conversations?: { readonly at: number; readonly list: readonly SlackConversation[] }
-  users?: { readonly at: number; readonly byId: ReadonlyMap<string, SlackUserView> }
+  users?: { readonly at: number; readonly directory: UserDirectory }
   readonly counts: Map<string, Counted>
   readonly threadReplies: Map<string, number>
 }
@@ -78,7 +96,13 @@ const pageSize = 50
 const countWindow = 100
 const countLife = 300_000
 const listPages = 50
-const systemSubtypes = new Set(["channel_join", "channel_leave", "group_join", "group_leave", "channel_topic", "channel_purpose", "channel_name", "group_topic", "group_purpose", "group_name", "pinned_item", "unpinned_item", "bot_add", "bot_remove"])
+const emptyDirectory: UserDirectory = { byId: new Map(), byHandle: new Map() }
+const systemSubtypes = new Set([
+  "channel_join", "channel_leave", "channel_archive", "channel_unarchive",
+  "group_join", "group_leave", "group_archive", "group_unarchive",
+  "channel_topic", "channel_purpose", "channel_name", "group_topic", "group_purpose", "group_name",
+  "pinned_item", "unpinned_item", "bot_add", "bot_remove", "tombstone",
+])
 const sectionOf: Readonly<Record<SlackSectionName, SlackSection>> = { all: "SlackAllSection", unread: "SlackUnreadSection", mentions: "SlackMentionsSection", channels: "SlackChannelsSection", direct: "SlackDirectSection" }
 const modelKind: Readonly<Record<SlackConversationKind, SlackChannelKind>> = { channel: "SlackPublicChannel", private: "SlackPrivateChannel", direct: "SlackDirectChannel", group: "SlackGroupChannel" }
 
@@ -98,16 +122,142 @@ export function slackIsSystem(subtype: string | undefined): boolean {
   return subtype !== undefined && systemSubtypes.has(subtype)
 }
 
-function conversationOf(channel: typeof Channel.Type): SlackConversation {
-  const kind = slackKindOf(channel)
-  const name = kind === "group" ? (channel.name ?? channel.id).replace(/^mpdm-/, "").replace(/-\d+$/, "").split("--").join(", ") : channel.name ?? channel.id
-  const activity = Math.max((channel.updated ?? 0) * 1000, (channel.created ?? 0) * 1_000_000)
-  return { id: channel.id, kind, name, ...(channel.user === undefined ? {} : { peer: channel.user }), activity }
+function mpdmMembers(rawName: string | null | undefined): readonly string[] | undefined {
+  if (typeof rawName !== "string" || !rawName.startsWith("mpdm-")) return undefined
+  const handles = rawName.replace(/^mpdm-/, "").replace(/-\d+$/, "").split("--").map((part) => part.trim()).filter((part) => part !== "")
+  return handles.length > 0 ? handles : undefined
 }
 
-function userView(user: typeof User.Type): SlackUserView {
+function conversationOf(channel: typeof Channel.Type): SlackConversation {
+  const kind = slackKindOf(channel)
+  const members = kind === "group" ? mpdmMembers(channel.name) : undefined
+  const name = members !== undefined ? members.join(", ") : channel.name ?? channel.id
+  const peer = typeof channel.user === "string" && channel.user !== "" ? channel.user : undefined
+  const activity = Math.max((channel.updated ?? 0) * 1000, (channel.created ?? 0) * 1_000_000)
+  return { id: channel.id, kind, name, ...(members === undefined ? {} : { members }), ...(peer === undefined ? {} : { peer }), activity }
+}
+
+function directoryEntry(user: typeof User.Type): DirectoryUser {
   const realName = user.profile?.real_name ?? user.real_name ?? ""
-  return { id: user.id, name: user.profile?.display_name || user.name || realName || user.id, realName }
+  const displayName = user.profile?.display_name ?? ""
+  const handle = user.name ?? ""
+  const view: SlackUserView = { id: user.id, name: displayName || handle || realName || user.id, realName }
+  return { view, handle, deleted: user.deleted === true }
+}
+
+function indexUsers(entries: readonly DirectoryUser[]): UserDirectory {
+  const byId = new Map<string, DirectoryUser>()
+  const byHandle = new Map<string, DirectoryUser>()
+  for (const entry of entries) byId.set(entry.view.id, entry)
+  for (const entry of entries) {
+    const key = entry.handle.toLowerCase()
+    if (key !== "" && (!byHandle.has(key) || byHandle.get(key)?.deleted === true)) byHandle.set(key, entry)
+  }
+  for (const entry of entries) {
+    const key = entry.view.name.toLowerCase()
+    if (key !== "" && !byHandle.has(key)) byHandle.set(key, entry)
+  }
+  return { byId, byHandle }
+}
+
+function userLabel(entry: DirectoryUser): string {
+  return entry.view.realName || entry.view.name
+}
+
+type AccountOwner = Pick<SlackAccount, "userId" | "userName">
+
+function groupTitle(members: readonly string[], owner: AccountOwner | undefined, people: UserDirectory): string {
+  const resolved = members.map((handle) => {
+    const entry = people.byHandle.get(handle.toLowerCase())
+    const isOwner = owner !== undefined && (entry !== undefined ? entry.view.id === owner.userId : handle.toLowerCase() === owner.userName.toLowerCase())
+    return { label: entry === undefined ? handle : userLabel(entry), isOwner }
+  })
+  const others = resolved.filter((member) => !member.isOwner)
+  return (others.length > 0 ? others : resolved).map((member) => member.label).join(", ")
+}
+
+function resolveConversationTitle(conversation: SlackConversation, owner: AccountOwner | undefined, people: UserDirectory): string {
+  if (conversation.peer !== undefined) {
+    const entry = people.byId.get(conversation.peer)
+    const isSelf = owner !== undefined && conversation.peer === owner.userId
+    const base = entry !== undefined ? userLabel(entry) : isSelf ? owner.userName : conversation.peer
+    return isSelf ? `${base} (you)` : base
+  }
+  if (conversation.kind === "group" && conversation.members !== undefined) return groupTitle(conversation.members, owner, people)
+  return conversation.name
+}
+
+function cleanLabel(label: string): string {
+  return label.replace(/[<>|]/g, "").trim()
+}
+
+function hasBareChannelMention(text: string): boolean {
+  return /<#[CG][A-Z0-9]+\|?>/.test(text)
+}
+
+function resolveSlackMentions(text: string, people: UserDirectory, channels: ReadonlyMap<string, SlackConversation>): string {
+  const withUsers = text.replace(/<@([UW][A-Z0-9]+)(?:\|([^<>]*))?>/g, (whole, id: string, existing: string | undefined) => {
+    if (existing !== undefined && existing.trim() !== "") return whole
+    const entry = people.byId.get(id)
+    const label = entry === undefined ? "" : cleanLabel(userLabel(entry))
+    return label === "" ? whole : `<@${id}|${label}>`
+  })
+  return withUsers.replace(/<#([CG][A-Z0-9]+)(?:\|([^<>]*))?>/g, (whole, id: string, existing: string | undefined) => {
+    if (existing !== undefined && existing.trim() !== "") return whole
+    const channel = channels.get(id)
+    const label = channel === undefined ? "" : cleanLabel(channel.name)
+    return label === "" ? whole : `<#${id}|${label}>`
+  })
+}
+
+function fallbackMessageText(message: SlackMessageRecord): string {
+  const direct = message.text ?? ""
+  if (direct.trim() !== "") return direct
+  const attachments = (message.attachments ?? []).flatMap((item) => {
+    const structured = [item.pretext, item.title, item.text].map((part) => (part ?? "").trim()).filter((part) => part !== "")
+    if (structured.length > 0) return [structured.join("\n")]
+    const fallback = (item.fallback ?? "").trim()
+    return fallback === "" ? [] : [fallback]
+  })
+  if (attachments.length > 0) return attachments.join("\n")
+  const files = (message.files ?? []).map((file) => (file.title ?? file.name ?? "").trim()).filter((name) => name !== "")
+  return files.length > 0 ? `[File: ${files.join(", ")}]` : direct
+}
+
+function messageUserName(message: SlackMessageRecord, people: UserDirectory): string {
+  const person = typeof message.user === "string" && message.user !== "" ? people.byId.get(message.user) : undefined
+  const botName = (message.username ?? "").trim() || (message.bot_profile?.name ?? "").trim()
+  const fallback = message.user ?? message.bot_id ?? ""
+  if (message.subtype === "bot_message") return botName || (person === undefined ? fallback : userLabel(person))
+  return (person === undefined ? "" : userLabel(person)) || botName || fallback
+}
+
+function buildMessageView(owner: string, message: SlackMessageRecord, people: UserDirectory, channels: ReadonlyMap<string, SlackConversation>): SlackMessageView {
+  const user = message.user ?? message.bot_id ?? ""
+  return {
+    ts: message.ts, user, userName: messageUserName(message, people), text: resolveSlackMentions(fallbackMessageText(message), people, channels),
+    ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }), replyCount: message.reply_count ?? 0,
+    ...(message.latest_reply === undefined ? {} : { latestReply: message.latest_reply }),
+    reactions: (message.reactions ?? []).map((reaction) => ({ name: reaction.name, count: reaction.count, mine: (reaction.users ?? []).includes(owner) })),
+    edited: message.edited !== undefined, own: message.user === owner,
+  }
+}
+
+function searchChannelName(
+  channel: { readonly id: string; readonly name?: string | null },
+  owner: AccountOwner | undefined,
+  people: UserDirectory,
+  channels: ReadonlyMap<string, SlackConversation>,
+): string {
+  const known = channels.get(channel.id)
+  if (known !== undefined) return resolveConversationTitle(known, owner, people)
+  const raw = (channel.name ?? "").trim()
+  const members = mpdmMembers(raw)
+  if (members !== undefined) return groupTitle(members, owner, people)
+  if (raw !== "" && people.byId.has(raw)) {
+    return resolveConversationTitle({ id: channel.id, kind: "direct", name: channel.id, peer: raw, activity: 0 }, owner, people)
+  }
+  return raw || channel.id
 }
 
 function slackPlain(text: string): string {
@@ -171,7 +321,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       for (let page = 0; page < listPages; page++) {
         const answer = try call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage)
         found.push(...answer.channels.map(conversationOf))
-        cursor = answer.response_metadata?.next_cursor
+        cursor = answer.response_metadata?.next_cursor ?? undefined
         if (cursor === undefined || cursor === "") break
       }
       return found
@@ -180,30 +330,35 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     return list
   }
 
-  effect function directory(accountId: string): ReadonlyMap<string, SlackUserView>!(SlackFailure | SlackNoAccount) {
+  effect function directory(accountId: string): UserDirectory!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
     const at = try Clock.currentTimeMillis
-    if (cache.users !== undefined && at - cache.users.at < usersLife) return cache.users.byId
-    const byId = try accounts.withToken(accountId, effect (account) => {
-      const found = new Map<string, SlackUserView>()
+    if (cache.users !== undefined && at - cache.users.at < usersLife) return cache.users.directory
+    const entries = try accounts.withToken(accountId, effect (account) => {
+      const found: DirectoryUser[] = []
       let cursor: string | undefined
       for (let page = 0; page < listPages; page++) {
         const answer = try call(account, "users.list", { limit: 200, cursor }, UsersPage)
-        for (const user of answer.members) if (user.deleted !== true) found.set(user.id, userView(user))
-        cursor = answer.response_metadata?.next_cursor
+        for (const user of answer.members) found.push(directoryEntry(user))
+        cursor = answer.response_metadata?.next_cursor ?? undefined
         if (cursor === undefined || cursor === "") break
       }
       return found
     })
-    cache.users = { at, byId }
-    return byId
+    const indexed = indexUsers(entries)
+    cache.users = { at, directory: indexed }
+    return indexed
   }
 
-  effect function titled(accountId: string, conversation: SlackConversation): string!! {
-    if (conversation.peer === undefined) return conversation.name
-    const people = directory(accountId) catch () => new Map<string, SlackUserView>()
-    const person = people.get(conversation.peer)
-    return person === undefined ? conversation.peer : person.realName || person.name
+  effect function safeDirectory(accountId: string): UserDirectory!! {
+    return directory(accountId) catch () => emptyDirectory
+  }
+  effect function safeOwner(accountId: string): (AccountOwner | undefined)!! {
+    return accounts.get(accountId) catch () => undefined
+  }
+  effect function channelMap(accountId: string): ReadonlyMap<string, SlackConversation>!! {
+    const list = listed(accountId) catch () => [] as readonly SlackConversation[]
+    return new Map(list.map((conversation) => [conversation.id, conversation]))
   }
 
   const newerTs = (known: string, candidate: string) => slackTsMicros(candidate) > slackTsMicros(known) ? candidate : known
@@ -248,37 +403,28 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     return try turn.withPermits(1)(countDue(accountId, limit))
   }
 
-  effect function viewOf(accountId: string, cache: Cache, conversation: SlackConversation): SlackConversationView!! {
+  effect function viewOf(accountId: string, cache: Cache, conversation: SlackConversation, owner: AccountOwner | undefined, people: UserDirectory): SlackConversationView!! {
     const counted = cache.counts.get(conversation.id)
     return {
-      id: conversation.id, kind: conversation.kind, name: conversation.name, title: try titled(accountId, conversation), latestTs: counted?.latestTs ?? "", lastRead: counted?.lastRead ?? "",
+      id: conversation.id, kind: conversation.kind, name: conversation.name, title: resolveConversationTitle(conversation, owner, people), latestTs: counted?.latestTs ?? "", lastRead: counted?.lastRead ?? "",
       counted: counted !== undefined && !counted.dirty, unread: counted?.unread ?? 0, unreadAtLeast: counted?.unreadAtLeast ?? false, mentions: counted?.mentions ?? 0,
       threadReplies: cache.threadReplies.get(conversation.id) ?? 0, muted: try accounts.muted(accountId, conversation.id),
     }
   }
 
   effect function nameOf(accountId: string, user: string): string!! {
-    const people = directory(accountId) catch () => new Map<string, SlackUserView>()
-    return people.get(user)?.realName || people.get(user)?.name || user
-  }
-
-  effect function messageView(accountId: string, owner: string, message: SlackMessageRecord): SlackMessageView!! {
-    const people = directory(accountId) catch () => new Map<string, SlackUserView>()
-    const user = message.user ?? message.bot_id ?? ""
-    return {
-      ts: message.ts, user, userName: people.get(user)?.realName || people.get(user)?.name || user, text: message.text ?? "",
-      ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }), replyCount: message.reply_count ?? 0,
-      ...(message.latest_reply === undefined ? {} : { latestReply: message.latest_reply }),
-      reactions: (message.reactions ?? []).map((reaction) => ({ name: reaction.name, count: reaction.count, mine: (reaction.users ?? []).includes(owner) })),
-      edited: message.edited !== undefined, own: message.user === owner,
-    }
+    const people = try safeDirectory(accountId)
+    const entry = people.byId.get(user)
+    return entry === undefined ? user : userLabel(entry)
   }
 
   effect function page(accountId: string, method: string, fields: Readonly<Record<string, string | number | undefined>>): SlackMessagesPage!(SlackFailure | SlackNoAccount) {
     const answer = try accounts.withToken(accountId, (account) => Effect.map(call(account, method, fields, MessagesPage), (found) => ({ found, owner: account.userId })))
-    const messages: SlackMessageView[] = []
-    for (const message of answer.found.messages) messages.push(try messageView(accountId, answer.owner, message))
-    const next = answer.found.response_metadata?.next_cursor
+    const people = try safeDirectory(accountId)
+    const needsChannels = answer.found.messages.some((message) => hasBareChannelMention(fallbackMessageText(message)))
+    const channels = needsChannels ? try channelMap(accountId) : new Map<string, SlackConversation>()
+    const messages = answer.found.messages.map((message) => buildMessageView(answer.owner, message, people, channels))
+    const next = answer.found.response_metadata?.next_cursor ?? undefined
     return { messages, ...(next === undefined || next === "" ? {} : { nextCursor: next }) }
   }
 
@@ -301,10 +447,12 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     conversations: effect (accountId, section, query, cursor) => {
       const cache = cacheOf(accountId)
       const list = try listed(accountId)
+      const owner = try safeOwner(accountId)
+      const people = try safeDirectory(accountId)
       const wanted = query.trim().toLowerCase()
       const views: SlackConversationView[] = []
       for (const conversation of sorted(cache, list)) {
-        const view = try viewOf(accountId, cache, conversation)
+        const view = try viewOf(accountId, cache, conversation, owner, people)
         if (!slackInSection({ kind: slackModelKind(conversation.kind), unread: view.unread, mentions: view.mentions, threadReplies: view.threadReplies }, sectionOf[section])) continue
         if (wanted !== "" && !view.title.toLowerCase().includes(wanted) && !conversation.name.toLowerCase().includes(wanted)) continue
         views.push(view)
@@ -314,7 +462,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       return { conversations: shown, ...(offset + pageSize < views.length ? { nextCursor: String(offset + pageSize) } : {}) }
     },
     conversation: found,
-    info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel)),
+    info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel), try safeOwner(accountId), try safeDirectory(accountId)),
     recent: effect (accountId, limit) => sorted(cacheOf(accountId), try listed(accountId)).slice(0, limit),
     countSome,
     noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
@@ -347,10 +495,19 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),
     users: effect (accountId, query) => {
       const wanted = query.trim().toLowerCase()
-      return [...(try directory(accountId)).values()].filter((user) => wanted === "" || user.id.toLowerCase() === wanted || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted)).slice(0, 50)
+      return [...(try directory(accountId)).byId.values()]
+        .filter((entry) => !entry.deleted)
+        .map((entry) => entry.view)
+        .filter((user) => wanted === "" || user.id.toLowerCase() === wanted || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted))
+        .slice(0, 50)
     },
     userName: nameOf,
-    openDirect: (accountId, user) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.open", { users: user }, Opened), (opened) => opened.channel.id)),
+    openDirect: effect (accountId, user) => {
+      const id = try accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.open", { users: user }, Opened), (opened) => opened.channel.id))
+      const cache = cacheOf(accountId)
+      if (cache.conversations !== undefined && !cache.conversations.list.some((conversation) => conversation.id === id)) cache.conversations = undefined
+      return id
+    },
     send: (accountId, channel, text, threadTs, broadcast) => settle(
       (account) => Effect.map(call(account, "chat.postMessage", { channel, text, thread_ts: threadTs, reply_broadcast: threadTs === undefined ? undefined : broadcast === true }, Posted), (posted) => posted.ts),
       accountId,
@@ -360,17 +517,31 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       (page) => page.messages.find((message) => message.user === account.userId && slackTsMicros(message.ts) >= since && [text.trim(), slackPlain(text)].includes(slackPlain(message.text ?? "")))?.ts)),
     edit: (accountId, channel, ts, text) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.update", { channel, ts, text }, Done))),
     remove: (accountId, channel, ts) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.delete", { channel, ts }, Done))),
-    react: (accountId, channel, ts, name, add) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name: name.replace(/^:|:$/g, "") }, Done))),
-    search: effect (accountId, query, page) => {
-      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found))
-      const matches = []
-      for (const match of found.messages.matches) {
-        const user = match.user ?? ""
-        matches.push({
-          channel: match.channel.id, channelName: match.channel.name ?? match.channel.id, ts: match.ts, user, userName: match.username ?? (try nameOf(accountId, user)),
-          text: match.text ?? "", ...(match.thread_ts === undefined ? {} : { threadTs: match.thread_ts }), permalink: match.permalink ?? "",
-        })
+    react: effect (accountId, channel, ts, name, add) => {
+      const idempotent = add ? "already_reacted" : "no_reaction"
+      accounts.withToken(accountId, (account) => call(account, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name: name.replace(/^:|:$/g, "") }, Done)) catch effect (failure) => {
+        if (failure._tag === "SlackRefused" && failure.code === idempotent) return
+        throw failure
       }
+    },
+    search: effect (accountId, query, page) => {
+      if (query.trim() === "") {
+        try accounts.get(accountId)
+        return { matches: [], total: 0 }
+      }
+      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found))
+      const owner = try safeOwner(accountId)
+      const people = try safeDirectory(accountId)
+      const channels = try channelMap(accountId)
+      const matches = found.messages.matches.map((match) => {
+        const user = match.user ?? ""
+        const person = user === "" ? undefined : people.byId.get(user)
+        return {
+          channel: match.channel.id, channelName: searchChannelName(match.channel, owner, people, channels), ts: match.ts, user,
+          userName: (person === undefined ? "" : userLabel(person)) || (match.username ?? "").trim() || user,
+          text: resolveSlackMentions(match.text ?? "", people, channels), ...(match.thread_ts === undefined ? {} : { threadTs: match.thread_ts }), permalink: match.permalink ?? "",
+        }
+      })
       return { matches, total: found.messages.total }
     },
     forget: effect (accountId) => { caches.delete(accountId) },
