@@ -102,7 +102,8 @@ const noFields: ActionParameterSchema = {
 }
 
 const editGuidance = "Edit open note: notes_update(target, empty title/body); by name: notes_named(action=update, name, empty title/body). Phone shares first, then prepares edit review. notes_read_selected only reads. Never supply replacement fields, ask to repeat the edit, or report changes before review."
-const organizeGuidance = ["notes_filter filters phone Notes (no content returned; runs directly only if asked now). notes_move (folder=null removes), notes_folder_create, and notes_restore require owner review; notes_restore uses noteId deleted earlier in this conversation. Never guess IDs/revisions/folders."]
+const organizeGuidance = ["notes_filter filters phone Notes (no content returned; runs directly only if asked now). notes_move (folder=null removes) and notes_restore require owner review; notes_restore uses noteId deleted earlier in this conversation. Never guess IDs/revisions/folders."]
+const folderGuidance = ["notes_folder_create makes a new Notes folder on the phone, named in the owner's own words, after the owner reviews it; it moves no note and is the only way to make a folder. A saved note goes into a folder the phone listed, or out of its folder, with NOTES_MOVE."]
 
 const forms: readonly ProposalForm[] = [
   form(["notes_query"], shaped("notes_query", {
@@ -134,7 +135,7 @@ const forms: readonly ProposalForm[] = [
   form(["notes_move"], shaped("notes_move", { target, folder: { anyOf: [folder, { type: "null" }] } }), organizeGuidance,
     "ExactPhoneNote", (open) => [{ type: "notes_move", target: open, folder: null }]),
   form(["notes_filter"], shaped("notes_filter", { text: filterText, folder, kind }, []), organizeGuidance, "ByCapability", () => [{ type: "notes_filter", kind: "text" }]),
-  form(["notes_folder_create"], shaped("notes_folder_create", { name: spoken("New folder name (<=40 chars)") }), organizeGuidance, "ByCapability", () => [{ type: "notes_folder_create", name: "Notes" }]),
+  form(["notes_folder_create"], shaped("notes_folder_create", { name: spoken("New folder name (<=40 chars)") }), folderGuidance, "ByCapability", () => [{ type: "notes_folder_create", name: "Notes" }]),
   form(["notes_restore"], shaped("notes_restore", { noteId: text }), organizeGuidance, "ByCapability", () => [{ type: "notes_restore", noteId: "note" }]),
   form(["notes_record"], shaped("notes_record", { action: { type: "string", enum: ["start", "stop"] } }),
     ["notes_record starts/stops voice recording in open Notes (runs directly if asked now)."],
@@ -424,7 +425,7 @@ effect function afterRead(runtime: IAgentRuntime, read: EarlierRequest, original
 export function notesDeviceFamily(runtime: IAgentRuntime): DeviceProposalFamily {
   return {
     name: "notes", app: notesContext.id, types: notesTypes, forms,
-    guidance: () => [familyGuidance, untrustedReturnGuidance],
+    guidance: (device) => device.admit({ type: "notes_read_selected", target: sampleTarget }) === undefined ? [] : [familyGuidance, untrustedReturnGuidance],
     ground: (proposed, turn, asked) => groundNotes(runtime, proposed.operation, turn, asked),
     prepare: prepared, proposedText, settledText,
     continueAfterRead: (read, original) => afterRead(runtime, read, original),

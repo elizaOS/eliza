@@ -6,7 +6,8 @@ import type { PlannedStep } from "./planning.vibe"
 import { maxCueLength } from "./reply-text.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
-type RecordedValue = string | number | boolean
+type RecordedScalar = string | number | boolean
+type RecordedValue = RecordedScalar | RecordedScalar[] | { [name: string]: RecordedScalar }
 type RecordedArgument = [name: string, value: RecordedValue]
 
 export type RecordedStep = {
@@ -50,14 +51,50 @@ const cutCue = (text: string) => text.length > maxCueLength ? text.slice(0, maxC
 const cutCopy = (value: string, said: string) => value.length === maxRecordedValueChars && value.endsWith("…") && said.startsWith(value.slice(0, -1))
 const copies = (value: string, text: string) => plainOf(text) !== "" && (value.includes(plainOf(text)) || cutCopy(value, plainOf(text)))
 const withoutCopies = (value: string, text: string, notice: string) => cutCopy(value, plainOf(text)) ? notice : value.replaceAll(plainOf(text), notice)
-const formOf = (value: RecordedValue) => typeof value === "string" ? value : JSON.stringify(value)
+const formOf = (value: RecordedScalar) => typeof value === "string" ? value : JSON.stringify(value)
 
-function valueOf(value: unknown): RecordedValue | undefined {
+function scalarOf(value: unknown): RecordedScalar | undefined {
   if (typeof value === "boolean") return value
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined
-  const written = typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value) ?? ""
-  const plain = plainOf(written)
+  if (typeof value !== "string") return undefined
+  const plain = plainOf(value)
   return plain === "" ? undefined : cut(plain)
+}
+
+function fieldsOf(value: object): RecordedValue | undefined {
+  if (Array.isArray(value)) {
+    const items = value.flatMap((item) => scalarOf(item) ?? []).slice(0, maxRecordedArguments)
+    return items.length === 0 ? undefined : items
+  }
+  const fields = Object.entries(value).flatMap(([name, field]) => {
+    const kept = scalarOf(field)
+    return kept === undefined ? [] : [[name, kept] as const]
+  }).slice(0, maxRecordedArguments)
+  return fields.length === 0 ? undefined : Object.fromEntries(fields)
+}
+
+function writtenObject(value: string): object | undefined {
+  if (!value.trimStart().startsWith("{")) return undefined
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function valueOf(value: unknown): RecordedValue | undefined {
+  const structured = typeof value === "string" ? writtenObject(value) : typeof value === "object" && value !== null ? value : undefined
+  return structured === undefined ? scalarOf(value) : fieldsOf(structured)
+}
+
+function scalarsIn(value: RecordedValue): RecordedScalar[] {
+  return typeof value === "object" ? Object.values(value) : [value]
+}
+
+function eachScalar(value: RecordedValue, change: (scalar: RecordedScalar) => RecordedScalar): RecordedValue {
+  if (Array.isArray(value)) return value.map(change)
+  return typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, field]) => [name, change(field)])) : change(value)
 }
 
 function argsOf(params: Readonly<Record<string, unknown>>): RecordedStep["args"] {
@@ -78,15 +115,23 @@ export function toolRecordOf(steps: readonly PlannedStep[]): ToolRecord | undefi
   }
 }
 
-const isValue = (value: unknown): value is RecordedValue =>
+const isScalar = (value: unknown): value is RecordedScalar =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) || typeof value === "boolean"
+
+function storedValue(value: unknown): RecordedValue | undefined {
+  if (isScalar(value)) return typeof value === "string" ? cut(value) : value
+  return typeof value === "object" && value !== null ? fieldsOf(value) : undefined
+}
 
 const isPair = (entry: unknown): entry is readonly [string, unknown] => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string"
 
 function storedArgs(args: unknown): RecordedArgument[] | undefined {
   const entries = Array.isArray(args) ? (args.every(isPair) ? args : undefined)
     : typeof args === "object" && args !== null ? Object.entries(args).sort(byKey) : undefined
-  return entries?.flatMap(([name, value]): RecordedArgument[] => isValue(value) ? [[name, value]] : [])
+  return entries?.flatMap(([name, value]): RecordedArgument[] => {
+    const kept = storedValue(value)
+    return kept === undefined ? [] : [[name, kept]]
+  })
 }
 
 function storedRecord(value: unknown): ToolRecord | undefined {
@@ -97,7 +142,7 @@ function storedRecord(value: unknown): ToolRecord | undefined {
     if (!/^[A-Za-z0-9_-]{1,64}$/u.test(action) || stored === undefined) return []
     const cue = stored[0]?.[0] === cueName && typeof stored[0][1] === "string" ? [[cueName, cutCue(stored[0][1])] satisfies RecordedArgument] : []
     const kept = stored.slice(cue.length, cue.length + maxRecordedArguments)
-    return [{ action, args: [...cue, ...kept.map(([name, keptValue]): RecordedArgument => [name, typeof keptValue === "string" ? cut(keptValue) : keptValue])], outcome }]
+    return [{ action, args: [...cue, ...kept], outcome }]
   })
   return read.length === decoded.value.steps.length ? { steps: read.slice(0, recordedSteps(read.length)), more: decoded.value.more } : undefined
 }
@@ -105,7 +150,7 @@ function storedRecord(value: unknown): ToolRecord | undefined {
 export function toolRecordHolds(stored: unknown, text: string): boolean {
   const decoded = decodeRecord(stored)
   if (decoded._tag !== "Some") return false
-  return decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([, value]) => copies(formOf(value), text)))
+  return decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([, value]) => scalarsIn(value).some((scalar) => copies(formOf(scalar), text))))
 }
 
 export function scrubToolRecord(stored: unknown, text: string, notice: string): ToolRecord | undefined {
@@ -114,7 +159,7 @@ export function scrubToolRecord(stored: unknown, text: string, notice: string): 
   return {
     steps: decoded.value.steps.map(({ action, args, outcome }) => ({
       action,
-      args: (storedArgs(args) ?? []).map(([key, value]): RecordedArgument => [key, typeof value === "string" || copies(formOf(value), text) ? withoutCopies(formOf(value), text, notice) : value]),
+      args: (storedArgs(args) ?? []).map(([key, value]): RecordedArgument => [key, eachScalar(value, (scalar) => typeof scalar === "string" || copies(formOf(scalar), text) ? withoutCopies(formOf(scalar), text, notice) : scalar)]),
       outcome,
     })),
     more: decoded.value.more,

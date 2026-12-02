@@ -443,9 +443,9 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const counted = try accounts.withToken(accountId, effect (account) => {
       const info = try call(account, "conversations.info", { channel: conversation.id }, ChannelInfo)
       const lastRead = info.channel.last_read ?? "0"
-      const page = try call(account, "conversations.history", { channel: conversation.id, oldest: lastRead, limit: countWindow }, MessagesPage)
-      const seen = page.messages.map((message) => seenOf(message, account.userId))
       const lastReadAt = slackTsMicros(lastRead)
+      const page = try call(account, "conversations.history", { channel: conversation.id, oldest: lastReadAt > 0 ? lastRead : undefined, limit: countWindow }, MessagesPage)
+      const seen = page.messages.map((message) => seenOf(message, account.userId))
       return {
         lastRead, unread: slackUnreadOf(lastReadAt, seen), unreadAtLeast: page.has_more === true, mentions: slackMentionsOf(slackModelKind(conversation.kind), lastReadAt, seen),
         latestTs: newerTs(newerTs(observed?.latestTs ?? "", lastRead), page.messages[0]?.ts ?? ""), dirty: false, at: try Clock.currentTimeMillis,
@@ -466,8 +466,16 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       .filter((conversation) => { const counted = cache.counts.get(conversation.id); return counted !== undefined && !counted.dirty && at - counted.at >= countLife })
       .sort((a, b) => (cache.counts.get(a.id)?.at ?? 0) - (cache.counts.get(b.id)?.at ?? 0))
     const waiting = [...unsettled, ...stale].slice(0, limit)
-    for (const conversation of waiting) try count(accountId, conversation)
-    return waiting.length
+    let counted = 0
+    for (const conversation of waiting) {
+      const refused = Effect.as(count(accountId, conversation), false) catch effect (failure) => {
+        if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
+        try logWarning("Slack refused to count a conversation, which stays uncounted", failure.code)
+        return true
+      }
+      if (!refused) counted += 1
+    }
+    return counted
   }
 
   effect function countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {

@@ -1013,11 +1013,13 @@ it.live(`In one long chat, an earlier reply reaches the model with what its tool
     recordOf([["content", "Shopping List"], ["checklist", '["milk"]']]),
     recordOf({ content: "Shopping List", checklist: '["milk"]' }),
     recordOf([["content"]]),
+    recordOf([["operation", { type: "system_volume", stream: "media", change: "max", nested: { no: 1 } }]]),
     recordOf([["cue", "x".repeat(130)], ["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"], ["f", "6"], ["g", "7"]]),
   ], [
     ['{"content":"Shopping List","checklist":"[\\"milk\\"]"}'],
     ['{"checklist":"[\\"milk\\"]","content":"Shopping List"}'],
     undefined,
+    ['{"operation":{"type":"system_volume","stream":"media","change":"max"}}'],
     [JSON.stringify({ cue: "x".repeat(120), a: "1", b: "2", c: "3", d: "4", e: "5", f: "6" })],
   ])
 }, 120_000)

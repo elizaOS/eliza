@@ -132,14 +132,15 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
       return "status" in reply && "body" in reply ? { status: reply.status, body: reply.body } : { status: 500, body: {} }
     }),
   })
+  const act = async (name: string, parameters: Record<string, unknown>) => {
+    const action = actions.find((a) => a.name === name)
+    assert.isDefined(action, name)
+    return (await action!.handler(runtime, turn, undefined, { parameters } as never)) as ActionResult
+  }
   return {
     phone, events, posted, proposed, withdrawn, inbox, connectors,
-    async act(name, parameters) {
-      const action = actions.find((a) => a.name === name)
-      assert.isDefined(action, name)
-      return (await action!.handler(runtime, turn, undefined, { parameters } as never)) as ActionResult
-    },
-    offered: () => Promise.all(names.map(async (name) => (await actions.find((a) => a.name === name)?.validate(runtime, turn)) === true)),
+    act,
+    offered: async () => (await Promise.all(names.map((name) => act(name, {})))).map((answer) => !signedOutRefusals.has(String(answer.data?.refusal))),
     noticesReady() { noticesUp = true },
     async settled() {
       let shown = await run(phone.status())
@@ -155,6 +156,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   }
 }
 
+const signedOutRefusals: ReadonlySet<string> = new Set(["TELEGRAM_SIGNED_OUT", "TELEGRAM_NOT_CONFIGURED"])
 const run = <A>(work: A!TelegramAccountFailure) => runPromise(work)
 const refusal = (work: unknown!TelegramAccountFailure) => runPromise(Effect.map(Effect.flip(work), (failure) => failure._tag === "TelegramAccountRefused" ? failure.status : 0))
 
@@ -170,6 +172,10 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
     const agent = await startAgent(dir, fake)
     assert.strictEqual((await run(agent.phone.status())).auth.stage, "SignedOut")
     assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
+    assert.deepStrictEqual(
+      [(await agent.act(telegramListChatsActionName, { limit: 5 })).userFacingText, (await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "hi" })).userFacingText],
+      Array.from({ length: 2 }, () => "Telegram is not signed in on this phone. Open Telegram on the phone and sign in there, then ask again."),
+    )
 
     fake.floodNextSend(30)
     const flooded = await run(agent.phone.sendPhone("+99966100001"))
@@ -211,6 +217,8 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual((await run(phone.search("map", "user:2001"))).messages.map((m) => m.id), [109])
     assert.deepStrictEqual((await run(phone.search("bring the map", "user:2001"))).messages.map((m) => m.id), [109])
     assert.isFalse((await agent.act(telegramListChatsActionName, { limit: 51 })).success)
+    const listed = (await agent.act(telegramListChatsActionName, { limit: 10 })).text ?? ""
+    assert.deepStrictEqual([/^Bo Chen \[user:2001\][^\n]*; newest message \d{4}-\d\d-\d\dT[^\n ]+ from [^\n:]+$/m.test(listed), listed.includes("54321"), listed.includes("Bring the map")], [true, false, false])
     assert.include((await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
     assert.notInclude((await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })).text ?? "", "54321")
     assert.include((await agent.act(telegramSearchMessagesActionName, { query: "dessert", limit: 5 })).text ?? "", "Family")
@@ -219,6 +227,8 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.isTrue((await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "On my way" })).success)
     const lookups = fake.asked.get("contacts.resolveUsername")
     assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "mom", text: "hi" })).success)
+    const bare = await agent.act(telegramSendMessageActionName, { to: "bochen_elsewhere", text: "hi" })
+    assert.deepStrictEqual([bare.success, bare.userFacingText], [false, 'No Telegram chat or person matches "bochen_elsewhere". If that is a username, say it with @, as in @bochen_elsewhere.'])
     assert.strictEqual(fake.asked.get("contacts.resolveUsername"), lookups)
     assert.deepStrictEqual(fake.sent, [])
     const proposal = (await run(phone.proposals())).pending

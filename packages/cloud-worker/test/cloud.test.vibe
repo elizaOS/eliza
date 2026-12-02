@@ -1279,6 +1279,12 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const expiredState = try sync(() => new URL(issued(expiring).authUrl).searchParams.get("state") ?? "")
       try sync(() => clock.set(start + 600_000))
       const expired = try visitLocal(`${cloud.url}${callback}?${new URLSearchParams({ state: expiredState, code: "unreachable-provider-code" })}`)
+      try sync(() => google.signInAs({ ...person, subject: "stranger-mailbox", email: "stranger@example.com" }))
+      const keyStart = try initialize({ capabilities: requested.capabilities }, owner.headers)
+      const keyReturn = try visitLocal(issued(keyStart).authUrl)
+      const keyLanding = try visitLocal(try sync(() => returnToCloud(keyReturn.location)))
+      const strangerRows = try sql(cloud, "SELECT key FROM google_connections WHERE subject = 'stranger-mailbox'", [])
+      try sync(() => google.signInAs(person))
       const withdrawing = try initialize(requested)
       const withdrawnAtGoogle = try visitLocal(issued(withdrawing).authUrl)
       try cloud.inside(cloud.store.transaction((tx) => disableClient(tx, native.clientId, start + 600_000)))
@@ -1293,6 +1299,7 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         tampered: [tampered.status, tampered.location], accepted: [accepted.status, accepted.location.split("#")[0], fragment(accepted.location), grantId === pending?.key],
         replay: [replay.status, replay.location], live: [live.status, status.connected, status.grantedCapabilities, status.grantedScopes],
         wrongMailbox: [refusedMailbox.status, fragment(refusedMailbox.location)],
+        keyBound: [keyStart.status, keyLanding.status, keyLanding.location, strangerRows],
         web: [issued(noReturn).appReturn, webPage.status, webPage.location], denied: [denied.status, fragment(denied.location)],
         failed: [failed.status, fragment(failed.location), refusedReplay.status], expired: [expired.status, expired.location], withdrawn: [withdrawn.status, withdrawn.location],
         rows: rows.map((row) => [row.key, row.status, row.user_id, row.organization_id, row.subject, row.granted_scopes, row.sealed]),
@@ -1303,10 +1310,11 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         tampered: [400, ""], accepted: [302, registration.connectReturn, { state: appState, result: "connected", connectionId: grantId }, true],
         replay: [400, ""], live: [200, true, ["google.basic_identity", "google.gmail.triage"], granted],
         wrongMailbox: [302, { state: appState, result: "failed" }],
+        keyBound: [200, 400, "", []],
         web: [undefined, 200, ""], denied: [302, { state: appState, result: "denied" }],
         failed: [302, { state: appState, result: "failed" }, 400], expired: [400, ""], withdrawn: [400, ""],
         rows: [[grantId, "Active", caller.userId, caller.organizationId, person.subject, granted, true]],
-        closed: [7, 7], forms: Array.from({ length: 4 }, () => ["google-web-client", `https://api.staging.example.com${callback}`, true]), pkce: true
+        closed: [8, 8], forms: Array.from({ length: 5 }, () => ["google-web-client", `https://api.staging.example.com${callback}`, true]), pkce: true
       }))
       const phoneOwner = try signedCaller(cloud, "managed-google-phone")
       try sql(cloud, "UPDATE accounts SET email = NULL, phone = '+15555550117' WHERE key = $1", [phoneOwner.userId])

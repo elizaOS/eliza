@@ -5,6 +5,8 @@ import { referenceAnswer, resolveWorkflow, searchKeeps, searchScore, type Refere
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
 module edge {
+  import { spokenName } from "./when.ts"
+
   /** @throws {never} */
   export function normalizeWorkflowName(value: string): string {
     return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
@@ -17,8 +19,8 @@ module edge {
 
   /** @throws {never} */
   export function nameMatchTier(stored: string, reference: string): "exact" | "bare" | "partial" | undefined {
-    const name = normalizeWorkflowName(stored)
-    const given = normalizeWorkflowName(reference)
+    const name = spokenName(stored)
+    const given = spokenName(reference)
     if (!name || !given) return undefined
     if (name === given) return "exact"
     const query = withoutFiller(given)

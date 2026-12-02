@@ -49,11 +49,20 @@ pure def lawOldReviewExpires(reviewedAt: int, now: int, unchanged: bool): bool =
 
 ### An agent's new email reaches only the requesting phone's composer
 
-An owner's request for a new email to explicit recipients, made from a
+An owner's request for a new email, made from a
 phone whose composer can take it while a Gmail source is active, answers
 with the draft for that composer and the identity of the request, in the
 action's data, which is what the conversation forwards to the phone; no
-provider draft is made and no chat confirmation is armed. When the current
+provider draft is made and no chat confirmation is armed. The draft holds
+only what the owner gave, any or none of it: recipients by the addresses
+the owner wrote, people the owner named in place of an address, a subject
+and a body. A named person travels as the name: the phone looks it up in
+its own contacts, which the agent never reads, so the answer says the draft
+is opening and never that an address was found. Where the agent could check
+Gmail and found no account connected for reading, the answer says no draft
+opened and that the phone offers Inbox to connect Gmail first; where it
+could not check, the answer says the draft is on its way to Inbox and that
+the phone's card shows whether it opened, never that it is open. When the current
 owner turn has both a Gmail source and an available composer, a thread,
 channel or another world, or a request naming an account, sender, copies,
 attachments or a send time, is sent to Inbox instead; without an active

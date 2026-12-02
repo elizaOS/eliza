@@ -10,10 +10,12 @@ import type { FamilySchemas, OperationOf, OperationSchema } from "./operation-sc
 import { personalFamilies } from "./operation-schemas/personal.schema.vibe"
 import { deviceOperations } from "./operation-schemas/device.schema.vibe"
 import { browserOperations } from "./operation-schemas/browser.vibe"
+import { screenOperations } from "./operation-schemas/screen.vibe"
+import { systemOperations } from "./operation-schemas/system.vibe"
 
 export type { Classification, Evidence, FamilySchemas, OperationSchema } from "./operation-schemas/family.vibe"
 
-const families = { ...personalFamilies, ...deviceOperations, ...browserOperations } satisfies FamilySchemas
+const families = { ...personalFamilies, ...deviceOperations, ...browserOperations, ...screenOperations, ...systemOperations } satisfies FamilySchemas
 
 export type DeviceOperation = OperationOf<typeof families>
 export type DeviceOperationType = DeviceOperation["type"]
