@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadConfig } from "../../config.ts";
 import { specName } from "../../parse.ts";
 import type { ComponentIndex } from "../../stories/emit.ts";
 import { short, type Citation } from "../../util.ts";
@@ -154,21 +153,9 @@ const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const collapse = (s: string) => s.replace(/\s+/g, " ").trim();
 const normSpec = (s: string) => s.replace(/^\.\//, "");
 
-/**
- * The directory of the spec tree the check reads, from the project root: `spec/`, or the project's `spec.dir`. Each owner's
- * specs are in it (SPEC.md, "One spec tree"). A configuration that cannot be read is the check's to report. @throws {never}
- */
-export function specDirOf(root: string): string {
+function safeModuleName(file: string): string {
   try {
-    return loadConfig(root).spec.dir;
-  } catch {
-    return "spec";
-  }
-}
-
-function safeModuleName(file: string, specDir: string): string {
-  try {
-    return specName(file, specDir);
+    return specName(file);
   } catch {
     return path.posix.basename(file, ".md").replace(/[^A-Za-z0-9_]/g, "_") || "spec";
   }
@@ -879,12 +866,11 @@ function enrichMeta(
 /** Statically parse a spec's Markdown and Quint blocks into a SpecModelGraph without throwing on drafts. */
 export function graphOfSpec(
   file: string,
-  specDir: string,
   text: string,
   components?: ComponentIndex,
   allCitations?: Citation[],
 ): SpecModelGraph {
-  const module = safeModuleName(file, specDir);
+  const module = safeModuleName(file);
   const { outline, parsed } = parseSpecMarkdown(file, text);
   const initialVal = parsed.vals.find((v) => v.name === "initial");
   const initialParsed = initialVal ? parseQuintValue(initialVal.body) : undefined;
@@ -985,25 +971,23 @@ function locateGenModule(root: string, moduleName: string): string | undefined {
 }
 
 const SIM_GRAPH_CACHE_LIMIT = 64;
-const simSpecGraphCache = new Map<string, { hash: string; graph: SpecModelGraph }>();
+const simSpecGraphCache = new Map<string, { mtimeMs: number; graph: SpecModelGraph }>();
 const simModuleCache = new Map<string, { hash: string; mod: Record<string, unknown> }>();
 
-function cachedSpecGraphForModule(root: string, specDir: string, moduleName: string): SpecModelGraph | undefined {
-  const rel = `${specDir}/${moduleName.replaceAll("__", "/")}`;
+function cachedSpecGraphForModule(root: string, moduleName: string): SpecModelGraph | undefined {
+  const rel = `spec/${moduleName.replaceAll("__", "/")}`;
   for (const candidate of [`${rel}.md`, `${rel}/index.md`]) {
     const full = path.join(root, candidate);
-    if (!fs.statSync(full, { throwIfNoEntry: false })?.isFile()) continue;
-    const text = fs.readFileSync(full, "utf8");
-    const key = `${specDir}\0${full}`;
-    const hash = short(text);
-    const hit = simSpecGraphCache.get(key);
-    if (hit && hit.hash === hash) return hit.graph;
-    const graph = graphOfSpec(candidate, specDir, text);
+    const stat = fs.statSync(full, { throwIfNoEntry: false });
+    if (!stat?.isFile()) continue;
+    const hit = simSpecGraphCache.get(full);
+    if (hit && hit.mtimeMs === stat.mtimeMs) return hit.graph;
+    const graph = graphOfSpec(candidate, fs.readFileSync(full, "utf8"));
     if (simSpecGraphCache.size >= SIM_GRAPH_CACHE_LIMIT) {
       const oldest = simSpecGraphCache.keys().next().value;
       if (oldest !== undefined) simSpecGraphCache.delete(oldest);
     }
-    simSpecGraphCache.set(key, { hash, graph });
+    simSpecGraphCache.set(full, { mtimeMs: stat.mtimeMs, graph });
     return graph;
   }
   return undefined;
@@ -1084,7 +1068,7 @@ export async function simulateModule(
     if (mod.initial === undefined || typeof mod.step !== "function" || typeof mod.enabled !== "function") {
       return { available: false, module: moduleName, error: "module has no state machine" };
     }
-    const graph = cachedSpecGraphForModule(root, specDirOf(root), moduleName);
+    const graph = cachedSpecGraphForModule(root, moduleName);
     const stepFn = mod.step as (s: unknown, e: unknown, by?: unknown) => unknown;
     const enabledFn = mod.enabled as (s: unknown, e: unknown, by?: unknown) => boolean;
     const invFn = typeof mod.inv === "function" ? (mod.inv as (s: unknown) => boolean) : undefined;

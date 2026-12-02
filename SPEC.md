@@ -161,9 +161,8 @@ use the same type. It is supplied separately as `enabled(current, event, by)`
 and `step(current, event, by)`; it never comes from `parseEvent`. The shell
 must validate the authenticated sender before supplying it. Once any
 transition takes `by`, `step`, `enabled` and `Machine.send` take a sender for
-every event, and `Machine.send` and `apply` take only one the host's sign-in
-made ([Proofs, receipts and senders](#proofs-receipts-and-senders)). In the
-generated Dafny it is `by_`, as a proof file's lemma headers spell it.
+every event. In the generated Dafny it is `by_`, as a proof file's lemma
+headers spell it.
 
 A helper that takes the state first and returns the state would be taken for
 a transition. Give it the state as its second parameter, or return something
@@ -188,9 +187,7 @@ or another prefix the generated module uses for itself (`GENERATED` in
 and near-misses of the conventions above such as `alwayspaid` or `CanPay`.
 A state machine is also refused the names of its Effect adapter: `Rejected`,
 `NotAnEvent`, `NotAState`, `NotASender`, `Machine`, `machine`, `machineOver`,
-`stored`, `apply`, `decodeEvent`, `decodeState` and `decodeSender`; and any spec
-that declares a type is refused `Schemas`, under which the adapter exports the
-Schema of each ([shell skill](.agents/skills/shell/SKILL.md)).
+`stored`, `apply`, `decodeEvent`, `decodeState` and `decodeSender` ([shell skill](.agents/skills/shell/SKILL.md)).
 
 ### Using one spec from another
 
@@ -482,11 +479,7 @@ records what moved once nothing else fails, and lists it, in full, under
 record. On, each item fails `review` until a person reads it and runs `pnpm
 accept`, which checks again before it records anything, running only what
 changed since the last check; without it,
-`pnpm accept` only says that the check records the review. `check --frozen`,
-for CI to run, records nothing: every item a check would record, an obsolete
-proof exception it would drop, and any other change it would make to
-`spec/lock.json` fails `review` instead, so the ledger on the branch is the
-one its author's check wrote.
+`pnpm accept` only says that the check records the review.
 
 | What | Recorded in, under | Fingerprint of |
 |---|---|---|
@@ -560,50 +553,6 @@ line.
   ([shell skill](.agents/skills/shell/SKILL.md)).
 - `gen/` is rebuilt by `pnpm gen` and `pnpm check`, and by
   `pnpm install` when every spec is valid.
-
-### Proofs, receipts and senders
-
-The Effect adapter of a state machine says three things `step` cannot, in
-types that `vibestack/machine.ts` declares and no other module can write down:
-
-| Type | Says | Made only by |
-|---|---|---|
-| `Accepted<"<module>", E>` | the machine accepted the event `E`: its guard allowed it and its transition ran | `apply`, `send` and `receive` of `gen/<name>.effect.vibe`, which return the new state as that proof |
-| `Receipt<"<module>", Effect, Step>` | an effect happened, for the accepted event of the transition `Step`, which it carries; or, with `Step` null, for an effect the spec does not model, which is a debt | `fileReceipt(module, effect, proof)`; `fileDebt(module, effect)` |
-| `Sender<By>` | who sent an event, a value of the spec's sender type, as the host's sign-in established it | `authenticated(by)`, in a module named `*.auth.ts` or `*.auth.vibe` |
-
-`<module>` is the generated module's name: `index`, `billing__payments`.
-
-- **A proof is the state `send` returned, that very object.** `send` is
-  generic in the event, so `send({ type: "hold" }, by)` returns an
-  `Order & Accepted<"index", { type: "hold" }>`: still an `Order` to code that
-  wants one. `fileReceipt("index", "notice", held)` then has the type
-  `Receipt<"index", "notice", "hold">`, and a function that wants the receipt
-  of `pay` refuses it. A copy of a proof, by a spread or through JSON, keeps
-  the type and is not the proof: `fileReceipt` throws on it.
-- **A state that is a number, a boolean or a string carries no proof**, and
-  comes back as it is. Keep the state in a record where a receipt is wanted.
-- **A sender is made in one place.** `apply`, `send` and `receive` take the
-  sender as `Sender<…>`, which only `authenticated` returns: call it in one
-  module, named `*.auth.ts` or `*.auth.vibe`, from a session, a token or the
-  service an event came through, never from what the caller sent. Review
-  reads that module to see how the program knows who is asking.
-  `parseSender` and `decodeSender` return the bare sender type, for replaying
-  a stored log through `step`; what they return is not a `Sender`.
-- **The lint holds what types cannot.** `vibestackConfig` of
-  `vibestack/eslint.ts` refuses an import of `prove` outside `gen/`
-  (`machine/proofs`), an import of `authenticated` outside a `*.auth.*` module
-  (`machine/senders`), an `as` to a proof, a receipt or a sender
-  (`machine/casts`), and `parseSender` or `decodeSender` on what a request
-  carried, read by the names `request`, `req`, `body`, `payload`, `params`,
-  `query`, `headers`, `form` and `input` and by `.json()`, `.formData()` and
-  `.text()` (`machine/requests`).
-- **`Schemas.<Type>`** of the adapter is an Effect Schema for each type the
-  spec declares and for `Event`, typed by the generated type: what the
-  parsers accept of a value of that type, to decode, encode or generate one
-  without restating it. A state must also satisfy every `always` rule, which
-  only `decodeState` checks. The package's tests run a generated property
-  test of each ([CONTRIBUTING.md](CONTRIBUTING.md#which-test-for-what)).
 
 ### Conformance
 

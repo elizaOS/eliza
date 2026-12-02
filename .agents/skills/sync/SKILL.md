@@ -16,8 +16,6 @@ Read AGENTS.md in full first, once per session.
    spec. Without sign-off (the project's `signOff` setting is off, the
    default) a check that passes everything else records those items and
    prints them as `✓ review … recorded as reconciled`; read them the same way.
-   Commit the `spec/lock.json` it writes: a CI that runs `pnpm check
-   --frozen` fails on each item the branch's ledger does not record.
    The last line, `next:`, names what to do first.
 2. Resolve what `next:` names, using the table below, by editing `spec/**/*.md`
    (and `src/`, the tests or a driver only when `types`, `tests` or `traces`
@@ -50,7 +48,6 @@ Give up and report after five rounds on the same failure.
 | `review` … **new contract** or **contract changed** | Read the `//@` lines printed under `src/`. Check they say what the code must do, and no less than the rules it serves. |
 | `review` … **obsolete simulated-only proof exception** | List the exception in your report. The obligation now proves or is gone, and the next recording of the review clears the exception: a green check, or the user's `pnpm accept` with `"signOff": true`. |
 | `review` ✓ … **recorded as reconciled** | Not a failure: without sign-off the check recorded what moved, printed under it. Do for each item what its status asks in this table, as if it had failed, and list what you changed in your report; the user reads the record in the diff. |
-| `review` … **which a check with --frozen does not record**, or **a check would rewrite it** | A `pnpm check --frozen` found what the branch's `spec/lock.json` does not hold. Run `pnpm check` where you work, do for each item what its status asks, and commit the `spec/lock.json` it writes. |
 | `review` … **sources changed while the check ran** | A file the check read was edited during the run, by a test, a watcher or you, so nothing was recorded. Run `pnpm check` again once nothing is editing. |
 | `review` … **cited by** `file:line` | The rule's meaning moved, and that test or shell line cites it. Read each again against the rule as it is now; change an assertion only where the rule now asks for something else, and name it in your report. |
 | `review` … **contract removed** | A `src/` file lost its last `//@` or was deleted. Check that nothing still relies on what it proved. |
@@ -67,8 +64,6 @@ Give up and report after five rounds on the same failure.
 | `replay` | Generated TypeScript and Quint disagree. That is a bug in the tools, not in the spec. Stop and report it. |
 | `types` | Update `src/` and the tests to the new generated contract. The compiler is `vibelang` (the `shell` skill): `.vibe`, `.ts` and `.tsx` are checked together, and an `EK…` error ends with its repair. |
 | `proof` … "only .ts files under src/ are proved" | A `//@` in a `.vibe` file or another script. Move what it specifies into a `.ts` file, or remove the annotation. |
-| `types` … not assignable to parameter of type **`Sender<…>`** | The shell passes `send`, `receive` or `apply` a sender nothing signed in: a literal, or what `parseSender` or `decodeSender` returned. Take it from the package's `*.auth.vibe` module, the one place that calls `authenticated` from `vibestack/machine.ts`; write that module if there is none, from how the program knows who is asking, never from what the caller sent (SPEC.md, "Proofs, receipts and senders"). |
-| `types` … not assignable to **`Accepted<…>`** or **`Receipt<…>`** | A proof or a receipt written by hand, or the proof of another step or machine. Pass what `send` or `apply` returned for the event the receipt is for, unchanged, to `fileReceipt`; for an effect the spec does not model, `fileDebt`. |
 | `types` … no tsconfig.json | Run `vibestack init` to add one. A spec-only package passes without one (✓). |
 | `proof` … "not proved" | It holds in simulation; it is yours to prove. First decide whether it is true for every state that satisfies all the rules. If it is not (you can name such a state), no proof can help: the missing fact about reachable states becomes a new `always` rule, a discovered rule. If it is, prove it in the unit's proof file, `spec/<path>.proof.dfy` or `src/<path>.proof.dfy`: copy the obligation's `lemma …_ensures` header from `gen/proof/<unit>/<unit>.dfy` and write its body, calling `ProofLib` lemmas and your own helper lemmas (the `prove` skill, "Proof files"). Only what you cannot prove goes in your report, with what you tried; recording it as simulated only is the user's last resort, not yours. |
 | `proof` … "Dafny could not check it" | The generated or hand-written code is not something Dafny accepts (an unguarded lookup, index or division, or a wrong annotation), or the proof file is refused or does not verify: a stale header, a forbidden construct, a helper lemma that fails. The lines under it say which, with the file and line. |

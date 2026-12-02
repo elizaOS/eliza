@@ -39,7 +39,6 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "0.0.13",
-    "vibestack": "workspace:*"
+    "vibelang": "0.0.13"
   }
 }

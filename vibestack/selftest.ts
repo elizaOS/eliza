@@ -55,21 +55,10 @@ const nodeModules = (function find(dir: string): string {
   const here = path.join(dir, "node_modules");
   return fs.existsSync(here) ? here : dir === path.dirname(dir) ? assert.fail("no node_modules: run pnpm install") : find(path.dirname(dir));
 })(project);
-/** What a scratch project links as its node_modules: the root's, with these tools beside them as `vibestack`, as a project that installed them has, so that `vibestack/machine` resolves from gen/. */
-const scratchModules = (() => {
-  const modules = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "spec-selftest-modules-")));
-  roots.push(modules);
-  for (const entry of fs.readdirSync(nodeModules).filter((entry) => entry !== "vibestack")) fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
-  fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
-  return modules;
-})();
 const STORE = path.join(project, ".cache/selftest/.spec-cache");
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const SHARED_BACKDATE_MS = 25 * 60 * 60 * 1000;
 const sharing: string[] = [];
-/** Where corepack keeps the pnpm it fetched: a child given a HOME of its own is given this too, or its first `pnpm` fetches another. */
-const COREPACK_HOME = process.env.COREPACK_HOME ?? path.join(process.env.XDG_CACHE_HOME ?? process.env.LOCALAPPDATA
-  ?? path.join(os.homedir(), process.platform === "win32" ? "AppData/Local" : ".cache"), "node/corepack");
 const attempt = (act: () => void) => { try { act(); } catch { return; } };
 const toolRuns = (dir: string) => fs.existsSync(dir) ? fs.readdirSync(dir).filter(isActionEntry) : [];
 const changedBy = (root: string, inputs: () => unknown[]) => (file: string) => {
@@ -106,7 +95,7 @@ function scratch(files: Record<string, string>): string {
   }
   if (Object.keys(files).some((f) => /^(src|test)\//.test(f)) && !files["tsconfig.json"]) {
     fs.writeFileSync(path.join(root, "tsconfig.json"), PACKAGE["tsconfig.json"]);
-    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
+    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
   }
   return root;
 }
@@ -165,6 +154,17 @@ function stockQuint(root: string, onLoad: string) {
   fs.appendFileSync(path.join(directory, "dist/src/cliCommands.js"), `\n{ const load = exports.load; exports.load = (args) => { ${onLoad}\n return load(args); }; }\n`);
   return { directory, manifest, cli };
 }
+/** `root` with node_modules of its own that also holds these tools as `vibestack`, as a project that installed them has. */
+function installed(root: string): string {
+  const modules = path.join(root, "node_modules");
+  fs.rmSync(modules, { force: true });
+  fs.mkdirSync(modules);
+  for (const entry of fs.readdirSync(nodeModules)) {
+    if (entry !== "vibestack") fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
+  }
+  fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
+  return root;
+}
 /** A line of a test that cites a story or rule, built so that the root's check does not read it as one of its own. */
 const citing = (spec: string, heading: string) => `// ${spec}, ${JSON.stringify(heading)}\n`;
 /** A spec made of a single rule. */
@@ -209,7 +209,7 @@ function copyOfProject(file?: string, edit: (text: string) => string = (s) => s)
 }
 
 /** Check a project without sharing the selftest formal action store (for tests observing raw tool runs or cache files). */
-async function runIsolated(root: string, accept: false | "frozen" | "reviews" | "unproved" = false, log?: (result: Result) => void) {
+async function runIsolated(root: string, accept: false | "reviews" | "unproved" = false, log?: (result: Result) => void) {
   const { results, next } = await check(root, accept, log);
   const text = results.map(show).join("\n");
   return {
@@ -222,7 +222,7 @@ async function runIsolated(root: string, accept: false | "frozen" | "reviews" | 
 }
 
 /** Check a project, sharing deterministic Quint/Dafny tool runs across selftest fixtures via STORE. */
-async function run(root: string, accept: false | "frozen" | "reviews" | "unproved" = false, log?: (result: Result) => void) {
+async function run(root: string, accept: false | "reviews" | "unproved" = false, log?: (result: Result) => void) {
   return withFormalCache(STORE, () => runIsolated(root, accept, log));
 }
 const failedStages = async (file: string, edit: (text: string) => string) => (await run(copyOfProject(file, edit))).failed;
@@ -242,7 +242,7 @@ const runCli = (script: string, root: string, ...args: string[]) => exec(process
 function linkReactModules(root: string) {
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(modules);
-  for (const dir of [path.join(project, "vibestack/studio/node_modules"), scratchModules])
+  for (const dir of [path.join(project, "vibestack/studio/node_modules"), nodeModules])
     for (const entry of fs.readdirSync(dir)) if (!fs.existsSync(path.join(modules, entry))) fs.symlinkSync(path.join(dir, entry), path.join(modules, entry));
 }
 /**
@@ -924,14 +924,11 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
     assert.deepEqual((await run(copyOfProject("spec/index.md", (s) => unguarded(reworded(s))), "reviews")).failed, ["always", "review"]);
   });
 
-  test("without sign-off, a check that passes every other stage records reworded prose, and never a story without rules or an obligation that is simulated only; with --frozen it records nothing and fails instead", async () => {
+  test("without sign-off, a check that passes every other stage records reworded prose, and never a story without rules or an obligation that is simulated only", async () => {
     const withoutSignOff = (root: string) => { fs.writeFileSync(path.join(root, "vibestack.json"), "{}"); return root; };
     const ledger = (root: string) => read("spec/lock.json", root);
     const root = withoutSignOff(copyOfProject("spec/index.md", (s) => s.replace("Every unit costs the same", "Each unit has one price")));
     const before = ledger(root);
-    const frozen = await run(root, "frozen");
-    assert.deepEqual([frozen.failed, ledger(root), frozen.said("review", /^spec\/index\.md: 1 item\(s\) to reconcile, which a check with --frozen does not record: run `pnpm check` and commit spec\/lock\.json\n[\s\S]*Each unit has one price/)?.ok, /without --frozen/.test(frozen.next)],
-      [["review"], before, false, true], frozen.text + frozen.next);
     const recorded = await run(root);
     assert.deepEqual(recorded.failed, [], recorded.text);
     assert.match(recorded.said("review", /^spec\/index\.md: recorded as reconciled: /)?.detail ?? "", /recorded: prose changed\n[\s\S]*Each unit has one price/, recorded.text);
@@ -940,20 +937,6 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
     assert.equal(recorded.next, "all green");
     const again = await run(root);
     assert.deepEqual([again.failed, again.said("review", /^spec\/index\.md: prose and model reconciled/)?.ok, ledger(root)], [[], true, after], again.text);
-    const relaid = JSON.stringify(JSON.parse(after)) + "\n";
-    fs.writeFileSync(path.join(root, "spec/lock.json"), relaid);
-    const frozenCli = await runCli(path.join(project, "vibestack/spec.ts"), root, "check", "--frozen");
-    assert.deepEqual([frozenCli.status, /✗ review +spec\/lock\.json: a check would rewrite it, which a check with --frozen does not record/.test(frozenCli.stdout), ledger(root)], [1, true, relaid], frozenCli.stdout + frozenCli.stderr);
-    fs.writeFileSync(path.join(root, "spec/lock.json"), after);
-    const current = await run(root, "frozen");
-    assert.deepEqual([current.failed, ledger(root)], [[], after], current.text);
-    const withGone = JSON.parse(after);
-    withGone.specs["spec/gone.md"] = withGone.specs["spec/index.md"];
-    const gone = JSON.stringify(withGone, null, 2) + "\n";
-    fs.writeFileSync(path.join(root, "spec/lock.json"), gone);
-    const removedFrozen = await run(root, "frozen");
-    assert.deepEqual([removedFrozen.failed, removedFrozen.said("review", /^1 removed spec\(s\) to reconcile, which a check with --frozen does not record: /)?.ok, ledger(root)], [["review"], false, gone], removedFrozen.text);
-    fs.writeFileSync(path.join(root, "spec/lock.json"), after);
     const misconfigured = await run(scratch({ "vibestack.json": JSON.stringify({ signOff: "yes" }), "spec/index.md": "" }));
     assert.deepEqual([misconfigured.failed, misconfigured.said("model", /^vibestack\.json: signOff must be true or false\n/)?.ok], [["model"], false], misconfigured.text);
     const accept = await runCli(path.join(project, "vibestack/spec.ts"), root, "accept");
@@ -963,9 +946,6 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
     const [story, proof] = await Promise.all([run(unformalized), run(unproved)]);
     assert.deepEqual([story.failed, proof.failed], [["review"], ["proof", "review"]], story.text + proof.text);
     assert.deepEqual([ledger(unformalized), ledger(unproved)], [before, before]);
-    const storyFrozen = await run(unformalized, "frozen");
-    assert.deepEqual([storyFrozen.failed, storyFrozen.said("review", /^spec\/index\.md: \d+ item\(s\) to reconcile, every story needs rules and every rule a quint block before anything can be recorded\n/)?.ok,
-      storyFrozen.said("review", /a check would rewrite it|which a check with --frozen does not record/), ledger(unformalized)], [["review"], false, undefined, before], storyFrozen.text);
   });
 
   test("a rule with no formal half is flagged", async () => {
@@ -1239,9 +1219,9 @@ pure def alwaysValid(n: int): bool = n <= 2`);
   });
 
   test("the application's types and tests are checked, in VibeLang and in the TypeScript beside it, on a Node that loads both; test/ that nothing runs gets Vitest, as `spec init` sets it up", async () => {
-    const never = (wrong: object) => fixtures(["door"], (f) => Object.assign(f, wrong, {
+    const never = (wrong: object) => installed(fixtures(["door"], (f) => Object.assign(f, wrong, {
       "test/never.test.vibe": citing("spec/door.md", "Story: Use the door") + 'import { assert, it } from "@effect/vitest"\nit("never holds", () => { assert.strictEqual(1, 2) })\n',
-    }));
+    })));
     const failingRoot = copyOfProject("test/app.test.vibe", (s) => s + "\n" + citing("spec/index.md", "Story: Check out") + 'it("never holds", () => { assert.strictEqual(1, 2) })\n');
     const manifest = JSON.parse(read("package.json", failingRoot));
     manifest.scripts.test = `node --input-type=module -e "delete process.env.NO_COLOR; process.env.FORCE_COLOR='1'; process.argv=[process.argv[0],'vitest','run']; await import(new URL('vitest.mjs',import.meta.resolve('vitest/package.json')));"`;
@@ -1278,8 +1258,8 @@ pure def alwaysValid(n: int): bool = n <= 2`);
   });
 
   test("a test that reaches only generated code, which the spec proves, is caught: a file that imports nothing else, and a test that reaches nothing else through the helpers it calls; two test files of one runner and language are a note", async () => {
-    const root = copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
-      + "\n" + citing("spec/index.md", "A new order is an empty draft") + 'it("a new order is a draft", () => { assert.strictEqual(initial.status, "Draft") })\n');
+    const root = installed(copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
+      + "\n" + citing("spec/index.md", "A new order is an empty draft") + 'it("a new order is a draft", () => { assert.strictEqual(initial.status, "Draft") })\n'));
     fs.writeFileSync(path.join(root, "test/draft.test.vibe"), citing("spec/index.md", "A new order is an empty draft") + 'import { assert, it } from "@effect/vitest"\nimport { initial } from "../gen/index.effect.vibe"\nit("a new order is a draft", () => { assert.strictEqual(initial.units, 0) })\n');
     fs.writeFileSync(path.join(root, "test/mbt-only.test.ts"), citing("spec/index.md", "A new order is an empty draft") + 'import { it } from "vitest";\nimport { planModel } from "vibestack/testing";\nimport * as oracle from "../gen/index.ts";\nit("oracle only", () => { planModel(oracle, []); });\n');
     const { failed, said, text } = await run(root);
@@ -1523,10 +1503,9 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const root = copyOfProject("spec/index.md", (s) => s.replace("### No more can be removed than the order holds\n", "$&\nNot one more.\n"));
     const shown = pending(root, readSpecs(root)[0]).filter((p) => p.cited).map(showPending);
     const line = read("spec/index.md", root).split("\n").indexOf("### No more can be removed than the order holds") + 1;
-    const citedLine = read("test/app.test.vibe", root).split("\n").findIndex((entry) => entry.includes("No more can be removed than the order holds")) + 1;
-    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:${citedLine}: read them again against it`]);
+    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:19: read them again against it`]);
     fs.writeFileSync(path.join(root, "test/app.test.vibe"), "\n" + read("test/app.test.vibe", root));
-    assert.deepEqual(pending(root, readSpecs(root)[0]).flatMap((p) => p.cited ?? []), [`test/app.test.vibe:${citedLine + 1}`]);
+    assert.deepEqual(pending(root, readSpecs(root)[0]).flatMap((p) => p.cited ?? []), ["test/app.test.vibe:20"]);
   });
 
   test("a shell written for a transition the spec has since renamed no longer fits the generated contract", async () => {
@@ -1536,54 +1515,19 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     assert.match(next, /^types \(src\/ and test\/\) is the first ✗: update src\/ and test\/ to the generated contract/);
   });
 
-  test("a proof, a receipt or a sender the shell writes down itself does not fit the generated contract, and each made the one way does", async () => {
-    const refused = [
-      `const forged: Accepted<"index", { type: "hold" }> = { spec: "index", event: { type: "hold" } }`,
-      `const written: Receipt<"index", "notice", "hold"> = { spec: "index", effect: "notice", step: "hold", event: { type: "hold" } }`,
-      `const paid: Receipt<"index", "notice", "pay"> = fileReceipt("index", "notice", held)`,
-      `const owed: Receipt<"index", "notice", "hold"> = fileDebt("index", "notice")`,
-      `try orders.send({ type: "hold" }, parseSender(body.by) ?? "Staff")`,
-      `try orders.send({ type: "hold" }, "Staff")`,
-    ];
-    const shell = (marked: boolean) => [
-      citing("spec/index.md", "Story: Check out").trimEnd(),
-      `import { type Accepted, type Receipt, fileDebt, fileReceipt } from "vibestack/machine"`,
-      `import { Machine, parseSender } from "../gen/index.effect.vibe"`,
-      `import { signedIn } from "./sign-in.auth.vibe"`,
-      `export effect function hold(body: { by: unknown }) {`,
-      `  const orders = try Machine`,
-      `  const held = try orders.send({ type: "hold" }, signedIn("Staff"))`,
-      `  const noticed: Receipt<"index", "notice", "hold"> = fileReceipt("index", "notice", held)`,
-      ...refused.flatMap((line) => [...marked ? ["  // @ts-expect-error"] : [], `  ${line}`]),
-      `  return [noticed, fileDebt("index", "email")]`,
-      `}`,
-      ``,
-    ].join("\n");
-    const [fits, unfit] = await Promise.all([true, false].map((marked) => run(copyOfProject("src/hold.vibe", () => shell(marked)))));
-    assert.deepEqual(fits.failed, [], fits.text);
-    assert.equal(unfit.said("types", /./)?.summary, "application does not fit the generated contract", unfit.text);
-    const lines = [...stripVTControlCharacters(unfit.text).matchAll(/src\/hold\.vibe(?:\((\d+),\d+\):|:(\d+):\d+ -) error TS/g)].map((found) => Number(found[1] ?? found[2]));
-    assert.deepEqual([...new Set(lines)].sort((a, b) => a - b), refused.map((_, at) => 9 + at), unfit.text);
-    assert.match(stripVTControlCharacters(unfit.text), /is not assignable to parameter of type 'Sender<Role>'/);
-  });
-
   test("every generated module has an Effect adapter, which the compiler accepts inside gen/ with a shell that uses it, for a library, a machine built on it, one built on a machine, one with a sender and one with effects", async () => {
     const names = ["lamp", "lib", "mailer", "room", "shop", "vault"];
-    const root = scratch({ ...Object.fromEntries(names.map((n) => [`spec/${n}.md`, read(`vibestack/fixtures/${n}.md`)])), "src/vault.auth.vibe": `import { type Sender, authenticated } from "vibestack/machine"
-import type { Actor } from "../gen/vault.effect.vibe"
-export function signedIn<const By extends Actor>(by: By): Sender<By> { return authenticated(by) }
-`, "src/desk.vibe": `import { total } from "../gen/lib.effect.vibe"
+    const root = scratch({ ...Object.fromEntries(names.map((n) => [`spec/${n}.md`, read(`vibestack/fixtures/${n}.md`)])), "src/desk.vibe": `import { total } from "../gen/lib.effect.vibe"
 import { Machine as Mailer, machine as mailer } from "../gen/mailer.effect.vibe"
 import { add, apply, initial } from "../gen/shop.effect.vibe"
 import { type NotASender, type Rejected, Machine as Vault, decodeSender, machine as vault } from "../gen/vault.effect.vibe"
-import { signedIn } from "./vault.auth.vibe"
 
-/** The owner opens the vault, and whoever \`recorded\` names relabels it. */
-export effect function relabelled(recorded: unknown, label: string): string!(NotASender | Rejected) {
+/** The owner opens the vault, and whoever \`input\` names relabels it. */
+export effect function relabelled(input: unknown, label: string): string!(NotASender | Rejected) {
   provide vault() {
     const held = try Vault
-    try held.send({ type: "open" }, signedIn("Owner"))
-    return (try held.send({ type: "relabel", label }, signedIn(try decodeSender(recorded)))).label
+    try held.send({ type: "open" }, "Owner")
+    return (try held.send({ type: "relabel", label }, try decodeSender(input))).label
   }
 }
 
@@ -1686,8 +1630,6 @@ export effect function probe() {
     const { failed, said, text } = await run(oneRule("t", "A rule", "pure val initial: int = 0\npure def apply(n: int, k: int): int = n + k"));
     assert.deepEqual(failed, ["model"], text);
     assert.ok(said("model", /^spec\/t\.md is not a valid model\n\s+spec\/t\.md: `apply` is a name of the generated Effect adapter \(gen\/t\.effect\.vibe\); name the definition otherwise$/), text);
-    const typed = await run(oneRule("t", "A rule", "type Schemas = { n: int }\npure val none: Schemas = { n: 0 }"));
-    assert.ok(typed.said("model", /^spec\/t\.md is not a valid model\n\s+spec\/t\.md: `Schemas` is a name of the generated Effect adapter \(gen\/t\.effect\.vibe\); name the definition otherwise$/), typed.text);
     const library = oneRule("t", "A rule", "pure def apply(n: int, k: int): int = n + k");
     await gen(library, parseSpec(library, "spec/t.md"));
     assert.match(read("gen/t.effect.vibe", library), /^export \{ apply \}$/m);
@@ -1816,7 +1758,7 @@ export const driver = {
 };`;
       const file = path.join(root, "test/drivers/counter.ts");
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
+      fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
       const checkDriver = async (source: string) => {
         fs.writeFileSync(file, source);
         const kept: boolean[] = [];
@@ -2055,7 +1997,7 @@ pure val amountValues = Set(0, 1)`;
     const { failed, said, text } = await run(root);
     assert.deepEqual(failed, ["review"], text);
     assert.ok(said("proof", /^parcel\.ts: all \d+ obligations proved/), text);
-    assert.match(fs.readFileSync(path.join(root, "gen/parcel.ts"), "utf8"), /\| \{ tag: "Shipped"; weight: number; labels: \/\* set \*\/ string\[\]; hops: number \}/);
+    assert.match(fs.readFileSync(path.join(root, "gen/parcel.ts"), "utf8"), /\| \{ tag: "Shipped"; weight: number; labels: string\[\]; hops: number \}/);
     const parcel = await import(path.join(root, "gen/parcel.ts"));
     assert.deepEqual(parcel.parseState({ tag: "Packed", weight: 1, labels: ["fragile"] }), { tag: "Packed", weight: 1, labels: ["fragile"] });
     for (const x of [{ tag: "Packed", weight: 1, labels: ["a", "a"] }, { tag: "Lost", weight: 1 }, { tag: "Shipped", weight: 1, labels: [], hops: -1 }, { tag: "Gone" }])
@@ -2094,68 +2036,6 @@ pure val amountValues = Set(0, 1)`;
     assert.deepEqual([booked.byRow, booked.byKind], [{ 1: 1 }, { Adult: 1 }]);
     for (const x of [{ ...booked, byRow: { "01": 1 } }, { ...booked, byRow: { $1: 1 } }, { ...booked, byKind: { Senior: 1 } }])
       assert.equal(hall.parseState(x), undefined, JSON.stringify(x));
-  });
-
-  test("the Effect adapter exports a Schema of each type, typed by it and tested on generated values; a proof stays with the state send returned, and a receipt carries the event it was accepted with", async () => {
-    const root = fixtures(["hall", "parcel"], (f) => Object.assign(f, PACKAGE, {
-      "spec/till.md": ruleSpec("type Who = Clerk | Guest\ntype Till = { taken: int }\npure val initial: Till = { taken: 0 }\npure def canTake(t: Till, amount: int, by: Who): bool = by == Clerk and amount > 0\npure def take(t: Till, amount: int, by: Who): Till = { taken: t.taken + amount }\npure def look(t: Till, by: Who): Till = t", "A till"),
-      "src/till.auth.vibe": `${citing("spec/till.md", "A till")}import { type Sender, authenticated } from "vibestack/machine"
-import type { Who } from "../gen/till.effect.vibe"
-export function signedIn<const By extends Who>(by: By): Sender<By> { return authenticated(by) }
-`,
-      "src/probe.vibe": `${citing("spec/till.md", "A till")}import { fileDebt, fileReceipt } from "vibestack/machine"
-import { Schemas as Hall } from "../gen/hall.effect.vibe"
-import { Schemas as Parcel } from "../gen/parcel.effect.vibe"
-import { Machine, Schemas, machine } from "../gen/till.effect.vibe"
-import { signedIn } from "./till.auth.vibe"
-function refuses(act: () => unknown): boolean {
-  try { act(); return false } catch (error) { return error instanceof TypeError }
-}
-const takes = (schema: Schema.Codec<any>, value: unknown) => Option.isSome(Schema.decodeUnknownOption(schema)(value))
-export effect function probe() {
-  provide machine() {
-    const till = try Machine
-    const taken = try till.send({ type: "take", amount: 2 }, signedIn("Clerk"))
-    const looked = try till.send({ type: "look" }, signedIn("Guest"))
-    const again = try till.send({ type: "look" }, signedIn("Guest"))
-    return {
-      receipts: [fileReceipt("till", "cash", taken), fileReceipt("till", "glance", looked), fileReceipt("till", "glance", again), fileDebt("till", "bell")],
-      states: [taken.taken, looked.taken, again.taken, (try till.get()).taken],
-      copied: refuses(() => fileReceipt("till", "cash", { ...taken })),
-      taken: [
-        takes(Schemas.Till, { taken: 1 }), takes(Schemas.Till, { taken: 1.5 }), takes(Schemas.Event, { type: "take", amount: 2 ** 53 }), takes(Schemas.Who, "Owner"),
-        takes(Hall.Hall, { booked: [{ row: 1, kind: "Child" }], byRow: { "1": 2 }, byKind: { Child: 1 } }), takes(Hall.Hall, { booked: [], byRow: { one: 2 }, byKind: {} }), takes(Hall.Hall, { booked: [], byRow: {}, byKind: { Senior: 1 } }),
-        takes(Hall.Desk, { seats: { "2": "Adult" }, names: { $ann: 1 } }), takes(Hall.Desk, { seats: {}, names: { ann: 1 } }),
-        takes(Parcel.Parcel, { tag: "Packed", weight: 1, labels: ["a", "b"] }), takes(Parcel.Parcel, { tag: "Packed", weight: 1, labels: ["a", "a"] }), takes(Parcel.Parcel, { tag: "Packed", labels: [] }),
-      ],
-    }
-  }
-}
-`,
-      "test/till.test.vibe": `${citing("spec/till.md", "A till")}import { assert, it } from "@effect/vitest"
-import { probe } from "../src/probe.vibe"
-it.effect("a till", effect () => {
-  const found = try probe()
-  try Effect.try(() => assert.deepStrictEqual<unknown>(found, {
-    receipts: [
-      { spec: "till", effect: "cash", step: "take", event: { type: "take", amount: 2 } },
-      { spec: "till", effect: "glance", step: "look", event: { type: "look" } },
-      { spec: "till", effect: "glance", step: "look", event: { type: "look" } },
-      { spec: "till", effect: "bell", step: null, event: null },
-    ],
-    states: [2, 2, 2, 2],
-    copied: true,
-    taken: [true, false, false, false, true, false, false, true, false, true, false, false],
-  }))
-})
-`,
-    }));
-    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
-    const { failed, said, text } = await run(root);
-    assert.deepEqual(failed, [], text);
-    assert.ok(said("tests", /^pass/), text);
-    const tested = (module: string) => [...read(`.cache/generated/tests/gen/${module}.effect.test.ts`, root).matchAll(/schemaTests\("(\w+)", Schemas\["\1"\]\)/g)].map((found) => found[1]);
-    assert.deepEqual([tested("till"), tested("parcel")], [["Who", "Till", "Event"], ["Parcel", "Event"]]);
   });
 
   test("one machine uses another under a name, keeps its rules, and adds rules about the pair", async () => {
@@ -2558,7 +2438,7 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
       "apps/app/test/drivers/app.ts": 'import type { Driver } from "../../gen/app.conformance.ts";\nimport { counter } from "../../src/counter.ts";\nexport const driver: Driver = counter();\n',
       "apps/app/driver.mjs": 'import fs from "node:fs"; import readline from "node:readline"; let n=0; for await (const line of readline.createInterface({input:process.stdin})) { if (!JSON.parse(line).event) n=0; else if (n<2) n++; console.log(JSON.stringify({state:n+(fs.existsSync("offset")?1:0)})); }',
     });
-    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
+    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
     let mirrored: boolean | undefined;
     const first = await runIsolated(root, "reviews", (r) => { if (["always", "sometimes", "replay"].includes(r.stage)) mirrored ??= fs.existsSync(path.join(root, "apps/app/gen/app.ts")) && read("apps/app/gen/app.ts", root) === read("gen/app.ts", root); });
     assert.deepEqual(first.failed, [], first.text);
@@ -2772,24 +2652,15 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
     assert.deepEqual([await driverRuns(), await driverRuns()], [2, 3]);
   });
 
-  test("nothing stale survives in gen/ or hides a renamed source, and a check that changes no spec leaves gen/ as it was, with each proved unit's log and final Dafny", async () => {
+  test("nothing stale survives in gen/ or hides a renamed source, and a check that changes no spec leaves gen/ as it was", async () => {
     const root = copyOfProject();
     fs.mkdirSync(path.join(root, "gen"), { recursive: true });
     for (const stale of ["renamed.ts", "renamed.effect.vibe", "index.effect.vibe.pure.d.ts"]) fs.writeFileSync(path.join(root, "gen", stale), "export const stale = true;\n");
-    for (const stale of ["renamed.log", "renamed/renamed.dfy", "index/verify/index.dfy"]) {
-      fs.mkdirSync(path.dirname(path.join(root, "gen/proof", stale)), { recursive: true });
-      fs.writeFileSync(path.join(root, "gen/proof", stale), "");
-    }
     await check(root);
     // tsconfig.json keeps the compiler's declaration sidecars under .vibe/declarations/.
     assert.deepEqual(fs.readdirSync(path.join(root, "gen")).filter((f) => /\.(ts|vibe)$/.test(f)).sort(),
       ["_conformance.ts", "index.conformance.ts", "index.effect.vibe", "index.ts"]);
-    const proofs = () => fs.globSync("**/*", { cwd: path.join(root, "gen/proof") }).map((f) => f.split(path.sep).join("/")).sort();
-    assert.deepEqual(proofs(), ["index", "index.log", "index/index.dfy", "src-ledger", "src-ledger.log", "src-ledger/src-ledger.dfy"]);
-    const stamps = () => [...fs.readdirSync(path.join(root, "gen"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name), ...proofs().map((f) => `proof/${f}`)].map((f) => {
-      const { ino, mtimeNs } = fs.statSync(path.join(root, "gen", f), { bigint: true });
-      return [f, ino, mtimeNs];
-    });
+    const stamps = () => fs.readdirSync(path.join(root, "gen"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => [e.name, fs.statSync(path.join(root, "gen", e.name)).mtimeMs]);
     const stamped = stamps();
     await check(root);
     assert.deepEqual(stamps(), stamped);
@@ -3180,7 +3051,7 @@ function eachCheck() {
   before(async () => {
     for (const file of ["spec/index.md", "src", "test"]) fs.cpSync(path.join(EXAMPLE, file), path.join(pristine, file), { recursive: true });
     for (const [file, text] of Object.entries(PACKAGE)) fs.writeFileSync(path.join(pristine, file), text);
-    fs.symlinkSync(scratchModules, path.join(pristine, "node_modules"), "dir");
+    fs.symlinkSync(nodeModules, path.join(pristine, "node_modules"), "dir");
     for (const spec of readSpecs(pristine)) acceptReviews(pristine, spec);
     acceptContracts(pristine);
     const began = Date.now() - 1000;
@@ -3202,7 +3073,9 @@ function eachCheck() {
       ".agents/claude-settings.json": read(".agents/claude-settings.json"),
     });
     const home = scratch({ ".agents/skills/personal/SKILL.md": "Personal skill\n" });
-    const env = { ...process.env, HOME: home, USERPROFILE: home, COREPACK_HOME };
+    const cache = process.env.XDG_CACHE_HOME ?? process.env.LOCALAPPDATA
+      ?? path.join(os.homedir(), process.platform === "win32" ? "AppData/Local" : ".cache");
+    const env = { ...process.env, HOME: home, USERPROFILE: home, COREPACK_HOME: process.env.COREPACK_HOME ?? path.join(cache, "node/corepack") };
     const install = () => {
       const result = spawnSync("pnpm", ["install", "--offline", "--ignore-workspace"], { cwd: root, encoding: "utf8", env });
       assert.ifError(result.error);
@@ -3420,7 +3293,7 @@ function eachCheck() {
 
     const fresh = scratch({ "package.json": '{"name":"fresh"}' });
     assert.deepEqual([...new Set(init(fresh).filter((file) => !/^\.[^/]+\/skills(?:\/|$)/.test(file)))].sort(), [
-      "SPEC.md", ".agents/.vibestack-manifest.json", ".agents/claude-settings.json", ".agents/hooks.json", ".codex/hooks.json", ".cursor/hooks.json", ".claude/settings.json", "AGENTS.md (Vibestack instructions)", "CLAUDE.md",
+      "SPEC.md", ".agents/.vibestack-manifest.json", ".agents/claude-settings.json", ".claude/settings.json", "AGENTS.md (Vibestack instructions)", "CLAUDE.md",
       "tsconfig.json", "vitest.config.ts", "spec/index.md", ".gitignore", "package.json scripts: check, gen, accept, new, studio, dev, build, test, postinstall",
       `package.json VibeLang toolchain: ${[...runtime, ...tooling].join(", ")} (run pnpm install)`, "package.json packageManager: pnpm@10.24.0", "package.json engines.node: >=26", 'package.json "type": "module"',
     ].sort());
@@ -3928,10 +3801,6 @@ function eachCheck() {
       [{}, ["--", "--api=https://other-cache.example"], credentials.apiUrl, trusted],
     ];
     for (const [env, args, declared, expected] of cases) assert.deepEqual(cacheCredentials(env, args, declared, credentials), expected, JSON.stringify({ env, args, declared }));
-    const boxCopy = { apiUrl: credentials.apiUrl, boxToken: "test-only-box" };
-    assert.deepEqual(cacheCredentials({}, [], credentials.apiUrl, boxCopy), { TURBO_API: credentials.apiUrl, TURBO_TOKEN: boxCopy.boxToken }, "a box's copy of the credentials holds a box token and no write token");
-    assert.deepEqual(cacheCredentials({}, [], credentials.apiUrl, { ...credentials, ...boxCopy }), trusted, "the machine that holds the write token publishes with it");
-    assert.deepEqual(cacheCredentials({}, [], credentials.apiUrl, { apiUrl: credentials.apiUrl }), {}, "credentials without a token supply none");
     const root = scratch({});
     const names = ["first", "moved", "changed", "assemblies"];
     for (const name of names) {
@@ -4040,15 +3909,14 @@ function eachCheck() {
     assert.deepEqual(selected[0], selected[3], "removing the preferred solver restores the previous proof identity");
   });
 
-  test("the shared task cache restores artifacts and metadata, refuses unauthorized or oversized writes, and confines box writes to their own namespace", async () => {
-    const reader = "reader-".padEnd(48, "r"), writer = "writer-".padEnd(48, "w"), boxer = "boxer-".padEnd(48, "b");
+  test("the shared task cache restores artifacts and metadata and refuses unauthorized or oversized writes", async () => {
+    const reader = "reader-".padEnd(48, "r"), writer = "writer-".padEnd(48, "w");
     const cache = new Miniflare({ telemetry: { enabled: false }, cf: false, enableDevRegistry: false, logRequests: false, workers: [{ config: {
       name: "cache", compatibilityDate: "2026-11-13",
       manifest: { mainModule: "cache.mjs", modules: { "cache.mjs": { type: "esm", contents: stripTypeScriptTypes(read("vibestack/remote-cache.ts")) } } },
       env: {
         CACHE_BUCKET: { type: "r2", name: "artifacts" },
         CACHE_READ_TOKEN: { type: "text", value: reader }, CACHE_WRITE_TOKEN: { type: "text", value: writer },
-        CACHE_BOX_TOKEN: { type: "text", value: boxer },
       },
     } }] });
     try {
@@ -4092,27 +3960,8 @@ function eachCheck() {
       });
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { [hash]: { size: payload.length, taskDurationMs: 42, tag: "c2lnbmF0dXJl" }, ["f".repeat(16)]: null });
-
-      assert.equal(await (await request("GET", hash, boxer)).text(), payload, "a box reads what CI wrote");
-      const boxed = "abcdef0123456789", forged = "forged by a box";
-      for (const [target, body] of [[boxed, "box bytes"], [hash, forged]] as const)
-        assert.equal((await request("PUT", target, boxer, body, { "Content-Length": String(body.length) })).status, 200);
-      assert.equal(await (await request("GET", hash)).text(), payload, "a box token can never overwrite a main-namespace key");
-      assert.equal(await (await request("GET", hash, writer)).text(), payload);
-      assert.equal(await (await request("GET", hash, boxer)).text(), forged, "a box reads its own namespace first");
-      assert.equal((await request("GET", boxed)).status, 404, "CI never reads what a box wrote");
-      response = await request("HEAD", boxed, boxer);
-      assert.equal(response.headers.get("content-length"), String("box bytes".length));
-      response = await cache.dispatchFetch("https://cache.test/v8/artifacts", {
-        method: "POST", headers: { Authorization: `Bearer ${boxer}` }, body: JSON.stringify({ hashes: [hash, boxed, "f".repeat(16)] }),
-      });
-      assert.deepEqual(await response.json(), { [hash]: { size: forged.length, taskDurationMs: 0 }, [boxed]: { size: "box bytes".length, taskDurationMs: 0 }, ["f".repeat(16)]: null });
-      response = await cache.dispatchFetch("https://cache.test/v8/artifacts", {
-        method: "POST", headers: { Authorization: `Bearer ${reader}` }, body: JSON.stringify({ hashes: [boxed] }),
-      });
-      assert.deepEqual(await response.json(), { [boxed]: null });
       const { CACHE_BUCKET: bucket } = await cache.getBindings<{ CACHE_BUCKET: { list(): Promise<{ objects: { key: string }[] }> } }>();
-      assert.deepEqual((await bucket.list()).objects.map((object) => object.key).sort(), [`lalalune/vibestack/${hash}`, `lalalune/vibestack/box/${hash}`, `lalalune/vibestack/box/${boxed}`]);
+      assert.deepEqual((await bucket.list()).objects.map((object) => object.key), [`lalalune/vibestack/${hash}`]);
     } finally {
       await cache.dispose();
     }
@@ -4719,7 +4568,7 @@ for (let i = 0; i < actions; i++) console.log("00:00.00" + i + " click");
     fs.writeFileSync(path.join(root, "pnpm-workspace.yaml"), "packages: [packages/*]\n");
     fs.mkdirSync(path.join(root, "packages/app"), { recursive: true });
     fs.writeFileSync(path.join(root, "packages/app/package.json"), JSON.stringify({ name: "app" }));
-    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
+    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
     fs.symlinkSync(path.dirname(script), path.join(root, "vibestack"), "dir");
     const install = (env: NodeJS.ProcessEnv, ...tasks: string[]) => exec(process.execPath, [script, "gen", "--install", ...tasks], root, { ...process.env, TURBO_CACHE: "local:rw", TURBO_TOKEN: "", ...env });
     const prepare = (hosted: boolean, job = "verify", ...tasks: string[]) => install({ GITHUB_ACTIONS: String(hosted), GITHUB_JOB: job }, ...tasks);
@@ -4925,23 +4774,18 @@ export effect function twoPages() {
   }
 }
 `,
-      "src/vault.auth.ts": `import { type Sender, authenticated } from "vibestack/machine";
-import type { Actor } from "../gen/vault.effect.vibe";
-export function signedIn<const By extends Actor>(by: By): Sender<By> { return authenticated(by); }
-`,
       "src/shown.ts": `import type { ManagedRuntime } from "effect";
 import type { Machine } from "../gen/index.effect.vibe";
 import { useMachine } from "../gen/index.react.ts";
 import type { Machine as Vault } from "../gen/vault.effect.vibe";
 import { useMachine as useVault } from "../gen/vault.react.ts";
-import { signedIn } from "./vault.auth.ts";
 
 /** What a component reads and offers: the count, and the vault to its owner. */
 export function useShown(counter: ManagedRuntime.ManagedRuntime<Machine, never>, vault: ManagedRuntime.ManagedRuntime<Vault, never>) {
   const { state, cause, can, send } = useMachine(counter);
   const held = useVault(vault);
   const count: number | undefined = state;
-  return { count, cause, more: can({ type: "inc" }) ? () => send({ type: "inc" }) : undefined, open: held.can({ type: "open" }, "Owner") ? () => held.send({ type: "open" }, signedIn("Owner")) : undefined };
+  return { count, cause, more: can({ type: "inc" }) ? () => send({ type: "inc" }) : undefined, open: held.can({ type: "open" }, "Owner") ? () => held.send({ type: "open" }, "Owner") : undefined };
 }
 `,
     });
@@ -5062,11 +4906,7 @@ await Effect.runPromise(Effect.gen(function*() {
   assert.equal(g2, s1);
   assert.equal(parses, beforeReads);
   const touched = yield* m.send({ type: "touch" });
-  assert.deepEqual(touched, s1);
-  assert.notEqual(touched, s1);
-  assert.equal(Object.isFrozen(touched), true);
-  assert.equal(yield* m.get(), touched);
-  assert.equal(parses, beforeReads);
+  assert.equal(touched, s1);
   assert.equal(sets, 1);
   backing.set("board", JSON.stringify({ count: 2, note: "ext", tags: [] }));
   const g3 = yield* m.get();
@@ -5313,24 +5153,12 @@ await win.close();
     }
   });
 
-  test("init gives a project the repository's guard on what the tools write, and each agent's SessionStart hook beside the project's own", async () => {
+  test("init gives a project the repository's guard on what the tools write", () => {
     const json = (root: string, file: string) => JSON.parse(read(file, root));
-    const mine = { type: "command", command: "echo mine" };
-    const fresh = scratch({ ".codex/hooks.json": JSON.stringify({ hooks: { SessionStart: [{ hooks: [mine] }] } }) });
+    const fresh = scratch({});
     init(fresh);
-    const { permissions, hooks } = json(project, ".agents/claude-settings.json");
-    assert.deepEqual(json(fresh, ".claude/settings.json"), { permissions: { ...permissions, deny: permissions.deny.filter((rule: string) => !/\/(?:vibestack|packages\/studio|template|examples)\//.test(rule)) }, hooks });
-    for (const file of [".agents/hooks.json", ".cursor/hooks.json"]) assert.equal(read(file, fresh), read(file), file);
-    assert.deepEqual(json(fresh, ".codex/hooks.json"), { hooks: { SessionStart: [{ hooks: [mine] }, ...json(project, ".codex/hooks.json").hooks.SessionStart] } });
-    assert.deepEqual(init(fresh), [], "a second init leaves every hook file as it is");
-    const beside = { type: "command", command: "echo beside" };
-    const codex = json(fresh, ".codex/hooks.json");
-    codex.hooks.SessionStart[1].hooks.unshift(beside);
-    fs.writeFileSync(path.join(fresh, ".codex/hooks.json"), JSON.stringify(codex));
-    assert.deepEqual([init(fresh), json(fresh, ".codex/hooks.json")], [[], codex], "a command put in Vibestack's group stays, beside Vibestack's");
-    const { unlinkWorktreeHook } = await import("./skill-links.ts");
-    unlinkWorktreeHook(fresh, () => {});
-    assert.deepEqual([json(fresh, ".codex/hooks.json"), [".agents/hooks.json", ".cursor/hooks.json"].map((file) => fs.existsSync(path.join(fresh, file)))], [{ hooks: { SessionStart: [{ hooks: [mine] }, { hooks: [beside] }] } }, [false, false]], "uninstalling takes out Vibestack's command and nothing else");
+    const { permissions } = json(project, ".agents/claude-settings.json");
+    assert.deepEqual(json(fresh, ".claude/settings.json"), { permissions: { ...permissions, deny: permissions.deny.filter((rule: string) => !/\/(?:vibestack|packages\/studio|template|examples)\//.test(rule)) } });
     const own = scratch({ ".claude/settings.json": "{}\n" });
     assert.ok(!init(own).includes(".claude/settings.json"));
     assert.equal(read(".claude/settings.json", own), "{}\n");
@@ -6071,7 +5899,7 @@ assert.equal((await other).status, 0);
       "  export function readWhitespace() {}",
       "}",
     ]), ["6 code/comments", "8 code/comments", "11 code/comments", "13 code/comments"]);
-    const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`], ["// eslint-disable-next-line machine/senders -- it must", 'import { authenticated } from "vibestack/machine";']];
+    const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`]];
     assert.deepEqual(await Promise.all(hiding.map((lines) => found("apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
     assert.deepEqual(await found("packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
     const consoleLines = (count: number) => Array.from({ length: count }, () => 'console.warn("seen");');
@@ -6125,46 +5953,6 @@ assert.equal((await other).status, 0);
         'code/effects: Stale scheduled ratchet (2) for "apps/app/src/ratchet.vibe": 0 remain; remove it so the ratchet tightens.',
       ],
     );
-  });
-
-  test("the lint keeps proofs to generated code and senders to the sign-in module, refuses a cast to either, and refuses a sender parsed from what a request carried", async () => {
-    const [{ ESLint }, { default: js }, { default: tseslint }, { default: vibelang }, { vibestackConfig }] = await Promise.all([
-      import("eslint"),
-      import("@eslint/js"),
-      import("typescript-eslint"),
-      import("vibelang/eslint"),
-      import("./eslint.ts"),
-    ]);
-    const root = scratch({ "package.json": JSON.stringify({ name: "machine-probe", type: "module" }) });
-    const lint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: vibestackConfig({ root, plugins: { js, tseslint, vibelang }, untyped: ["**"], own: [] }) as never });
-    const hits = async (file: string, lines: readonly string[]) => (await lint.lintText(lines.join("\n"), { filePath: path.join(root, file) }))[0]!.messages
-      .filter((m) => !m.ruleId || m.ruleId.startsWith("machine/")).map((m) => `${m.line} ${m.ruleId ?? "fatal"}`).sort();
-    const made = [
-      'import { type Sender, authenticated, prove } from "vibestack/machine";',
-      'import * as M from "vibestack/machine";',
-      'export const proved = [prove("m", {}, { type: "x" }), M.prove("m", {}, { type: "x" })];',
-      'export const signed = [authenticated("Staff"), M.authenticated("Staff")];',
-      'export const cast = ["Staff" as Sender<"Staff">, {} as M.Accepted<"m", { type: "x" }>, <M.Receipt<"m", "e", null>>{}];',
-      'export { prove, authenticated } from "vibestack/machine";',
-      'export * from "vibestack/machine";',
-      'export const { prove: p, authenticated: a } = M;',
-    ];
-    assert.deepEqual(await hits("apps/app/src/shell.ts", made), ["1 machine/proofs", "1 machine/senders", "3 machine/proofs", "4 machine/senders", "5 machine/casts", "5 machine/casts", "5 machine/casts", "6 machine/proofs", "6 machine/senders", "7 machine/proofs", "7 machine/senders", "8 machine/proofs", "8 machine/senders"]);
-    assert.deepEqual(await hits("apps/app/src/sign-in.auth.ts", made), ["1 machine/proofs", "3 machine/proofs", "5 machine/casts", "5 machine/casts", "5 machine/casts", "6 machine/proofs", "7 machine/proofs", "8 machine/proofs"]);
-    assert.deepEqual(await hits("apps/app/src/shell.vibe", ['import { authenticated } from "vibestack/machine"', 'export const staff = authenticated("Staff")']), ["1 machine/senders"]);
-    assert.deepEqual(await hits("apps/app/src/sign-in.auth.vibe", ['import { authenticated } from "vibestack/machine"', 'export const staff = authenticated("Staff")']), []);
-    assert.deepEqual(await hits("apps/app/deploy/worker.ts", [
-      'import * as Model from "../gen/index.ts";',
-      'import { parseSender } from "../gen/index.ts";',
-      'export const dispatch = (payload: Record<string, unknown>) => Model.parseSender(payload.by);',
-      'export async function handle(request: Request) {',
-      '  const sent = (await request.json()) as { by?: unknown };',
-      '  const who = sent.by;',
-      '  return parseSender(who);',
-      '}',
-      'export const replayed = (log: { by: unknown }[]) => log.map((item) => parseSender(item.by));',
-      'export const tokens = (table: Record<string, unknown>) => Object.entries(table).map(([token, name]) => [token, parseSender(name)]);',
-    ]), ["3 machine/requests", "7 machine/requests"]);
   });
 
   test("the lint refuses a module that exports a component and anything else, which Fast Refresh reloads as a whole page", async () => {
@@ -6405,19 +6193,8 @@ assert.equal((await other).status, 0);
     const manifestBefore = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { version: string; files: Record<string, string> };
     manifestBefore.files[obsoleteRel] = createHash("sha256").update(obsoleteBody).digest("hex");
     fs.writeFileSync(manifestPath, JSON.stringify(manifestBefore, null, 2) + "\n");
-    fs.writeFileSync(path.join(brownfield, "spec/lock.json"), JSON.stringify({ version: 1, specs: { "spec/index.md": { "Always nonnegative": ["prose", "quint"] } }, contracts: {}, unproved: {} }));
     const upgradeRes = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", project);
     assert.equal(upgradeRes.status, 0, upgradeRes.stdout + upgradeRes.stderr);
-    assert.match(upgradeRes.stderr, /^note: signOff now defaults to false: this project records reviews .*set "signOff": true in its vibestack\.json/m, "a project with recorded reviews and no signOff hears that check now records them");
-    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifestBefore, version: "0.3.1" }, null, 2) + "\n");
-    const toldUpgrade = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", project);
-    assert.equal(toldUpgrade.status, 0, toldUpgrade.stdout + toldUpgrade.stderr);
-    assert.doesNotMatch(toldUpgrade.stderr, /signOff now defaults/, "a project already past 0.3.0 was told before and is not told again");
-    fs.writeFileSync(manifestPath, JSON.stringify(manifestBefore, null, 2) + "\n");
-    fs.writeFileSync(path.join(brownfield, "vibestack.json"), JSON.stringify({ mode: "typescript", spec: { exclude: ["models", "product"] }, signOff: false }));
-    const chosenUpgrade = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", project);
-    assert.equal(chosenUpgrade.status, 0, chosenUpgrade.stdout + chosenUpgrade.stderr);
-    assert.doesNotMatch(chosenUpgrade.stderr, /signOff now defaults/, "a project that chose signOff is not told");
     assert.equal(read(".agents/skills/sync/SKILL.md", brownfield), "Custom user edit\n");
     assert.match(upgradeRes.stdout, /removed \(1\):.*\.agents\/skills\/obsolete-skill\/SKILL\.md/, upgradeRes.stdout);
     assert.doesNotMatch(upgradeRes.stdout, /my-custom/, "consumer custom skills are never treated as managed upstream assets");
@@ -6437,13 +6214,6 @@ assert.equal((await other).status, 0);
     const localUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", project);
     assert.equal(localUpgrade.status, 0, localUpgrade.stdout + localUpgrade.stderr);
     assert.match(localUpgrade.stdout, /catalog\.vibestack removed/, localUpgrade.stdout);
-    assert.doesNotMatch(localUpgrade.stderr, /signOff now defaults/, "a project without recorded reviews is not told");
-    fs.mkdirSync(path.join(catalogWs, "apps/web/spec"), { recursive: true });
-    fs.writeFileSync(path.join(catalogWs, "apps/web/spec/lock.json"), JSON.stringify({ version: 1, specs: { "spec/index.md": { "Always nonnegative": ["prose", "quint"] } }, contracts: {}, unproved: {} }));
-    const memberUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", project);
-    assert.equal(memberUpgrade.status, 0, memberUpgrade.stdout + memberUpgrade.stderr);
-    assert.match(memberUpgrade.stderr, /^note: signOff now defaults to false: apps\/web records reviews in its spec lock\.json/m, "a workspace package that checks its own spec tree is told by name");
-    fs.rmSync(path.join(catalogWs, "apps/web/spec"), { recursive: true });
     assert.match(localUpgrade.stdout, /apps\/web\/package\.json devDependencies\.vibestack -> file:/, localUpgrade.stdout);
     const defaultUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run");
     assert.equal(defaultUpgrade.status, 0, defaultUpgrade.stdout + defaultUpgrade.stderr);
@@ -6470,7 +6240,7 @@ assert.equal((await other).status, 0);
     const repo = path.join(scratch({}), "repo");
     const remote = path.join(path.dirname(repo), "origin.git");
     const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|CODEX_|GEMINI|AI_AGENT|GIT_)|^npm_config_store[-_]dir$/i.test(name)));
-    Object.assign(env, { HOME: home, COREPACK_HOME, npm_config_store_dir: path.join(home, "pnpm-store"), CODEX_THREAD_ID: "thread-1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
+    Object.assign(env, { HOME: home, npm_config_store_dir: path.join(home, "pnpm-store"), CODEX_THREAD_ID: "thread-1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
     const git = (cwd: string, ...args: string[]) => {
       const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
       assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
@@ -6604,210 +6374,6 @@ assert.equal((await other).status, 0);
     for (const name of ["outer", "inner"]) for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees", name, file), twoHoursAgo, twoHoursAgo));
     const nested = JSON.parse(await vibestack(moved, "clean", "--apply", "--json"));
     assert.deepEqual([nested.worktrees.find((w: { path: string }) => path.basename(w.path) === "outer")?.class, fs.readFileSync(path.join(inner, "draft"), "utf8")], ["holds", "unsaved\n"], "a merged worktree that another worktree sits inside stays");
-  });
-
-  test("the hook link installs registers each git worktree add with who made it, as a config hook on git 2.54 or later and else a script only where none is, leaves another tool's hook where it is and names the line for it, runs the Vibestack the main worktree installed and never one that is not there, never fails git, asks an agent's session for a missing purpose with a command that needs no install, and uninstalls for good", { skip: process.platform === "win32" }, () => {
-    const cli = path.join(project, "vibestack/spec.ts");
-    const home = scratch({});
-    const repo = path.join(scratch({}), "repo");
-    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|CODEX_|GEMINI|GROK_|CURSOR_|FACTORY_|DROID_|AI_AGENT|GIT_)/i.test(name)));
-    Object.assign(env, { HOME: home, COREPACK_HOME, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
-    const run = (cwd: string, command: string, args: string[], extra: NodeJS.ProcessEnv = {}, input = "") => spawnSync(command, args, { cwd, env: { ...env, ...extra }, encoding: "utf8", input });
-    const git = (cwd: string, args: string[], extra?: NodeJS.ProcessEnv) => run(cwd, "git", args, extra).status;
-    const vibestack = (cwd: string, args: string[], extra?: NodeJS.ProcessEnv) => {
-      const r = run(cwd, process.execPath, [cli, ...args], extra);
-      assert.equal(r.status, 0, r.stdout + r.stderr);
-      return r.stdout;
-    };
-    const links = path.join(project, "vibestack/skill-links.ts");
-    const linksFrom = (module: string, call: string, extra?: NodeJS.ProcessEnv) => run(repo, process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(pathToFileURL(module).href)}); process.stdout.write(String(${call}))`], extra).stdout;
-    const link = (extra?: NodeJS.ProcessEnv, module = links) => linksFrom(module, "m.linkProjectAgents(process.cwd())", extra);
-    const doctorSays = (extra?: NodeJS.ProcessEnv) => linksFrom(links, "m.worktreeHookStatus(process.cwd())?.detail", extra);
-    const realGit = run(home, "sh", ["-c", "command -v git"]).stdout.trim();
-    const gitAs = (version: string): NodeJS.ProcessEnv => {
-      const bin = scratch({});
-      fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\n[ "$1" = version ] && { echo "git version ${version}"; exit 0; }\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
-      return { PATH: `${bin}${path.delimiter}${env.PATH}` };
-    };
-    const [before254, from254] = [gitAs("2.50.1"), gitAs("2.54.0")];
-    const [major, minor] = (/(\d+)\.(\d+)/.exec(run(home, "git", ["version"]).stdout) ?? []).slice(1).map(Number);
-    const configHooks = major > 2 || (major === 2 && minor >= 54);
-    const registered = /each `git worktree add` is registered/;
-    fs.mkdirSync(repo);
-    git(repo, ["init", "-q", "-b", "main"]);
-    git(repo, ["commit", "-q", "--allow-empty", "-m", "init"]);
-    const hooks = path.join(repo, ".git/hooks");
-    const launcher = path.join(repo, ".git/vibestack-hook");
-    const hookFiles = () => fs.readdirSync(hooks).filter((name) => name.startsWith("post-checkout")).sort();
-    const installed = path.join(repo, "node_modules/vibestack");
-    fs.mkdirSync(installed, { recursive: true });
-    fs.mkdirSync(path.join(installed, "dist"));
-    fs.copyFileSync(path.join(project, "package.json"), path.join(installed, "package.json"));
-    fs.writeFileSync(path.join(installed, "dist/spec.js"), '#!/usr/bin/env node\nimport "../vibestack/spec.ts";\n', { mode: 0o755 });
-    fs.symlinkSync(path.join(project, "vibestack"), path.join(installed, "vibestack"));
-    const log = path.join(home, "foreign.log");
-    const foreign = (line = "") => `#!/bin/sh\necho "$3" >> '${log}'\n${line}exit 3\n`;
-    fs.writeFileSync(path.join(hooks, "post-checkout"), foreign(), { mode: 0o755 });
-    assert.match(vibestack(repo, ["link"]), /vibestack-hook \(worktree hook launcher\)/);
-    assert.match(vibestack(repo, ["link"]), /already up to date/, "linking again changes nothing");
-    const working = read(".git/vibestack-hook", repo);
-    assert.ok(working.includes(`entry='${fs.realpathSync(repo)}/node_modules/vibestack/dist/spec.js'`), `the launcher runs the Vibestack the main worktree installed: ${working}`);
-    assert.deepEqual([hookFiles(), read(".git/hooks/post-checkout", repo)], [["post-checkout"], foreign()], "another tool's hook stays where it is, as it is");
-    if (!configHooks) {
-      const line = /or add `(.+)` to it$/.exec(doctorSays())?.[1];
-      assert.ok(line, doctorSays());
-      fs.writeFileSync(path.join(hooks, "post-checkout"), foreign(`${line}\n`));
-    }
-    assert.match(doctorSays(), registered);
-
-    const at = (name: string) => path.join(repo, ".claude/worktrees", name);
-    assert.equal(git(repo, ["worktree", "add", "-q", "-b", "feat", at("feat")], { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "s-1" }), 3, "the other hook's status stands");
-    assert.equal(fs.readFileSync(log, "utf8"), "1\n", "the other hook runs");
-    git(repo, ["worktree", "add", "-q", "--detach", path.join(repo, "../plain")]);
-    git(repo, ["worktree", "add", "-q", "-b", "grok", path.join(repo, "../grok")], { GROK_SESSION_ID: "g-1" });
-    const registry = () => JSON.parse(fs.readFileSync(path.join(repo, ".worktrees.json"), "utf8")).worktrees as Record<string, { branch?: string; purpose?: string; createdAt: string; createdBy: { agent: string; session?: string } }>;
-    const entry = (name: string) => Object.entries(registry()).find(([where]) => path.basename(where) === name)?.[1];
-    const made = () => Object.fromEntries(Object.entries(registry()).map(([where, { createdBy }]) => [path.basename(where), createdBy]));
-    assert.deepEqual(made(), { feat: { agent: "claude", session: "s-1" }, plain: { agent: "unknown" }, grok: { agent: "grok", session: "g-1" } });
-    assert.ok(Object.values(registry()).every(({ createdAt }) => Date.now() - Date.parse(createdAt) < 600_000), "each is registered as it is made");
-
-    const start = (cwd: string, host: string, input = "{}") => run(cwd, launcher, ["worktrees", "hook", "session-start", "--host", host], {}, input).stdout;
-    const asked = /^This worktree, .*feat on branch feat, has no purpose .* record what it is for: (.+) "<purpose>"$/.exec(start(at("feat"), "claude"))?.[1];
-    assert.ok(asked && !fs.existsSync(path.join(at("feat"), "node_modules")), start(at("feat"), "claude"));
-    assert.match(JSON.parse(start(at("feat"), "antigravity")).injectSteps[0].systemMessage.systemMessage, /has no purpose/);
-    start(path.join(repo, "../plain"), "codex", JSON.stringify({ session_id: "c-1" }));
-    assert.deepEqual(made().plain, { agent: "codex", session: "c-1" }, "a session started in a worktree nobody claimed records its agent");
-    fs.mkdirSync(path.join(at("feat"), "deep"));
-    const noted = run(path.join(at("feat"), "deep"), "sh", ["-c", `${asked} "prove the hook"`]);
-    assert.equal(noted.status, 0, `the command the hook asks for runs anywhere in a worktree with no install: ${noted.stderr}`);
-    assert.equal(entry("feat")?.purpose, "prove the hook");
-    const inside = run(path.join(at("feat"), "deep"), launcher, ["worktrees", "note", ".", "from inside"]);
-    assert.deepEqual([inside.status, entry("feat")?.purpose], [0, "from inside"], `\`note .\` names the worktree from anywhere inside it: ${inside.stderr}`);
-    assert.deepEqual([start(at("feat"), "claude"), start(at("feat"), "cursor"), start(repo, "claude")], ["", "{}", ""], "nothing to say once a purpose is recorded, or in the main worktree");
-    git(repo, ["worktree", "remove", "--force", at("feat")]);
-    git(repo, ["worktree", "add", "-q", "-b", "again", at("feat")], { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "s-2" });
-    assert.deepEqual(entry("feat"), { branch: "again", createdAt: entry("feat")?.createdAt, createdBy: { agent: "claude", session: "s-2" } }, "a worktree made again at the same path keeps nothing of the one before");
-    git(repo, ["worktree", "add", "-q", "--no-checkout", "-b", "late", path.join(repo, "../late")]);
-    for (const [where, branch] of [[at("feat"), "again"], [path.join(repo, "../late"), "late"]]) {
-      assert.equal(run(where, launcher, ["worktrees", "note", ".", "keep this"]).status, 0);
-      const kept = entry(path.basename(where));
-      git(where, ["switch", "-q", "--orphan", "unborn"]);
-      git(where, ["switch", "-q", branch]);
-      assert.deepEqual([entry(path.basename(where)), kept?.purpose], [kept, "keep this"], `a checkout out of an unborn branch, which git reports as it does a new worktree, leaves the entry of ${branch} as the hook or an adoption made it`);
-    }
-
-    const bundled = path.join(scratch({}), "bundle/skill-links.ts");
-    fs.mkdirSync(path.dirname(bundled));
-    fs.copyFileSync(links, bundled);
-    fs.rmSync(launcher);
-    link({}, bundled);
-    assert.equal(read(".git/vibestack-hook", repo), working, "a program that bundled the link writes the launcher for the installed Vibestack, never for itself");
-    fs.rmSync(installed, { recursive: true });
-    assert.match(doctorSays(), /vibestack-hook runs a Vibestack that is not there: run `vibestack link`/);
-    const lost = run(repo, "git", ["worktree", "add", "-q", "-b", "lost", at("lost")]);
-    assert.deepEqual([lost.status, lost.stderr, entry("lost")], [3, "", undefined], "a launcher whose Vibestack is gone fails nothing and says nothing");
-    const quiet = run(at("feat"), launcher, ["worktrees", "hook", "session-start", "--host", "cursor"], {}, "{}");
-    assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [0, "", ""], "nor does an agent's session start through it");
-    link({}, bundled);
-    assert.equal(read(".git/vibestack-hook", repo), working, "and with no Vibestack to name, the bundle leaves the launcher as it is");
-    link();
-    const own = read(".git/vibestack-hook", repo);
-    assert.ok(own.includes(`entry='${cli}'`), "the package's own link names itself where none is installed");
-    assert.match(doctorSays(), registered);
-    fs.mkdirSync(path.join(installed, "dist"), { recursive: true });
-    fs.writeFileSync(path.join(installed, "dist/spec.js"), "process.exit(1);\n");
-    assert.deepEqual([link(), read(".git/vibestack-hook", repo)], ["", own], "an installed Vibestack from before the hook is never named");
-    fs.writeFileSync(launcher, working);
-    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run `vibestack link`/);
-
-    assert.match(vibestack(repo, ["worktrees", "hook", "uninstall"]), /removed: .*vibestack-hook, vibestack\.worktreeHook=false/);
-    assert.deepEqual([hookFiles(), fs.existsSync(launcher)], [["post-checkout"], false]);
-    assert.match(vibestack(repo, ["link"]), /already up to date/, "a clone that uninstalled it gets no hook again");
-    assert.deepEqual([linksFrom(links, "m.linkAgentHooks(process.cwd(), () => {}).length"), fs.existsSync(path.join(repo, ".codex/hooks.json"))], ["0", false], "nor an agent's SessionStart hook from init or upgrade");
-    assert.match(doctorSays(), /^off \(vibestack\.worktreeHook=false\)/);
-    git(repo, ["config", "--unset", "vibestack.worktreeHook"]);
-    fs.rmSync(path.join(hooks, "post-checkout"));
-    link();
-    assert.match(doctorSays(), registered);
-    fs.writeFileSync(path.join(repo, ".worktrees.json"), "{");
-    assert.equal(git(repo, ["worktree", "add", "-q", "-b", "broken", at("broken")]), 0, "a registry it cannot read never fails git");
-    fs.rmSync(path.join(repo, ".worktrees.json"));
-
-    link(before254);
-    const script = read(".git/hooks/post-checkout", repo);
-    assert.deepEqual([hookFiles(), script.includes("# vibestack-worktrees-hook\n")], [["post-checkout"], true], "before git 2.54 the hook is a script, written where there is none");
-    assert.match(doctorSays(before254), registered);
-    const stale = script.replace(/^f=.*$/m, `"$(git rev-parse --git-common-dir)/vibestack-hook" post-checkout "$@"`);
-    const theirs = "echo mine\n";
-    fs.writeFileSync(path.join(hooks, "post-checkout"), stale + theirs);
-    assert.deepEqual([link(before254), link(before254), read(".git/hooks/post-checkout", repo)], ["post-checkout (worktree hook)", "", script + theirs], "a line the user adds to Vibestack's script stays when Vibestack's own is made current");
-    assert.match(link(from254), /post-checkout \(removed: the config hook runs in its place\)$/);
-    assert.equal(read(".git/hooks/post-checkout", repo), `#!/bin/sh\n${theirs}`, "and when the config hook takes its place");
-    git(repo, ["config", "--remove-section", "hook.vibestack-worktrees"]);
-    fs.writeFileSync(path.join(hooks, "post-checkout"), script + theirs);
-    assert.match(vibestack(repo, ["worktrees", "hook", "uninstall"], before254), /removed: post-checkout \(worktree hook\), vibestack-hook, vibestack\.worktreeHook=false/);
-    assert.equal(read(".git/hooks/post-checkout", repo), `#!/bin/sh\n${theirs}`, "and when the hook is uninstalled");
-    git(repo, ["config", "--unset", "vibestack.worktreeHook"]);
-    fs.rmSync(path.join(hooks, "post-checkout"));
-    link(before254);
-    const preCommit = `#!/bin/sh\n# File generated by pre-commit: https://pre-commit.com\n"$(dirname "$0")/post-checkout.legacy" "$@"\n`;
-    fs.renameSync(path.join(hooks, "post-checkout"), path.join(hooks, "post-checkout.legacy"));
-    fs.writeFileSync(path.join(hooks, "post-checkout"), preCommit, { mode: 0o755 });
-    assert.deepEqual([link(before254), doctorSays(before254).replace(registered, "registered")], ["", "registered"], "pre-commit runs the copy it keeps, so that one counts");
-    fs.writeFileSync(path.join(hooks, "post-checkout.legacy"), stale);
-    assert.match(doctorSays(before254), /^not installed: run `vibestack link`$/);
-    assert.equal(link(before254), "post-checkout.legacy (worktree hook)");
-    assert.deepEqual([hookFiles(), read(".git/hooks/post-checkout.legacy", repo), read(".git/hooks/post-checkout", repo)], [["post-checkout", "post-checkout.legacy"], script, preCommit], "an older copy is made current where it is, and no hook is moved");
-    fs.renameSync(path.join(hooks, "post-checkout.legacy"), path.join(hooks, "post-checkout.old"));
-    assert.deepEqual([link(before254), hookFiles()], ["", ["post-checkout", "post-checkout.old"]]);
-    assert.match(doctorSays(before254), /post-checkout is another tool's and git before 2\.54 runs no hook beside it: .*or add `.+` to it$/, "a backup no hook manager runs is not counted");
-    fs.renameSync(path.join(hooks, "post-checkout.old"), path.join(hooks, "post-checkout.legacy"));
-    fs.writeFileSync(path.join(hooks, "post-checkout.legacy"), stale);
-    fs.writeFileSync(path.join(hooks, "post-checkout"), foreign());
-    assert.deepEqual([link(before254), read(".git/hooks/post-checkout.legacy", repo)], ["", stale]);
-    assert.match(doctorSays(before254), /post-checkout is another tool's and git before 2\.54 runs no hook beside it/, "nor is the copy pre-commit kept, once a hook that does not run it is in front");
-    fs.writeFileSync(path.join(hooks, "post-checkout"), preCommit);
-    assert.equal(link(before254), "post-checkout.legacy (worktree hook)");
-
-    git(repo, ["config", "--remove-section", "hook.vibestack-worktrees"]);
-    assert.equal(link(from254), "hook.vibestack-worktrees (worktree hook),post-checkout.legacy (removed: the config hook runs in its place)");
-    assert.deepEqual([link(from254), hookFiles(), read(".git/hooks/post-checkout", repo), doctorSays(from254).replace(registered, "registered")], ["", ["post-checkout"], preCommit, "registered"], "from git 2.54 the hook is a config hook beside any script, and Vibestack's own script goes");
-    const command = run(repo, "git", ["config", "--get", "hook.vibestack-worktrees.command"]).stdout.trim();
-    const asGit254 = (cwd: string, extra?: NodeJS.ProcessEnv) => run(cwd, "sh", ["-c", `${command} "$@"`, command, "0".repeat(40), "HEAD", "1"], extra);
-    const codex = { CODEX_THREAD_ID: "c-2" };
-    git(repo, ["worktree", "add", "-q", "-b", "config", at("config")], codex);
-    const fired = asGit254(at("config"), codex);
-    assert.deepEqual([fired.status, fired.stdout + fired.stderr, made().config], [0, "", { agent: "codex", session: "c-2" }], "the config hook's command, run as git 2.54 runs it, registers the worktree");
-    fs.rmSync(launcher);
-    const gone = asGit254(at("config"));
-    assert.deepEqual([gone.status, gone.stdout + gone.stderr], [0, ""], "and with no launcher it fails nothing");
-    link(from254);
-    assert.match(vibestack(repo, ["worktrees", "hook", "uninstall"], from254), /removed: hook\.vibestack-worktrees, vibestack-hook, vibestack\.worktreeHook=false/);
-    assert.equal(git(repo, ["config", "--get", "hook.vibestack-worktrees.command"]), 1);
-
-    git(repo, ["config", "--unset", "vibestack.worktreeHook"]);
-    const tracked = `#!/bin/sh\nexit 0\n`;
-    fs.mkdirSync(path.join(repo, ".githooks"));
-    fs.writeFileSync(path.join(repo, ".githooks/post-checkout"), tracked, { mode: 0o755 });
-    git(repo, ["add", ".githooks"]);
-    git(repo, ["commit", "-qm", "hooks"]);
-    git(repo, ["config", "core.hooksPath", ".githooks"]);
-    link(before254);
-    const untouched = () => [fs.readdirSync(path.join(repo, ".githooks")), read(".githooks/post-checkout", repo), run(repo, "git", ["status", "--porcelain", "--", ".githooks"]).stdout];
-    assert.deepEqual(untouched(), [["post-checkout"], tracked, ""], "a tracked hooks directory is never touched");
-    assert.match(run(repo, process.execPath, [cli, "doctor"], before254).stdout, /worktree hook\s+core\.hooksPath is .*\.githooks and git before 2\.54 runs no hook beside it/);
-    const line = /or add `(.+)` to .*\.githooks\/post-checkout$/.exec(doctorSays(before254))?.[1];
-    fs.writeFileSync(path.join(repo, ".githooks/post-checkout"), `${tracked}${line}\n`);
-    assert.match(doctorSays(before254), registered, "the line doctor names, once added, is the hook");
-    git(repo, ["checkout", "-q", "--", ".githooks"]);
-    fs.mkdirSync(path.join(repo, ".husky/_"), { recursive: true });
-    git(repo, ["config", "core.hooksPath", ".husky/_"]);
-    assert.match(doctorSays(before254), /or add `.+` to .*\.husky\/post-checkout$/, "husky's own hooks are beside the directory git runs");
-    fs.writeFileSync(path.join(repo, ".husky/post-checkout"), `${line}\n`);
-    assert.match(doctorSays(before254), registered);
-    git(repo, ["config", "core.hooksPath", ".githooks"]);
-    assert.equal(link(from254), "hook.vibestack-worktrees (worktree hook)");
-    assert.deepEqual([untouched(), doctorSays(from254).replace(registered, "registered")], [[["post-checkout"], tracked, ""], "registered"]);
   });
 
   test("custom spec.dir accept/check round-trip with citations, -- separator for --timings, LPT flag validation, and watch no-loop on owner gen/", async () => {

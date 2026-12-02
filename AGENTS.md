@@ -37,20 +37,10 @@ The spec format, naming rules and everything the tools accept are in
 - **Just do it.** Use any available MCP tool within its permissions. Reversible
   work and authorized external actions (team chat, ticket updates, kicking off
   evals) proceed without asking for confirmation.
-- **Worktrees** → every worktree is listed in the git-ignored
-  `.worktrees.json` at the main worktree's root, whoever makes it: the git
-  hook `pnpm install` installs (via `vibestack/skill-links.ts`) records each
-  `git worktree add` with the agent that ran it, and
-  `node vibestack/spec.ts doctor` says if it is missing. Before parallel work
-  run `node vibestack/spec.ts worktrees` and reuse one that fits, or
-  `node vibestack/spec.ts worktrees add <name> --purpose "<what for>"`, or use
-  your agent's own command; never `/tmp` or a scratch directory. In any
-  worktree you did not make with `add`, record its purpose before anything
-  else, with the command your agent's SessionStart hook prints or, where it
-  prints none,
-  `"$(git rev-parse --path-format=absolute --git-common-dir)/vibestack-hook" worktrees note . "<purpose>"`:
-  neither needs an install there. After a merge and at the end of a session
-  run `node vibestack/spec.ts clean` and report what it can reclaim
+- **Worktrees** → make one with `node vibestack/spec.ts worktrees add <name>
+  --purpose <text>` or your agent's own command, never in `/tmp` or a scratch
+  directory; after a merge and at the end of a session run
+  `node vibestack/spec.ts clean` and report what it can reclaim
   ([`worktrees` skill](.agents/skills/worktrees/SKILL.md)).
 - **Vibe Studio and review links** → during development in a project with a
   `spec/` tree, check `.studio/serving.json` (`curl -sf <url>`). At the start
@@ -102,7 +92,7 @@ The spec format, naming rules and everything the tools accept are in
 The canonical skill files are committed in `.agents/skills/`, including
 `sync`, `shell`, `prove`, `design`, `make-a-prototype`, `alchemy`, `architect`,
 `bug-review`, `make-it-secure`, `make-it-faster`, `make-it-better`,
-`make-it-complete`, `worktrees`, `remote` and the [principles](#principles).
+`make-it-complete`, `worktrees` and the [principles](#principles).
 Edit them there. `pnpm install` (via `vibestack/skill-links.ts`) and `vibestack init`
 create project-relative skill links for Claude, Cursor, Muse, Grokbot and the
 other supported agents, and `CLAUDE.md` links to `AGENTS.md`. These generated
@@ -184,7 +174,6 @@ installed the tools has `README.md` in `node_modules/vibestack/`.
 | [`make-a-prototype` skill](.agents/skills/make-a-prototype/SKILL.md) | frontends and terminal UIs (TUIs): interactive HTML prototypes in `prototype/`, synced with specs and `prototype/.notes.json` feedback |
 | [`alchemy` skill](.agents/skills/alchemy/SKILL.md) | configuring `alchemy.run.ts`, running local `workerd` dev/tests (`pnpm dev:cf`, `pnpm test:deploy`), deploying to Cloudflare, or writing deployment CI workflows |
 | [`worktrees` skill](.agents/skills/worktrees/SKILL.md) | creating a worktree for parallel work, after a pull request merges, at the end of a session, and when the disk fills up |
-| [`remote` skill](.agents/skills/remote/SKILL.md) | setting up, configuring or debugging remote boxes: `vibestack-remote`, `vibestack.json` `remote`, `[remote]` lines and exit code 75, or an agent running in a cloud container |
 | [`bug-review` skill](.agents/skills/bug-review/SKILL.md) | finishing an app, feature or PR: parallel review for bugs, leaks, state/rendering issues, inefficiencies and smells past `pnpm check` |
 | [`make-it-secure` skill](.agents/skills/make-it-secure/SKILL.md) | before building a feature (Phase A threat and abuse modeling) and after building it (Phase B security and abuse audit of specs, shells, UI and deployments) |
 | [`make-it-faster` skill](.agents/skills/make-it-faster/SKILL.md) | after a major feature add or milestone: measured runtime, React rendering, Worker/DO, bundle size and build/check/test speedups |
@@ -246,8 +235,8 @@ Check each point before you write, and again after.
   props. This holds for the project's own code, tests, scripts and proof files;
   `vibestack/` and vendored checkouts are upstream's. In `packages/`,
   `pnpm lint:js` enforces it, with no effect hooks, timers or `console`. An
-  `eslint-disable` there names its rules, never `code/*`, `barrel/*`,
-  `machine/*` or `no-console`, and says why; any other inline config fails the lint.
+  `eslint-disable` there names its rules, never `code/*`, `barrel/*` or
+  `no-console`, and says why; any other inline config fails the lint.
 - **Scripts and tests.** Extend existing ones before adding; no new scripts.
   Delete code that becomes unused. Tests follow "Tests" below.
 - **Speed.** Keep checks and CI fast: a small change reruns only what it
@@ -428,13 +417,9 @@ How `pnpm check` runs them, in its `tests` stage:
   both from `check`. It runs `test/**/*.test.{ts,tsx,vibe}` in Node (a test
   that needs a DOM says `// @vitest-environment happy-dom`), and
   `*.browser.test.*` in Chromium, by `vitest run --project browser` (the
-  `test:browser` script). What the tests load from the built `dist/` of a
-  workspace package they depend on, Node loads as it does an installed
-  package: untransformed, so without `import.meta.env`. Before each run it
-  writes the
+  `test:browser` script). Before each run it writes the
   [generated property tests](CONTRIBUTING.md#which-test-for-what) of
-  every `src/**/*.schema.*` and `src/**/*.contract.*`, and of the Schemas
-  each `gen/<name>.effect.vibe` exports; a `src/` module that yields
+  every `src/**/*.schema.*` and `src/**/*.contract.*`; a module that yields
   none fails the run, with why. A package with no tests passes.
 - **Citations.** A test, or a shell file in `src/`, in VibeLang or
   TypeScript, names the story or rule it serves by its heading, on one line:

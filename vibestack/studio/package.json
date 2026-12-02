@@ -60,7 +60,6 @@
     "vibelang": "0.0.13",
     "vibelang-runtime": "0.0.13",
     "vibelang-vite": "0.0.13",
-    "vibestack": "workspace:*",
     "vite": "catalog:",
     "vitest": "catalog:"
   }
