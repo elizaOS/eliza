@@ -187,10 +187,25 @@ effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
   }
   if (state instanceof Rejected) return showing === undefined ? refusal(state.state, "OCCURRENCE_NOT_SHOWN")
     : refusal(state.state, "SNOOZE_UNCONFIRMED", "unknown")
+  let answered = state
+  if (answer.op === "unmute" && answered.definition === "DefinitionActive" && answered.occurrence === "OccurrencePending" && answered.shown) {
+    const taskId = record.shownTask?.occurrence === answered.occurrences ? record.shownTask.taskId
+      : (record.moreTaskIds?.length ?? 0) === 0 ? record.taskId : undefined
+    const presentation = taskId === undefined ? undefined
+      : Effect.try({ try: () => createReminderPresentation(record.title, record.title, "Routine"), catch: () => "unpresentable" }) catch () => undefined
+    if (taskId !== undefined && taskIdsOf(record).includes(taskId) && presentation !== undefined) {
+      const shown = stepRoutine(routineId, { type: "showOccurrence" }) catch () => undefined
+      if (shown !== undefined) {
+        answered = shown
+        const presented = try presentOnce({ taskId, kind: routineKind, roomId: undefined, presentation })
+        if (presented.kind === "delivered") scheduleRoutineNudges(routineId, record.title, shown.occurrences) catch () => undefined
+      }
+    }
+  }
   if (answer.op === "complete" || answer.op === "skip" || answer.op === "snooze") try noteOwnerAnswer()
   const kept = answer.op === "complete" ? { ...record, done: [...(record.done ?? []), try (try Facts).now()].slice(-doneLogLimit) } : record
   if (kept !== record) try keepRoutine(kept)
-  return { refused: false as const, routine: wireRoutine(kept, state) }
+  return { refused: false as const, routine: wireRoutine(kept, answered) }
 }
 
 export effect function followRoutineClock(zone: string, key: string) {

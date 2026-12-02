@@ -924,9 +924,16 @@ it.effect('A routine told to the assistant is added once, a change applies only 
     const refusedSnooze = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h13")
     const unchanged = seen.verbs.length === beforeSnooze
     const snoozed = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h14")
+    const muted = try changeRoutine({ op: "mute", target: "Brush teeth" }, "h15")
+    const mutedComplete = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h16")
+    const presentedBeforeUnmute = seen.presented.length
+    const unmuted = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h17")
+    const reshown = seen.presented.length === presentedBeforeUnmute + 1
+    const completedAfterUnmute = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h18")
     try equal({
       replies: replies.map((reply) => [reply.success, reply.text]), listed: listed.text,
       snooze: [refusedSnooze.success, refusedSnooze.text, unchanged, snoozed.success, snoozed.text, seen.verbs.at(-1)?.taskId === brush[1]?.taskId, seen.verbs.at(-1)?.verb],
+      mute: [muted.success, muted.text, mutedComplete.success, mutedComplete.text, unmuted.success, unmuted.text, reshown, completedAfterUnmute.success, completedAfterUnmute.text],
       timed: timed.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]),
       triggers: rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth").map((row) => row.trigger),
     }, {
@@ -940,6 +947,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       ],
       listed: '- "Stretch" (paused, afternoon (15:00) every day)',
       snooze: [false, '"Brush teeth" was not changed.', true, true, 'Snoozed "Brush teeth".', true, { tag: "SnoozeFor", minutes: 10 }],
+      mute: [true, 'Muted "Brush teeth".', false, '"Brush teeth" was not changed.', true, 'Unmuted "Brush teeth".', true, true, 'Marked done "Brush teeth".'],
     })
   }
 })
