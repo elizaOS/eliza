@@ -23,10 +23,14 @@ public enum AppGroupContainer {
         return defaultFallbackGroup
     }
 
+    package static var entitledRootURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)?
+            .appendingPathComponent("ElizaMemoryGraph", isDirectory: true)
+    }
+
     public static var sharedRootURL: URL {
         let fm = FileManager.default
-        if let containerURL = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
-            let root = containerURL.appendingPathComponent("ElizaMemoryGraph", isDirectory: true)
+        if let root = entitledRootURL {
             try? fm.createDirectory(at: root, withIntermediateDirectories: true)
             return root
         }
@@ -42,9 +46,13 @@ public enum AppGroupContainer {
     }
 
     public static var safariBridgeDirectoryURL: URL {
-        let dir = sharedRootURL.appendingPathComponent("SafariBridge", isDirectory: true)
+        let dir = safariBridgeDirectoryURL(in: sharedRootURL)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    package static func safariBridgeDirectoryURL(in root: URL) -> URL {
+        root.appendingPathComponent("SafariBridge", isDirectory: true)
     }
 
     public static var thumbnailsDirectoryURL: URL {

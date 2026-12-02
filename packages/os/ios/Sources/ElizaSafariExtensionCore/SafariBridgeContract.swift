@@ -88,6 +88,29 @@ enum SafariCapturePurpose: String {
     case passive, manual
 }
 
+enum SafariExtensionAccess {
+    static let policyFile = "safari_policy.json"
+
+    static func loadPolicy(in bridgeDirectory: URL?) -> SafariAllowlistPolicy? {
+        guard let bridgeDirectory else { return nil }
+        let files = FileManager.default
+        let url = bridgeDirectory.appendingPathComponent(policyFile)
+        do {
+            try files.createDirectory(at: bridgeDirectory, withIntermediateDirectories: true)
+            let attributes: [FileAttributeKey: Any]
+            do {
+                attributes = try files.attributesOfItem(atPath: url.path)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return SafariAllowlistPolicy()
+            }
+            guard attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
+            return try JSONDecoder().decode(SafariAllowlistPolicy.self, from: Data(contentsOf: url))
+        } catch {
+            return nil
+        }
+    }
+}
+
 public struct SafariAllowlistPolicy: Codable, Equatable, Sendable {
     public var passiveCaptureEnabled: Bool
     public var overlayPillEnabled: Bool
