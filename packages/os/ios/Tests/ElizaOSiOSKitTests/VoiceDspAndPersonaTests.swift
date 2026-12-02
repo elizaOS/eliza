@@ -451,11 +451,12 @@ final class VoiceDspAndPersonaTests: XCTestCase {
         // 2. Fallback to `direct-llm-api-key` when OpenAI LLM key is saved (no separate voice key!)
         let secrets = VoiceTestSecretStore()
         let rawOpenAiLlmKey = "sk-proj-shared-openai-llm-key-7788"
-        try secrets.writeSecret(rawOpenAiLlmKey, slot: ElizaSecureStoreCore.directLlmApiKeySlot)
-        ephemeralDefaults.set("openai", forKey: "eliza.directLlm.provider")
+        let session = VoiceDspMockURLProtocol.makeSession()
+        let llm = DirectLlmCoordinator(session: session, defaults: ephemeralDefaults, secretStore: secrets)
+        _ = try await llm.saveConfig(provider: .openai, apiKey: rawOpenAiLlmKey)
 
         let engine = OnDeviceVoiceEngine(
-            urlSession: VoiceDspMockURLProtocol.makeSession(),
+            urlSession: session,
             defaults: ephemeralDefaults,
             secretStore: secrets
         )
@@ -508,20 +509,50 @@ final class VoiceDspAndPersonaTests: XCTestCase {
         XCTAssertEqual(reqs[0].bodyJSON()?["response_format"] as? String, "wav")
 
         // 3. Safety: Cerebras LLM key in direct-llm-api-key must NEVER be misidentified as OpenAI TTS key!
-        try secrets.writeSecret("csk-cerebras-secret-12345678", slot: ElizaSecureStoreCore.directLlmApiKeySlot)
-        ephemeralDefaults.set("cerebras", forKey: "eliza.directLlm.provider")
+        _ = try await llm.saveConfig(provider: .cerebras, apiKey: "fixture-opaque-llm-credential")
         let nonOpenAiCfg = engine.getVoiceConfig()
         XCTAssertFalse(nonOpenAiCfg.openAiFallbackKeyAvailable)
         XCTAssertEqual(nonOpenAiCfg.provider, "apple")
 
-        try secrets.writeSecret("sk-proj-openai-voice-only-5566", slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
-        let autoCfg = try engine.saveVoiceConfig(preferredProvider: "auto")
+        _ = try await llm.saveConfig(provider: .openai)
+        XCTAssertFalse(engine.getVoiceConfig().openAiFallbackKeyAvailable)
+        _ = try await llm.saveConfig(baseUrl: "https://proxy.example.test/v1", apiKey: "fixture-compatible-service-key")
+        XCTAssertFalse(engine.getVoiceConfig().openAiFallbackKeyAvailable)
+        _ = try await llm.saveConfig(baseUrl: DirectLlmProvider.openai.defaultBaseUrl)
+        XCTAssertFalse(engine.getVoiceConfig().openAiFallbackKeyAvailable)
+
+        let autoCfg = try engine.saveVoiceConfig(apiKey: "sk-proj-openai-voice-only-5566", preferredProvider: "auto")
         XCTAssertEqual(autoCfg.provider, "openai")
 
-        try secrets.writeSecret("sk_car_cartesia-only-key-4321", slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+        _ = try engine.saveVoiceConfig(apiKey: "sk_car_cartesia-only-key-4321")
         let cartesiaKeyCfg = try engine.saveVoiceConfig(preferredProvider: "openai")
         XCTAssertEqual(cartesiaKeyCfg.provider, "apple")
         XCTAssertFalse(cartesiaKeyCfg.configured)
+
+        let savedOpaque = try engine.saveVoiceConfig(apiKey: "fixture-opaque-voice-credential", preferredProvider: "cartesia")
+        XCTAssertEqual(savedOpaque.provider, "cartesia")
+        let reopened = OnDeviceVoiceEngine(urlSession: session, defaults: ephemeralDefaults, secretStore: secrets)
+        let switched = try reopened.saveVoiceConfig(preferredProvider: "openai")
+        XCTAssertEqual(switched.provider, "apple")
+        XCTAssertFalse(switched.configured)
+        XCTAssertEqual(switched.maskedKey, "")
+        XCTAssertEqual(try reopened.saveVoiceConfig(preferredProvider: "cartesia").provider, "cartesia")
+        let cleared = try reopened.saveVoiceConfig(clearKey: true)
+        XCTAssertFalse(cleared.configured)
+        XCTAssertNil(try secrets.readSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot))
+
+        let legacyVoice = "legacy-untagged-voice-credential"
+        try secrets.writeSecret(legacyVoice, slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+        try secrets.writeSecret(rawOpenAiLlmKey, slot: ElizaSecureStoreCore.directLlmApiKeySlot)
+        XCTAssertThrowsError(try reopened.saveVoiceConfig(apiKey: legacyVoice, preferredProvider: "auto"))
+        let dormantLlm = await llm.getConfig()
+        XCTAssertFalse(dormantLlm.configured)
+        let dormant = try reopened.saveVoiceConfig(enabled: true, preferredProvider: "openai")
+        XCTAssertFalse(dormant.configured)
+        XCTAssertFalse(dormant.openAiFallbackKeyAvailable)
+        XCTAssertEqual(try secrets.readSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot), legacyVoice)
+        XCTAssertEqual(try secrets.readSecret(slot: ElizaSecureStoreCore.directLlmApiKeySlot), rawOpenAiLlmKey)
+        XCTAssertEqual(try reopened.saveVoiceConfig(apiKey: legacyVoice).provider, "openai")
     }
 
     // MARK: - 4. Chunked Fast Synthesis, Apple Voice Quality, Silero VAD & STT 1110 Recovery

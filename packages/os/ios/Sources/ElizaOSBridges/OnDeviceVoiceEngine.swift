@@ -305,6 +305,34 @@ public enum VoiceProviderKind: String, Codable, Sendable, CaseIterable, Equatabl
     }
 }
 
+private enum DirectVoiceKeyBinding: String, Codable {
+    case cartesia
+    case openai
+
+    init?(preference: VoiceProviderKind, key: String) {
+        let cartesiaStyle = key.hasPrefix("sk_car_")
+        let openAiStyle = key.hasPrefix("sk-") && !key.hasPrefix("sk-ant-") && !key.hasPrefix("sk-or-")
+        switch preference {
+        case .cartesia:
+            guard !openAiStyle else { return nil }
+            self = .cartesia
+        case .openai:
+            guard !cartesiaStyle else { return nil }
+            self = .openai
+        case .auto, .localNeural, .apple:
+            if cartesiaStyle { self = .cartesia }
+            else if key.hasPrefix("sk-proj-") { self = .openai }
+            else { return nil }
+        }
+    }
+}
+
+private enum DirectVoiceKeyError: LocalizedError {
+    case providerRequired
+
+    var errorDescription: String? { "Select the provider for the voice API key." }
+}
+
 private final class LockedLocalNeuralVoiceRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var ttsProvider: (any LocalNeuralTTSProvider)?
@@ -607,7 +635,6 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         static let openAiModelId = "eliza.directVoice.openAiModelId"
         static let openAiVoiceId = "eliza.directVoice.openAiVoiceId"
         static let localNeuralVoiceId = "eliza.directVoice.localNeuralVoiceId"
-        static let directLlmProvider = "eliza.directLlm.provider"
     }
 
     // MARK: - Plug-In Local Neural TTS / Silero VAD / Modern Speech Registration
@@ -910,7 +937,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         let localDownloaded = localStatus?.downloaded ?? false
         let localEngine = localProvider?.engineIdentifier ?? localStatus?.engineName ?? ""
 
-        let rawVoiceKey = loadStoredVoiceApiKey()
+        let rawVoiceKey = storedVoiceCredential()?.key
         let openAiFallbackKey = loadFallbackOpenAiLlmApiKey()
         let openAiFallbackAvailable = openAiFallbackKey != nil
         let resolvedBackend = resolveActiveTtsBackend()
@@ -942,13 +969,13 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             if preferred == .openai {
                 effectiveModelId = openAiModelId
                 effectiveVoiceId = openAiVoiceId
-                let candidateKey = loadStoredOpenAiVoiceApiKey() ?? openAiFallbackKey
+                let candidateKey = storedVoiceKey(for: .openai) ?? openAiFallbackKey
                 effectiveConfigured = candidateKey != nil
                 effectiveMaskedKey = DirectKeySecurity.maskApiKey(candidateKey)
             } else {
                 effectiveModelId = cartesiaModelId
                 effectiveVoiceId = cartesiaVoiceId
-                let cartesiaKey = loadStoredCartesiaVoiceApiKey()
+                let cartesiaKey = storedVoiceKey(for: .cartesia)
                 effectiveConfigured = cartesiaKey != nil
                 effectiveMaskedKey = DirectKeySecurity.maskApiKey(cartesiaKey)
             }
@@ -1001,17 +1028,21 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             }
         }
 
+        let savedPreference = VoiceProviderKind.parse(voiceDefaults.string(forKey: VoiceDefaultsKey.preferredProvider)) ?? .auto
+        let resolvedPreference = preferredProvider.map { VoiceProviderKind.parse($0) ?? .auto } ?? savedPreference
         if clearKey {
             try secretStore.removeSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
         } else if let validatedNewKey {
-            try secretStore.writeSecret(validatedNewKey, slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+            guard let binding = DirectVoiceKeyBinding(preference: resolvedPreference, key: validatedNewKey) else {
+                if resolvedPreference == .cartesia || resolvedPreference == .openai { throw DirectLlmError.invalidApiKey }
+                throw DirectVoiceKeyError.providerRequired
+            }
+            try NativeDirectKey(binding: binding, key: validatedNewKey)
+                .write(to: secretStore, slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
         }
 
-        var resolvedPreference = VoiceProviderKind.parse(voiceDefaults.string(forKey: VoiceDefaultsKey.preferredProvider)) ?? .auto
-        if let preferredProvider {
-            let parsed = VoiceProviderKind.parse(preferredProvider) ?? .auto
-            resolvedPreference = parsed
-            voiceDefaults.set(parsed.rawValue, forKey: VoiceDefaultsKey.preferredProvider)
+        if preferredProvider != nil {
+            voiceDefaults.set(resolvedPreference.rawValue, forKey: VoiceDefaultsKey.preferredProvider)
         }
 
         if let highFidelityPlayback {
@@ -1061,59 +1092,21 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         return snapshot
     }
 
-    private func loadStoredVoiceApiKey() -> String? {
-        guard let raw = try? secretStore.readSecret(slot: ElizaSecureStoreCore.directVoiceApiKeySlot) else {
-            return nil
-        }
-        return DirectKeySecurity.validateApiKey(raw)
+    private func storedVoiceCredential() -> NativeDirectKey<DirectVoiceKeyBinding>? {
+        NativeDirectKey.read(from: secretStore, slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
     }
 
-    nonisolated static func isOpenAiStyleKey(_ key: String) -> Bool {
-        key.hasPrefix("sk-") && !key.hasPrefix("sk-ant-") && !key.hasPrefix("sk-or-")
-    }
-
-    nonisolated static func isCartesiaStyleKey(_ key: String) -> Bool {
-        key.hasPrefix("sk_car_")
-    }
-
-    private func loadStoredOpenAiVoiceApiKey() -> String? {
-        guard let key = loadStoredVoiceApiKey(), !Self.isCartesiaStyleKey(key) else {
-            return nil
-        }
-        return key
-    }
-
-    private func loadStoredCartesiaVoiceApiKey() -> String? {
-        guard let key = loadStoredVoiceApiKey(), !Self.isOpenAiStyleKey(key) else {
-            return nil
-        }
-        return key
+    private func storedVoiceKey(for binding: DirectVoiceKeyBinding) -> String? {
+        let record = storedVoiceCredential()
+        return record?.binding == binding ? record?.key : nil
     }
 
     private func loadFallbackOpenAiLlmApiKey() -> String? {
-        guard let raw = try? secretStore.readSecret(slot: ElizaSecureStoreCore.directLlmApiKeySlot),
-              let valid = DirectKeySecurity.validateApiKey(raw) else {
-            return nil
-        }
-        let llmProvider = (voiceDefaults.string(forKey: VoiceDefaultsKey.directLlmProvider) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        if llmProvider == DirectLlmProvider.openai.rawValue {
-            return valid
-        }
-        // Only treat an unlabelled LLM key as OpenAI if it has an OpenAI prefix (never Cerebras/Anthropic/OpenRouter/Cartesia).
-        if llmProvider.isEmpty
-            && valid.hasPrefix("sk-")
-            && !valid.hasPrefix("sk-ant-")
-            && !valid.hasPrefix("sk-or-")
-            && !valid.hasPrefix("sk_car_") {
-            return valid
-        }
-        return nil
+        DirectLlmCoordinator.openAiVoiceFallback(defaults: voiceDefaults, secretStore: secretStore)
     }
 
     private func resolveOpenAiTtsCredentials() -> (apiKey: String, modelId: String, voiceId: String)? {
-        let key = loadStoredOpenAiVoiceApiKey() ?? loadFallbackOpenAiLlmApiKey()
+        let key = storedVoiceKey(for: .openai) ?? loadFallbackOpenAiLlmApiKey()
         guard let apiKey = key else { return nil }
         let storedModel = (voiceDefaults.string(forKey: VoiceDefaultsKey.openAiModelId) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1128,7 +1121,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         if requireEnabled && !voiceDefaults.bool(forKey: VoiceDefaultsKey.enabled) {
             return nil
         }
-        guard let apiKey = loadStoredCartesiaVoiceApiKey() else {
+        guard let apiKey = storedVoiceKey(for: .cartesia) else {
             return nil
         }
         let storedModel = (voiceDefaults.string(forKey: VoiceDefaultsKey.modelId) ?? "")
