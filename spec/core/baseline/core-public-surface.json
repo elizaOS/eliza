@@ -3949,18 +3949,6 @@
           ]
         },
         {
-          "name": "applyBackgroundInferenceBudget",
-          "typeOnly": false,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/inference-priority-gate.ts",
-              "line": 53,
-              "kind": "FunctionDeclaration",
-              "signature": "(args: { prompt: string; maxTokens: number | undefined; }, _budget: BackgroundInferenceBudget): { prompt: string; maxTokens: number | undefined; clamped: string[]; }"
-            }
-          ]
-        },
-        {
           "name": "ApplyCompleteMembershipSnapshotCommand",
           "typeOnly": true,
           "declarations": [
@@ -5076,18 +5064,6 @@
               "line": 141,
               "kind": "InterfaceDeclaration",
               "signature": "export interface BackgroundApplyPayload extends Record<string, unknown> { op: BackgroundApplyOp; /** \"shader\" (color field), \"image\" (cover image), or \"glsl\" (programmable shader). */ mode?: \"shader\" | \"image\" | \"glsl\"; /** 6-digit hex for shader/glsl mode. */ color?: string; /** Same-origin image URL (`/api/media/...`) for image mode. */ imageUrl?: string; /** Named GLSL preset id; the renderer resolves this to source. */ presetId?: string; /** Uniform patch for glsl mode. */ uniforms?: BackgroundShaderUniformPatch; /** * Named curated-catalog entry id/label the agent selected (\"misty-forest\"). * The renderer resolves it against the shared background catalog to a config * (color / vetted image URL / named GLSL preset). Like `presetId`, this NEVER * carries GLSL source or an arbitrary URL — an unknown name is ignored, so a * crafted payload can't wedge or escape the background. */ catalogId?: string; }"
-            }
-          ]
-        },
-        {
-          "name": "BackgroundInferenceBudget",
-          "typeOnly": true,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/inference-priority-gate.ts",
-              "line": 30,
-              "kind": "InterfaceDeclaration",
-              "signature": "export interface BackgroundInferenceBudget { /** Bounded gate wait before the background request fails without running. */ lockWaitMs: number; }"
             }
           ]
         },
@@ -19841,30 +19817,6 @@
               "line": 96,
               "kind": "InterfaceDeclaration",
               "signature": "export interface InferencePriorityGateSnapshot { held: boolean; holderPriority: LocalInferencePriority | null; holderLabel: string | null; holderHeldMs: number; interactiveWaiting: number; backgroundWaiting: number; }"
-            }
-          ]
-        },
-        {
-          "name": "InferenceRamClass",
-          "typeOnly": true,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/inference-priority-gate.ts",
-              "line": 12,
-              "kind": "TypeAliasDeclaration",
-              "signature": "export type InferenceRamClass = \"constrained\" | \"standard\";"
-            }
-          ]
-        },
-        {
-          "name": "inferenceRamClassFromEnv",
-          "typeOnly": false,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/inference-priority-gate.ts",
-              "line": 18,
-              "kind": "FunctionDeclaration",
-              "signature": "(env?: NodeJS.ProcessEnv): InferenceRamClass | null"
             }
           ]
         },
@@ -36030,18 +35982,6 @@
               "line": 122,
               "kind": "FunctionDeclaration",
               "signature": "(subject: DisclosureSubject, audience: TrustedDeliveryAudience, resolveViewer: (entityId: UUID) => DisclosureLevel): AudienceAdmission"
-            }
-          ]
-        },
-        {
-          "name": "resolveBackgroundInferenceBudget",
-          "typeOnly": false,
-          "declarations": [
-            {
-              "path": "packages/core/src/utils/inference-priority-gate.ts",
-              "line": 44,
-              "kind": "FunctionDeclaration",
-              "signature": "(ramClass: InferenceRamClass): BackgroundInferenceBudget"
             }
           ]
         },
@@ -81791,9 +81731,9 @@
     },
     {
       "path": "packages/core/src/catalog/generated.json",
-      "bytes": 127172,
-      "lines": 4482,
-      "sha256": "dc6c33548e7db99a40686ead1a09bf905b3fc9a3b6194f8ca43299eb282d7e09",
+      "bytes": 124523,
+      "lines": 4406,
+      "sha256": "7ec18d5c8e0ff9c38ceb99a49d1225d8490c248e7ade0c720d42ae2ee3f99b34",
       "category": "source"
     },
     {
@@ -222608,6 +222548,88 @@
               "line": 69,
               "kind": "FunctionDeclaration",
               "signature": "(text: string, maxChars?: number): string"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "v4InferenceRamClassRetirement": {
+    "specification": "spec/core/inferenceGate.md",
+    "decision": "v4-one-local-inference-lane",
+    "reason": "Retired v4 RAM-class background inference budget helpers and their ELIZA_INFERENCE_RAM_CLASS flag (#40960): the local model lane has one queue policy, applyBackgroundInferenceBudget was a no-op, and no current source calls the helpers.",
+    "historicalExports": [
+      {
+        "entry": ".",
+        "export": {
+          "name": "applyBackgroundInferenceBudget",
+          "typeOnly": false,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/inference-priority-gate.ts",
+              "line": 53,
+              "kind": "FunctionDeclaration",
+              "signature": "(args: { prompt: string; maxTokens: number | undefined; }, _budget: BackgroundInferenceBudget): { prompt: string; maxTokens: number | undefined; clamped: string[]; }"
+            }
+          ]
+        }
+      },
+      {
+        "entry": ".",
+        "export": {
+          "name": "BackgroundInferenceBudget",
+          "typeOnly": true,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/inference-priority-gate.ts",
+              "line": 30,
+              "kind": "InterfaceDeclaration",
+              "signature": "export interface BackgroundInferenceBudget { /** Bounded gate wait before the background request fails without running. */ lockWaitMs: number; }"
+            }
+          ]
+        }
+      },
+      {
+        "entry": ".",
+        "export": {
+          "name": "InferenceRamClass",
+          "typeOnly": true,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/inference-priority-gate.ts",
+              "line": 12,
+              "kind": "TypeAliasDeclaration",
+              "signature": "export type InferenceRamClass = \"constrained\" | \"standard\";"
+            }
+          ]
+        }
+      },
+      {
+        "entry": ".",
+        "export": {
+          "name": "inferenceRamClassFromEnv",
+          "typeOnly": false,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/inference-priority-gate.ts",
+              "line": 18,
+              "kind": "FunctionDeclaration",
+              "signature": "(env?: NodeJS.ProcessEnv): InferenceRamClass | null"
+            }
+          ]
+        }
+      },
+      {
+        "entry": ".",
+        "export": {
+          "name": "resolveBackgroundInferenceBudget",
+          "typeOnly": false,
+          "declarations": [
+            {
+              "path": "packages/core/src/utils/inference-priority-gate.ts",
+              "line": 44,
+              "kind": "FunctionDeclaration",
+              "signature": "(ramClass: InferenceRamClass): BackgroundInferenceBudget"
             }
           ]
         }

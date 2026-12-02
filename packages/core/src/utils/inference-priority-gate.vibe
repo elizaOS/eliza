@@ -1,34 +1,7 @@
 // spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"; spec/core/inferenceGate.md, "Native inference starts only for lane owners"; spec/core/inferenceGate.md, "Handoff prunes the examined background prefix only"; spec/core/inferenceGate.md, "Queued timeout and signal callbacks release only their own attachment"
 import type { LocalInferencePriority } from "../types/model.vibe"
 import { asLegacy, foreign, runDetached } from "../edge.vibe"
-import { processEnv } from "./environment.vibe"
 import { unrefSleep, whenAborted } from "./retry.vibe"
-
-export type InferenceRamClass = "constrained" | "standard"
-
-export function inferenceRamClassFromEnv(env: NodeJS.ProcessEnv = processEnv()): InferenceRamClass | null {
-  const raw = env.ELIZA_INFERENCE_RAM_CLASS?.trim().toLowerCase()
-  return raw === "constrained" || raw === "standard" ? raw : null
-}
-
-export interface BackgroundInferenceBudget {
-  lockWaitMs: number
-}
-
-const CONSTRAINED_BACKGROUND_BUDGET: BackgroundInferenceBudget = { lockWaitMs: 120_000 }
-
-const STANDARD_BACKGROUND_BUDGET: BackgroundInferenceBudget = { lockWaitMs: 300_000 }
-
-export function resolveBackgroundInferenceBudget(ramClass: InferenceRamClass): BackgroundInferenceBudget {
-  return ramClass === "constrained" ? CONSTRAINED_BACKGROUND_BUDGET : STANDARD_BACKGROUND_BUDGET
-}
-
-export function applyBackgroundInferenceBudget(
-  args: { prompt: string; maxTokens: number | undefined },
-  _budget: BackgroundInferenceBudget,
-): { prompt: string; maxTokens: number | undefined; clamped: string[] } {
-  return { prompt: args.prompt, maxTokens: args.maxTokens, clamped: [] }
-}
 
 export class InferenceBackgroundWaitTimeoutError extends Data.TaggedError("InferenceBackgroundWaitTimeoutError")<{
   readonly code: "INFERENCE_BACKGROUND_WAIT_TIMEOUT"

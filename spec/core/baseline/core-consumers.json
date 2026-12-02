@@ -86941,7 +86941,12 @@
         }
       ],
       "text": "import { type AudioStreamResult, applyBackgroundInferenceBudget, createPreparedModelRequestGuard, ElizaError, EventType, type GenerateTextParams, getInferencePriorityGate, type IAgentRuntime, type ImageDescriptionParams, type ImageDescriptionResult, type ImageGenerationParams, type ImageGenerationResult, inferenceRamClassFromEnv, logger, ModelType, type PiiScrubParams, type PiiScrubResult, resolveBackgroundInferenceBudget, type TextEmbeddingParams, type TextToSpeechParams, type TranscriptionParams, } from \"@elizaos/core\";",
-      "v4Package": "localInference"
+      "v4Package": "localInference",
+      "v4RetiredNames": [
+        "applyBackgroundInferenceBudget",
+        "inferenceRamClassFromEnv",
+        "resolveBackgroundInferenceBudget"
+      ]
     },
     {
       "file": "plugins/plugin-local-inference/src/routes/compat-helpers.ts",
@@ -87709,7 +87714,12 @@
         }
       ],
       "text": "import { type AgentRuntime, applyBackgroundInferenceBudget, BGE_SMALL_VECTOR_SPACE, canonicalPromptForModelCall, ElizaError, fetchRemoteMedia, type GenerateTextParams, getInferencePriorityGate, getInferenceTimer, getTrajectoryContext, type IAgentRuntime, type ImageDescriptionParams, type ImageDescriptionResult, identifyEmbeddingVector, inferenceRamClassFromEnv, logger, type MobileDeviceBridgeService, ModelType, resolveBackgroundInferenceBudget, ServiceType, type TextEmbeddingParams, type TextToSpeechParams, type TranscriptionParams, timeInferenceSpan, type UUID, } from \"@elizaos/core\";",
-      "v4Package": "localInference"
+      "v4Package": "localInference",
+      "v4RetiredNames": [
+        "applyBackgroundInferenceBudget",
+        "inferenceRamClassFromEnv",
+        "resolveBackgroundInferenceBudget"
+      ]
     },
     {
       "file": "plugins/plugin-local-inference/src/runtime/speaker-name-inference.ts",
@@ -123766,7 +123776,6 @@
         "BaseMetadata",
         "BatchProcessor",
         "BlockStreamingCoalesceConfig",
-        "BoundRequestOperationError",
         "CANONICAL_MESSAGE_TARGET_KINDS",
         "CANONICAL_ROLE_RANK",
         "CANONICAL_SUBACTION_KEY",
@@ -124186,12 +124195,9 @@
         "ModelType",
         "ModelTypeName",
         "NATIVE_NOTIFICATION_PAGE_LIMIT",
-        "NOTES_REQUEST_OPERATIONS",
         "NOTIFICATION_STREAM",
         "NativeNotificationQuery",
         "NoModelProviderConfiguredError",
-        "NotesRequestInterpretation",
-        "NotesRequestOperation",
         "NotificationCategory",
         "NotificationInboxSnapshot",
         "NotificationInput",
@@ -124351,8 +124357,6 @@
         "ReplyEffectStatus",
         "ReportIncompleteMembershipSnapshotCommand",
         "ReportedError",
-        "RequestOperationClassification",
-        "RequestOperationIssuer",
         "ResearchAnnotation",
         "ResearchCodeInterpreterCall",
         "ResearchFileSearchCall",
@@ -124655,14 +124659,9 @@
         "authorizeMessageContentRead",
         "authorizeOwnerExclusiveDisclosure",
         "basicEmailValid",
-        "beginRequestOperationAttempt",
-        "beginRequestOperationIssuer",
         "beginTrustedDeliveryAudienceTurn",
         "bindEffectDelivery",
         "bindIncomingMessagePersistence",
-        "bindRequestOperationProjection",
-        "bindRequestOperationResult",
-        "bindTaskExtractionContext",
         "boundProviderRetryAfterMs",
         "bridgeActionCompletedToStreams",
         "bridgeActionStartedToStreams",
@@ -124705,7 +124704,6 @@
         "canonicalPromptForModelCall",
         "captureToolStageIO",
         "channelPluginMap",
-        "checkBoundNotesOperation",
         "checkSenderPrivateAccess",
         "checkSenderRole",
         "chunkMarkdownText",
@@ -124719,7 +124717,6 @@
         "collectKeywordTermMatches",
         "collectMessageContentSegmentIds",
         "collectPreparedKeywordTermMatches",
-        "commitNotesRequestRestriction",
         "compactHistoricalReceiptSegments",
         "compareMemoryIds",
         "completionContextSources",
@@ -124734,9 +124731,7 @@
         "containsToolCallShapedMarkup",
         "conversationClientUserMemoryId",
         "conversationMessagesHeader",
-        "copyBoundOperationDenial",
         "copyEmbeddingVectorSpace",
-        "copyRequestOperationResult",
         "createCharacter",
         "createConnectorInteractionCapabilityProfile",
         "createContextObject",
@@ -124830,8 +124825,6 @@
         "getActiveRoutingContexts",
         "getActiveRoutingContextsForTurn",
         "getAnthropicAccountPoolBridge",
-        "getBoundOperationDenialAttempt",
-        "getBoundOperationDenialOperation",
         "getCapabilityRouter",
         "getClientChatRooms",
         "getConfiguredOwnerEntityIds",
@@ -124864,7 +124857,6 @@
         "getProvidedApiToken",
         "getRecentMessagesData",
         "getRelatedEntityIds",
-        "getRequestOperationIssuer",
         "getSalt",
         "getSessionProviders",
         "getStreamingContext",
@@ -124929,7 +124921,6 @@
         "isLoopbackBindHost",
         "isLoopbackHost",
         "isLoopbackRemoteAddress",
-        "isMatchingNotesMutationCompletion",
         "isMessageMetadata",
         "isMissedScheduledOccurrence",
         "isModelOutputLimitFinishReason",
@@ -124967,7 +124958,6 @@
         "isTrustedLocalRequest",
         "isTruthyEnvValue",
         "isValidRegistryPackageName",
-        "isVerifiedOutsideRequestDenial",
         "isWildcardBindHost",
         "listSubactionsFromParameters",
         "loadRegistry",
@@ -125012,7 +125002,6 @@
         "normalizeHostLike",
         "normalizeIpForPolicy",
         "normalizeKeywordMatchText",
-        "normalizeNotesRequestInterpretation",
         "normalizePairingPageOptions",
         "normalizePromptSegments",
         "normalizeProviderUsage",
@@ -125093,16 +125082,11 @@
         "readEnvBool",
         "readJsonFile",
         "readMessageContentProjection",
-        "readNotesMutationCompletion",
         "readProviderRateLimit",
         "readReminderPresentation",
         "readResponseWithLimit",
         "readSubaction",
         "readSystemNotice",
-        "readTaskExtractionContext",
-        "readTaskExtractionNotesRestriction",
-        "readTaskExtractionRequestIntents",
-        "readTaskExtractionUserSources",
         "readWorkspaceDeltaReceipt",
         "recentConversationTexts",
         "recentConversationTextsFromState",
@@ -125249,7 +125233,6 @@
         "tagsRequireEffectReceipts",
         "textFromChatMessageContent",
         "textIncludesKeywordTerm",
-        "textStatesExplicitRecurrence",
         "timeInferenceSpan",
         "toElizaError",
         "toMultilineText",
@@ -125262,8 +125245,6 @@
         "truncateWellFormed",
         "trustedDeliveryAudienceIsBoundToRuntime",
         "trustedLocalMediaUrl",
-        "ttsDebug",
-        "ttsDebugTextPreview",
         "unsaltWorldSettings",
         "unwrapUserMessageText",
         "unwrapUserMessageTextForDetection",
@@ -125445,14 +125426,12 @@
         "resolveRetainableAgentBackupBytes",
         "sameTaskOwner",
         "sanitizeSpeechText",
-        "selectUserAuthorizedRecurrence",
         "setAnthropicAccountPoolBridge",
         "setCodingAgentSelectorBridge",
         "shouldIgnoreUnhandledRejection",
         "stableJsonString",
         "stableStringify",
         "summarizeTranscript",
-        "textStatesExplicitRecurrence",
         "toWellFormedUnicode",
         "transcriptCapturePrivacyState",
         "transcriptDurationMs",
@@ -126010,6 +125989,377 @@
             "registerDirectActionRoutingRule"
           ],
           "reason": "Retired v4 direct action route registry: a route matched the person's words to force actions, contexts or a fixed reply before the model; the model now chooses every call, and current source registers none. Original import facts remain in this row; every other name remains required."
+        }
+      ]
+    },
+    "requestIssuerRetirement": {
+      "specification": "spec/core/consumerContracts.md",
+      "decision": "v4-no-request-restriction-issuer",
+      "imports": [
+        {
+          "file": "plugins/plugin-assistant/src/runtime/planner-loop.ts",
+          "line": 1,
+          "module": "@elizaos/core",
+          "names": [
+            "bindRequestOperationProjection",
+            "bindRequestOperationResult",
+            "copyRequestOperationResult",
+            "getBoundOperationDenialAttempt",
+            "getBoundOperationDenialOperation",
+            "isMatchingNotesMutationCompletion",
+            "isVerifiedOutsideRequestDenial",
+            "readNotesMutationCompletion",
+            "copyBoundOperationDenial"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/runtime/sub-planner.ts",
+          "line": 1,
+          "module": "@elizaos/core",
+          "names": [
+            "bindRequestOperationProjection",
+            "copyRequestOperationResult",
+            "getRequestOperationIssuer"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/services/message/notes-request-issuer.test.ts",
+          "line": 2,
+          "module": "@elizaos/core",
+          "names": [
+            "beginRequestOperationAttempt",
+            "bindTaskExtractionContext",
+            "checkBoundNotesOperation",
+            "commitNotesRequestRestriction"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/services/message/notes-request-issuer.ts",
+          "line": 2,
+          "module": "@elizaos/core",
+          "names": [
+            "beginRequestOperationIssuer",
+            "NotesRequestInterpretation",
+            "RequestOperationClassification"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/services/message/pipeline.ts",
+          "line": 14,
+          "module": "@elizaos/core",
+          "names": [
+            "getRequestOperationIssuer"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/services/message/planned-tool.ts",
+          "line": 1,
+          "module": "@elizaos/core",
+          "names": [
+            "bindRequestOperationProjection",
+            "bindRequestOperationResult",
+            "copyRequestOperationResult",
+            "getBoundOperationDenialAttempt",
+            "getRequestOperationIssuer",
+            "copyBoundOperationDenial"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/services/message/planned-tool.ts",
+          "line": 30,
+          "module": "@elizaos/core",
+          "names": [
+            "bindTaskExtractionContext"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/services/message/stage1-decision.ts",
+          "line": 1,
+          "module": "@elizaos/core",
+          "names": [
+            "commitNotesRequestRestriction"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/src/services/message/stage1-output.ts",
+          "line": 1,
+          "module": "@elizaos/core",
+          "names": [
+            "normalizeNotesRequestInterpretation"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-assistant/test/device-actions.e2e.test.ts",
+          "line": 7,
+          "module": "@elizaos/core",
+          "names": [
+            "beginRequestOperationIssuer",
+            "bindTaskExtractionContext",
+            "commitNotesRequestRestriction"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-calendar/src/actions/create-event-authority.ts",
+          "line": 6,
+          "module": "@elizaos/core",
+          "names": [
+            "readTaskExtractionUserSources"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-calendar/test/calendar-explicit-year.pglite.test.ts",
+          "line": 6,
+          "module": "@elizaos/core",
+          "names": [
+            "bindTaskExtractionContext"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-calendar/test/eliza-calendar.pglite.test.ts",
+          "line": 23,
+          "module": "@elizaos/core",
+          "names": [
+            "bindTaskExtractionContext"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/__tests__/helpers/bound-notes-request.ts",
+          "line": 5,
+          "module": "@elizaos/core",
+          "names": [
+            "beginRequestOperationAttempt",
+            "beginRequestOperationIssuer",
+            "bindTaskExtractionContext",
+            "commitNotesRequestRestriction",
+            "NotesRequestOperation"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/__tests__/read-grounding.test.ts",
+          "line": 6,
+          "module": "@elizaos/core",
+          "names": [
+            "NotesRequestOperation"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/__tests__/request-effect.test.ts",
+          "line": 2,
+          "module": "@elizaos/core",
+          "names": [
+            "beginRequestOperationAttempt",
+            "beginRequestOperationIssuer",
+            "bindRequestOperationProjection",
+            "bindTaskExtractionContext",
+            "commitNotesRequestRestriction",
+            "copyRequestOperationResult",
+            "getRequestOperationIssuer",
+            "isMatchingNotesMutationCompletion",
+            "RequestOperationIssuer",
+            "readNotesMutationCompletion"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/__tests__/strict-provider-create.test.ts",
+          "line": 6,
+          "module": "@elizaos/core",
+          "names": [
+            "NotesRequestOperation"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/action.test.ts",
+          "line": 11,
+          "module": "@elizaos/core",
+          "names": [
+            "NotesRequestOperation"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/action.ts",
+          "line": 1,
+          "module": "@elizaos/core",
+          "names": [
+            "NOTES_REQUEST_OPERATIONS"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/request-effect-gate.ts",
+          "line": 2,
+          "module": "@elizaos/core",
+          "names": [
+            "BoundRequestOperationError",
+            "bindRequestOperationResult",
+            "checkBoundNotesOperation",
+            "NotesRequestOperation",
+            "readTaskExtractionNotesRestriction",
+            "copyBoundOperationDenial"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-notes/src/request-effect.ts",
+          "line": 2,
+          "module": "@elizaos/core",
+          "names": [
+            "NOTES_REQUEST_OPERATIONS",
+            "NotesRequestInterpretation",
+            "normalizeNotesRequestInterpretation",
+            "RequestOperationClassification"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-personal-assistant/src/actions/lib/extract-task-plan.ts",
+          "line": 19,
+          "module": "@elizaos/core",
+          "names": [
+            "readTaskExtractionContext"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-personal-assistant/src/actions/life.ts",
+          "line": 46,
+          "module": "@elizaos/core",
+          "names": [
+            "readTaskExtractionRequestIntents"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-personal-assistant/src/lifeops/domains/reminders-service.review-cursor.pglite.integration.test.ts",
+          "line": 2,
+          "module": "@elizaos/core",
+          "names": [
+            "bindTaskExtractionContext",
+            "readTaskExtractionRequestIntents"
+          ],
+          "reason": "Retired v4 Notes request restriction issuer and its task-extraction context: no current package binds a task-extraction context, begins an issuer or commits a Notes restriction, so every attempt, result binding and denial transfer was inert. Original import facts remain in this row; every other name remains required."
+        }
+      ]
+    },
+    "recurrenceMarkerRetirement": {
+      "specification": "spec/core/protocols.md",
+      "decision": "v4-model-reads-requests",
+      "imports": [
+        {
+          "file": "packages/agent/src/actions/trigger.ts",
+          "line": 20,
+          "module": "@elizaos/core",
+          "names": [
+            "textStatesExplicitRecurrence"
+          ],
+          "reason": "Retired v4 recurrence word markers: whether a request repeats is stated by the model in its own fields, and current source has no caller of textStatesExplicitRecurrence or selectUserAuthorizedRecurrence. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-calendar/src/actions/calendar-handler.ts",
+          "line": 92,
+          "module": "@elizaos/core/protocol",
+          "names": [
+            "selectUserAuthorizedRecurrence",
+            "textStatesExplicitRecurrence"
+          ],
+          "reason": "Retired v4 recurrence word markers: whether a request repeats is stated by the model in its own fields, and current source has no caller of textStatesExplicitRecurrence or selectUserAuthorizedRecurrence. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-personal-assistant/src/actions/lib/extract-task-plan.ts",
+          "line": 31,
+          "module": "@elizaos/core/protocol",
+          "names": [
+            "textStatesExplicitRecurrence"
+          ],
+          "reason": "Retired v4 recurrence word markers: whether a request repeats is stated by the model in its own fields, and current source has no caller of textStatesExplicitRecurrence or selectUserAuthorizedRecurrence. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-personal-assistant/src/actions/lib/undated-todo-intent.ts",
+          "line": 9,
+          "module": "@elizaos/core/protocol",
+          "names": [
+            "textStatesExplicitRecurrence"
+          ],
+          "reason": "Retired v4 recurrence word markers: whether a request repeats is stated by the model in its own fields, and current source has no caller of textStatesExplicitRecurrence or selectUserAuthorizedRecurrence. Original import facts remain in this row; every other name remains required."
+        }
+      ]
+    },
+    "ttsDebugRetirement": {
+      "specification": "spec/core/protocols.md",
+      "decision": "v4-one-debug-log-level",
+      "imports": [
+        {
+          "file": "plugins/plugin-elizacloud/src/lib/server-cloud-tts.ts",
+          "line": 29,
+          "module": "@elizaos/core",
+          "names": [
+            "ttsDebug"
+          ],
+          "reason": "Retired v4 TTS debug trace helpers: runtime diagnostics follow the shared debug log level, and no current source calls the helpers. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-elizacloud/src/lib/server-cloud-tts.ts",
+          "line": 30,
+          "module": "@elizaos/core",
+          "names": [
+            "ttsDebugTextPreview"
+          ],
+          "reason": "Retired v4 TTS debug trace helpers: runtime diagnostics follow the shared debug log level, and no current source calls the helpers. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-local-inference/src/routes/local-inference-tts-route.ts",
+          "line": 15,
+          "module": "@elizaos/core",
+          "names": [
+            "ttsDebug",
+            "ttsDebugTextPreview"
+          ],
+          "reason": "Retired v4 TTS debug trace helpers: runtime diagnostics follow the shared debug log level, and no current source calls the helpers. Original import facts remain in this row; every other name remains required."
+        }
+      ]
+    },
+    "inferenceRamClassRetirement": {
+      "specification": "spec/core/inferenceGate.md",
+      "decision": "v4-one-local-inference-lane",
+      "imports": [
+        {
+          "file": "plugins/plugin-local-inference/src/provider.ts",
+          "line": 17,
+          "module": "@elizaos/core",
+          "names": [
+            "applyBackgroundInferenceBudget",
+            "inferenceRamClassFromEnv",
+            "resolveBackgroundInferenceBudget"
+          ],
+          "reason": "Retired v4 RAM-class background inference budget helpers: the local model lane has one queue policy, and no current source calls the helpers. Original import facts remain in this row; every other name remains required."
+        },
+        {
+          "file": "plugins/plugin-local-inference/src/runtime/ensure-local-inference-handler.ts",
+          "line": 25,
+          "module": "@elizaos/core",
+          "names": [
+            "applyBackgroundInferenceBudget",
+            "inferenceRamClassFromEnv",
+            "resolveBackgroundInferenceBudget"
+          ],
+          "reason": "Retired v4 RAM-class background inference budget helpers: the local model lane has one queue policy, and no current source calls the helpers. Original import facts remain in this row; every other name remains required."
         }
       ]
     }
