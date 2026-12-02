@@ -108,9 +108,21 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
         const draft = try drafts.create({ accountId: account.accountId, teamName: account.teamName, channel: target.channelId, destination, text, ...(target.threadId === undefined ? {} : { threadTs: target.threadId }) })
         return { kind: "not_delivered", code: "SLACK_AWAITING_OWNER_REVIEW", message: `Not posted: the owner reviews Slack draft ${draft.id} before it is sent.` }
       }),
-      listRooms: () => runPromise(Effect.map(workspaces.recent(account.accountId, 200), (found) => found.map((conversation): MessageConnectorTarget => ({
-        target: { source: "slack", accountId: account.accountId, channelId: conversation.id }, label: conversation.name, kind: conversation.kind === "direct" || conversation.kind === "group" ? "user" : "channel",
-      }))).pipe(Effect.orElseSucceed(() => []))),
+      listRooms: () => runPromise(effect {
+        const found = try workspaces.recent(account.accountId, 200)
+        const rooms: MessageConnectorTarget[] = []
+        for (const conversation of found) {
+          const shown = conversation.kind === "direct" || conversation.kind === "group"
+            ? workspaces.info(account.accountId, conversation.id) catch () => undefined
+            : undefined
+          rooms.push({
+            target: { source: "slack", accountId: account.accountId, channelId: conversation.id },
+            label: shown?.title ?? conversation.name,
+            kind: conversation.kind === "direct" || conversation.kind === "group" ? "user" : "channel",
+          })
+        }
+        return rooms
+      }.pipe(Effect.orElseSucceed(() => []))),
       fetchMessages: (_context, params) => runPromise(effect {
         const channel = params.target.channelId
         if (channel === undefined) return []

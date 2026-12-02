@@ -5,13 +5,14 @@ import { slackConversationShade, slackNoticeOf, type SlackConversationEvent, typ
 import { decodeSlackText } from "../text.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackJson, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
-import { slackIsSystem, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
+import { OptString, slackIsSystem, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
 
 const Mailbox = Schema.Struct({
   cursor: Schema.Int,
   events: Schema.Array(Schema.Struct({
     event: Schema.Struct({
-      channel: Schema.String, ts: Schema.String, user: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String),
+      channel: Schema.String, ts: Schema.String, user: OptString, bot_id: OptString, username: OptString,
+      bot_profile: Schema.optionalKey(Schema.NullOr(Schema.Struct({ name: OptString }))), text: OptString,
       thread_ts: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String),
     }),
   })),
@@ -113,8 +114,14 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     seen.set(key, Math.max(seenThrough, at))
     try ports.workspaces.noteActivity(accountId, message.channel, message.ts, ownerInThread)
     if (slackConversationShade({ tag: "SlackMessageArrived", notice }) === "SlackShadeShows") {
-      const sender = try ports.workspaces.userName(accountId, message.user ?? "")
-      const where = conversation.kind === "direct" ? "" : ` in ${conversation.kind === "group" ? conversation.name : `#${conversation.name}`}`
+      const botName = (message.username ?? "").trim() || (message.bot_profile?.name ?? "").trim()
+      const sender = message.subtype === "bot_message" && botName !== ""
+        ? botName
+        : typeof message.user === "string" && message.user !== ""
+          ? try ports.workspaces.userName(accountId, message.user)
+          : botName || (message.bot_id ?? "")
+      const group = conversation.kind === "group" ? ports.workspaces.info(accountId, message.channel) catch () => undefined : undefined
+      const where = conversation.kind === "direct" ? "" : ` in ${conversation.kind === "group" ? group?.title ?? conversation.name : `#${conversation.name}`}`
       try ports.notify({
         title: notice === "SlackThreadNotice" ? `${sender} replied in a thread${where}` : `${sender}${where}`,
         body: slackNoticeBody(decodeSlackText(message.text ?? "")), category: "message", priority: notice === "SlackDirectNotice" ? "high" : "normal", source: "slack",

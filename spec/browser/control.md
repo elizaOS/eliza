@@ -322,7 +322,7 @@ pure def lawOnlyARefusedOpenSpeaksOfAnAddress(refusal: BrowserRefusal, addressIn
 ## Story: Open an address on the screen I asked from
 
 > As the owner, I want to ask for a web address from a screen that has no
-> enrolled phone behind it, such as Alpha in a web browser, and see it open
+> enrolled phone behind it, such as my app in a web browser, and see it open
 > in that screen's Browser, under the same rules as on my phone.
 
 ### An open has one home: the Browser proposal where my enrolled phone takes it, else the screen I asked from

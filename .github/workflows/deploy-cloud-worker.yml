@@ -186,17 +186,22 @@ jobs:
             ])
             const owner = domains.find(domain => domain.hostname === hostname)
             if (owner && (owner.service !== worker || owner.zone_id !== zone)) throw new Error(`${hostname} belongs to another Worker`)
-            const target = ({ pattern }) => pattern.replace(/^https?:\/\//, "")
-            const hostOf = route => target(route).split("/")[0]
-            const applicable = routes.filter(route => {
-              const host = hostOf(route)
+            const catchAll = hostname + "/*"
+            const applicable = routes.flatMap(({ pattern, script }) => {
+              const prefix = /^https?:\/\//.exec(pattern)?.[0] ?? ""
+              const target = pattern.slice(prefix.length)
+              const host = target.split("/")[0]
               return host === hostname || (host.startsWith("*") && hostname.endsWith(host.slice(1)))
+                ? [{ prefix, target, host, script }] : []
             })
-            const ownHost = applicable.filter(route => hostOf(route) === hostname)
-            const governing = ownHost.some(route => target(route) === hostname + "/*") ? ownHost : applicable
-            if (governing.some(route => route.script !== worker)) throw new Error(`${hostname} has another Worker route`)
+            for (const prefix of ["http://", "https://"]) {
+              const matching = applicable.filter(route => route.prefix === "" || route.prefix === prefix)
+              const ownHost = matching.filter(route => route.host === hostname)
+              const governing = ownHost.some(route => route.target === catchAll) ? ownHost : matching
+              if (governing.some(route => route.script !== worker)) throw new Error(`${hostname} has another Worker route`)
+            }
             if (staging) {
-              if (!owner && !applicable.some(route => route.pattern === hostname + "/*")) throw new Error(`Missing v4 staging route for ${hostname}`)
+              if (!owner && !applicable.some(route => route.target === catchAll && (route.prefix === "" || route.prefix === "https://"))) throw new Error(`Missing v4 staging route for ${hostname}`)
               const methods = await fetch(`https://${hostname}/api/v1/auth/methods`, { redirect: "error", signal: AbortSignal.timeout(15000) })
               if (!methods.ok || typeof (await methods.json()).email !== "boolean") throw new Error(`${hostname} does not serve v4 sign-in`)
             } else if (!owner) {

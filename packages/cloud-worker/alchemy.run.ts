@@ -491,7 +491,7 @@ export default Alchemy.Stack(
       workerUrl: worker.url,
       versionId: worker.versionId,
       assetHash: pagesAssets.hash,
-      skip: privateBootstrap || process.env.ELIZA_CLOUD_SKIP_VERIFY === "1",
+      skip: privateBootstrap,
     })
 
     return {
