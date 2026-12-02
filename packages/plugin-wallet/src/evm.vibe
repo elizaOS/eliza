@@ -32,11 +32,33 @@ module node {
     return quantity(await rpc("eth_chainId", []), "chain id").toString() === chainId
   }
 
+  function bytes32Text(hex: string): string | undefined {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(hex)) return undefined
+    const bytes = new Uint8Array(32)
+    for (let i = 0; i < 32; i++) bytes[i] = Number.parseInt(hex.slice(2 + i * 2, 4 + i * 2), 16)
+    const zero = bytes.indexOf(0)
+    const end = zero === -1 ? 32 : zero
+    for (let i = end; i < 32; i++) if (bytes[i] !== 0) return undefined
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end))
+    } catch {
+      return undefined
+    }
+  }
+
   async function read(rpc: Rpc, token: string, method: "balanceOf" | "decimals" | "symbol", inputs: readonly string[]): Promise<unknown> {
     const answered = await rpc("eth_call", [{ to: token, data: erc20.encodeFunctionData(method, inputs) }, "latest"])
     if (typeof answered !== "string" || !/^0x([0-9a-fA-F]{2})+$/.test(answered)) throw new Error("The token contract answered malformed data")
-    const [value]: unknown[] = [...erc20.decodeFunctionResult(method, answered)]
-    return value
+    try {
+      const [value]: unknown[] = [...erc20.decodeFunctionResult(method, answered)]
+      return value
+    } catch (error) {
+      if (method === "symbol") {
+        const text = bytes32Text(answered)
+        if (text !== undefined) return text
+      }
+      throw error
+    }
   }
 
   async function tokenFacts(rpc: Rpc, address: string): Promise<TokenFacts> {
@@ -96,7 +118,8 @@ module node {
       nativeBalance: async () => quantity(await rpc("eth_getBalance", [address, "latest"]), "balance").toString(),
       tokenFacts: (token) => tokenFacts(rpc, token),
       tokenHoldings: async (listed) => {
-        const rows = await Promise.all(listed.map(async (token): Promise<TokenHolding> => {
+        const unique = [...new Set(listed.map(getAddress))]
+        const rows = await Promise.all(unique.map(async (token): Promise<TokenHolding> => {
           const facts = await tokenFacts(rpc, token)
           const held = await read(rpc, facts.address, "balanceOf", [address])
           if (typeof held !== "bigint") throw new Error("The token contract gave no exact balance")
