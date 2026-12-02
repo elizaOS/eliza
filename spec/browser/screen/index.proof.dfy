@@ -264,34 +264,41 @@ lemma save_ensures(s: Browser, now: int)
   }
 }
 
-lemma erased_ensures(s: Browser, ok: bool)
-  ensures (inv(s) ==> canErased(s) ==> alwaysTabsAreBounded(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysEveryNativeTabHasAnOwner(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysTabNumbersAreNeverReused(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysAnUntouchedLaunchIsBare(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysAPrivateTabIsNeverSaved(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysWritesWaitForTheRead(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysAFailedSaveWaits(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysTheSavedSessionFits(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysClearingWaitsForTheWriter(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> alwaysTheAgentDrivesAnOpenNormalTab(erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> stepANumberNeverGoesBack(s, "erased", erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> stepNoNativeTabIsLeftBehind(s, "erased", erased(s, ok).state, erased(s, ok).out))
-  ensures (inv(s) ==> canErased(s) ==> stepARefusedPopupIsClosed(s, "erased", erased(s, ok).state, erased(s, ok).out))
-  ensures (inv(s) ==> canErased(s) ==> stepARestartEndsPrivateTabs(s, "erased", erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> stepTabsWaitForTheSavedSession(s, "erased", erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> stepAnUnreadSessionIsNeverOverwritten(s, "erased", erased(s, ok).state))
-  ensures (inv(s) ==> canErased(s) ==> stepOneWriteAtATime(s, "erased", erased(s, ok).state, erased(s, ok).out))
-  ensures (inv(s) ==> canErased(s) ==> stepTheAgentNeverTakesTheOwnersPlace(s, "erased", erased(s, ok).state, erased(s, ok).out))
+lemma erased_ensures(s: Browser, result: EraseResult)
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysTabsAreBounded(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysEveryNativeTabHasAnOwner(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysTabNumbersAreNeverReused(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysAnUntouchedLaunchIsBare(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysAPrivateTabIsNeverSaved(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysWritesWaitForTheRead(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysAFailedSaveWaits(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysTheSavedSessionFits(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysClearingWaitsForTheWriter(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> alwaysTheAgentDrivesAnOpenNormalTab(erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> stepANumberNeverGoesBack(s, "erased", erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> stepNoNativeTabIsLeftBehind(s, "erased", erased(s, result).state, erased(s, result).out))
+  ensures (inv(s) ==> canErased(s, result) ==> stepARefusedPopupIsClosed(s, "erased", erased(s, result).state, erased(s, result).out))
+  ensures (inv(s) ==> canErased(s, result) ==> stepARestartEndsPrivateTabs(s, "erased", erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> stepTabsWaitForTheSavedSession(s, "erased", erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> stepAnUnreadSessionIsNeverOverwritten(s, "erased", erased(s, result).state))
+  ensures (inv(s) ==> canErased(s, result) ==> stepOneWriteAtATime(s, "erased", erased(s, result).state, erased(s, result).out))
+  ensures (inv(s) ==> canErased(s, result) ==> stepTheAgentNeverTakesTheOwnersPlace(s, "erased", erased(s, result).state, erased(s, result).out))
 {
-  if inv(s) && canErased(s) {
-    var nt := s.issued + 1;
-    Members((set_x: int) => (set_x in s.privates), s.open);
-    Members((set_x: int) => (set_x in s.privates), s.native);
-    AddIf(Std.Collections.Seq.Filter((set_x: int) => (set_x in s.privates), s.open), nt, (set_x: int) => !((set_x in Std.Collections.Seq.Filter((set_x: int) => (set_x in s.privates), s.open))));
-    assert !(nt in Std.Collections.Seq.Filter((set_x: int) => (set_x in s.privates), s.open));
-    if !(s.selected in s.privates) {
-      Fewer((set_x: int) => (set_x in s.privates), s.open, s.selected);
+  if inv(s) && canErased(s, result) {
+    var closed := erasedTabs(s, result);
+    var freshTab := s.issued + 1;
+    if sessionWasErased(result) {
+      Members((set_x: int) => !((set_x in s.privates)), s.open);
+    }
+    assert forall t :: t in s.privates ==> !(t in closed);
+    var stays := (set_x: int) => !((set_x in closed));
+    var left := ProofLib.Filter(stays, s.open);
+    Members(stays, s.open);
+    Members(stays, s.native);
+    if s.selected in closed {
+      Fewer(stays, s.open, s.selected);
+      AddIf(left, freshTab, (set_x: int) => !((set_x in left)));
+      assert !(freshTab in left);
     }
   }
 }

@@ -451,20 +451,45 @@ pure def confirmErase(s: Browser): Step = { state: { ...s, erasing: Running }, o
 ### Cleared data takes every normal tab and the saved session with it, and keeps the private tabs
 
 If the tab shown was a normal one, a new tab is shown in its place. The
-agent's tab goes with the rest. A clearing that fails changes nothing.
+agent's tab goes with the rest. A clear that ends partway takes only the
+normal tabs the host confirms it closed. If the host confirms it deleted
+the saved session, every normal tab and the history go with it, even if
+website data could not be cleared. An unconfirmed result changes no known
+tab or saved session. An incomplete or unconfirmed result is reported
+as unfinished.
 
 ```quint
-pure def canErased(s: Browser): bool = s.erasing == Running
+type EraseResult = FullyCleared | PartlyCleared({ closed: Set[int], sessionDeleted: bool }) | ClearUnconfirmed
 
-pure def erased(s: Browser, ok: bool): Step =
-  val stays = s.privates.contains(s.selected)
+pure val resultValues: Set[EraseResult] = List(FullyCleared, PartlyCleared({ closed: Set(1), sessionDeleted: true }),
+  PartlyCleared({ closed: Set(1), sessionDeleted: false }), PartlyCleared({ closed: Set(), sessionDeleted: true }),
+  ClearUnconfirmed).foldl(Set(), (acc, result) => acc.union(Set(result)))
+
+pure def sessionWasErased(result: EraseResult): bool = match result {
+  | FullyCleared => true
+  | PartlyCleared(p) => p.sessionDeleted
+  | ClearUnconfirmed => false
+}
+
+pure def erasedTabs(s: Browser, result: EraseResult): Set[int] =
+  if (sessionWasErased(result)) normal(s)
+  else match result { | PartlyCleared(p) => p.closed | _ => Set() }
+
+pure def canErased(s: Browser, result: EraseResult): bool =
+  s.erasing == Running and (match result { | PartlyCleared(p) => p.closed.subseteq(normal(s)) | _ => true })
+
+pure def erased(s: Browser, result: EraseResult): Step =
+  val saved = sessionWasErased(result)
+  val closed = erasedTabs(s, result)
+  val stays = not(closed.contains(s.selected))
   val fresh = s.issued + 1
-  if (not(ok)) { state: { ...s, erasing: Kept }, out: List() }
-  else {
-    state: { ...s, erasing: Kept, kept: Set(), carried: Set(), hydrated: true, stale: false, agent: 0,
-      open: if (stays) s.open.intersect(s.privates) else s.open.intersect(s.privates).union(Set(fresh)), issued: if (stays) s.issued else fresh,
+  val left = s.open.exclude(closed)
+  {
+    state: { ...s, erasing: Kept, kept: if (saved) Set() else s.kept, carried: if (saved) Set() else s.carried,
+      hydrated: saved or s.hydrated, stale: not(saved) and s.stale, agent: if (closed.contains(s.agent)) 0 else s.agent,
+      open: if (stays) left else left.union(Set(fresh)), issued: if (stays) s.issued else fresh,
       selected: if (stays) s.selected else fresh,
-      native: s.native.intersect(s.privates), untouched: false },
+      native: s.native.exclude(closed), untouched: not(saved) and closed.size() == 0 and s.untouched },
     out: List(),
   }
 ```

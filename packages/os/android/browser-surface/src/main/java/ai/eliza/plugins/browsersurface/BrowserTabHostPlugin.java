@@ -968,20 +968,35 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if(clearing){call.reject("Browsing data is already being cleared.");return;}
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)||!WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)){call.reject("This Android WebView cannot clear browser data. Update Android System WebView.");return;}
   clearing=true;JSArray closed=new JSArray();
-  for(Tab tab:new ArrayList<>(tabs.values()))if(!tab.priv){tabs.remove(tab.id);dispose(tab);closed.put(tab.id);tabClosed(tab.id);}
-  try{sessionStore.clear();sessionStore.clearPermissions();downloads.clearHistory();}catch(Exception unavailable){clearing=false;call.reject("Browsing history could not be cleared.");return;}
+  boolean sessionDeleted=false;
+  try{
+   for(Tab tab:new ArrayList<>(tabs.values()))if(!tab.priv){
+    tabs.remove(tab.id);closed.put(tab.id);
+    try{dispose(tab);}finally{tabClosed(tab.id);}
+   }
+   sessionStore.clear();sessionDeleted=true;
+   sessionStore.clearPermissions();downloads.clearHistory();
+  }catch(Exception unavailable){incompleteClear(call,closed,sessionDeleted,"Browsing history could not be cleared.");return;}
   // WebView.destroy posts native destruction; clear after those tasks.
-  navigationHandler.post(()->{
+  if(!navigationHandler.post(()->{
    try{
     androidx.webkit.Profile profile=ProfileStore.getInstance().getOrCreateProfile(config().persistentProfile);
     CookieManager cookies=profile.getCookieManager();
     cookies.removeAllCookies(removed->{
-     try{WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->{cookies.flush();clearing=false;JSObject result=new JSObject();result.put("closed",closed);call.resolve(result);});}
-     catch(Exception unavailable){clearing=false;call.reject("Website data could not be cleared.");}
+     try{WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->{
+      try{cookies.flush();}catch(Exception unavailable){incompleteClear(call,closed,true,"Website data could not be cleared.");return;}
+      clearing=false;JSObject result=new JSObject();result.put("closed",closed);call.resolve(result);
+     });}
+     catch(Exception unavailable){incompleteClear(call,closed,true,"Website data could not be cleared.");}
     });
-   }catch(Exception unavailable){clearing=false;call.reject("Website data could not be cleared.");}
-  });
+   }catch(Exception unavailable){incompleteClear(call,closed,true,"Website data could not be cleared.");}
+  }))incompleteClear(call,closed,true,"Website data could not be cleared.");
  }); }
+ private void incompleteClear(PluginCall call,JSArray closed,boolean sessionDeleted,String message) {
+  clearing=false;
+  JSObject evidence=new JSObject();evidence.put("closed",closed);evidence.put("sessionDeleted",sessionDeleted);
+  call.reject(message,"BROWSER_CLEAR_INCOMPLETE",null,evidence);
+ }
  /** Cookies and storage for the selected tab's site (registrable domain) only. */
  @PluginMethod public void clearSiteData(PluginCall call) { getActivity().runOnUiThread(()->{if(closed(call))return;
   if(!Objects.equals(session,call.getString("session"))){call.reject("Expired browser session");return;}
