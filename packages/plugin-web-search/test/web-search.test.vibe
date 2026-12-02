@@ -499,6 +499,22 @@ describe("Authorized browser-first web search", () => {
     const edgeLen2048 = await searchAuthorizedBrowser(runtime, ` ${"🤖".repeat(2048)} `).catch((err) => err)
     expect((edgeLen2048 as { message?: string })?.message).toContain("navigated away")
 
+    snapshotLinks = [
+      { href: "/url?q=https%3A%2F%2Frail.example%2Fmap&sa=U", heading: "  Official Rail Map  " },
+      { href: "https://rail.example/map", heading: "Cached" },
+      { href: "/search?q=rail+map+pdf", heading: "More results" },
+      { href: "/url?q=http%3A%2F%2F127.0.0.1%2Fadmin", heading: "Loopback" },
+      { href: "/url?q=%2Fadmin", heading: "Relative Target" },
+    ]
+    const relativeResult = await webSearchAction.handler(runtime, {} as Memory, undefined, {
+      parameters: { query: "train schedules" },
+    })
+    expect(relativeResult.success).toBe(true)
+    const relativeParsed = JSON.parse(relativeResult.text ?? "{}") as { results: Array<{ title: string; url: string }> }
+    expect(relativeParsed.results.map(({ title, url }) => ({ title, url }))).toEqual([
+      { title: "Official Rail Map", url: "https://rail.example/map" },
+    ])
+
     snapshotLinks = []
     await expect(searchBrowserFirstWeb(runtime, "train schedules")).rejects.toMatchObject({
       code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
@@ -513,59 +529,5 @@ describe("Authorized browser-first web search", () => {
     })
     expect(fallbackResult.success).toBe(true)
     expect(fallbackResult.data?.provider).toBe("parallel")
-  })
-
-  it("resolves relative Google redirect links and preserves the first trimmed heading per URL", async () => {
-    const browserService = {
-      resolveTarget: async () => ({
-        id: "chromium-device",
-        getProfileId: () => "owner-profile",
-        supports: () => true,
-      }),
-      execute: async (cmd: { subaction: string }) => {
-        if (cmd.subaction === "open") {
-          return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "7" } } }
-        }
-        return {
-          targetId: "chromium-device",
-          value: {
-            profileId: "owner-profile",
-            result: {
-              id: "7",
-              frames: [
-                {
-                  complete: true,
-                  frameId: 0,
-                  url: "https://www.google.com/search?q=rail+map",
-                  title: "rail map - Google Search",
-                  text: "Rail Map",
-                  readyState: "complete",
-                  elements: [
-                    { href: "/url?q=https%3A%2F%2Frail.example%2Fmap&sa=U", heading: "  Official Rail Map  " },
-                    { href: "https://rail.example/map", heading: "Cached" },
-                    { href: "/search?q=rail+map+pdf", heading: "More results" },
-                    { href: "/url?q=http%3A%2F%2F127.0.0.1%2Fadmin", heading: "Loopback" },
-                  ],
-                },
-              ],
-            },
-          },
-        }
-      },
-    }
-    const runtime = {
-      getCache: async () => ({ targetId: "chromium-device", profileId: "owner-profile" }),
-      getSetting: () => null,
-      getService: (name: string) => (name === "browser" ? browserService : null),
-    } as unknown as IAgentRuntime
-
-    const actionResult = await webSearchAction.handler(runtime, {} as Memory, undefined, {
-      parameters: { query: "rail map" },
-    })
-    expect(actionResult.success).toBe(true)
-    const parsed = JSON.parse(actionResult.text ?? "{}") as { results: Array<{ title: string; url: string }> }
-    expect(parsed.results.map(({ title, url }) => ({ title, url }))).toEqual([
-      { title: "Official Rail Map", url: "https://rail.example/map" },
-    ])
   })
 })
