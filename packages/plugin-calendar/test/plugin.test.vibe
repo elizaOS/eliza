@@ -917,6 +917,14 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Saturday wind-down", "2030-03-09T15:00:00.000Z", "2030-03-09T15:15:00.000Z"],
     [true, "Gear review", "2030-03-03T00:00:00.000Z", "2030-03-03T00:30:00.000Z"],
   ])
+  try TestClock.setTime(Date.parse("2030-03-10T07:30:00Z"))
+  const sameSaturday = try said("slot-36", "Rename last Saturday's gear review to Gear rechecked, just this one", { subaction: "update_event", query: "gear", title: "Gear rechecked" })
+  assert.deepStrictEqual([sameSaturday.success, at(sameSaturday.data, "event", "title"), ...span(sameSaturday)],
+    [true, "Gear rechecked", "2030-03-03T00:00:00.000Z", "2030-03-03T00:30:00.000Z"])
+  const ordinalLong = try said("slot-37", "Rename the gear appointment on the last Saturday of March to Gear inventory", { subaction: "update_event", query: "gear", title: "Gear inventory" })
+  const ordinalShort = try said("slot-38", "Rename the gear appointment on the last Sat. of March to Gear count", { subaction: "update_event", query: "gear", title: "Gear count" })
+  assert.deepStrictEqual([ordinalLong, ordinalShort].map((result) => [result.success, at(result.data, "requiresInput"), at(result.data, "missing"), result.effectReceipts?.length ?? 0]),
+    [[false, true, ["date"], 0], [false, true, ["date"], 0]])
   try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
 
   const google = googleCalendar()

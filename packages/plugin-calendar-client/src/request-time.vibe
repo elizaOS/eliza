@@ -135,18 +135,20 @@ function leadingYear(before: string, thisYear: number): number | undefined {
   return undefined
 }
 
-function weekdayDate(text: string, today: LocalDate): LocalDate | undefined {
+type ParsedLocalDate = LocalDate | "UnresolvedDate" | undefined
+
+function weekdayDate(text: string, today: LocalDate): ParsedLocalDate {
   const match = weekdayNamePattern.exec(text)
   const before = match === null ? "" : text.slice(0, match.index)
   if (match === null || cjkUnresolvedWeek.test(before)) return undefined
+  const qualifier = lookupKey(match[1] ?? "")
+  if (qualifier === "last" && /^\s*\.?\s*of\b/i.test(text.slice(match.index + match[0].length))) return "UnresolvedDate"
   const weeksAhead = cjkWeekAfterNext.test(before) ? 2 : cjkNextWeek.test(before) ? 1 : 0
   const target = weekdayMap[lookupKey(match[2] ?? "")]
   if (target === undefined) return undefined
   const current = new Date(Date.UTC(today.year, today.month - 1, today.day, 12)).getUTCDay()
   const monday = (weekday: number) => (weekday + 6) % 7
   const ahead = (target - current + 7) % 7
-  const qualifier = lookupKey(match[1] ?? "")
-  if (qualifier === "last" && /^\s*of\b/i.test(text.slice(match.index + match[0].length))) return undefined
   const delta = weeksAhead > 0 ? 7 * weeksAhead - monday(current) + monday(target)
     : qualifier === "next" ? (ahead === 0 ? 7 : ahead + 7)
     : qualifier === "last" ? (ahead === 0 ? -7 : ahead - 7) : ahead
@@ -159,7 +161,7 @@ const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
 const numericDatePattern = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/g
 const leadingClockSuffix = compiled(String.raw`^(?::\d{2})?\s*${meridiem}(?![a-z])`, "i")
 
-export function parseExplicitLocalDate(value: string, timeZone: string, now: Date): LocalDate | undefined {
+function explicitLocalDate(value: string, timeZone: string, now: Date, use: "event" | "standalone"): ParsedLocalDate {
   const text = normalized(value)
   const today = getZonedDateParts(now, timeZone)
   if (today === undefined) return undefined
@@ -190,9 +192,14 @@ export function parseExplicitLocalDate(value: string, timeZone: string, now: Dat
     if (realDay(date.year, date.month, date.day) && !timeRange) return date
   }
   const weekday = weekdayDate(text, today)
-  if (weekday !== undefined) return weekday
+  if (weekday !== undefined && (weekday !== "UnresolvedDate" || use === "event")) return weekday
   const offset = relativeDayOffset(text)
   return offset === undefined ? undefined : addDaysToLocalDate(today, offset)
+}
+
+export function parseExplicitLocalDate(value: string, timeZone: string, now: Date): LocalDate | undefined {
+  const date = explicitLocalDate(value, timeZone, now, "standalone")
+  return date === "UnresolvedDate" ? undefined : date
 }
 
 const destinationMarker = /\b(?:to|(?:for|until|till)(?=\s+(?:today|tonight|tomorrow|(?:this|next)\s+(?:week(?:end)?|month|morning|afternoon|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(?:day)?\b|(?:tues|wednes|thurs|satur)day\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?=\s+\d|\s*$)|noon\b|midnight\b|\d{1,2}(?:[:/.-]\d|\s*(?:a\.?m\b|p\.?m\b)|(?:st|nd|rd|th)\b|\s*$|\s+(?:a\.?m\b|p\.?m\b|o['’]clock\b)))))\b/i
@@ -214,12 +221,12 @@ interface EventDay {
 
 const nameIn = (name: string, text: string) => name.trim() === "" ? null : compiled(literal(name.trim()), "iu").exec(text)
 
-export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | undefined {
+export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | "UnresolvedDate" | undefined {
   const unnamed = asked.titles.reduce((left, title) => title.trim() === "" ? left : left.replace(compiled(literal(title.trim()), "giu"), " "), text)
   const cut = asked.moving ? unnamed.search(destinationMarker) : -1
   const about = cut === -1 ? unnamed : unnamed.slice(0, cut)
-  const date = parseExplicitLocalDate(about, asked.zone, asked.now)
-  if (date === undefined) return undefined
+  const date = explicitLocalDate(about, asked.zone, asked.now, "event")
+  if (date === undefined || date === "UnresolvedDate") return date
   const named = [...asked.titles, asked.query].map((name) => nameIn(name, text)).find((found) => found !== null)
   const followsName = named !== undefined && named !== null
     && parseExplicitLocalDate(text.slice(0, named.index), asked.zone, asked.now) === undefined
