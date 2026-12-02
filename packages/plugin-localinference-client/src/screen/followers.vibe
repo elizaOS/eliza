@@ -54,7 +54,8 @@ effect function told<F>(fact: (voice: Voice.Voice) => F, event: (fact: F) => Voi
 const prewarm = effect {
   const voice = try Voice.Machine
   try Stream.runForEach(voice.changes, effect (state) => {
-    if (!state.warmed && !state.latched && !state.prompting) try sent({ type: "prewarm", now: try Clock.currentTimeMillis })
+    const now = try Clock.currentTimeMillis
+    if (Voice.canPrewarm(state, now)) try sent({ type: "prewarm", now })
   })
 }
 
