@@ -17,6 +17,7 @@
 //   plugin root duplicate exports          named and default entry points for the same factory
 //   network @mockoon/cli                   spawned in the VibeLang relay test
 //   entry vibestack/remote/box.ts          run over ssh and spawned by path by the remote client and tests, never imported
+//   entry safari extension/*.js             loaded by Safari from the extension's manifest.json and popup.html, never imported
 import vibelang from "vibelang/knip"
 
 export default {
@@ -229,6 +230,9 @@ export default {
     },
     "packages/plugin-network": {
       "ignoreDependencies": ["@mockoon/cli"]
+    },
+    "packages/plugin-native-safari-extension": {
+      "entry": ["extension/{background,content,popup}.js"]
     },
     "packages/plugin-notes-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]

@@ -266,9 +266,9 @@ export default withWorkspaceBarrels(defineConfig(
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
 ), {
   root: import.meta.dirname,
-  // The Android, AOSP and browser trees os ships as files: downstream Android packaging resolves them through these keys.
+  // The Android, iOS, AOSP and browser trees os ships as files: downstream Android packaging and the iOS Swift package resolve them through these keys.
   allowExports: {
-    "packages/os/package.json": ["./browser/runtime/*", "./browser/protection/*", "./browser/chromium/component/*", "./android/*", "./aosp/*"],
+    "packages/os/package.json": ["./browser/runtime/*", "./browser/protection/*", "./browser/chromium/component/*", "./android/*", "./ios/*", "./aosp/*"],
   },
 })
 
