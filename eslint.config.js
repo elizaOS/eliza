@@ -314,8 +314,8 @@ if (import.meta.main) {
       "packages/plugin-workflows",
       "packages/plugin-workflow-client",
       "packages/plugin-workflow-worker",
-      "vibestack/studio",
     ],
+    ["vibestack/studio"],
     [
       "packages/plugin-agent-orchestrator",
       "packages/plugin-anthropic",
