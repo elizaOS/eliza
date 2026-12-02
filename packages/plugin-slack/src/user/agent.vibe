@@ -38,7 +38,8 @@ const textOf = (value: unknown) => typeof value === "string" ? value.trim() : ""
 const told = (text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> => ({ userFacingText: text, verifiedUserFacing: true })
 
 effect function boundedLimit(parameters: Given): number!SlackAsked {
-  const raw = typeof parameters.limit === "number" ? parameters.limit : typeof parameters.limit === "string" && /^\d+$/.test(parameters.limit) ? Number(parameters.limit) : undefined
+  const text = typeof parameters.limit === "string" ? parameters.limit.trim() : ""
+  const raw = typeof parameters.limit === "number" ? parameters.limit : /^\d+$/.test(text) ? Number(text) : undefined
   if (raw === undefined || !Number.isSafeInteger(raw) || raw < 1 || raw > 50) throw new SlackAsked({ text: "Say how many to read, from 1 to 50.", reason: "missing-limit" })
   return raw
 }
@@ -136,7 +137,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
   }, validate, effect (parameters) => {
       const limit = try boundedLimit(parameters)
       const account = try workspaceOf(accounts, parameters)
-      const section = Schema.decodeUnknownOption(SlackSectionName)(textOf(parameters.section) || "unread")
+      const section = Schema.decodeUnknownOption(SlackSectionName)(textOf(parameters.section).toLowerCase() || "unread")
       const chosen: Section = section._tag === "Some" ? section.value : "unread"
       Effect.timeoutOption(workspaces.countSome(account.accountId, 20), "5 seconds") catch () => undefined
       const page = try workspaces.conversations(account.accountId, chosen, "")

@@ -289,6 +289,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const afterFullMark = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(afterFullMark.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2]])
       assert.deepEqual((await run(agent.conversations("T1", "direct", ""))).conversations.map((c) => c.id), ["DBOB"])
+      const listedChannels = await act(actions, "SLACK_LIST_CONVERSATIONS", host.runtime, { section: " CHANNELS ", limit: " 10 " })
+      assert.equal(listedChannels?.success, true)
+      assert.deepEqual(((listedChannels?.data as { conversations?: { id: string }[] } | undefined)?.conversations ?? []).map((c) => c.id).sort(), ["CDESIGN", "CGENERAL"])
       assert.deepEqual((await run(agent.conversations("T1", "all", "bob stone"))).conversations.map((c) => c.id), ["DBOB"])
       assert.deepEqual([(await run(agent.info("T1", "DBOB"))).title, (await run(agent.info("T1", "DBOB"))).unread], ["Bob Stone", 2])
 
