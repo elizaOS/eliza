@@ -906,6 +906,11 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const focusSeries = try run("slot-20n", { subaction: "create_event", title: "Focus call", startAt: "2030-03-01T16:00", durationMinutes: 15, repeat: "daily" })
   const walkSeries = try run("slot-20q", { subaction: "create_event", title: "Walk", startAt: "2030-03-01T15:30", durationMinutes: 15, repeat: "daily" })
   assert.deepStrictEqual([focusSeries.success, walkSeries.success], [true, true])
+  const debrief = try run("slot-20w", { subaction: "create_event", title: "Debrief", startAt: "2030-03-01T15:45", durationMinutes: 15, repeat: "daily" })
+  const catchup = try run("slot-20y", { subaction: "create_event", title: "Catchup", startAt: "2030-03-01T16:45", durationMinutes: 15, repeat: "daily" })
+  const workshop = try run("slot-20-literal-create", { subaction: "create_event", title: "Today's 3-4pm Workshop", startAt: "2030-03-01T22:45", durationMinutes: 15, repeat: "daily" })
+  assert.deepStrictEqual([debrief, catchup, workshop].map((row) => [row.success, at(row.data, "code")]),
+    [[true, undefined], [true, undefined], [true, undefined]])
   try TestClock.setTime(Date.parse("2030-03-02T07:30:00Z"))
   const rounds = { subaction: "update_event", query: "rounds", recurrenceScope: "instance" }
   const greeting = try said("slot-20l", "Today, please rename the rounds 3 days from tomorrow, just this one", { ...rounds, title: "Planning" })
@@ -933,6 +938,15 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Outdoor route", "2030-03-08T23:30:00.000Z", "2030-03-08T23:45:00.000Z"],
     [true, "Focus notes", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
     [true, "Focus review", "2030-03-06T00:00:00.000Z", "2030-03-06T00:15:00.000Z"],
+  ])
+  const rangeToday = try said("slot-20x", "Rename today's 3-4pm debrief, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "debrief", recurrenceScope: "instance", title: "Debrief notes" })
+  const rangeTodayBoth = try said("slot-20z", "Rename today's 4pm-5pm catchup, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "catchup", recurrenceScope: "instance", title: "Catchup notes" })
+  const literalTitle = try said("slot-20-literal-rename", "Rename the event titled Today's 3-4pm Workshop 3 days from tomorrow, just this one", { subaction: "update_event", query: "workshop", recurrenceScope: "instance", title: "Workshop plan" })
+  assert.deepStrictEqual([literalTitle.success, at(literalTitle.data, "event", "title"), ...span(literalTitle)],
+    [true, "Workshop plan", "2030-03-06T06:45:00.000Z", "2030-03-06T07:00:00.000Z"])
+  assert.deepStrictEqual([rangeToday, rangeTodayBoth].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Debrief notes", "2030-03-01T23:45:00.000Z", "2030-03-02T00:00:00.000Z"],
+    [true, "Catchup notes", "2030-03-02T00:45:00.000Z", "2030-03-02T01:00:00.000Z"],
   ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
