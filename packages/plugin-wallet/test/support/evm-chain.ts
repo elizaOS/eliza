@@ -19,6 +19,7 @@ export interface Chain {
   readonly token: string;
   gateway: Gateway;
   automine: boolean;
+  symbolEncoding: "string" | "bytes32";
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -132,7 +133,12 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     const fundedToken = to.toLowerCase() === token.toLowerCase();
     if (!fundedToken && chainId !== 1n) return { result: "0x" };
     const method = erc20.getFunction(data.slice(0, 10))?.name;
-    if (method === "symbol") return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
+    if (method === "symbol") {
+      if (state.symbolEncoding === "bytes32") {
+        return { result: `0x${Buffer.from("MKR", "utf8").toString("hex").padEnd(64, "0")}` };
+      }
+      return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
+    }
     if (method === "decimals") return { result: erc20.encodeFunctionResult("decimals", [6]) };
     if (method === "balanceOf") {
       const [account] = erc20.decodeFunctionData("balanceOf", data);
@@ -199,6 +205,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     token,
     gateway: "pass",
     automine: true,
+    symbolEncoding: "string",
     sent: [],
     refusals,
     fund: (address, wei) => { balances.set(address.toLowerCase(), balance(address) + wei); },
