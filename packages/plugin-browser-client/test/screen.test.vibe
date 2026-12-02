@@ -363,7 +363,7 @@ it.live(`Adopt a web Browser session, load the selected page and keep the next p
   }
 }, 20_000)
 
-it.live(`Restore the exact normal tabs when a native save reached storage before the renderer stopped (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute")`, effect () => {
+it.live(`Restore the exact normal tabs when a native save reached storage before the renderer stopped (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "A native save that reached the store restores its exact normal tabs even without the screen receiving its answer")`, effect () => {
   const device = deviceOf()
   const first = "https://example.com/first"
   const second = "https://example.org/second"
