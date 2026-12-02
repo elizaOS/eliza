@@ -7,7 +7,7 @@ product must do; agents build it, from verified rules to a tested, running
 React application, and every layer they touch is checked before you sign
 off.
 
-This checkout imports tooling from [Vibestack `b7f1827`](https://github.com/lalalune/vibestack/commit/b7f1827be748d4a97aee094d9961371d553012a7), with later [page exploration](https://github.com/lalalune/vibestack/pull/271), [witness verification](https://github.com/lalalune/vibestack/pull/270), [model generation](https://github.com/lalalune/vibestack/pull/272) and [incremental story generation](https://github.com/lalalune/vibestack/pull/269) updates. Eliza retains its guard coverage, proof compiler compatibility and application task graph.
+This checkout imports tooling from [Vibestack `567b4e4`](https://github.com/lalalune/vibestack/commit/567b4e4bd99993cd988921f7b8f16783769da4ff), folded onto Eliza's flat `vibestack/` layout. Eliza retains its spec companions, Android toolchain test keys, guard coverage, proof compiler compatibility and application task graph.
 
 [![Use this template](https://img.shields.io/badge/Use_this_template-2ea44f?style=for-the-badge&logo=github)](https://github.com/lalalune/vibestack/generate)
 
@@ -279,7 +279,7 @@ pnpm check
 |---|---|
 | `.agents/skills/`, `AGENTS.md` | the agent's procedure, skills, bundled references and license notice. Later invocations add missing files and refresh the marked Vibestack section in AGENTS.md |
 | `SPEC.md` | the spec reference |
-| `vibestack/reference/typereferences.md` | the TypeScript type reference |
+| `.agents/skills/typescript-best-practices/references/typereferences.md` | the TypeScript type reference |
 | `.claude/skills/` and the other project agent skill directories | ignored links to the committed skills in `.agents/skills/` |
 | `.agents/claude-settings.json`, `.claude/settings.json` | the committed settings source and its ignored relative symlink for Claude. Claude Code refuses edits to `gen/`, `.spec-cache/`, `.studio/`, `spec/lock.json` and `lemmascript.json`, and asks before `pnpm accept` |
 | `CLAUDE.md` | ignored relative symlink to `AGENTS.md`. A standalone `@AGENTS.md` import is converted to the link. Custom Claude instructions are preserved and import `AGENTS.md` |
@@ -299,6 +299,39 @@ configuration when `test/` first appears, and a driver to fill in when
 types stage; a spec-only package reports that there is no code to typecheck. To hand the generated code to another package, compile `gen/*.ts`
 with `tsc`; it has no dependencies. `gen/*.effect.vibe` needs the VibeLang
 toolchain.
+
+## Configuration
+
+Configure the toolchain in an optional root `vibestack.json`, or under
+`"vibestack"` in `package.json`:
+
+```json
+{
+  "mode": "vibelang",
+  "spec": {
+    "dir": "spec",
+    "exclude": ["models", "product"],
+    "owners": { "assistant": "packages/plugin-assistant" }
+  },
+  "cacheDir": ".spec-cache",
+  "stages": { "types": "vibelang", "tests": "vitest", "explore": "auto" },
+  "signOff": false
+}
+```
+
+`spec.exclude` lists directories under `spec/` that formal parsing,
+generation, simulation, proofs and review skip. `spec.owners` maps a spec
+area to the package that owns it; this repository names its owners in
+`package.json#specOwners`, which the toolchain reads the same way, and an
+area assigned to two packages is an error.
+
+`signOff` (default `false`) decides who records the review in `spec/lock.json`.
+Off, a `pnpm check` that passes every other stage, with every story given rules
+and every rule its Quint, records what moved itself and prints it under
+`review`; a push is never held for a separate sign-off. On, each changed
+story, rule and contract stays a failing `review` item until a person reads it
+and runs `pnpm accept`. Obligations that are simulated only are recorded by
+`pnpm accept unproved` in either case.
 
 ## Commands
 

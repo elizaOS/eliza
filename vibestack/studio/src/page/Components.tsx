@@ -1,7 +1,7 @@
 // The Components & Layout Viewer: zero-config embedded preview (with Storybook and structured fallback),
 // adaptive Layout Stage + Element Inspector for model-bound/composite components, and a consolidated
 // headered Props & Controls table for isolated primitives.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Effect, ManagedRuntime } from "effect";
 import { Button, Checkbox, EmptyState, Input, cn, focusRing } from "@repo/ui";
 import { Machine, machine } from "../../gen/components.effect.vibe";
@@ -10,9 +10,9 @@ import { initial, type Event } from "../../gen/components.ts";
 import type { RuleMeta, RuleRole, SimResult, SpecModelGraph } from "../graph.ts";
 import type { Component, ComponentIndex, Prop, Story } from "../../../stories/emit.ts";
 import {
-  S, fetchPreview, graphOf, isDarkTheme, openComponent, openStateFocus, postSim, reveal, select, useStudio,
+  S, cachedPreview, fetchPreview, graphOf, isDarkTheme, openComponent, openStateFocus, postSim, reveal, select, useStudio,
 } from "./studio.ts";
-import { Dot, Icon, InlineMarkdown } from "./text.tsx";
+import { CollapsibleSection, Dot, Icon, IconButton, InlineMarkdown, InspectorToggle, Tooltip } from "./text.tsx";
 
 type Arg = string | number | boolean;
 interface PreviewInfo { url: string | null; mode: "embedded" | "storybook" | "none" }
@@ -149,7 +149,7 @@ export function buildStageArgs(
 }
 
 export function usePreviewHost(): PreviewInfo {
-  const [info, setInfo] = useState<PreviewInfo>({ url: null, mode: "none" });
+  const [info, setInfo] = useState<PreviewInfo>(() => cachedPreview() ?? { url: null, mode: "none" });
   useEffect(() => {
     let active = true;
     fetchPreview().then(
@@ -163,40 +163,47 @@ export function usePreviewHost(): PreviewInfo {
 
 export function useModelSim(moduleName: string | undefined) {
   const [result, setResult] = useState<{ module: string; sim: SimResult } | undefined>();
-  const [busy, setBusy] = useState(false);
+  const [busyState, setBusyState] = useState<{ module: string; token: object } | undefined>();
+  const reqRef = useRef(0);
+  const busyRef = useRef(false);
 
   useEffect(() => {
-    if (!moduleName) return;
-    let active = true;
+    const req = ++reqRef.current;
+    busyRef.current = false;
+    let cancelled = false;
+    if (!moduleName) return () => { cancelled = true; };
     postSim({ module: moduleName }).then(
-      (sim) => { if (active) setResult({ module: moduleName, sim }); },
-      () => { if (active) setResult({ module: moduleName, sim: { available: false, module: moduleName } }); },
+      (sim) => { if (!cancelled && reqRef.current === req) setResult({ module: moduleName, sim }); },
+      () => { if (!cancelled && reqRef.current === req) setResult({ module: moduleName, sim: { available: false, module: moduleName } }); },
     );
-    return () => { active = false; };
+    return () => { cancelled = true; };
   }, [moduleName]);
 
   const sim = moduleName && result?.module === moduleName ? result.sim : undefined;
+  const busy = Boolean(moduleName && busyState?.module === moduleName);
+
+  const runSimRequest = async (body: { module: string; state?: unknown; event?: unknown; by?: unknown }) => {
+    const req = ++reqRef.current;
+    const token = {};
+    busyRef.current = true;
+    setBusyState({ module: body.module, token });
+    try {
+      const next = await postSim(body);
+      if (reqRef.current === req) setResult({ module: body.module, sim: next });
+    } finally {
+      if (reqRef.current === req) busyRef.current = false;
+      setBusyState((cur) => (cur?.token === token ? undefined : cur));
+    }
+  };
 
   const step = async (event: unknown, by?: unknown) => {
-    if (!moduleName || !sim?.available) return;
-    setBusy(true);
-    try {
-      const next = await postSim({ module: moduleName, state: sim.state, event, by });
-      setResult({ module: moduleName, sim: next });
-    } finally {
-      setBusy(false);
-    }
+    if (!moduleName || !sim?.available || busyRef.current) return;
+    await runSimRequest({ module: moduleName, state: sim.state, event, by });
   };
 
   const reset = async () => {
     if (!moduleName) return;
-    setBusy(true);
-    try {
-      const next = await postSim({ module: moduleName });
-      setResult({ module: moduleName, sim: next });
-    } finally {
-      setBusy(false);
-    }
+    await runSimRequest({ module: moduleName });
   };
 
   return { sim, busy, step, reset };
@@ -420,6 +427,21 @@ export function LivePreviewStage({
   );
   const propNames = useMemo(() => target.props.map((p) => p.name), [target.props]);
 
+  const previewOrigin = useMemo(() => {
+    if (preview.mode !== "embedded" || !preview.url) return undefined;
+    try { return new URL(preview.url).origin; } catch { return undefined; }
+  }, [preview.mode, preview.url]);
+  const embeddedSrc = useMemo(() => {
+    if (preview.mode !== "embedded" || !preview.url) return undefined;
+    try {
+      const url = new URL(preview.url);
+      url.searchParams.set("origin", window.location.origin);
+      return url.toString();
+    } catch {
+      return preview.url;
+    }
+  }, [preview.mode, preview.url]);
+
   const payloadRef = useRef({
     file: target.source.file,
     name: target.name,
@@ -440,24 +462,27 @@ export function LivePreviewStage({
       inspect,
       theme,
     };
-    if (readyRef.current) {
-      iframeRef.current?.contentWindow?.postMessage({ type: "studio:preview", ...payloadRef.current }, "*");
+    if (readyRef.current && previewOrigin) {
+      iframeRef.current?.contentWindow?.postMessage({ type: "studio:preview", ...payloadRef.current }, previewOrigin);
     }
-  }, [target.source.file, target.name, args, propNames, allChildren, inspect, theme]);
+  }, [target.source.file, target.name, args, propNames, allChildren, inspect, theme, previewOrigin]);
 
+  const selectComponent = useEffectEvent((name: string) => onSelectComponent?.(name));
+  const sendAction = useEffectEvent((prop: string, actionArgs: unknown[]) => onAction?.(prop, actionArgs));
   useEffect(() => {
-    if (preview.mode !== "embedded" || !preview.url) return;
+    if (preview.mode !== "embedded" || !previewOrigin) return;
     const onMsg = (ev: MessageEvent) => {
-      if (iframeRef.current?.contentWindow && ev.source !== iframeRef.current.contentWindow) return;
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || ev.source !== frameWindow || ev.origin !== previewOrigin) return;
       const data = ev.data as { type?: string; componentName?: string; prop?: string; args?: unknown[] } | null;
       if (!data || typeof data !== "object") return;
       if (data.type === "studio:ready") {
         readyRef.current = true;
-        iframeRef.current?.contentWindow?.postMessage({ type: "studio:preview", ...payloadRef.current }, "*");
+        frameWindow.postMessage({ type: "studio:preview", ...payloadRef.current }, previewOrigin);
       } else if (data.type === "studio:select" && typeof data.componentName === "string") {
-        onSelectComponent?.(data.componentName);
+        selectComponent(data.componentName);
       } else if (data.type === "studio:action" && typeof data.prop === "string") {
-        onAction?.(data.prop, Array.isArray(data.args) ? data.args : []);
+        sendAction(data.prop, Array.isArray(data.args) ? data.args : []);
       }
     };
     window.addEventListener("message", onMsg);
@@ -465,7 +490,7 @@ export function LivePreviewStage({
       readyRef.current = false;
       window.removeEventListener("message", onMsg);
     };
-  }, [preview.mode, preview.url, onSelectComponent, onAction]);
+  }, [preview.mode, previewOrigin]);
 
   const frameClass = cn(
     "w-full rounded-lg border border-border bg-card transition-all duration-fast",
@@ -473,13 +498,13 @@ export function LivePreviewStage({
     viewport === "mobile" && "mx-auto max-w-sm",
   );
 
-  if (preview.mode === "embedded" && preview.url) {
+  if (preview.mode === "embedded" && embeddedSrc) {
     return (
       <div className={cn("w-full", viewport === "mobile" && "mx-auto max-w-sm")}>
         <iframe
           ref={iframeRef}
           title={`${target.name}: ${story?.name ?? "Preview"}`}
-          src={preview.url}
+          src={embeddedSrc}
           className={frameClass}
         />
       </div>
@@ -574,9 +599,7 @@ export function SimStateBar({
               ▶ {ev.name}
             </Button>
           ))}
-          <Button variant="ghost" size="sm" disabled={busy} className="h-7 px-2 text-xs" onClick={onReset}>
-            Reset
-          </Button>
+          <IconButton name="undo" label="Reset simulation" side="top" align="right" disabled={busy} onClick={onReset} />
         </div>
       )}
     </div>
@@ -755,13 +778,9 @@ function ElementInspector({
         <div className="flex items-center justify-between gap-2">
           <h2 className="truncate text-base font-semibold text-foreground">{component.name}</h2>
           {component.model && (
-            <div className="flex items-center gap-1">
-              <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => select(component.model!.spec)}>
-                Spec ↗
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => openStateFocus(component.model!.spec)}>
-                States
-              </Button>
+            <div className="flex items-center gap-0.5">
+              <IconButton name="stories" label="Open spec" onClick={() => select(component.model!.spec)} />
+              <IconButton name="graph" label="Open state graph" align="right" onClick={() => openStateFocus(component.model!.spec)} />
             </div>
           )}
         </div>
@@ -794,11 +813,7 @@ function ElementInspector({
       {component.diagnostics.map((d) => <p key={d} role="alert" className="text-xs text-destructive">{d}</p>)}
 
       {component.model && (
-        <section className="flex flex-col gap-2">
-          <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-            <span>Model State & Live Guards</span>
-            <span className="font-mono">{component.model.state}</span>
-          </div>
+        <CollapsibleSection label="Model State & Guards" meta={component.model.state} gap="gap-2">
           <div className="flex flex-col divide-y divide-border rounded-md border border-border bg-background text-xs">
             {fields.map((f) => (
               <div key={f.key} className="flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono">
@@ -827,12 +842,11 @@ function ElementInspector({
               <div className="px-2.5 py-2 font-mono text-muted-foreground">{component.model.events.join(" · ")}</div>
             )}
           </div>
-        </section>
+        </CollapsibleSection>
       )}
 
       {(rules.length > 0 || (component.citations?.length ?? 0) > 0) && (
-        <section className="flex flex-col gap-2">
-          <div className="text-xs font-medium text-muted-foreground">Linked Stories & Rules</div>
+        <CollapsibleSection label="Linked Rules" meta={rules.length || component.citations?.length || 0} gap="gap-2">
           <div className="flex flex-col gap-1">
             {rules.length > 0 ? rules.map((rule) => (
               <button
@@ -856,13 +870,12 @@ function ElementInspector({
               </button>
             ))}
           </div>
-        </section>
+        </CollapsibleSection>
       )}
 
-      <section className="flex flex-col gap-2">
-        <div className="text-xs font-medium text-muted-foreground">Props</div>
+      <CollapsibleSection label="Props" meta={component.props.length} gap="gap-2">
         <PropsTable component={component} story={story} edits={edits} onEdit={onEdit} compact />
-      </section>
+      </CollapsibleSection>
     </aside>
   );
 }
@@ -884,9 +897,10 @@ export function dispatchPreviewAction(
   actionArgs: unknown[],
   sim: SimResult | undefined,
   step: (event: unknown, by?: unknown) => Promise<void>,
+  busy = false,
 ): string {
   const summary = `${prop}(${actionArgs.map((a) => JSON.stringify(a)).join(", ")})`;
-  if (prop === "onOnline" && typeof actionArgs[0] === "boolean" && sim?.available) {
+  if (!busy && prop === "onOnline" && typeof actionArgs[0] === "boolean" && sim?.available) {
     const targetName = actionArgs[0] ? "goOnline" : "goOffline";
     const ev = sim.enabledEvents?.find((e) => e.name === targetName && e.allowed);
     if (ev) void step(ev.sampleEvent, ev.sender);
@@ -939,19 +953,21 @@ function ViewportToggle({
   return (
     <div role="group" aria-label="Viewport" className="flex items-center rounded-md border border-border bg-background p-0.5">
       {(["desktop", "mobile"] as const).map((vp) => (
-        <button
-          key={vp}
-          type="button"
-          aria-pressed={viewport === vp}
-          onClick={() => onChange(vp)}
-          className={cn(
-            focusRing,
-            "rounded-sm px-2 py-0.5 text-xs capitalize transition-colors duration-fast",
-            viewport === vp ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {vp}
-        </button>
+        <Tooltip key={vp} label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"} align="right">
+          <button
+            type="button"
+            aria-label={vp === "desktop" ? "Desktop viewport" : "Mobile viewport"}
+            aria-pressed={viewport === vp}
+            onClick={() => onChange(vp)}
+            className={cn(
+              focusRing,
+              "grid size-6 place-items-center rounded-sm transition-colors duration-fast",
+              viewport === vp ? "bg-accent text-primary" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Icon name={vp} className="size-3.5" />
+          </button>
+        </Tooltip>
       ))}
     </div>
   );
@@ -971,6 +987,7 @@ function LayoutViewer({
   const [inspect, setInspect] = useState(true);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [isolate, setIsolate] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [lastAction, setLastAction] = useState<string>();
 
   const crumb = breadcrumbOf(component, hierarchy);
@@ -986,31 +1003,32 @@ function LayoutViewer({
   );
 
   const handleAction = (prop: string, actionArgs: unknown[]) => {
-    setLastAction(dispatchPreviewAction(prop, actionArgs, sim, step));
+    setLastAction(dispatchPreviewAction(prop, actionArgs, sim, step, busy));
   };
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_348px] max-xl:grid-cols-1">
+    <div className={cn("grid min-h-0 flex-1 max-xl:grid-cols-1", inspectorOpen ? "grid-cols-[minmax(0,1fr)_348px]" : "grid-cols-1")}>
       <div className="flex min-h-0 flex-col bg-background">
-        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-1.5">
           <StoryButtons stories={component.stories} activeStory={story} canChoose={canChooseStory} onChoose={onChooseStory} />
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1">
             {root !== component && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 font-mono text-xs" onClick={() => setIsolate((v) => !v)}>
-                {isolate ? `Show in ${root.name}` : `Isolate ${component.name}`}
-              </Button>
+              <IconButton
+                name="isolate"
+                label={isolate ? `Show inside ${root.name}` : `Isolate ${component.name}`}
+                active={isolate}
+                onClick={() => setIsolate((v) => !v)}
+              />
             )}
-            <Button
-              variant={inspect ? "primary" : "outline"}
-              size="sm"
-              aria-pressed={inspect}
-              className="h-7 px-2.5 text-xs"
+            <IconButton
+              name="inspect"
+              label={inspect ? "Disable element inspector" : "Enable element inspector"}
+              active={inspect}
               onClick={() => setInspect((v) => !v)}
-            >
-              Inspect {inspect ? "ON" : "OFF"}
-            </Button>
+            />
             <ViewportToggle viewport={viewport} onChange={setViewport} />
+            <InspectorToggle open={inspectorOpen} onToggle={() => setInspectorOpen((v) => !v)} />
           </div>
         </div>
 
@@ -1044,16 +1062,18 @@ function LayoutViewer({
         )}
       </div>
 
-      <ElementInspector
-        component={component}
-        story={story}
-        hierarchy={hierarchy}
-        graph={graph}
-        sim={sim}
-        edits={edits}
-        onEdit={onEdit}
-        onSelectComponent={onSelectComponent}
-      />
+      {inspectorOpen && (
+        <ElementInspector
+          component={component}
+          story={story}
+          hierarchy={hierarchy}
+          graph={graph}
+          sim={sim}
+          edits={edits}
+          onEdit={onEdit}
+          onSelectComponent={onSelectComponent}
+        />
+      )}
     </div>
   );
 }
@@ -1078,13 +1098,14 @@ function PrimitiveViewer({
     <div className="min-h-0 flex-1 overflow-auto">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-6 py-5 max-sm:px-4">
         <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-baseline gap-2">
               <h2 className="text-xl font-semibold text-foreground">{component.name}</h2>
               <span className="font-mono text-xs text-muted-foreground">{component.package}</span>
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="flex flex-wrap items-center gap-3">
               {fileLinks.map((path) => <FileLink key={path} path={path} />)}
+              <ViewportToggle viewport={viewport} onChange={setViewport} />
             </div>
           </div>
           {component.description && (
@@ -1094,7 +1115,7 @@ function PrimitiveViewer({
           )}
           {parts.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
-              <span className="text-muted-foreground">Parts:</span>
+              <span className="text-muted-foreground">Parts</span>
               {parts.map((part) => (
                 <button
                   key={part.id}
@@ -1111,16 +1132,6 @@ function PrimitiveViewer({
         </div>
 
         <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 text-xs">
-            <span className="font-mono text-foreground">Story: {story?.name ?? "None"}</span>
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground">
-                {preview.mode === "embedded" ? "Embedded preview" : preview.mode === "storybook" ? "Storybook" : "Structured preview"}
-              </span>
-              <ViewportToggle viewport={viewport} onChange={setViewport} />
-            </div>
-          </div>
-
           <div className="p-4">
             <LivePreviewStage
               target={component}
@@ -1142,7 +1153,7 @@ function PrimitiveViewer({
               activeStory={story}
               canChoose={canChooseStory}
               onChoose={onChooseStory}
-              className="gap-1.5 border-t border-border bg-background/60 px-4 py-2"
+              className="gap-1 border-t border-border bg-background/60 px-3 py-2"
             />
           )}
         </div>
@@ -1228,43 +1239,45 @@ export function Components({ index }: { index: ComponentIndex }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <nav aria-label="Component switcher" className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-          {topComponents.map((c) => {
-            const at = index.components.indexOf(c);
-            const isCurrent = c === component || component?.part === c.name || (component ? breadcrumbOf(component, hierarchy)[0] === c : false);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                aria-current={isCurrent || undefined}
-                disabled={!can({ type: "chooseComponent", at })}
-                onClick={() => choose({ type: "chooseComponent", at })}
-                className={cn(
-                  focusRing,
-                  "rounded-md px-2.5 py-1 text-xs transition-colors duration-fast hover:bg-accent",
-                  isCurrent ? "bg-accent font-medium text-primary" : "text-foreground",
-                )}
-              >
-                {c.name}
-              </button>
-            );
-          })}
-        </div>
-        {index.components.length > 6 && (
-          <div className="flex items-center gap-1.5">
-            <Icon name="search" className="size-3.5 text-muted-foreground" />
-            <Input
-              type="search"
-              placeholder="Filter components…"
-              aria-label="Search components"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="h-7 w-44 text-xs"
-            />
+      {S.railCollapsed && (
+        <nav aria-label="Component switcher" className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-1.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {topComponents.map((c) => {
+              const at = index.components.indexOf(c);
+              const isCurrent = c === component || component?.part === c.name || (component ? breadcrumbOf(component, hierarchy)[0] === c : false);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-current={isCurrent || undefined}
+                  disabled={!can({ type: "chooseComponent", at })}
+                  onClick={() => choose({ type: "chooseComponent", at })}
+                  className={cn(
+                    focusRing,
+                    "rounded-md px-2.5 py-1 text-xs transition-colors duration-fast hover:bg-accent",
+                    isCurrent ? "bg-accent font-medium text-primary" : "text-foreground",
+                  )}
+                >
+                  {c.name}
+                </button>
+              );
+            })}
           </div>
-        )}
-      </nav>
+          {index.components.length > 6 && (
+            <div className="flex items-center gap-1.5">
+              <Icon name="search" className="size-3.5 text-muted-foreground" />
+              <Input
+                type="search"
+                placeholder="Filter…"
+                aria-label="Search components"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="h-7 w-40 text-xs"
+              />
+            </div>
+          )}
+        </nav>
+      )}
 
       {viewerProps ? (
         isLayoutComponent(viewerProps.component, hierarchy) ? <LayoutViewer {...viewerProps} /> : <PrimitiveViewer {...viewerProps} />

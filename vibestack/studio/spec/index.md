@@ -1,4 +1,4 @@
-# Spec Studio
+# Vibestack Studio
 
 A local page for building an application from its stories. A person edits
 the stories and rules of a project's specs, publishes them, has an agent
@@ -20,9 +20,9 @@ what the last check found, and runs the application beside them.
 `waiting` is how many published changes the agent has not synced yet: the
 length of the manifest. The verdict is what the last finished check found.
 It is unknown while a check runs and once the specs change, until a check
-finishes. A check that was already running when they changed reports on what
-it read; a sign-off checks again before it records anything (`pnpm accept`),
-so nothing unchecked is signed off. `previewing` is whether the project's app is
+finishes. A check that was already running when they changed starts again on
+them; a sign-off checks again before it records anything (`pnpm accept`), so
+nothing unchecked is signed off. `previewing` is whether the project's app is
 running beside the studio.
 
 ```quint
@@ -170,8 +170,10 @@ pure def check(s: Session): Session = { ...s, job: Checking, verdict: Unknown }
 
 So an edit made outside the studio is checked without asking. The server
 waits until the changes stop for a moment, so a burst of saves is checked
-once. While a job runs, or edits wait in the page, the verdict is only
-forgotten.
+once. A check already running starts again on the changed specs, and a check
+writes gen/ before anything else, so an app running beside the studio picks
+up the change without a rebuild. While another job runs, or while none runs
+and edits wait in the page, the verdict is only forgotten.
 
 ```quint
 pure def touch(s: Session): Session =
@@ -223,6 +225,10 @@ pure def sometimesGreen(s: Session): bool = s.verdict == Green
 
 > As a spec author, I want to record my review once only review is left, so
 > that the spec I sign off is the one that was checked.
+
+Only a project whose `signOff` setting is on is signed off. Otherwise the
+check records the review itself once everything else passes, so the verdict
+it gives is never `Reviewable` and this story never starts.
 
 ### Sign-off needs a check that left only review, nothing unpublished and nothing waiting
 

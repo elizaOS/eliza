@@ -43,7 +43,43 @@ const RESOURCE_LIMIT = 30_000_000;
 // run.ts shares the machine's slots between units; each verifier consumes one.
 const DAFNY_FLAGS = ["--cores", "1", "--error-limit", "0", "--resource-limit", String(RESOURCE_LIMIT), "--show-snippets:false"];
 /** Flags for every Dafny command on a unit's file. */
-const dafnyFlags = (dfy: string) => [...(dfy.includes("Std.") ? ["--standard-libraries"] : []), "--unicode-char:true"];
+const TEXT_FLAGS = ["--unicode-char:true"];
+/**
+ * The part of Dafny's standard library LemmaScript's output names, as Dafny 4.11 declares it: the same declarations,
+ * with the same specifications and opacity, so a proof reads them as it would there. The tools add it to every unit
+ * that uses it, where Dafny verifies it with the rest, in place of `--standard-libraries`, which costs every run several
+ * seconds of processor time and brings axioms a proof must not reach.
+ */
+const STD_MODULE = "Std";
+const STD_SEQ = `module Std.Collections.Seq {
+  opaque function Filter<T>(f: T ~> bool, xs: seq<T>): (result: seq<T>)
+    requires forall i :: 0 <= i < |xs| ==> f.requires(xs[i])
+    reads set i, o | 0 <= i < |xs| && o in f.reads(xs[i]) :: o
+    ensures |result| <= |xs|
+    ensures forall i: nat | i < |result| :: f.requires(result[i]) && f(result[i])
+  {
+    if |xs| == 0 then
+      []
+    else
+      (if f(xs[0]) then [xs[0]] else []) + Filter(f, xs[1..])
+  }
+
+  function FoldLeft<A, T>(f: (A, T) -> A, init: A, xs: seq<T>): A
+  {
+    if |xs| == 0 then
+      init
+    else
+      FoldLeft(f, f(init, xs[0]), xs[1..])
+  }
+
+  predicate All<T>(s: seq<T>, p: T -> bool)
+  {
+    forall i {:trigger s[i]} | 0 <= i < |s| ::
+      p(s[i])
+  }
+}`;
+/** The names STD_SEQ declares, as a proof file spells them. */
+const STD_NAMES = [...STD_SEQ.matchAll(/^ {2}(?:opaque )?(?:function|predicate) (\w+)/gm)].map((m) => `Std.Collections.Seq.${m[1]}`);
 /** How an obligation is named: its definition, without `_ensures`, and its clause. */
 const obligationKey = (def: string, clause: string) => `${def.replace(/_ensures$/, "")}: ${clause}`;
 /** The clause of an `ensures` line; undefined for any other line. */
@@ -199,22 +235,16 @@ function dottedNames(toks: Token[]): { name: string; first: Token; inner: boolea
   return out;
 }
 
-/**
- * A proof file may reach Dafny's standard library only by a name the generated
- * code itself uses, since the library holds axioms, and the library of the
- * tools only by the lemmas and functions it declares.
- */
-function checkNames(proof: { file: string; text: string }, gen: string, lib: string | undefined) {
-  const used = new Set(dottedNames(tokenize(gen)).map((d) => d.name));
-  const std = [...used].filter((n) => n.startsWith("Std."));
+/** A proof file may reach `Std` and the library of the tools only by the functions and lemmas the tools declare in them. */
+function checkNames(proof: { file: string; text: string }, lib: string | undefined) {
   const own = new Set((lib ?? "").split("\n").flatMap((line) => { const d = declarationAt(line); return d && LIBRARY_KINDS.has(d.kind) ? [d.name] : []; }));
   for (const d of dottedNames(tokenize(proof.text.replace(/\r\n/g, "\n")))) {
     const parts = d.name.split(".");
     const at = `${proof.file}:${d.first.line}`;
-    const misplaced = parts.find((p, i) => (i > 0 || d.inner) && (p === "Std" || p === LIB_MODULE));
+    const misplaced = parts.find((p, i) => (i > 0 || d.inner) && (p === STD_MODULE || p === LIB_MODULE));
     if (misplaced) throw new Error(`${at}: \`${misplaced}\` may only begin a name`);
-    if (parts[0] === "Std" && !used.has(d.name))
-      throw new Error(`${at}: \`${d.name}\` is not allowed: Dafny's standard library holds axioms, so a proof file may use only the names of it that the generated code uses${std.length ? ` (${std.join(", ")})` : ", and it uses none"}`);
+    if (parts[0] === STD_MODULE && !STD_NAMES.includes(d.name))
+      throw new Error(`${at}: \`${d.name}\` is not allowed: of Dafny's standard library the tools supply only ${STD_NAMES.join(", ")}`);
     if (parts[0] === LIB_MODULE && !(parts.length === 2 && own.has(parts[1])))
       throw new Error(`${at}: \`${d.name}\` is not a lemma or function of vibestack/proof/lib.dfy; call those as ${LIB_MODULE}.<Name>`);
   }
@@ -351,7 +381,7 @@ export function splice(gen: string, { proof, stepBody, axioms, lib }: Additions,
   const bodies = new Map<string, string>();
   const helpers: Lemma[] = [];
   const taken = declaredNames([gen, ...axioms.map((a) => a.text)].join("\n"));
-  taken.add(LIB_MODULE);
+  taken.add(LIB_MODULE).add(STD_MODULE);
   for (const l of lemmas) {
     const generated = empty.get(l.name);
     if (generated) {
@@ -362,7 +392,7 @@ export function splice(gen: string, { proof, stepBody, axioms, lib }: Additions,
       throw new Error(`${proof!.file}:${l.line}: lemma ${l.name}: the name is already declared in ${where}; a helper needs a name of its own`);
     } else helpers.push(l);
   }
-  if (proof) checkNames(proof, gen, lib);
+  if (proof) checkNames(proof, lib);
   const usedLibrary = lib && proof ? libraryFor(lib, proof.text) : undefined;
   if (stepBody && empty.has("step_ensures") && !bodies.has("step_ensures")) bodies.set("step_ensures", stepBody);
   const lines: string[] = [];
@@ -381,6 +411,8 @@ export function splice(gen: string, { proof, stepBody, axioms, lib }: Additions,
     ...helpers.map((h, i): [string, Region] => [`${i ? "" : `// ---- helpers from ${proof!.file} ----\n\n`}${h.text}`, { def: h.name, generated: false }]),
     ...(usedLibrary ? [[`// ---- vibestack/proof/lib.dfy ----\n\n${usedLibrary.trimEnd()}`, { def: LIB_MODULE, generated: false }] as [string, Region]] : []),
   ];
+  if ([gen, proof?.text, usedLibrary, ...axioms.map((a) => a.text)].some((text) => text?.includes(`${STD_MODULE}.`)))
+    tail.push([`// ---- Std.Collections.Seq, as Dafny's standard library declares it (added by the tools) ----\n\n${STD_SEQ}`, { def: STD_MODULE, generated: false }]);
   if (tail.length) {
     while (lines.length && !lines.at(-1)!.trim()) { lines.pop(); regions.pop(); }
     lines[lines.length - 1] = lines.at(-1)!.trimEnd();
@@ -512,7 +544,7 @@ export function readVerdict(out: string, dfy: string, file: string, regions: Reg
   return v;
 }
 
-const verifyArgs = (dfy: string, solverPath: string) => ["verify", ...dafnyFlags(dfy), ...DAFNY_FLAGS, "--verification-time-limit", "0", "--solver-path", solverPath];
+const verifyArgs = (solverPath: string) => ["verify", ...TEXT_FLAGS, ...DAFNY_FLAGS, "--verification-time-limit", "0", "--solver-path", solverPath];
 
 /** A generated definition's lines (0-based), the `{` that opens its body, and the `ensures` before it. */
 function definitionLines(lines: string[], regions: Region[], def: string) {
@@ -594,9 +626,8 @@ async function verifyAgain(memory: Memory, dir: string, spliced: Spliced, file: 
   }
   const name = file.replace(/\.dfy$/, `.${tag}.dfy`);
   const text = `${derived.join("\n")}\n`;
-  fs.writeFileSync(path.join(dir, name), text);
   const csv = name.replace(/\.dfy$/, ".csv");
-  const { out, files } = await act(memory, "dafny", [...verifyArgs(text, solverPath), "--isolate-assertions", "--log-format", `csv;LogFileName=${csv}`, "--filter-symbol", prefix, name],
+  const { out, files } = await act(memory, "dafny", [...verifyArgs(solverPath), "--isolate-assertions", "--log-format", `csv;LogFileName=${csv}`, "--filter-symbol", prefix, name],
     path.join(dir, tag), { [name]: { text, key: text } });
   const copyOf = new Map(copies.map((c) => [c.name, c.def]));
   const verdict = readVerdict(out, text, name, derivedRegions, (n) => copyOf.get(n) ?? n);
@@ -645,7 +676,7 @@ function restingOn({ dfy, regions }: Spliced, unproved: Map<string, string>): Ma
 
 /** Findings of `dafny audit` in the unit's own file, other than the lemmas the tools add on purpose. */
 async function audit(memory: Memory, dir: string, dfy: string, file: string, allowed: Set<string>): Promise<{ findings: string[]; log: string }> {
-  const { ok, out } = await act(memory, "dafny", ["audit", ...dafnyFlags(dfy), file], path.join(dir, "audit"), { [file]: { text: dfy, key: dfy } });
+  const { ok, out } = await act(memory, "dafny", ["audit", ...TEXT_FLAGS, file], path.join(dir, "audit"), { [file]: { text: dfy, key: dfy } });
   const findings = out.split("\n").filter((l) => l.startsWith(`${file}(`) && /: (Warning|Error): /.test(l))
     .filter((l) => !/: Warning: (\w+): Declaration has explicit `\{:axiom\}` attribute/.test(l) || !allowed.has(l.match(/: Warning: (\w+):/)![1]));
   if (!/Dafny auditor completed/.test(out)) findings.push(`dafny audit gave no verdict: ${lastLines(out)}`);
@@ -721,26 +752,45 @@ function stepBody(gen: string, transitions: { name: string; params: string[] }[]
   return cases.every(Boolean) ? ["  hide *;", "  reveal step, inv;", "  match event {", ...cases, "  }"].join("\n") : undefined;
 }
 
+const isolatedHelperNamesCache = new Map<string, Promise<ReadonlySet<string>>>();
+const unisolatedHelperNamesCache = new WeakMap<Memory, Promise<ReadonlySet<string>>>();
+
 /** LemmaScript's own generated helpers are runtime support, not obligations the user may accept as simulated. */
-async function helperNames(root: string): Promise<ReadonlySet<string>> {
+async function helperNames(memory: Memory): Promise<ReadonlySet<string>> {
+  const { root } = memory;
   const program = installedProgram(root, "lsc");
   if (program?.isolated) {
     const file = path.join(path.dirname(program.isolated.entry), "dafny-emit.js");
-    const names = (await import(pathToFileURL(file).href)).DAFNY_HELPER_NAMES;
-    if (names instanceof Set) return names as ReadonlySet<string>;
-    throw new Error("LemmaScript's dafny-emit.js does not export DAFNY_HELPER_NAMES");
+    let pending = isolatedHelperNamesCache.get(file);
+    if (!pending) {
+      pending = import(pathToFileURL(file).href).then((mod) => {
+        const names = mod.DAFNY_HELPER_NAMES;
+        if (names instanceof Set) return names as ReadonlySet<string>;
+        throw new Error("LemmaScript's dafny-emit.js does not export DAFNY_HELPER_NAMES");
+      });
+      pending.catch(() => isolatedHelperNamesCache.delete(file));
+      isolatedHelperNamesCache.set(file, pending);
+    }
+    return pending;
   }
-  const lsc = program?.exe ?? bin("lsc", root);
-  const real = fs.realpathSync(lsc);
-  let dependency: string | undefined;
-  try { dependency = createRequire(import.meta.url).resolve("lemmascript/tools/dist/dafny-emit.js"); } catch { /* use the executable's installation below */ }
-  const file = [path.join(path.dirname(real), "dafny-emit.js"), path.join(path.dirname(lsc), "..", "lemmascript", "tools", "dist", "dafny-emit.js"), dependency].find((f): f is string => f !== undefined && fs.existsSync(f));
-  if (!file) throw new Error("LemmaScript's dafny-emit.js was not found beside lsc");
-  const { status, stdout, stderr } = await exec(process.execPath, ["--input-type=module", "-e",
-    'const names = (await import(process.argv[1])).DAFNY_HELPER_NAMES; if (names instanceof Set) process.stdout.write(JSON.stringify([...names]));', pathToFileURL(file).href], root);
-  const names: unknown = status === 0 && stdout ? JSON.parse(stdout) : undefined;
-  if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) throw new Error(stderr || "LemmaScript's dafny-emit.js does not export DAFNY_HELPER_NAMES");
-  return new Set(names);
+  let pending = unisolatedHelperNamesCache.get(memory);
+  if (!pending) {
+    const lsc = program?.exe ?? bin("lsc", root);
+    const real = fs.realpathSync(lsc);
+    let dependency: string | undefined;
+    try { dependency = createRequire(import.meta.url).resolve("lemmascript/tools/dist/dafny-emit.js"); } catch { /* use the executable's installation below */ }
+    const file = [path.join(path.dirname(real), "dafny-emit.js"), path.join(path.dirname(lsc), "..", "lemmascript", "tools", "dist", "dafny-emit.js"), dependency].find((f): f is string => f !== undefined && fs.existsSync(f));
+    if (!file) throw new Error("LemmaScript's dafny-emit.js was not found beside lsc");
+    pending = exec(process.execPath, ["--input-type=module", "-e",
+      'const names = (await import(process.argv[1])).DAFNY_HELPER_NAMES; if (names instanceof Set) process.stdout.write(JSON.stringify([...names]));', pathToFileURL(file).href], root).then(({ status, stdout, stderr }) => {
+      const names: unknown = status === 0 && stdout ? JSON.parse(stdout) : undefined;
+      if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) throw new Error(stderr || "LemmaScript's dafny-emit.js does not export DAFNY_HELPER_NAMES");
+      return new Set(names);
+    });
+    pending.catch(() => unisolatedHelperNamesCache.delete(memory));
+    unisolatedHelperNamesCache.set(memory, pending);
+  }
+  return pending;
 }
 
 /** Where a unit's proof is written: its directory, Dafny's full output, the final Dafny, and the lemmas left to prove. */
@@ -761,26 +811,29 @@ export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: 
   fs.mkdirSync(dir, { recursive: true });
   // A configuration of our own, so that one further up cannot redirect the proof or relax it, and a TypeScript
   // project of our own, so that the project's tsconfig.json cannot add files, globals or options to it.
-  const sources = (text: string): Record<string, Input> => Object.fromEntries(Object.entries({
-    [u.unit]: text,
-    "lemmascript.json": JSON.stringify({ "unread-annotations": "error", "run-log": false }),
-    "tsconfig.json": JSON.stringify({
-      compilerOptions: { target: "es2023", lib: ["es2023"], module: "nodenext", strict: true, noEmit: true, allowImportingTsExtensions: true, types: [] },
-      files: [u.unit],
-    }),
-  }).map(([f, t]) => [f, { text: t, key: t }]));
+  const sources = (text: string, key = text): Record<string, Input> => ({
+    [u.unit]: { text, key },
+    "lemmascript.json": { text: JSON.stringify({ "unread-annotations": "error", "run-log": false }), key: JSON.stringify({ "unread-annotations": "error", "run-log": false }) },
+    "tsconfig.json": (() => {
+      const cfg = JSON.stringify({
+        compilerOptions: { target: "es2023", lib: ["es2023"], module: "nodenext", strict: true, noEmit: true, allowImportingTsExtensions: true, types: [] },
+        files: [u.unit],
+      });
+      return { text: cfg, key: cfg };
+    })(),
+  });
   let total = 0;
   const result = (errors: string[], log: string, dfy = ""): Proof => ({ total, unproved: [], exhausted: [], resting: {}, errors, log, dfy, scaffold: "" });
   // What imported units proved, and the library, are only of use to a proof file. The imported modules are generated
   // again beside the unit, with their obligations, for the lemmas that state them.
-  const lsc = async (at: string, text: string) => {
-    const { ok, out, files } = await act(memory, "lsc", ["gen", "--backend=dafny", u.unit], path.join(dir, at), sources(text));
+  const lsc = async (at: string, text: string, key = text) => {
+    const { ok, out, files } = await act(memory, "lsc", ["gen", "--backend=dafny", u.unit], path.join(dir, at), sources(text, key));
     return { out, gen: ok ? files[`${file}.gen`] : undefined };
   };
-  const [generated, imported] = await allDone([lsc("gen", u.text), offered.proof && offered.axioms.length ? lsc("imported", u.imports.text) : undefined]);
+  const [generated, imported] = await allDone([lsc("gen", u.text, u.meaning), offered.proof && offered.axioms.length ? lsc("imported", u.imports.text) : undefined]);
   for (const g of [generated, imported]) if (g && !g.gen) return result([lastLines(g.out) || "lsc generated nothing"], g.out);
   const gen = generated.gen!;
-  const prelude = await helperNames(root);
+  const prelude = await helperNames(memory);
   const selectedSolver = await solver();
   const genRegions = regionsOf(gen, prelude);
   total = gen.split("\n").filter((line, i) => ensured(line) !== undefined && !genRegions[i].prelude).length;
@@ -798,7 +851,7 @@ export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: 
   const [audited, integrity, checked] = await allDone([
     audit(memory, dir, dfy, file, axiomNames),
     act(memory, "lsc", ["gen-check", "--backend=dafny", u.unit], path.join(dir, "check"), { ...sources(u.text), [file]: { text: dfy, key: dfy } }),
-    act(memory, "dafny", [...verifyArgs(dfy, selectedSolver.path), file], path.join(dir, "verify"), { [file]: { text: dfy, key: dfy } }),
+    act(memory, "dafny", [...verifyArgs(selectedSolver.path), file], path.join(dir, "verify"), { [file]: { text: dfy, key: dfy } }),
   ]);
   let log = `solver: Z3 ${selectedSolver.version} (${selectedSolver.path})\n${generated.out}${integrity.out}${checked.out}`;
   const v = readVerdict(checked.out, dfy, file, spliced.regions);

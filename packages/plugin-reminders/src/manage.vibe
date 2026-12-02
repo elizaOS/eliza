@@ -79,7 +79,7 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
 export function dueMinuteOf(params: Params): number | null | undefined | "invalid" {
   if (params.dueMinute === null) return null
   const minute = count(params, "dueMinute")
-  if (minute !== undefined) return clamp(minute, 0, 1439)
+  if (minute !== undefined) return Number.isInteger(minute) && minute >= 0 && minute <= 1439 ? minute : "invalid"
   const written = text(params, "dueTime") ?? text(params, "time")
   if (written === undefined) return undefined
   const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)

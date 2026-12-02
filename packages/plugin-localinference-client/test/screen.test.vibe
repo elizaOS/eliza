@@ -1,0 +1,157 @@
+// spec/localInference/screen/index.md, "Story: Choose where my speech goes"; spec/localInference/screen/listener.md, "Story: See and control the listener"; spec/localInference/screen/index.md, "Story: Hold a spoken conversation"
+import { assert, it } from "@effect/vitest"
+import type { ListenerStatus, ListenerStopReceipt } from "@elizaos/os-bridges"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import {
+  type CloudSignIn, ListenerPlace, type ListenerPlugin, type MicrophoneGrant, VoiceDevice, VoiceListener, VoiceScreen,
+  keyNumber, listenerRunning, senseListener, speakableText, spokenForm, storedVoice, takeCompleteSentences, voiceFollowers,
+} from "../src/screen/index.vibe"
+
+effect function until<S>(changes: Stream.Stream<S>, done: (state: S) => boolean): S!! {
+  const found = try orDie(timeout(Stream.runHead(Stream.filter(changes, done)), "2 seconds"))
+  return Option.getOrThrow(found)
+}
+
+interface Phone {
+  account: CloudSignIn
+  grant: MicrophoneGrant
+  forgotten: number
+  invalidated: number
+}
+
+effect function phoneLayer(phone: Phone) {
+  const visible = try PubSub.unbounded<boolean>({ replay: 1 })
+  const accountChanges = try PubSub.unbounded<void>({ replay: 1 })
+  const layer = Layer.succeed(VoiceDevice, {
+    showing: () => succeed(true),
+    visible: Stream.fromPubSub(visible),
+    inCall: () => succeed(false),
+    checkPermission: () => sync(() => phone.grant),
+    invalidateCache: () => sync(() => { phone.invalidated += 1 }),
+    account: () => sync(() => phone.account),
+    forgetAccount: () => sync(() => { phone.forgotten += 1 }),
+    accountChanges: Stream.fromPubSub(accountChanges),
+  })
+  return { layer, show: (shown: boolean) => PubSub.publish(visible, shown), signIn: () => PubSub.publish(accountChanges, undefined) }
+}
+
+it.live(`Choose where my speech goes: a restart keeps only the account and the disclosure answer, and the phone's sign-in moves the route (spec/localInference/screen/index.md, "Story: Choose where my speech goes"; spec/localInference/screen/index.md, "After a restart only the account and the owner's answer to the disclosure remain"; spec/localInference/screen/index.md, "Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation"; spec/localInference/screen/index.md, "The speech pipeline warms on startup, foreground return and account readiness without opening the microphone")`, effect () => {
+  const earlier = JSON.stringify({
+    ...VoiceScreen.initial,
+    recorder: { ...VoiceScreen.initial.recorder, stage: "Ready", field: "ComposerField", ticket: 4 },
+    permission: { grant: "Granted", asked: true },
+    route: { ...VoiceScreen.initial.route, consent: true },
+  })
+  const phone: Phone = { account: { kind: "signedOut" }, grant: "granted", forgotten: 0, invalidated: 0 }
+  const device = try phoneLayer(phone)
+  provide KeyValueStore.layerMemory {
+    const store = try KeyValueStore.KeyValueStore
+    try store.set("voice@1", earlier)
+    provide Layer.merge(storedVoice("voice@2", ["voice@1"]), device.layer) {
+      const voice = try VoiceScreen.Machine
+      try voice.send({ type: "restart" })
+      const restarted = try voice.get()
+      try Effect.try(() => assert.deepStrictEqual(
+        [restarted.recorder.stage, restarted.permission, restarted.route.consent, restarted.route.account],
+        ["Closed", { grant: "Granted", asked: true }, true, "SignedOut"],
+      ))
+      const untouched = try store.get("voice@1")
+      try Effect.try(() => assert.strictEqual(untouched, earlier))
+
+      for (const { follow } of voiceFollowers) try forkChild(follow)
+      const warmed = try until(voice.changes, (state) => state.warmed)
+      try Effect.try(() => assert.strictEqual(warmed.mic, "Off"))
+
+      phone.account = { kind: "signedIn", credential: "cloud-key-1" }
+      try device.signIn()
+      const signedIn = try until(voice.changes, (state) => state.route.account === "CloudAccount")
+      try Effect.try(() => assert.deepStrictEqual([signedIn.route.key, phone.forgotten], [keyNumber("cloud-key-1"), 1]))
+
+      phone.account = { kind: "unknown" }
+      phone.grant = "denied"
+      try device.show(true)
+      const denied = try until(voice.changes, (state) => state.permission.grant === "Denied")
+      try Effect.try(() => assert.deepStrictEqual([denied.route.account, denied.route.key, phone.forgotten, phone.invalidated], ["CloudAccount", keyNumber("cloud-key-1"), 1, 1]))
+
+      phone.account = { kind: "signedOut" }
+      try device.signIn()
+      const signedOut = try until(voice.changes, (state) => state.route.account === "SignedOut")
+      try Effect.try(() => assert.deepStrictEqual([signedOut.route.key, phone.forgotten], [0, 2]))
+      const kept = try store.get("voice@2")
+      try Effect.try(() => assert.notStrictEqual(kept, undefined))
+    }
+  }
+})
+
+it.effect(`A streamed reply is said a sentence at a time, with dates, times, ranges and percentages in words (spec/localInference/screen/index.md, "Story: Hold a spoken conversation"; spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words")`, effect () => {
+  const streamed = "Your [REVIEW id=1] dentist is on Mon, Nov 23 at 3:30 pm. It runs 2-3 p.m. and costs 20% less. Pages 10-20. Next: Dr. Lee at 9:"
+  const said = takeCompleteSentences(speakableText(streamed, true), false)
+  const spoken = said.ready.map(spokenForm)
+  try Effect.try(() => assert.deepStrictEqual(spoken, [
+    "Your dentist is on Monday, November twenty-third at three thirty P M.",
+    "It runs two to three P M and costs 20 percent less.",
+    "Pages 10 to 20.",
+  ]))
+  const rest = takeCompleteSentences(`${speakableText(streamed, true).slice(said.consumed)}05.`, true)
+  try Effect.try(() => assert.deepStrictEqual(rest.ready.map(spokenForm), ["Next, Dr. Lee at nine oh five."]))
+})
+
+const listening: ListenerStatus = { available: true, state: "LISTENING", label: "Listening", consented: true, listening: true, microphoneOpen: true }
+
+interface Sense {
+  status: ListenerStatus
+  stops: number
+  opened: boolean
+}
+
+function stoppedAs(state: "PAUSED_USER" | "OFF"): ListenerStopReceipt {
+  return { available: true, state, label: state === "OFF" ? "Off" : "Paused", consented: true, saved: true, listening: false, microphoneOpen: false }
+}
+
+function nativeSense(sense: Sense): ListenerPlugin {
+  return {
+    status: () => Promise.resolve(sense.status),
+    pause: () => {
+      sense.stops += 1
+      return Promise.resolve(stoppedAs("PAUSED_USER"))
+    },
+    turnOff: () => {
+      sense.stops += 1
+      return Promise.resolve(stoppedAs("OFF"))
+    },
+    openSettings: () => Promise.resolve({ opened: sense.opened }),
+  }
+}
+
+it.live(`See and control the listener (spec/localInference/screen/listener.md, "Story: See and control the listener"; spec/localInference/screen/listener.md, "The screen reads the status when Privacy is opened or returns to the foreground, never during a stop, and shows only the newest answer"; spec/localInference/screen/listener.md, "The screen can pause the listener or turn it off, and never turns it on")`, effect () => {
+  const sense: Sense = { status: listening, stops: 0, opened: false }
+  const inFront = try SubscriptionRef.make(false)
+  const place = Layer.succeed(ListenerPlace, { inFront: () => SubscriptionRef.get(inFront), inFrontChanges: SubscriptionRef.changes(inFront) })
+  provide Layer.provide(listenerRunning, Layer.merge(senseListener(true, nativeSense(sense)), place)) {
+    const listener = try VoiceListener.Machine
+    const admitted = try until(listener.changes, (state) => state.image)
+    try Effect.try(() => assert.strictEqual(VoiceListener.shown(admitted), "Unknown"))
+
+    try SubscriptionRef.set(inFront, true)
+    try until(listener.changes, (state) => VoiceListener.shown(state) === "Listening")
+
+    try listener.send({ type: "pause" })
+    const paused = try until(listener.changes, (state) => state.acting === "NoAct")
+    try Effect.try(() => assert.deepStrictEqual([VoiceListener.shown(paused), paused.report.reason, sense.stops], ["Paused", "Paused", 1]))
+
+    try listener.send({ type: "openConsent" })
+    const handedOff = try until(listener.changes, (state) => state.consentScreen.status !== "Loading")
+    try Effect.try(() => assert.deepStrictEqual([handedOff.consentScreen.status, VoiceListener.shown(handedOff)], ["Failed", "Paused"]))
+
+    sense.status = { ...listening, state: "PAUSED_CALL", listening: false, microphoneOpen: false }
+    try SubscriptionRef.set(inFront, false)
+    try until(listener.changes, (state) => state.reads.status === "Idle")
+    try SubscriptionRef.set(inFront, true)
+    const reread = try until(listener.changes, (state) => state.reads.status === "Loaded")
+    try Effect.try(() => assert.strictEqual(reread.report.reason, "Paused during a call"))
+
+    try listener.send({ type: "turnOff" })
+    const off = try until(listener.changes, (state) => state.acting === "NoAct")
+    try Effect.try(() => assert.deepStrictEqual([VoiceListener.shown(off), sense.stops], ["Off", 2]))
+  }
+})

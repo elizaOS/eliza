@@ -1,0 +1,292 @@
+// boat.dev: one sandbox per worktree, created from the repository's template
+// snapshot when there is one, stopped by boat's own TTL when idle and resumed
+// on the next command. Wraps the `boat` CLI, which owns login and keys.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { cacheDir, ensureDir, loadMachine, readState, saveMachine, withLocalLock, writeState, type BoatType, type ProviderConfig } from "./machine.ts";
+import { sshControl, sshRun, type Box, type BoxWant, type Provider, type SshTarget } from "./ssh.ts";
+
+/**
+ * RAM per type and billing rate relative to `default` where boat publishes one
+ * (https://docs.boat.dev/pricing.md); all are x86_64 Ubuntu 24.04.
+ */
+export const BOAT_TYPES: readonly { type: BoatType; memoryGb: number; cpus: number; rate?: number }[] = [
+  { type: "small", memoryGb: 4, cpus: 2, rate: 0.5 },
+  { type: "default", memoryGb: 8, cpus: 4, rate: 1 },
+  { type: "large", memoryGb: 16, cpus: 8, rate: 2 },
+  { type: "xlarge", memoryGb: 32, cpus: 16 },
+];
+
+const rank = (type: BoatType) => BOAT_TYPES.findIndex((t) => t.type === type);
+
+/** The smallest type whose RAM leaves 25% headroom over the run limit, capped by `maxType`. */
+export function boatTypeFor(memoryBytes: number, cpus: number, maxType: BoatType = "xlarge"): BoatType {
+  const fits = BOAT_TYPES.slice(0, rank(maxType) + 1).find((t) => t.memoryGb * 1024 ** 3 >= memoryBytes * 1.25 && t.cpus >= Math.min(cpus, 16));
+  return fits?.type ?? maxType;
+}
+
+/**
+ * The types `boat new` tries, largest first: `preferred` capped at the largest
+ * type the plan makes available, then each smaller available one down to
+ * `default`. An empty `available` means the plan did not say: try them all.
+ */
+export function boatTypesToTry(preferred: BoatType, available: readonly BoatType[]): BoatType[] {
+  const types = BOAT_TYPES.map((t) => t.type).filter((type) => !available.length || available.includes(type));
+  const top = types.findLast((type) => rank(type) <= rank(preferred)) ?? types[0]!;
+  return types.filter((type) => type === top || (rank(type) < rank(top) && rank(type) >= rank("default"))).reverse();
+}
+
+export interface BoatPlan { plan: string | null; available: BoatType[]; remainingHours: number | null; activeSandboxes: number | null; maxActiveSandboxes: number | null }
+
+/** The account's plan in `boat limits --json` output; every type counts as available when it lists none. */
+export function parseBoatLimits(value: unknown): BoatPlan {
+  const top = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const numberOf = (...values: unknown[]) => values.find((v): v is number => typeof v === "number") ?? null;
+  const machineTypes = Array.isArray(top.machineTypes) ? (top.machineTypes as unknown[]) : null;
+  return {
+    plan: [top.sandboxPlanKey, top.planName, top.plan].find((v): v is string => typeof v === "string") ?? null,
+    available: BOAT_TYPES.map((t) => t.type).filter((type) => !machineTypes || machineTypes.some((m) => findKey(m, "type") === type && findKey(m, "available") === true)),
+    remainingHours: numberOf(top.creditBalanceHours, findKey(top.planIncluded, "vmHoursRemaining")),
+    activeSandboxes: numberOf(top.activeSandboxes),
+    maxActiveSandboxes: numberOf(top.maxActiveSandboxes, findKey(top.currentLimits, "activeSandboxes")),
+  };
+}
+
+const PLAN_TTL_MS = 3_600_000;
+let planMemo: { at: number; plan: Promise<BoatPlan> } | undefined;
+
+/** `boat limits --json`, cached for an hour in memory and in the cache dir: it costs a round trip on a slow link. */
+export async function boatPlan(): Promise<BoatPlan> {
+  if (planMemo && Date.now() - planMemo.at < PLAN_TTL_MS) return planMemo.plan;
+  const file = path.join(cacheDir(), "boat-limits.json");
+  const load = async (): Promise<BoatPlan> => {
+    try {
+      const cached = JSON.parse(fs.readFileSync(file, "utf8")) as { at: number; plan: BoatPlan };
+      if (Date.now() - cached.at < PLAN_TTL_MS) return cached.plan;
+    } catch { /* missing or torn: ask boat */ }
+    const result = await runBoat(["limits", "--json"], { quiet: true });
+    const plan = parseBoatLimits(result.code === 0 ? jsonValues(result.stdout)[0] : undefined);
+    if (result.code === 0) {
+      const scratch = `${path.join(ensureDir(cacheDir()), "boat-limits.json")}.${process.pid}`;
+      fs.writeFileSync(scratch, JSON.stringify({ at: Date.now(), plan }));
+      fs.renameSync(scratch, file);
+    }
+    return plan;
+  };
+  planMemo = { at: Date.now(), plan: load() };
+  return planMemo.plan;
+}
+
+export interface Sandbox { id: string; worktree: string; host: string | null; port: number | null; extendedAt: number; type: BoatType }
+
+const note = (text: string) => process.stderr.write(`\u001b[2m[remote] ${text}\u001b[0m\n`);
+
+const KEY = path.join(os.homedir(), ".ssh", "ascii_box_ed25519");
+
+function runBoat(args: readonly string[], options: { quiet?: boolean } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn("boat", [...args], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, BOAT_NO_UPDATE: "1" } });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+      if (!options.quiet) note(`boat: ${chunk.toString().trimEnd()}`);
+    });
+    child.on("error", (error) => resolve({ code: 127, stdout, stderr: (error as NodeJS.ErrnoException).code === "ENOENT" ? "boat CLI not found; install it with `curl -fsSL https://boat.dev/install | sh`" : error.message }));
+    child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+  });
+}
+
+/** Why a boat command failed: its JSON error on stdout, else the last stderr line. */
+function failure(result: { code: number; stdout: string; stderr: string }): string {
+  const error = jsonValues(result.stdout).map((value) => findKey(value, "error") ?? findKey(value, "message")).find((value) => typeof value === "string");
+  return (error as string | undefined) ?? (result.stderr.trim().split("\n").at(-1) || `exit ${result.code}`);
+}
+
+async function boat(args: readonly string[], options: { quiet?: boolean } = {}): Promise<string> {
+  const result = await runBoat(args, options);
+  if (result.code !== 0) throw new Error(`boat ${args[0]}: ${result.stderr.trim() || `exit ${result.code}`}`);
+  return result.stdout;
+}
+
+/** Every JSON value in `--json` output, whether one object or JSON lines. */
+export function jsonValues(stdout: string): unknown[] {
+  const trimmed = stdout.trim();
+  if (!trimmed) return [];
+  try { return [JSON.parse(trimmed)]; } catch { /* JSON lines */ }
+  return trimmed.split("\n").flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+}
+
+/** The first value under `key` anywhere in `value`, depth first. */
+export function findKey(value: unknown, key: string): unknown {
+  if (typeof value !== "object" || value === null) return undefined;
+  if (key in value && (value as Record<string, unknown>)[key] !== null) return (value as Record<string, unknown>)[key];
+  for (const child of Object.values(value)) {
+    const found = findKey(child, key);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** The SSH address in `boat info` output: `sshEndpoint` (host:port) when set, else `ip`. */
+export function addressOf(info: unknown): { host: string; port: number | null } | null {
+  const endpoint = findKey(info, "sshEndpoint");
+  if (typeof endpoint === "string" && endpoint) {
+    const match = endpoint.match(/^\[?([^\]]+?)\]?:(\d+)$/);
+    if (match) return { host: match[1]!, port: Number(match[2]) };
+    return { host: endpoint, port: null };
+  }
+  const ip = findKey(info, "ip");
+  return typeof ip === "string" && ip ? { host: ip, port: null } : null;
+}
+
+export function boatProvider(name: string, config: Extract<ProviderConfig, { kind: "boat" }>): Provider {
+  // Short by default for cost: keepAlive renews at a third of it while runs last.
+  const ttlSeconds = Math.round((config.idleMinutes ?? 10) * 60);
+  const knownHosts = path.join(ensureDir(cacheDir()), "boat_known_hosts");
+  const targetOf = (sandbox: Sandbox): SshTarget => ({
+    host: sandbox.host ?? "", port: sandbox.port, user: "user", identityFile: KEY,
+    hostKeyAlias: `boat-${sandbox.id}`, knownHostsFile: knownHosts,
+  });
+  const boxOf = (sandbox: Sandbox): Box => ({ name: sandbox.id, ssh: targetOf(sandbox) });
+
+  const ttlMs = ttlSeconds * 1000;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const info = async (id: string) => jsonValues(await boat(["info", id, "--json"], { quiet: true }))[0];
+  const stateOf = (value: unknown) => String(findKey(value, "state") ?? "");
+  const typeOf = (value: unknown) => BOAT_TYPES.find((t) => t.type === findKey(value, "type"))?.type ?? null;
+  /** The type this project wants, capped by `maxType` and by what the plan allows. */
+  const wantedType = async (want: BoxWant) => boatTypeFor(want.memoryBytes, want.cpus, boatTypesToTry(config.maxType ?? "xlarge", (await boatPlan()).available)[0]!);
+
+  /** Only when boat itself says the sandbox is deleted or failed for good, never on a transient error. */
+  async function gone(id: string): Promise<boolean> {
+    const result = await runBoat(["info", id, "--json"], { quiet: true });
+    const value = jsonValues(result.stdout)[0];
+    if (result.code !== 0) return findKey(value, "code") === "not_found" || findKey(value, "status") === 404;
+    return /delet|destroy|error|fail|expired/i.test(stateOf(value)) || typeof findKey(value, "dataExpiredAt") === "string";
+  }
+
+  /**
+   * Resumes a stopped sandbox (waiting out transitions such as `stopping`),
+   * restarts its TTL from now, then authorizes our key and re-pins the host
+   * key, which change on every resume. A stopped sandbox smaller than the
+   * project wants resumes at the wanted size; a running one is never stopped
+   * for it, since another command may be using it.
+   */
+  async function wake(want: BoxWant, id: string): Promise<Sandbox> {
+    let current = await info(id);
+    for (let waited = 0; /ing$/i.test(stateOf(current)) && !/running/i.test(stateOf(current)) && waited < 180_000; waited += 2000) {
+      await sleep(2000);
+      current = await info(id);
+    }
+    const have = typeOf(current);
+    const wanted = await wantedType(want);
+    const grow = have !== null && rank(have) < rank(wanted);
+    if (!/running|ready|idle|provisioned/i.test(stateOf(current))) {
+      note(`resuming boat sandbox ${id} (${stateOf(current) || "unknown state"}${grow ? `, ${have} -> ${wanted}` : ""})`);
+      const resized = grow ? await runBoat(["resume", id, "--type", wanted, "--json"], { quiet: true }) : null;
+      if (resized && resized.code !== 0) note(`boat refused to resume ${id} as ${wanted}: ${failure(resized)}`);
+      if (resized?.code !== 0) await boat(["resume", id, "--json"], { quiet: true });
+      current = await info(id);
+    } else if (grow) {
+      note(`boat sandbox ${id} is ${have}; this project wants ${wanted} (\`vibestack-remote destroy\` recreates it at that size)`);
+    }
+    await runBoat(["extend", id, "--ttl", String(ttlSeconds)], { quiet: true });
+    await boat(["ssh", id, "true"], { quiet: true });
+    const address = addressOf(current);
+    if (!address) throw new Error(`boat info ${id} has no ip or sshEndpoint`);
+    removeHostKey(`boat-${id}`);
+    const sandbox: Sandbox = { id, worktree: want.worktree.path, ...address, extendedAt: Date.now(), type: typeOf(current) ?? "default" };
+    writeState("boat", want.worktree.key, sandbox);
+    return sandbox;
+  }
+
+  function removeHostKey(alias: string) {
+    if (!fs.existsSync(knownHosts)) return;
+    const lines = fs.readFileSync(knownHosts, "utf8").split("\n").filter((line) => line && !line.startsWith(`${alias} `) && !line.startsWith(`${alias},`));
+    fs.writeFileSync(knownHosts, lines.length ? lines.join("\n") + "\n" : "");
+  }
+
+  async function create(want: BoxWant): Promise<Sandbox> {
+    const entry = loadMachine().providers[name];
+    const template = entry?.kind === "boat" ? entry.templates?.[want.worktree.repoKey] : undefined;
+    const label = `vs ${path.basename(want.worktree.path)} ${want.worktree.key.slice(-10)}`;
+    // Plans refuse some sizes (xlarge needs $100/month, trials stop at default): step down until boat accepts one.
+    const types = boatTypesToTry(boatTypeFor(want.memoryBytes, want.cpus, config.maxType), (await boatPlan()).available);
+    for (const type of types) {
+      const spec = BOAT_TYPES[rank(type)]!;
+      note(`creating boat sandbox (${type}: ${spec.cpus} vCPU, ${spec.memoryGb} GB${spec.rate ? `, ${spec.rate}x rate` : ""}${template ? `, from ${template}` : ""})`);
+      const result = await runBoat(["new", "--type", type, "--name", label, "--ttl", String(ttlSeconds), ...(template ? ["--from", template] : []), "--json"], { quiet: true });
+      if (result.code !== 0) {
+        if (type !== types.at(-1)) { note(`boat refused ${type}: ${failure(result)}`); continue; }
+        throw new Error(`boat new: ${failure(result)}`);
+      }
+      const events = jsonValues(result.stdout);
+      const id = findKey(events.find((event) => findKey(event, "event") === "ready") ?? events.at(-1), "id");
+      if (typeof id !== "string") throw new Error(`boat new did not report a sandbox id: ${result.stdout.slice(0, 200)}`);
+      // Recorded before waking so a crash mid-wake leaves a sandbox the next command resumes, not an orphan.
+      writeState("boat", want.worktree.key, { id, worktree: want.worktree.path, host: null, port: null, extendedAt: Date.now(), type } satisfies Sandbox);
+      if (spec.memoryGb * 1024 ** 3 < want.memoryBytes * 1.25) {
+        note(`this project wants ${Math.round(want.memoryBytes / 1024 ** 3 * 10) / 10} GB; your boat plan allows ${type} (${spec.memoryGb} GB)`);
+      }
+      return wake(want, id);
+    }
+    throw new Error("boat refused every sandbox size");
+  }
+
+  return {
+    name,
+    async acquire(want) {
+      const fast = readState<Sandbox>("boat", want.worktree.key);
+      if (fast?.host && (await sshControl(boxOf(fast).ssh, "check"))) return boxOf(fast);
+      // One creator per worktree: concurrent first commands share one sandbox.
+      return withLocalLock(`boat-${want.worktree.key}`, async () => {
+        const known = readState<Sandbox>("boat", want.worktree.key);
+        if (known?.host && (await sshRun(boxOf(known).ssh, "true", { timeoutMs: 20_000 })).code === 0) return boxOf(known);
+        if (known) {
+          try { return boxOf(await wake(want, known.id)); } catch (error) {
+            if (!(await gone(known.id))) throw error;
+            note(`sandbox ${known.id} is gone (${(error as Error).message}); creating a new one`);
+            await runBoat(["delete", known.id, "--yes"], { quiet: true });
+          }
+        }
+        return boxOf(await create(want));
+      });
+    },
+    async recover(want, failed) {
+      await sshControl(failed.ssh, "exit");
+      return withLocalLock(`boat-${want.worktree.key}`, async () => boxOf(await wake(want, failed.name)));
+    },
+    /** boat's TTL counts from the last start or extend, not from idleness: renew it while runs last. */
+    async keepAlive(box, want) {
+      const known = readState<Sandbox>("boat", want.worktree.key);
+      if (known && Date.now() - known.extendedAt < ttlMs / 3) return;
+      const result = await runBoat(["extend", box.name, "--ttl", String(ttlSeconds)], { quiet: true });
+      if (known && result.code === 0) writeState("boat", want.worktree.key, { ...known, extendedAt: Date.now() });
+    },
+    async list() {
+      const values = jsonValues(await boat(["list", "--all", "--json"], { quiet: true }));
+      const items = values.flatMap((value) => (Array.isArray(value) ? value : Array.isArray(findKey(value, "sandboxes")) ? findKey(value, "sandboxes") as unknown[] : [value]));
+      return items.map((item) => ({
+        name: String(findKey(item, "id") ?? "?"),
+        state: String(findKey(item, "state") ?? "?"),
+        detail: `${String(findKey(item, "name") ?? "")} ${String(findKey(item, "type") ?? findKey(item, "size") ?? "")}`.trim(),
+      }));
+    },
+    async stop(id) { await boat(["stop", id, "--yes"]); },
+    async destroy(id) { await boat(["delete", id, "--yes"]); },
+    async saveTemplate(box, worktree) {
+      const template = `vs-${worktree.repoKey}`.slice(0, 60);
+      await boat(["snapshot", box.name, template]);
+      const machine = loadMachine();
+      const entry = machine.providers[name];
+      if (entry?.kind === "boat") {
+        entry.templates = { ...entry.templates, [worktree.repoKey]: template };
+        saveMachine(machine);
+      }
+      return template;
+    },
+  };
+}

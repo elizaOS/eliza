@@ -1,6 +1,6 @@
 // spec/os/browser/tabHost/storage.md, "Story: Keep my normal tabs and history across restarts"; spec/os/browser/tabHost/storage.md, "A visit time is kept only for a kept history address, as a positive whole number of milliseconds"
 import { assert, it } from "@effect/vitest"
-import { browsingSnapshot, normalizeBrowsing } from "@elizaos/os-bridges"
+import { browsingSnapshot, normalizeBrowsing, restoreNativeBrowsing } from "@elizaos/os-bridges"
 
 module node {
   import { execFileSync } from "node:child_process"
@@ -35,6 +35,16 @@ it.effect("The native session record keeps history visit times and committed nor
     closed,
   ]))
   assert.deepStrictEqual(native, [timed, normalizeBrowsing(untimed), { ...normalizeBrowsing(untimed), visitTimes: { "http://docs.example.test/guide": 9_007_199_254_740_991 } }, withBlank, closed])
-  const duplicate = try exit(tryPromise(() => nativeSessions([{ ...withBlank, normalTabsV1: { members: [3, 3], chosen: 3, issued: 3 } }])))
-  assert.isTrue(Exit.isFailure(duplicate))
+  const reopened = restoreNativeBrowsing(native[3], { visits: [] }, true)
+  assert.deepStrictEqual([reopened?.membership, reopened?.restored], [withBlank.normalTabsV1, withBlank.tabs])
+  const invalid = [
+    { ...withBlank, normalTabsV1: { members: [3, 3], chosen: 3, issued: 3 } },
+    { ...withBlank, tabs: [{ ...withBlank.tabs[0], id: "tab9" }] },
+    { ...withBlank, tabs: [{ ...withBlank.tabs[0], id: "tab03" }] },
+  ]
+  for (const record of invalid) {
+    const refused = try exit(tryPromise(() => nativeSessions([record])))
+    assert.isTrue(Exit.isFailure(refused))
+    assert.isUndefined(restoreNativeBrowsing(record, { visits: [] }, false))
+  }
 }, 180_000)

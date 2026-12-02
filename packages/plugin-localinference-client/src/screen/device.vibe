@@ -1,0 +1,18 @@
+// spec/localInference/screen/index.md, "What voice asks the phone and the voice service to do"; spec/localInference/screen/index.md, "Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation"
+export type CloudSignIn =
+  | { readonly kind: "signedIn"; readonly credential: string }
+  | { readonly kind: "signedOut" }
+  | { readonly kind: "unknown" }
+
+export type MicrophoneGrant = "granted" | "denied" | "prompt" | "unknown"
+
+export service VoiceDevice {
+  showing(): boolean!!
+  readonly visible: Stream.Stream<boolean>
+  inCall(): boolean!!
+  checkPermission(): MicrophoneGrant!!
+  invalidateCache(): void!!
+  account(): CloudSignIn!!
+  forgetAccount(): void!!
+  readonly accountChanges: Stream.Stream<void>
+}

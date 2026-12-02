@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type * as TS from "typescript";
+import { loadConfig } from "./config.ts";
 import { readSpecs, isStd, bareQuint as bare, heading, type Import, type Spec, type Story, type Rule } from "./parse.ts";
-import { short, readSrc, indent, writeWhole, citations, tsApi } from "./util.ts";
+import { short, readSrc, indent, writeWhole, citations, tsApi, type Citation } from "./util.ts";
 import { DECLASSIFY } from "./gen/secrecy.ts";
 
 /**
@@ -13,27 +14,34 @@ import { DECLASSIFY } from "./gen/secrecy.ts";
  */
 export interface Accepted { text: string; unproved: string[] }
 export interface ReviewLock { version: 1; specs: Record<string, Lock>; contracts: Record<string, string>; unproved: Record<string, Accepted> }
-export const ledgerFile = (root: string) => path.join(root, "spec/lock.json");
+export const ledgerFile = (root: string) => path.join(root, loadConfig(root).spec.dir, "lock.json");
 const emptyLock = (): ReviewLock => ({ version: 1, specs: {}, contracts: {}, unproved: {} });
 export type ReviewSpec = Pick<Spec, "file" | "name" | "preamble" | "rules" | "stories" | "uses">;
 
 /** One versioned ledger owns review and proof acceptance for the entire spec tree. A check reads it once and passes it on. */
 export function readReviewLock(root: string): ReviewLock {
-  const file = ledgerFile(root);
+  const specDir = loadConfig(root).spec.dir;
+  const file = path.join(root, specDir, "lock.json");
   if (!fs.existsSync(file)) return emptyLock();
   const data = JSON.parse(fs.readFileSync(file, "utf8"));
   const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+  const specPrefix = `${specDir}/`;
+  const validSpecKey = (key: string) => key.startsWith(specPrefix) && key.endsWith(".md") && key.length > specPrefix.length + 3;
   if (!object(data) || data.version !== 1 || !object(data.specs) || !object(data.contracts) || !object(data.unproved)
-    || Object.entries(data.specs).some(([file, rules]) => !/^spec\/.+\.md$/.test(file) || !object(rules) || Object.values(rules).some((v) => !strings(v)))
+    || Object.entries(data.specs).some(([specFile, rules]) => !validSpecKey(specFile) || !object(rules) || Object.values(rules).some((v) => !strings(v)))
     || Object.values(data.contracts).some((v) => typeof v !== "string")
     || Object.values(data.unproved).some((v) => !object(v) || typeof v.text !== "string" || !strings(v.unproved)))
-    throw new Error("spec/lock.json has an unsupported version or invalid review records");
+    throw new Error(`${specDir}/lock.json has an unsupported version or invalid review records`);
   return data as unknown as ReviewLock;
 }
 
-/** Publish all sections together; an interrupted write cannot leave half a ledger. */
-const writeReviewLock = (root: string, lock: ReviewLock) => writeWhole(ledgerFile(root), JSON.stringify(lock, null, 2) + "\n");
+/** Publish all sections together; an interrupted write cannot leave half a ledger, and an unchanged one is left as it is. */
+function writeReviewLock(root: string, lock: ReviewLock) {
+  const file = ledgerFile(root);
+  const text = JSON.stringify(lock, null, 2) + "\n";
+  if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) writeWhole(file, text);
+}
 /** Prose may be re-wrapped without becoming a different sentence. Code may not: a line break can end a comment. */
 const proseFingerprint = (prose: string) => short(prose.replace(/\s+/g, " ").trim());
 const fingerprint = (r: Rule): [string, string] => [proseFingerprint(r.prose), short(r.code.split("\n").map((l) => l.trimEnd()).join("\n").trim())];
@@ -75,6 +83,25 @@ function namesOf(spec: ReviewSpec): Map<string, Rule[]> {
 /** A rule whose Quint another rule's Quint relies on, and the names it is relied on for. */
 interface Dependency { spec: ReviewSpec; rule: Rule; names: Set<string> }
 
+const mentionsCache = new WeakMap<Rule, { bare: Set<string>; qualified: [string, string][] }>();
+function ruleMentions(rule: Rule): { bare: Set<string>; qualified: [string, string][] } {
+  let found = mentionsCache.get(rule);
+  if (!found) {
+    found = mentions(rule.code);
+    mentionsCache.set(rule, found);
+  }
+  return found;
+}
+const specsByNameCache = new WeakMap<readonly ReviewSpec[], Map<string, ReviewSpec>>();
+function specsByName(specs: readonly ReviewSpec[]): Map<string, ReviewSpec> {
+  let index = specsByNameCache.get(specs);
+  if (!index) {
+    index = new Map(specs.map((spec) => [spec.name, spec]));
+    specsByNameCache.set(specs, index);
+  }
+  return index;
+}
+
 /**
  * The rules whose Quint `rule` relies on, directly or through others, in its own spec and in the specs it imports.
  * A bare name is looked up first in the spec that mentions it, then in the specs that one imports with `.*` or by that
@@ -82,13 +109,14 @@ interface Dependency { spec: ReviewSpec; rule: Rule; names: Set<string> }
  * conservative: an identifier that happens to share a definition's name counts as a use of it.
  */
 export function dependencies(spec: ReviewSpec, rule: Rule, specs: readonly ReviewSpec[]): Dependency[] {
+  const byName = specsByName(specs);
   const found = new Map<string, Dependency>();
   const homes = (from: Import[], n: string) => from.flatMap((u) => {
-    const d = specs.find((x) => x.name === u.module);
+    const d = byName.get(u.module);
     return d ? (namesOf(d).get(n) ?? []).map((x) => [d, x] as const) : [];
   });
   const visit = (s: ReviewSpec, r: Rule) => {
-    const { bare: names, qualified } = mentions(r.code);
+    const { bare: names, qualified } = ruleMentions(r);
     const unqualified = (n: string) => {
       const own = namesOf(s).get(n);
       return own ? own.map((x) => [s, x] as const) : homes(s.uses.filter((u) => u.star || u.names.includes(n)), n);
@@ -135,16 +163,23 @@ const ASKS = {
   "contract changed": "confirm its //@ annotations still say what the code must guarantee",
   "contract removed": "confirm the file is no longer meant to be proved",
 };
-export const showPending = (p: Pending) => `${p.where}\n      ${p.status}${p.note ?? ""}: ${ASKS[p.status]}${p.cited?.length ? `\n      cited by ${p.cited.join(", ")}: read them again against it` : ""}`;
+const showCited = (p: Pending) => (p.cited?.length ? `\n      cited by ${p.cited.join(", ")}: read them again against it` : "");
+export const showPending = (p: Pending) => `${p.where}\n      ${p.status}${p.note ?? ""}: ${ASKS[p.status]}${showCited(p)}`;
+/** An item the check has recorded: what moved, with no request left but to read again what cites it. */
+export const showRecorded = (p: Pending) => `${p.where}\n      recorded: ${p.status}${p.note ?? ""}${showCited(p)}`;
 
 export type Lock = Record<string, string[]>;
+const loadedLocks = new WeakSet<Map<string, Lock>>();
 /** A spec's ledger. `locks` remembers the ones read, for a caller that reads many in a row while none of them changes. */
 const readLock = (root: string, file: string, locks: Map<string, Lock>): Lock => {
   const known = locks.get(file);
   if (known) return known;
-  const all = readReviewLock(root).specs;
-  for (const [file, value] of Object.entries(all)) locks.set(file, value);
-  const lock = all[file] ?? {};
+  if (!loadedLocks.has(locks)) {
+    loadedLocks.add(locks);
+    const all = readReviewLock(root).specs;
+    for (const [k, value] of Object.entries(all)) if (!locks.has(k)) locks.set(k, value);
+  }
+  const lock = locks.get(file) ?? {};
   locks.set(file, lock);
   return lock;
 };
@@ -152,11 +187,11 @@ const readLock = (root: string, file: string, locks: Map<string, Lock>): Lock =>
 /** The ledger key an item to reconcile is recorded under. */
 export const pendingKey = (p: Pending) => p.rule?.key ?? (p.story ? storyKey(p.story) : p.where.includes("  ") ? p.where.slice(p.where.indexOf("  ") + 2) : "@document");
 
-export function citationLookup(root: string) {
+export function citationLookup(root: string, precomputed?: readonly Citation[]) {
   let byRule: Map<string, string[]> | undefined;
   return (file: string, title: string) => {
     if (!byRule) {
-      const rows = citations(root);
+      const rows = precomputed ?? citations(root);
       byRule = new Map();
       for (const { spec, heading, at } of rows) {
         const key = `${spec}\0${heading}`;
@@ -170,7 +205,7 @@ export function citationLookup(root: string) {
 }
 
 /**
- * Stories and rules to reconcile since `accept`. A rule's model is its own Quint and that of every rule it relies
+ * Stories and rules to reconcile since the review was last recorded. A rule's model is its own Quint and that of every rule it relies
  * on (see `dependencies`), so a change to a helper, a type or an imported definition flags every rule that uses it.
  */
 export function pending(root: string, spec: ReviewSpec, specs: readonly ReviewSpec[] = readSpecs(root), locks = new Map<string, Lock>(), citedAt = citationLookup(root)): Pending[] {
@@ -239,7 +274,7 @@ export function pendingSpecs(root: string, specs: readonly ReviewSpec[], lock = 
 }
 
 /**
- * Atomically record the exact spec and source snapshot checked by accept. Every spec, std/ libraries included, is what
+ * Atomically record the exact spec and source snapshot that `accept`, or a check that needs no sign-off, checked. Every spec, std/ libraries included, is what
  * a rule's dependencies are fingerprinted against, as `pending` does; only the project's own specs are recorded.
  */
 export function acceptAllReviews(root: string, specs: Spec[], src = readSrc(root), lock = readReviewLock(root)) {
@@ -292,7 +327,7 @@ export const contracts = (root: string, src = readSrc(root)) => new Map(src.filt
 const contractLedger = (now: ReturnType<typeof contracts>) =>
   Object.fromEntries([...now].map(([file, lines]) => [file, short(lines.join("\n"))]));
 
-/** The `//@` contracts in src/ that are new, changed or gone since `accept`. A file that loses every `//@` is gone. */
+/** The `//@` contracts in src/ that are new, changed or gone since the review was last recorded. A file that loses every `//@` is gone. */
 export function pendingContracts(root: string, src = readSrc(root), { contracts: lock } = readReviewLock(root)): Pending[] {
   const now = contracts(root, src);
   const ledger = contractLedger(now);

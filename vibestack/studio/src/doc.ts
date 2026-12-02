@@ -157,7 +157,7 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
     for (const s of specs) if (s.imports.includes(spec.name)) visit(s, `imports ${spec.name}`);
   };
   for (const s of specs) if (edited.includes(s.file)) visit(s, "edited");
-  const modules = new Set(regenerate.map((r) => r.gen.slice(4, -3)).concat(Object.keys(baseline).filter((f) => !(f in current)).map(specName)));
+  const modules = new Set(regenerate.map((r) => r.gen.slice(4, -3)).concat(Object.keys(baseline).filter((f) => !(f in current)).map((f) => specName(f))));
   const code = codeDirs(root).flatMap((dir) => [`${dir}src`, `${dir}test`]).flatMap((dir) => filesUnder(root, dir))
     .filter((f) => {
       if (!/\.(?:[cm]?tsx?|vibe)$/.test(f)) return false;
@@ -175,8 +175,8 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
 export function promptFor(m: Manifest | undefined, { skill, check }: { skill: string; check: string }, limit = Infinity): string {
   const head = [
     `Sync the specs: follow the sync skill in ${skill}, after reading AGENTS.md in full.`,
-    m ? "I published these changes from the spec studio; the full manifest, with what each asks of you, is in .studio/manifest.json." : "",
-    `Run \`${check}\` until only review items and obligations you could not prove are left, then stop and report as the skill says. Do not run accept, and do not edit .studio/.`,
+    m ? "I published these changes from Vibestack Studio; the full manifest, with what each asks of you, is in .studio/manifest.json." : "",
+    `Run \`${check}\` until the only failures left are obligations you could not prove and the review items that wait on them or on a sign-off, then stop and report as the skill says. Do not run accept, and do not edit .studio/.`,
   ].filter(Boolean).join("\n");
   if (!m) return head;
   const lines = [
