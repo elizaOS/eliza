@@ -555,7 +555,7 @@
     },
     "spec/cloud/shared/types.md": {
       "@document": [
-        "357b9555a62c"
+        "03d525c2fde8"
       ],
       "## Story: Use one vocabulary across the cloud": [
         "33f22bad190d"
@@ -566,7 +566,7 @@
       ],
       "Story: Use one vocabulary across the cloud / A price is converted to cents only when it is whole cents": [
         "e6d168309cd2",
-        "45f2ae9e045e",
+        "c3963f908507",
         "44213b5b2c34"
       ],
       "Story: Use one vocabulary across the cloud / Each metered hold and each provider call has one structural key": [
@@ -579,6 +579,10 @@
       ],
       "## Story: Keep secrets out of every answer": [
         "ffc56f7e61c1"
+      ],
+      "Story: Keep secrets out of every answer / Codes, tokens, device keys, verifiers and provider tokens are secret": [
+        "37ca6beea516",
+        "fb79796df1a9"
       ],
       "Story: Keep secrets out of every answer / A sealed value names its purpose and its key and nothing of its plaintext": [
         "befc65ca4a87",
@@ -711,17 +715,17 @@
       "Story: Offer the paid plans as the provider sells them / Only the free plan is free, and a paid plan costs whole cents each month": [
         "81e6c823a9ba",
         "0efeeb137596",
-        "4db5097cac47"
+        "9793c596bd45"
       ],
       "Story: Offer the paid plans as the provider sells them / Every paid plan includes a monthly allowance smaller than its price, and the free plan includes none": [
         "3be5507203ff",
         "a7be09a23512",
-        "7d5338c7045a"
+        "9bd487039bfb"
       ],
       "Story: Offer the paid plans as the provider sells them / The plan list shows the paid plans only, cheapest first": [
         "90aab6d6ad4d",
         "f77acde2da7a",
-        "447ec4034ed6"
+        "64e9e8cccffe"
       ],
       "## Story: Move between plans in one order": [
         "d2095457716d"
@@ -729,12 +733,12 @@
       "Story: Move between plans in one order / Plans rank free below Plus below Pro, and a higher rank costs more, includes a larger allowance and never allows fewer requests": [
         "e3b0c44298fc",
         "46ef1ff38e9d",
-        "447ec4034ed6"
+        "64e9e8cccffe"
       ],
       "Story: Move between plans in one order / Every change from one paid plan to another is an upgrade or a downgrade, by rank, and the reverse change goes the other way": [
         "414dc70f4186",
         "63da49b27e2a",
-        "3f0fc3376f9f"
+        "712529901b25"
       ],
       "## Story: Limit requests by plan": [
         "267df576e9db"
@@ -828,32 +832,32 @@
       "Story: Spend my plan's allowance before my credits, and never carry it over / A period opens once, from a paid invoice with its plan's allowance or from a grant month with its share of it": [
         "15d7d37ba3da",
         "9f6eaea02bf4",
-        "447ec4034ed6"
+        "64e9e8cccffe"
       ],
       "Story: Spend my plan's allowance before my credits, and never carry it over / Every micro-dollar of a period is available, held, spent, expired or clawed back, and together they are its grant plus its adjustment": [
         "fa646c1980fc",
         "4a48b00ba7fc",
-        "b124aa3bf60c"
+        "f8280ccf05f4"
       ],
       "Story: Spend my plan's allowance before my credits, and never carry it over / A hold takes allowance only from an open period whose window holds the call, and never more than is available": [
         "779cc8ad3c9e",
         "d634b9293d9f",
-        "b124aa3bf60c"
+        "f8280ccf05f4"
       ],
       "Story: Spend my plan's allowance before my credits, and never carry it over / A finished hold spends what it used and returns the rest to the period only while it is open and has not ended": [
         "b079c7932626",
         "2061fac8a020",
-        "3d649742f325"
+        "ce11f29be2a7"
       ],
       "Story: Spend my plan's allowance before my credits, and never carry it over / At its end a period expires and its unused allowance is forfeited for good": [
         "e3b0c44298fc",
         "29a36bf184a2",
-        "b124aa3bf60c"
+        "f8280ccf05f4"
       ],
       "Story: Spend my plan's allowance before my credits, and never carry it over / A period closes early when its subscription ends, or when a paid plan supersedes or support revokes its grant": [
         "7b30b01e2685",
         "80981ccbc1d6",
-        "b124aa3bf60c"
+        "f8280ccf05f4"
       ],
       "## Story: Get more allowance when I upgrade mid-period": [
         "258a40dd8919"
@@ -861,7 +865,7 @@
       "Story: Get more allowance when I upgrade mid-period / An upgrade adds the allowance difference prorated by whole minutes left, exactly the reviewed amount": [
         "a64ff31fa273",
         "01fc4fd36ff9",
-        "1e889f51ef59"
+        "62fa93763e8f"
       ],
       "## Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute": [
         "28bb2b74dc57"
@@ -869,17 +873,17 @@
       "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute / A refund or a dispute of the invoice claws back what is still available, and what its holds return": [
         "03e1a372a56a",
         "137f8cb875d7",
-        "b124aa3bf60c"
+        "f8280ccf05f4"
       ],
       "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute / A refunded period stays refunded": [
         "e3b0c44298fc",
         "79b9e788ad72",
-        "b124aa3bf60c"
+        "f8280ccf05f4"
       ],
       "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute / A won dispute restores everything clawed back, but only before the period ends": [
         "b4d9c4f8245a",
         "9ed6255be4ba",
-        "b124aa3bf60c"
+        "f8280ccf05f4"
       ]
     },
     "spec/cloud/billing/subscriptions.md": {
@@ -896,42 +900,42 @@
       "Story: Keep my plan as the provider says it is / A subscription exists only with a provider id, a paid plan and the organization's pinned customer": [
         "386b75b6b5ff",
         "028c56edcfe4",
-        "f24872b61e49"
+        "ffa6db783278"
       ],
       "Story: Keep my plan as the provider says it is / A paid checkout makes a new pending subscription for the checkout's plan, under the pinned customer": [
         "f4344ac5567c",
         "ab60d808726e",
-        "b98f0065f7a7"
+        "5294fe7835d4"
       ],
       "Story: Keep my plan as the provider says it is / Reconciling sets the status, plan, period and cancellation the provider reports for the subscription the organization holds": [
         "3b6ecfe150de",
         "67fd16c3e618",
-        "f6a4cdd74822"
+        "174bd6f57166"
       ],
       "Story: Keep my plan as the provider says it is / A failed payment opens one dunning window of three days, set once, after which the subscription is past due": [
         "b7a22af30de8",
         "269e82b249cb",
-        "829b6761dec4"
+        "745132362983"
       ],
       "Story: Keep my plan as the provider says it is / An ended subscription is never rewritten, and ending it closes its allowance periods": [
         "e3b0c44298fc",
         "9ed4a53de346",
-        "b98f0065f7a7"
+        "5294fe7835d4"
       ],
       "Story: Keep my plan as the provider says it is / A paid period invoice opens its period's allowance once, by invoice id": [
         "5bc426284f49",
         "a48c2c4bd585",
-        "b98f0065f7a7"
+        "5294fe7835d4"
       ],
       "Story: Keep my plan as the provider says it is / A pending downgrade waits for the provider to bill the lower plan, and is dropped when the subscription ends": [
         "570d6e362c4f",
         "9a08218c023f",
-        "f6a4cdd74822"
+        "174bd6f57166"
       ],
       "Story: Keep my plan as the provider says it is / The revision grows by one with every change to the subscription's provider view, and limits change only with a policy change": [
         "918a9f7bfbaa",
         "d3910dcd4522",
-        "b98f0065f7a7"
+        "5294fe7835d4"
       ],
       "## Story: Change my plan one command at a time": [
         "88fe5719a3e5"
@@ -939,12 +943,12 @@
       "Story: Change my plan one command at a time / A command starts only when no other command is live and the subscription allows it": [
         "1d5ef77c2a07",
         "b17e46589966",
-        "7b3a5de0306a"
+        "2f6c59c781b5"
       ],
       "Story: Change my plan one command at a time / The cancel control is eligible exactly when the cancel or undo it offers could start now": [
         "f8813610488a",
         "112f5aee6025",
-        "837d78a43f92"
+        "081f7512de17"
       ],
       "## Story: Read my invoices and open the billing portal": [
         "4047caab2d5d"
@@ -952,12 +956,12 @@
       "Story: Read my invoices and open the billing portal / Invoices are shown only when they belong to the organization's pinned customer": [
         "3a05a32b6aa3",
         "6e3cd1b02d8d",
-        "b98f0065f7a7"
+        "5294fe7835d4"
       ],
       "Story: Read my invoices and open the billing portal / The billing portal opens only for the pinned customer and an owner with a fresh session": [
         "451c8660e67f",
         "4f2a7290cf01",
-        "b98f0065f7a7"
+        "5294fe7835d4"
       ]
     },
     "spec/cloud/client.md": {
@@ -974,7 +978,7 @@
       "Story: Use the cloud from the device as configured / Every call reads the credential when it is sent": [
         "485876de222a",
         "417aa3f76bdf",
-        "47735fd5cc42"
+        "2d0a44176f92"
       ],
       "Story: Use the cloud from the device as configured / Text needs only a credential and the origin, and nothing needs managed Google": [
         "e14989b4860d",
@@ -982,13 +986,13 @@
       ],
       "Story: Use the cloud from the device as configured / A device sends only the routes of one table, each with its own headers": [
         "4cfb59db1d85",
-        "245e5dfd5e86",
+        "90e9a79f8e36",
         "689a99c2e9b2"
       ],
       "Story: Use the cloud from the device as configured / A request path matches the listed route with the most literal segments": [
         "11b0ffba60f7",
         "eb31bea94846",
-        "f2be2990f516"
+        "fe1195a129a2"
       ],
       "## Story: Tell an account that needs attention from a failing service": [
         "4d2116928ff1"
@@ -1377,13 +1381,13 @@
     },
     "spec/agent/conversation/events.md": {
       "@document": [
-        "13ab48f40e4b"
+        "a2f368f8e88d"
       ],
       "## Story: Hear about my conversations while my screen is open": [
         "35bf94e55ab5"
       ],
       "Story: Hear about my conversations while my screen is open / A feed asks either for view interactions of one client or for at least one other stream": [
-        "4a5b5733815b",
+        "247db91aaa80",
         "d784a4027ea2",
         "8836a391c68e"
       ],
@@ -1429,7 +1433,7 @@
         "50338831f95c"
       ],
       "Story: Learn when something keeps going wrong / A runtime error code raises one stored notice when it is reported three times within ten minutes": [
-        "ae684f5e1ffe",
+        "12a02e4c4324",
         "9af11ee7e98c",
         "e96d8fe57415"
       ]
@@ -1447,7 +1451,7 @@
       ],
       "Story: Ask the agent to do something and hear what happened / Every offered action's parameters name the fields the action reads": [
         "7b0eba876916",
-        "a88a3d76630c",
+        "c27698d90777",
         "30fd2c1e4dcb"
       ],
       "Story: Ask the agent to do something and hear what happened / Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history": [
@@ -1610,7 +1614,7 @@
     },
     "spec/agent/conversation/replyStream.md": {
       "@document": [
-        "908a634d59b3"
+        "7ae218c4b2e2"
       ],
       "## Story: See a reply as it is written": [
         "25004f053991"
@@ -2014,7 +2018,7 @@
       ],
       "Story: Propose only operations the device can check / Each operation has one capability need, which a clock-only device meets only for the Clock handoff": [
         "81615762c4d7",
-        "fe01629f5605",
+        "ec1695e6b9e7",
         "fac4b2e18488"
       ],
       "Story: Propose only operations the device can check / A turn targets the photo open on the owner's screen only from the Photos view, never on a sensitive screen, and names its library ID only under the library capability": [
@@ -2025,12 +2029,12 @@
       "Story: Propose only operations the device can check / A proposal is valid only when its shape, its need and its binding all hold": [
         "30bb96bf6e7e",
         "1c55eb570a15",
-        "37bc7691b569"
+        "77b2eba5280f"
       ],
       "Story: Propose only operations the device can check / A photo capture names the front or back lens only when the request negotiated it": [
         "0b926fbfa5da",
         "3dcd6700da14",
-        "691ad7c5dac4"
+        "bb108c76bab3"
       ],
       "Story: Propose only operations the device can check / A calendar event has a nonblank title, bounded text, a known zone and a span of at most 370 days": [
         "3022f73c1d3c",
@@ -2056,12 +2060,12 @@
       "Story: Propose only operations the device can check / Only a reversible local operation bound to the owner's current message may run without a review": [
         "951c14edc3d2",
         "f46b39c4b2e0",
-        "08de619e0a15"
+        "8c80f2e3195d"
       ],
       "Story: Propose only operations the device can check / Only a read whose result answers the owner's request completes that request": [
         "00ace518e268",
         "a95a57f6b041",
-        "9e1db8908f71"
+        "2544a3e99ef0"
       ],
       "## Story: Learn exactly what the device did": [
         "becbbe76c01b"
@@ -2079,7 +2083,7 @@
       "Story: Learn exactly what the device did / A captured photo's library ID reaches the agent only when the request negotiated it": [
         "086663cd0063",
         "b1abe19f197d",
-        "08de619e0a15"
+        "8c80f2e3195d"
       ],
       "Story: Learn exactly what the device did / Only an applied receipt settles applied, and only a trusted refusal settles that nothing ran": [
         "08b81c636b5a",
@@ -2089,7 +2093,7 @@
       "Story: Learn exactly what the device did / Listed reads, screen-inspection steps and opened Photos reviews are recorded as no effect, even when applied": [
         "239fcf948cf5",
         "2a503cec824e",
-        "9c1d17a7ef60"
+        "ad9426aebb3f"
       ]
     },
     "spec/agent/deviceActions/replyDraft.md": {
@@ -2352,7 +2356,7 @@
     },
     "spec/agent/index.md": {
       "@document": [
-        "b904931884d4"
+        "fff50b3e6922"
       ]
     },
     "spec/core/notifications/index.md": {
@@ -2732,18 +2736,18 @@
       ],
       "Story: Keep one agent identity for my data across restarts / An existing identity is reused, and a missing one is created once by atomic publication": [
         "bfbf5ee16ec2",
-        "7d83b4f22681",
+        "081ccf4802e7",
         "a15acf0b8802"
       ],
       "Story: Keep one agent identity for my data across restarts / A damaged or linked identity file fails the open and is left in place": [
         "2dc30d210a61",
         "24290919fb14",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "Story: Keep one agent identity for my data across restarts / A data directory serves only the agent, account and embedding size it was created for": [
         "a71edc058eec",
         "95088298b3a1",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "## Story: Keep the agent's records in one store that never loses a committed write": [
         "310182f75caa"
@@ -2751,27 +2755,27 @@
       "Story: Keep the agent's records in one store that never loses a committed write / Only one live process holds a data directory": [
         "f5d3cd1b3e8a",
         "9149b5dc2ae3",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "Story: Keep the agent's records in one store that never loses a committed write / A corrupt store fails the open and is never reset automatically": [
         "54d0fe8307d1",
         "5b3392235e98",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "Story: Keep the agent's records in one store that never loses a committed write / Migrations run in number order, one transaction each, and a destructive or newer schema is refused": [
         "c00e57505922",
         "4c805dbc7d33",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "Story: Keep the agent's records in one store that never loses a committed write / An empty store starts from the bundle's snapshot only at the bundle's schema version": [
         "95f07814c6e1",
         "08674ad63cde",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "Story: Keep the agent's records in one store that never loses a committed write / Queries run only while the store is open, and close waits for every one in flight": [
         "ab97aee829c2",
         "e948555aea31",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "Story: Keep the agent's records in one store that never loses a committed write / A conditional cache write answers false only for a value it read, and a failed write is never retried": [
         "0313d7dcd4e8",
@@ -2780,15 +2784,15 @@
       "Story: Keep the agent's records in one store that never loses a committed write / A write whose statement failed fails as a storage fault naming its table, and text the store cannot keep is refused before anything runs": [
         "562feba789ae",
         "29c1462ba4bc",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ],
       "## Story: Forget old logs on schedule": [
         "b12c457b9830"
       ],
       "Story: Forget old logs on schedule / A sweep deletes only log rows past the age bound or beyond the newest rows of their room": [
-        "3ea2e5e339b7",
+        "4e24e02bbec6",
         "2512e7207ce0",
-        "2ec1b67eb7ce"
+        "1ba709626e47"
       ]
     },
     "spec/agent/surfaceChannel.md": {
@@ -3078,7 +3082,7 @@
     },
     "spec/agent/views.md": {
       "@document": [
-        "86a73e1cf4de"
+        "81d5ae09ad6e"
       ],
       "## Story: Declare my views once": [
         "74d259ea66fc"
@@ -3178,7 +3182,7 @@
       ],
       "Story: Record and play speech in the screen without losing a segment / Cloud speech goes in pieces, a short first one and none larger than one request": [
         "7ab97d6d850d",
-        "0dcc36128d72"
+        "bfdccfec717f"
       ],
       "Story: Record and play speech in the screen without losing a segment / A segment is played only once its input has ended and its audio has played": [
         "ab71bd09075f",
@@ -3202,11 +3206,6 @@
       "Story: Dictate into my draft without losing my own words / A stale transcription never replaces a newer draft": [
         "da965d70dec1",
         "a9f422965ef6"
-      ]
-    },
-    "spec/agent/voice/liveAsr.md": {
-      "@document": [
-        "5a3329fdc425"
       ],
       "## Story: Have my words recognised on this device while I speak": [
         "044a4744e11c"
@@ -3281,7 +3280,7 @@
         "17516e9aef15"
       ],
       "Story: Send only what I meant / A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces": [
-        "8ba292260f01",
+        "216cec13a4d9",
         "9b4f0fe989c9",
         "d887e40127c2"
       ],
@@ -3451,12 +3450,12 @@
       ],
       "Story: Keep the evidence of an owner-submitted bill payment / Submissions and outcomes belong to the exact selected bill and owner": [
         "9b1e0bd13522",
-        "966ebcc19eb8"
+        "b7317b5d69ce"
       ],
       "Story: Keep the evidence of an owner-submitted bill payment / Only a saved outcome with a reference can look up a receipt within the attempt budget": [
         "5d89852d902a",
-        "f8cda55f8733",
-        "22a3e986aedd"
+        "8e74e691d6af",
+        "2048cd4b52d0"
       ]
     },
     "spec/calendar/managedFeed.md": {
@@ -3567,21 +3566,21 @@
       ],
       "Story: Resume validated output without redoing its inference / Durable staging retains the first output and its binding until settlement": [
         "cda8d1ac6764",
-        "d4bcb738af93",
+        "9156a91b574c",
         "7a76cc879165"
       ],
       "Story: Resume validated output without redoing its inference / Commit acknowledges selected evidence only after all reducers succeed": [
         "a187c8e0e2a3",
-        "a0547d298440",
-        "61217c611b9e"
+        "aa138117edd2",
+        "a4a73bac972e"
       ],
       "## Story: Retire stale evidence with a recoverable audit record": [
         "90cfcc9e7d63"
       ],
       "Story: Retire stale evidence with a recoverable audit record / Stale evidence prepares an audit before any reducer can retire it": [
         "61b07825ad36",
-        "2576b7021549",
-        "61217c611b9e"
+        "f7629660f9c9",
+        "a4a73bac972e"
       ]
     },
     "spec/assistant/evaluatorRunner.md": {
@@ -3705,7 +3704,7 @@
     },
     "spec/assistant/index.md": {
       "@document": [
-        "ac03c0962db1"
+        "97d1f778877a"
       ]
     },
     "spec/assistant/names.md": {
@@ -3932,7 +3931,7 @@
       ],
       "Story: Hear what this turn proves about my request / A claim that something was not done needs a cited result that failed and was not superseded": [
         "80239924c46c",
-        "4b934cfb6f52",
+        "4846a8441cb3",
         "874d0eea73ed"
       ]
     },
@@ -4138,6 +4137,56 @@
         "012ddb61276d"
       ]
     },
+    "spec/browser/arbitration.md": {
+      "@document": [
+        "310a82f3ecd0"
+      ],
+      "## Story: Follow the browser the person can see": [
+        "11ef4d50b351"
+      ],
+      "Story: Follow the browser the person can see / A trusted owned browser can participate on-device, and the visible WebView is read first": [
+        "3e3cb15f8e2b",
+        "74afd3dfb9c1"
+      ],
+      "Story: Follow the browser the person can see / An operation uses the target it found before awaiting a visibility read": [
+        "07104646bb91",
+        "5fb4c2024ac0",
+        "09e91e1a9db9"
+      ],
+      "## Story: Keep task binding authority on its original browser": [
+        "df89d9c3cd68"
+      ],
+      "Story: Keep task binding authority on its original browser / A delayed binding response cannot restore a superseded or revoked numeric epoch": [
+        "d246bb7f6dbc",
+        "0126dd40df2e",
+        "9c3dfc1aa255"
+      ],
+      "Story: Keep task binding authority on its original browser / Bounded local records and malformed numbers do not substitute for peer authority": [
+        "96639d096abd",
+        "965bf550edf7"
+      ],
+      "Story: Keep task binding authority on its original browser / Revocation keeps the local fence and forwards the peer outcomes": [
+        "7b4070356a4a",
+        "9a0df16b5a21"
+      ]
+    },
+    "spec/browser/clipboardLease.md": {
+      "@document": [
+        "9dc0a28a6e90"
+      ],
+      "## Story: A copied credential is erased by the command that wrote it": [
+        "0941b51823c7"
+      ],
+      "Story: A copied credential is erased by the command that wrote it / A lease keeps the command it was admitted with until it is cleaned up": [
+        "cd7ed1c9336b",
+        "ed86293af219"
+      ],
+      "Story: A copied credential is erased by the command that wrote it / An active lease is always cleaned up": [
+        "de421d62729e",
+        "8dfde863a69f",
+        "017271c824f1"
+      ]
+    },
     "spec/browser/control.md": {
       "@document": [
         "26666d3d52de"
@@ -4217,12 +4266,98 @@
     },
     "spec/browser/index.md": {
       "@document": [
-        "f6cf0a7c4b30"
+        "54fd41d80295"
+      ]
+    },
+    "spec/browser/inference.md": {
+      "@document": [
+        "d2e27f835c64"
+      ],
+      "## Story: Send each model call through my account's route with private text removed, and drop stale results": [
+        "71a3b98158a6"
+      ],
+      "Story: Send each model call through my account's route with private text removed, and drop stale results / Each call binds one route and credential from the current account, and redacts non-system text, before sending": [
+        "303ae0cd240d",
+        "2187f803cabd"
+      ],
+      "Story: Send each model call through my account's route with private text removed, and drop stale results / Only a quota refusal retries, at most twice, with the same prepared request": [
+        "a5975699eb5b",
+        "1bafc1ecc9a4",
+        "f35c10b97219"
+      ],
+      "Story: Send each model call through my account's route with private text removed, and drop stale results / A result outside the current look is discarded, and an accepted one is only advice": [
+        "42c67c626dd4",
+        "ec1c027c36a2",
+        "c723a117e9a2"
+      ]
+    },
+    "spec/browser/manualActivity.md": {
+      "@document": [
+        "683833184659"
+      ],
+      "## Story: Ask about manual activity when the browser's record leaves it uncertain": [
+        "e8ac099e8780"
+      ],
+      "Story: Ask about manual activity when the browser's record leaves it uncertain / Upstream validates evidence and scopes the question to the exact recorded activity": [
+        "c9a0c17fbeb4",
+        "9cbb6e92ce85",
+        "d0ba0f1ae563"
+      ],
+      "Story: Ask about manual activity when the browser's record leaves it uncertain / A named gap can follow the upstream's own pointed form for only one observation": [
+        "56ea2707fe02",
+        "a8db3cdd1d7c"
+      ],
+      "## Story: Let a known harmless form step explain only its own readback": [
+        "27012092fbbd"
+      ],
+      "Story: Let a known harmless form step explain only its own readback / Each observed submit must fit its own closed window": [
+        "87fbb84d9349",
+        "754b3168b7d5",
+        "f25f2e061fb8"
+      ],
+      "Story: Let a known harmless form step explain only its own readback / A host answer can cover a harmless landing and expires at the next risky page change": [
+        "a5f917307d69",
+        "0118ae9a101d",
+        "f25f2e061fb8"
+      ]
+    },
+    "spec/browser/paymentControl.md": {
+      "@document": [
+        "e3616f6ef449"
+      ],
+      "## Story: Distinguish a control that may pay from entry, navigation and other sends": [
+        "de668138842d"
+      ],
+      "Story: Distinguish a control that may pay from entry, navigation and other sends / The structural classifier gives the control's own evidence precedence": [
+        "ded70d6e8fee",
+        "05992658ce15"
+      ],
+      "Story: Distinguish a control that may pay from entry, navigation and other sends / Direct guidance and an agent handoff have distinct inputs": [
+        "3ac7d7bbd29d",
+        "5249ff25e18a",
+        "19c1867b0c28"
+      ],
+      "## Story: Ask before guiding the person to a payment control": [
+        "76882b5a7cd5"
+      ],
+      "Story: Ask before guiding the person to a payment control / Independently established payment evidence is money in both paths": [
+        "f8a9acda121c",
+        "c0b4b1151978",
+        "4ea9ce876496"
+      ],
+      "Story: Ask before guiding the person to a payment control / Opt-in boxes that are ticked or unclear are named, never called clear": [
+        "d0a6dbdee97e",
+        "2d7eb7a2f000"
+      ],
+      "Story: Ask before guiding the person to a payment control / A payment control gets a pointer for the person only after the money question, and never an agent press": [
+        "76cfb1e4411d",
+        "b4429934bbb1",
+        "6a44c06db593"
       ]
     },
     "spec/browser/remoteControl.md": {
       "@document": [
-        "2047eec3e721"
+        "b3405fd29f55"
       ],
       "## Story: Go back, forward or reload only on the tab the turn observed": [
         "2c46e5cc115f"
@@ -4230,6 +4365,18 @@
       "Story: Go back, forward or reload only on the tab the turn observed / A history command carries the observed tab and revision, and the renderer refuses a changed page": [
         "0c5ca279666e",
         "c5dbccdc9dcf"
+      ],
+      "## Story: Run a command on the paired device browser and report only a verified result": [
+        "5c275a4bbb63"
+      ],
+      "Story: Run a command on the paired device browser and report only a verified result / A command is sent once, under the current grant, and never replayed": [
+        "4b3fcfed4d69",
+        "7c975e3c18aa"
+      ],
+      "Story: Run a command on the paired device browser and report only a verified result / Only a verified completed result is success": [
+        "2dfb8e920e23",
+        "a5d15df7505c",
+        "64fd783282fd"
       ]
     },
     "spec/browser/requestGrounding.md": {
@@ -5249,6 +5396,44 @@
         "8478ce962de8"
       ]
     },
+    "spec/browser/websiteGoal.md": {
+      "@document": [
+        "f8fc7cf8311a"
+      ],
+      "## Story: Show a website answer for the entire request with the supporting words": [
+        "6f7df8b7e146"
+      ],
+      "Story: Show a website answer for the entire request with the supporting words / The goal contract keeps the user's entire request and names each requested outcome": [
+        "76232aa55e76",
+        "c6e0999773a1"
+      ],
+      "Story: Show a website answer for the entire request with the supporting words / A separate completion review cites exact quotes under every requirement ID": [
+        "fa64976876f7",
+        "f774eb4f598b"
+      ],
+      "Story: Show a website answer for the entire request with the supporting words / The displayed answer binds to the current cleaned address and page body": [
+        "b1946a6115a1",
+        "6f6092a17a33"
+      ],
+      "## Story: Preserve a checked answer while honoring the task's completion and ownership fences": [
+        "b61acd88c917"
+      ],
+      "Story: Preserve a checked answer while honoring the task's completion and ownership fences / An active current task can save an answer and only an eligible answer can request completion": [
+        "2bebcf87d12c",
+        "6733ca86aed7",
+        "d0ba0f1ae563"
+      ],
+      "Story: Preserve a checked answer while honoring the task's completion and ownership fences / Expiry deletes the answer for every owner and preserves only a matching completion marker": [
+        "fc0bb5ed9ecd",
+        "e18266b12e3a",
+        "7ef6145499de"
+      ],
+      "Story: Preserve a checked answer while honoring the task's completion and ownership fences / A completed saved result loses its answer at expiry and keeps the task finished": [
+        "3f9796e45218",
+        "8e6f3b483895",
+        "7ef6145499de"
+      ]
+    },
     "spec/calendar/availability.md": {
       "@document": [
         "6d2c0924c326"
@@ -5295,7 +5480,7 @@
         "3007721c5abe"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / The managed Google calendar is read and changed as one of the active account's calendars": [
-        "1edbaadfb1bb",
+        "943b8085dd09",
         "0f45a9b053f1"
       ],
       "Story: Ask the agent about my calendar and get my active account's events / A lookup finds the events that hold the most asked words, preferring their titles": [
@@ -7407,12 +7592,12 @@
       "Story: Configure a deployment from one reviewed profile / An instance starts only for an accepted profile, on its environment's own readable database, seeded only in staging, with loopback delivery only on PGlite": [
         "36be83b039fe",
         "cdc2c80bd19d",
-        "49b70b979c09"
+        "e3554b05a48f"
       ],
       "Story: Configure a deployment from one reviewed profile / Each paid plan's provider price must be active, in US dollars, the catalog amount, monthly, licensed, without trial, on its product and in the environment's mode": [
         "96fdfa62d78a",
         "585e3d4ce6c3",
-        "d7aae9392471"
+        "4a8753a34500"
       ],
       "## Story: Answer only the deployment's own callers": [
         "d8e7b7b5267d"
@@ -7433,7 +7618,7 @@
       ],
       "Story: Answer only the deployment's own callers / A credentialed cross-origin request is answered only for an exact first-party origin of the environment": [
         "cbcfe54582d3",
-        "53176ab2b19b",
+        "d0a036495e56",
         "406bd1111d8e"
       ],
       "Story: Answer only the deployment's own callers / A sign-in method is offered only when its adapter is configured": [
@@ -7456,7 +7641,7 @@
       "Story: Serve the deployment from a Worker / A Worker serves only after the server's own start checks pass and its bindings agree with its profile": [
         "0ed5acce7a4a",
         "3fd56a429300",
-        "9ce07164f4d5"
+        "48741765b6c6"
       ],
       "Story: Serve the deployment from a Worker / A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths": [
         "3a4b8b066105",
@@ -7605,7 +7790,7 @@
       "Story: Subscribe once, whichever screen or payer finishes it / A checkout starts only for an active account with a pinned customer, no live subscription and no other live command": [
         "beb4b61f4e94",
         "3499948b53c5",
-        "925c1c786b76"
+        "dc0310781b8f"
       ],
       "Story: Subscribe once, whichever screen or payer finishes it / A repeated start with the same key and request answers the checkout as it stands, and any other request under that key is idempotency_conflict": [
         "52b982b6050c",
@@ -7620,27 +7805,27 @@
       "Story: Subscribe once, whichever screen or payer finishes it / The provider session is created once, and a lost reply is found again by a lookup of the command id, never by creating it again": [
         "959123eb3941",
         "555e06fe7e6a",
-        "0ae02e6fa950"
+        "b1ce39214d5e"
       ],
       "Story: Subscribe once, whichever screen or payer finishes it / Only the provider's report that the session was paid completes a checkout, and a completed checkout is never ended": [
         "8cb2fdc1810a",
         "77b66937ba73",
-        "4cc3350c92b6"
+        "7547c822d72f"
       ],
       "Story: Subscribe once, whichever screen or payer finishes it / Only the provider's report that the session expired ends an open checkout": [
         "e791f6198f2c",
         "55367d8f070f",
-        "4cc3350c92b6"
+        "7547c822d72f"
       ],
       "Story: Subscribe once, whichever screen or payer finishes it / The sweep reads an open checkout back two minutes after its start, then waits as long as the checkout's age, at most thirty minutes": [
         "82a995c93c7a",
         "674ff6cd31db",
-        "4cc3350c92b6"
+        "7547c822d72f"
       ],
       "Story: Subscribe once, whichever screen or payer finishes it / A checkout holds the command slot from its start until it ends, and every effect names it": [
         "57eadeaf7f37",
         "c4b38a13cf92",
-        "4cc3350c92b6"
+        "7547c822d72f"
       ],
       "Story: Subscribe once, whichever screen or payer finishes it / A checkout answers open with its session, completed only while the subscription it bought is live, and otherwise its end": [
         "c711b91ade5e",
@@ -7832,42 +8017,42 @@
       "Story: Read my plan without substituting another account or source / A subscription with paid limits gives its plan, before any grant": [
         "d5ffc9729971",
         "f0d79301e8f4",
-        "96739cd76bfa"
+        "47f1127d90a4"
       ],
       "Story: Read my plan without substituting another account or source / Otherwise the highest unrevoked grant whose window holds now gives its plan, and else the plan is free": [
         "4d129b1ffb21",
         "ad9e616845c6",
-        "8c077193cc4e"
+        "871564f4582e"
       ],
       "Story: Read my plan without substituting another account or source / An active lifetime Pro sponsorship pays for inference regardless of the selected subscription or grant": [
         "ed4858d7a789",
         "fe05a8a7f506",
-        "9da5bad374f6"
+        "e4df61528ea2"
       ],
       "Story: Read my plan without substituting another account or source / A policy that cannot be read answers 503 and gives no plan": [
         "6fb5603e8c07",
         "015ad8b08d70",
-        "0c39e9e1bca0"
+        "7761a53d6bd3"
       ],
       "Story: Read my plan without substituting another account or source / Account-funded calls use eligible allowance before credits, and an unreadable policy funds nothing": [
         "f8a7f65a7a5b",
         "d504038b2119",
-        "c48d3abf40d3"
+        "8e03ee78369e"
       ],
       "Story: Read my plan without substituting another account or source / A personal complimentary compute grant funds only its verified owner’s inference and speech": [
         "159483e000b5",
         "bef024040e71",
-        "c57a77497480"
+        "0e728173b6fe"
       ],
       "Story: Read my plan without substituting another account or source / The entitlement states the plan, its end, the enabled services and the current allowance, and expires within 30 minutes, capped at each stated whole-second end above iat": [
         "4a3246914d71",
         "86cd62f5bcde",
-        "40a555378a47"
+        "bd2c0cf1b824"
       ],
       "Story: Read my plan without substituting another account or source / A device accepts an entitlement only when a published key signed it for its own account and audience, issued at most an hour before it expires and within 60 seconds of device clock skew": [
         "f366b97f9e08",
         "feeb9067f69d",
-        "984e05dbb666"
+        "cbdd5ac6d7ff"
       ],
       "Story: Read my plan without substituting another account or source / The cloud signs with one configured key and publishes at most 16 public keys, each id once, the signing key among them": [
         "18cdedc9ec2d",
@@ -7879,12 +8064,12 @@
       "Story: Read my billing state in one snapshot / The snapshot is read whole in one transaction or refused as 503, never in part": [
         "ce61de7d238f",
         "2929bd266657",
-        "c8bd30eb3768"
+        "4248cb04c73f"
       ],
       "Story: Read my billing state in one snapshot / An account is usable exactly when it is active and the cloud would fund a call of one micro-dollar": [
         "4368855768ee",
         "66d5017c37e1",
-        "99cc1eea53dd"
+        "5b965a0fded2"
       ]
     },
     "spec/cloud/billing/providerEvents.md": {
@@ -7907,12 +8092,12 @@
       "Story: Apply each payment event once, whatever the delivery order / Each event type has one owner, and an event of any other type is done at its first handling": [
         "564f72317b45",
         "997911a5631c",
-        "6fdfd8de9016"
+        "b7de387113ce"
       ],
       "Story: Apply each payment event once, whatever the delivery order / An owner that cannot apply a report applies nothing, and the event is done": [
         "6ce5daee76c8",
         "68e77a79c722",
-        "feba638bc095"
+        "bce9046315fc"
       ],
       "Story: Apply each payment event once, whatever the delivery order / The drain claims a due event with a fresh token and a lease, spending one attempt": [
         "97dbdaeb35c3",
@@ -7927,7 +8112,7 @@
       "Story: Apply each payment event once, whatever the delivery order / A handled event is done, and a failure is retried after 1, 2, 4, 8, 16, 32 and 60 minutes": [
         "b5bb394d19f6",
         "ab5ecfdbcee7",
-        "29fee93da6e4"
+        "09fc309a0e71"
       ],
       "## Story: Keep an event that cannot be applied until the provider sends it again": [
         "fbf10ec29f47"
@@ -7948,12 +8133,12 @@
       "Story: Review a plan change before I confirm it / A review quotes an upgrade, a downgrade or an undo of a live, active subscription with no command running": [
         "a159dee3c25a",
         "943b376e02b4",
-        "69b379e7c789"
+        "07090e3334fc"
       ],
       "Story: Review a plan change before I confirm it / An upgrade quote moves up a plan and adds exactly the allowance difference left in the period; a downgrade takes effect at the period end and an undo quotes the renewal time": [
         "5c7cbf077196",
         "da3db7800193",
-        "3068e0304315"
+        "c0a06628e485"
       ],
       "## Story: Change or cancel my plan without paying twice": [
         "e3f9a40c454a"
@@ -7961,22 +8146,22 @@
       "Story: Change or cancel my plan without paying twice / A command starts only while its quote holds, the subscription is at the reviewed revision and no other command is live": [
         "f77343d07f92",
         "d5d62df04423",
-        "8520b12a24db"
+        "27d615b26f8c"
       ],
       "Story: Change or cancel my plan without paying twice / A started command keeps its kind, subscription, revision and quote, and only a confirmed cancel has no quote": [
         "e3b0c44298fc",
         "643b1afd18ec",
-        "68f5ad40e7a3"
+        "cefc6acf1d7d"
       ],
       "Story: Change or cancel my plan without paying twice / Downgrade configuration needs the verified schedule and its own claim": [
         "9f46ebaf44e3",
         "f6e18d4ebfa9",
-        "e8d1883b6aec"
+        "50f14b310336"
       ],
       "Story: Change or cancel my plan without paying twice / The provider is asked once, by the claim holder, and a lost reply is recovered by a lookup, never by sending again": [
         "ec765b93ca63",
         "3c4403842cf9",
-        "948e5b4ddbd8"
+        "e7537f516fab"
       ],
       "## Story: Get the plan I paid for": [
         "72e321b61d06"
@@ -7984,22 +8169,22 @@
       "Story: Get the plan I paid for / A settled command applies only what the provider did, and an upgrade applies only once its invoice is paid": [
         "7a22a018bf61",
         "758b95a6d26c",
-        "c17751393eab"
+        "455c9e7bd037"
       ],
       "Story: Get the plan I paid for / A command holds the slot from its confirmation until it ends, and every effect names it": [
         "e3b0c44298fc",
         "1484db8176b1",
-        "68f5ad40e7a3"
+        "cefc6acf1d7d"
       ],
       "Story: Get the plan I paid for / The allowance grows once, by the quoted amount, when a paid upgrade applies": [
         "e3b0c44298fc",
         "3c88dad694ac",
-        "68f5ad40e7a3"
+        "cefc6acf1d7d"
       ],
       "Story: Get the plan I paid for / A downgrade is scheduled once, for the quoted plan, before the command frees the slot": [
         "e3b0c44298fc",
         "75b06ea99d11",
-        "68f5ad40e7a3"
+        "cefc6acf1d7d"
       ],
       "## Story: See my commands": [
         "c1f1ca1f7f7f"
@@ -8007,7 +8192,7 @@
       "Story: See my commands / A command's status is read from its phase and its receipt, and an unconfirmed review is not listed": [
         "19f6e14d9efb",
         "7f3b96c7ed6f",
-        "079ad4e47ba0"
+        "0949e1a84555"
       ]
     },
     "spec/cloud/identity/sessions.md": {
@@ -8060,15 +8245,15 @@
         "b97753f021d2",
         "52833291699e"
       ],
-      "## Story: Record a fresh confirmation on my session": [
+      "## Story: Confirm it is me before a sensitive change": [
         "a2719c8ddad9"
       ],
-      "Story: Record a fresh confirmation on my session / A step-up marks the same session and leaves its token unchanged": [
+      "Story: Confirm it is me before a sensitive change / A step-up marks the same session and leaves its token unchanged": [
         "d3ac81d7e6bb",
         "0987cc82571f",
-        "acae8032470d"
+        "27de388afa4b"
       ],
-      "Story: Record a fresh confirmation on my session / Freshness, step-up and a new sign-in are measured from the session's own sign-in and second-factor times": [
+      "Story: Confirm it is me before a sensitive change / Freshness, step-up and a new sign-in are measured from the session's own sign-in and second-factor times": [
         "65012c19f83b",
         "de8c6a0cf1f3",
         "52833291699e"
@@ -8112,12 +8297,12 @@
       "Story: Admit a request only for a live credential of an active account / A protected route checks the account, current credential and required assurance": [
         "69d43c40821c",
         "4410aafe988b",
-        "3401a38625dd"
+        "d9e1fee4e32b"
       ],
       "Story: Admit a request only for a live credential of an active account / A mail or calendar route admits a session or a device lease, and refuses the device key": [
         "40303d126f09",
         "fb5a78712cfa",
-        "08bba152d341"
+        "ba562e464c25"
       ]
     },
     "spec/cloud/identity/secondFactor.md": {
@@ -8130,12 +8315,12 @@
       "Story: Set up and change my second factor / A factor counts only once a code from it is confirmed before its setup expires": [
         "fa2cd86bd89b",
         "207b02caa460",
-        "1f39b5215ca6"
+        "0ed63ebbe22a"
       ],
       "Story: Set up and change my second factor / Setting up the first factor needs a session at most 5 minutes old, and every other change of factors needs a step-up at most 5 minutes old": [
         "e80fb9f85168",
         "b8bca973ff41",
-        "6168aa1f1694"
+        "f7010e756449"
       ],
       "## Story: Finish sign-in with my second factor": [
         "c23978b8b6a5"
@@ -8143,37 +8328,37 @@
       "Story: Finish sign-in with my second factor / A first factor for a person with a confirmed factor opens a challenge of at most 5 minutes instead of a session": [
         "606eb2cb1707",
         "01e3f8b3d176",
-        "4108a26a46d0"
+        "d90ef94c5fe7"
       ],
       "Story: Finish sign-in with my second factor / A TOTP code is accepted only within one step of now and at a later step than the last one accepted": [
         "3a85dae637af",
         "161fde8679d6",
-        "1bb67d8de076"
+        "c93fbad3fc4a"
       ],
       "Story: Finish sign-in with my second factor / An SMS code exists only for a confirmed phone and never outlives the challenge or 5 minutes": [
         "791d8874d7da",
         "6d692e4bafd3",
-        "5790b15dfd45"
+        "077cf9339bba"
       ],
       "Story: Finish sign-in with my second factor / A challenge completes once, while live, with a confirmed factor and its code, and starts exactly one multi-factor session": [
         "1a238075b8e3",
         "94cb7044aa14",
-        "c866df60c165"
+        "bc6d4aa22001"
       ],
       "Story: Finish sign-in with my second factor / Five wrong codes lock the challenge, and only a new sign-in opens another": [
         "0de04f208671",
         "3dbfb7df1968",
-        "8a81c2099778"
+        "ab16de0daf7e"
       ],
       "Story: Finish sign-in with my second factor / An open challenge past its deadline is closed as expired": [
         "e3b0c44298fc",
         "e3a9d2922166",
-        "4108a26a46d0"
+        "d90ef94c5fe7"
       ],
       "Story: Finish sign-in with my second factor / A refused completion says the challenge is locked, expired or unknown, the method is not set up, the SMS code is gone, or the code is wrong": [
         "ca3749881b10",
         "a9b3d50aa5de",
-        "ce43582f1b90"
+        "041e72c9f304"
       ],
       "## Story: Confirm it is me before a sensitive change": [
         "55f4cc0aa006"
@@ -8181,12 +8366,12 @@
       "Story: Confirm it is me before a sensitive change / A step-up with a confirmed factor and its code marks the calling session and keeps its token": [
         "87f0b97cd637",
         "e24a285bf840",
-        "3787389936f8"
+        "aeed78145fee"
       ],
       "Story: Confirm it is me before a sensitive change / A revoked or expired calling session cannot use factor-management or step-up routes": [
         "69b9a511e6fc",
         "cf67c633fec0",
-        "4108a26a46d0"
+        "d90ef94c5fe7"
       ]
     },
     "spec/cloud/identity/codeChallenges.md": {
@@ -8214,12 +8399,12 @@
       "Story: Sign in with a code sent to my email or phone / A code is consumed once, only while live, and only with the right code, verifier and client": [
         "a3e05b15ccc3",
         "1b1bbcd12210",
-        "d5bfcca3e13c"
+        "fbd289b552b3"
       ],
       "Story: Sign in with a code sent to my email or phone / A sign-in code yields a session, or a second-factor challenge for a person who has a factor, never both": [
         "4813014be2da",
         "fdac81793a05",
-        "acbef30b83cf"
+        "b779cee8ea5e"
       ],
       "Story: Sign in with a code sent to my email or phone / A consumed link code proves the phone for the user who asked for it, and for no one else": [
         "e3b0c44298fc",
@@ -8232,7 +8417,7 @@
       "Story: Stop guessing at my code / Five wrong codes lock the challenge, and a locked challenge refuses even the right code": [
         "ae59324752f5",
         "1f3c15817579",
-        "acbef30b83cf"
+        "b779cee8ea5e"
       ],
       "Story: Stop guessing at my code / An open code past its lifetime is closed as expired": [
         "e3b0c44298fc",
@@ -8242,7 +8427,7 @@
       "Story: Stop guessing at my code / A locked, consumed, superseded or expired challenge never changes again": [
         "e3b0c44298fc",
         "15eee2028e13",
-        "acbef30b83cf"
+        "b779cee8ea5e"
       ],
       "Story: Stop guessing at my code / A refused verify says the challenge is locked, expired or unknown, or the code is wrong, and never which check failed": [
         "c6e84985bd98",
@@ -8290,8 +8475,8 @@
         "dba68917365d"
       ],
       "Story: Complete one authorization without reusing a consumed state / Terminal persistence and verifier cleanup preserve separate outcomes": [
-        "96fdb2330c63",
-        "7f1301197811",
+        "1a25a5fa60e8",
+        "5c9fbdb40e3e",
         "dba68917365d"
       ]
     },
@@ -8315,12 +8500,12 @@
       "Story: Sign in with Google in the browser / A callback returns a one-minute code only after Google's verified identity and the code are stored, and otherwise one error of the closed list": [
         "9ea8a0cbade7",
         "71df9221c519",
-        "7f26edb077f6"
+        "01848174553b"
       ],
       "Story: Sign in with Google in the browser / A code is redeemed once, while live, only with its own return and verifier, and starts a session or a second-factor challenge, never both": [
         "8aaff50490b1",
         "a376d2f159a6",
-        "5fde2f85e75e"
+        "5d27093c642a"
       ],
       "Story: Sign in with Google in the browser / A client address may call the Google sign-in routes 30 times a minute, and over that is refused before anything is stored": [
         "23ffc73697fa",
@@ -8338,12 +8523,12 @@
       "Story: Sign in with the device's Google account / An ID token spends a live challenge once, only with the client, verifier, signature, issuer, audience and nonce all right, and a refused one spends nothing": [
         "c90b274b393b",
         "9e6cb4fd0834",
-        "b7fd6b265e5d"
+        "9bde035700d5"
       ],
       "Story: Sign in with the device's Google account / No attempt, code or challenge outlives its lifetime, and a code or challenge past it is closed as expired": [
         "e3b0c44298fc",
         "83a0e56e2cf2",
-        "4c7c1d9a8a52"
+        "36cb3a17f1f9"
       ],
       "## Story: Confirm a shared password backup with the device’s Google account": [
         "43e341163022"
@@ -8351,13 +8536,13 @@
       "Story: Confirm a shared password backup with the device’s Google account / A backup challenge yields only a proof for its current device and confirmed recovery action": [
         "fa1c438140d6",
         "94267c8dc45e",
-        "3e1533c452d6"
+        "cdcc42732998"
       ],
       "## Story: Connect mail and calendar from the same Google sheet": [
         "e93ffdc2d8cb"
       ],
       "Story: Connect mail and calendar from the same Google sheet / A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted": [
-        "b1406378b75b",
+        "caae71cd81fa",
         "ee0ad3b793b0"
       ]
     },
@@ -8371,37 +8556,37 @@
       "Story: Sign a device in and keep its key / A signed-in session connects a registered client with S256 and a state, and gets a code that lives five minutes": [
         "7fd04924c81e",
         "d65508478359",
-        "fdac3099e2bf"
+        "33cc6e2cef1e"
       ],
       "Story: Sign a device in and keep its key / The device's own Google account signs in with one call that connects and exchanges at once, or asks for the second factor": [
         "06c6eaf9386e",
         "8f9e1a70de24",
-        "75a81a881351"
+        "ffd976701923"
       ],
       "Story: Sign a device in and keep its key / A code is exchanged only with its own client, return, state and verifier before its deadline, and mints one key": [
         "f2e77fb1db52",
         "6c4286900316",
-        "7ffee8e316ff"
+        "261719942ed4"
       ],
       "Story: Sign a device in and keep its key / Until the acknowledgement, the sealed copy is the only way a key is answered again, and nothing mints a second key": [
         "d68c525966b1",
         "facd15d9cacc",
-        "2b55bc9cf8cc"
+        "d0023eadfa7b"
       ],
       "Story: Sign a device in and keep its key / A key becomes usable only when acknowledged before its code's deadline, and then lives the client's key lifetime": [
         "8f2ee0f5c4f8",
         "5df05a5c5d99",
-        "afca910081ec"
+        "7be82ddc65fd"
       ],
       "Story: Sign a device in and keep its key / An issued grant keeps the exact admitted client, environment and return": [
         "3f1e2c305cf3",
         "b99b5677634d",
-        "2b55bc9cf8cc"
+        "d0023eadfa7b"
       ],
       "Story: Sign a device in and keep its key / An older active key keeps its recorded expiry, while a pending grant without its original binding must restart": [
         "fd0cc6127e97",
         "8c1385b33756",
-        "f60fa133e08d"
+        "96841893073b"
       ],
       "Story: Sign a device in and keep its key / A client address may exchange or acknowledge ten times a minute": [
         "2f828d272d63",
@@ -8412,19 +8597,19 @@
         "ccbf7faa7bfc"
       ],
       "Story: Sign a device out / A key is accepted only while acknowledged, unexpired and of the person's current device epoch": [
-        "27f44b83d585",
+        "9def835274e9",
         "6b3f48ee79ad",
-        "f60fa133e08d"
+        "96841893073b"
       ],
       "Story: Sign a device out / Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor": [
         "aaf1eafabca7",
         "423cd9de2244",
-        "2c6b8763948b"
+        "65e04a0dec5d"
       ],
       "Story: Sign a device out / Ending every key of a person moves the person's device epoch, which revokes every key issued before it": [
         "d973f368c6cc",
         "108f79041008",
-        "2c6b8763948b"
+        "65e04a0dec5d"
       ],
       "## Story: Keep no grant longer than it can be used": [
         "8105672a1194"
@@ -8432,7 +8617,7 @@
       "Story: Keep no grant longer than it can be used / Cleanup ends a lapsed code or an unacknowledged grant, and closes an expired key, never a live one": [
         "426068f3b072",
         "3b9f9ad31820",
-        "f60fa133e08d"
+        "96841893073b"
       ],
       "## Story: Keep a tablet's key without signing in again": [
         "8df9b32ecdfa"
@@ -8440,27 +8625,27 @@
       "Story: Keep a tablet's key without signing in again / Only a live lease renews a key, and only while the key it replaces is live or merely expired and of the person's current device epoch": [
         "fddc7977411c",
         "4592bc162740",
-        "2c6b8763948b"
+        "65e04a0dec5d"
       ],
       "Story: Keep a tablet's key without signing in again / A renewal answered again leaves its waiting successor as it was and mints no key": [
         "a8d3fd562a18",
         "963523c60f28",
-        "2b55bc9cf8cc"
+        "d0023eadfa7b"
       ],
       "Story: Keep a tablet's key without signing in again / A renewed key's acknowledgement ends the key it replaces and moves its lease to it": [
         "b642a9cd14f2",
         "f3094268d1e7",
-        "f60fa133e08d"
+        "96841893073b"
       ],
       "Story: Keep a tablet's key without signing in again / A lease theft ends the key it is bound to": [
         "4e7903119143",
         "d817e9ab8395",
-        "f60fa133e08d"
+        "96841893073b"
       ],
       "Story: Keep a tablet's key without signing in again / A lease is offered with a new sign-in's key, made live by its acknowledgement, and ended with a key that is signed out or never collected": [
         "82bc88ef8d8d",
         "75cbf3d10e38",
-        "f60fa133e08d"
+        "96841893073b"
       ]
     },
     "spec/cloud/identity/deletion.md": {
@@ -8473,37 +8658,37 @@
       "Story: Delete an account once the person asked support / Only an active account is fenced, and the fence ends every session and device key in the same transaction": [
         "6a83bda90c7d",
         "2f411df9d1a6",
-        "6e3885a2188e"
+        "fff80ba0e61d"
       ],
       "Story: Delete an account once the person asked support / The steps run in order, and a step is finished only once every step before it is": [
         "a6df562e78fb",
         "d9ab716d6967",
-        "06b2cb35d26a"
+        "cbe59c791cbf"
       ],
       "Story: Delete an account once the person asked support / Each provider call of a step is one receipt of that step's kind, owned by the account, under a provider key never used before": [
         "55a62dd3320b",
         "9f9343cfc82f",
-        "73ca504b0c9f"
+        "ed31ec972521"
       ],
       "Story: Delete an account once the person asked support / A step is finished when its call took effect, the provider no longer holds the thing, or nothing was left to do": [
         "3adf23b5a631",
         "5d0d0c27b272",
-        "5b1188cb990f"
+        "06be4b3adff6"
       ],
       "Story: Delete an account once the person asked support / A failed call is tried again under a new provider key until the budget is spent, and then the step needs the operator": [
         "35b4fd38354d",
         "73cd2d021296",
-        "fbfeb570c9ec"
+        "581a3bc68f50"
       ],
       "Story: Delete an account once the person asked support / Requesting deletion again of an account that needs action resumes its step with a fresh budget": [
         "7abe08b08bf1",
         "1bc037d11fa1",
-        "d7ac5d0ec453"
+        "22d6ba860e23"
       ],
       "Story: Delete an account once the person asked support / The account's data is erased once, last, and the erased deletion never changes again": [
         "a23a74bcc975",
         "2aa43cbeced4",
-        "fbfeb570c9ec"
+        "581a3bc68f50"
       ]
     },
     "spec/cloud/identity/requestAuth.md": {
@@ -8516,37 +8701,37 @@
       "Story: Admit a request only for a live credential of an active account / Public and signed routes authenticate no one, and every other route needs a credential": [
         "e3b0c44298fc",
         "e599e426eec1",
-        "877c43a4407d"
+        "369b3f6d8c0e"
       ],
       "Story: Admit a request only for a live credential of an active account / Every refusal is well formed, and a missing or unknown credential is refused 401 with credential_unknown": [
         "b56ee8680d83",
         "b9dd01dab698",
-        "9ffcecc36f17"
+        "b65ad95b6beb"
       ],
       "Story: Admit a request only for a live credential of an active account / A device key is limited to 120 requests a minute before it is looked up": [
         "cc5a22ae6bce",
         "7c08e129587f",
-        "f7120a08da56"
+        "25925aee73dd"
       ],
       "Story: Admit a request only for a live credential of an active account / A refused credential never yields a caller": [
         "30d2f37cab96",
         "b5844f02d0a1",
-        "a70829bb67f7"
+        "ea4effaff4a9"
       ],
       "Story: Admit a request only for a live credential of an active account / A failed credential or revocation lookup is an outage, never a credential refusal": [
         "d99c34efba0e",
         "2bad5805675c",
-        "20f5c0ae6435"
+        "8f4afd756f89"
       ],
       "Story: Admit a request only for a live credential of an active account / Session, fresh and step-up routes admit only a session, and only with the assurance they name": [
         "df6dcd4c6055",
         "d20da7d382d6",
-        "4fc322a86978"
+        "13176771259c"
       ],
       "Story: Admit a request only for a live credential of an active account / A mail or calendar route admits a session or a device lease, and never the device key": [
         "42850865a4b8",
         "b680ed3e14ca",
-        "4b77b79d522f"
+        "7bc80b1c4879"
       ],
       "Story: Admit a request only for a live credential of an active account / Inference reads one cached decision and refreshes it outside the request": [
         "46cbed60b37b",
@@ -8574,17 +8759,17 @@
       "Story: Review, link and remove my sign-in methods / A phone or Google is linked only with a proof from this attempt for the caller, and never when another account holds it": [
         "d99d12188c54",
         "168c08229cd0",
-        "72b06e507694"
+        "38408b502249"
       ],
       "Story: Review, link and remove my sign-in methods / A method is removed only after a step-up within five minutes and while another remains, and its removal ends every other session": [
         "993a937e4082",
         "c040dcbc1b92",
-        "3583f4400c7f"
+        "aaac63502511"
       ],
       "Story: Review, link and remove my sign-in methods / Every refusal this record answers is well formed and not retryable": [
         "81a48cee12ed",
         "27baf1b8c304",
-        "4578088b321f"
+        "920452b30878"
       ]
     },
     "spec/cloud/services/models.md": {
@@ -8643,27 +8828,27 @@
       "Story: Answer a chat completion once and charge it once / A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers": [
         "45a07043892d",
         "60db0cffd77e",
-        "8ce9c1c4eb0d"
+        "b9ca7c72d2da"
       ],
       "Story: Answer a chat completion once and charge it once / A chat request needs a live caller and must pass its applicable rate and funding checks before dispatch": [
         "0774019b4bd8",
         "86f935a866f3",
-        "bdf2706f0a35"
+        "2b0adcb6d50c"
       ],
       "Story: Answer a chat completion once and charge it once / A connected call dispatches under the standing and lane observed for this request": [
         "693733cbf41b",
         "3b5e97794a60",
-        "a2d19c0180c0"
+        "9414534e22b7"
       ],
       "Story: Answer a chat completion once and charge it once / A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported": [
         "96b88f8d5745",
         "e5ca8f21d0e3",
-        "4914e22b5b3d"
+        "f7b24825b05d"
       ],
       "Story: Answer a chat completion once and charge it once / A call never dispatched releases its hold, and a provider rejection before any output is charged nothing and answered with a well-formed refusal": [
         "c30da10b4e73",
         "d83da9641d26",
-        "c0798db7b475"
+        "7fa0ae578c08"
       ],
       "Story: Answer a chat completion once and charge it once / A provider's refusal of the request passes on its listed code and parameter and nothing else": [
         "ff1682afed96",
@@ -8695,7 +8880,7 @@
       "Story: Use inference on my subscription or funded pilot account / A streamed answer sends complete OpenAI frames and settles the same hold": [
         "dd1a61f0944c",
         "a0547778ef76",
-        "4f6062395b5f"
+        "a753fb0098bb"
       ],
       "## Story: Sign in to the Cloud": [
         "08380cc6026c"
@@ -8711,7 +8896,7 @@
       "Story: Sign in to the Cloud / A browser sign-in opens no session for a person with a confirmed second factor": [
         "80cbbc790473",
         "731ae3aaa1fb",
-        "5790b15dfd45"
+        "077cf9339bba"
       ],
       "Story: Sign in to the Cloud / A registered device grant authorizes device services": [
         "a61f4a05d877",
@@ -8792,7 +8977,7 @@
       "Story: Ask for a bounded decision about a browser page / A dispatch uses the current account and its available quota slots": [
         "ea414663c559",
         "bcf03bb1f6da",
-        "90355a575a8d"
+        "df05821369dc"
       ],
       "Story: Ask for a bounded decision about a browser page / A durable cached Clef decision records the provider attempt before calling the model": [
         "d2d595ed73f7",
@@ -8819,32 +9004,32 @@
       "Story: Operate the deployment without reading secrets / A command under a refused profile or on another database is refused before any other check": [
         "f87bc2393eb4",
         "78f7d2fb8984",
-        "87fb18fc661d"
+        "eae9683773e4"
       ],
       "Story: Operate the deployment without reading secrets / A command runs only under an accepted profile, on the database whose identity the profile names for its environment": [
         "93950d76987a",
         "0fd8b515e510",
-        "c7feda3305d8"
+        "7e0d4db18100"
       ],
       "Story: Operate the deployment without reading secrets / Credits go only to an active account": [
         "53cae1160c24",
         "6108b85c6ce2",
-        "c7feda3305d8"
+        "7e0d4db18100"
       ],
       "Story: Operate the deployment without reading secrets / An account deletion starts only for an active account, after the operator confirmed the request with its owner": [
         "89f2bf2ffdb1",
         "230667cf8b90",
-        "c7feda3305d8"
+        "7e0d4db18100"
       ],
       "Story: Operate the deployment without reading secrets / A mint runs only for a batch of 1 to 10,000 codes": [
         "947eaa2cb7b4",
         "cca0bfe4285f",
-        "6a93103b6b68"
+        "432fa2715e2b"
       ],
       "Story: Operate the deployment without reading secrets / Assignment schedules a sponsored offer even before the intended account exists": [
         "d1b92c5f53bf",
         "2357384f1063",
-        "c7feda3305d8"
+        "7e0d4db18100"
       ],
       "Story: Operate the deployment without reading secrets / A complimentary offer can revoke only the grant it issued": [
         "6a828260351f",
@@ -8921,27 +9106,27 @@
       "Story: Connect my Google account with the access I chose / Every step of a connect attempt is a step of core's OAuth flow, and its state lives ten minutes": [
         "eeb89ffcd56a",
         "f2a939f195b7",
-        "b2a8e6aff0ef"
+        "a7c5f4df0af8"
       ],
       "Story: Connect my Google account with the access I chose / The callback stores the sealed grant only on the one connection of its Google subject": [
         "7de184c36460",
         "96488f321b06",
-        "175c4f481026"
+        "59b139d3161e"
       ],
       "Story: Connect my Google account with the access I chose / The callback returns connected only with the grant stored, denied when the owner refused at Google, and failed otherwise, and an unconsumed attempt never returns to the app": [
         "da53a20c6d9d",
         "c06f388d4132",
-        "175c4f481026"
+        "59b139d3161e"
       ],
       "Story: Connect my Google account with the access I chose / A later grant for the same Google subject, or a native code for a new one, replaces the connection's tokens and scopes and makes it active": [
-        "25c3de0b6ce8",
+        "03b13ef45ba1",
         "a64ea2b2cd9e",
-        "175c4f481026"
+        "59b139d3161e"
       ],
       "Story: Connect my Google account with the access I chose / Access is refreshed within five minutes of expiry, one refresh at a time, and Google's invalid_grant expires the connection": [
         "9a8612293b9a",
         "006e1bfa6340",
-        "175c4f481026"
+        "59b139d3161e"
       ],
       "## Story: See my Google connection as the cloud holds it": [
         "8b342c3fc587"
@@ -8949,17 +9134,17 @@
       "Story: See my Google connection as the cloud holds it / A request names a grant or uses the only active connection, never another organization's, and only the owner side": [
         "f91754a23ffc",
         "0ce15605d702",
-        "175c4f481026"
+        "59b139d3161e"
       ],
       "Story: See my Google connection as the cloud holds it / Use needs an active connection whose access is live and which holds the capability": [
         "0e9b80ad0528",
         "2bc3c72eeb1a",
-        "175c4f481026"
+        "59b139d3161e"
       ],
       "Story: See my Google connection as the cloud holds it / The status says connected exactly when a use of a granted capability can succeed now or after a refresh": [
         "cd8e173b3a60",
         "85b6af5fba97",
-        "437b6dae70c0"
+        "80066e13c083"
       ],
       "## Story: Disconnect it": [
         "2322043538b2"
@@ -8967,7 +9152,7 @@
       "Story: Disconnect it / Disconnect revokes the grant at Google, then erases its tokens and scopes and marks it revoked, whatever Google answered": [
         "9d3f5e222fe9",
         "96043041abfc",
-        "3963d2a6e023"
+        "2b5cec1ddadf"
       ]
     },
     "spec/cloud/services/google/calendar.md": {
@@ -8998,32 +9183,32 @@
       "Story: Change an event only at the revision I read / A write needs a usable grant that holds calendar write, the account the caller expected and a calendar it may write": [
         "1786afa38dab",
         "965a4433a5fc",
-        "0a3f42933375"
+        "4053ccb4f2d4"
       ],
       "Story: Change an event only at the revision I read / An admitted write is claimed before Google is asked, and a create is keyed by the event id derived from its Idempotency-Key": [
         "2f48d8c99ab6",
         "b2498aa9d438",
-        "9a0040e94e20"
+        "e733b708309e"
       ],
       "Story: Change an event only at the revision I read / Google is asked once, and a change or deletion only with If-Match set to the revision read": [
         "7bf4406968fa",
         "023c820699b7",
-        "f98e2c97a9d6"
+        "4f869981d312"
       ],
       "Story: Change an event only at the revision I read / An unknown outcome is settled only by reading the event back": [
         "805c8979140d",
         "3bf2b1f4e59a",
-        "a8179ae23eb4"
+        "742dc5efc896"
       ],
       "Story: Change an event only at the revision I read / An applied create or change returns the event's new revision, and an applied deletion none": [
         "477b2dd13f17",
         "dca95f69957a",
-        "93f5f81a81a5"
+        "4a5b71bb5215"
       ],
       "Story: Change an event only at the revision I read / Every answer of a write row says whether Google may have applied it": [
         "326e67d09fed",
         "c04211f4a00f",
-        "faa2bc3fad63"
+        "71d661eb86a2"
       ]
     },
     "spec/cloud/services/google/mailRead.md": {
@@ -9036,7 +9221,7 @@
       "Story: Read my mail through the grant I chose / A read needs a usable connection that holds the Gmail scope of its surface": [
         "04b2588312e6",
         "53d75d765e9e",
-        "437b6dae70c0"
+        "80066e13c083"
       ],
       "Story: Read my mail through the grant I chose / A list asks for a count within its bounds, and a count outside them is refused rather than clamped": [
         "9038e5bbc67a",
@@ -9082,7 +9267,7 @@
       "Story: Read my mail through the grant I chose / Capabilities offer exactly the reads and changes the grant allows, and each change comes with the read its review needs": [
         "2cc5ad33df37",
         "95d76d04a91b",
-        "ea07445d553f"
+        "816ec851d422"
       ],
       "## Story: Notice new mail while I sign in privately": [
         "38a96932f14c"
@@ -9120,47 +9305,47 @@
       "Story: Change or send from my mailbox once, as I reviewed it / A proposal passes review only whole: its shape, then the mail cap, then every message or draft it names at the revision read": [
         "d0521f636101",
         "e95f97f7a8f7",
-        "3ddf103b0988"
+        "bf8d0b779be7"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / A change needs a usable connection holding the capability its kind needs, and a reply or forwarded part also message reads": [
         "48cdfef44d68",
         "ed173f86f730",
-        "a4ec68653714"
+        "ec2e355919a5"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / Preparing binds the request id to its kind and reviewed digest once, and a repeat with the same digest answers the receipt as it stands": [
         "d32e5422e920",
         "2f62cd82e06f",
-        "0bc08635c94a"
+        "da8fbadee69d"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / A prepared change is claimed only by a dispatch naming its digest, reviewed again against Google at that moment": [
         "12a1b825f03a",
         "1fd3a5d0b122",
-        "d7ba3d155597"
+        "55bd59ca5083"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / A change not dispatched within a day of its preparation is settled not applied": [
         "6fe12b1fb794",
         "6cffbdd3e095",
-        "36abc491cc76"
+        "2beff1d25c61"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / Google is asked once, by the claim holder, with exactly the reviewed message, before the stale time": [
         "ab0137492bfd",
         "82ec5f5c3852",
-        "d1e1033d34dd"
+        "17939da36cc4"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / A change succeeds only when Google's reply shows the requested state, and any other reply that is not a refusal leaves it unknown": [
         "73e592d5d9a5",
         "9a638039abdd",
-        "6cd89a9861ea"
+        "0381eb5e2edb"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / An unknown outcome settles only when the effect is found or Google was never asked": [
         "4d36d5f234e1",
         "9bed7c2db63d",
-        "d7ba3d155597"
+        "55bd59ca5083"
       ],
       "Story: Change or send from my mailbox once, as I reviewed it / Every answer carries the receipt as it stands, and says Google does not apply a change exactly once": [
         "f06ebf349bfd",
         "ab3e584fc901",
-        "d7ba3d155597"
+        "55bd59ca5083"
       ]
     },
     "spec/cloud/services/maps.md": {
@@ -9278,7 +9463,7 @@
       "Story: Transcribe a recording / A transcription body over 25 MiB is refused 413 before its credential is read": [
         "2dba038e31fe",
         "175b975a1ca2",
-        "20f5c0ae6435"
+        "8f4afd756f89"
       ],
       "Story: Transcribe a recording / A transcription needs one audio part of an accepted type whose bytes match it, and names only a language the profile lists and only the deployment's provider": [
         "6ca86f61ef49",
@@ -9393,7 +9578,7 @@
       "Story: Start speech only from a consent I gave / Consent, mint and revoke admit a live device key or session of an active account": [
         "a7e4171aa972",
         "aa4a1a06329f",
-        "20f5c0ae6435"
+        "8f4afd756f89"
       ],
       "Story: Start speech only from a consent I gave / A consent lasts five minutes and belongs to the account and credential that asked for it": [
         "75b23240c73c",
@@ -9681,7 +9866,7 @@
       ],
       "Story: Manage leased computer-use sessions with fresh observations / Session invariants hold in every reachable state and across every transition": [
         "1a1ab8eb3589",
-        "fb87a78caaf7",
+        "5a3a7f6cb2cd",
         "896b16520496"
       ]
     },
@@ -10215,7 +10400,7 @@
       ],
       "Story: Select the first available implementation of each capability / Strategy order selects each capability while fallback owns availability": [
         "e3b0c44298fc",
-        "bca7956afa2f"
+        "44420dc82a6d"
       ]
     },
     "spec/core/catalog.md": {
@@ -10227,7 +10412,7 @@
       ],
       "Story: Discover and register first-party capabilities / A valid runtime registration overrides its id and invalidates cached indexes": [
         "22c75f8ada96",
-        "a35f354082cc"
+        "87260943f6e3"
       ],
       "Story: Discover and register first-party capabilities / Legacy connector authentication fills only the missing agent account": [
         "bb3d601acaae",
@@ -11052,10 +11237,10 @@
       "@document": [
         "9e95ea4cf69d"
       ],
-      "## Story: Map consolidated legacy models to their current owners": [
-        "72424e80e56f"
+      "## Legacy model ownership": [
+        "7b14a888a676"
       ],
-      "Story: Map consolidated legacy models to their current owners / Each consolidated legacy target maps to its own current spec owner": [
+      "Legacy model ownership / Each consolidated legacy target maps to its own current spec owner": [
         "501400c2ff82",
         "63e6003629f5"
       ],
@@ -11450,13 +11635,13 @@
       ],
       "Story: Retire a recovery callback without removing its replacement / The runtime maps one recovery identity while older callbacks retain their records": [
         "e3b0c44298fc",
-        "d05c5c79c1bb",
+        "99463ba5a252",
         "2de2f6a5c0fd"
       ],
       "Story: Retire a recovery callback without removing its replacement / A successful old callback clears the map only if its own identity is still mapped": [
         "e3b0c44298fc",
         "1291c8d7b629",
-        "659650e38713"
+        "aff49e71531a"
       ]
     },
     "spec/core/notifications/startup.md": {
@@ -11514,11 +11699,18 @@
         "4da1140d41d4"
       ],
       "## Story: Declare and pack every browser-safe leaf a consumer imports": [
-        "4f90ec9cc633"
+        "d78da0f0d624"
       ],
       "Story: Declare and pack every browser-safe leaf a consumer imports / An admitted pack serves exactly the declared leaves, each free of host-only code": [
         "5a765f625759",
         "c188efecaa32"
+      ],
+      "## Story: Speak only the prose of a reply": [
+        "5c0a6c82f24b"
+      ],
+      "Story: Speak only the prose of a reply / Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions": [
+        "1026e96e3d46",
+        "540665027d74"
       ]
     },
     "spec/core/pairing/admission.md": {
@@ -11828,12 +12020,12 @@
       ],
       "Story: Bind a host processing policy once / Each runtime has at most one immutable policy binding": [
         "0df460956121",
-        "376550462545"
+        "99a9edbe549c"
       ],
       "Story: Bind a host processing policy once / A processing request is admitted only by a valid host decision": [
         "d4e09d1462c4",
         "56b697a0359a",
-        "eace760296bb"
+        "454a17161213"
       ]
     },
     "spec/core/processScheduler.md": {
@@ -12494,7 +12686,7 @@
         "546530a53177"
       ],
       "Story: Acquire a declared service / An observer failure retains the running service": [
-        "995e8b8646c8",
+        "4002d0577786",
         "778cea06d581",
         "b9a6508fdad0"
       ],
@@ -12665,33 +12857,33 @@
       ],
       "Story: Stream exact visible text without losing partial parser state / Buffer and gate ownership survive chunk boundaries": [
         "f63fe63b6b8f",
-        "62db0a745dac",
+        "d07d3f297505",
         "b68272176493"
       ],
       "Story: Stream exact visible text without losing partial parser state / Reasoning filter carries and visible prefixes retain exact units": [
         "ed939d68f297",
         "76e3f558d198",
-        "ec3ebfcb7a50"
+        "a652cb191f11"
       ],
       "Story: Stream exact visible text without losing partial parser state / Active JSON strings retain escape prefixes until sufficient input arrives": [
         "2b6b6ad0ae0d",
-        "d0ce4ac45d3d",
-        "d00c9dc944bc"
+        "99621e5dc2c5",
+        "c880eac0a912"
       ],
       "Story: Stream exact visible text without losing partial parser state / Unordered key search preserves the exact possible key suffix": [
         "57d7af1603e1",
-        "3ba833cf77e6",
-        "ec3ebfcb7a50"
+        "c3e8f56345af",
+        "a652cb191f11"
       ],
       "Story: Stream exact visible text without losing partial parser state / Parts arrays require kind before an allowed string value": [
         "09735e57b805",
-        "5d4a5ab77661",
-        "ed949683831a"
+        "824c8338602c",
+        "95703a896971"
       ],
       "Story: Stream exact visible text without losing partial parser state / Ordered spans retain partial literal and value positions": [
         "8df0adc25e73",
-        "3e45951ae4bd",
-        "d00c9dc944bc"
+        "ee88c2291771",
+        "c880eac0a912"
       ]
     },
     "spec/core/sourceSweep.md": {
@@ -12823,18 +13015,18 @@
       ],
       "Story: Preserve complete field contents across arbitrary chunk boundaries / Newline extraction preserves every unit and separates CRLF correctly": [
         "cb5f2501aa15",
-        "2f4fd901ed37",
+        "a0cb442914b1",
         "035e6b2771d0"
       ],
       "Story: Preserve complete field contents across arbitrary chunk boundaries / Field pointers, emitted prefixes and first done values remain independent": [
         "2c523b1f9f27",
-        "c61373b128d0",
-        "1ae2001e9e59"
+        "8b37556012a7",
+        "3cabd3d6af70"
       ],
       "Story: Preserve complete field contents across arbitrary chunk boundaries / Only a selected field streams, and an unconfigured extractor holds nothing": [
         "5770c4baa0be",
         "fcad8d7d3395",
-        "1ae2001e9e59"
+        "3cabd3d6af70"
       ]
     },
     "spec/core/taskDrain.md": {
@@ -12862,8 +13054,8 @@
         "5d610ea3eb01"
       ],
       "Story: Observe complete task history without stale page replacement / Replay is idempotent and histories reject conflicting duplicates or gaps": [
-        "73ad7c19aa43",
-        "555f36330aa2",
+        "7cae20e50b94",
+        "94ab18164b93",
         "d0ba0f1ae563"
       ],
       "Story: Observe complete task history without stale page replacement / Only an integer from 1 through 2,147,483,647 ms is a valid polling interval, and the 2,000 ms default is one": [
@@ -12873,7 +13065,7 @@
       "Story: Observe complete task history without stale page replacement / A generation owns its pending read and every publish boundary rechecks it": [
         "1cee42138a78",
         "d8ff6255fb24",
-        "53ebb75a4480"
+        "159530bcf387"
       ]
     },
     "spec/core/taskServiceOwners.md": {
@@ -12889,7 +13081,7 @@
       ],
       "Story: Stop admission synchronously and drain every admitted task operation / Local timer replacement retains the earliest deadline and exact active tick": [
         "a7a660d7d0dc",
-        "5dd5dc88684d",
+        "584dbc2160f5",
         "4ec30ecb3e7a"
       ],
       "Story: Stop admission synchronously and drain every admitted task operation / Stop joins scheduler drain, current tick, and then its pending-operation snapshot": [
@@ -13129,14 +13321,63 @@
     },
     "spec/core/viewNavigation.md": {
       "@document": [
-        "58b1a9ba276f"
+        "22d62c12496c"
       ],
       "## Story: Respect navigation made while a completed-action handoff is pending": [
         "f9f439705ab3"
       ],
       "Story: Respect navigation made while a completed-action handoff is pending / Pending handoffs capture the pre-dispatch epoch and path": [
-        "c1ba35ba636f",
-        "3211435c657e"
+        "7955c1719da6",
+        "9acd01785e32",
+        "c3c4f27a1ae8"
+      ],
+      "## Story: Hand a navigate-view request to one mounted listener": [
+        "ab0c5a75cf0d"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / Each request is numbered once and queued in arrival order": [
+        "ce5d437ab2ff",
+        "3b5df74c7da5",
+        "1348a443be76"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / A full queue drops its oldest request to admit a new one": [
+        "d6043f110aa0",
+        "7440e19a758f",
+        "d33945591acd"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / A request is resolved at most once": [
+        "281140281a74",
+        "58644588e340",
+        "17e62b2a61f3"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / Only a mounted listener that has not declined the head request is offered it": [
+        "93967da5fba1",
+        "6181952d8150",
+        "17e62b2a61f3"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / A listener's answer applies the request, declines it or holds it while a promise settles": [
+        "3f0ef3ac5025",
+        "48091ce34307",
+        "831443d22cdf"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / A request whose promise is still pending can be rejected": [
+        "8499542acae0",
+        "eab26aa79b52",
+        "d33945591acd"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / Every queued request is live, unclaimed and unresolved": [
+        "4e2bf68a0667",
+        "90f27b71f6df",
+        "17e62b2a61f3"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / A listener's partial effect counts against the request it was offered": [
+        "86a437183774",
+        "b03f4aa3806d",
+        "45b887fae796"
+      ],
+      "Story: Hand a navigate-view request to one mounted listener / Unmounting a listener releases the request its promise holds": [
+        "4efb97bb1794",
+        "ecbafc9979b9",
+        "17e62b2a61f3"
       ]
     },
     "spec/core/voice.md": {
@@ -13154,13 +13395,6 @@
         "230d50232edb",
         "d379d8d1b7b2",
         "320187c369e9"
-      ],
-      "## Story: Speak only the prose of a reply": [
-        "f8489e33b59b"
-      ],
-      "Story: Speak only the prose of a reply / Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions": [
-        "1026e96e3d46",
-        "540665027d74"
       ]
     },
     "spec/core/voiceRegistry.md": {
@@ -13183,7 +13417,7 @@
     },
     "spec/discord/index.md": {
       "@document": [
-        "05a489eed3ff"
+        "1bedcd83c2a6"
       ],
       "## Story: Route Discord messages and commands through the account that received them": [
         "d610bc1bf994"
@@ -13194,7 +13428,7 @@
       ],
       "Story: Route Discord messages and commands through the account that received them / Every accepted Discord event keeps the captured account and channel": [
         "9480d1d3acd4",
-        "bdc90c5a6a7f",
+        "08d2a23d0600",
         "99ae31efbdaa"
       ],
       "## Story: Keep Discord replies useful as the conversation moves on": [
@@ -13240,12 +13474,12 @@
       ],
       "Story: Read account state and use Cloud under my current connection / Credential authority binds the exact owner and service origin": [
         "75122dd513d0",
-        "a210efed05c8"
+        "66da006be105"
       ],
       "Story: Read account state and use Cloud under my current connection / Funding links are scoped to the current account and approved destination": [
         "cb5fbb161a95",
         "77c5f968c02a",
-        "09977c59a8a2"
+        "b7ef3b89d087"
       ]
     },
     "spec/embeddings/index.md": {
@@ -13266,7 +13500,7 @@
       ],
       "Story: Embed every input in the configured vector space / A failed primary can use a configured fallback once": [
         "6f839f335a8c",
-        "b5b6c8af159c",
+        "33c5772214df",
         "e18ea6f249d3"
       ]
     },
@@ -13439,7 +13673,7 @@
     },
     "spec/os/android/bridge.md": {
       "@document": [
-        "ea47f6c520da"
+        "aacd90f98a92"
       ],
       "## Story: Admit a bridge call only with current evidence": [
         "472cdd3e4423"
@@ -13578,8 +13812,8 @@
         "ad2bee739d4c"
       ],
       "Story: Act only on the file revision I reviewed / Trash owns a journal entry before moving the row": [
-        "9661cc8bf42c",
-        "105fe85d40f1",
+        "3e6f4d6140b7",
+        "333298442af7",
         "878cdf9f5c75"
       ],
       "Story: Act only on the file revision I reviewed / A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied": [
@@ -13700,7 +13934,7 @@
     },
     "spec/files/scan/review.md": {
       "@document": [
-        "6cca56689cc9"
+        "7196f92375a4"
       ],
       "## Story: Assemble a document and retain a reviewable draft": [
         "0e4be210b672"
@@ -14922,39 +15156,39 @@
       ],
       "Story: Complete a form across several turns / Each captured answer belongs to one field in the participant's current form": [
         "589ac06f98e3",
-        "edbc10e4bae6"
+        "f215d9743525"
       ],
       "Story: Complete a form across several turns / Only a complete, current form can be submitted, and its result is frozen": [
         "e3b0c44298fc",
-        "68ab4358f709",
-        "e8b935460528"
+        "94d199b30ab6",
+        "67455b9d2f7e"
       ],
       "Story: Complete a form across several turns / The participant can shelve and resume an unexpired form, cancel it, or let it expire": [
         "e3b0c44298fc",
-        "5cbc023a1e46",
-        "e8b935460528"
+        "40e0cede796b",
+        "67455b9d2f7e"
       ]
     },
     "spec/github/deviceFlow.md": {
       "@document": [
-        "7a2708c8f95a"
+        "fac1749e9d77"
       ],
       "## Story: Sign in to GitHub from the account setup screen": [
         "8c1bb350f578"
       ],
       "Story: Sign in to GitHub from the account setup screen / The owning agent can poll its pending flow only after the provider interval, before expiry": [
-        "1e43a0e104c6",
-        "ad347ad17ca2"
+        "20152f0b9991",
+        "29a05a61ace9"
       ],
       "Story: Sign in to GitHub from the account setup screen / A slow-down response delays the same flow by another five seconds": [
         "ec40a4f5c4e6",
-        "0e564077df28",
-        "a38bdd6ed3cd"
+        "9580c528f804",
+        "4522805595bb"
       ]
     },
     "spec/github/index.md": {
       "@document": [
-        "75d559069444"
+        "d37d18c8e795"
       ],
       "## Story: List pull requests and triage notifications under the selected account": [
         "d9cae1f6a536"
@@ -14976,8 +15210,8 @@
         "9904e767c4d9"
       ],
       "Story: Review the exact GitHub operation before it changes a repository / A GitHub completion applies only to the dispatched request and uses the provider's receipt": [
-        "04033a26939a",
-        "20f624ce31ba",
+        "8ec7ebe16469",
+        "eac57fcafe15",
         "9f99ce7aba6b"
       ]
     },
@@ -15042,7 +15276,7 @@
     },
     "spec/imessage/index.md": {
       "@document": [
-        "74ef512a96c5"
+        "a4224d55e971"
       ],
       "## Story: Store incoming iMessages without sending unsolicited replies": [
         "7faea2a10e98"
@@ -15056,7 +15290,7 @@
       ],
       "Story: Resume native Messages polling after a recoverable row failure / The native cursor commits rows in order, with bounded persistence and attachment retries": [
         "51d266194416",
-        "5324396d856c"
+        "48b0eb67b493"
       ],
       "## Story: Ignore already processed Blooio deliveries and preserve signed-channel isolation": [
         "d4734b9fa296"
@@ -15079,7 +15313,7 @@
       ],
       "Story: Open the Inbox or ask about the exact notification I tapped / Ask rechecks the exact reviewed subject and snippet before consumption": [
         "deb0e8e70737",
-        "5069e0231f6c",
+        "1f9dc46ca81b",
         "0fa3da86d3f2"
       ]
     },
@@ -15285,7 +15519,7 @@
       ],
       "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor / Pages keep their first read's identity and expose mailbox shifts": [
         "a16b84fe34af",
-        "665e10607b98"
+        "6db208d95760"
       ],
       "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor / An attachment hint is kept only as Cloud sent it": [
         "348e5b7bc29a",
@@ -15296,8 +15530,7 @@
       ],
       "Story: Resume my own mailbox from what was saved, and recheck its access / Cached reads are keyed by session, credential and account, and dropped on a switch or revocation": [
         "073483d521eb",
-        "1d2e9235ede3",
-        "c229644b4fa8"
+        "c42441d1a269"
       ],
       "Story: Resume my own mailbox from what was saved, and recheck its access / A restore or save is fenced by its cache epoch and restores only the selected account's checked payload": [
         "fa38023563c6",
@@ -16514,7 +16747,7 @@
     },
     "spec/localInference/index.md": {
       "@document": [
-        "b5ce466bacb4"
+        "5ac722492dbd"
       ]
     },
     "spec/localInference/models.md": {
@@ -16554,7 +16787,7 @@
         "095815886587"
       ],
       "Story: Run a model of my choice on my device / A model whose files cannot be read is reported unreadable, never as absent": [
-        "54ff21755b20",
+        "c8dda1902c1b",
         "97af6dd12eb4",
         "095815886587"
       ],
@@ -16698,7 +16931,7 @@
         "3bee939fea94"
       ],
       "Story: Hear a reply on the admitted speech route / A hold belongs to the key that failed, lapses at its time, and lifts when the device cannot speak": [
-        "87de7d4fd630",
+        "a8c3cc38b024",
         "6666dc0ada70",
         "d7091e8cc5df"
       ],
@@ -17184,7 +17417,7 @@
     },
     "spec/localInference/speechOutput.md": {
       "@document": [
-        "eed4ecccebb7"
+        "dbad6c987e52"
       ],
       "## Story: Speak a reply without cutting off what is playing": [
         "534e9bd5d168"
@@ -17270,6 +17503,43 @@
       "Story: Answer from the model I chose / The operator's embedding endpoint wins, then the hosted service when chosen, then the device": [
         "7c7305e214b4",
         "57553def0119"
+      ]
+    },
+    "spec/localInference/transcriptPrivacy.md": {
+      "@document": [
+        "1ec9c5686d05"
+      ],
+      "## Story: Share a transcript only as its consent allows": [
+        "53ea0e06aaaf"
+      ],
+      "Story: Share a transcript only as its consent allows / Capture consent is recorded once and never changes afterwards": [
+        "e3b0c44298fc",
+        "740ab7dd34a4"
+      ],
+      "Story: Share a transcript only as its consent allows / Redaction makes a variant and never changes the original": [
+        "13205fea7437",
+        "dfd5c5406122",
+        "1b1c5c3e06ca"
+      ],
+      "Story: Share a transcript only as its consent allows / A transcript is shared only when its capture consent was granted or not required": [
+        "de064ec43c87",
+        "9fbab51cc111",
+        "1b1c5c3e06ca"
+      ],
+      "Story: Share a transcript only as its consent allows / The full transcript is shared only by an admin; the redacted one by its owner or an admin": [
+        "3933320348dd",
+        "27c1f4c6bf9a",
+        "f77b790d8dc0"
+      ],
+      "Story: Share a transcript only as its consent allows / Only an admin shares with the whole meeting, and only the redacted transcript": [
+        "392d3b3b5a81",
+        "06a085fd96a7",
+        "f77b790d8dc0"
+      ],
+      "Story: Share a transcript only as its consent allows / A transcript can be shared in full, shared redacted with its audio, and refused for lack of consent": [
+        "e3b0c44298fc",
+        "ebc75cb7ccc1",
+        "1b1c5c3e06ca"
       ]
     },
     "spec/maps/attribution.md": {
@@ -18641,8 +18911,8 @@
         "d8719b70e513"
       ],
       "Story: Call an explicitly enabled server with valid tool arguments / An invocation can be sent once only after its original schema accepts the arguments": [
-        "11b0f54319b0",
-        "ae66d6bc7edd",
+        "cd9377a8199c",
+        "90123a4ce4df",
         "b3b99409eeed"
       ]
     },
@@ -18676,7 +18946,7 @@
       ],
       "Story: Resume an approved operation after the device restarts / Only a reservation starts applying and a terminal receipt cannot change": [
         "cff67a3aad0c",
-        "5309bd0bd5d2",
+        "03fb947e04e9",
         "386da3879f16"
       ]
     },
@@ -18693,7 +18963,7 @@
       ],
       "Story: Observe my desktop activity while my collector is running / Only the current process can close the collector": [
         "6ee4982357db",
-        "5f48402e775c",
+        "1f4b3ee36b66",
         "750667eb82da"
       ]
     },
@@ -18730,7 +19000,7 @@
       ],
       "Story: Read or add contacts only within my device permissions / A contacts read needs a read grant and a write needs a write grant": [
         "7eb6feb0e6b7",
-        "6f033e86d8af"
+        "2f0e362a6df0"
       ]
     },
     "spec/nativeElizaTasks/index.md": {
@@ -18771,7 +19041,7 @@
       ],
       "Story: Connect to the gateway I chose and isolate its replies / Discovery does not create a connected gateway": [
         "ec6bcb3d4e41",
-        "2cd699a56a99"
+        "e0750cdcb969"
       ]
     },
     "spec/nativeLocation/index.md": {
@@ -18785,9 +19055,9 @@
         "f308a1d250a1",
         "bd27c96c4d53"
       ],
-      "Story: Use a fresh device location and stop updates when I close the view / A watch reports under the identifier and generation it acquired until that watch is cleared": [
+      "Story: Use a fresh device location and stop updates when I close the view / A watch reports under the identifier it acquired until that watch is cleared": [
         "e3b0c44298fc",
-        "a324444d4cf5",
+        "290e1ebcb579",
         "906c815fc044"
       ]
     },
@@ -18824,83 +19094,7 @@
       ],
       "Story: Observe only the mobile signals I have authorized / A signal is published only by the current monitor and for a permitted source": [
         "a977998b7409",
-        "6411c48780d9"
-      ]
-    },
-    "spec/os/android/notificationMirror.md": {
-      "@document": [
-        "f1c56a1c5984"
-      ],
-      "## Story: Mirror only the notifications I allowed": [
-        "bcbbac174963"
-      ],
-      "Story: Mirror only the notifications I allowed / Android access, my switch and my pause are separate conditions for collecting": [
-        "53f28bd7f7c2",
-        "f2f162e45f4f",
-        "8edea2532150"
-      ],
-      "Story: Mirror only the notifications I allowed / A selection holds at most twenty visible apps, and an app whose signer changed must be removed before it is chosen again": [
-        "34d6154f9be1",
-        "93f28f2a2388",
-        "8fd655b14682"
-      ],
-      "Story: Mirror only the notifications I allowed / A settings change is saved only for the reviewed revision and only after rows and history are purged": [
-        "cb331461269e",
-        "1d5a1866337a",
-        "8fd655b14682"
-      ],
-      "## Story: Show only current notices from apps I picked": [
-        "fca1b1d179ce"
-      ],
-      "Story: Show only current notices from apps I picked / A notice is admitted only from another app of my user, posted under its own UID, selected and with its current signer": [
-        "2a2e9df1da43",
-        "2d7044b3a6e2",
-        "8fd655b14682"
-      ],
-      "Story: Show only current notices from apps I picked / A row handle exists only while collecting with a connected listener, and a new or replaced notice gets a fresh one": [
-        "5594a00a0ba8",
-        "51a4626dffdf",
-        "602e5ba1f6e4"
-      ],
-      "Story: Show only current notices from apps I picked / A queued callback acts only for its own listener and the generation it was queued in": [
-        "09571891e1b7",
-        "90f09278e559",
-        "f7d50245ba31"
-      ],
-      "Story: Show only current notices from apps I picked / A secret notice's content is never shown or opened, and previews off hide the content": [
-        "dc2b02aa8a1d",
-        "fc3dab64279f"
-      ],
-      "## Story: Keep a short private history only while I allow it": [
-        "bd2f6576c797"
-      ],
-      "Story: Keep a short private history only while I allow it / History is kept only with my consent while collection policy permits it, for selected apps, at most a hundred records": [
-        "e3b0c44298fc",
-        "8afd0d02e87a",
-        "8fd655b14682"
-      ],
-      "Story: Keep a short private history only while I allow it / A failed deletion is never reported as cleared and blocks history until a deletion succeeds": [
-        "60a53d82a76c",
-        "b935cb3a38f8",
-        "8fd655b14682"
-      ],
-      "Story: Keep a short private history only while I allow it / History opens only on my focused, unlocked request and shows only current-signer records from the last day": [
-        "d91c5cadfa03",
-        "f98497d2294a",
-        "b0df9f526746"
-      ],
-      "## Story: Act on exactly the notice I see": [
-        "934193a8b46c"
-      ],
-      "Story: Act on exactly the notice I see / Android accepting an open or dismiss request does not establish the new screen or the removal": [
-        "947a2acde58c",
-        "e2dfa1497fd7",
-        "371d6ae72636"
-      ],
-      "Story: Act on exactly the notice I see / A host with account custody activates collection only for the native owner bound to its policy": [
-        "f112703ed0ee",
-        "1926ec4fede3",
-        "8fd655b14682"
+        "f0da7adb1630"
       ]
     },
     "spec/nativeNotifications/index.md": {
@@ -18911,9 +19105,8 @@
         "7eec9cbc4164"
       ],
       "Story: View and act on permitted notifications while the screen is current / The mirror withholds rows when collection or the current owner's display is unavailable": [
-        "afb80280ae45",
-        "b5be1dc9e729",
-        "602e5ba1f6e4"
+        "08cb6cd64b87",
+        "0527db15a2d9"
       ]
     },
     "spec/nativePasswords/index.md": {
@@ -18925,7 +19118,7 @@
       ],
       "Story: Manage saved passwords without revealing them to the application renderer / The renderer can observe only public vault status and owner-authorized metadata": [
         "c5f58b71dbe3",
-        "110c90c2e8f4"
+        "7ac1f0b72240"
       ]
     },
     "spec/nativePhone/index.md": {
@@ -18980,86 +19173,6 @@
         "046cc0c984bd"
       ]
     },
-    "spec/os/android/system.md": {
-      "@document": [
-        "32f01851c17b"
-      ],
-      "## Story: Hand me to Android's own screens and apps": [
-        "e0fbd7fa017c"
-      ],
-      "Story: Hand me to Android's own screens and apps / A Settings page opens its specific page first and a broader page only where one is listed": [
-        "06cff7b9a286",
-        "a46f82d508e0",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / The shade opens only from a focused launcher build that holds the status bar permission": [
-        "424bc466e108",
-        "96100d38018d",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / A default-app handoff opens one eligible app other than this one, or is refused": [
-        "23c0475b5e70",
-        "89315d6bc592",
-        "9b5f3e87eae2"
-      ],
-      "Story: Hand me to Android's own screens and apps / App info opens Android's details page for exactly the entry the owner chose": [
-        "6f763c1a6716",
-        "c45a3e091da1",
-        "f7c76b58f6f5"
-      ],
-      "Story: Hand me to Android's own screens and apps / The assistant entry tile opens the entry only after the owner unlocks": [
-        "d4a8e5b989bf",
-        "870a8cf1d675"
-      ],
-      "Story: Hand me to Android's own screens and apps / A clock handoff sends one reviewed request and never reports an alarm change": [
-        "7e990329d686",
-        "a48d380e8a3d",
-        "96523d7c90f1"
-      ],
-      "Story: Hand me to Android's own screens and apps / Device setup opens only a listed browser or password manager, or Android's own defaults pages": [
-        "918b914da4c6",
-        "45077cf7cccc"
-      ],
-      "## Story: Report device facts honestly": [
-        "b2673c3e8989"
-      ],
-      "Story: Report device facts honestly / A fact is reported only as Android answered it, and unknown is never off": [
-        "027b55e3d30b",
-        "944abb4e7665"
-      ],
-      "Story: Report device facts honestly / Only the requested network's own validated or portal observation settles an approved Wi-Fi join": [
-        "c1b654cb1ed5",
-        "6dff4ab3d8d5"
-      ],
-      "Story: Report device facts honestly / A location fix needs a grant at the time of the read, and a cached fix is never older than asked": [
-        "f1528192b23c",
-        "2052a63fbfd1"
-      ],
-      "Story: Report device facts honestly / A problem entry shows only the fields its source allows": [
-        "88b1618407a0",
-        "8f703943fc8f"
-      ],
-      "## Story: Change volume, mute or brightness and see what Android applied": [
-        "ace41bf6815d"
-      ],
-      "Story: Change volume, mute or brightness and see what Android applied / A volume, mute or brightness change reports only the value Android read back": [
-        "0956a80a17a9",
-        "27c493f781b1",
-        "ab31fe3e58ad"
-      ],
-      "Story: Change volume, mute or brightness and see what Android applied / Brightness changes system-wide only with the write-settings grant, and otherwise only this app's focused window": [
-        "b8441a773f50",
-        "0be9256e04e5",
-        "a894d38c7991"
-      ],
-      "## Story: Ask for a default role": [
-        "21df526e9dc9"
-      ],
-      "Story: Ask for a default role / A role is asked through Android's role request and reported held only from Android's readback": [
-        "2d64d7fd9788",
-        "6180717587c1"
-      ]
-    },
     "spec/nativeSettings/index.md": {
       "@document": [
         "ff69c22f2457"
@@ -19068,9 +19181,8 @@
         "2bc56d493b64"
       ],
       "Story: Adjust the device settings from the local overlay / A setting write is admitted by its current capability and valid level": [
-        "ef567d656a92",
-        "b2cd5dc6302e",
-        "552b01749719"
+        "e3b0c44298fc",
+        "8f5e93f34a37"
       ]
     },
     "spec/nativeSharedTypes/index.md": {
@@ -19147,7 +19259,7 @@
     },
     "spec/network/index.md": {
       "@document": [
-        "a308896a1c57"
+        "025aa2528df0"
       ],
       "## Story: Set my availability using the dates in my own message": [
         "d317d681a1d1"
@@ -19157,18 +19269,18 @@
         "131b99180168"
       ],
       "Story: Set my availability using the dates in my own message / A stated weekday or day of the month is read on the member's own calendar": [
-        "1939e693e943",
+        "d8853198d7c9",
         "3bf2f86c035b"
       ],
       "Story: Set my availability using the dates in my own message / Only the authenticated turn may request a state write or relay": [
         "70762ac778b8",
-        "70bff335b8ce",
+        "af89e125a4d2",
         "df6a060bfcb7"
       ],
       "Story: Set my availability using the dates in my own message / A successful Network action requires its own matching receipt": [
         "d5da04a6b73a",
-        "e6ec641704c4",
-        "78aaaadd95d9"
+        "58ba3ac25781",
+        "08d5b89915cb"
       ],
       "## Story: See my new Network updates": [
         "7c2f418cee9b"
@@ -19219,7 +19331,7 @@
     },
     "spec/notes/client.md": {
       "@document": [
-        "f95cc61792d3"
+        "a215ed9d57a0"
       ],
       "## Story: Read and save a note under the current connection": [
         "02c7144fed87"
@@ -19234,14 +19346,52 @@
         "7bd1c01787e1"
       ]
     },
+    "spec/notes/draftRecovery.md": {
+      "@document": [
+        "ad6a1535e2bb"
+      ],
+      "## Story: Keep the unsaved text from my previous notes": [
+        "3d86e1bb17f9"
+      ],
+      "Story: Keep the unsaved text from my previous notes / Opening previous notes preserves the saved collection and any earlier draft": [
+        "54b39015c322",
+        "ded2c588f7b3"
+      ],
+      "Story: Keep the unsaved text from my previous notes / A failed save merges untouched changes and replaces only the editor's own prior attempt": [
+        "fc04020156cf",
+        "1ad4b9eca4c9",
+        "e628b40f1693"
+      ],
+      "Story: Keep the unsaved text from my previous notes / A release build gives retention guidance, and a fixture reset requires the reviewed draft": [
+        "665608e39cd4",
+        "d150c18cbdf0"
+      ]
+    },
     "spec/notes/index.md": {
       "@document": [
-        "914a907fa1a6"
+        "295207a844d0"
+      ]
+    },
+    "spec/notes/listFilter.md": {
+      "@document": [
+        "5588d6def0f5"
+      ],
+      "## Story: Let the agent narrow my Notes list only after I review it": [
+        "e7cd26ab3178"
+      ],
+      "Story: Let the agent narrow my Notes list only after I review it / A filter proposal is admitted only for the canonical list with the capability and a valid filter": [
+        "55d001540378",
+        "e5a722aae140"
+      ],
+      "Story: Let the agent narrow my Notes list only after I review it / A reviewed filter applies only to the same list it was reviewed on": [
+        "522d839e9bde",
+        "79a48bbc265b",
+        "e3c908fbaae5"
       ]
     },
     "spec/notes/organize.md": {
       "@document": [
-        "65266f97d764"
+        "60fa4f7cb6b6"
       ],
       "## Story: Organize my notes only where I can see it": [
         "a06ad90d20ee"
@@ -19434,8 +19584,8 @@
         "b677267d35d5"
       ],
       "Story: Use an OpenAI-compatible model for the requested capability / An attempt can change upstream only before publishing any output": [
-        "1e20e04438e4",
-        "5c18f5049fb5",
+        "bce85098c06f",
+        "8bd81821ea5c",
         "e3dfb842133f"
       ],
       "Story: Use an OpenAI-compatible model for the requested capability / Tokenizer cache keys distinguish concrete model encodings": [
@@ -19447,8 +19597,8 @@
         "02c36ca8a092"
       ],
       "Story: Use an OpenAI-compatible model for the requested capability / Tools are sent strict only when every tool in the request is strict": [
-        "4783b74afdf6",
-        "c2ddb3580157"
+        "03282d4623d1",
+        "a23fd6d40f2e"
       ],
       "Story: Use an OpenAI-compatible model for the requested capability / Reported usage carries the cached prompt tokens the provider reports": [
         "ba3862f63cc3",
@@ -19605,7 +19755,7 @@
       "Story: Keep me signed in without a second copy of my key / A lease reader starts a refresh only when none is in flight, and a rotated secret is used only once the secure store reads it back": [
         "14a6895d9ae2",
         "757fd5d55f68",
-        "7b397bd5c902"
+        "31d085c3a688"
       ],
       "Story: Keep me signed in without a second copy of my key / A revoked or unknown lease signs the device out completely, and an expired one keeps the account": [
         "b03d3da6b5d9",
@@ -19628,7 +19778,7 @@
       "Story: Sign out or reset cleanly / A duty is asked up to three times in this process and once at each later start, until the cloud answers or the key lapses": [
         "a9ad1b524228",
         "826a31cc5844",
-        "0341d5c34e1f"
+        "3fdbe713dc32"
       ],
       "Story: Sign out or reset cleanly / A mail lease upgrade can only replace the active key for the same account": [
         "3b4ac3b35e2a",
@@ -19638,7 +19788,7 @@
       "Story: Sign out or reset cleanly / A restart keeps the custody, a key awaiting acknowledgement and every duty, and forgets only work in flight": [
         "6148bc7a852b",
         "c4a0025d1b78",
-        "2ee44a678224"
+        "33a8d6e9424c"
       ],
       "## Story: Confirm it is me before a billing change": [
         "7d085913dd20"
@@ -19646,12 +19796,12 @@
       "Story: Confirm it is me before a billing change / An account session is held in memory only for the active key's account, for at most one hour": [
         "a8bddc9c1146",
         "8e08e1f2f9f3",
-        "3d932b744a57"
+        "2474c93583f0"
       ],
       "Story: Confirm it is me before a billing change / A reader starts a refresh only when none is in flight, and later readers wait for it": [
         "d9eb4d599e48",
         "7195817149f7",
-        "0341d5c34e1f"
+        "3fdbe713dc32"
       ]
     },
     "spec/os/build/runtimePayload.md": {
@@ -19827,34 +19977,34 @@
         "4fc1fcb7fc77"
       ],
       "Story: Start the agent after checking its payload / A start begins a new launch only from Stopped or Failed, and a start asked during a stop runs after the exit": [
-        "37ce8e1ad26c",
-        "32cbec56c23c",
+        "3ab55837ed55",
+        "adbc9925bc1e",
         "61315af00491"
       ],
       "Story: Start the agent after checking its payload / A child is spawned only after the stale child is reaped, a key is held and every check passed": [
         "8baf046d0da1",
         "969eed0411c9",
-        "596b12cde62c"
+        "9d5c4c9d9351"
       ],
       "Story: Start the agent after checking its payload / The agent runs only once it answers ready for this launch, and a launch that never does is restarted after the health delay": [
         "75720008cf08",
         "974674c859f6",
-        "f5db6f3dc1d4"
+        "c80d66da2cb3"
       ],
       "Story: Start the agent after checking its payload / A stop before the spawn spawns nothing, and a stop of a live child waits for its exit": [
         "8bcd68d212de",
         "2455119c7d57",
-        "cdc02f70e969"
+        "9a88348f4b60"
       ],
       "Story: Start the agent after checking its payload / The service restarted by Android keeps the epoch, the key and the hold, and leaves its old child to be reaped": [
         "47e3afb59d49",
-        "7e70875e01bb",
-        "3fa744e5fbc2"
+        "a95b2256cb5f",
+        "a24184eb2bde"
       ],
       "Story: Start the agent after checking its payload / The status names a failure exactly when the service failed, and the notification is up in every state but Stopped": [
         "0cbc70110e09",
         "a3508d784efb",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: See a failed agent even when I silence its status": [
         "1211af43c45a"
@@ -19862,7 +20012,7 @@
       "Story: See a failed agent even when I silence its status / A failed agent's notice is on the alerts channel with the failure words, and a starting, running or stopping agent's on the status channel": [
         "b9d7d8a369f5",
         "18ac217c0c1b",
-        "8fd14f9fc3bb"
+        "c0912cc92a99"
       ],
       "## Story: Restart a crashed or unhealthy agent until it stays up": [
         "01fd71dcc2af"
@@ -19870,17 +20020,17 @@
       "Story: Restart a crashed or unhealthy agent until it stays up / Any exit after readiness is a crash, and every crash is restarted after the health delay": [
         "9c6c9e2d2a79",
         "2526d059956c",
-        "d25ae73ac00d"
+        "42f5aa684f1d"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / An unhealthy verdict kills the child and counts as a crash": [
         "dbb861188ac3",
         "ef2aea100e0a",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / Five minutes of running reset the restart delay": [
         "48c657874d82",
-        "3f9a23a9d72f",
-        "3fa744e5fbc2"
+        "10420017323e",
+        "a24184eb2bde"
       ],
       "## Story: Start the agent when I sign in and stop it when I sign out": [
         "49bdb1edf991"
@@ -19888,17 +20038,17 @@
       "Story: Start the agent when I sign in and stop it when I sign out / Sign-out or an expired key fails the agent as Credential, and a key that arrives then starts it": [
         "7f572cc70377",
         "2b19228c905d",
-        "93eb622a6b93"
+        "458fb89984dc"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / Another account's key restarts the agent on that account's directory": [
         "149f1896cd19",
         "39e2cdb59efe",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / A replaced mail broker restarts a starting or running agent, and leaves a stopping agent's exit to decide what follows": [
         "58cecbc0ca57",
         "0f8fd2ceea4f",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Hand a new device key of the same account to the running agent": [
         "f3e2020ac530"
@@ -19906,7 +20056,7 @@
       "Story: Hand a new device key of the same account to the running agent / A newer key of the same account is pushed to a running agent and never changes the phase": [
         "ca5000948043",
         "1cb3eb0ef75b",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Recover my agent's records after a storage failure": [
         "5f27f0e07784"
@@ -19914,7 +20064,7 @@
       "Story: Recover my agent's records after a storage failure / Only the exact review token of this failure moves the data aside, and then the agent may start": [
         "4834d81ccf58",
         "d36ffe705740",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Hold the agent for an app update": [
         "b18155a084a5"
@@ -19922,7 +20072,7 @@
       "Story: Hold the agent for an app update / A hold is taken only with no child, blocks every start and is released only for its target or an ended attempt": [
         "2954654df470",
         "14612832341a",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ]
     },
     "spec/os/android/deletionWindow.md": {
@@ -20095,7 +20245,7 @@
     },
     "spec/os/android/contacts.md": {
       "@document": [
-        "fe36359ef709"
+        "dbedea1a75ae"
       ],
       "## Story: Read my contacts only while I am looking at them": [
         "da875b590131"
@@ -20410,39 +20560,39 @@
       "@document": [
         "e4d1ffef1e21"
       ],
-      "## Story: Issue expiring one-shot tokens once": [
-        "e65e7065c5ef"
+      "## Expiring one-shot tokens": [
+        "047f65dcb0ca"
       ],
-      "Story: Issue expiring one-shot tokens once / Taking a token removes it whether or not it is still live": [
+      "Expiring one-shot tokens / Taking a token removes it whether or not it is still live": [
         "bcda3877b0ae",
         "72fbbd81ecae"
       ],
-      "Story: Issue expiring one-shot tokens once / An issued token is live through its deadline and never after": [
+      "Expiring one-shot tokens / An issued token is live through its deadline and never after": [
         "c4af87e04521",
         "0b5012d76493",
-        "b6de7df5ce38"
+        "400c54dadcec"
       ],
-      "Story: Issue expiring one-shot tokens once / Issuing keeps only live tokens with distinct ids and evicts the oldest at capacity": [
+      "Expiring one-shot tokens / Issuing keeps only live tokens with distinct ids and evicts the oldest at capacity": [
         "5b894bcd67f6",
         "3b82a1f2f295",
-        "e7acaeb18f23"
+        "570a60225f9d"
       ],
-      "## Story: Write a row only at its listed revision": [
-        "27ad938b261d"
+      "## Guarded row writes": [
+        "7a732b165bdf"
       ],
-      "Story: Write a row only at its listed revision / A row is written only when it is still at its listed revision and not already as desired": [
+      "Guarded row writes / A row is written only when it is still at its listed revision and not already as desired": [
         "eed38b6349e7",
         "a7ce38d84792"
       ],
-      "Story: Write a row only at its listed revision / A row is applied only after one counted write and a confirmed readback": [
+      "Guarded row writes / A row is applied only after one counted write and a confirmed readback": [
         "f1337749c4c4",
         "3a55e0ecf628",
-        "76474807d714"
+        "e832a3eb18f4"
       ],
-      "Story: Write a row only at its listed revision / A write whose effect is unknown is unverified, never stale": [
+      "Guarded row writes / A write whose effect is unknown is unverified, never stale": [
         "401bfe1b643d",
         "847d063fb2c2",
-        "76474807d714"
+        "e832a3eb18f4"
       ]
     },
     "spec/os/android/media/albums.md": {
@@ -20455,17 +20605,17 @@
       "Story: Change an album only as listed / A write names the listed album revision and an added item its current revision": [
         "6b78f7b65ef9",
         "3e4b9798e8aa",
-        "ab11560f6522"
+        "51f60c65f9b4"
       ],
       "Story: Change an album only as listed / Every changed album gets a revision newer than any issued before": [
         "9b1d2c1f403a",
         "bf3725652b15",
-        "3455a4806c78"
+        "ca84d9d7ed7c"
       ],
       "Story: Change an album only as listed / There are at most 24 albums of at most 200 members, each key once": [
         "20638826a5dd",
         "ffe46c7f4210",
-        "f0c87c3929d4"
+        "9ec596336680"
       ],
       "## Story: Keep album members I can no longer see": [
         "db8cb431a2d8"
@@ -20473,17 +20623,17 @@
       "Story: Keep album members I can no longer see / Missing, replaced or unreadable media is withheld but stays a member": [
         "4adc83a2618d",
         "789f371d1cfc",
-        "3455a4806c78"
+        "ca84d9d7ed7c"
       ],
       "Story: Keep album members I can no longer see / Media changes never change an album, and album writes never change media": [
         "e3b0c44298fc",
         "c348faf3bc2e",
-        "3455a4806c78"
+        "ca84d9d7ed7c"
       ],
       "Story: Keep album members I can no longer see / A mixed album page continues only from a cursor of its current album revision and fence": [
         "84c8c72e21df",
         "be47868968b4",
-        "3455a4806c78"
+        "ca84d9d7ed7c"
       ]
     },
     "spec/os/android/media/catalog.md": {
@@ -20505,12 +20655,12 @@
       "Story: Page my photos without repeats / A continuation consumes its cursor before provider work and resumes only its own query and snapshot": [
         "282a72220635",
         "e7904c3a3aaa",
-        "7c0512115403"
+        "9753450bd21e"
       ],
       "Story: Page my photos without repeats / A next cursor is issued only for a full page with a lookahead row and reaches the caller only with the published page": [
         "d2bb44198454",
         "0341ac1bc8fd",
-        "61428d36802d"
+        "9a1efd8aa077"
       ],
       "## Story: Stop reads when my photo access changes": [
         "04e84c6e23b1"
@@ -20518,12 +20668,12 @@
       "Story: Stop reads when my photo access changes / A scope change or lifecycle retirement advances the permission epoch and clears the cursor table": [
         "080f6af57e84",
         "90547862b7a4",
-        "9d4ab4e3925a"
+        "717cf3d7f7a9"
       ],
       "Story: Stop reads when my photo access changes / A page is posted and published only under the epoch that admitted it": [
         "fa8ce79c14dd",
         "2dc723c77e76",
-        "eae50201a5bd"
+        "6d28ee5a4c94"
       ]
     },
     "spec/os/android/media/editCopy.md": {
@@ -20545,7 +20695,7 @@
       "Story: Save an edited copy exactly once / A copy reaches the library only after its bytes and source agree": [
         "a52757386954",
         "81c48a2e9e17",
-        "b1726c1eb60a"
+        "24c9b756195f"
       ],
       "## Story: Recover the same copy after an interruption": [
         "f7b4f0c6e9cf"
@@ -20553,12 +20703,12 @@
       "Story: Recover the same copy after an interruption / Recovery observes the unique owned row before it settles anything": [
         "86ad29ce4650",
         "bb7a9bca1e46",
-        "b1726c1eb60a"
+        "24c9b756195f"
       ],
       "Story: Recover the same copy after an interruption / A removed recorded video copy settles only by an explicit review": [
         "1ab6c4f8f84f",
         "734130ecc618",
-        "c3ddb0d861c1"
+        "7428dc517c4d"
       ]
     },
     "spec/os/android/media/isolatedPdf.md": {
@@ -20618,32 +20768,32 @@
       "Story: Replace a photo only with two backups / Replace reserves an operation only for a changed edit of a writable still at its reviewed revision": [
         "c3458162195e",
         "4e7fa17f1027",
-        "76474807d714"
+        "e832a3eb18f4"
       ],
       "Story: Replace a photo only with two backups / An operation stays bound to the edit it first reserved": [
         "d2bd1b61e42d",
         "ce8678f5e7d0",
-        "9d4f057ddd54"
+        "f92bf368d7ee"
       ],
       "Story: Replace a photo only with two backups / Both backups and the writing record are durable before the one live write opens": [
         "3bbcd4b88d54",
         "91b42d1ff982",
-        "9d4f057ddd54"
+        "f92bf368d7ee"
       ],
       "Story: Replace a photo only with two backups / A stale answer means the original was never written": [
         "c11b882fa6d1",
         "07acb5dfeeca",
-        "9d4f057ddd54"
+        "f92bf368d7ee"
       ],
       "Story: Replace a photo only with two backups / A completed write is saved, and its receipt failure leaves the record to settle": [
         "c16874a81b49",
         "10973149083c",
-        "9d4f057ddd54"
+        "f92bf368d7ee"
       ],
       "Story: Replace a photo only with two backups / Backups are discarded only after the record settles": [
         "be1f99075d6a",
         "296e8527cd8f",
-        "9d4f057ddd54"
+        "f92bf368d7ee"
       ],
       "## Story: Get my photo back after an interrupted write": [
         "c84ee2f86d15"
@@ -20655,7 +20805,7 @@
       "Story: Get my photo back after an interrupted write / A settled failure means the original's bytes are back": [
         "04ee5cdf7c4e",
         "4b7e437dba5a",
-        "bb3fa01e3e7b"
+        "7a6ef1c2aaa5"
       ]
     },
     "spec/os/android/media/review.md": {
@@ -20668,27 +20818,27 @@
       "Story: Change a photo only after I approve it / A review admits only one valid selection at a time": [
         "fdaa3950a171",
         "e569009f2d2e",
-        "b6de7df5ce38"
+        "400c54dadcec"
       ],
       "Story: Change a photo only after I approve it / The owner confirms the named items before Android is asked, except for an editor Replace": [
         "d442b794ddf4",
         "fd75dd86e96a",
-        "eeda1fe721dc"
+        "0073f17b1927"
       ],
       "Story: Change a photo only after I approve it / Work is queued only for an Android grant that arrives while the review is live": [
         "2467177fecdd",
         "b8eb67734e6d",
-        "efde9766c8c1"
+        "27db6238dc38"
       ],
       "Story: Change a photo only after I approve it / A resume leaves the newer review that holds the launcher alone": [
         "bb560795e7cb",
         "57cf3db07cc8",
-        "0fd59b2e2090"
+        "633776b0cb69"
       ],
       "Story: Change a photo only after I approve it / Closing the launcher ends the open review and opens no other": [
         "659dbae3f3f5",
         "128bce056a91",
-        "0fd59b2e2090"
+        "633776b0cb69"
       ],
       "## Story: Report only the rows that still match what I approved": [
         "309fde4adf29"
@@ -20696,12 +20846,12 @@
       "Story: Report only the rows that still match what I approved / A row is reported changed only by a live review through the guarded row ladder": [
         "d0bb01d28b31",
         "2b15984a5bc9",
-        "b961fa7a8e93"
+        "9510a3468574"
       ],
       "Story: Report only the rows that still match what I approved / A reply claims success only when every row is verified": [
         "39d6c0ecc1bd",
         "4abcb9aeb9bf",
-        "c874afe0fdf6"
+        "3918c9723011"
       ]
     },
     "spec/os/android/media/trash.md": {
@@ -20714,12 +20864,12 @@
       "Story: Trash or restore the exact items I selected / A flag change is confirmed only for a row still at its listed revision on Android 11 or later": [
         "beafbd571d5b",
         "1cf5f2f7d5eb",
-        "76474807d714"
+        "e832a3eb18f4"
       ],
       "Story: Trash or restore the exact items I selected / A batch names 1 to 20 distinct items and reports each one in its order": [
         "de68c3cd88a2",
         "540a095f9f1a",
-        "e1f5ed4f68a1"
+        "981d1a02f2d5"
       ],
       "## Story: Delete only the trash I confirmed": [
         "f24a8aace53f"
@@ -20727,27 +20877,27 @@
       "Story: Delete only the trash I confirmed / Preparing snapshots exactly the trashed rows asked for and writes nothing": [
         "02250ab1bbf6",
         "fc15da17c639",
-        "f622ac9d7e0e"
+        "3f7fed3ee34b"
       ],
       "Story: Delete only the trash I confirmed / A confirmation works once, for at most two minutes, and at most four wait at once": [
         "7699d99be7aa",
         "eb5e09e61a72",
-        "21b95617f669"
+        "609a8a83e901"
       ],
       "Story: Delete only the trash I confirmed / Deleting uses the consumed snapshot and reports only its rows": [
         "a12b35da995b",
         "2893c83e397b",
-        "b6d9add166e0"
+        "b3fcdb1914bc"
       ],
       "Story: Delete only the trash I confirmed / A row is deleted only while still trashed at its snapshot generation, by one counted delete": [
         "136656dabce0",
         "4e5a4f293682",
-        "6bcfbe9cf809"
+        "c7f56f5b44da"
       ],
       "Story: Delete only the trash I confirmed / A closed host starts no new row and retires its confirmations": [
         "ad6b90269189",
         "325f33255dbb",
-        "9ad46d395483"
+        "4597f345320b"
       ]
     },
     "spec/os/android/media/videoPlayback.md": {
@@ -20945,6 +21095,82 @@
       "Story: Tell my app which workflow notices this phone can present / The host answers presentation protocol 2, and a renderer presents only through a host that answers it": [
         "8e7c00c5766e",
         "8600564f287c"
+      ]
+    },
+    "spec/os/android/notificationMirror.md": {
+      "@document": [
+        "f1c56a1c5984"
+      ],
+      "## Story: Mirror only the notifications I allowed": [
+        "bcbbac174963"
+      ],
+      "Story: Mirror only the notifications I allowed / Android access, my switch and my pause are separate conditions for collecting": [
+        "53f28bd7f7c2",
+        "f2f162e45f4f",
+        "8edea2532150"
+      ],
+      "Story: Mirror only the notifications I allowed / A selection holds at most twenty visible apps, and an app whose signer changed must be removed before it is chosen again": [
+        "34d6154f9be1",
+        "93f28f2a2388",
+        "8fd655b14682"
+      ],
+      "Story: Mirror only the notifications I allowed / A settings change is saved only for the reviewed revision and only after rows and history are purged": [
+        "cb331461269e",
+        "1d5a1866337a",
+        "8fd655b14682"
+      ],
+      "## Story: Show only current notices from apps I picked": [
+        "fca1b1d179ce"
+      ],
+      "Story: Show only current notices from apps I picked / A notice is admitted only from another app of my user, posted under its own UID, selected and with its current signer": [
+        "2a2e9df1da43",
+        "2d7044b3a6e2",
+        "8fd655b14682"
+      ],
+      "Story: Show only current notices from apps I picked / A row handle exists only while collecting with a connected listener, and a new or replaced notice gets a fresh one": [
+        "5594a00a0ba8",
+        "51a4626dffdf",
+        "602e5ba1f6e4"
+      ],
+      "Story: Show only current notices from apps I picked / A queued callback acts only for its own listener and the generation it was queued in": [
+        "09571891e1b7",
+        "90f09278e559",
+        "f7d50245ba31"
+      ],
+      "Story: Show only current notices from apps I picked / A secret notice's content is never shown or opened, and previews off hide the content": [
+        "dc2b02aa8a1d",
+        "fc3dab64279f"
+      ],
+      "## Story: Keep a short private history only while I allow it": [
+        "bd2f6576c797"
+      ],
+      "Story: Keep a short private history only while I allow it / History is kept only with my consent while collection policy permits it, for selected apps, at most a hundred records": [
+        "e3b0c44298fc",
+        "8afd0d02e87a",
+        "8fd655b14682"
+      ],
+      "Story: Keep a short private history only while I allow it / A failed deletion is never reported as cleared and blocks history until a deletion succeeds": [
+        "60a53d82a76c",
+        "b935cb3a38f8",
+        "8fd655b14682"
+      ],
+      "Story: Keep a short private history only while I allow it / History opens only on my focused, unlocked request and shows only current-signer records from the last day": [
+        "d91c5cadfa03",
+        "f98497d2294a",
+        "b0df9f526746"
+      ],
+      "## Story: Act on exactly the notice I see": [
+        "934193a8b46c"
+      ],
+      "Story: Act on exactly the notice I see / Android accepting an open or dismiss request does not establish the new screen or the removal": [
+        "947a2acde58c",
+        "e2dfa1497fd7",
+        "371d6ae72636"
+      ],
+      "Story: Act on exactly the notice I see / A host with account custody activates collection only for the native owner bound to its policy": [
+        "f112703ed0ee",
+        "1926ec4fede3",
+        "8fd655b14682"
       ]
     },
     "spec/os/android/notificationProjection.md": {
@@ -21285,7 +21511,7 @@
       "Story: Erase the app's data only after I confirm / Saved cloud keys are asked to be revoked before each attempt, and a failed revoke never blocks the wipe": [
         "8c7c0375221f",
         "345ae7e21cda",
-        "946e2bedfb80"
+        "c083c2ed6d57"
       ],
       "Story: Erase the app's data only after I confirm / An attempt is reserved before Android is asked, and only its own report or a later start closes it": [
         "7fe59445b6c3",
@@ -21299,7 +21525,87 @@
       ],
       "Story: Erase the app's data only after I confirm / The renderer hears only that nothing was reset": [
         "df6067957f5e",
-        "aee500d00c41"
+        "342d2edddea9"
+      ]
+    },
+    "spec/os/android/system.md": {
+      "@document": [
+        "32f01851c17b"
+      ],
+      "## Story: Hand me to Android's own screens and apps": [
+        "e0fbd7fa017c"
+      ],
+      "Story: Hand me to Android's own screens and apps / A Settings page opens its specific page first and a broader page only where one is listed": [
+        "06cff7b9a286",
+        "a46f82d508e0",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / The shade opens only from a focused launcher build that holds the status bar permission": [
+        "424bc466e108",
+        "96100d38018d",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / A default-app handoff opens one eligible app other than this one, or is refused": [
+        "23c0475b5e70",
+        "89315d6bc592",
+        "9b5f3e87eae2"
+      ],
+      "Story: Hand me to Android's own screens and apps / App info opens Android's details page for exactly the entry the owner chose": [
+        "6f763c1a6716",
+        "c45a3e091da1",
+        "f7c76b58f6f5"
+      ],
+      "Story: Hand me to Android's own screens and apps / The assistant entry tile opens the entry only after the owner unlocks": [
+        "d4a8e5b989bf",
+        "870a8cf1d675"
+      ],
+      "Story: Hand me to Android's own screens and apps / A clock handoff sends one reviewed request and never reports an alarm change": [
+        "7e990329d686",
+        "a48d380e8a3d",
+        "96523d7c90f1"
+      ],
+      "Story: Hand me to Android's own screens and apps / Device setup opens only a listed browser or password manager, or Android's own defaults pages": [
+        "918b914da4c6",
+        "45077cf7cccc"
+      ],
+      "## Story: Report device facts honestly": [
+        "b2673c3e8989"
+      ],
+      "Story: Report device facts honestly / A fact is reported only as Android answered it, and unknown is never off": [
+        "027b55e3d30b",
+        "944abb4e7665"
+      ],
+      "Story: Report device facts honestly / Only the requested network's own validated or portal observation settles an approved Wi-Fi join": [
+        "c1b654cb1ed5",
+        "6dff4ab3d8d5"
+      ],
+      "Story: Report device facts honestly / A location fix needs a grant at the time of the read, and a cached fix is never older than asked": [
+        "f1528192b23c",
+        "2052a63fbfd1"
+      ],
+      "Story: Report device facts honestly / A problem entry shows only the fields its source allows": [
+        "88b1618407a0",
+        "8f703943fc8f"
+      ],
+      "## Story: Change volume, mute or brightness and see what Android applied": [
+        "ace41bf6815d"
+      ],
+      "Story: Change volume, mute or brightness and see what Android applied / A volume, mute or brightness change reports only the value Android read back": [
+        "0956a80a17a9",
+        "27c493f781b1",
+        "ab31fe3e58ad"
+      ],
+      "Story: Change volume, mute or brightness and see what Android applied / Brightness changes system-wide only with the write-settings grant, and otherwise only this app's focused window": [
+        "b8441a773f50",
+        "0be9256e04e5",
+        "a894d38c7991"
+      ],
+      "## Story: Ask for a default role": [
+        "21df526e9dc9"
+      ],
+      "Story: Ask for a default role / A role is asked through Android's role request and reported held only from Android's readback": [
+        "2d64d7fd9788",
+        "6180717587c1"
       ]
     },
     "spec/os/android/taskKeys.md": {
@@ -21494,7 +21800,7 @@
     },
     "spec/os/appUpdate/admission.md": {
       "@document": [
-        "9c1a861ca79c"
+        "6fa9198a6c87"
       ],
       "## Story: Install an app update only when every authority allows it": [
         "0225e6d240a8"
@@ -21728,7 +22034,7 @@
       ],
       "Story: Use the owned browser only with its expected identity / An owned browser app enters an image only with its pinned digest, signer and provenance": [
         "76473fb8a64a",
-        "e29d90e0dd22",
+        "a7324d50c286",
         "8dff79e44347"
       ],
       "## Story: Replace the image's WebView provider only with the pinned one": [
@@ -21737,12 +22043,12 @@
       "Story: Replace the image's WebView provider only with the pinned one / A staged overlay holds exactly the verified APK copies, and appears only through atomic publication": [
         "a48d331263d7",
         "a88af8cfc840",
-        "08d7b73c9746"
+        "07970500a815"
       ],
       "Story: Replace the image's WebView provider only with the pinned one / The framework lists only the pinned provider, another package that overrides the stock WebView and carries its libraries": [
         "d394368d6953",
         "fbe655888714",
-        "716efef68719"
+        "aeef21004aa5"
       ]
     },
     "spec/os/browser/pageCommands.md": {
@@ -21936,24 +22242,24 @@
         "2f3678c00572"
       ],
       "Story: Drive a page only as the app asks / A command changes only the one surface its realm names, and a refused one changes nothing": [
-        "d19145c99fd2",
-        "72e349ce793e",
+        "9dc939742922",
+        "88316f141585",
         "246767d4d4a0"
       ],
       "Story: Drive a page only as the app asks / A lifecycle change keeps a history observation only on a ready page and a waiting dialog only on a shown, running page": [
         "9683e23977d5",
         "3d919ed6f65a",
-        "35be5e59be25"
+        "5cf3c235f3ca"
       ],
       "Story: Drive a page only as the app asks / Reading needs the shown, loaded page, and a paused page is never driven or observed": [
         "b9d23a2c7955",
         "42b405f47669",
-        "18d3472b159c"
+        "151d857a6e6f"
       ],
       "Story: Drive a page only as the app asks / A history step goes only to the entry the host just observed, and an open dialog keeps its reference": [
         "bfe360b80314",
         "8f74acd539f6",
-        "18d3472b159c"
+        "151d857a6e6f"
       ],
       "## Story: Keep a guarded page on the sites the app approved": [
         "5b091bb4433e"
@@ -21961,7 +22267,7 @@
       "Story: Keep a guarded page on the sites the app approved / A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing": [
         "3fe9463871b3",
         "8800cb840083",
-        "8cafc30c35b4"
+        "0f1ccde95ca3"
       ]
     },
     "spec/os/browser/surface/dock.md": {
@@ -22071,7 +22377,7 @@
     },
     "spec/os/browser/surface/profiles.md": {
       "@document": [
-        "36fa8ffce460"
+        "d7a775bcf00b"
       ],
       "## Story: Keep two sites' storage apart unless I share a profile": [
         "20db0fceef69"
@@ -22305,8 +22611,12 @@
         "dc9e822c8380",
         "aec4efafd6b1"
       ],
+      "Story: Build my release only with the toolchain and signing I pinned / A host without local inference carries no model, inference library, model server or model directory": [
+        "43381b2870e1",
+        "d99c88536b5f"
+      ],
       "Story: Build my release only with the toolchain and signing I pinned / The APK manifest lists each flavor's own published APK of this build once, fresh, with its digest and one shared signer unless the release is unsigned": [
-        "6ded6136dc6f",
+        "068b7b437d37",
         "d5af00a3ae2d",
         "cfabefde484d"
       ]
@@ -22381,7 +22691,7 @@
         "6a0499d21f2a"
       ],
       "Story: Build and register only the plugins my host selected / The host profile chooses native modules and names their source roots": [
-        "aa78a2f7cb00",
+        "c8548a8253db",
         "3278bcd89da3"
       ],
       "Story: Build and register only the plugins my host selected / Host generation writes only its owned outputs": [
@@ -22925,7 +23235,19 @@
     },
     "spec/os/index.md": {
       "@document": [
-        "ceffaf4f85ad"
+        "13b73fe32081"
+      ],
+      "## Story: Sign in with a saved password in the private browser": [
+        "debfe7cf87df"
+      ],
+      "Story: Sign in with a saved password in the private browser / Protected sign-in opens in a new temporary browser profile": [
+        "0ecf030c437c",
+        "e5093fe182db"
+      ],
+      "Story: Sign in with a saved password in the private browser / Only the person can fill an exact field in the current website": [
+        "29dc9b585035",
+        "58365729eaf9",
+        "01473df953ab"
       ],
       "## Story: Keep building my product against the paths and names I import": [
         "520c17966dd0"
@@ -23386,12 +23708,12 @@
       "Story: Complete a browser sign-in only for the client that started it / A record expires ten minutes after it was written, and an expired record is never exchanged": [
         "f59b3da4fb42",
         "0f7d55fb81f9",
-        "c76046c505e9"
+        "1a7493bfe813"
       ],
       "Story: Complete a browser sign-in only for the client that started it / After process death a return is adopted only if no credential action was reserved since its record was written": [
         "14008240ed34",
         "0de26a41a481",
-        "5f567ed17ebe"
+        "0d18f2995ac0"
       ],
       "Story: Complete a browser sign-in only for the client that started it / A burn storage cannot confirm keeps the record and blocks every exchange until a retirement is confirmed": [
         "a15d0e1866e6",
@@ -23408,7 +23730,7 @@
       "Story: Come back to the app after a failed browser sign-in / A failure-return link is consumed before the renderer and resumes the app with an empty main intent, also on a cold start": [
         "37b9d9fad97d",
         "4c382af34dcc",
-        "ae71933889ed"
+        "10f75ea1c85f"
       ],
       "## Story: Reconnect a signed-in device for mail and calendar": [
         "58409c6e6e0d"
@@ -23438,27 +23760,27 @@
       "Story: Reach my account's cloud services without holding my key / A cloud table is loaded only when every route is a device route the page may use": [
         "0bf26eb0cca0",
         "3cda40cefcce",
-        "0f8a7ba1fd59"
+        "4aab687bf889"
       ],
       "Story: Reach my account's cloud services without holding my key / A session-only route is sent only with a live account session, never with the device key": [
         "3be796ff45c0",
         "6a8d9f7dcd35",
-        "88a1f9096959"
+        "0c34c9372cb2"
       ],
       "Story: Reach my account's cloud services without holding my key / A Mail route is sent only with the lease, never with the device key": [
-        "70f58f733a76",
+        "eb74a04affb3",
         "8db1ce28027c",
-        "59b7c1a30edf"
+        "6067a77c617e"
       ],
       "Story: Reach my account's cloud services without holding my key / A request is sent only to the deployment origin, admitted by the gate, with headers its route admits": [
         "bef49a2f3a76",
         "38b4de330a50",
-        "3af53b105ef9"
+        "3d780a9ce7f3"
       ],
       "Story: Reach my account's cloud services without holding my key / A 401 goes to the credential with its reason and is not retried": [
         "350b2d7b60f1",
         "d3f2e0193cd5",
-        "8e39da99ba3e"
+        "31d8999674df"
       ],
       "Story: Reach my account's cloud services without holding my key / A cancel disconnects only the page's own call still in flight, which then settles once as cancelled": [
         "928682e0e502",
@@ -23482,12 +23804,12 @@
       "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it": [
         "5a6672a8aa76",
         "0e6340068bab",
-        "912ba5301ce0"
+        "d0425faed8a6"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
         "d6a1876e3888",
         "b0c005979d9e",
-        "881e0d5f9733"
+        "17b3ab94c617"
       ]
     },
     "spec/os/signIn/readiness.md": {
@@ -23557,18 +23879,18 @@
       ],
       "Story: Sign in with a code, Google or a second factor / One renderer request is open at a time, it is open exactly while the slot waits for an answer, and only it is settled": [
         "f4c8bf63adf3",
-        "167a8c8dcf9a",
-        "4675302fd269"
+        "517527310b7e",
+        "55239d9fc962"
       ],
       "Story: Sign in with a code, Google or a second factor / A wrong or unanswered code keeps the step, and a locked or rate-limited one ends the attempt as too many attempts": [
         "ae4e3ebc2b26",
         "bc381435dcd1",
-        "0fabd6154a5c"
+        "6eea9cd26845"
       ],
       "Story: Sign in with a code, Google or a second factor / A code is sent before it is asked for, and the cloud's answer moves the attempt on": [
         "06965eb1e31e",
-        "9174ef831100",
-        "97af7513fc3c"
+        "36c760824b89",
+        "b8d9bb85881a"
       ],
       "Story: Sign in with a code, Google or a second factor / Standalone email sign-in exchanges a session only after an accepted code and retires an attempt that needs an additional factor": [
         "16d6004e34f9",
@@ -23577,7 +23899,7 @@
       "Story: Sign in with a code, Google or a second factor / The person is signed in only when the credential has the new key acknowledged": [
         "46630437dcba",
         "b7b821be475d",
-        "037dae8ba39a"
+        "96a12debe443"
       ],
       "## Story: Connect my Google mail and calendar with the same sign-in": [
         "bfa083f458b1"
@@ -23585,17 +23907,17 @@
       "Story: Connect my Google mail and calendar with the same sign-in / Google's one-use server code is asked for only under the host's registered scopes, and is held in memory until it is redeemed or dropped": [
         "c055953111fb",
         "5def00446f03",
-        "8cc1cbb9f559"
+        "23bf872b6557"
       ],
       "Story: Connect my Google mail and calendar with the same sign-in / After a second factor the held code is sent once, with the new key, only after the cloud acknowledged it": [
         "f6cbab92e2ae",
         "936fad2ed407",
-        "8cc1cbb9f559"
+        "23bf872b6557"
       ],
       "Story: Connect my Google mail and calendar with the same sign-in / A Google refusal never fails the sign-in, and a scoped picker sign-in always says what became of Google": [
         "ca2281851a83",
         "f4bbb7d5d998",
-        "29ef7d564182"
+        "ef40e51b013a"
       ],
       "## Story: Cancel or resend exactly the request I mean": [
         "060621fce5ee"
@@ -23603,17 +23925,17 @@
       "Story: Cancel or resend exactly the request I mean / A resend opens a new attempt, and a resend the cloud did not take leaves the earlier code in use": [
         "ed35271e9129",
         "a38912dc5819",
-        "8cc1cbb9f559"
+        "23bf872b6557"
       ],
       "Story: Cancel or resend exactly the request I mean / A cancel retires only its own attempt, abandons its key exchange, and a stale cancel changes nothing": [
         "64fbf74a65c3",
-        "e81dde22d83a",
-        "8cc1cbb9f559"
+        "e64352855f56",
+        "23bf872b6557"
       ],
       "Story: Cancel or resend exactly the request I mean / An attempt waiting for the person ends as expired when its deadline passes": [
         "308d47a38be3",
         "5dd2b9624afa",
-        "8cc1cbb9f559"
+        "23bf872b6557"
       ],
       "## Story: Re-authenticate the signed-in account": [
         "5bd540d7085f"
@@ -23621,7 +23943,7 @@
       "Story: Re-authenticate the signed-in account / Re-authentication verifies only the signed-in account, by email code, SMS code or browser Google, and hands the session to the credential": [
         "5914c971b40a",
         "17a09b82b994",
-        "8cc1cbb9f559"
+        "23bf872b6557"
       ]
     },
     "spec/os/update/updater.md": {
@@ -24080,14 +24402,14 @@
       "Story: Start voice from a trusted gesture, once / Each arrival starts voice at most once": [
         "cc1d8f20a050",
         "73ee206e35ae",
-        "9a11ed458e66"
+        "d9bf55c1e5ae"
       ],
       "## Story: Start voice only where I can see it": [
         "afb3d10ed4e4"
       ],
       "Story: Start voice only where I can see it / The renderer starts voice from a voice answer only while unlocked, visible, with no dialog, no connection prompt and no active voice": [
         "915a18490a5e",
-        "fa097928ba1d",
+        "a49e0f90f268",
         "9ffd5438a792"
       ]
     },
@@ -24154,7 +24476,7 @@
     },
     "spec/pdf/index.md": {
       "@document": [
-        "512c47fea60d"
+        "165574a5aaf5"
       ],
       "## Story: Read text and metadata from a PDF": [
         "11ec5e3e56f2"
@@ -24173,7 +24495,7 @@
       ],
       "Story: Extract a complete document while my request is active / Publication needs every page and current authority": [
         "490d942a4d7f",
-        "59cf4d9373f8",
+        "abf1eb0e37fb",
         "d4c6e76d4e7c"
       ]
     },
@@ -24535,19 +24857,19 @@
     },
     "spec/reminders/index.md": {
       "@document": [
-        "e85356e1c9be"
+        "9badb2339395"
       ],
       "## Story: Preserve a reminder and its escalation policy": [
         "61fc5f4fdeaf"
       ],
       "Story: Preserve a reminder and its escalation policy / A legacy reminder is imported only into the matching owner without replacing a current row": [
         "a18ca6a71af9",
-        "55803e6f78d6"
+        "7c5e09be5dec"
       ],
       "Story: Preserve a reminder and its escalation policy / A pending reminder escalates when its escalation deadline has arrived": [
-        "54661468672a",
-        "34c85658b2d7",
-        "9f17eaefd911"
+        "16448f221fdd",
+        "f85aebc63be3",
+        "c64e1e528897"
       ]
     },
     "spec/reminders/lists.md": {
@@ -24652,7 +24974,7 @@
         "795411c47934"
       ],
       "## Story: Be told when someone needs me on Slack": [
-        "1e5ddc1dd094"
+        "c8df6604931a"
       ],
       "Story: Be told when someone needs me on Slack / A new message raises a notice for a direct message, a mention or a reply in the owner's thread": [
         "eb45259a65b0",
@@ -24672,7 +24994,7 @@
     },
     "spec/slack/index.md": {
       "@document": [
-        "f5c11b5cd950"
+        "f79c715bef3c"
       ],
       "## Story: Answer one Slack message through its proper installation and thread": [
         "6934bdcf428b"
@@ -24682,8 +25004,8 @@
         "6383d412bb63"
       ],
       "Story: Answer one Slack message through its proper installation and thread / A public or private mention takes the app-mention lane and replies to the captured thread": [
-        "afb83cea31e4",
-        "60240635074f",
+        "ba3c191be0a8",
+        "96fc7337fbc1",
         "813d2e01e723"
       ],
       "Story: Answer one Slack message through its proper installation and thread / The agent reads the &, < and > a Slack member typed": [
@@ -25060,7 +25382,7 @@
     },
     "spec/telegram/index.md": {
       "@document": [
-        "35123c0db22a"
+        "25bd7a09d28c"
       ],
       "## Story: Run one Telegram long-poller for each bot credential": [
         "eed63b1a5f2c"
@@ -25074,12 +25396,12 @@
       ],
       "Story: Read a Telegram chat and reply under its account and topic rules / The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set": [
         "c7b9bc4b5112",
-        "3477ff3dbec7"
+        "304cff8fc7d5"
       ],
       "Story: Read a Telegram chat and reply under its account and topic rules / An admitted command keeps its sender and a reply stays in its account, chat and topic": [
         "bcc805fef374",
-        "9a8a6cc7b255",
-        "718ebbe50764"
+        "19e177ee67a9",
+        "66ddd9e23d8e"
       ]
     },
     "spec/telegram/notices.md": {
@@ -25139,20 +25461,19 @@
     },
     "spec/trajectoryLogger/index.md": {
       "@document": [
-        "9108e76136a0"
+        "af3507e951ec"
       ],
       "## Story: Inspect the phases of an agent turn": [
         "3ae23b57a4fa"
       ],
       "Story: Inspect the phases of an agent turn / Known calls and events are assigned to their canonical phase": [
-        "e76d1e06195c",
-        "aab377f061ad",
-        "83c37b845829"
+        "19f6becf9d35",
+        "429680374502"
       ],
       "Story: Inspect the phases of an agent turn / An active turn highlights only its latest completed phase before evaluation": [
         "3a82fbbfe94c",
-        "3b622c2e86fe",
-        "463fef2b9ba4"
+        "a9d4ae55e8dd",
+        "6a0a478fe174"
       ]
     },
     "spec/video/index.md": {
@@ -25175,7 +25496,7 @@
       ],
       "Story: Transcribe a video and reuse only completed work / A stable source and format own the metadata download or conversion result": [
         "1154c53174a8",
-        "73dfa64b8531"
+        "c2fce3cca39e"
       ]
     },
     "spec/vision/index.md": {
@@ -25257,7 +25578,7 @@
       ],
       "Story: Preview an exact wallet operation before executing it / An approval and fresh quote belong to the same operation": [
         "0841b1e277e4",
-        "d009172950ac",
+        "0ba3f5feedea",
         "65761d034762"
       ],
       "## Story: Recover the real outcome of an on-chain operation": [
@@ -25265,8 +25586,8 @@
       ],
       "Story: Recover the real outcome of an on-chain operation / A submitted operation retains one durable binding through reconciliation": [
         "006812aa812b",
-        "5f150615b8a3",
-        "fb740dd76209"
+        "991a01ed8dcf",
+        "e46f2a6df666"
       ],
       "## Story: Enforce exact spend limits when making a payment": [
         "4f3c017d84ae"
@@ -25278,7 +25599,7 @@
       "Story: Enforce exact spend limits when making a payment / The payment must fit each budget before it spends": [
         "1d3a87b179e9",
         "19b8d00e4b3f",
-        "99afd6e89133"
+        "090cde3b928f"
       ],
       "## Story: Inspect wallet holdings and venue quotes before making changes": [
         "a25ac43f0679"
@@ -25290,7 +25611,7 @@
       "Story: Inspect wallet holdings and venue quotes before making changes / A route quote answers the current amount and destination": [
         "7ae93bcfd812",
         "ed2ed784a2e9",
-        "fb740dd76209"
+        "e46f2a6df666"
       ]
     },
     "spec/wallet/requests.md": {
@@ -25635,6 +25956,13 @@
         "aec6d0b578c7",
         "bdf899aa93d0",
         "0e8cf6a57ad6"
+      ],
+      "## Story: Change only the workflow I named in chat": [
+        "8d5b85389ac3"
+      ],
+      "Story: Change only the workflow I named in chat / A chat change follows the owner's own command and refuses a different operation": [
+        "04421d97c849",
+        "1966a5eefc45"
       ]
     },
     "spec/workflow/lifecycle.md": {
@@ -27083,7 +27411,7 @@
       ],
       "Story: Import only complete reviewed workflow source / Only the reservation owner can publish or release an incomplete write": [
         "69c9ac1fa6d2",
-        "7fe4113da0e3"
+        "0260202f994a"
       ]
     },
     "spec/workflow/worker.md": {
@@ -27100,14 +27428,14 @@
     },
     "spec/x/index.md": {
       "@document": [
-        "5c5549baa163"
+        "26e683c577a5"
       ],
       "## Story: Read recent X direct messages without replaying old messages on first connection": [
         "203847e298d4"
       ],
       "Story: Read recent X direct messages without replaying old messages on first connection / X cursors compare complete decimal provider IDs and stay with the selected session": [
-        "c0e5f58f59db",
-        "93996b2f4b4b"
+        "78881100f314",
+        "0fdb5da4b334"
       ],
       "## Story: Respect the X account's direct-message and autonomous publishing policy": [
         "12b32ab3ca2c"

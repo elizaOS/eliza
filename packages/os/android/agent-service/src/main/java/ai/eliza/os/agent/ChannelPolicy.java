@@ -63,7 +63,8 @@ public final class ChannelPolicy {
 
   private final RouteGate renderer = new RouteGate(), nativeGate = new RouteGate();
   private boolean serving;
-  private long lastEpoch, nextSeq;
+  private volatile long lastEpoch;
+  private long nextSeq;
   private String rootToken = "";
   private final List<Entry> pending = new ArrayList<>();
   private List<Out> recent = List.of();
@@ -79,6 +80,9 @@ public final class ChannelPolicy {
   public synchronized long servingEpoch() { return serving ? lastEpoch : 0; }
 
   public synchronized long lastEpoch() { return lastEpoch; }
+
+  /** The first epoch at or after {@code next} that {@link #open} would take; read without the channel's lock, so a launch can number itself while holding its own. */
+  public long firstOpenable(long next) { return Math.max(next, lastEpoch + 1); }
 
   public synchronized long nextSeq() { return nextSeq; }
 

@@ -185,8 +185,7 @@ lemma ReplyStreamState_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepOnlyARestartShortensTheText(s, "answerError", answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepProgressNeverTouchesTheText(s, "answerError", answerError(s, code).state))
 {
-  var end := Errored(code);
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamDelivery_answerError_ensures(s: ReplyStream, code: string)
@@ -194,8 +193,7 @@ lemma ReplyStreamDelivery_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepFramesRebuildTheText(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepNothingAfterTheEnd(s, answerError(s, code).state, answerError(s, code).out))
 {
-  var end := Errored(code);
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamMarks_answerError_ensures(s: ReplyStream, code: string)
@@ -204,26 +202,23 @@ lemma ReplyStreamMarks_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepMarkFollowsTheText(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepCadenceSnapshotsAtLeastDouble(s, answerError(s, code).state, answerError(s, code).out))
 {
-  var end := Errored(code);
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamReadiness_answerError_ensures(s: ReplyStream, code: string)
   ensures (inv(s) ==> canAnswerError(s, code) ==> alwaysAnAnnouncedReplyEndsAnswered(answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepReadyAtMostOnce(s, answerError(s, code).state, answerError(s, code).out))
 {
-  var end := Errored(code);
-  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(end)), end);
+  ReplyStreamTerminalWrite(s.(progress := Progress.NoProgress, phase := Finishing(Errored(code))), Errored(code));
 }
 
 lemma ReplyStreamAck_answerError_ensures(s: ReplyStream, code: string)
-  ensures (inv(s) ==> canAnswerError(s, code) ==> stepAcknowledgingNeverTouchesTheText(s, "answerError", answerError(s, code).state))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepAcknowledgedAtMostOnce(s, answerError(s, code).state, answerError(s, code).out))
   ensures (inv(s) ==> canAnswerError(s, code) ==> stepAWaitingAcknowledgmentLeavesOnlyAsItsFrame(s, answerError(s, code).state, answerError(s, code).out))
+  ensures (inv(s) ==> canAnswerError(s, code) ==> stepAcknowledgingNeverTouchesTheText(s, "answerError", answerError(s, code).state))
 {
-  var end := Errored(code);
-  var next := s.(progress := Progress.NoProgress, phase := Finishing(end));
-  ReplyStreamTerminalWrite(next, end);
+  var next := s.(progress := Progress.NoProgress, phase := Finishing(Errored(code)));
+  ReplyStreamTerminalWrite(next, Errored(code));
   assert answerError(s, code) == writeNext(false, next);
   ReplyStreamAckKept(s, "answerError", writeNext(false, next).state, writeNext(false, next).out);
 }

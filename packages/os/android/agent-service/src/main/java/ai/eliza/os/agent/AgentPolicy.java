@@ -79,7 +79,8 @@ public final class AgentPolicy {
 
   public record Step(boolean accepted, State state, List<Effect> effects) {}
 
-  @FunctionalInterface interface EpochReservation { void reserve(long epoch) throws IOException; }
+  /** Reserves a launch epoch no lower than {@code next} and returns it. */
+  @FunctionalInterface interface EpochReservation { long reserve(long next) throws IOException; }
 
   record Counters(int attempt, long newestVersion, long delivered) {
     static final Counters EMPTY = new Counters(0, 0, 0);
@@ -106,7 +107,7 @@ public final class AgentPolicy {
   private boolean awaitingRestoredCredential;
 
   public AgentPolicy(String account, UpdateTarget hold) {
-    this(account, hold, 0, 0, epoch -> {});
+    this(account, hold, 0, 0, next -> next);
   }
 
   AgentPolicy(String account, UpdateTarget hold, long epoch, long staleEpoch, EpochReservation reservation) {
@@ -218,10 +219,11 @@ public final class AgentPolicy {
   }
 
   private boolean begin(int nextAttempt, long delayMs) {
-    try { reservation.reserve(epoch + 1); }
+    long reserved;
+    try { reserved = reservation.reserve(epoch + 1); }
     catch (IOException failed) { return fail(Cause.RUNTIME, "The agent launch epoch could not be saved: " + failed.getMessage()); }
     phase = Phase.CHECKING;
-    epoch++;
+    epoch = reserved;
     attempt = nextAttempt;
     reaped = false;
     hookRan = false;
