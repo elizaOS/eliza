@@ -1,12 +1,12 @@
 // spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { WORKFLOW_ENGINE, workflowHttpError, type WorkflowApproval, type WorkflowRun } from "../src/index.vibe"
+import { WORKFLOW_ENGINE, validatePhoneWorkflowSpec, workflowHttpError, workflowSha, type WorkflowApproval, type WorkflowRun } from "../src/index.vibe"
 import {
-  type WorkflowDefinitions, type WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
+  type WorkflowDefinitions, WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
-  WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalsJob, workflowPendingApproval,
+  type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
   type AutomationWords, WorkflowsAutomations, automationWords, automationsJob,
 } from "../src/screen/index.vibe"
 
@@ -20,6 +20,7 @@ interface Agent {
   owner?: string
   approval?: WorkflowApproval
   snooze?: { applied: boolean; delivered: boolean }
+  waiting?: { readonly run: Record<string, unknown>; readonly review: unknown; cancelled: boolean }
   prompt?: { readonly runs: { startedAt: number; finishedAt: number; status: string }[]; reaches: boolean }
   active: boolean
   readonly runs: Record<string, unknown>[]
@@ -50,8 +51,18 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
   if (path === "/api/workflow/workflows") return { workflows: [definitionOf(agent)] }
   if (path === "/api/workflow/removed-workflows") return { workflows: [] }
   const approval = agent.approval
-  if (approval !== undefined && path === `/api/workflow/executions/${approval.runId}/approvals`) {
-    return { runId: approval.runId, workflowId, workflowVersionId: versionId, finished: false, cancellationRequested: false, approvals: [approval] }
+  const execution = approval === undefined ? undefined : `/api/workflow/executions/${approval.runId}`
+  const receipt = () => ({ runId: approval?.runId, workflowId, workflowVersionId: versionId, finished: false, cancellationRequested: agent.waiting?.cancelled ?? false, approvals: [agent.approval] })
+  if (approval !== undefined && path === `${execution}/approvals`) return receipt()
+  const waiting = agent.waiting
+  if (approval !== undefined && waiting !== undefined) {
+    if (path === execution) return { execution: waiting.run }
+    if (path === `${execution}/phone-review`) return waiting.review
+    if (path === `${execution}/approvals/${approval.nodeId}/${approval.iteration}`) {
+      agent.approval = { ...approval, status: (body as { readonly approved: boolean }).approved ? "approved" : "denied" }
+      waiting.run.status = "running"
+      return receipt()
+    }
   }
   if (path === base) return definitionOf(agent)
   if (path === `${base}/activate` || path === `${base}/deactivate`) {
@@ -163,8 +174,9 @@ function agentHost(agent: Agent) {
   })
 }
 
-type Services = WorkflowsScreenHost | WorkflowRows | WorkflowDefinitions | WorkflowRunRefs | WorkflowHistory | WorkflowsVoice | WorkflowsAssistant | WorkflowsAutomations.Machine | KeyValueStore.KeyValueStore
-type Machines = WorkflowsList.Machine | WorkflowsScreen.Machine | WorkflowsRuns.Machine | WorkflowsSheet.Machine
+type Services = WorkflowsScreenHost | WorkflowRows | WorkflowDefinitions | WorkflowRunRefs | WorkflowHistory | WorkflowsVoice | WorkflowsAssistant | WorkflowsAutomations.Machine
+  | WorkflowPendingApproval | WorkflowApprovalDevice | KeyValueStore.KeyValueStore
+type Machines = WorkflowsList.Machine | WorkflowsScreen.Machine | WorkflowsRuns.Machine | WorkflowsSheet.Machine | WorkflowsApprovals.Machine
 type Needs = Services | Machines
 
 interface Steps<S, Ev, Moved, Refused, Undecoded> {
@@ -174,50 +186,66 @@ interface Steps<S, Ev, Moved, Refused, Undecoded> {
   receive(input: unknown): Moved!Undecoded
 }
 
-const carrying: Layer.Layer<Machines, never, Services> = Layer.effectContext(effect {
-  const around = try Effect.context<Services>()
-  let everything: Context.Context<Needs> | undefined
-  const within = <A>(work: A!!Needs): A!! => Effect.suspend(() => everything === undefined ? Effect.die("not running") : Effect.provideContext(work, everything))
+function carrying(): Layer.Layer<Machines, never, Services> {
+  return Layer.effectContext(effect {
+    const around = try Effect.context<Services>()
+    let everything: Context.Context<Needs> | undefined
+    const within = <A>(work: A!!Needs): A!! => Effect.suspend(() => everything === undefined ? Effect.die("not running") : Effect.provideContext(work, everything))
 
-  function reacting<S, Ev, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Refused, Undecoded>(
-    inner: Steps<S, Ev, Moved, Refused, Undecoded>, jobOf: (fx: Fx) => WorkflowsJob<Ev, Needs>,
-  ): Steps<S, Ev, Moved, Refused, Undecoded> {
-    effect function carried(moved: Moved): void!! {
-      for (const fx of moved.out) {
-        const job = jobOf(fx)
-        if (job.kind === "run") try within(job.work)
-        else try ignore(send(try within(job.answered)))
+    function reacting<S, Ev, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Refused, Undecoded>(
+      inner: Steps<S, Ev, Moved, Refused, Undecoded>, jobOf: (fx: Fx) => WorkflowsJob<Ev, Needs>,
+    ): Steps<S, Ev, Moved, Refused, Undecoded> {
+      effect function carried(moved: Moved): void!! {
+        for (const fx of moved.out) {
+          const job = jobOf(fx)
+          if (job.kind === "run") try within(job.work)
+          else try ignore(send(try within(job.answered)))
+        }
       }
+      effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
+        const moved = try inner.send(event, isCurrent)
+        try carried(moved)
+        return moved
+      }
+      effect function receive(input: unknown): Moved!Undecoded {
+        const moved = try inner.receive(input)
+        try carried(moved)
+        return moved
+      }
+      return { changes: inner.changes, get: () => inner.get(), send, receive }
     }
-    effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
-      const moved = try inner.send(event, isCurrent)
-      try carried(moved)
-      return moved
-    }
-    effect function receive(input: unknown): Moved!Undecoded {
-      const moved = try inner.receive(input)
-      try carried(moved)
-      return moved
-    }
-    return { changes: inner.changes, get: () => inner.get(), send, receive }
-  }
 
-  const list = reacting(try WorkflowsList.machineOver(() => succeed(listState), (next) => sync(() => { listState = next })), listJob)
-  const screen = reacting(try WorkflowsScreen.machineOver(() => succeed(screenState), (next) => sync(() => { screenState = next })), workflowJob)
-  const runs = reacting(try WorkflowsRuns.machineOver(() => succeed(runsState), (next) => sync(() => { runsState = next })), runsJob)
-  const sheet = reacting(try WorkflowsSheet.machineOver(() => succeed(sheetState), (next) => sync(() => { sheetState = next })), sheetJob)
-  const machines = Context.add(Context.add(Context.add(Context.make(WorkflowsList.Machine, list), WorkflowsScreen.Machine, screen), WorkflowsRuns.Machine, runs), WorkflowsSheet.Machine, sheet)
-  everything = Context.merge(around, machines)
-  return machines
-})
-
-let listState = WorkflowsList.initial
-let screenState = WorkflowsScreen.initial
-let runsState = WorkflowsRuns.initial
-let sheetState = WorkflowsSheet.initial
+    let listState = WorkflowsList.initial
+    let screenState = WorkflowsScreen.initial
+    let runsState = WorkflowsRuns.initial
+    let sheetState = WorkflowsSheet.initial
+    let approvalsState = WorkflowsApprovals.initial
+    const list = reacting(try WorkflowsList.machineOver(() => succeed(listState), (next) => sync(() => { listState = next })), listJob)
+    const screen = reacting(try WorkflowsScreen.machineOver(() => succeed(screenState), (next) => sync(() => { screenState = next })), workflowJob)
+    const runs = reacting(try WorkflowsRuns.machineOver(() => succeed(runsState), (next) => sync(() => { runsState = next })), runsJob)
+    const sheet = reacting(try WorkflowsSheet.machineOver(() => succeed(sheetState), (next) => sync(() => { sheetState = next })), sheetJob)
+    const approvals = reacting(try WorkflowsApprovals.machineOver(() => succeed(approvalsState), (next) => sync(() => { approvalsState = next })), approvalsJob)
+    const machines = Context.make(WorkflowsList.Machine, list).pipe(Context.add(WorkflowsScreen.Machine, screen), Context.add(WorkflowsRuns.Machine, runs),
+      Context.add(WorkflowsSheet.Machine, sheet), Context.add(WorkflowsApprovals.Machine, approvals))
+    everything = Context.merge(around, machines)
+    return machines
+  })
+}
 
 function listJob(fx: WorkflowsList.Effect): WorkflowsJob<WorkflowsList.Event, Needs> {
   return { kind: "answer", key: "list", answered: readWorkflowList(fx.ticket, fx.owner), lost: { type: "listRead", ticket: fx.ticket, ok: false, count: 0, complete: false } }
+}
+
+const quietDevice: WorkflowApprovalDevice.Shape = {
+  remind: () => Effect.void, notify: () => Effect.void, withdraw: () => Effect.void, tapped: () => succeed("Untapped"), settleTap: () => Effect.void,
+  offers: () => succeed([]), selectedNotes: () => succeed(undefined), decide: () => succeed(false), stopSpeech: () => Effect.void,
+}
+
+function journeyServices(agent: Agent, device: WorkflowApprovalDevice.Shape = quietDevice) {
+  return Layer.provideMerge(carrying(), Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, workflowRunRefs, workflowHistory,
+    Layer.succeed(WorkflowsVoice, { read: () => succeed(false), silence: () => Effect.void }),
+    Layer.succeed(WorkflowsAssistant, { attach: () => succeed(false), tell: () => Effect.void }),
+    WorkflowsAutomations.machine(), workflowPendingApproval, Layer.succeed(WorkflowApprovalDevice, device), KeyValueStore.layerMemory))
 }
 
 effect function sendRun(runs: WorkflowsRuns.Machine.Shape): void!WorkflowsRuns.Rejected {
@@ -303,12 +331,7 @@ effect function journey(agent: Agent): void!unknown!Needs {
 
 it.effect('Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent\'s answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent\'s record settles a request with no answer: applied, never to apply, or free to send again")', effect () => {
   const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running" }
-  const device = Layer.mergeAll(
-    Layer.succeed(WorkflowsVoice, { read: () => succeed(false), silence: () => Effect.void }),
-    Layer.succeed(WorkflowsAssistant, { attach: () => succeed(false), tell: () => Effect.void }),
-  )
-  const services = Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, workflowRunRefs, workflowHistory, device, WorkflowsAutomations.machine(), KeyValueStore.layerMemory)
-  provide Layer.provideMerge(carrying, services) {
+  provide journeyServices(agent) {
     try journey(agent)
   }
 })
@@ -323,10 +346,9 @@ it.effect('Switching owners discards a queued approval notice for the previous o
   const reminders: number[] = []
   const notifications: number[] = []
   const device = Layer.succeed(WorkflowApprovalDevice, {
+    ...quietDevice,
     remind: (number) => sync(() => { reminders.push(number) }),
     notify: effect (number, _run, _approval, current) => { if (try current) notifications.push(number) },
-    withdraw: () => Effect.void,
-    decide: () => succeed(false),
   })
   provide Layer.mergeAll(agentHost(agent), workflowRows, workflowPendingApproval, WorkflowsApprovals.machine(), WorkflowsSheet.machine(), device) {
     const rows = try WorkflowRows
@@ -419,5 +441,87 @@ it.effect(`Run a prompt now only once it is kept, and settle a lost run from the
     try settle(try automations.send({ type: "checkChange" }))
     assert.deepStrictEqual({ outcome: (try automations.get()).change.attempt.outcome, executes: executes(), held: try store.get("device/workflows/automation-change/owner-a") },
       { outcome: "Confirmed", executes: 2, held: undefined })
+  }
+})
+
+const phone = { installationId: "phone-1", enrollmentId: "enrollment-1" }
+const spokenSpec = { version: 1, name: "Morning brief", description: "Read my day", trigger: { kind: "manual" }, device: phone, steps: [
+  { id: "today", kind: "Read", operation: "supplied_text", text: "Good morning" },
+  { id: "speak", kind: "Speak", operation: "read_aloud", source: "today" },
+] }
+
+it.effect(`Open a run's approval from its notice, answer it, then confirm its device step only while the agent still approves it (spec/workflow/screen/approvals.md, "Story: Answer a run's approval on the phone"; spec/workflow/screen/approvals.md, "The sheet opens from a tap only when the agent says the approval still waits for this owner"; spec/workflow/screen/approvals.md, "The approval is shown on the run's sheet while it waits, and only there can the owner answer it"; spec/workflow/screen/approvals.md, "Story: Confirm exactly what this workflow does on my phone")`, effect () => {
+  const specDigest = try workflowSha(try validatePhoneWorkflowSpec(spokenSpec))
+  const run: Record<string, unknown> = { ...runOf("run-approval", "running"), status: "waiting-approval" }
+  const asking: WorkflowApproval = { runId: "run-approval", workflowId, workflowVersionId: versionId, nodeId: "speak", iteration: 0, requestDigest: "b".repeat(64),
+    status: "pending", title: "Read aloud", summary: "Read my day aloud", operation: "speak", target: "Phone", account: "owner-a", supported: true, expiresAt: 60_000 }
+  const review = { runId: "run-approval", workflowId, versionId, specDigest, spec: spokenSpec, status: "running", finished: false, cancellationRequestedAt: null }
+  const waiting = { run, review, cancelled: false }
+  const agent: Agent = { active: true, runs: [run], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running", approval: asking, waiting }
+  const offer = (id: string, text: string): WorkflowDeviceOffer => ({ id, digest: id, expiresAt: 60_000, target: phone,
+    binding: { workflowId, versionId, runId: "run-approval", stepId: "speak", specDigest }, operation: { type: "speak_text", text } })
+  let offered = [offer("offer-1", "Good morning")]
+  let tap: NoticeTap = "Current"
+  const settled: string[] = []
+  const decisions: unknown[] = []
+  const device: WorkflowApprovalDevice.Shape = {
+    ...quietDevice,
+    tapped: () => sync(() => tap),
+    settleTap: (approval) => sync(() => {
+      settled.push(approval.requestDigest)
+      tap = "Untapped"
+    }),
+    offers: () => sync(() => offered),
+    decide: effect (shown, approved, current, authorized) => {
+      decisions.push({ id: shown.id, approved, current: try current, authorized: try authorized })
+      return true
+    },
+  }
+  provide journeyServices(agent, device) {
+    const list = try WorkflowsList.Machine
+    const sheet = try WorkflowsSheet.Machine
+    const approvals = try WorkflowsApprovals.Machine
+    const pending = try WorkflowPendingApproval
+    try refreshWorkflowList()
+    const row = (try (try WorkflowRows).view(1)).rows[0]
+    if (row === undefined) return assert.fail("The workflow was not listed")
+    try list.send({ type: "openRow", row: row.number })
+    try followListedHistory(1, row.number)
+    const listed = (try (try WorkflowHistory).view(1, row.number)).all[0]
+    if (listed === undefined) return assert.fail("The waiting run was not listed")
+    const open = effect () => {
+      try sheet.send({ type: "openRun", runId: listed.number, status: listed.status, version: 1, newest: 1 })
+      try watchApprovals(approvalsWatchOf(try sheet.get()))
+    }
+    const shown = effect () => {
+      const state = (try approvals.get()).device
+      return { phase: state.phase, detail: (try pending.device())?.detail }
+    }
+
+    try open()
+    try followApprovalTap(approvalTapOf(try approvals.get()))
+    const asked = try approvals.get()
+    assert.deepStrictEqual({ opened: asked.opened, approval: asked.approval, sheet: asked.sheet, settled, device: try shown() },
+      { opened: "Ready", approval: "Waiting", sheet: true, settled: [asking.requestDigest], device: { phase: "DeviceIdle", detail: undefined } })
+
+    try approvals.send({ type: "decide", approve: true, now: 0 })
+    assert.deepStrictEqual({ approval: (try approvals.get()).approval, agent: agent.approval?.status }, { approval: "Approved", agent: "approved" })
+
+    try open()
+    const first = try pending.device()
+    assert.deepStrictEqual(try shown(), { phase: "DeviceShown", detail: ["Good morning"] })
+    waiting.cancelled = true
+    try approvals.send({ type: "decideDevice", number: first?.number ?? 0, runNumber: listed.number, approved: true, now: 0 })
+    assert.deepStrictEqual({ device: try shown(), decisions }, { device: { phase: "DeviceUnconfirmed", detail: ["Good morning"] }, decisions: [] })
+
+    waiting.cancelled = false
+    offered = [offer("offer-2", "Good evening")]
+    try open()
+    const second = try pending.device()
+    try approvals.send({ type: "decideDevice", number: second?.number ?? 0, runNumber: listed.number, approved: true, now: 0 })
+    assert.deepStrictEqual({ device: try shown(), decisions }, {
+      device: { phase: "DeviceAnswered", detail: ["Good evening"] },
+      decisions: [{ id: "offer-2", approved: true, current: true, authorized: true }],
+    })
   }
 })
