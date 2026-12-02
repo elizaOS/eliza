@@ -61,10 +61,10 @@ export service WorkflowPendingApproval {
   snapshot(this: void): PendingApproval | undefined
   subscribe(this: void, listener: () => void): () => void
   device(): (WorkflowDeviceReview | undefined)!!
-  presentDevice(review: Omit<WorkflowDeviceReview, "number">): WorkflowDeviceReview!!
+  presentDevice(review: Omit<WorkflowDeviceReview, "number">, admit: (number: number) => boolean!!): void!!
   speakingAllowed(number: number): boolean!!
   stopSpeech(number: number): (string | undefined)!!
-  clearDevice(): void!!
+  clearDevice(number: number): void!!
 }
 
 export const workflowPendingApproval = Layer.sync(WorkflowPendingApproval, () => {
@@ -88,18 +88,17 @@ export const workflowPendingApproval = Layer.sync(WorkflowPendingApproval, () =>
     snapshot: kept.snapshot,
     subscribe: kept.subscribe,
     device: () => sync(() => device),
-    presentDevice: (review: Omit<WorkflowDeviceReview, "number">) => sync(() => {
-      if (device?.owner === review.owner && device.runNumber === review.runNumber && sameWorkflowOffer(device.offer, review.offer)) return device
-      device = { ...review, number: ++next }
-      return device
-    }),
+    presentDevice: effect (review, admit) => {
+      const number = ++next
+      if ((try admit(number)) && (device === undefined || device.number < number)) device = { ...review, number }
+    },
     speakingAllowed: (number: number) => sync(() => device?.number === number && stopped !== number),
     stopSpeech: (number: number) => sync(() => {
       if (device?.number !== number || device.offer.operation.type !== "speak_text" || stopped === number) return undefined
       stopped = number
       return device.offer.digest
     }),
-    clearDevice: () => sync(() => { device = undefined }),
+    clearDevice: (number: number) => sync(() => { if (device?.number === number) device = undefined }),
   }
 })
 
@@ -120,21 +119,35 @@ export service WorkflowApprovalDevice {
 export type ApprovalsNeeds = WorkflowsScreenHost | WorkflowRows | WorkflowPendingApproval | WorkflowApprovalDevice | Model.Machine | Sheet.Machine
 export type ApprovalsFollowNeeds = ApprovalsNeeds | WorkflowHistory | Listing.Machine
 
-effect function activeRun(owner: number, runNumber: number, scope: string): boolean!!(WorkflowsScreenHost | WorkflowRows | Sheet.Machine) {
-  const host = try WorkflowsScreenHost
-  const view = try (try Sheet.Machine).get()
-  return scope !== "" && view.runId === runNumber && view.owner === owner && (try host.showing()) && (try host.uncovered())
-    && (try host.owner()) === scope && (try (try WorkflowRows).sameOwner(scope, owner))
+function matchesWatch(view: Sheet.Sheet, watch: ApprovalsWatch): boolean {
+  return view.owner === watch.owner && view.runId === watch.runId && view.output.ticket === watch.ticket &&
+    (view.output.status === "Loaded") === watch.loaded
 }
 
-effect function authorizedDevice(run: WorkflowRun, offer: WorkflowDeviceOffer): boolean!!WorkflowsScreenHost {
+effect function activeRun(watch: ApprovalsWatch, scope: string): boolean!!(WorkflowsScreenHost | WorkflowRows | Sheet.Machine) {
+  const host = try WorkflowsScreenHost
+  if (scope === "" || !watch.loaded || watch.runId === 0 || !(try host.showing()) || !(try host.uncovered())
+    || (try host.owner()) !== scope || !(try (try WorkflowRows).sameOwner(scope, watch.owner))) return false
+  return matchesWatch(try (try Sheet.Machine).get(), watch)
+}
+
+effect function singleOffer(device: WorkflowApprovalDevice.Shape, run: WorkflowRun, current: boolean!!): (WorkflowDeviceOffer | undefined)!! {
+  if (run.finished || !(try current)) return undefined
+  const offered = try device.offers(run.id, current)
+  return offered.length === 1 && (try current) ? offered[0] : undefined
+}
+
+effect function authorizedDevice(run: WorkflowRun, offer: WorkflowDeviceOffer, current: boolean!!): boolean!!WorkflowsScreenHost {
+  if (!(try current)) return false
   const workflow = workflowClient((try WorkflowsScreenHost).request)
   const approval = workflow.approvals(run) catch () => undefined
   if (!approval || approval.finished || approval.cancellationRequested ||
-    !approval.approvals.some((one) => one.status === "approved" && one.supported && one.nodeId === offer.binding.stepId)) return false
+    !approval.approvals.some((one) => one.status === "approved" && one.supported && one.nodeId === offer.binding.stepId) ||
+    !(try current)) return false
   const review = workflow.phoneReview(run) catch () => undefined
   const now = try Clock.currentTimeMillis
-  return review !== undefined && now < offer.expiresAt && (try workflowOperationAdmitted(review, offer.binding, offer.target, offer.operation, now))
+  return review !== undefined && now < offer.expiresAt &&
+    (try workflowOperationAdmitted(review, offer.binding, offer.target, offer.operation, now)) && (try current)
 }
 
 effect function deviceDetail(offer: WorkflowDeviceOffer, current: boolean!!): (readonly string[] | undefined)!!WorkflowApprovalDevice {
@@ -157,25 +170,39 @@ effect function deviceDetail(offer: WorkflowDeviceOffer, current: boolean!!): (r
   }
 }
 
-effect function scanDeviceOffer(owner: number, runNumber: number, run: WorkflowRun): void!!ApprovalsNeeds {
+effect function scanDeviceOffer(watch: ApprovalsWatch, run: WorkflowRun, current: boolean!!): void!!ApprovalsNeeds {
   const pending = try WorkflowPendingApproval
   const machine = try Model.Machine
   if ((try machine.get()).device.phase === "DeviceSending") return
-  const scope = try (try WorkflowsScreenHost).owner()
-  const current = Effect.provideContext(activeRun(owner, runNumber, scope), try Effect.context<ApprovalsNeeds>())
-  const offered = run.finished || !(try current) ? [] : try (try WorkflowApprovalDevice).offers(run.id, current)
+  const device = try WorkflowApprovalDevice
+  const offer = try singleOffer(device, run, current)
+  const authorized = offer !== undefined && (try authorizedDevice(run, offer, current))
+  if (!(try current)) return
   const previous = try pending.device()
-  const present = offered[0]
-  if (previous !== undefined && previous.runNumber === runNumber && present !== undefined && sameWorkflowOffer(previous.offer, present)) return
+  const state = try machine.get()
+  if (state.device.phase === "DeviceSending") return
+  if (authorized && previous?.runNumber === watch.runId && previous.number === state.device.number && state.device.phase === "DeviceShown" &&
+    sameWorkflowOffer(previous.offer, offer)) return
   if (previous !== undefined) {
-    try ignore(machine.send({ type: "retireDevice", number: previous.number }))
-    try pending.clearDevice()
+    try ignore(machine.send({ type: "retireDevice", number: previous.number }, (live) => live.owner === watch.owner && live.device.phase !== "DeviceSending"))
+    const live = (try machine.get()).device
+    if (live.number !== previous.number || live.phase === "DeviceIdle") try pending.clearDevice(previous.number)
   }
-  if (offered.length !== 1 || present === undefined || !(try authorizedDevice(run, present)) || !(try current)) return
-  const detail = try deviceDetail(present, current)
+  if (!authorized || !(try current)) return
+  const detail = try deviceDetail(offer, current)
   if (detail === undefined || !(try current)) return
-  const kept = try pending.presentDevice({ runNumber, owner, run, offer: present, detail })
-  try ignore(machine.send({ type: "presentDevice", number: kept.number, runNumber, until: present.expiresAt, now: 0 }))
+  const confirmed = try singleOffer(device, run, current)
+  if (confirmed === undefined || !sameWorkflowOffer(offer, confirmed)) return
+  const admit = effect (number: number) => {
+    const now = try Clock.currentTimeMillis
+    if (!(try current)) return false
+    const moved = machine.send({ type: "presentDevice", number, runNumber: watch.runId, until: offer.expiresAt, now },
+      (live) => live.owner === watch.owner) catch () => undefined
+    if (moved === undefined || !(try current)) return false
+    const shown = (try machine.get()).device
+    return shown.number === number && shown.phase === "DeviceShown"
+  }
+  try pending.presentDevice({ runNumber: watch.runId, owner: watch.owner, run, offer, detail }, admit)
 }
 
 effect function decidedDevice(number: number, runNumber: number, approved: boolean): Event!!ApprovalsNeeds {
@@ -183,15 +210,24 @@ effect function decidedDevice(number: number, runNumber: number, approved: boole
   const pending = try WorkflowPendingApproval
   const shown = try pending.device()
   if (shown?.number !== number || shown.runNumber !== runNumber) return failed
+  const watch = approvalsWatchOf(try (try Sheet.Machine).get())
+  if (watch.owner !== shown.owner || watch.runId !== runNumber) return failed
   const context = try Effect.context<ApprovalsNeeds>()
   const scope = try (try WorkflowsScreenHost).owner()
-  const visible = Effect.provideContext(activeRun(shown.owner, runNumber, scope), context)
+  const visible = Effect.provideContext(activeRun(watch, scope), context)
   const current = effect {
-    return (try visible) && (!approved || shown.offer.operation.type !== "speak_text" || (try pending.speakingAllowed(number)))
+    return (try visible) && (try pending.device())?.number === number &&
+      (!approved || shown.offer.operation.type !== "speak_text" || (try pending.speakingAllowed(number)))
   }
-  const authorized = Effect.provideContext(authorizedDevice(shown.run, shown.offer), context)
+  const device = try WorkflowApprovalDevice
+  const authorized = Effect.provideContext(effect {
+    const live = try singleOffer(device, shown.run, current)
+    if (live === undefined || !sameWorkflowOffer(shown.offer, live) || !(try authorizedDevice(shown.run, live, current))) return false
+    const confirmed = try singleOffer(device, shown.run, current)
+    return confirmed !== undefined && sameWorkflowOffer(live, confirmed)
+  }, context)
   if (!(try current) || !(try authorized) || !(try current)) return failed
-  return { ...failed, acknowledged: try (try WorkflowApprovalDevice).decide(shown.offer, approved, current, authorized) }
+  return { ...failed, acknowledged: try device.decide(shown.offer, approved, current, authorized) }
 }
 
 export effect function stopReviewedWorkflowSpeech(number: number, owner: number, run: number): void!!(WorkflowPendingApproval | WorkflowApprovalDevice | Model.Machine) {
@@ -296,6 +332,8 @@ export function approvalsWatchOf(state: Sheet.Sheet): ApprovalsWatch {
 
 export effect function watchApprovals(watch: ApprovalsWatch): void!!ApprovalsFollowNeeds {
   const { owner, runId, loaded } = watch
+  const sheet = try Sheet.Machine
+  if (!matchesWatch(try sheet.get(), watch)) return
   const approvals = try Model.Machine
   const pending = try WorkflowPendingApproval
   const state = try approvals.get()
@@ -306,14 +344,18 @@ export effect function watchApprovals(watch: ApprovalsWatch): void!!ApprovalsFol
   if (runId !== state.runId) try ignore(approvals.send({ type: "closeApproval" }))
   if (state.device.runNumber !== 0 && state.device.runNumber !== runId) {
     try ignore(approvals.send({ type: "retireDevice", number: state.device.number }))
-    try pending.clearDevice()
+    try pending.clearDevice(state.device.number)
   }
   if (runId === 0 || !loaded) return
   const list = try (try Listing.Machine).get()
   if (list.owner !== owner || list.place.tag !== "ListingDetail") return
   const open = (try (try WorkflowHistory).view(owner, list.place.row)).opened
   if (open?.number !== runId) return
-  try scanDeviceOffer(owner, runId, open.raw)
+  const scope = try (try WorkflowsScreenHost).owner()
+  const current = Effect.provideContext(activeRun(watch, scope), try Effect.context<ApprovalsFollowNeeds>())
+  if (!(try current)) return
+  try scanDeviceOffer(watch, open.raw, current)
+  if (!(try current)) return
   const approval = open.approvals.find((one) => one.status === "pending" && one.expiresAt !== undefined)
   if (approval?.expiresAt === undefined) {
     if (open.raw.finished && state.runId === runId) try ignore(approvals.send({ type: "runEnded", runId }))
@@ -340,9 +382,21 @@ export effect function followApprovalTap(tap: ApprovalTap): void!!(ApprovalsNeed
   if (tap.opened !== "Ready" || tap.owner <= 0 || tap.runId <= 0) return
   const exact = try (try WorkflowPendingApproval).get()
   if (exact?.owner !== tap.owner || exact.number !== tap.digest || exact.runId !== tap.runId) return
+  const host = try WorkflowsScreenHost
+  const rows = try WorkflowRows
+  const scope = try host.owner()
+  if (scope === "" || !(try rows.sameOwner(scope, tap.owner))) return
   const listing = try Listing.Machine
   const listState = try listing.get()
-  const row = listState.owner === tap.owner ? (try (try WorkflowRows).view(tap.owner)).rows.find((item) => item.kind === "Routine" && item.id === exact.run.workflowId) : undefined
-  if (row !== undefined && Listing.canOpenRow(listState, row.number)) try ignore(listing.send({ type: "openRow", row: row.number }))
-  if (try (try WorkflowsScreenHost).showing()) try (try WorkflowApprovalDevice).settleTap(exact.approval)
+  const row = listState.owner === tap.owner ? (try rows.view(tap.owner)).rows.find((item) => item.kind === "Routine" && item.id === exact.run.workflowId) : undefined
+  if (row === undefined) return
+  if (Listing.canOpenRow(listState, row.number)) try ignore(listing.send({ type: "openRow", row: row.number }))
+  const current = try listing.get()
+  const shown = try (try Sheet.Machine).get()
+  if (current.owner !== tap.owner || current.place.tag !== "ListingDetail" || current.place.row !== row.number ||
+    shown.owner !== tap.owner || shown.runId !== tap.runId || shown.output.status !== "Loaded" || !(try host.showing())) return
+  const approval = try (try Model.Machine).get()
+  const live = approvalTapOf(approval)
+  if (approval.sheet && live.opened === "Ready" && live.owner === tap.owner && live.runId === tap.runId && live.digest === tap.digest &&
+    (try host.owner()) === scope && (try rows.sameOwner(scope, tap.owner))) try (try WorkflowApprovalDevice).settleTap(exact.approval)
 }
