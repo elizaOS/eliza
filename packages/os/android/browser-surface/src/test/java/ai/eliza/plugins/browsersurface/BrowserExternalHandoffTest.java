@@ -71,6 +71,7 @@ public final class BrowserExternalHandoffTest {
   private static final class Host extends BrowserTabHostPlugin {
     final AppCompatActivity activity;
     final java.util.List<String> notices = new java.util.ArrayList<>();
+    final java.util.List<JSObject> findReplies = new java.util.ArrayList<>();
     @Override public android.content.Context getContext() { return activity; }
     @Override public androidx.appcompat.app.AppCompatActivity getActivity() { return activity; }
     final BrowserTabHostConfig config;
@@ -81,6 +82,7 @@ public final class BrowserExternalHandoffTest {
     @Override protected BrowserBookmarkStore openBookmarkStore(android.content.Context context) { throw new AssertionError("Handoff opens no bookmark store"); }
     @Override protected BrowserSessionStore openSessionStore(android.content.Context context) { throw new AssertionError("Handoff opens no session store"); }
     @Override protected void notifyListeners(String event, com.getcapacitor.JSObject value) {
+      if ("findResult".equals(event)) findReplies.add(value);
       if ("notice".equals(event) && value != null) {
         String message = value.getString("message");
         if (message != null && !message.isEmpty()) notices.add(message);
@@ -140,6 +142,43 @@ public final class BrowserExternalHandoffTest {
       assertEquals(Boolean.TRUE, ReflectionHelpers.getField(tab, "loading"));
     } finally { web.destroy(); }
   }
+  // spec/browser/screen/address.md, "Only the answer to the latest search counts"
+  @Test public void findRepliesKeepTheSearchActiveWhenAndroidIssuedThem() throws Exception {
+    Host host = new Host();
+    Object tab = tab(host);
+    WebView web = ReflectionHelpers.getField(tab, "web");
+    try {
+      ReflectionHelpers.setField(host, "session", "loading-session");
+      ReflectionHelpers.setField(tab, "navigation", 2L);
+      ReflectionHelpers.setField(tab, "committed", true);
+      java.lang.reflect.Method found = BrowserTabHostPlugin.class.getDeclaredMethod(
+          "findResult", tab.getClass(), int.class, int.class, boolean.class);
+      found.setAccessible(true);
+
+      LoadingCall first = new LoadingCall("find", new JSObject().put("query", "cats").put("navigation", "2").put("ticket", 41));
+      host.find(first);
+      assertNotNull(first.reply);
+      found.invoke(host, tab, 0, 3, true);
+      JSObject queued = host.findReplies.get(0);
+
+      LoadingCall stale = new LoadingCall("find", new JSObject().put("query", "dogs").put("navigation", "1").put("ticket", 42));
+      host.find(stale);
+      assertTrue(stale.refused);
+      LoadingCall current = new LoadingCall("find", new JSObject().put("query", "dogs").put("navigation", "2").put("ticket", 42));
+      host.find(current);
+      assertNotNull(current.reply);
+      found.invoke(host, tab, 0, 2, true);
+      assertEquals(41L, queued.getLong("ticket"));
+      assertEquals("2", queued.getString("navigation"));
+      assertEquals(42L, host.findReplies.get(1).getLong("ticket"));
+
+      host.clearFind(new LoadingCall("clearFind", new JSObject()));
+      assertTrue(host.findReplies.get(2).getBoolean("cleared"));
+      found.invoke(host, tab, 0, 2, true);
+      assertEquals(3, host.findReplies.size());
+    } finally { web.destroy(); }
+  }
+
   @Implements(value = WebViewFeature.class, isInAndroidSdk = false)
   public static final class SiteStorage {
     private static int attempts;

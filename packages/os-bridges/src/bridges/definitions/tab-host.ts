@@ -40,6 +40,7 @@ export interface BrowserTabNotice extends BrowserTabEvent {
 
 export interface BrowserFindResult extends BrowserTabEvent {
   readonly navigation?: string;
+  readonly ticket?: number;
   readonly cleared?: boolean;
   readonly index?: number;
   readonly count?: number;
@@ -104,7 +105,7 @@ export interface BrowserTabHostPlugin {
   command(options: { session: string; id: string; command: BrowserTabCommand; navigation?: string }): Promise<BrowserTabState>;
   present(options: BrowserTabPresentation): Promise<void>;
   close(options: { session: string; id: string }): Promise<void>;
-  find(options: { session: string; id: string; query: string }): Promise<BrowserTabState>;
+  find(options: { session: string; id: string; query: string; ticket?: number; navigation?: string }): Promise<BrowserTabState>;
   findNext(options: { session: string; id: string; forward?: boolean }): Promise<BrowserTabState>;
   clearFind(options: { session: string; id: string }): Promise<BrowserTabState>;
   bookmarks(options: { session: string }): Promise<BrowserBookmarkList>;
@@ -159,7 +160,7 @@ export interface BrowserTabSelection {
 
 export type BrowserFindOutcome =
   | { readonly cleared: true }
-  | { readonly cleared: false; readonly count: number; readonly index: number; readonly done: boolean };
+  | { readonly cleared: false; readonly ticket: number; readonly count: number; readonly index: number; readonly done: boolean };
 
 export interface BrowserTabSessionOptions {
   readonly session?: string;

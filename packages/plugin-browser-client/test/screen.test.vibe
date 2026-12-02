@@ -37,6 +37,7 @@ module native {
     beforeTerminal?: (address: string) => Promise<void> | undefined
     beforeNavigateReply?: (address: string) => Promise<void> | undefined
     beforeStop?: () => Promise<void>
+    holdFindReply?: boolean
   }
 
   /** @throws {never} */
@@ -45,6 +46,7 @@ module native {
     const sequences = new Map<string, number>()
     const navigations = new Map<string, string>()
     const normalTabs = new Set<string>()
+    const findTickets = new Map<string, number>()
     let navigation = 0
     let boundSession: string | undefined
     const emit = (event: string, raw: unknown) => {
@@ -63,7 +65,9 @@ module native {
     const note = (method: string, options: unknown) => { native.asked.push({ method, options }) }
     const echo = (options: { session: string; id: string }) => ({ session: options.session, id: options.id, sequence: 0 })
     const found = (options: { session: string; id: string }, index: number) => {
-      void Promise.resolve().then(() => emit("findResult", { session: options.session, id: options.id, navigation: navigations.get(options.id), count: 3, index, done: true }))
+      const { session, id } = options
+      const result = { session, id, navigation: navigations.get(id), ticket: findTickets.get(id), count: 3, index, done: true }
+      if (!native.holdFindReply) void Promise.resolve().then(() => emit("findResult", result))
       return echo(options)
     }
     return {
@@ -103,8 +107,12 @@ module native {
       },
       async present(options: unknown) { note("present", options) },
       async close(options: { id: string }) { note("close", options); normalTabs.delete(options.id) },
-      async find(options: { session: string; id: string }) { note("find", options); return found(options, 1) },
-      async findNext(options: { session: string; id: string }) { note("findNext", options); return found(options, 2) },
+      async find(options: { session: string; id: string; ticket?: number }) {
+        note("find", options)
+        if (options.ticket !== undefined) findTickets.set(options.id, options.ticket)
+        return found(options, 1)
+      },
+      async findNext(options: { session: string; id: string; forward?: boolean }) { note("findNext", options); return found(options, options.forward === false ? 1 : 2) },
       async clearFind(options: { session: string; id: string }) { note("clearFind", options); return echo(options) },
       async bookmarks() {
         const failure = native.bookmarkReadFailures.shift()
@@ -594,7 +602,7 @@ it.live(`Open a native pop-up under its opener and close one that cannot fit (sp
   }
 }, 30_000)
 
-it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
+it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/address.md, "Only the answer to the latest search counts"; spec/browser/screen/address.md, "Next and previous move between the matches there are"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
   const device = deviceOf()
   provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
     const first = (try until((s) => s.hydrated)).selected
@@ -615,6 +623,24 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
     try checked(try tellPage(first, { type: "typeFind", empty: false }), true)
     const found = try reached((try (try BrowserPages).of(first)).changes, (page) => page.matches === 3)
     try checked([found.position, calls(device, "find").map((options) => (options as { query: string }).query)], [1, ["cats"]])
+    const findPage = try (try BrowserPages).of(first)
+    try checked(try tellPage(first, { type: "findNext", forward: true }), true)
+    try reached(findPage.changes, (page) => page.position === 2)
+    try checked(try tellPage(first, { type: "findNext", forward: false }), true)
+    try reached(findPage.changes, (page) => page.position === 1)
+    const findHost = try BrowserTabHost
+    device.holdFindReply = true
+    try (try BrowserPages).seek(first, "dogs")
+    try checked(try tellPage(first, { type: "typeFind", empty: false }), true)
+    try eventually(() => calls(device, "find").length === 2)
+    const currentFind = (try pageOf(first)).find.ticket
+    const findBinding = { session: findHost.session.session, id, navigation: findHost.session.info(id)?.navigation, done: true }
+    try sync(() => {
+      device.emit("findResult", { ...findBinding, ticket: found.find.ticket, count: 3, index: 2 })
+      device.emit("findResult", { ...findBinding, ticket: currentFind, count: 2, index: 1 })
+    })
+    const latest = try reached(findPage.changes, (page) => page.find.status === "Loaded")
+    try checked([latest.matches, latest.position], [2, 1])
     device.restage({ ...device.stage, raised: true })
     try eventually(() => JSON.stringify(presented(device)?.hostRects) === JSON.stringify([{ ...place, cornerRadius: 0 }]))
     try checked(try tellPage(first, { type: "closeFind" }), true)
