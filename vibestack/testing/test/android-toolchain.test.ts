@@ -8,7 +8,8 @@ import fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { readSpecs } from "../../parse.ts";
-import { testInputs, testReceipt } from "../../util.ts";
+import { exec } from "../../run.ts";
+import { packageManager, testInputs, testReceipt } from "../../util.ts";
 import { tests } from "../check.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -97,6 +98,11 @@ it.skipIf(selected.kind === "missing")('Runs the Android journey (${cited})', ()
 `);
       const specs = readSpecs(root, undefined, "os").filter((spec) => spec.name === "os__update__updater");
       const stage = () => tests(dir, "", specs, (_, run) => run());
+      const runPackage = async () => {
+        const { SPEC_TESTS: _, ...env } = process.env;
+        const result = await exec(packageManager(dir).name, ["run", "test"], dir, env);
+        expect([result.status, result.stopped], result.stdout + result.stderr).toEqual([0, undefined]);
+      };
       // Absent: with no SDK anywhere the OS tests look, they skip the Android journeys, and their result is keyed to
       // that absence, so it stays reusable here and no equipped run reuses it.
       const absent = testInputs(dir);
@@ -105,6 +111,8 @@ it.skipIf(selected.kind === "missing")('Runs the Android journey (${cited})', ()
       const portable = (await stage()).at(-1);
       expect(portable?.slice(0, 3), portable?.[3]).toEqual([true, "tests", "pass"]);
       const receipt = testReceipt(dir);
+      expect(fs.existsSync(receipt)).toBe(false);
+      await runPackage();
       expect(JSON.parse(fs.readFileSync(receipt, "utf8"))).toEqual({ fingerprint: absent });
       expect((await stage()).at(-1)?.[2]).toBe("pass: the test runner recorded success for these inputs");
       process.env.CI = "true";
@@ -125,7 +133,10 @@ it.skipIf(selected.kind === "missing")('Runs the Android journey (${cited})', ()
       expect(testInputs(dir)).toBe(cold);
       const equipped = (await stage()).at(-1);
       expect(equipped?.slice(0, 3), equipped?.[3]).toEqual([true, "tests", "pass"]);
+      expect(fs.existsSync(receipt)).toBe(false);
+      await runPackage();
       expect(JSON.parse(fs.readFileSync(receipt, "utf8"))).toEqual({ fingerprint: cold });
+      expect((await stage()).at(-1)?.[2]).toBe("pass: the test runner recorded success for these inputs");
       fs.chmodSync(apksigner, 0o644);
       const unrunnable = (await stage()).at(-1);
       expect(unrunnable?.slice(0, 3), unrunnable?.[3]).toEqual([false, "tests", "fail"]);
