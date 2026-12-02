@@ -541,13 +541,27 @@ asked on a turn whose message is a direct request for its family
 Files directly keeps every other family's card). A Browser open (`browser_navigate`)
 grounded as asked carries it too on a request that negotiated
 `browser.open-direct.v1`, the phone that opens an address the owner's whole
-message asked for at once ([Browser](../../browser/control.md)); that
-capability binds no other operation. Opening the Phone keypad, opening one
+message asked for at once ([Browser](../../browser/control.md)), as does
+any other Browser control grounded as asked but a tab close, which always
+waits for its review; that
+capability binds no operation of another family. Opening the Phone keypad, opening one
 person's Messages conversation, and opening Contacts' new-contact form or
 Calendar's new-event form filled in, are screens the owner finishes
 themselves: the keypad never dials, the conversation sends only on the
 owner's own Send, and a form saves only on the owner's own Save, so one grounded as asked carries the message on any live turn,
-whatever its mode, and the phone opens it at once with no card. Any other
+whatever its mode, and the phone opens it at once with no card. A read of
+the owner's recent Messages conversations or of the phone's recent calls
+([telephony](./telephony.md))
+grounded as asked carries the message on any live turn too: it changes
+nothing on the phone, and its result goes only to the owner's own agent, to
+answer the message that asked. So do a read of the events of the days the
+owner asked about from the phone's calendar, and the search for the event
+the owner asked to change there, which opens that event's edit form filled
+with the change for the owner to save ([Calendar](../../calendar/reviewedReads.md)).
+A change of a volume, the appearance or the text size
+([system controls](./operations.md)) grounded as asked carries the message
+on any live turn as well: the phone changes only its own setting, the owner
+undoes it by asking again, and its result is the phone's own readback. Any other
 proposal carries none, so the phone
 never runs it without its card, whatever the operation and the owner's
 [direct-request preference](./execution.md); its origin is still the

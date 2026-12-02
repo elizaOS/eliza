@@ -54,6 +54,11 @@ pure def busy(s: AgentTelegram): bool = s.attempt.outcome == O::Sent or s.readba
 
 ### The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown
 
+While the account is signed out the actions read and propose nothing. One
+asked for then tells the owner that Telegram is not signed in on the
+phone, or that Telegram is not set up on it, so the owner hears why and
+what to do instead of only that it could not be done.
+
 ```quint
 pure def offered(s: AgentTelegram): bool = s.signedIn
 
@@ -65,6 +70,14 @@ pure def sessionChanged(s: AgentTelegram, signedIn: bool, by: Actor): AgentTeleg
 ```
 
 ### A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing
+
+The list of chats names, for each chat, its unread and mention counts and
+when and by whom its newest message was sent, so the agent can say who
+wrote today; it carries no message text, which only a read or a search of
+a chat does. A chat is named by its title, its `@username`, a
+phone number or its peer key; a bare word is matched against the owner's
+chats only and never looked up as a username, and when it matches none the
+owner is told to say a username with `@`.
 
 ```quint
 pure def canRunRead(s: AgentTelegram, tool: ReadTool, chat: str, limit: int, query: str, by: Actor): bool =

@@ -5,10 +5,12 @@ import { agentGmailClient, observeManagedReadGrant } from "./cloud.vibe"
 
 export const inboxAccessProviderName = "INBOX_ACCESS"
 
+const bodiesShared = " A mailbox read lists senders, subjects, times and unread marks, never an email's text: summarize or quote an email only from one the owner shared from Inbox or that this turn's screen context shows, and otherwise say it must be open in Inbox and shared first."
+
 const tierText = {
   none: "Gmail is not connected with read access; reading mail needs connecting Gmail in Inbox first.",
-  readonly: "Gmail is connected with read access. Sending and mailbox changes are made by the owner in Inbox.",
-  modify: "Gmail is connected with read and change access. Sending and mailbox changes are still reviewed and confirmed by the owner in Inbox.",
+  readonly: "Gmail is connected with read access. Sending and mailbox changes are made by the owner in Inbox." + bodiesShared,
+  modify: "Gmail is connected with read and change access. Sending and mailbox changes are still reviewed and confirmed by the owner in Inbox." + bodiesShared,
 } as const satisfies Record<GmailGrantTier, string>
 
 export effect function inboxAccess(runtime: IAgentRuntime): ProviderResult!! {

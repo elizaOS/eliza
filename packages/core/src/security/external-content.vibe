@@ -49,6 +49,7 @@ export type ExternalContentSource =
   | "web_search"
   | "web_fetch"
   | "browser_page"
+  | "device_screen"
   | "unknown"
 
 const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
@@ -59,6 +60,7 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
   web_search: "Web Search",
   web_fetch: "Web Fetch",
   browser_page: "Browser page open on the owner's phone",
+  device_screen: "Screen of the owner's phone",
   unknown: "External",
 }
 

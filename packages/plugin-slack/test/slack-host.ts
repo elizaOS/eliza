@@ -112,8 +112,12 @@ export async function act(actions: readonly Action[], name: string, runtime: IAg
   return action.handler(runtime, ownerTurn, undefined, { parameters } as never);
 }
 
+/** The actions that act for the owner now: each asked for a workspace that does not exist, which only an action with no workspace connected refuses as not connected. */
 export async function offered(actions: readonly Action[], runtime: IAgentRuntime): Promise<string[]> {
   const names: string[] = [];
-  for (const action of actions) if (await action.validate(runtime, ownerTurn)) names.push(action.name);
+  for (const action of actions) {
+    const answer = await act(actions, action.name, runtime, { limit: 1, workspace: "no-such-workspace", query: "none", text: "none" });
+    if (answer?.data?.refusal !== "not-connected") names.push(action.name);
+  }
   return names.sort();
 }

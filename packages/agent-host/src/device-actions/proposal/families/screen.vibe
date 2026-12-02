@@ -1,0 +1,105 @@
+// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/conversation/turnContext.md, "A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"
+import type { ActionParameterSchema } from "@elizaos/core"
+import { meets } from "../../../../gen/agent__deviceActions__capabilities.effect.vibe"
+import { operationNeed } from "../../../../gen/agent__deviceActions__operations.effect.vibe"
+import { chooseScreenControl, readTurnContext, screenControlRun, type CheckedOperation, type DeviceOperation, type DeviceOperationType, type ScreenControl } from "@elizaos/agent"
+import type { DeviceProposalFamily, DeviceTurn, Grounding, MessageAvailability, NegotiatedDevice, ProposalForm } from "../family.vibe"
+
+type ScreenOperation = Extract<DeviceOperation, { readonly type: "screen_press" | "screen_fill" }>
+
+const screenGuidance = "screen_press presses, and screen_fill types into, one control of the view in front of the owner's phone, named by its exact label from the screen description sent with the owner's latest message. Use them for what that description lists (a button, toggle, tab, option, link or field) when no more specific operation or action does what the owner asked; prefer the specific one (a call, a text, an event, a note, VIEWS navigation) whenever it exists, except when the owner's words name a control or field the description lists (press, tap or toggle it; set, type or fill it): then act on that control. Never name a control the description does not list. A toggle, tab or option whose value already says what the owner wants needs no press: say so. screen_fill replaces what the field holds and never submits: a send, save or search control is its own screen_press, proposed after the fill in the same reply. A control marked outward or destructive runs only after the owner approves its card on the phone, so when the owner asks for one, propose it at once: that card is the confirmation, and asking in chat first only adds a step. The phone acts right after your reply: never claim what a press showed or changed."
+
+function branch(type: DeviceOperationType, required: readonly string[], properties: Readonly<Record<string, ActionParameterSchema>>): ActionParameterSchema {
+  return { type: "object", additionalProperties: false, required: ["type", ...required], properties: { type: { type: "string", enum: [type] }, ...properties } }
+}
+
+const label: ActionParameterSchema = { type: "string", description: "Exact label of one control in the screen description (1-120 chars)" }
+
+function offered(device: NegotiatedDevice): boolean {
+  return meets(device.negotiation, operationNeed("ScreenPress", false))
+}
+
+function screenOf(turn: DeviceTurn) {
+  return readTurnContext(turn.message).screen
+}
+
+const described: MessageAvailability = {
+  unavailable: "the phone sent no description of the screen with this message",
+  servedBy: "tell the owner you cannot see or press this screen's controls, or use a more specific operation",
+  available: (turn) => screenOf(turn) !== undefined,
+}
+
+const forms: readonly ProposalForm[] = [
+  { types: ["screen_press"], guidance: [screenGuidance], offered, now: described, schema: branch("screen_press", ["label"], { label }) },
+  {
+    types: ["screen_fill"], guidance: [screenGuidance], offered, now: described,
+    schema: branch("screen_fill", ["label", "value"], { label, value: { type: "string", description: "Text the field holds afterwards (<=4000 chars)" } }),
+  },
+]
+
+function named(controls: readonly ScreenControl[]): string {
+  return controls.map(({ role, label: name, value }) => `${role} ${JSON.stringify(name)}${value === undefined ? "" : ` (value ${JSON.stringify(value)})`}`).join(", ")
+}
+
+function ground(operation: ScreenOperation, turn: DeviceTurn): Grounding {
+  const screen = screenOf(turn)
+  const fill = operation.type === "screen_fill"
+  const kind = fill ? "field" : "control"
+  if (screen === undefined || turn.ownerText.trim() === "") {
+    return {
+      kind: "Refused", code: "SCREEN_NOT_DESCRIBED",
+      forModel: "The owner's message carries no description of the screen, or no words of the owner's. No device proposal was created, and nothing was pressed or filled.",
+      forOwner: "I can't see that screen's controls from here.",
+    }
+  }
+  const choice = chooseScreenControl(screen.controls, operation.label, fill)
+  switch (choice.kind) {
+    case "none": return {
+      kind: "Coached", code: "SCREEN_CONTROL_NOT_FOUND",
+      forModel: `No ${kind} labeled ${JSON.stringify(operation.label)} is on the owner's screen. ${choice.nearest.length === 0 ? `The screen description lists every ${kind} there is.` : `Closest: ${named(choice.nearest)}.`} No device proposal was created, and nothing was pressed or filled. Name a ${kind} exactly as the screen description lists it, use a more specific operation, or tell the owner you cannot see it on this screen.`,
+    }
+    case "several": return {
+      kind: "Coached", code: "SCREEN_CONTROL_AMBIGUOUS",
+      forModel: `${JSON.stringify(operation.label)} could mean several controls on the owner's screen: ${named(choice.candidates)}. No device proposal was created, and nothing was pressed or filled. Name one by its whole label, or ask the owner which one they mean.`,
+    }
+    case "one": {
+      const exact = { ...operation, label: choice.control.label }
+      switch (screenControlRun(choice.control, false)) {
+        case "ControlRunsNow": return { kind: "Grounded", operation: exact, grounding: "GroundedOnScreen" }
+        case "ControlNeedsReview": return { kind: "Grounded", operation: exact, grounding: "GroundedForReview" }
+        case "ControlNotRun": return {
+          kind: "Refused", code: "SCREEN_CONTROL_DISABLED",
+          forModel: `${JSON.stringify(choice.control.label)} is disabled on the owner's screen now. No device proposal was created, and nothing was pressed or filled. Tell the owner it is not available on this screen right now.`,
+          forOwner: `“${choice.control.label}” isn't available on this screen right now.`,
+        }
+      }
+    }
+  }
+}
+
+function told(operation: ScreenOperation): string {
+  return operation.type === "screen_fill" ? `fills “${operation.label}”` : `presses “${operation.label}”`
+}
+
+export const screenFamily: DeviceProposalFamily = {
+  name: "screen",
+  types: ["screen_press", "screen_fill"],
+  forms,
+  guidance: () => [],
+  ground: (proposed: CheckedOperation, turn: DeviceTurn) => {
+    const operation = proposed.operation
+    return succeed<Grounding>(operation.type === "screen_press" || operation.type === "screen_fill" ? ground(operation, turn) : {
+      kind: "Refused", code: "DEVICE_FAMILY_UNOFFERED", forModel: "This is not a screen operation. No device proposal was created.", forOwner: "I can't do that on your phone yet.",
+    })
+  },
+  proposedText: (operation, { direct }) => {
+    if (operation.type !== "screen_press" && operation.type !== "screen_fill") return undefined
+    return direct ? {
+      forModel: `The requesting phone ${told(operation)} in the view in front right after this reply, with no review card. It has not happened yet: say you are doing it, and never claim what it showed or changed.`,
+    } : {
+      forModel: `The control is consequential, so the owner reviews a card on the phone before the phone ${told(operation)}. Nothing was pressed or filled. Do not report it as done.`,
+      forOwner: operation.type === "screen_fill" ? `Review filling “${operation.label}” on your phone.` : `Review pressing “${operation.label}” on your phone.`,
+    }
+  },
+  settledText: () => undefined,
+}

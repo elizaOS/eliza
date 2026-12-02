@@ -3,7 +3,7 @@
 The cloud answers a signed-in device's maps requests: geocoding, place search
 and details, routes, and raster tiles with their copyright text. One provider
 serves a deployment, `google`, `osm` or `none`, named by the profile of
-[the deployment](../deployment.md), with no fallback. Each paid request runs
+[the deployment](../deployment.md), with no fallback. Each metered request runs
 over one hold of [metering](../shared/metering.md) and is settled once; maps
 has no unit allowance, bucket or receipt of its own. The device side is
 [the maps cloud connection](../../maps/cloudConnection.md). Sources are
@@ -36,7 +36,8 @@ hold, through `M::markDispatched`) and, for a dispatched request,
 
 > As an account owner, I want each maps request answered once and paid for
 > once, at what the provider billed when that is known and at its quote when
-> the reply was lost, so that a repeated request never costs me twice.
+> the reply was lost. Where Maps is included in my plan, the deployment pays
+> for it so I can use it without an allowance or credits.
 
 ### A deployment answers capabilities always, and any other operation only when its provider serves it
 
@@ -266,6 +267,24 @@ pure def lawAnUndispatchedRequestIsChargedNothing(lane: M::FundingLane, quote: M
   val held = M::reserve(M::initial, mapsHoldKey("c1", "r1"), quote, lane, allowanceAvailable, creditAvailable, 0)
   val ended = applySettlement(held, settlementOf(false, reply, quote, observed), creditFree)
   M::fundable(lane, quote, allowanceAvailable, creditAvailable) implies (ended.phase == M::Released and ended.charged == 0)
+}
+```
+
+### Maps included with a valid plan costs the account nothing
+
+A configured maps provider with `funding: "included"` uses the deployment's
+funding for every readable plan under [billing](../billing/entitlements.md),
+with no hold on account allowance or credits. The request still requires a
+live credential of an active account and is subject to the same service and
+provider limits. It settles the provider cost once against the deployment.
+Without that profile field, Maps uses its regular account funding lane.
+
+```quint
+pure def lawIncludedMapsNeedsNoAllowanceOrCredits(quote: Micros, reply: MapsOutcome, observed: Micros): bool = {
+  val key = mapsHoldKey("c1", "r1")
+  val hold = M::reserve(M::initial, key, quote, M::SponsoredMaps, 0, 0, 0)
+  val closed = applySettlement(M::markDispatched(hold, 0), settlementOf(true, reply, quote, observed), 0)
+  quote >= 0 implies (M::canReserve(M::initial, key, quote, M::SponsoredMaps, 0, 0, 0) and hold.fromCredits == 0 and hold.fromAllowance == 0 and closed.sponsored and M::creditCharge(closed) == 0 and M::allowanceCharge(closed) == 0)
 }
 ```
 

@@ -22,6 +22,7 @@ export {
   capabilityNamesOf, deviceOperationTypes, DeviceReceipt as DeviceReceiptSchema, mayRunDirectly, notDispatchedCode, operationOf, readOperation, readResult, receiptOutcome, validate,
   type CheckedOperation, type Classification, type DeviceOperation, type DeviceOperationType, type DeviceReceipt as DeviceOperationReceipt, type Evidence, type OperationResultOf, type ReceiptVerdict,
   capabilitiesHeader, negotiation,
+  chooseScreenControl, screenControlRun, type ControlChoice,
   bindingHash, readLatestSender, type LatestSenderResult,
   latestSenderGuidance, latestSenderReply, latestSenderReplyFor,
 } from "./device-actions/operations.vibe"
@@ -29,6 +30,10 @@ export { offeredViewNames, openViewAllowed, readViewProfileChange, supportedView
 export { firstOfLocalDay } from "./device-actions/operation-schemas/device.schema.vibe"
 export { CalendarSource, day as localCalendarDay, MapsReadSelected } from "./device-actions/operation-schemas/personal.schema.vibe"
 export { opensConversation, smsComposeTarget, type SmsComposeOperation } from "./device-actions/operation-schemas/telephony.vibe"
+export {
+  PhoneStatus, phoneStatusKey, readPhoneStatus, systemTextSteps, systemThemes, systemVolumeSteps, systemVolumeStreams,
+  type SystemAppearanceResult, type SystemTextSizeResult, type SystemVolumeResult,
+} from "./device-actions/operation-schemas/system.vibe"
 export * from "./host/launch.schema.vibe"
 export * from "./access/routes.vibe"
 export {

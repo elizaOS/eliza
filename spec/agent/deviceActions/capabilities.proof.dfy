@@ -81,6 +81,8 @@ lemma lawTheVocabularyListsEveryCapability_ensures(c: Capability)
     case BrowserOpenDirectV1 => assert allCapabilities[50] == c;
     case FilesShownTargetV1 => assert allCapabilities[51] == c;
     case TelephonyViewsV1 => assert allCapabilities[52] == c;
+    case ContactsDraftV1 => assert allCapabilities[53] == c;
+    case CalendarDraftV1 => assert allCapabilities[54] == c;
   }
 }
 

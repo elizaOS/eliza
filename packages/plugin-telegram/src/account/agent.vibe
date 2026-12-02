@@ -179,8 +179,13 @@ const toldOwner = (text: string): Pick<ActionResult, "userFacingText" | "verifie
 
 const refused = (text: string, code: string): ActionResult => ({ success: false, text, ...toldOwner(text), data: { refusal: code } })
 
+function newestLine(chat: TelegramChat): string {
+  const newest = chat.lastMessage
+  return newest === undefined ? "" : `; newest message ${new Date(newest.date * 1000).toISOString()} from ${newest.out ? "Owner" : newest.fromName ?? chat.title}`
+}
+
 function chatLine(chat: TelegramChat): string {
-  return `${chat.title} [${chat.chat}] ${chat.kind}${chat.unread > 0 ? `, ${chat.unread} unread` : ""}${chat.mentions > 0 ? `, ${chat.mentions} mentions` : ""}${chat.canPost ? "" : ", read-only"}`
+  return `${chat.title} [${chat.chat}] ${chat.kind}${chat.unread > 0 ? `, ${chat.unread} unread` : ""}${chat.mentions > 0 ? `, ${chat.mentions} mentions` : ""}${chat.canPost ? "" : ", read-only"}${newestLine(chat)}`
 }
 
 function messageLine(message: TelegramMessage): string {
@@ -190,6 +195,7 @@ function messageLine(message: TelegramMessage): string {
 
 const peerKey = /^(?:user|chat|channel):[1-9][0-9]{0,15}$/
 const addressed = /^(?:@[A-Za-z][A-Za-z0-9_]{3,31}|\+?[0-9][0-9 ()-]{4,22})$/
+const bareUsername = /^[A-Za-z][A-Za-z0-9_]{3,31}$/
 
 export type Found = { readonly kind: "found"; readonly chat: TelegramChat | { readonly chat: string; readonly title: string; readonly canPost: boolean } } | { readonly kind: "none" } | { readonly kind: "several"; readonly titles: readonly string[] }
 
@@ -214,7 +220,8 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
 }
 
 function unavailableText(code: string): string {
-  if (code === "TELEGRAM_SIGNED_OUT") return "Telegram is not signed in. Sign in to Telegram on the phone, then ask again."
+  if (code === "TELEGRAM_SIGNED_OUT") return "Telegram is not signed in on this phone. Open Telegram on the phone and sign in there, then ask again."
+  if (code === "TELEGRAM_NOT_CONFIGURED") return "Telegram sign-in is not available on this phone, so there is no Telegram account to read or send from and nothing to connect, in Settings or anywhere else."
   if (code === "UNREACHABLE" || code === "TELEGRAM_FLOOD_WAIT") return "Telegram could not be reached right now. Try again shortly."
   return "Telegram refused that request."
 }
@@ -226,31 +233,37 @@ effect function findOrRefuse(account: TelegramAccount, name: string): ({ readonl
   const found = findChat(account, name) catch (failure) => ({ failed: failure.code })
   if ("failed" in found) return unavailable(found.failed)
   switch (found.kind) {
-    case "none": return refused(`No Telegram chat or person matches ${JSON.stringify(name)}.`, "no-chat")
+    case "none": return refused(`No Telegram chat or person matches ${JSON.stringify(name)}.${bareUsername.test(name) ? ` If that is a username, say it with @, as in @${name}.` : ""}`, "no-chat")
     case "several": return refused(`More than one Telegram chat matches ${JSON.stringify(name)}: ${found.titles.join(", ")}. Say which one.`, "several-chats")
     case "found": return found.chat
   }
 }
 
 const boundsText = `Say how many to read, from 1 to ${maxReadLimit}.`
+const reviewedInTelegram = "The review is in the owner's Telegram view: where a view can be shown, show Telegram now, so the owner sees it."
 
 export function telegramActions(account: TelegramAccount, agent: TelegramAgent): readonly Action[] {
-  const signedIn = async () => runPromise(account.signedIn())
   const common = {
     roleGate: { minRole: "OWNER" as const },
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
-    validate: signedIn,
+    validate: async () => true,
+  }
+  effect function signedOut(): (ActionResult | undefined)!! {
+    if (try account.signedIn()) return undefined
+    return unavailable(account.configured ? "TELEGRAM_SIGNED_OUT" : "TELEGRAM_NOT_CONFIGURED")
   }
   const listChats: Action = {
     ...common,
     name: telegramListChatsActionName,
-    description: "List the owner's Telegram chats with unread and mention counts, newest first; read-only. Filter: all, unread, personal, groups, channels or archived.",
+    description: "List the owner's Telegram chats, newest first, each with its unread and mention counts and when and by whom its newest message was sent: who wrote today, and what is unread; read-only. Filter: all, unread, personal, groups, channels or archived.",
     similes: ["LIST_TELEGRAM_CHATS", "TELEGRAM_UNREAD"],
     parameters: [
       { name: "limit", required: true, schema: { type: "number" }, description: `Max chats (1-${maxReadLimit}).` },
       { name: "filter", required: false, schema: { type: "string", enum: ["all", "unread", "personal", "groups", "channels", "archived"] }, description: "Which chats; default all." },
     ],
     handler: async (_runtime, _message, _state, options) => runPromise(effect {
+      const closed = try signedOut()
+      if (closed !== undefined) return closed
       const params = paramsOf(options)
       const limit = limitOf(params)
       if (!(try agent.read("ListChats", "", limit, ""))) return refused(boundsText, "bounds")
@@ -260,7 +273,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
       return {
         success: true,
         text: page.chats.length === 0 ? "No Telegram chats match." : page.chats.map(chatLine).join("\n"),
-        data: { chats: page.chats.map((chat) => ({ chat: chat.chat, title: chat.title, kind: chat.kind, unread: chat.unread, mentions: chat.mentions, canPost: chat.canPost })) },
+        data: { chats: page.chats.map((chat) => ({ chat: chat.chat, title: chat.title, kind: chat.kind, unread: chat.unread, mentions: chat.mentions, canPost: chat.canPost, ...(chat.lastMessage === undefined ? {} : { newestAt: chat.lastMessage.date, newestFromOwner: chat.lastMessage.out }) })) },
       } satisfies ActionResult
     }),
   }
@@ -270,10 +283,12 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
     description: "Read the newest messages of one of the owner's Telegram chats, named by its title, @username or peer key; read-only.",
     similes: ["READ_TELEGRAM", "TELEGRAM_HISTORY"],
     parameters: [
-      { name: "chat", required: true, schema: { type: "string" }, description: "Chat title, @username or peer key such as user:42." },
+      { name: "chat", required: true, schema: { type: "string" }, description: "Chat title, @username (a one-word Telegram handle the owner names, such as janedoe42, is given as @janedoe42) or peer key such as user:42." },
       { name: "limit", required: true, schema: { type: "number" }, description: `Max messages (1-${maxReadLimit}).` },
     ],
     handler: async (_runtime, _message, _state, options) => runPromise(effect {
+      const closed = try signedOut()
+      if (closed !== undefined) return closed
       const params = paramsOf(options)
       const limit = limitOf(params)
       const named = textOf(params, "chat")
@@ -298,9 +313,11 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
     parameters: [
       { name: "query", required: true, schema: { type: "string" }, description: "Words to search for." },
       { name: "limit", required: true, schema: { type: "number" }, description: `Max messages (1-${maxReadLimit}).` },
-      { name: "chat", required: false, schema: { type: "string" }, description: "Only this chat: title, @username or peer key." },
+      { name: "chat", required: false, schema: { type: "string" }, description: "Only this chat: title, @username (a one-word Telegram handle the owner names, such as janedoe42, is given as @janedoe42) or peer key." },
     ],
     handler: async (_runtime, _message, _state, options) => runPromise(effect {
+      const closed = try signedOut()
+      if (closed !== undefined) return closed
       const params = paramsOf(options)
       const limit = limitOf(params)
       const query = textOf(params, "query")
@@ -325,10 +342,12 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
     description: "Propose a Telegram message to a chat or person; the owner reviews the destination and exact text on the phone and it is sent only on approval. Never sends by itself.",
     similes: ["SEND_TELEGRAM", "TELEGRAM_MESSAGE", "MESSAGE_ON_TELEGRAM"],
     parameters: [
-      { name: "to", required: true, schema: { type: "string" }, description: "Chat title, @username, phone number or peer key." },
+      { name: "to", required: true, schema: { type: "string" }, description: "Chat title, @username (a one-word Telegram handle the owner names, such as janedoe42, is given as @janedoe42), phone number or peer key." },
       { name: "text", required: true, schema: { type: "string" }, description: "The exact message, written as the owner." },
     ],
     handler: async (_runtime, _message, _state, options) => runPromise(effect {
+      const closed = try signedOut()
+      if (closed !== undefined) return closed
       const params = paramsOf(options)
       const text = textOf(params, "text")
       if (text === "") return refused("Say what the message should say.", "missing-text")
@@ -338,7 +357,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
       const shown = agent.propose(target.chat, text) catch (failure) => ({ failed: failure._tag === "ProposalRefused" ? refused(failure.message, failure.code) : unavailable(failure.code) })
       if ("failed" in shown) return shown.failed
       const said = `The message to ${shown.title} is waiting for your approval on the phone. Nothing has been sent.`
-      return { success: true, text: said, ...toldOwner(said), data: { proposal: { id: shown.id, chat: shown.chat, title: shown.title, text: shown.text, revision: shown.revision } } } satisfies ActionResult
+      return { success: true, text: `${said} ${reviewedInTelegram}`, ...toldOwner(said), data: { proposal: { id: shown.id, chat: shown.chat, title: shown.title, text: shown.text, revision: shown.revision } } } satisfies ActionResult
     }),
   }
   return [listChats, readMessages, searchMessages, sendMessage]

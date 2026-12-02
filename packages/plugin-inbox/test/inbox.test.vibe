@@ -522,6 +522,11 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.isUndefined(emailDraftAnswer({ ...request, content: { text: "Email Bo", source: "discord" } }, { parameters: { to: ["bo@example.com"], body: "Noon?" } }))
   assert.deepEqual([{ to: ["bo@example"], body: "Noon?" }, { to: ["bo@example.com"], subject: "Hi\r\nBcc: x@y.co", body: "Noon?" }].map((parameters) => emailDraftAnswer(request, { parameters })?.data?.handoff),
     ["incomplete", "incomplete"])
+  const named = emailDraftAnswer(request, { parameters: { to: ["Bo Lee", "bo@example.com"], toContacts: ["  Cy   Park ", "cy park"] } })
+  assert.deepEqual(named?.values?.emailDraft, { version: 1, requestMessageId: request.id, to: ["bo@example.com"], contacts: ["Bo Lee", "Cy Park"], subject: "", body: "" })
+  assert.match(named?.text ?? "", /never that an address was found/u)
+  assert.deepEqual(emailDraftAnswer(request, { parameters: {} })?.values?.emailDraft, { version: 1, requestMessageId: request.id, to: [], subject: "", body: "" })
+  assert.equal(emailDraftAnswer(request, { parameters: { toContacts: ["Bo <bo@example.com>"] } })?.data?.handoff, "incomplete")
   const agentDraft = (to: readonly unknown[]) => emailDraftAnswer(request, { parameters: { to, body: "Noon?" } })
   assert.deepEqual([
     agentDraft(["bo@example.com", "undotted@example"]),
@@ -542,8 +547,8 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   const direct = (emailDraft: Readonly<Record<string, unknown>>) => [{ action: inboxComposeActionName, data: { mode: "local-compose", targetId: "inbox", emailDraft: { version: 1, requestMessageId: "M2U", body: "Ping", ...emailDraft } } }]
   assert.deepEqual(emailDraftIn(direct({ to: ["carol@example.com", "Carol@Example.com", "dan@example.com"] }), "m2u"),
     { version: 1, requestMessageId: "m2u", to: ["carol@example.com", "dan@example.com"], subject: "", body: "Ping" })
-  assert.deepEqual([{ to: ["a@b.co"], subject: "Bad\r\nBcc: x@y.co" }, { to: ["a@b.co\n"] }, { to: [] }, { to: ["a@b.co"], body: " " }].map((draft) => emailDraftIn(direct(draft), "m2u")),
-    [undefined, undefined, undefined, undefined])
+  assert.deepEqual([{ to: ["a@b.co"], subject: "Bad\r\nBcc: x@y.co" }, { to: ["a@b.co\n"] }, { to: [], contacts: ["a@b.co"] }, { to: [] }, { to: ["a@b.co"], body: "" }].map((draft) => emailDraftIn(direct(draft), "m2u")),
+    [undefined, undefined, undefined, { version: 1, requestMessageId: "m2u", to: [], subject: "", body: "Ping" }, { version: 1, requestMessageId: "m2u", to: ["a@b.co"], subject: "", body: "" }])
   const draft = emailDraftIn(offered, request.id)
   if (draft === undefined) return try die("The exact owner turn did not produce a draft")
   const historical = {

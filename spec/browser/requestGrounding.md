@@ -118,7 +118,10 @@ pure def lawAnUnreadableMessageProposesNoUnstatedAddress(validAddress: bool, hos
 
 A grounded open is bound to the owner's current message only when that
 whole message is a direct request to open exactly that address: the strict
-command, a polite question, an everyday command or the bare address. An
+command, a polite question, an everyday command or the bare address, alone
+or beside one other Browser step that the same message asks for, a new tab
+made for it first ("make a new tab and go to example.com") or a search of
+the site it opens ("go to example.com and search for cats"). An
 address the owner only mentioned, one whose dots they spoke as words, and
 a link of the page their message carried are grounding evidence alone: such
 an open is offered unbound to the message, so the owner reviews it on the

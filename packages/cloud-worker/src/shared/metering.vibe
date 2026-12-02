@@ -7,7 +7,7 @@ import { dailySpeechAfterReceipt, payableDailySpeechReceipt } from "../../gen/cl
 import { synthesisCourseOf, synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
 import type { HoldKey } from "../../gen/cloud__shared__types.ts"
 import { creditAvailable, readFunds, stepFunds, type FundsFailure } from "../billing/funds.vibe"
-import { laneFor, type FundingLane } from "../billing/policy.vibe"
+import { laneFor, type FundingLane, type MapsFunding } from "../billing/policy.vibe"
 import type { WireAllowanceState } from "@elizaos/cloud"
 import { refused, type Refused, wireName } from "../http/refusal.vibe"
 import { recheckAccess, type Signed } from "../http/request-auth.vibe"
@@ -161,10 +161,17 @@ effect function priorHold(tx: Tx, owner: HoldOwner, key: HoldKey, rendered: stri
   return found === undefined ? undefined : try storedHold(tx, owner, found)
 }
 
-type ReservationPayer = { readonly kind: "projected"; readonly lane: FundingLane } | { readonly kind: "synthesisRepeat" }
+type ReservationPayer =
+  | { readonly kind: "projected"; readonly lane: FundingLane }
+  | { readonly kind: "synthesisRepeat" }
+  | { readonly kind: "maps"; readonly funding: MapsFunding }
 
 export effect function reserveIn(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string): HoldTicket!MeteringFailure {
   return try reserveWithFunding(tx, owner, requested, quote, now, digest)
+}
+
+export effect function reserveMapsIn(tx: Tx, owner: HoldOwner, key: HoldKey, quote: number, now: number, digest: string, funding: MapsFunding): HoldTicket!MeteringFailure {
+  return try reserveWithFunding(tx, owner, key, quote, now, digest, { kind: "maps", funding })
 }
 
 export effect function reserveMapsFromLeaseIn(tx: Tx, owner: HoldOwner, key: HoldKey, quote: number, now: number, digest: string, returned: MapsFundingReturn): HoldTicket!MeteringFailure {
@@ -186,7 +193,8 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
   }
   const lane = payer?.kind === "synthesisRepeat"
     ? synthesisReplayLane
-    : payer?.lane ?? (try laneFor(tx, owner.organizationId, key.service, now, owner.userId))
+    : payer?.kind === "projected" ? payer.lane
+    : try laneFor(tx, owner.organizationId, key.service, now, owner.userId, payer?.funding)
   if (returned !== undefined && lane !== returned.lane) throw refused("BillingStateConflict")
   const applied = returned === undefined ? false : try applyMapsFundingReturnIn(tx, returned, now)
   const sponsored = deploymentFunded(lane)
@@ -195,7 +203,7 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
   const allowanceAvailable = open?.period.available ?? 0
   const heldQuote = payer?.kind === "projected" && !sponsored ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
   const admitted = admission(initial, true, lane, heldQuote, allowanceAvailable, credit)
-  const lease = payer?.kind === "projected" ? undefined : try readActiveFundingLease(tx, owner.organizationId)
+  const lease = payer?.kind === "projected" || lane === "SponsoredMaps" ? undefined : try readActiveFundingLease(tx, owner.organizationId)
   if (lease !== undefined) {
     if (key.service !== "MeteredMaps") throw refused("ServiceUnavailable", "NoReason", now + 5000)
     const coordinated = applied && returned?.allowanceExhausted === true && returned.leaseId === lease.id && lease.phase === "open" && now < lease.expiresAt

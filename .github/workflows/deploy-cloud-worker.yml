@@ -75,19 +75,54 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          head_tree=$(git rev-parse 'HEAD^{tree}')
           staging_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq '.object.sha')
           staging_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$staging_sha" --jq '.tree.sha')
-          test "$staging_tree" = "$(git rev-parse 'HEAD^{tree}')" || {
+          test "$staging_tree" = "$head_tree" || {
             echo "::error::Production must promote the exact source tree deployed on staging"
             exit 1
           }
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-cloud-worker.yml/runs" \
-            --method GET -f branch=staging -f event=push -f head_sha="$staging_sha" -f status=success -f per_page=1 \
-            --jq '.workflow_runs[0] | select(.conclusion == "success") | .id')
-          [[ $run_id =~ ^[0-9]+$ ]] || {
-            echo "::error::The exact staging head lacks a successful Deploy Eliza Cloud Worker run"
-            exit 1
-          }
+          deadline=$((SECONDS + 900))
+          while :; do
+            runs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-cloud-worker.yml/runs" \
+              --method GET -f branch=staging -f head_sha="$staging_sha" -F per_page=20)
+            push_id=$(jq -r '[.workflow_runs[] | select(.event == "push" and .conclusion == "success") | .id][0] // empty' <<<"$runs_json")
+            if [[ $push_id =~ ^[0-9]+$ ]]; then
+              echo "Verified staging Deploy Eliza Cloud Worker push run $push_id for $staging_sha"
+              break
+            fi
+            dispatch_verified=""
+            while IFS= read -r dispatch_id; do
+              [[ $dispatch_id =~ ^[0-9]+$ ]] || continue
+              artifact_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$dispatch_id/artifacts" \
+                --jq '[.artifacts[] | select(.name == "eliza-cloud-v4-staging-deployment" and .expired == false) | .id][0] // empty')
+              if [[ $artifact_id =~ ^[0-9]+$ ]]; then
+                dispatch_verified=$dispatch_id
+                break
+              fi
+            done < <(jq -r '.workflow_runs[] | select(.event == "workflow_dispatch" and .conclusion == "success") | .id' <<<"$runs_json")
+            if [[ -n $dispatch_verified ]]; then
+              echo "Verified staging Deploy Eliza Cloud Worker dispatch run $dispatch_verified for $staging_sha"
+              break
+            fi
+            active_id=$(jq -r '[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and (.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending" or .status == "requested")) | .id][0] // empty' <<<"$runs_json")
+            if [[ ! $active_id =~ ^[0-9]+$ ]]; then
+              echo "::error::The exact staging head lacks a successful Deploy Eliza Cloud Worker run"
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::error::Timed out waiting for staging Deploy Eliza Cloud Worker run $active_id"
+              exit 1
+            fi
+            main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+            current_staging_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq '.object.sha')
+            if [[ "$main_sha" != "$GITHUB_SHA" || "$current_staging_sha" != "$staging_sha" ]]; then
+              echo "::error::The release branch moved while waiting for staging Deploy Eliza Cloud Worker run $active_id"
+              exit 1
+            fi
+            echo "Waiting for staging Deploy Eliza Cloud Worker run $active_id for $staging_sha"
+            sleep 15
+          done
       - uses: ./.github/actions/setup
         with:
           job: test-deploy
