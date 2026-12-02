@@ -15,6 +15,7 @@ import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "@elizaos/plugin-workflow-worker"
 import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
+import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { EARLIER_RUN_STOPPED_TEXT } from "../src/service/prior.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
@@ -171,7 +172,7 @@ module node {
 }
 import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
 
-const owner = "owner"
+const owner = workflowOwner("owner")
 const device = { installationId: "phone-1", enrollmentId: "enrollment-1" }
 
 effect function check(assertion: () => void): void!unknown {

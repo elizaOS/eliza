@@ -4,13 +4,15 @@ import { computeNextCronRunAtMs } from "@elizaos/core";
 import { Effect } from "effect";
 import { openWorkflows, type WorkflowService } from "../../src/service/workflows.vibe";
 import type { WorkflowHost } from "../../src/service/host.vibe";
+import { workflowOwner } from "../../src/owner.auth.vibe";
+import type { Sender } from "vibestack/machine";
 
 interface OpenedService {
   readonly service: WorkflowService;
   close(): Promise<void>;
 }
 
-async function openDriverService(owner = "owner"): Promise<OpenedService> {
+async function openDriverService(owner = workflowOwner("owner")): Promise<OpenedService> {
   const db = new PGlite();
   const wakeups = new Map<string, number>();
   const host: WorkflowHost = {
@@ -38,7 +40,7 @@ export async function outcome<A>(step: Effect.Effect<A, { readonly _tag: string 
 }
 
 interface DriverRoute<Event, View> {
-  step(service: WorkflowService, id: string, event: Event, actor: string): Effect.Effect<unknown, { readonly _tag: string }>;
+  step(service: WorkflowService, id: string, event: Event, actor: Sender<string>): Effect.Effect<unknown, { readonly _tag: string }>;
   observe(service: WorkflowService, id: string): Effect.Effect<View, unknown>;
 }
 
@@ -54,7 +56,7 @@ export function workflowDriver<Event, View>(namespace: string, route: DriverRout
     },
     async dispatch(key: string, event: Event, by?: unknown) {
       const { service } = await open();
-      return outcome(route.step(service, id(key), event, typeof by === "string" ? by : ""));
+      return outcome(route.step(service, id(key), event, workflowOwner(typeof by === "string" ? by : "")));
     },
     async observe(key: string) {
       const { service } = await open();

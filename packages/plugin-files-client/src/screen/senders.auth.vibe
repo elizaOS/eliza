@@ -1,0 +1,9 @@
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Let the agent read my files"
+import { type Sender, authenticated } from "vibestack/machine"
+
+/** The person at the unlocked phone: only they reach a control of Files on its screen. */
+export const owner: Sender<"Owner"> = authenticated("Owner")
+/** The agent, asking through the operation the owner approved. */
+export const agent: Sender<"Agent"> = authenticated("Agent")
+/** The phone itself: its storage, its pickers and the answers of what the screen carried out on it. */
+export const phone: Sender<"Phone"> = authenticated("Phone")

@@ -9,6 +9,7 @@ import {
 import type {
   DefinitionRow, EarlierExecutionRow, EarlierImportReceipt, EarlierRows, EarlierSourceRow, EarlierWorkflowRow, Revision, RunEvent, RunRow, workflowStore,
 } from "./store.vibe"
+import type { Sender } from "vibestack/machine"
 
 export const EARLIER_RUN_STOPPED_TEXT = "The update to this version stopped this run before it finished. It will not run later."
 const NOT_CARRIED = {
@@ -68,7 +69,7 @@ function sourceOf(row: EarlierSourceRow): DigestSourceRecord | undefined {
   }
 }
 
-effect function admission(event: A.Event, from: A.Workflow, owner: string): A.Workflow!unknown {
+effect function admission(event: A.Event, from: A.Workflow, owner: Sender<string>): A.Workflow!unknown {
   return try A.apply(from, event, owner)
 }
 
@@ -77,7 +78,7 @@ interface Carried {
   readonly versions: ReadonlyMap<string, Revision>
 }
 
-effect function carryTyped(earlier: EarlierWorkflowRow, revisions: readonly { readonly versionId: string; readonly workflow: unknown; readonly updatedAt: string }[], owner: string): (Carried | undefined)!unknown {
+effect function carryTyped(earlier: EarlierWorkflowRow, revisions: readonly { readonly versionId: string; readonly workflow: unknown; readonly updatedAt: string }[], owner: Sender<string>): (Carried | undefined)!unknown {
   const current = try typedSpecOf(earlier.workflow)
   if (carriedAs("EarlierTyped", current !== undefined, true, false) !== "CarriedTyped" || current === undefined) return undefined
   const history: Revision[] = []
@@ -109,7 +110,7 @@ effect function carryTyped(earlier: EarlierWorkflowRow, revisions: readonly { re
   }
 }
 
-effect function carryDigest(earlier: EarlierWorkflowRow, sources: ReadonlyMap<string, DigestSourceRecord>, owner: string): (Carried | { readonly refused: string })!unknown {
+effect function carryDigest(earlier: EarlierWorkflowRow, sources: ReadonlyMap<string, DigestSourceRecord>, owner: Sender<string>): (Carried | { readonly refused: string })!unknown {
   const metadata = metadataOf(earlier.workflow)
   const spec: DigestSpec | undefined = try decoded(metadata[HOSTED_DIGEST_METADATA_KEY], validateDigestSpec)
   const source = spec === undefined ? undefined : sources.get(sourceKey(String(metadata.elizaOwnerEntityId ?? ""), spec.sourceId))
@@ -172,7 +173,7 @@ function runOf(earlier: EarlierExecutionRow, carried: Carried, owner: string, im
   }
 }
 
-effect function planImport(rows: EarlierRows, owner: string, importedAt: string) {
+effect function planImport(rows: EarlierRows, owner: Sender<string>, importedAt: string) {
   const takenSources = new Set(rows.takenSources)
   const sources = new Map<string, DigestSourceRecord>()
   const sourceIds = new Set<string>()
@@ -214,11 +215,11 @@ effect function planImport(rows: EarlierRows, owner: string, importedAt: string)
   return { receipt, definitions, runs, sources: kept }
 }
 
-export effect function importEarlierWorkflows(store: Store, agentId: string, owner: string, now: number): (EarlierImportReceipt | undefined)!! {
+export effect function importEarlierWorkflows(store: Store, agentId: string, owner: Sender<string>, now: number): (EarlierImportReceipt | undefined)!! {
   return (importing(store, agentId, owner, now) catch effect (error) => try warned(agentId, error))
 }
 
-effect function importing(store: Store, agentId: string, owner: string, now: number): (EarlierImportReceipt | undefined)!unknown {
+effect function importing(store: Store, agentId: string, owner: Sender<string>, now: number): (EarlierImportReceipt | undefined)!unknown {
   const read = try store.readEarlier(agentId, owner)
   const step = storeImport(read.kind === "kept" ? "ImportReceiptKept" : "NoImportReceipt", read.kind === "absent" ? "EarlierAbsent" : "EarlierReadable")
   if (step === "KeepImported" && read.kind === "kept") return read.receipt
