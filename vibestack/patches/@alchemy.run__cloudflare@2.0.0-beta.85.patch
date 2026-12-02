@@ -1,0 +1,37 @@
+diff --git a/lib/Workers/WorkerProvider.js b/lib/Workers/WorkerProvider.js
+index dfb1556eb8940a581533238bb7518ebd11cc3abc..4e7feba3f8df6647c3bd728e3f8604b9074bae0c 100644
+--- a/lib/Workers/WorkerProvider.js
++++ b/lib/Workers/WorkerProvider.js
+@@ -2678,12 +2678,7 @@ export const LiveWorkerProvider = () => Provider.effect(Worker, Effect.gen(funct
+             (!("scriptName" in binding) ||
+                 binding.scriptName === undefined ||
+                 binding.scriptName === name));
+-        const observedNamespaces = deletedClassCandidates.length > 0 ||
+-            mayTransferIn ||
+-            currentDoBindings.length > 0 ||
+-            hostedDurableObjectsBefore
+-            ? yield* listDurableObjectNamespaces(accountId, dispatchNamespace)
+-            : [];
++        const observedNamespaces = yield* listDurableObjectNamespaces(accountId, dispatchNamespace);
+         const hosts = (namespaces, scriptName, className) => namespaces.some((ns) => ns.script === scriptName && ns.class === className);
+         const deletedClasses = [];
+         for (const className of deletedClassCandidates) {
+diff --git a/src/Workers/WorkerProvider.ts b/src/Workers/WorkerProvider.ts
+index 90aabe32b61600c3a9f5c8855f2f1b7dc9607009..424fbcd46e2628cc5162d6598333e962279f0179 100644
+--- a/src/Workers/WorkerProvider.ts
++++ b/src/Workers/WorkerProvider.ts
+@@ -3541,13 +3541,7 @@ export const LiveWorkerProvider = () =>
+               binding.scriptName === undefined ||
+               binding.scriptName === name),
+         );
+-        const observedNamespaces =
+-          deletedClassCandidates.length > 0 ||
+-          mayTransferIn ||
+-          currentDoBindings.length > 0 ||
+-          hostedDurableObjectsBefore
+-            ? yield* listDurableObjectNamespaces(accountId, dispatchNamespace)
+-            : [];
++        const observedNamespaces = yield* listDurableObjectNamespaces(accountId, dispatchNamespace);
+         const hosts = (
+           namespaces: readonly { script: string; class: string }[],
+           scriptName: string,
