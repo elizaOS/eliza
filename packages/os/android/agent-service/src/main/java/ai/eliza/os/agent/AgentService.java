@@ -608,11 +608,13 @@ public class AgentService extends Service {
     return publish(policy.step(event));
   }
 
-  private void reserveLaunch(long epoch) throws IOException {
+  private long reserveLaunch(long next) throws IOException {
     synchronized (EPOCH_LOCK) {
       if (live != this) throw new IOException("The agent service has ended");
       if (initFailure != null) throw new IOException(initFailure);
+      long epoch = CHANNEL.policy().firstOpenable(next);
       journal.reserveLaunch(epoch);
+      return epoch;
     }
   }
 
@@ -821,7 +823,11 @@ public class AgentService extends Service {
 
   private void ready(long launchEpoch) {
     if (!owns(launchEpoch) || policy.state().phase() != Phase.SPAWNED) return;
-    CHANNEL.open(launchEpoch, token, socket);
+    if (!CHANNEL.open(launchEpoch, token, socket)) {
+      walletLaunch = null;
+      step(new AgentPolicy.FailUnclassified("The agent channel refused epoch " + launchEpoch));
+      return;
+    }
     if (!step(new AgentPolicy.ObserveReady(launchEpoch)).accepted()) {
       walletLaunch = null;
       CHANNEL.retire(launchEpoch);

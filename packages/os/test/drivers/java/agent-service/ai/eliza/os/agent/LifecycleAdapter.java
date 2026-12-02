@@ -55,6 +55,7 @@ public final class LifecycleAdapter {
   private boolean failJournalWrite;
   private boolean failJournalSync;
   private boolean epochUnconfirmed;
+  private ChannelPolicy channel = new ChannelPolicy();
   private HealthPolicy.HealthWatch watch = HealthPolicy.HealthWatch.FRESH;
   private Account activeAccount = Account.NONE;
   private long activeVersion;
@@ -88,9 +89,11 @@ public final class LifecycleAdapter {
     policy = reopening ? restoreSpecPolicy() : readPolicy(specMode ? null : ACCOUNT);
   }
 
-  private void reserveLaunch(long epoch) throws IOException {
+  private long reserveLaunch(long next) throws IOException {
     if (failJournalWrite) throw new IOException("The launch epoch write failed");
+    long epoch = channel.firstOpenable(next);
     journal.reserveLaunch(epoch);
+    return epoch;
   }
 
   private AgentPolicy readPolicy(String account) throws IOException {
@@ -177,6 +180,7 @@ public final class LifecycleAdapter {
         failJournalWrite = false;
         failJournalSync = false;
         epochUnconfirmed = false;
+        channel = new ChannelPolicy();
         watch = HealthPolicy.HealthWatch.FRESH;
         activeAccount = Account.NONE;
         activeVersion = 0;
@@ -304,6 +308,14 @@ public final class LifecycleAdapter {
       case "processRestarted" -> {
         exactKeys(fields, "type");
         yield prepareSpecRecreation(false);
+      }
+      case "channelOpenedElsewhere" -> {
+        exactKeys(fields, "type", "opened");
+        long opened = whole(fields.get("opened"));
+        if ((live.phase() != AgentPolicy.Phase.STOPPED && live.phase() != AgentPolicy.Phase.FAILED) || epochUnconfirmed
+            || opened <= live.epoch() || !channel.open(opened, "elsewhere").allowed()) yield refused(live);
+        channel.retire(opened);
+        yield new AgentPolicy.Step(true, live, List.of());
       }
       case "processRestartedWithReservedEpoch" -> {
         exactKeys(fields, "type");
@@ -791,6 +803,7 @@ public final class LifecycleAdapter {
       + ",\"launchedAccount\":" + accountJson(launchedAccount)
       + ",\"watch\":{\"strikes\":" + watch.strikes() + ",\"busyTicks\":" + watch.busyTicks() + ",\"refusals\":" + watch.refusals() + "}"
       + ",\"tokens\":" + tokens
+      + ",\"channelLast\":" + channel.lastEpoch()
       + ",\"epochUnconfirmed\":" + epochUnconfirmed + "}";
   }
 

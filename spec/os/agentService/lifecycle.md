@@ -28,6 +28,13 @@ boot or package replacement) resets the restart delay.
 Before it publishes a check, the shell saves and syncs that launch's
 epoch. A failed save reports `Runtime` and publishes no check.
 
+The agent channel is shared by every runner in the process, and opens only
+an epoch above the newest it has opened. A launch therefore takes the next
+epoch above both its own last one and the newest epoch another runner
+opened the channel with while this service had no child (`channelLast`), so
+its agent is served once it answers ready. A new process starts a new
+channel.
+
 ```quint
 import health as H from "./health"
 import launch as L from "../../agent/host/launch"
@@ -42,20 +49,25 @@ type Review = NoReview | Reviewed({ token: int, reviewEpoch: int }) | Archiving(
 type UpdateHold = NotHeld | HeldFor({ target: int }) | UnconfirmedHold({ pendingTarget: int })
 type ServiceEffect = BeginCheck({ epoch: int, delayMs: int }) | KillChild | PushCredential({ pushEpoch: int, version: int }) | ArchiveData({ token: int, archiveEpoch: int })
 type AgentService = { phase: ServicePhase, epoch: int, attempt: int, child: Child, readyEpoch: int, key: KeyView, newestVersion: int,
-  delivered: int, launched: C::Account, watch: H::HealthWatch, review: Review, tokens: int, hold: UpdateHold, epochUnconfirmed: bool }
+  delivered: int, launched: C::Account, watch: H::HealthWatch, review: Review, tokens: int, hold: UpdateHold, epochUnconfirmed: bool, channelLast: int }
 type ServiceStep = { state: AgentService, out: List[ServiceEffect] }
 pure val initial: AgentService = { phase: Stopped, epoch: 0, attempt: 0, child: NoChild, readyEpoch: 0, key: NoKey, newestVersion: 0,
-  delivered: 0, launched: C::noAccount, watch: H::freshWatch, review: NoReview, tokens: 0, hold: NotHeld, epochUnconfirmed: false }
+  delivered: 0, launched: C::noAccount, watch: H::freshWatch, review: NoReview, tokens: 0, hold: NotHeld, epochUnconfirmed: false, channelLast: 0 }
 pure def isFailed(p: ServicePhase): bool = match p { | Failed(_) => true | _ => false }
 pure def isStopping(p: ServicePhase): bool = match p { | Stopping(_) => true | _ => false }
 pure def isStarting(p: ServicePhase): bool = match p { | Starting(_) => true | _ => false }
 pure def storageFailed(s: AgentService): bool = s.phase == Failed({ cause: Storage })
 pure def enter(p: ServicePhase, s: AgentService): AgentService = { ...s, phase: p, review: NoReview }
 pure def emit(out: List[ServiceEffect], s: AgentService): ServiceStep = { state: s, out: out }
+pure def nextEpoch(s: AgentService): int = (if (s.channelLast > s.epoch) s.channelLast else s.epoch) + 1
 pure def launch(attempt: int, delayMs: int, s: AgentService): ServiceStep = {
   val entered = enter(Starting({ step: Checking }), s)
-  emit(List(BeginCheck({ epoch: s.epoch + 1, delayMs: delayMs })), { ...entered, epoch: s.epoch + 1, attempt: attempt, watch: H::freshWatch, epochUnconfirmed: false })
+  emit(List(BeginCheck({ epoch: nextEpoch(s), delayMs: delayMs })), { ...entered, epoch: nextEpoch(s), attempt: attempt, watch: H::freshWatch, epochUnconfirmed: false })
 }
+pure def canChannelOpenedElsewhere(s: AgentService, opened: int): bool =
+  (s.phase == Stopped or isFailed(s.phase)) and not(s.epochUnconfirmed) and opened > s.epoch and opened > s.channelLast
+pure def channelOpenedElsewhere(s: AgentService, opened: int): AgentService = { ...s, channelLast: opened }
+pure val openedValues = Set(3, 5)
 pure def canStart(s: AgentService): bool = s.hold == NotHeld and not(storageFailed(s)) and (s.phase == Stopped or isFailed(s.phase) or isStopping(s.phase))
 pure def start(s: AgentService): ServiceStep =
   if (isStopping(s.phase)) emit(List(), { ...s, phase: Stopping({ onExit: ToStart }) }) else launch(0, 0, s)
@@ -83,9 +95,9 @@ pure def stepFailedEpochWriteNeverStarts(before: AgentService, via: str, after: 
   (via == "launchEpochWriteFailed") implies (before.epoch == after.epoch and after.phase == Failed({ cause: Runtime }) and out == List())
 pure def stepEachLaunchIsOneNewEpoch(before: AgentService, via: str, after: AgentService, out: List[ServiceEffect]): bool =
   if (via == "processRestartedWithReservedEpoch")
-    before.epochUnconfirmed and not(after.epochUnconfirmed) and after.epoch == before.epoch + 1 and after.phase == Stopped and out == List()
+    before.epochUnconfirmed and not(after.epochUnconfirmed) and after.epoch == nextEpoch(before) and after.phase == Stopped and out == List()
   else if (after.epoch != before.epoch)
-    after.epoch == before.epoch + 1 and after.phase == Starting({ step: Checking })
+    after.epoch == nextEpoch(before) and after.phase == Starting({ step: Checking })
       and out == List(BeginCheck({ epoch: after.epoch, delayMs: if (after.attempt == before.attempt + 1) H::restartDelay(before.attempt) else 0 }))
       and (after.attempt == 0 or after.attempt == before.attempt + 1)
   else not(out.some(e => isBeginCheck(e)))
@@ -228,13 +240,13 @@ journal. It publishes no check for that recovered epoch.
 pure def processRestarted(s: AgentService): AgentService = {
   val back = enter(Stopped, s)
   val c = s.child
-  { ...back, watch: H::freshWatch, epochUnconfirmed: false, child: match c { | Owned(o) => Stale({ staleEpoch: o.ownedEpoch }) | _ => s.child } }
+  { ...back, watch: H::freshWatch, epochUnconfirmed: false, channelLast: 0, child: match c { | Owned(o) => Stale({ staleEpoch: o.ownedEpoch }) | _ => s.child } }
 }
 pure def canProcessRestartedWithReservedEpoch(s: AgentService): bool = s.epochUnconfirmed
-pure def processRestartedWithReservedEpoch(s: AgentService): AgentService = { ...processRestarted(s), epoch: s.epoch + 1 }
+pure def processRestartedWithReservedEpoch(s: AgentService): AgentService = { ...processRestarted(s), epoch: nextEpoch(s) }
 pure def stepRestartKeepsDurableFacts(before: AgentService, via: str, after: AgentService): bool =
   (via == "processRestarted" or via == "processRestartedWithReservedEpoch") implies
-    (after.epoch == before.epoch + (if (via == "processRestartedWithReservedEpoch") 1 else 0)
+    (after.epoch == (if (via == "processRestartedWithReservedEpoch") nextEpoch(before) else before.epoch)
       and after.key == before.key and after.hold == before.hold and after.delivered == before.delivered)
 pure val weight_processRestarted = 1
 ```
@@ -352,7 +364,7 @@ The shell sends `stableRun` after `H::stableRunMs` in `Running`.
 pure def canStableRun(s: AgentService): bool = s.phase == Running and s.attempt > 0
 pure def stableRun(s: AgentService): AgentService = { ...s, attempt: 0 }
 pure def stepRestartDelayResetOnlyByStartOrStableRun(before: AgentService, via: str, after: AgentService): bool =
-  (after.attempt < before.attempt) implies (after.attempt == 0 and (via == "stableRun" or after.epoch == before.epoch + 1))
+  (after.attempt < before.attempt) implies (after.attempt == 0 and (via == "stableRun" or after.epoch > before.epoch))
 ```
 
 ## Story: Start the agent when I sign in and stop it when I sign out
