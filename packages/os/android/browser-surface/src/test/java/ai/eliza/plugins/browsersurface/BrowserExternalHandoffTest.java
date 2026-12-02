@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.webkit.WebView;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.webkit.WebViewFeature;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import java.util.Set;
@@ -14,6 +15,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.util.ReflectionHelpers;
 
 /** Actual Android intent construction. No handler is launched and no call or message is sent. */
@@ -135,6 +138,58 @@ public final class BrowserExternalHandoffTest {
       host.command(tooLate);
       assertTrue(tooLate.refused);
       assertEquals(Boolean.TRUE, ReflectionHelpers.getField(tab, "loading"));
+    } finally { web.destroy(); }
+  }
+  @Implements(value = WebViewFeature.class, isInAndroidSdk = false)
+  public static final class SiteStorage {
+    private static int attempts;
+    @Implementation public static boolean isFeatureSupported(String feature) {
+      if (WebViewFeature.DELETE_BROWSING_DATA.equals(feature)) attempts++;
+      return false;
+    }
+  }
+  private static final class SiteClearCall extends PluginCall {
+    boolean refused;
+    SiteClearCall(String url, String navigation) {
+      super(null, "browser", "test", "clearSiteData", new JSObject()
+          .put("session", "review-session").put("id", "selected").put("url", url).put("navigation", navigation));
+    }
+    @Override public void reject(String message) { refused = true; }
+  }
+  // spec/browser/screen/site.md, "Clearing a site's data needs a loaded site, and runs one at a time"
+  @Test @Config(shadows = SiteStorage.class)
+  public void clearingSiteDataChecksTheReviewedDocumentBeforeReachingWebStorage() throws Exception {
+    Host host = new Host();
+    Object tab = tab(host);
+    WebView web = ReflectionHelpers.getField(tab, "web");
+    try {
+      String address = "https://example.invalid/";
+      web.loadUrl(address);
+      assertEquals(address, web.getUrl());
+      ReflectionHelpers.setField(host, "session", "review-session");
+      ReflectionHelpers.setField(host, "presentedId", null);
+      ReflectionHelpers.setField(tab, "url", address);
+      ReflectionHelpers.setField(tab, "navigation", 2L);
+      ReflectionHelpers.setField(tab, "committed", true);
+      SiteStorage.attempts = 0;
+
+      SiteClearCall old = new SiteClearCall(address, "1");
+      host.clearSiteData(old);
+      assertTrue(old.refused);
+      assertEquals(0, SiteStorage.attempts);
+
+      SiteClearCall missing = new SiteClearCall(address, null);
+      host.clearSiteData(missing);
+      assertTrue(missing.refused);
+      ReflectionHelpers.setField(tab, "loading", true);
+      SiteClearCall loading = new SiteClearCall(address, "2");
+      host.clearSiteData(loading);
+      assertTrue(loading.refused);
+      assertEquals(0, SiteStorage.attempts);
+
+      ReflectionHelpers.setField(tab, "loading", false);
+      host.clearSiteData(new SiteClearCall(address, "2"));
+      assertEquals(1, SiteStorage.attempts);
     } finally { web.destroy(); }
   }
   private static void handoff(Host host, Object tab, String uri, boolean gesture) throws Exception {
