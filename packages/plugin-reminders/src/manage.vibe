@@ -65,7 +65,7 @@ function dateOnlyOf(raw: string): string | "invalid" | undefined {
   const date = written !== null ? { year: Number(written[1]), month: Number(written[2]), day: Number(written[3]) }
     : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) }
     : named === null ? undefined
-    : named[3] !== undefined && /^\d{4}$/.test(named[1]) ? { year: Number(named[1]), month: own(monthNumbers, named[2].toLowerCase()) ?? 0, day: Number(named[3]) }
+    : /^\d{4}$/.test(named[1]) ? { year: Number(named[1]), month: own(monthNumbers, named[2].toLowerCase()) ?? 0, day: Number(named[3]) }
     : /^\d{1,2}$/.test(named[1]) ? { year: Number(named[3]), month: own(monthNumbers, named[2].toLowerCase()) ?? 0, day: Number(named[1]) }
     : { year: Number(named[3]), month: own(monthNumbers, named[1].toLowerCase()) ?? 0, day: Number(named[2]) }
   if (date === undefined) return undefined

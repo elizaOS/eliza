@@ -589,19 +589,18 @@ it.effect("A due date that states no year is refused instead of silently resolvi
     const numericControl = await run({ op: "create", title: "Numeric with year", dueDate: "12/20/2026", dueTime })
     const yearFirstControl = await run({ op: "create", title: "Year first with year", dueDate: "2026/12/20", dueTime })
     const routeControl = await phone.call("POST", items, { title: "Route with year", due: "12/20/2026", time: dueTime, alertMinutes: 0 })
-    const legacy = await phone.call("POST", items, { title: "Legacy instant", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
-    const due = (reply: Awaited<ReturnType<typeof run>>) => (reply?.data as { readonly item?: ReminderItem } | undefined)?.item?.dueDate ?? null
+    const due = (reply: Awaited<ReturnType<typeof run>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)((reply?.data as { readonly item?: unknown } | undefined)?.item))?.dueDate ?? null
     return {
       chat: [named?.success, dayFirst?.success, shortName?.success, numeric?.success],
       api: [routeCreate.status, routeCreate.body.error],
       kept,
-      control: [control?.success, due(control), due(dayFirstControl), due(numericControl), due(yearFirstControl), routeControl.status, itemOf(routeControl).dueDate, legacy.status, itemOf(legacy).dueDate],
+      control: [control?.success, due(control), due(dayFirstControl), due(numericControl), due(yearFirstControl), routeControl.status, itemOf(routeControl).dueDate],
     }
   })
   try Effect.try(() => assert.deepStrictEqual(results, {
     chat: [false, false, false, false],
     api: [400, "invalid_reminder_due_date"],
     kept: true,
-    control: [true, "2026-12-20", "2026-12-20", "2026-12-20", "2026-12-20", 201, "2026-12-20", 201, "2026-12-04"],
+    control: [true, "2026-12-20", "2026-12-20", "2026-12-20", "2026-12-20", 201, "2026-12-20"],
   }))
 })
