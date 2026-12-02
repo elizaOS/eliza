@@ -146,6 +146,7 @@ export interface ReminderRequest {
   readonly messageId: string
   readonly text: string
   readonly roomId: UUID | undefined
+  readonly askedAt?: number | undefined
 }
 
 export type ReminderOutcome =
@@ -226,7 +227,7 @@ export effect function createReminder(request: ReminderRequest) {
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
-    const when = dueTrigger(due, now, zone)
+    const when = dueTrigger(due, request.askedAt ?? now, zone)
     if (when.kind === "unreadable" || when.kind === "uneven" || (when.kind === "once" && when.at <= now)) {
       if (request.roomId !== undefined) {
         try writeRecord(keptKey(request.roomId), {
@@ -265,7 +266,10 @@ export effect function createReminder(request: ReminderRequest) {
       try writeRecord(recentSaveKey(request.roomId), { taskId, title: plan.title, messageId: request.messageId, savedAt: now } satisfies typeof RecentSave.Type)
       try removeRecord(keptKey(request.roomId))
     }
-    const told = when.kind === "repeat" ? `${repeatWords(when.repeat)} (${zone})` : due.kind === "in" ? `in ${durationWords(due.minutes)}, at ${wallText(when.at, zone)}` : `at ${wallText(when.at, zone)} (${zone})`
+    const remainingMinutes = when.kind === "once" && due.kind === "in" ? Math.ceil((when.at - (try host.now())) / 60_000) : 0
+    const told = when.kind === "repeat" ? `${repeatWords(when.repeat)} (${zone})`
+      : remainingMinutes > 0 ? `in ${durationWords(remainingMinutes)}, at ${wallText(when.at, zone)}`
+      : `at ${wallText(when.at, zone)} (${zone})`
     return { kind: "settled", intent: settled, attempts, target: "reminder:" + key, said: `I'll remind you: "${plan.title}" ${told}.`, taskId } satisfies ReminderOutcome
   }
 }
