@@ -355,8 +355,12 @@ export function namedAmong<A>(items: readonly A[], target: string, idOf: (item: 
   return namedCount(same.length, holding.length) === same.length ? same : holding
 }
 
+function remindersNamed(rows: readonly TaskRow[], target: string): readonly TaskRow[] {
+  return namedAmong(rows, target, (task) => task.taskId, (task) => task.promptInstructions)
+}
+
 export effect function namedReminders(target: string) {
-  return namedAmong(try liveReminders(), target, (task) => task.taskId, (task) => task.promptInstructions)
+  return remindersNamed(try liveReminders(), target)
 }
 
 function unmatched(op: string, target: string, matches: readonly TaskRow[], key: string, at: number): ActionResult {
@@ -441,21 +445,22 @@ export effect function retractRecentSave(request: Pick<ReminderRequest, "message
   const key = recentSaveKey(request.roomId)
   const recent = try readRecord(key, decodeRecentSave)
   if (recent === undefined) return nothingToRetract(request, try (try Facts).now())
-  const live = (try liveReminders()).some((task) => task.taskId === recent.taskId)
-  const named = namedTarget(target)
-  let otherTarget = false
-  if (named !== undefined) {
-    const matches = try namedReminders(named)
-    otherTarget = matches.length !== 1 || matches[0]?.taskId !== recent.taskId
-  }
+  const rows = try liveReminders()
+  const live = rows.some((task) => task.taskId === recent.taskId)
   const now = try (try Facts).now()
-  if (!retractsRecentSave(recent.savedAt, now, recent.messageId === request.messageId, live, otherTarget)) {
+  if (!retractsRecentSave(recent.savedAt, now, recent.messageId === request.messageId, live, false)) {
     if (!live) {
       try removeRecord(key)
     }
     return nothingToRetract(request, now)
   }
   const facts = { operation: "reminder.retract", kind: "reminder", id: recent.taskId, key: `reminder:retract:${request.messageId}`, at: now }
+  const named = namedTarget(target)
+  if (named !== undefined) {
+    const matches = remindersNamed(rows, named)
+    if (!matches.some((task) => task.taskId === recent.taskId)) return nothingToRetract(request, now)
+    if (matches.length > 1) return unmatched("retract", named, matches, facts.key, now)
+  }
   const reply: VerbAnswer | SchedulerUnavailable = (try Scheduler).answer(recent.taskId, { tag: "Dismiss" }, facts.key) catch (refused) => refused
   const receipt = schedulerReceipt(facts, reply)
   if (receipt.outcome === "applied") {

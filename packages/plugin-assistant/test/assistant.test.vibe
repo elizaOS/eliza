@@ -250,9 +250,21 @@ it.effect('The model\'s retract on a later message takes back only the reminder 
     seen.answers.push(check({}), check({}))
     try createReminder({ ...asked("r10"), roomId })
     try createReminder({ ...asked("r11"), roomId })
-    const ambiguous = outcome(try retractRecentSave(said("r12", "actually don't save Call the dentist"), "Call the dentist"))
-    try equal({ ambiguous, live: rowsOf(seen, reminderKind).slice(-2).map((row) => row.status) }, {
-      ambiguous: [false, "not_found"], live: ["Scheduled", "Scheduled"],
+    const [older, recent] = rowsOf(seen, reminderKind).slice(-2)
+    const otherRoom = outcome(try retractRecentSave({ ...said("r12a", "never mind"), roomId: "room-other" as UUID }, "Call the dentist"))
+    const ambiguous = try retractRecentSave(said("r12", "actually don't save Call the dentist"), "Call the dentist")
+    const live = rowsOf(seen, reminderKind).slice(-2).map((row) => row.status)
+    const corrected = try retractRecentSave(said("r13", "actually don't save the newer one"), recent.taskId)
+    try equal({
+      otherRoom,
+      ambiguous: [outcome(ambiguous), ambiguous.effectReceipts?.[0]?.outcome, ambiguous.text?.includes("Which one did you mean"), ambiguous.data?.candidates],
+      live,
+      corrected: [corrected.success, corrected.effectReceipts?.[0]?.outcome, seen.tasks.get(older.taskId)?.status, seen.tasks.get(recent.taskId)?.status],
+    }, {
+      otherRoom: [false, "not_found"],
+      ambiguous: [[false, "ambiguous"], "noop", true, [older.taskId, recent.taskId]],
+      live: ["Scheduled", "Scheduled"],
+      corrected: [true, "applied", "Scheduled", "Dismissed"],
     })
   }
 })
