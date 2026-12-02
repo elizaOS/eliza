@@ -1,0 +1,25 @@
+// spec/calendar/readClock.md, "Story: A stated year wins, a wrong extracted year is corrected, and a past start asks first"
+import { describe, expect, it } from "@effect/vitest"
+import { parseExplicitLocalDate } from "../src/request-time.vibe"
+
+const juneFifteenth = new Date("2026-06-15T16:00:00Z")
+
+describe("The year an owner's stated date falls in", () => {
+  it.effect(`"next" before a month-day or numeric date not later than today chooses the coming year`, effect () => {
+    expect(parseExplicitLocalDate("next March 3", "America/New_York", juneFifteenth)).toEqual({ year: 2027, month: 3, day: 3 })
+    expect(parseExplicitLocalDate("next 3/3", "America/New_York", juneFifteenth)).toEqual({ year: 2027, month: 3, day: 3 })
+    expect(parseExplicitLocalDate("next year March 3", "America/New_York", juneFifteenth)).toEqual({ year: 2027, month: 3, day: 3 })
+    expect(parseExplicitLocalDate("this year March 3", "America/New_York", juneFifteenth)).toEqual({ year: 2026, month: 3, day: 3 })
+  })
+
+  it.effect(`a stated year wins and a "next" date later than today keeps this year`, effect () => {
+    expect(parseExplicitLocalDate("March 3 2027", "America/New_York", juneFifteenth)).toEqual({ year: 2027, month: 3, day: 3 })
+    expect(parseExplicitLocalDate("next 11/25", "America/New_York", juneFifteenth)).toEqual({ year: 2026, month: 11, day: 25 })
+    expect(parseExplicitLocalDate("next March 3", "America/New_York", new Date("2026-02-15T16:00:00Z"))).toEqual({ year: 2026, month: 3, day: 3 })
+  })
+
+  it.effect(`"next" before anything else is no year cue`, effect () => {
+    expect(parseExplicitLocalDate("next Friday on March 3", "America/New_York", juneFifteenth)).toEqual({ year: 2026, month: 3, day: 3 })
+    expect(parseExplicitLocalDate("March 3", "America/New_York", juneFifteenth)).toEqual({ year: 2026, month: 3, day: 3 })
+  })
+})
