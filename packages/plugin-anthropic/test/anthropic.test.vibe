@@ -35,10 +35,25 @@ module node {
   import { tmpdir } from "node:os"
   import { delimiter, join } from "node:path"
 
-  export async function withClaudeFixture(run: () => Promise<void>): Promise<void> {
-    const directory = await mkdtemp(join(tmpdir(), "eliza-claude-stream-"))
-    const keys = ["PATH", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
+  async function scopeEnv(prefix: string, keys: string[]): Promise<{ directory: string; restore: () => Promise<void> }> {
+    const directory = await mkdtemp(join(tmpdir(), prefix))
     const saved = new Map(keys.map((key) => [key, process.env[key]]))
+    for (const key of keys) delete process.env[key]
+    return {
+      directory,
+      restore: async () => {
+        for (const [key, value] of saved) {
+          if (value === undefined) delete process.env[key]
+          else process.env[key] = value
+        }
+        await rm(directory, { recursive: true, force: true })
+      },
+    }
+  }
+
+  export async function withClaudeFixture(run: () => Promise<void>): Promise<void> {
+    const path = process.env.PATH
+    const { directory, restore } = await scopeEnv("eliza-claude-stream-", ["PATH", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"])
     try {
       await writeFile(join(directory, "claude"), String.raw`#!/usr/bin/env node
 const run = async () => {
@@ -71,34 +86,20 @@ const run = async () => {
 }
 void run()
 `, { mode: 0o755 })
-      for (const key of keys) delete process.env[key]
-      process.env.PATH = directory + delimiter + (saved.get("PATH") ?? "")
+      process.env.PATH = directory + delimiter + (path ?? "")
       await run()
     } finally {
-      for (const [key, value] of saved) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
-      await rm(directory, { recursive: true, force: true })
+      await restore()
     }
   }
 
   export async function isolateClaudeCredentials(): Promise<() => Promise<void>> {
-    const directory = await mkdtemp(join(tmpdir(), "eliza-claude-credentials-"))
-    const keys = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "ELIZA_STATE_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_SUBSCRIPTION_ACCOUNT_ID"]
-    const saved = new Map(keys.map((key) => [key, process.env[key]]))
-    for (const key of keys) delete process.env[key]
+    const { directory, restore } = await scopeEnv("eliza-claude-credentials-", ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "ELIZA_STATE_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_SUBSCRIPTION_ACCOUNT_ID"])
     process.env.HOME = directory
     process.env.USERPROFILE = directory
     process.env.CLAUDE_CONFIG_DIR = join(directory, ".claude")
     process.env.ELIZA_STATE_DIR = join(directory, ".eliza")
-    return async () => {
-      for (const [key, value] of saved) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
-      await rm(directory, { recursive: true, force: true })
-    }
+    return restore
   }
 
   export interface CapturedRequest {
