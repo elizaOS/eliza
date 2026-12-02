@@ -298,8 +298,9 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
       const draft = try (try AutomationWords).view()
       if (draft.owner !== state.owner || draft.row !== state.row || draft.title.trim() === "" || draft.text.trim() === "") return failed
       const source = draft.source
-      const timing: PromptTiming = source.kind === "Existing" && same(when, source.baseline)
-        ? originalTiming(source.prompt) : { triggerType: "cron", cronExpression: cron(when) }
+      const keptTiming = source.kind === "Existing" && same(when, source.baseline) ? originalTiming(source.prompt) : undefined
+      if (keptTiming === undefined && when.preset === "Manual") return failed
+      const timing: PromptTiming = keptTiming ?? { triggerType: "cron", cronExpression: cron(when) }
       const form = { kind: "prompt", displayName: draft.title.trim(), instructions: draft.text.trim(), timezone: draft.zone, ...timing }
       if (wanted === "Create" && source.kind === "New") {
         const existingIds = state.change.again && previousHeld?.id === id && previousHeld.existingIds !== undefined
