@@ -271,7 +271,13 @@ const clockRange = compiled(
     + String.raw`${meridiem}?\s*${clockRangeJoin}\s*(\d{1,2})(?::(\d{2}))?(?:\s*${meridiem})?${clockRangeEnd}`,
   "iu",
 )
-const clockRange24 = compiled(String.raw`\b([01]?\d|2[0-3]):([0-5]\d)\s*${clockRangeJoin}\s*([01]?\d|2[0-3])(?::([0-5]\d))?\b${clockRangeEnd}`, "iu")
+const clockRange24 = compiled(String.raw`\b([01]?\d|2[0-3])(?::([0-5]\d))?\s*${clockRangeJoin}\s*([01]?\d|2[0-3])(?::([0-5]\d))?\b${clockRangeEnd}`, "iu")
+// Minutes on at least one side keep date spans like "2026-06-15" and bare hour
+// pairs like "9-10" out of the clock-range reading.
+const clockRange24Stated = (text: string): RegExpExecArray | null => {
+  const match = clockRange24.exec(text)
+  return match !== null && (match[2] !== undefined || match[4] !== undefined) ? match : null
+}
 
 function clockOf(hourText: string | undefined, minuteText: string | undefined, half: string | undefined): StatedClockTime | undefined {
   if (hourText === undefined) return undefined
@@ -298,7 +304,7 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
     }
     remainder = `${text.slice(0, range.index)} ${text.slice(range.index + range[0].length)}`
   } else {
-    const dayRange = clockRange24.exec(text)
+    const dayRange = clockRange24Stated(text)
     if (dayRange !== null) {
       start = clockOf(dayRange[1], dayRange[2], undefined)
       end = clockOf(dayRange[3], dayRange[4], undefined)
@@ -313,7 +319,7 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
     if (mention === undefined) return { kind: "several" }
     mentions.push(mention)
   }
-  if (start !== undefined) return mentions.length > 0 || clockRange.test(remainder) || clockRange24.test(remainder) ? { kind: "several" } : { kind: "one", start, ...(end === undefined ? {} : { end }) }
+  if (start !== undefined) return mentions.length > 0 || clockRange.test(remainder) || clockRange24Stated(remainder) !== null ? { kind: "several" } : { kind: "one", start, ...(end === undefined ? {} : { end }) }
   const distinct = new Set(mentions.map(({ hour, minute }) => `${hour}:${minute}`))
   const [only] = mentions
   if (distinct.size === 0 || only === undefined) return { kind: "none" }
