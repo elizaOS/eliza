@@ -76,6 +76,10 @@ reaches the agent.
 > proposes to go to exactly the number or the name I wrote or spoke in this
 > message, so that a number the model invented, one a document carried, or
 > one inside the text I asked to send never reaches my phone's review.
+> When I name a person without a number ("open messages and send a text to
+> sam lee hello"), I want that one text proposed to the contact as I
+> wrote their name, never a search for their number or a reply that the
+> agent lacks it, and opening Messages is no substitute for it.
 
 ### A proposed number is the owner's own, written or spoken in this message and not only inside the text to send
 
@@ -187,7 +191,12 @@ offered them with a contact target, and where a contact search
 (`contact_show`) is offered too, it says to skip that search first for
 the operations that admit a contact target, since they resolve it themselves. A phone
 offered neither is told none of it. The role word is a name the owner
-wrote, so it is grounded as any contact name is (above).
+wrote, so it is grounded as any contact name is (above). The same guidance
+says never to look for the person's number with another tool or connector
+and never to say the agent lacks it: a number target, and `sms_send`, which
+takes numbers only, are for a number the owner wrote. A request that also
+opens Phone or Messages ("open messages and text Sam hi") is still that one
+call or text; a view change may come with it, never in its place.
 
 ```quint
 type RoleRule = CallOrTextByRole | CallByRole | TextByRole | NoRoleRule

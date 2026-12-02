@@ -510,6 +510,10 @@ async function respond(
         const named = signal.aborted ? undefined
           : error instanceof ModelRefusal ? { kind: error.failureKind, ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }) } : accountFailure(began)
         const kind = signal.aborted ? undefined : storedFailureName(named?.kind ?? "", responseMessages.length > 0) || undefined
+        if (!signal.aborted) runtime.reportError("MessageService.respond", error, {
+          roomId: message.roomId, messageId: message.id, diagnosticOnly: true, errorName: error instanceof Error ? error.name : typeof error,
+          ...(error instanceof ModelRefusal ? { status: error.status, failureKind: error.failureKind } : { failureKind: kind ?? named?.kind }),
+        })
         const outcome = signal.aborted
           ? { status: "cancelled" as const, reason: "aborted", effects: terminal.effects }
           : { status: "failed" as const, error: { kind: named?.kind ?? "generation", transient: named === undefined, message: "The reply could not be generated" }, effects: terminal.effects }

@@ -129,6 +129,7 @@ module node {
           mentions: description.split("names them by a role or relation").length - 1,
           named: /with a contact target at once for a person the owner names, without first asking who they are/u.test(description),
           skipLookup: /Do not propose contact_show first for a (call or text|call|text)\./u.exec(description)?.[1] ?? null,
+          noNumberHunt: description.includes("Never look for their number with another tool or connector and never say you lack it"),
         }
       }),
       calls: requests().length - before,
@@ -414,12 +415,12 @@ it.live('An admitted contact target tells the planner to propose a named person 
   try Effect.try(() => assert.deepStrictEqual(observed, {
     stable: true,
     guidance: [
-      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text" },
-      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text" },
-      { scopes: ["phone_call"], mentions: 1, named: true, skipLookup: "call" },
-      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: null },
-      { scopes: [], mentions: 0, named: false, skipLookup: null },
-      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: "text" },
+      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text", noNumberHunt: true },
+      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text", noNumberHunt: true },
+      { scopes: ["phone_call"], mentions: 1, named: true, skipLookup: "call", noNumberHunt: true },
+      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: null, noNumberHunt: true },
+      { scopes: [], mentions: 0, named: false, skipLookup: null, noNumberHunt: false },
+      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: "text", noNumberHunt: true },
     ],
     calls: 2,
     proposal: "pending",
@@ -633,7 +634,7 @@ it.effect(`An international call prefix is not counted in a dial number's 15 dig
     },
   }))
 })
-it.effect(`A text keeps the recipient's name when the words to send are inside it (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send")`, effect () => {
+it.effect(`A text keeps the recipient's name when the words to send are inside it, also when the owner asks to open Messages first (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; ${telephony}, "A call or text to someone the owner names by a role is proposed at once, with that word as the contact query")`, effect () => {
   const named = (query: string, body: string) => ({ type: "sms_compose", target: { kind: "contact", query }, body }) as DeviceOperation
   const requests: ReadonlyArray<readonly [string, string, string]> = [
     ["Phil", "hi", "text Phil hi"],
@@ -645,6 +646,7 @@ it.effect(`A text keeps the recipient's name when the words to send are inside i
     ["Noah", "no", "message Noah: no"],
     ["Brooke", "ok", "send a text to Brooke: ok"],
     ["Sam", "hi", "text Sam hi"],
+    ["sam lee", "hello", 'open messages and send a text to sam lee "hello"'],
   ]
   try Effect.try(() => assert.deepStrictEqual(
     requests.map(([query, body, request]): readonly [string, unknown] => [request, groundTelephonyTarget(named(query, body), request, [], false)]),
