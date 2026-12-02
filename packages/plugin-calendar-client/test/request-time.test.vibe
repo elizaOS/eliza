@@ -24,6 +24,18 @@ describe("parseStatedClockTimes", () => {
     expect(parseStatedClockTimes("Sync 9 to 5")).toEqual({ kind: "none" })
   })
 
+  it("keeps prose between-names intact and reads only the clock-bounded between-join", () => {
+    expect(parseStatedClockTimes("Call between Bob and Alice between 2pm and 3pm")).toEqual({ kind: "one", start: { hour: 14, minute: 0 }, end: { hour: 15, minute: 0 } })
+    expect(parseStatedClockTimes("Move the sync between Alice and Bob to between noon and 1pm")).toEqual({ kind: "one", start: { hour: 12, minute: 0 }, end: { hour: 13, minute: 0 } })
+  })
+
+  it("refuses bare non-clock ends after a word clock", () => {
+    expect(parseStatedClockTimes("noon to 15 minutes later")).toEqual({ kind: "several" })
+    expect(parseStatedClockTimes("from midnight to 20")).toEqual({ kind: "several" })
+    expect(parseStatedClockTimes("noon to 0")).toEqual({ kind: "several" })
+    expect(parseStatedClockTimes("Lunch between midday and 15")).toEqual({ kind: "several" })
+  })
+
   it("keeps the established readings unchanged", () => {
     expect(parseStatedClockTimes("Meet June 2 and 4 pm")).toEqual({ kind: "one", start: { hour: 16, minute: 0 } })
     expect(parseStatedClockTimes("Sync 9:00")).toEqual({ kind: "none" })

@@ -283,6 +283,8 @@ const clockRange24Stated = (text: string): RegExpExecArray | null => {
   const match = clockRange24.exec(text)
   return match !== null && (match[2] !== undefined || match[4] !== undefined) ? match : null
 }
+const rangeClockSide = String.raw`(?:${wordClockSource}|\d{1,2}(?::\d{2})?\s*(?:${meridiemToken})?${clockRangeEnd})`
+const betweenRangeJoin = compiled(String.raw`\b(between\s+${rangeClockSide})\s+and\s+(?=${rangeClockSide})`, "gi")
 
 function clockOf(hourText: string | undefined, minuteText: string | undefined, half: string | undefined): StatedClockTime | undefined {
   if (hourText === undefined) return undefined
@@ -299,14 +301,16 @@ function wordClockOf(word: string): StatedClockTime {
 
 export function parseStatedClockTimes(value: string): StatedClockTimes {
   const raw = normalized(value)
-  const betweenAt = raw.search(/\bbetween\b/)
-  const text = betweenAt === -1 ? raw : raw.slice(0, betweenAt) + raw.slice(betweenAt).replace(/\sand\s/, " until ")
+  const text = raw.replace(betweenRangeJoin, "$1 until ")
   const range = clockRange.exec(text)
+  const side = range?.groups ?? {}
+  const bareEnd = side.startWord !== undefined && side.endWord === undefined && side.endHalf === undefined
+    && side.endMinute === undefined && side.endHour !== undefined ? Number(side.endHour) : undefined
+  if (range !== null && bareEnd !== undefined && !(bareEnd >= 1 && bareEnd <= 12)) return { kind: "several" }
   let remainder = text
   let start: StatedClockTime | undefined
   let end: StatedClockTime | undefined
   if (range !== null) {
-    const side = range.groups ?? {}
     start = side.startWord !== undefined ? wordClockOf(side.startWord) : clockOf(side.startHour, side.startMinute, side.startHalf ?? side.endHalf)
     end = side.endWord !== undefined ? wordClockOf(side.endWord) : clockOf(side.endHour, side.endMinute, side.endHalf ?? side.startHalf)
     if (start === undefined || end === undefined) return { kind: "several" }
