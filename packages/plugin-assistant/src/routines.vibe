@@ -238,7 +238,8 @@ export effect function deliverRoutine(task: TaskRow) {
   const lastShown = record.shownTask
   if (state.muted) {
     const snoozedDelivery = lastShown?.taskId === task.taskId && lastShown.occurrence === state.occurrences && (lastShown.snoozes ?? 0) < state.snoozes
-    if (state.occurrence === "OccurrencePending" && state.shown && !snoozedDelivery) {
+    if (snoozedDelivery) try keepRoutine({ ...record, shownTask: { taskId: task.taskId, occurrence: state.occurrences, snoozes: state.snoozes } })
+    else if (state.occurrence === "OccurrencePending" && state.shown) {
       try stepRoutine(routineId, { type: "expireOccurrence" }, (current) => current.muted && current.occurrences === state.occurrences)
     }
     return { kind: "undeliverable", error: "The routine is muted" } satisfies DeliveryAnswer

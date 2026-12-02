@@ -943,6 +943,13 @@ it.effect('A routine told to the assistant is added once, a change applies only 
     const beforeRestoreAfterDue = seen.presented.length
     const unmutedAfterDue = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h23")
     const restoredAfterDue = seen.presented.slice(beforeRestoreAfterDue).map(({ taskId }) => taskId)
+    const snoozedAgain = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h27")
+    const mutedBeforeDue = try changeRoutine({ op: "mute", target: "Brush teeth" }, "h28")
+    seen.now += 10 * 60_000
+    const dueWhileMuted = try deliverRoutine(seen.tasks.get(brush[1].taskId) ?? brush[1])
+    const beforeRestoreDueMuted = seen.presented.length
+    const unmutedAfterMutedDue = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h29")
+    const restoredAfterMutedDue = seen.presented.slice(beforeRestoreDueMuted).map(({ taskId }) => taskId)
     const completedAfterUnmute = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h18")
     seen.now = Date.parse("2026-11-25T13:00:00Z")
     try deliverRoutine(brush[0])
@@ -957,7 +964,8 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       snooze: [refusedSnooze.success, refusedSnooze.text, unchanged, snoozed.success, snoozed.text, seen.verbs.at(-1)?.taskId === brush[1]?.taskId, seen.verbs.at(-1)?.verb],
       mute: [muted.success, muted.text, mutedComplete.success, mutedComplete.text, unmuted.success, unmuted.text, repeatedUnmute.success, reshown],
       snoozedMute: [snoozedMute.success, waitingUnmute.success, waitingComplete.success, stillWaiting, deliveredWhenDue, mutedAfterDue.success,
-        unmutedAfterDue.success, restoredAfterDue, completedAfterUnmute.success, completedAfterUnmute.text],
+        unmutedAfterDue.success, restoredAfterDue, snoozedAgain.success, mutedBeforeDue.success, dueWhileMuted.kind, unmutedAfterMutedDue.success,
+        restoredAfterMutedDue, completedAfterUnmute.success, completedAfterUnmute.text],
       expired: [mutedBeforeNext.success, suppressedNext.kind, unmutedLater.success, expiredComplete.success, seen.presented.length === beforeNext],
       timed: timed.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]),
       triggers: rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth").map((row) => row.trigger),
@@ -973,7 +981,8 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       listed: '- "Stretch" (paused, afternoon (15:00) every day)',
       snooze: [false, '"Brush teeth" was not changed.', true, true, 'Snoozed "Brush teeth".', true, { tag: "SnoozeFor", minutes: 10 }],
       mute: [true, 'Muted "Brush teeth".', false, '"Brush teeth" was not changed.', true, 'Unmuted "Brush teeth".', false, [brush[1].taskId]],
-      snoozedMute: [true, true, false, true, [brush[1].taskId], true, true, [brush[1].taskId], true, 'Marked done "Brush teeth".'],
+      snoozedMute: [true, true, false, true, [brush[1].taskId], true, true, [brush[1].taskId], true, true, "undeliverable", true,
+        [brush[1].taskId], true, 'Marked done "Brush teeth".'],
       expired: [true, "undeliverable", true, false, true],
     })
   }
