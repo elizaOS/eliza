@@ -372,9 +372,9 @@ both directions before starting either provider. Clef records each provider
 attempt before calling the model. These rules apply to account-funded and
 sponsored work.
 
-A product release can use `readOnlyCloudWorker` when it pins that Worker and
-supplies its cache bindings, or `cachedGraceReadOnlyCloudWorker` to include
-the declared Google mount. Those Workers dispatch after one read-only
+An Alpha release can use `readOnlyCloudWorker` when it pins that Worker and
+supplies its cache bindings. Grace uses `cachedGraceReadOnlyCloudWorker`
+to include its Google mount. Those Workers dispatch after one read-only
 cache decision and schedule validation and usage recording outside the
 response path. Concurrent paid requests can spend against the same
 observation and a terminated Worker can lose a receipt. Chat, model

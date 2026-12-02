@@ -5,8 +5,8 @@ reserves funding and marks a hold dispatched before calling the provider.
 It settles that hold once. The standalone Eliza Worker reserves and records
 dispatch for chat, batch speech and each realtime speech direction before
 provider work, including sponsored work. The deployment's supplier permit
-is linked to the same receipt. Releases pinned to a read-only Worker use
-[read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
+is linked to the same receipt. Alpha releases pinned to the read-only Worker
+and the Grace Worker use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
 for chat and speech. Their calls can share a funding observation and finish
 before the Worker records an outcome. Sponsored inference and speech
 record the provider's cost against the deployment. This spec owns the `Hold` machine

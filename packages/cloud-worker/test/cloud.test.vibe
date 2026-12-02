@@ -744,7 +744,7 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     }
   }))
 
-  it.live("Keep pre-lease renewal duties through enrollment and sign-out (spec/cloud/nativeClients/deviceKeys.md, \"Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor\")", () => scoped(effect {
+  it.live(`Keep pre-lease renewal duties through enrollment and sign-out (spec/cloud/nativeClients/deviceKeys.md, "Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor")`, () => scoped(effect {
     const cloud = try testCloud()
     try seeded(cloud)
     const owner = try signedIn(cloud, "legacy-devices@example.com")

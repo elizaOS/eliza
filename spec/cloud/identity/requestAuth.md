@@ -376,8 +376,8 @@ pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, check
 
 ### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
 
-A deployment that chooses read-only admission, such as a release pinned to
-a read-only Worker, checks the credential, its permissions, observed
+A deployment that chooses read-only admission, such as a pinned Alpha
+Worker or the Grace Worker, checks the credential, its permissions, observed
 rate counters and known replay state in a single read-only cache request.
 An eligible call dispatches without reserving funds. Concurrent requests can both
 dispatch, and a Worker that terminates before saving the outcome can lose its charge.
