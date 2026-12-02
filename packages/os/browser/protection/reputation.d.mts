@@ -27,7 +27,7 @@ export type ReputationVerdict =
   | { status: "no-known-threat"; source: string; scope: "domain" }
   | {
       status: "unavailable";
-      reason: "invalid-address" | "local-address" | "feed-unavailable";
+      reason: "invalid-address" | "local-address" | "feed-unavailable" | "feed-stale";
     };
 
 export interface WebsiteReputationCheck {
