@@ -25,6 +25,8 @@ module native {
     legacySession?: boolean
     failClearAfterSession: boolean
     questions: string[]
+    pageContextAck?: Promise<void>
+    pageContextUrl?: string
     emit: (event: string, raw: unknown) => void
     beforeRead?: () => Promise<void>
     beforeCreate?: () => Promise<void>
@@ -125,7 +127,11 @@ module native {
       async openExternalBrowser(options: unknown) { note("openExternalBrowser", options) },
       async downloads() {},
       async loginFillStatus() { return { available: false } },
-      async pageContext(options: { url: string }) { note("pageContext", options); return { url: options.url, title: "Example", text: "Page words", truncated: false } },
+      async pageContext(options: { url: string }) {
+        note("pageContext", options)
+        if (native.pageContextAck !== undefined) await native.pageContextAck
+        return { url: native.pageContextUrl ?? options.url, title: "Example", text: "Page words", truncated: false }
+      },
       async openFailedPage() {},
       async setDesktopSite(options: unknown) { note("setDesktopSite", options); return {} },
       async addListener(event: string, listener: Listener) {
@@ -554,7 +560,7 @@ it.live(`Open a native pop-up under its opener and close one that cannot fit (sp
   }
 }, 30_000)
 
-it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page")`, effect () => {
+it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
   const device = deviceOf()
   provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
     const first = (try until((s) => s.hydrated)).selected
@@ -593,6 +599,33 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
 
     try checked(try toggleDesktopSite(first), true)
     try checked(calls(device, "setDesktopSite").map((options) => (options as { enabled: boolean }).enabled), [true])
+
+    const swapping = Promise.withResolvers<void>()
+    device.pageContextAck = swapping.promise
+    const replaced = fork pageInFront(true, true)
+    try eventually(() => calls(device, "pageContext").length === 2)
+    const next = "https://example.net/next"
+    try shown(first, next)
+    const host = try BrowserTabHost
+    try eventually(() => host.session.pageBinding(id)?.url === next && host.presented() === id)
+    try sync(() => swapping.resolve())
+    const replacedReply = try Fiber.join(replaced)
+
+    const covering = Promise.withResolvers<void>()
+    device.pageContextAck = covering.promise
+    const hidden = fork pageInFront(true, true)
+    try eventually(() => calls(device, "pageContext").length === 3)
+    try covered("Menu")
+    try eventually(() => host.presented() === undefined)
+    try sync(() => covering.resolve())
+    const hiddenReply = try Fiber.join(hidden)
+
+    try Effect.orDie(tabs.send({ type: "uncover" }))
+    try eventually(() => host.presented() === id)
+    device.pageContextAck = undefined
+    device.pageContextUrl = "https://example.org/other"
+    const mismatchedReply = try pageInFront(true, true)
+    try checked([replacedReply?.page.url, hiddenReply?.page.url, mismatchedReply?.page.url], [undefined, undefined, undefined])
   }
 }, 30_000)
 
