@@ -2,7 +2,7 @@
 import { createReminderPresentation } from "@elizaos/core"
 import { canDeliverFollowup, canReconcileFails, canReconcileTick, deliverFollowup, fresh, reconcileFails, reconcileTick, type ApprovalState, type Followup, type Followups } from "../gen/assistant__followups.effect.vibe"
 import { sentAgain } from "../gen/assistant__reminderEscalation.effect.vibe"
-import { Approvals, DeliveryFailed, Facts, Presenter, readRecord, writeRecord, type ApprovalView, type DeliveryAnswer } from "./host.vibe"
+import { Approvals, approvalsPageSize, DeliveryFailed, Facts, Presenter, readRecord, writeRecord, type ApprovalView, type DeliveryAnswer } from "./host.vibe"
 
 export const followupTickKind = "personal-assistant.followup-tick"
 export const followupTickCron = "*/15 * * * *"
@@ -18,8 +18,8 @@ export type FollowupRecord = typeof FollowupRecord.Type
 const decodeIndex = Schema.decodeUnknownOption(Schema.Struct({ nextId: Schema.Number, followups: Schema.Array(FollowupRecord) }))
 const indexKey = "followups"
 
-function approvalOf(view: ApprovalView | undefined): ApprovalState {
-  if (view === undefined) return "ApprovalResolved"
+function approvalOf(view: ApprovalView | undefined, pageFull: boolean): ApprovalState {
+  if (view === undefined) return pageFull ? "ApprovalProcessing" : "ApprovalResolved"
   switch (view.state) {
     case "pending": return "ApprovalPending"
     case "approved":
@@ -58,7 +58,7 @@ export effect function followupTick() {
     tickPhase: "Reconciling", retired: 0,
     followups: records.map((record): Followup => ({
       ...fresh, followupId: record.followupId, seenResolved: record.seenResolved, completed: record.completed, prompt: record.prompt, sent: record.sent,
-      approval: queue === undefined ? (record.seenResolved ? "ApprovalResolved" : "ApprovalPending") : approvalOf(byId.get(record.approvalId)),
+      approval: queue === undefined ? (record.seenResolved ? "ApprovalResolved" : "ApprovalPending") : approvalOf(byId.get(record.approvalId), queue.length >= approvalsPageSize),
     })),
   }
   let fired = queue === undefined ? (canReconcileFails(state) ? reconcileFails(state) : state) : (canReconcileTick(state) ? reconcileTick(state) : state)

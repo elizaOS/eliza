@@ -92,6 +92,8 @@ export interface ApprovalView {
   readonly reason: string
 }
 
+export const approvalsPageSize = 200
+
 export service Approvals {
   list(): (readonly ApprovalView[])!ApprovalsUnavailable
 }
@@ -287,7 +289,7 @@ function runtimeApprovals(runtime: IAgentRuntime): Approvals.Shape {
     effect list() {
       const queue = runtime.getService<Service>(ownerApprovalsServiceType)
       if (!isOwnerApprovals(queue)) throw new ApprovalsUnavailable({ reason: "The agent has no owner approval queue" })
-      return try tryPromise({ try: () => queue.list({ phases: { tag: "AllPhases" }, limit: 200 }), catch: (cause) => new ApprovalsUnavailable({ reason: String(cause) }) })
+      return try tryPromise({ try: () => queue.list({ phases: { tag: "AllPhases" }, limit: approvalsPageSize }), catch: (cause) => new ApprovalsUnavailable({ reason: String(cause) }) })
     },
   }
 }
