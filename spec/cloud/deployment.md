@@ -399,8 +399,8 @@ assets `ASSETS`, with the Worker run first so no template is served bare;
 The standalone release bundles a reviewed profile for staging and production.
 Each environment enables inference and speech. Every advertised chat model names
 a provider in that environment and a nonempty upstream model. This allows
-multiple providers and preserves the model a caller selects. Alpha and Grace
-select their Cerebras Qwen routes in their own product profiles. The standalone
+multiple providers and preserves the model a caller selects. A product selects
+its own provider routes in its own product profile. The standalone
 speech adapter uses the environment's Cartesia binding and Clef uses its
 separate decision binding. A traffic-bearing standalone release checks
 each advertised chat route against its configured provider. A route without
