@@ -5,6 +5,7 @@ import react from "@eslint-react/eslint-plugin"
 import tailwind from "eslint-plugin-better-tailwindcss"
 import boundaries from "eslint-plugin-boundaries"
 import reactHooks from "eslint-plugin-react-hooks"
+import refresh from "eslint-plugin-react-refresh"
 import { defineConfig, globalIgnores } from "eslint/config"
 import { builtinRules } from "eslint/use-at-your-own-risk"
 import tseslint from "typescript-eslint"
@@ -238,6 +239,12 @@ export default withWorkspaceBarrels(defineConfig(
     ignores: ["vibestack/studio/src/page/**", "packages/cloud-worker/src/pages/**"],
     rules: { "no-restricted-imports": ["error", noReact] },
   },
+  // A Studio page module that exports a component exports nothing else, so Fast Refresh keeps its state.
+  ...(Array.isArray(refresh.configs.vite) ? refresh.configs.vite : [refresh.configs.vite]).map((entry) => ({
+    ...entry,
+    files: ["vibestack/studio/src/page/**/*.tsx"],
+    ignores: ["**/test/**"],
+  })),
   // eslint-plugin-react-hooks owns the rules both plugins ship; @eslint-react adds the rest.
   {
     files: ["**/*.tsx"],
@@ -314,8 +321,8 @@ if (import.meta.main) {
       "packages/plugin-workflows",
       "packages/plugin-workflow-client",
       "packages/plugin-workflow-worker",
-      "vibestack/studio",
     ],
+    ["vibestack/studio"],
     [
       "packages/plugin-agent-orchestrator",
       "packages/plugin-anthropic",
@@ -335,6 +342,8 @@ if (import.meta.main) {
       "packages/plugin-mcp",
       "packages/plugin-meetings",
       "packages/plugin-network",
+    ],
+    [
       "packages/plugin-openai",
       "packages/plugin-pdf",
       "packages/plugin-pty",

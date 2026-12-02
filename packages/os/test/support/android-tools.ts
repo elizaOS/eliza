@@ -40,6 +40,12 @@ const ELF_MACHINE: Readonly<Record<NativeAbi, number>> = { "arm64-v8a": 183, x86
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 export function androidTools(environment: NodeJS.ProcessEnv = process.env): AndroidTools {
+  const tools = installedAndroidTools(environment);
+  if (tools.kind === "missing" && environment.CI === "true") throw new Error(`CI runs the Android journeys: ${tools.reason}`);
+  return tools;
+}
+
+function installedAndroidTools(environment: NodeJS.ProcessEnv): AndroidTools {
   const sdk = [environment.ANDROID_HOME, environment.ANDROID_SDK_ROOT, path.join(homedir(), "Library", "Android", "sdk"), path.join(homedir(), "Android", "Sdk")]
     .find((candidate): candidate is string => candidate !== undefined && candidate !== "" && existsSync(candidate));
   if (sdk === undefined) return { kind: "missing", reason: "no Android SDK in ANDROID_HOME, ANDROID_SDK_ROOT or the default locations" };

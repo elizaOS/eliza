@@ -17,7 +17,7 @@ import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, 
 import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
@@ -247,6 +247,25 @@ it.effect('The model\'s retract on a later message takes back only the reminder 
     try equal({ spanish: [spanish.success, spanish.text], live: rowsOf(seen, reminderKind).map((row) => row.status) }, {
       spanish: [true, 'Okay — I removed "Stretch". Nothing is saved for it now.'], live: ["Dismissed", "Scheduled", "Dismissed", "Scheduled"],
     })
+    seen.answers.push(check({}), check({}))
+    try createReminder({ ...asked("r10"), roomId })
+    try createReminder({ ...asked("r11"), roomId })
+    const [older, recent] = rowsOf(seen, reminderKind).slice(-2)
+    const otherRoom = outcome(try retractRecentSave({ ...said("r12a", "never mind"), roomId: "room-other" as UUID }, "Call the dentist"))
+    const ambiguous = try retractRecentSave(said("r12", "actually don't save Call the dentist"), "Call the dentist")
+    const live = rowsOf(seen, reminderKind).slice(-2).map((row) => row.status)
+    const corrected = try retractRecentSave(said("r13", "actually don't save the newer one"), recent.taskId)
+    try equal({
+      otherRoom,
+      ambiguous: [outcome(ambiguous), ambiguous.effectReceipts?.[0]?.outcome, ambiguous.text?.includes("Which one did you mean"), ambiguous.data?.candidates],
+      live,
+      corrected: [corrected.success, corrected.effectReceipts?.[0]?.outcome, seen.tasks.get(older.taskId)?.status, seen.tasks.get(recent.taskId)?.status],
+    }, {
+      otherRoom: [false, "not_found"],
+      ambiguous: [[false, "ambiguous"], "noop", true, [older.taskId, recent.taskId]],
+      live: ["Scheduled", "Scheduled"],
+      corrected: [true, "applied", "Scheduled", "Dismissed"],
+    })
   }
 })
 
@@ -447,6 +466,22 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
     try deliverReminder(dentist)
     try deliverReminder(pills)
     try deliverRoutine(rowsOf(seen, routineKind)[0])
+    const [initialNudge] = rowsOf(seen, routineNudgeKind)
+    const { routineId, occurrence } = initialNudge.metadata
+    const firstNudge = { ...initialNudge, metadata: { routineId, occurrence }, key: `routine-nudge:${String(routineId)}:${String(occurrence)}:60` }
+    seen.tasks.set(firstNudge.taskId, firstNudge)
+    try changeRoutine({ op: "mute", target: "stretch" }, "i13")
+    try changeRoutine({ op: "unmute", target: "stretch" }, "i14")
+    try equal(rowsOf(seen, routineNudgeKind).map((row) => row.trigger), [firstNudge.trigger])
+    seen.now += 55 * 60_000
+    try changeRoutine({ op: "snooze", target: "stretch" }, "i12")
+    seen.now += 5 * 60_000
+    try deliverRoutineNudge(firstNudge)
+    seen.now += 5 * 60_000
+    try deliverRoutine(rowsOf(seen, routineKind)[0])
+    const secondNudge = rowsOf(seen, routineNudgeKind)[1]
+    seen.now += 60 * 60_000
+    if (secondNudge !== undefined) try deliverRoutineNudge(secondNudge)
     try answerReminder({ op: "complete", target: "call the dentist" }, "i11")
     seen.now += 4 * 86_400_000
     try deliverReminder(pills)
@@ -463,9 +498,9 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
         [true, 'Reminder intensity for the routine "Stretch" is now persistent.'],
       ],
       priorities: ["normal", "high"],
-      alerts: ["Call the dentist", "Take pills", "Stretch", "Take pills"],
+      alerts: ["Call the dentist", "Take pills", "Stretch", "Stretch", "Stretch", "Stretch is still waiting for you", "Take pills"],
       steps: [[pills.taskId, "in_app", once(firstFiring, 90)], [pills.taskId, "push", once(firstFiring, 30)], [pills.taskId, "push", once(seen.now, 30)]],
-      nudges: [once(firstFiring, 60)],
+      nudges: [once(firstFiring, 60), once(firstFiring, 125)],
     })
   }
 })

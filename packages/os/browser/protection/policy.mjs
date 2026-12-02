@@ -149,8 +149,7 @@ export const REPUTATION_FEEDS = [
 ];
 /**
  * A timestamp that is a number and not in the future (5 minutes of clock skew).
- * Used only to schedule refreshes and reject tampered caches. Feed age never
- * makes a feed unusable: a loaded list counts at any age.
+ * Used to schedule refreshes and reject tampered caches.
  */
 export const plausibleTime = (time, now = Date.now()) =>
   Number.isFinite(time) && time <= now + 300000;

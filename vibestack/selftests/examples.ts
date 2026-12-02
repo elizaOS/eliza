@@ -6,7 +6,6 @@ import { after, before, describe, test } from "node:test";
 import { entry, recall, store } from "../cache.ts";
 import { bin, exec } from "../run.ts";
 import { sha } from "../util.ts";
-import { isolatedInstalls } from "./install.ts";
 
 const EXAMPLES = "vibestack/examples";
 
@@ -48,7 +47,6 @@ export async function exampleCheckKeys(root: string, turbo: string): Promise<Map
 }
 
 if (import.meta.main) describe("the standalone examples", { concurrency: Math.min(4, os.availableParallelism()) }, () => {
-  isolatedInstalls();
   const project = path.resolve(import.meta.dirname, "../..");
   const turbo = () => bin("turbo", project);
   let keys: Map<string, string> | undefined;

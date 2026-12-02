@@ -201,6 +201,16 @@ it.effect(`Read and change the managed Google calendar beside the resident one t
       const row = filed.at(-1)
       return row === undefined ? { result: "missing", text: "" } : try host.executeApproval({ id: row.id, action: row.action, payload: row.payload })
     }
+    const asked = filed.length
+    const longTitle = try runCalendarAction(host, ask, { subaction: "create_event", calendarId: "work", title: "R".repeat(501), startAt: "2026-11-23T19:00:00Z" })
+    const spokenStart = try runCalendarAction(host, ask, { subaction: "create_event", calendarId: "work", title: "Review", startAt: "Monday at noon" })
+    const noSubaction = try runCalendarAction(host, ask, { title: "Review" })
+    assert.deepEqual([[longTitle, spokenStart, noSubaction].map(({ success, text }) => [success, text]), filed.length], [[
+      [false, "CALENDAR cannot use title: Expected a value with a length of at most 500."],
+      [false, "CALENDAR cannot use startAt: Expected a time such as 2026-11-23T19:00:00Z."],
+      [false, "CALENDAR needs a subaction: search_events, next_event, trip_window, check_availability, propose_times, create_event, update_event, delete_event."],
+    ], asked])
+
     const created = try runCalendarAction(host, ask, { subaction: "create_event", calendarId: "work", title: "Review", startAt: "2026-11-23T19:00:00Z", endAt: "2026-11-23T20:00:00Z", timeZone: "UTC", statedClock: "none" })
     assert.deepEqual([created.success, at(filed.at(-1)?.payload.change, "source", "grantId"), (try approve()).result], [true, grant, "ChangeSucceeded"])
     assert.deepEqual([writes[0]?.method, writes[0]?.path, writes[0]?.idempotencyKey, at(writes[0]?.body, "grantId"), at(writes[0]?.body, "expectedAccountId"), at(writes[0]?.body, "title"), at(writes[0]?.body, "timeZone")],

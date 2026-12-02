@@ -28,33 +28,43 @@ function isStale(lock: string, staleMs: number): boolean | null {
 
 export async function withLock<T>(lock: string, body: () => T | Promise<T>, staleMs = 60 * 60_000): Promise<T> {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  for (;;) {
-    const scratch = unique(lock);
-    fs.mkdirSync(scratch);
-    fs.writeFileSync(path.join(scratch, "pid"), String(process.pid));
-    try {
-      fs.renameSync(scratch, lock);
-      break;
-    } catch {
-      fs.rmSync(scratch, { recursive: true, force: true });
+  const scratch = unique(lock);
+  fs.mkdirSync(scratch);
+  fs.writeFileSync(path.join(scratch, "pid"), String(process.pid));
+  let acquired = false;
+  let waitMs = 25;
+  try {
+    for (;;) {
+      try {
+        fs.renameSync(scratch, lock);
+        acquired = true;
+        break;
+      } catch { /* contended */ }
+      const stale = isStale(lock, staleMs);
+      if (stale === null) {
+        waitMs = 25;
+        continue;
+      }
+      if (!stale) {
+        await sleep(waitMs);
+        waitMs = Math.min(250, waitMs * 2);
+        continue;
+      }
+      const breaker = `${lock}.break`;
+      try { fs.mkdirSync(breaker); } catch {
+        try { if (Date.now() - fs.statSync(breaker).mtimeMs > BREAKER_STALE_MS) fs.rmdirSync(breaker); } catch { /* released meanwhile */ }
+        await sleep(20);
+        continue;
+      }
+      try {
+        if (isStale(lock, staleMs)) remove(lock);
+      } finally {
+        fs.rmSync(breaker, { recursive: true, force: true });
+      }
+      waitMs = 25;
     }
-    const stale = isStale(lock, staleMs);
-    if (stale === null) continue;
-    if (!stale) {
-      await sleep(100);
-      continue;
-    }
-    const breaker = `${lock}.break`;
-    try { fs.mkdirSync(breaker); } catch {
-      try { if (Date.now() - fs.statSync(breaker).mtimeMs > BREAKER_STALE_MS) fs.rmdirSync(breaker); } catch { /* released meanwhile */ }
-      await sleep(20);
-      continue;
-    }
-    try {
-      if (isStale(lock, staleMs)) remove(lock);
-    } finally {
-      fs.rmSync(breaker, { recursive: true, force: true });
-    }
+  } finally {
+    if (!acquired) fs.rmSync(scratch, { recursive: true, force: true });
   }
   try { return await body(); } finally { remove(lock); }
 }

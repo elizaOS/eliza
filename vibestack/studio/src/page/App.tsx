@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, EmptyState, Skeleton, cn } from "@repo/ui";
 import {
   S, can, connect, current, dirtySpecs, doneEditing, focusLater, focusRow, graphOf, publish, redraw, setCmdOpen,
-  setDrawer, toggleRail, undo, useStudio,
+  setDrawer, toggleProtoMode, toggleRail, undo, useStudio,
 } from "./studio.ts";
 import { Ask, BuildDrawer, CommandPalette, PublishDialog, TopBar } from "./Build.tsx";
 import { Rail } from "./Rail.tsx";
@@ -12,6 +12,7 @@ import { Spec } from "./Spec.tsx";
 import { Components } from "./Components.tsx";
 import { StateGraph } from "./StateGraph.tsx";
 import { SplitView } from "./SplitView.tsx";
+import { Prototypes } from "./Prototypes.tsx";
 
 export function App() {
   useStudio();
@@ -26,6 +27,7 @@ export function App() {
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdOpen(!S.cmdOpen); }
       else if ((e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); toggleRail(); }
       else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !typing && S.history.length) { e.preventDefault(); undo(); }
+      else if (!e.metaKey && !e.ctrlKey && !e.altKey && !typing && S.view === "prototypes" && e.key.toLowerCase() === "c" && !document.querySelector("[role=dialog]")) { e.preventDefault(); toggleProtoMode(); }
       else if (e.key === "Escape" && !document.querySelector("[role=dialog]")) {
         if (typing && S.editing.size) {
           const id = document.activeElement?.closest<HTMLElement>("[data-uid]")?.dataset.uid;
@@ -57,7 +59,9 @@ export function App() {
                 {S.snap?.problem && <Alert variant="destructive" className="whitespace-pre-wrap">{S.snap.problem}</Alert>}
               </div>
             )}
-            {!S.snap ? (
+            {S.view === "prototypes" ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Prototypes /></div>
+            ) : !S.snap ? (
               <div className="mx-auto flex w-full max-w-220 flex-col gap-4 px-8 pt-6"><Skeleton className="h-8 w-1/2" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>
             ) : S.view === "components" && S.components ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Components index={S.components} /></div>

@@ -579,7 +579,7 @@ it.live('Plans an immediate phone fix exactly once in the agent-selected mode (s
   }
 })
 
-it.live('Opens the Calendar destination and a conversation map card after a cold Maps account connects (spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone\'s map once Maps is on screen, never over navigation")', effect () => {
+it.live(`Opens the Calendar destination and a conversation map card after a cold Maps account connects (spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone's map once Maps is on screen, never over navigation")`, effect () => {
   const phone = try phoneOf()
   const { promise, resolve } = Promise.withResolvers<void>()
   const user = "/api/v1/user"
@@ -614,7 +614,7 @@ it.live('Opens the Calendar destination and a conversation map card after a cold
   }
 })
 
-it.live('Skips or retires a Calendar lookup and leaves coordinate cards usable when Maps cannot use its account (spec/maps/screen/connection.md, "Signing in, out or to another account retires the provider and reads the new account\'s coverage"; spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone\'s map once Maps is on screen, never over navigation")', effect () => {
+it.live(`Skips or retires a Calendar lookup and leaves coordinate cards usable when Maps cannot use its account (spec/maps/screen/connection.md, "Signing in, out or to another account retires the provider and reads the new account's coverage"; spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone's map once Maps is on screen, never over navigation")`, effect () => {
   const user = "/api/v1/user"
   const coverage = "/api/v1/maps/capabilities"
   const geocoding = "/api/v1/maps/geocode"

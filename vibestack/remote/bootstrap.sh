@@ -34,10 +34,14 @@ cmd_bootstrap() {
       if [ "${#required[@]}" -gt 0 ]; then
         sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${required[@]}" >&2 || die "could not install ${required[*]}"
       fi
-      local package
-      for package in "${optional[@]}"; do
-        sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$package" >&2 || note "could not install $package"
-      done
+      if [ "${#optional[@]}" -gt 0 ]; then
+        if ! sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${optional[@]}" >&2; then
+          local package
+          for package in "${optional[@]}"; do
+            sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$package" >&2 || note "could not install $package"
+          done
+        fi
+      fi
     elif [ "${#required[@]}" -gt 0 ]; then
       die "install ${required[*]} on this box (no apt-get with passwordless sudo here)"
     else

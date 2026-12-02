@@ -155,35 +155,48 @@ pure def onNetwork(r: R::Route, now: int): bool = R::way(r, now) != R::OnPhone
 
 ### On-device Talk audio stays in the current owner's native capture and resident recognizer
 
-When Talk asks to open the microphone on the phone's speech route, Android
-checks that its native speech engine and resident route are available.
-An unavailable route ends the start quietly without opening the microphone.
-The native worker binds the capture to the calling phone's signed-in owner
-and to the resident's current launch epoch. The resident reports its
-actual owner and engine readiness before the worker sends any audio. Every batch and receipt must
-still belong to that account and launch. Only the transcript returns to
-the conversation. Stop discards or drains the worker's outstanding audio
-under the same authority, and a stopped or replaced owner gets no late
-transcript. The on-device speech route needs no network. The transcript
+Before opening the microphone on the phone's speech route, Android checks
+local capture availability and admits a route for the signed-in owner and
+the resident's current launch epoch. A refused start leaves the microphone
+closed. Once that route is admitted, capture can begin while the resident
+session warms. The [routed capture](../../os/voice/liveCapture.md) keeps
+those frames in bounded native memory and sends audio only after the same
+resident confirms readiness. If the session fails to become ready, the
+route ends and drops the waiting frames. Every batch and receipt must still
+belong to that account and launch. Stop discards the waiting audio or drains
+only the pre-stop tail under the same route authority. A stopped or replaced
+owner gets no late transcript. Only the transcript returns to the
+conversation. The on-device speech route needs no network. The transcript
 is still sent to the agent as a text turn using its configured backend.
 
 ```quint
+import liveCapture as Capture from "../../os/voice/liveCapture"
+
+type NativeTalkRoute = { engineAvailable: bool, routeAdmitted: bool, sameOwner: bool, sameEpoch: bool, routeCurrent: bool }
+pure val currentTalkRoute = { engineAvailable: true, routeAdmitted: true, sameOwner: true, sameEpoch: true, routeCurrent: true }
+pure val routeValues = Set(currentTalkRoute,
+  { ...currentTalkRoute, engineAvailable: false }, { ...currentTalkRoute, routeAdmitted: false },
+  { ...currentTalkRoute, sameOwner: false }, { ...currentTalkRoute, sameEpoch: false },
+  { ...currentTalkRoute, routeCurrent: false })
+
 pure def alwaysIdleVoiceHoldsNoMicrophone(v: Voice): bool =
   v.phase == Idle implies v.mic == Off
 
-pure def nativeCaptureAdmitted(
-  engineReady: bool, residentRouteReady: bool, sameOwner: bool, sameEpoch: bool, captureActive: bool
-): bool =
-  engineReady and residentRouteReady and sameOwner and sameEpoch and captureActive
+pure def nativeCaptureAdmitted(route: NativeTalkRoute): bool =
+  route.engineAvailable and route.routeAdmitted and route.sameOwner and route.sameEpoch and route.routeCurrent
+
+pure def nativeAudioAdmitted(route: NativeTalkRoute, sessionReady: bool, cancelled: bool): bool =
+  nativeCaptureAdmitted(route) and Capture::audioSent(sessionReady, cancelled)
 
 pure def nativeTranscriptAdmitted(sameOwner: bool, sameEpoch: bool, captureActive: bool): bool =
   sameOwner and sameEpoch and captureActive
 
-pure def lawNativeTalkRequiresCurrentOwnerEpochAndReadiness(
-  engineReady: bool, residentRouteReady: bool, sameOwner: bool, sameEpoch: bool, captureActive: bool
-): bool =
-  (not(engineReady) or not(residentRouteReady) or not(sameOwner) or not(sameEpoch) or not(captureActive))
-    implies not(nativeCaptureAdmitted(engineReady, residentRouteReady, sameOwner, sameEpoch, captureActive))
+pure def lawNativeCaptureRequiresLocalAdmissionAndCurrentOwnerEpoch(route: NativeTalkRoute): bool =
+  nativeCaptureAdmitted(route) implies
+    (route.engineAvailable and route.routeAdmitted and route.sameOwner and route.sameEpoch and route.routeCurrent)
+
+pure def lawNativeAudioRequiresAnUncancelledReadySession(route: NativeTalkRoute, sessionReady: bool, cancelled: bool): bool =
+  nativeAudioAdmitted(route, sessionReady, cancelled) implies (nativeCaptureAdmitted(route) and sessionReady and not(cancelled))
 ```
 
 ### The speech pipeline warms on startup, foreground return and account readiness without opening the microphone
@@ -1303,15 +1316,21 @@ pure def lawOnlyTheOwnRelayCarriesPageSpeech(named: str): bool = relaysPageSpeec
 
 ### After a restart only the account and the owner's answer to the disclosure remain
 
-Holds, latches and anything in flight are gone; the permission is Android's.
+Holds, cached Cloud limits, latches and anything in flight are gone. The
+permission is Android's.
 
 ```quint
-pure def restart(v: Voice): Voice = { ...initial, permission: v.permission, route: R::clearHold(v.route) }
+pure def restart(v: Voice): Voice = {
+  ...initial, permission: v.permission,
+  route: { ...R::signedOut, account: v.route.account, key: v.route.key, consent: v.route.consent, declined: v.route.declined },
+}
 
 pure def stepARestartKeepsOnlyWhatIsStored(before: Voice, via: str, after: Voice): bool =
   via == "restart" implies
-    (after.route.consent == before.route.consent and after.route.account == before.route.account
-      and after.route.holdUntil == 0 and quiet(after) and not(after.latched))
+    (after.permission == before.permission and after.route.consent == before.route.consent and
+      after.route.declined == before.route.declined and after.route.account == before.route.account and
+      after.route.key == before.route.key and not(after.route.limited) and after.route.holdKey == 0 and
+      after.route.holdUntil == 0 and quiet(after) and not(after.latched))
 ```
 
 ## Story: Dictate into a field

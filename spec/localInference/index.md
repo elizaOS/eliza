@@ -19,12 +19,9 @@ models from here.
 | Choosing the route a reply is heard on, and falling back to the device | [Speech route](./speechRoute.md) |
 | Consent, redaction and sharing of transcripts | [Transcript privacy](./transcriptPrivacy.md) |
 
-## On the device's screen
-
-The device's voice controls: a spoken conversation with the agent, dictation
-into a field, reading aloud and the wake listener's status, with where speech
-goes. `@elizaos/plugin-local-inference-client` exports their machines and the
-shell that carries them.
+On the device, `@elizaos/plugin-local-inference-client` exports the Voice
+machines, followers, restart storage and wake-listener shell. The host
+supplies the microphone, assistant conversation and playback adapters.
 
 | Area | Specification |
 | --- | --- |

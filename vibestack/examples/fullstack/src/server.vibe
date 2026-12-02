@@ -7,7 +7,7 @@ module node {
   import { NodeHttpServer } from "@effect/platform-node"
   /** An HTTP server on `port` (0 picks a free one). A push stream never ends by itself, so closing does not wait for the open tabs. */
   export function listening(port: number, create = createServer) {
-    return NodeHttpServer.layer(create, { port, gracefulShutdownTimeout: 0 })
+    return NodeHttpServer.layer(create, { port, host: "127.0.0.1", gracefulShutdownTimeout: 0 })
   }
 }
 import { listening } from node

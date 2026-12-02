@@ -199,7 +199,7 @@ person approves each requested capability. A deployment can use its sign-in OAut
 client for this separate exchange. The exchange requests only the selected scopes and identity needed to link the right account. The verified Google subject
 must match a Google sign-in account. For email or SMS sign-in the verified
 Google email must match the email chosen for the connection.
-When Google approves some of the requested scopes, Grace keeps those
+When Google approves some of the requested scopes, the connection keeps those
 permissions and makes the related features available. Sending and moving
 mail to Trash also require reading mail, and changing Calendar events
 requires reading Calendar. Cancellation or an answer with no usable

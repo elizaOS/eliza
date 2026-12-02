@@ -340,6 +340,57 @@ function regionsOf(gen: string, prelude: ReadonlySet<string>): Region[] {
   });
 }
 
+interface ParsedLibrary {
+  headerLines: string[];
+  starts: { name: string; at: number }[];
+  chunks: Map<string, string>;
+  deps: Map<string, string[]>;
+  usesSeq: Set<string>;
+}
+const parsedLibraries = new Map<string, ParsedLibrary | null>();
+
+function parseLibrary(lib: string): ParsedLibrary | null {
+  const cached = parsedLibraries.get(lib);
+  if (cached !== undefined) return cached;
+  const lines = lib.trimEnd().split("\n");
+  const members = lines.flatMap((line, at) => { const d = declarationAt(line); return d?.indent === 2 ? [{ ...d, at }] : []; });
+  const moduleIdx = lines.indexOf(`module ${LIB_MODULE} {`);
+  let parsed: ParsedLibrary | null = null;
+  if (members.length && lines.at(-1) === "}" && moduleIdx >= 0 && moduleIdx < members[0].at && !members.some((d) => !LIBRARY_KINDS.has(d.kind))) {
+    const note = (line: string) => /^\s*(?:\/\/|\/\*\*|\*|$)/.test(line);
+    const starts = members.map(({ name, at }, i) => {
+      while (at > (members[i - 1]?.at ?? 0) + 1 && note(lines[at - 1])) at--;
+      return { name, at };
+    });
+    const chunks = new Map(starts.map(({ at, name }, i) => [name, lines.slice(at, starts[i + 1]?.at ?? lines.length - 1).join("\n")]));
+    const deps = new Map<string, string[]>();
+    const usesSeq = new Set<string>();
+    for (const [name, chunk] of chunks) {
+      const toks = tokenize(chunk);
+      const referenced = new Set<string>();
+      for (let j = 0; j < toks.length; j++) {
+        const tok = toks[j];
+        if (tok.kind !== "word") continue;
+        if (chunks.has(tok.t) && tok.t !== name) referenced.add(tok.t);
+        if ((tok.t === "Seq" || tok.t === STD_MODULE) && toks[j + 1]?.t === ".") usesSeq.add(name);
+      }
+      deps.set(name, [...referenced]);
+    }
+    parsed = { headerLines: lines.slice(moduleIdx, starts[0].at), starts, chunks, deps, usesSeq };
+  }
+  if (parsedLibraries.size >= 8) parsedLibraries.clear();
+  parsedLibraries.set(lib, parsed);
+  return parsed;
+}
+
+/** The subset of imported `_ensures` lemmas whose `<fn>_ensures` name appears as a Dafny token in `proofText`. */
+export function referencedImports<T extends { fn: string }>(proofText: string | undefined, lemmas: readonly T[]): T[] {
+  if (proofText === undefined || !lemmas.length) return [];
+  const words = new Set<string>();
+  for (const tok of tokenize(proofText)) if (tok.kind === "word") words.add(tok.t);
+  return lemmas.filter(({ fn }) => words.has(`${fn}_ensures`));
+}
+
 /**
  * The library declarations the proof names, with every library declaration they use, each with the comments and
  * blank lines above it. Unknown layouts stay whole.
@@ -347,25 +398,19 @@ function regionsOf(gen: string, prelude: ReadonlySet<string>): Region[] {
 export function libraryFor(lib: string, proof: string): string | undefined {
   const wanted = dottedNames(tokenize(proof)).filter((name) => name.name.startsWith(`${LIB_MODULE}.`)).map((name) => name.name.split(".")[1]);
   if (!wanted.length) return undefined;
-  const lines = lib.trimEnd().split("\n");
-  const members = lines.flatMap((line, at) => { const d = declarationAt(line); return d?.indent === 2 ? [{ ...d, at }] : []; });
-  if (!members.length || lines.at(-1) !== "}" || !lines.slice(0, members[0].at).includes(`module ${LIB_MODULE} {`)
-      || members.some((d) => !LIBRARY_KINDS.has(d.kind))) return lib;
-  const note = (line: string) => /^\s*(?:\/\/|\/\*\*|\*|$)/.test(line);
-  const starts = members.map(({ name, at }, i) => {
-    while (at > (members[i - 1]?.at ?? 0) + 1 && note(lines[at - 1])) at--;
-    return { name, at };
-  });
-  const chunks = new Map(starts.map(({ at, name }, i) => [name, lines.slice(at, starts[i + 1]?.at ?? lines.length - 1).join("\n")]));
-  if (wanted.some((name) => !chunks.has(name))) return lib;
+  const parsed = parseLibrary(lib);
+  if (!parsed || wanted.some((name) => !parsed.chunks.has(name))) return lib;
   const keep = new Set<string>();
+  let needsSeq = false;
   for (const queue = [...wanted]; queue.length;) {
     const name = queue.pop()!;
     if (keep.has(name)) continue;
     keep.add(name);
-    for (const token of tokenize(chunks.get(name)!)) if (token.kind === "word" && chunks.has(token.t) && !keep.has(token.t)) queue.push(token.t);
+    if (parsed.usesSeq.has(name)) needsSeq = true;
+    for (const dep of parsed.deps.get(name) ?? []) if (!keep.has(dep)) queue.push(dep);
   }
-  return [...lines.slice(0, starts[0].at), ...starts.filter(({ name }) => keep.has(name)).map(({ name }) => chunks.get(name)!), "}", ""].join("\n");
+  const headerLines = needsSeq ? parsed.headerLines : parsed.headerLines.filter((line) => !/^\s*import\s+Std\.Collections\.Seq\b/.test(line));
+  return [...headerLines, ...parsed.starts.filter(({ name }) => keep.has(name)).map(({ name }) => parsed.chunks.get(name)!), "}", ""].join("\n");
 }
 
 /**
@@ -609,7 +654,7 @@ function absorb(into: Verdict, from: Verdict) {
  * Verify copies of generated definitions (`isolatedCopies`) in one run of Dafny, every assertion isolated. The verdict
  * names the originals, at their own lines; `copied` is the definitions that were copied.
  */
-async function verifyAgain(memory: Memory, dir: string, spliced: Spliced, file: string, tag: string, wanted: Map<string, (ensures: number[]) => number[][]>, solverPath: string): Promise<{ verdict: Verdict; log: string; copied: Set<string> }> {
+async function verifyAgain(memory: Memory, dir: string, spliced: Spliced, file: string, tag: string, wanted: Map<string, (ensures: number[]) => number[][]>, solverPath: string, maxCores = 1): Promise<{ verdict: Verdict; log: string; copied: Set<string> }> {
   const { dfy, regions } = spliced;
   let prefix = tag;
   while (dfy.includes(prefix)) prefix = `x${prefix}`;
@@ -628,7 +673,7 @@ async function verifyAgain(memory: Memory, dir: string, spliced: Spliced, file: 
   const text = `${derived.join("\n")}\n`;
   const csv = name.replace(/\.dfy$/, ".csv");
   const { out, files } = await act(memory, "dafny", [...verifyArgs(solverPath), "--isolate-assertions", "--log-format", `csv;LogFileName=${csv}`, "--filter-symbol", prefix, name],
-    path.join(dir, tag), { [name]: { text, key: text } });
+    path.join(dir, tag), { [name]: { text, key: text } }, { maxCores });
   const copyOf = new Map(copies.map((c) => [c.name, c.def]));
   const verdict = readVerdict(out, text, name, derivedRegions, (n) => copyOf.get(n) ?? n);
   verdict.failing = new Map([...verdict.failing].map(([def, at]) => [def, new Set([...at].map((l) => origin[l - 1]))]));
@@ -676,7 +721,7 @@ function restingOn({ dfy, regions }: Spliced, unproved: Map<string, string>): Ma
 
 /** Findings of `dafny audit` in the unit's own file, other than the lemmas the tools add on purpose. */
 async function audit(memory: Memory, dir: string, dfy: string, file: string, allowed: Set<string>): Promise<{ findings: string[]; log: string }> {
-  const { ok, out } = await act(memory, "dafny", ["audit", ...TEXT_FLAGS, file], path.join(dir, "audit"), { [file]: { text: dfy, key: dfy } });
+  const { ok, out } = await act(memory, "dafny", ["audit", ...TEXT_FLAGS, "--cores", "1", file], path.join(dir, "audit"), { [file]: { text: dfy, key: dfy } });
   const findings = out.split("\n").filter((l) => l.startsWith(`${file}(`) && /: (Warning|Error): /.test(l))
     .filter((l) => !/: Warning: (\w+): Declaration has explicit `\{:axiom\}` attribute/.test(l) || !allowed.has(l.match(/: Warning: (\w+):/)![1]));
   if (!/Dafny auditor completed/.test(out)) findings.push(`dafny audit gave no verdict: ${lastLines(out)}`);
@@ -802,7 +847,7 @@ export function proofPaths(unit: string) {
 export const abandonedProof = Symbol("abandoned proof");
 
 /** Prove one unit in a directory of its own, so that nothing left over from another run or project can vouch for it. */
-export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: string; text: string }; lib?: string; axioms: Offered[] }, discarded?: () => boolean): Promise<Proof | typeof abandonedProof> {
+export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: string; text: string }; lib?: string; axioms: Offered[] }, discarded?: () => boolean, maxCores: number | (() => number) = 1): Promise<Proof | typeof abandonedProof> {
   const { root } = memory;
   const where = proofPaths(u.unit);
   const dir = path.join(root, where.dir);
@@ -847,25 +892,40 @@ export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: 
   }
   const axiomNames = new Set([...axioms.map((a) => a.name), ...u.externs]);
   const { dfy } = spliced;
+  const cores = () => typeof maxCores === "function" ? maxCores() : maxCores;
   // LemmaScript checks the exact generated-output relationship; Dafny verifies the same file with the pinned solver.
   const [audited, integrity, checked] = await allDone([
     audit(memory, dir, dfy, file, axiomNames),
-    act(memory, "lsc", ["gen-check", "--backend=dafny", u.unit], path.join(dir, "check"), { ...sources(u.text), [file]: { text: dfy, key: dfy } }),
-    act(memory, "dafny", [...verifyArgs(selectedSolver.path), file], path.join(dir, "verify"), { [file]: { text: dfy, key: dfy } }),
+    act(memory, "lsc", ["gen-check", "--backend=dafny", u.unit], path.join(dir, "check"), { ...sources(u.text, u.meaning), [file]: { text: dfy, key: dfy } }),
+    act(memory, "dafny", [...verifyArgs(selectedSolver.path), file], path.join(dir, "verify"), { [file]: { text: dfy, key: dfy } }, { maxCores: cores() }),
   ]);
   let log = `solver: Z3 ${selectedSolver.version} (${selectedSolver.path})\n${generated.out}${integrity.out}${checked.out}`;
   const v = readVerdict(checked.out, dfy, file, spliced.regions);
   if (!integrity.ok) v.errors.add(`LemmaScript refused the final Dafny: ${lastLines(integrity.out)}`);
   // The verdict is Dafny's own summary; without it, or with anything left unexplained, the unit was not checked.
   if (!v.errors.size && (!finished(checked.out) || (!checked.ok && !v.unproved.size))) v.errors.add(lastLines(checked.out) || "Dafny produced no verdict");
+  const dfyLines = dfy.split("\n");
   // A definition that fails whole is verified again with every assertion isolated, and that verdict replaces its own.
+  // A single-clause empty-body lemma whose sole postcondition failed without exhausting resources has nothing else to isolate.
   if (!v.errors.size && v.failing.size) {
     if (discarded?.()) return abandonedProof;
-    const isolated = await verifyAgain(memory, dir, spliced, file, "isolated", new Map([...v.failing.keys()].map((def) => [def, (ensures) => [ensures]])), selectedSolver.path);
-    log += `\n---- each definition with a failure, every assertion isolated ----\n${isolated.log}`;
-    for (const [k, def] of v.unproved) if (isolated.copied.has(def)) { v.unproved.delete(k); v.exhausted.delete(k); }
-    for (const def of isolated.copied) v.failing.delete(def);
-    absorb(v, isolated.verdict);
+    const empty = emptyLemmas(dfy);
+    const toIsolate = [...v.failing.keys()].filter((def) => {
+      if (!empty.has(def)) return true;
+      const { obligations } = definitionLines(dfyLines, spliced.regions, def);
+      if (obligations.length !== 1) return true;
+      const line = obligations[0] + 1;
+      const key = obligationKey(def, ensured(dfyLines[obligations[0]])!);
+      const failedLines = v.failing.get(def)!;
+      return v.exhausted.has(key) || failedLines.size !== 1 || !failedLines.has(line);
+    });
+    if (toIsolate.length) {
+      const isolated = await verifyAgain(memory, dir, spliced, file, "isolated", new Map(toIsolate.map((def) => [def, (ensures) => [ensures]])), selectedSolver.path, cores());
+      log += `\n---- each definition with a failure, every assertion isolated ----\n${isolated.log}`;
+      for (const [k, def] of v.unproved) if (isolated.copied.has(def)) { v.unproved.delete(k); v.exhausted.delete(k); }
+      for (const def of isolated.copied) v.failing.delete(def);
+      absorb(v, isolated.verdict);
+    }
   }
   // A failing postcondition is assumed while the later ones are checked: each of those is checked again on its own.
   // (A failure in a body fails every postcondition of its definition: readVerdict.) Not in a definition that rests on
@@ -876,22 +936,21 @@ export async function prove(memory: Memory, u: Unit, offered: { proof?: { file: 
     const alone = await verifyAgain(memory, dir, spliced, file, "alone", new Map([...v.failing].filter(([def]) => !rests.has(def)).map(([def, failed]) => [def, (ensures) => {
       const first = Math.min(...failed);
       return ensures.filter((l) => l > first && !failed.has(l)).map((l) => [l]);
-    }])), selectedSolver.path);
+    }])), selectedSolver.path, cores());
     if (alone.log) log += `\n---- each postcondition of a definition with a failure, checked on its own ----\n${alone.log}`;
     absorb(v, alone.verdict);
   }
   // Every obligation of a generated definition that rests on one not proved is not proved either.
   const resting: Record<string, string> = {};
-  const lines = dfy.split("\n");
   for (const [def, on] of restingOn(spliced, v.unproved))
-    for (const i of definitionLines(lines, spliced.regions, def).obligations) {
-      const k = obligationKey(def, ensured(lines[i])!);
+    for (const i of definitionLines(dfyLines, spliced.regions, def).obligations) {
+      const k = obligationKey(def, ensured(dfyLines[i])!);
       v.unproved.set(k, def);
       resting[k] = on;
     }
   const { findings, log: auditLog } = audited;
   log += `\n---- dafny audit ----\n${auditLog}`;
   for (const f of findings) v.errors.add(f);
-  return { total, unproved: [...v.unproved.keys()], exhausted: [...v.exhausted], resting, errors: [...v.errors], log, dfy,
+  return { total, unproved: [...v.unproved.keys()].sort(), exhausted: [...v.exhausted].sort(), resting, errors: [...v.errors].sort(), log, dfy,
     scaffold: scaffold(dfy, new Set(v.unproved.values()), u.transitions?.map((t) => t.name) ?? []) };
 }

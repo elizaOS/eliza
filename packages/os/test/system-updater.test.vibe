@@ -1,6 +1,7 @@
 // spec/os/update/updater.md, "Story: Install a verified update once"
 import { assert, it } from "@effect/vitest"
-import { downloadAttempt, type PartialFile } from "../gen/os__update__updater.effect.vibe"
+import { canRebootIntent, canReject, downloadAttempt, holdRestart, idlePhone, initial, rebootIntent, reject, restartBlocker, type DeviceConditions, type EngineStatus, type JournalPhase, type Offer, type PartialFile, type RestartHold, type SystemUpdate } from "../gen/os__update__updater.effect.vibe"
+import { SCRATCH_KEPT, SCRATCH_SLOT, type StorageRow } from "./support/system-update-hosts.ts"
 import { reviewAppliedCandidateChallenge } from "../src/image/applied-candidate.vibe"
 
 module node {
@@ -9,6 +10,7 @@ module node {
   import { tmpdir } from "node:os"
   import path from "node:path"
   import { jsonJavaArtifact } from "./drivers/jvm-adapter.ts"
+  import { replayHeldVerification, replayRunnerFailure, tool } from "./support/system-update-hosts.ts"
 
   export interface Observation {
     readonly case: string
@@ -49,7 +51,6 @@ module node {
     "test/fixtures/system-updater/ai/eliza/systemupdater/CacheRetentionReplay.java",
     "test/fixtures/system-updater/ai/eliza/systemupdater/OwnerResolutionReplay.java",
   ]
-  const tool = (name: string) => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", name) : name
 
   async function runReplay<A>(testDirectory: string, mainClass: string, prefix: string, dataDir: string, extra: readonly string[] = []): Promise<A> {
     const packageDirectory = path.resolve(testDirectory, "..")
@@ -88,8 +89,16 @@ module node {
   export function replayOwnerResolution(testDirectory: string, fixture: string) {
     return runReplay<unknown>(testDirectory, "ai.eliza.systemupdater.OwnerResolutionReplay", "system-update-owner-", "owner", [fixture])
   }
+
+  export function runnerFailureReplay() {
+    return replayRunnerFailure(jsonJavaArtifact)
+  }
+
+  export function heldVerificationReplay() {
+    return replayHeldVerification(jsonJavaArtifact)
+  }
 }
-import { ownerFixture, replayCacheRetention, replayDownloads, replayOwnerResolution, type DownloadTrace, type Observation } from node
+import { heldVerificationReplay, ownerFixture, replayCacheRetention, replayDownloads, replayOwnerResolution, runnerFailureReplay, type DownloadTrace, type Observation } from node
 
 function partialFile(trace: DownloadTrace, row: Observation): PartialFile {
   if (row.partialBytes === 0) return "NoBytes"
@@ -145,4 +154,146 @@ it.effect('The issuer and native updater bind a signed owner decision to one app
     { action: decoded.action, boot: decoded.boot, successorTime: decoded.successor?.timestamp, expired: expired._tag, phoneAhead: phoneAhead._tag, tooFarAhead: tooFarAhead._tag, noFinalLf: noFinalLf._tag, java },
     { action: "finish-superseded", boot: "boot-23", successorTime: 1796000100, expired: "Failure", phoneAhead: "Success", tooFarAhead: "Failure", noFinalLf: "Failure", java: { verified: true, recovered: "SOURCE_RETAINED", newer: "COMPLETE" } },
   ))
+}, 180_000)
+
+const STATE_RETAINED = "System update could not be completed; its state is retained"
+const WAITING_FOR_STORAGE = "Waiting for enough storage to verify the system update"
+
+const javaPhase = (phase: JournalPhase) => phase.replace(/(?<!^)([A-Z])/g, "_$1").toUpperCase()
+
+function afterRefusal(phase: JournalPhase): string {
+  const state: SystemUpdate = { ...initial, phase }
+  return javaPhase(canReject(state) ? reject(state).phase : phase)
+}
+
+function storageCases(rows: readonly StorageRow[]) {
+  return Object.fromEntries([...new Set(rows.map((row) => row.case))].map((name) => {
+    const trace = rows.filter((row) => row.case === name)
+    return [name, {
+      rows: trace.map((row) => `${row.action} ${row.phase}${row.active ? " active" : ""}`),
+      settled: trace.slice(-1).map(({ journalWrites, finishes, scheduleCalls, status }) => ({ journalWrites, finishes, scheduleCalls, status })),
+    }]
+  }))
+}
+
+const settled = (journalWrites: number, finishes: number, status: string) => [{ journalWrites, finishes, scheduleCalls: 0, status }]
+
+const expectedStorage = {
+  "downloading-deferral": {
+    rows: ["init IDLE", "start IDLE active", "download DOWNLOADING active", "storage DOWNLOADING active", "deferStorage DOWNLOADING",
+      "start DOWNLOADING active", "storage DOWNLOADING active", "verify VERIFIED active"],
+    settled: settled(0, 1, WAITING_FOR_STORAGE),
+  },
+  "verified-deferral": {
+    rows: ["init IDLE", "start IDLE active", "download DOWNLOADING active", "verify VERIFIED active", "stop VERIFIED", "start VERIFIED active",
+      "storage VERIFIED active", "deferStorage VERIFIED", "start VERIFIED active", "storage VERIFIED active", "verify VERIFIED active"],
+    settled: settled(0, 1, WAITING_FOR_STORAGE),
+  },
+  "stopped-deferral": {
+    rows: ["init IDLE", "start IDLE active", "download DOWNLOADING active", "stop DOWNLOADING", "storage DOWNLOADING", "observe DOWNLOADING"],
+    settled: settled(0, 0, ""),
+  },
+  "trust-rejection": {
+    rows: ["init IDLE", "start IDLE active", "download DOWNLOADING active", "storage DOWNLOADING active", "deferStorage DOWNLOADING",
+      "start DOWNLOADING active", "storage DOWNLOADING active", `reject ${afterRefusal("Downloading")}`],
+    settled: settled(1, 2, "System update signature was refused"),
+  },
+  "already-applied-guard": {
+    rows: ["init IDLE", "start IDLE active", "download DOWNLOADING active", "verify VERIFIED active",
+      `defensiveObserve ${afterRefusal("Applying")}`, `defensiveObserve ${afterRefusal("Unknown")}`],
+    settled: settled(0, 2, STATE_RETAINED),
+  },
+}
+
+function scratchFailure(operation: string, errno: number | undefined, initialPhase: JournalPhase, payloadSyncs: number) {
+  const deferred = errno !== 5
+  return {
+    operation,
+    ...(errno === undefined ? {} : { errno }),
+    initialPhase: javaPhase(initialPhase),
+    phase: deferred ? javaPhase(initialPhase) : afterRefusal(initialPhase),
+    journalWrites: deferred ? 0 : 1,
+    retryPublished: deferred,
+    payloadSyncs,
+  }
+}
+
+const crashedScratch = { slot: ["owner", "payload.partial"], partialBytes: 4096, published: false }
+
+const expectedScratch = {
+  faults: [
+    scratchFailure(`mkdir:${SCRATCH_SLOT}`, 28, "Downloading", 0),
+    scratchFailure("open:owner", 28, "Downloading", 0),
+    scratchFailure("open:payload.partial", 122, "Downloading", 0),
+    scratchFailure(`fsync:${SCRATCH_SLOT}`, 28, "Downloading", 0),
+    scratchFailure("write:payload.partial", 28, "Downloading", 0),
+    scratchFailure("write:payload.partial", 5, "Downloading", 0),
+    scratchFailure("fsync:payload.partial", 122, "Verified", 0),
+  ],
+  interruptions: [scratchFailure("write", undefined, "Downloading", 0), scratchFailure("fsync", undefined, "Verified", 1)],
+  crashes: [crashedScratch, crashedScratch],
+  legacyPartials: 2,
+  publish: { said: "published", slot: ["owner"], bytes: 65536 },
+  refusals: [
+    { said: "refused", entries: { "payload.partial": SCRATCH_KEPT } },
+    { said: "refused", entries: { owner: "", "payload.partial": SCRATCH_KEPT } },
+    { said: "refused", entries: { owner: "", "payload.partial": SCRATCH_KEPT, unrelated: SCRATCH_KEPT } },
+  ],
+  dangling: { said: "refused final", link: "absent" },
+  preserved: [SCRATCH_KEPT, SCRATCH_KEPT, SCRATCH_KEPT],
+}
+
+it.effect('A verification that runs out of storage waits without failing its candidate, a refused package fails before any apply, and extraction scratch survives a crash, a cancellation and a foreign file (spec/os/update/updater.md, "A candidate is verified only for the installed build, candidate and digest its download recorded")', effect () => {
+  const trace = try tryPromise(() => runnerFailureReplay())
+  try Effect.try(() => assert.deepStrictEqual(
+    { storage: storageCases(trace.storage), scratch: trace.scratch },
+    { storage: expectedStorage, scratch: expectedScratch },
+  ))
+}, 180_000)
+
+const heldJournal: SystemUpdate = { ...initial, phase: "RebootReady", source: "source", target: "target", digest: "d1", intentBoot: "boot-1", applyCalls: 1 }
+const heldOffer: Offer = { tag: "Offered", fingerprint: "target", digest: "d1" }
+const otherOffer: Offer = { tag: "Offered", fingerprint: "target", digest: "d2" }
+
+const restartStatus: Record<RestartHold, string> = {
+  NotHeld: "System restart requested",
+  HeldForConditions: "System update is ready; waiting for idle restart conditions",
+  HeldOfferUnavailable: "Could not check the offer for the applied system update. Automatic restart is on hold.",
+  HeldNoOffer: "No matching offer for the applied system update. Automatic restart is on hold.",
+  HeldOfferChanged: "The current offer differs from the applied system update. Automatic restart is on hold.",
+  HeldForEngine: "System update engine state needs review",
+  HeldOwnerWithdrawal: "The release owner withdrew this update. It stays held until a current signed recovery decision is imported.",
+}
+
+function restart(conditions: DeviceConditions, offer: Offer, engine: EngineStatus) {
+  const after = canRebootIntent(heldJournal, conditions, offer, engine)
+    ? rebootIntent(heldJournal, conditions, offer, engine)
+    : holdRestart(heldJournal, conditions, offer, engine)
+  return { phase: javaPhase(after.phase), status: restartStatus[restartBlocker(conditions, offer, engine, heldJournal)] }
+}
+
+const heldPayload = (status: string) => ({ phase: javaPhase(heldJournal.phase), status })
+
+const heldEffects = (engineBinds: number, reboots: number, schedules: number, offerReads: number) =>
+  ({ engineBinds, reboots, schedules, offerReads, reclaimed: true })
+
+const expectedHeld = [
+  { case: "missing", ...heldPayload(STATE_RETAINED), ...heldEffects(0, 0, 0, 1) },
+  { case: "invalid", ...heldPayload(STATE_RETAINED), ...heldEffects(0, 0, 0, 1) },
+  { case: "symlink", ...heldPayload(STATE_RETAINED), ...heldEffects(0, 0, 0, 1) },
+  { case: "missing-archive", ...heldPayload("The verified update package is unavailable"), ...heldEffects(0, 0, 0, 1) },
+  { case: "changed", ...restart(idlePhone, otherOffer, "EngineIdle"), ...heldEffects(0, 0, 1, 2) },
+  { case: "ineligible", ...restart({ ...idlePhone, screenOn: true }, heldOffer, "EngineIdle"), ...heldEffects(0, 0, 1, 1) },
+  { case: "engine-idle", ...restart(idlePhone, heldOffer, "EngineIdle"), ...heldEffects(1, 0, 0, 2) },
+  { case: "ready", ...restart(idlePhone, heldOffer, "EngineNeedsReboot"), ...heldEffects(1, 1, 0, 2) },
+  { case: "initial-absent", ...restart(idlePhone, { tag: "NoOffer" }, "EngineIdle"), ...heldEffects(0, 0, 0, 1) },
+  { case: "initial-different", ...restart(idlePhone, otherOffer, "EngineIdle"), ...heldEffects(0, 0, 0, 1) },
+  { case: "initial-unavailable", ...restart(idlePhone, { tag: "OfferUnavailable" }, "EngineIdle"), ...heldEffects(0, 0, 0, 1) },
+  { case: "recheck-absent", ...restart(idlePhone, { tag: "NoOffer" }, "EngineIdle"), ...heldEffects(0, 0, 1, 2) },
+  { case: "recheck-unavailable", ...restart(idlePhone, { tag: "OfferUnavailable" }, "EngineIdle"), ...heldEffects(0, 0, 0, 2) },
+]
+
+it.effect('An applied candidate restarts only when the phone, the offer and the engine allow it, a missing or changed payload holds it without a reboot, and another candidate\'s files are reclaimed (spec/os/update/updater.md, "A restart is requested only while the phone, the offer and the engine all allow it")', effect () => {
+  const outcomes = try tryPromise(() => heldVerificationReplay())
+  try Effect.try(() => assert.deepStrictEqual(outcomes, expectedHeld))
 }, 180_000)
