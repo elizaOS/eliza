@@ -17,6 +17,25 @@
     };
   }
 
+  async function captureSnapshot(purpose, expectedURL = location.href) {
+    if (location.href !== expectedURL) return null;
+    const domain = location.hostname;
+    let current = true;
+    const retire = () => { current = false; };
+    window.addEventListener("pagehide", retire, { once: true });
+    try {
+      const status = await ext.runtime.sendMessage({ type: "get_status", pageCapture: { domain, purpose } });
+      const permission = status?.pageCapture;
+      const admitted = current && location.href === expectedURL && status?.ok === true &&
+        permission?.allowed === true && permission.domain === domain && permission.purpose === purpose;
+      return { status, snapshot: admitted ? extractSnapshot() : undefined };
+    } catch {
+      return null;
+    } finally {
+      window.removeEventListener("pagehide", retire);
+    }
+  }
+
   function executeApprovedAction(action) {
     try {
       if (action.kind === "navigate" && action.url) {
@@ -110,7 +129,8 @@
 
     shadow.getElementById("bsBtn").addEventListener("click", async () => {
       out.textContent = "Analyzing page on-device…";
-      const snap = extractSnapshot();
+      const snap = (await captureSnapshot("manual"))?.snapshot;
+      if (!snap) { out.textContent = "This page is unavailable to Eliza."; return; }
       const res = await ext.runtime.sendMessage({ type: "bs_check_page", ...snap });
       status.textContent = res?.engine || "On-Device";
       out.textContent = res?.answer || res?.error || "Done.";
@@ -118,7 +138,8 @@
 
     shadow.getElementById("saveBtn").addEventListener("click", async () => {
       out.textContent = "Saving to Memory Graph…";
-      const snap = extractSnapshot();
+      const snap = (await captureSnapshot("manual"))?.snapshot;
+      if (!snap) { out.textContent = "This page is unavailable to Eliza."; return; }
       const res = await ext.runtime.sendMessage({ type: "capture_page", ...snap });
       out.textContent = res?.ok ? `Saved (${res.kind}): ${res.summary}` : (res?.reason || res?.error || "Could not save.");
     });
@@ -127,29 +148,21 @@
   }
 
   ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg?.type === "extract_dom_snapshot") {
-      sendResponse(extractSnapshot());
+    if (msg?.type === "extract_dom_snapshot" && typeof msg.url === "string") {
+      captureSnapshot("manual", msg.url).then(capture => sendResponse(capture?.snapshot ?? null));
+      return true;
     }
   });
 
   async function boot() {
-    const page = { url: location.href, domain: location.hostname };
-    let current = true;
-    const retire = () => { current = false; };
-    window.addEventListener("pagehide", retire, { once: true });
-    let status;
-    try {
-      status = await ext.runtime.sendMessage({ type: "get_status", passivePageDomain: page.domain });
-    } finally {
-      window.removeEventListener("pagehide", retire);
-    }
+    const capture = await captureSnapshot("passive");
+    if (!capture) return;
+    const { status, snapshot } = capture;
     if (status?.overlayPillEnabled !== false) {
       mountFloatingPill();
     }
-    if (current && page.url === location.href && status?.ok === true &&
-        status.passiveCapture?.allowed === true && status.passiveCapture.domain === page.domain) {
-      const snap = extractSnapshot();
-      await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snap });
+    if (snapshot) {
+      await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snapshot });
     }
     const pending = await ext.runtime.sendMessage({
       type: "get_pending_actions",

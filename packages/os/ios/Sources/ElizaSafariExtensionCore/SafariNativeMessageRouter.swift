@@ -96,11 +96,21 @@ public enum SafariNativeMessageRouter {
         switch type {
         case "get_status":
             let policy = SafariBridgeStore.loadPolicy()
-            if let pageDomain = payload["passivePageDomain"] as? String {
+            if let pageCapture = payload["pageCapture"] {
+                guard let request = pageCapture as? [String: String],
+                      let pageDomain = request["domain"],
+                      let rawPurpose = request["purpose"],
+                      let purpose = SafariCapturePurpose(rawValue: rawPurpose) else {
+                    return ["ok": false, "error": "Invalid capture permission request"]
+                }
                 return [
                     "ok": true,
                     "overlayPillEnabled": policy.overlayPillEnabled,
-                    "passiveCapture": ["domain": pageDomain, "allowed": policy.passiveCaptureRefusal(pageDomain) == nil]
+                    "pageCapture": [
+                        "domain": pageDomain,
+                        "purpose": purpose.rawValue,
+                        "allowed": policy.captureRefusal(pageDomain, purpose: purpose) == nil
+                    ]
                 ]
             }
             let stats: MemoryGraphStats
@@ -200,10 +210,8 @@ public enum SafariNativeMessageRouter {
         }
         let host = URL(string: urlString)?.host ?? ""
         let policy = SafariBridgeStore.loadPolicy()
-        if policy.isBlocked(host) {
-            return ["ok": false, "skipped": true, "reason": "Domain is on privacy blocklist"]
-        }
-        if (payload["passive"] as? Bool) == true, let refusal = policy.passiveCaptureRefusal(host) {
+        let purpose: SafariCapturePurpose = (payload["passive"] as? Bool) == true ? .passive : .manual
+        if let refusal = policy.captureRefusal(host, purpose: purpose) {
             return ["ok": false, "skipped": true, "reason": refusal]
         }
 
@@ -265,13 +273,14 @@ public enum SafariNativeMessageRouter {
 
     private static func analyzePage(payload: [String: Any], isBSCheck: Bool) async -> [String: Any] {
         let url = (payload["url"] as? String) ?? ""
-        if SafariBridgeStore.loadPolicy().isBlocked(URL(string: url)?.host ?? "") {
-            return ["ok": false, "error": "Domain is on privacy blocklist"]
+        let host = URL(string: url)?.host ?? ""
+        if let refusal = SafariBridgeStore.loadPolicy().captureRefusal(host, purpose: .manual) {
+            return ["ok": false, "error": refusal]
         }
         let title = (payload["title"] as? String) ?? "Safari Page"
         let text = (payload["text"] as? String) ?? ""
         let question = isBSCheck ? nil : (payload["question"] as? String)
-        let searchTerms = "\(title) \(URL(string: url)?.host ?? "")"
+        let searchTerms = "\(title) \(host)"
         let related = (try? await MemoryGraphDatabase.shared.search(query: searchTerms, limit: 5)) ?? []
         let answer = await OnDeviceIntelligence.analyzeWebPage(
             title: title,
