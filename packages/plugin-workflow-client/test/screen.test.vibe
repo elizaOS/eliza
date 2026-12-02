@@ -7,6 +7,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalsJob, workflowPendingApproval,
+  WorkflowsAutomations, automationWords, automationsJob,
 } from "../src/screen/index.vibe"
 
 const workflowId = "wf-1"
@@ -16,6 +17,7 @@ const startedAt = "2026-12-01T08:00:00.000Z"
 interface Agent {
   owner?: string
   approval?: WorkflowApproval
+  snooze?: { applied: boolean; delivered: boolean }
   active: boolean
   readonly runs: Record<string, unknown>[]
   readonly submissions: Map<string, Record<string, unknown>>
@@ -62,6 +64,11 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
   return undefined
 }
 
+const scheduledId = "scheduled-1"
+const scheduledPath = `/api/scheduled-tasks/${scheduledId}`
+const scheduled = { taskId: scheduledId, ownerVisible: true, kind: "personal-assistant.reminder", promptInstructions: "Water the plants",
+  trigger: { kind: "once", atIso: startedAt }, state: { status: "scheduled" } }
+
 function agentHost(agent: Agent) {
   return Layer.succeed(WorkflowsScreenHost, {
     owner: () => sync(() => agent.owner ?? "owner-a"),
@@ -78,7 +85,16 @@ function agentHost(agent: Agent) {
     call: effect (request: HttpClientRequest.HttpClientRequest) => {
       agent.asked.push(`${request.method} ${request.url}`)
       if (request.url.startsWith("/api/triggers")) return { triggers: [] }
-      if (request.url.startsWith("/api/scheduled-tasks")) return { tasks: [] }
+      const snooze = agent.snooze
+      if (snooze !== undefined) {
+        if (request.url === scheduledPath) return { task: scheduled }
+        if (request.url === `${scheduledPath}/snooze/receipt`) return { recorded: snooze.applied }
+        if (request.url === `${scheduledPath}/snooze`) {
+          if (snooze.delivered) snooze.applied = true
+          throw workflowHttpError(0, {})
+        }
+      }
+      if (request.url.startsWith("/api/scheduled-tasks")) return { tasks: snooze === undefined ? [] : [scheduled] }
       throw workflowHttpError(404, { error: "not_found" })
     },
     keyPrefix: "device/workflows",
@@ -236,5 +252,58 @@ it.effect('Switching owners discards a queued approval notice for the previous o
     try model.send({ type: "ownerChanged", owner: next })
     try job.work
     assert.deepStrictEqual({ reminders, notifications }, { reminders: [saved.number], notifications: [saved.number] })
+  }
+})
+
+
+it.effect(`An unanswered Snooze is settled only from its own agent receipt (spec/workflow/screen/automations.md, "A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked")`, effect () => {
+  const snooze = { applied: false, delivered: false }
+  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, snooze }
+  provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords, KeyValueStore.layerMemory) {
+    const listing = try WorkflowsList.Machine
+    const automations = try WorkflowsAutomations.Machine
+    const rows = try WorkflowRows
+    const store = try KeyValueStore.KeyValueStore
+    try refreshWorkflowList()
+    const reading = try listing.get()
+    try listing.send(try readWorkflowList(reading.list.ticket, reading.owner))
+    const task = (try rows.view(reading.owner)).rows.find(({ id }) => id === scheduledId)
+    if (task === undefined) return assert.fail("Scheduled reminder was not listed")
+    try automations.send({ type: "ownerChanged", owner: reading.owner })
+    try automations.send({ type: "focusRow", row: task.number })
+    const follow = effect (moved: WorkflowsAutomations.Moved) => {
+      for (const command of moved.out) {
+        const job = automationsJob(command)
+        if (job.kind === "answer") try ignore(automations.send(try job.answered))
+      }
+    }
+    try follow(try automations.send({ type: "readAutomations" }))
+    try automations.send({ type: "act", wanted: "Snooze", minutes: 30 })
+    try follow(try automations.send({ type: "sendChange" }))
+    try follow(try automations.send({ type: "checkChange" }))
+    const missing = (try automations.get()).change
+    assert.deepStrictEqual({ confirmed: missing.attempt.outcome === "Confirmed", offered: missing.offered }, { confirmed: false, offered: true })
+    const saved = try store.get("device/workflows/automation-change/owner-a")
+    assert.isDefined(saved)
+    snooze.delivered = true
+    try follow(try automations.send({ type: "resendChange" }))
+    assert.strictEqual(try store.get("device/workflows/automation-change/owner-a"), saved)
+    try follow(try automations.send({ type: "checkChange" }))
+    const settled = (try automations.get()).change
+    assert.deepStrictEqual({ outcome: settled.attempt.outcome, posts: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze`).length,
+      reads: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze/receipt`).length, held: try store.get("device/workflows/automation-change/owner-a") },
+    { outcome: "Confirmed", posts: 2, reads: 2, held: undefined })
+
+    snooze.delivered = false
+    try automations.send({ type: "act", wanted: "Snooze", minutes: 15 })
+    try follow(try automations.send({ type: "sendChange" }))
+    const oldId = (try automations.get()).change.attempt.id
+    try store.set("device/workflows/automation-change/owner-a", JSON.stringify({ id: oldId, wanted: "Snooze", targetKind: "Task", targetId: scheduledId }))
+    try follow(try automations.send({ type: "checkChange" }))
+    const old = (try automations.get()).change
+    try automations.send({ type: "letGo" })
+    assert.deepStrictEqual({ status: old.record.status, offered: old.offered, outcome: (try automations.get()).change.attempt.outcome,
+      reads: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze/receipt`).length },
+    { status: "Failed", offered: false, outcome: "Unknown", reads: 2 })
   }
 })
