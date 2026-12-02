@@ -4,7 +4,7 @@ import UIKit
 import ElizaMemoryGraphCore
 
 @MainActor
-public enum AlphaDeviceCore {
+public enum ElizaDeviceCore {
     public static func triggerHaptic(kind: String) {
         switch kind.lowercased() {
         case "success":

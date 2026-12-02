@@ -1,5 +1,4 @@
 import Foundation
-import ElizaMemoryGraphCore
 
 public struct ElizaAgentRequest: Sendable {
     public let path: String
@@ -22,21 +21,27 @@ public struct ElizaAgentResponse: Sendable {
 }
 
 public actor ElizaCloudAgentProxy {
-    public static let shared = ElizaCloudAgentProxy()
+    private let origin: ElizaAgentOrigin
+    private let session: URLSession
 
-    private var baseURL: URL
-
-    public init(baseURL: URL = URL(string: "https://api.alphaphone.dev")!) {
-        self.baseURL = baseURL
+    public init(baseURL: URL) throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        try self.init(baseURL: baseURL, session: URLSession(configuration: configuration))
     }
 
-    public func configure(baseURL: URL) {
-        self.baseURL = baseURL
+    init(baseURL: URL, session: URLSession) throws {
+        guard let origin = ElizaAgentOrigin(baseURL: baseURL) else {
+            throw URLError(.badURL)
+        }
+        self.origin = origin
+        self.session = session
     }
 
     public func forward(_ request: ElizaAgentRequest) async throws -> ElizaAgentResponse {
-        let normalizedPath = request.path.hasPrefix("/") ? request.path : "/\(request.path)"
-        guard let url = URL(string: baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + normalizedPath) else {
+        guard !request.headers.keys.contains(where: { ["host", ":authority"].contains($0.lowercased()) }),
+              let url = origin.url(for: request.path) else {
             throw URLError(.badURL)
         }
 
@@ -44,16 +49,11 @@ public actor ElizaCloudAgentProxy {
         urlRequest.httpMethod = request.method
         urlRequest.httpBody = request.body
         urlRequest.timeoutInterval = 30
+        urlRequest.httpShouldHandleCookies = false
         for (key, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
-        if urlRequest.value(forHTTPHeaderField: "Authorization") == nil,
-           let token = AppGroupContainer.loadKeychainSecret(account: "eliza_sign_in_token"),
-           !token.isEmpty {
-            urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-
-        let (data, response) = try await URLSession.shared.data(for: urlRequest)
+        let (data, response) = try await session.data(for: urlRequest, delegate: origin)
         guard let http = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
@@ -66,5 +66,57 @@ public actor ElizaCloudAgentProxy {
             headers: responseHeaders,
             body: String(data: data, encoding: .utf8) ?? ""
         )
+    }
+}
+
+private final class ElizaAgentOrigin: NSObject, URLSessionTaskDelegate {
+    private let base: URLComponents
+
+    init?(baseURL: URL) {
+        guard let base = Self.httpsComponents(baseURL), base.query == nil, base.fragment == nil else {
+            return nil
+        }
+        self.base = base
+    }
+
+    func url(for path: String) -> URL? {
+        guard let route = URLComponents(string: path),
+              route.scheme == nil, route.host == nil, route.fragment == nil, !path.hasPrefix("//") else {
+            return nil
+        }
+        let basePath = base.percentEncodedPath
+        let prefix = basePath.lastIndex(where: { $0 != "/" }).map { String(basePath[...$0]) } ?? ""
+        let routePath = route.percentEncodedPath
+        var target = base
+        target.percentEncodedPath = prefix + (routePath.hasPrefix("/") ? routePath : "/\(routePath)")
+        target.percentEncodedQuery = route.percentEncodedQuery
+        return target.url
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        guard let target = request.url.flatMap(Self.httpsComponents),
+              target.host?.lowercased() == base.host?.lowercased(),
+              (target.port ?? 443) == (base.port ?? 443) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    private static func httpsComponents(_ url: URL) -> URLComponents? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil,
+              parts.port.map({ (1...65535).contains($0) }) ?? true else {
+            return nil
+        }
+        return parts
     }
 }

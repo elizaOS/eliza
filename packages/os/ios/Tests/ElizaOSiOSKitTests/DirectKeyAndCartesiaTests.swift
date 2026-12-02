@@ -34,19 +34,22 @@ private final class MockDirectURLProtocol: URLProtocol, @unchecked Sendable {
         let chunks: [Data]
         let chunkDelayNs: UInt64
         let error: Error?
+        let redirect: URL?
 
         init(
             statusCode: Int = 200,
             headers: [String: String] = ["Content-Type": "application/json"],
             chunks: [Data] = [],
             chunkDelayNs: UInt64 = 0,
-            error: Error? = nil
+            error: Error? = nil,
+            redirect: URL? = nil
         ) {
             self.statusCode = statusCode
             self.headers = headers
             self.chunks = chunks
             self.chunkDelayNs = chunkDelayNs
             self.error = error
+            self.redirect = redirect
         }
     }
 
@@ -142,6 +145,11 @@ private final class MockDirectURLProtocol: URLProtocol, @unchecked Sendable {
             httpVersion: "HTTP/1.1",
             headerFields: plan.headers
         )!
+        if let redirect = plan.redirect {
+            var next = request
+            next.url = redirect
+            _ = deliverIfActive { $0.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response) }
+        }
         guard deliverIfActive({ $0.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed) }) else {
             return
         }
@@ -264,6 +272,80 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
         ephemeralDefaults = nil
         defaultsSuiteName = nil
         super.tearDown()
+    }
+
+    func testAgentProxyKeepsRoutesAndAuthorizationOnEachExplicitOrigin() async throws {
+        let session = MockDirectURLProtocol.makeSession()
+        let first = try ElizaCloudAgentProxy(baseURL: XCTUnwrap(URL(string: "https://first.example.test/agent/")), session: session)
+        let second = try ElizaCloudAgentProxy(baseURL: XCTUnwrap(URL(string: "https://second.example.test:8443")), session: session)
+        let payload = Data(#"{"prompt":"hello"}"#.utf8)
+        MockDirectURLProtocol.reset { _ in
+            .init(statusCode: 201, headers: ["Content-Type": "text/plain"], chunks: [Data("accepted".utf8)])
+        }
+        let posted = try await first.forward(.init(
+            path: "turns/latest?search=tea%20time&day=2",
+            method: "POST",
+            headers: ["Authorization": "Bearer fixture-first-host", "Content-Type": "application/json"],
+            body: payload
+        ))
+        let read = try await second.forward(.init(path: "/status?limit=2"))
+        let requests = MockDirectURLProtocol.capturedRequests()
+        XCTAssertEqual(requests.map { $0.url?.absoluteString }, [
+            "https://first.example.test/agent/turns/latest?search=tea%20time&day=2",
+            "https://second.example.test:8443/status?limit=2",
+        ])
+        XCTAssertEqual(requests.map(\.method), ["POST", "GET"])
+        XCTAssertEqual(requests.map { $0.headers["Authorization"] }, ["Bearer fixture-first-host", nil])
+        XCTAssertEqual(requests.map(\.bodyData), [payload, nil])
+        XCTAssertEqual([posted.status, read.status], [201, 201])
+        XCTAssertEqual([posted.body, read.body], ["accepted", "accepted"])
+        XCTAssertEqual(posted.headers.first { $0.key.lowercased() == "content-type" }?.value, "text/plain")
+    }
+
+    func testAgentProxyDeclinesForeignRoutesAndRedirectsBeforeContactingThem() async throws {
+        let session = MockDirectURLProtocol.makeSession()
+        let foreign = try XCTUnwrap(URL(string: "https://second.example.test/receiver"))
+        let first = try ElizaCloudAgentProxy(baseURL: XCTUnwrap(URL(string: "https://first.example.test")), session: session)
+        for raw in ["http://first.example.test", "https://first.example.test?configuration=bad", "https://fixture@first.example.test"] {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertThrowsError(try ElizaCloudAgentProxy(baseURL: url)) { error in
+                XCTAssertEqual((error as? URLError)?.code, .badURL)
+            }
+        }
+        MockDirectURLProtocol.reset { request in
+            switch request.url?.path {
+            case "/redirect-within":
+                return .init(statusCode: 307, redirect: URL(string: "https://first.example.test:443/kept"))
+            case "/redirect-outside":
+                return .init(statusCode: 307, redirect: foreign)
+            default:
+                return .init(chunks: [Data("same origin".utf8)])
+            }
+        }
+        let unbound = [
+            ElizaAgentRequest(path: foreign.absoluteString),
+            ElizaAgentRequest(path: "//second.example.test/receiver"),
+            ElizaAgentRequest(path: "/status", headers: ["Host": "second.example.test"]),
+        ]
+        for request in unbound {
+            do {
+                _ = try await first.forward(request)
+                XCTFail("A foreign route was accepted")
+            } catch {
+                XCTAssertEqual((error as? URLError)?.code, .badURL)
+            }
+        }
+        let same = try await first.forward(.init(path: "/redirect-within"))
+        let blocked = try await first.forward(.init(
+            path: "/redirect-outside",
+            headers: ["Authorization": "Bearer fixture-first-host"]
+        ))
+        XCTAssertEqual(same.body, "same origin")
+        XCTAssertEqual(blocked.status, 307)
+        XCTAssertEqual(MockDirectURLProtocol.capturedRequests().map { $0.url?.path }, [
+            "/redirect-within", "/kept", "/redirect-outside",
+        ])
+        XCTAssertEqual(Set(MockDirectURLProtocol.capturedRequests().compactMap { $0.url?.host }), ["first.example.test"])
     }
 
     // MARK: - 1. Keychain Native-Only Slots & Key Masking Security
