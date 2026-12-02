@@ -6176,6 +6176,11 @@ assert.equal((await other).status, 0);
       'import type { Receipt } from "@probe/other/gen/_machine.ts";',
       'export { fileDebt } from "../../other/gen/_machine.ts";',
     ]), ["1 machine/own", "2 machine/own", "3 machine/own", "4 machine/own"]);
+    assert.deepEqual(await hits("apps/app/src/spelled.ts", [
+      'import { prove } from "../gen/_machine.js";',
+      'import { authenticated } from "../gen/_machine";',
+      'export const made = [prove("m", {}, { type: "x" }), authenticated("Staff")];',
+    ]), ["1 machine/own", "1 machine/proofs", "2 machine/own", "2 machine/senders"]);
     assert.deepEqual(await hits("apps/app/deploy/worker.ts", [
       'import * as Model from "../gen/index.ts";',
       'import { parseSender } from "../gen/index.ts";',

@@ -1310,7 +1310,8 @@ function createCodePlugin(root: string) {
   return { rules: { comments: commentsRule, effects: effectsRule } }
 }
 
-const isRuntime = (source: unknown): boolean => typeof source === "string" && /(?:^\.\/|\/gen\/)_machine\.ts$/.test(source)
+/** Whether an import names a copy of the machine runtime, under any extension it resolves by: the rules hold every spelling to them. */
+const isRuntime = (source: unknown): boolean => typeof source === "string" && /(?:^|\/)_machine(?:\.[cm]?[jt]s)?$/.test(source)
 const MACHINE_REF = 'SPEC.md, "Proofs, receipts and senders"'
 const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender"])
 const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
