@@ -256,10 +256,13 @@ export effect function deliverRoutine(task: TaskRow) {
 effect function scheduleRoutineNudges(routineId: string, title: string, occurrence: number, snoozes: number) {
   const now = try (try Facts).now()
   const scheduler = try Scheduler
+  const attempt = snoozes === 0
+    ? { key: `${occurrence}`, metadata: { routineId, occurrence } }
+    : { key: `${occurrence}:${snoozes}`, metadata: { routineId, occurrence, snoozes } }
   for (const minutes of try routineNudgeMinutes(routineId)) {
     try scheduler.create({
       kind: routineNudgeKind, ownerVisible: false, promptInstructions: title, trigger: { kind: "once", atIso: new Date(now + minutes * 60_000).toISOString() },
-      metadata: { routineId, occurrence, snoozes }, idempotencyKey: `routine-nudge:${routineId}:${occurrence}:${snoozes}:${minutes}`,
+      metadata: attempt.metadata, idempotencyKey: `routine-nudge:${routineId}:${attempt.key}:${minutes}`,
     })
   }
 }
