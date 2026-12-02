@@ -166,15 +166,21 @@ const MessageBody = BodyText(1_600).check(Schema.makeFilter((value: string) => v
 const SmsCompose = Schema.Union([
   Schema.Struct({ type: Schema.Literal("sms_compose"), query: Query, body: MessageBody }),
   Schema.Struct({
-    type: Schema.Literal("sms_compose"), target: Recipient, body: MessageBody,
+    type: Schema.Literal("sms_compose"), target: Recipient, body: Schema.optionalKey(MessageBody),
     draft: Schema.optionalKey(Schema.Literal(true)), replyThreadId: Schema.optionalKey(ThreadId),
-  }).check(Schema.makeFilter(({ target, draft, replyThreadId }) => replyThreadId === undefined || (draft === true && target.kind === "number"))),
+  }).check(Schema.makeFilter(({ target, body, draft, replyThreadId }) =>
+    (body !== undefined || draft === true) && (replyThreadId === undefined || (draft === true && target.kind === "number")))),
 ])
 
 export type SmsComposeOperation = typeof SmsCompose.Type
 
 export function smsComposeTarget(operation: SmsComposeOperation): typeof Recipient.Type {
   return "target" in operation ? operation.target : { kind: "contact", query: operation.query }
+}
+
+/** A draft-only compose with no text only opens the recipient's conversation. */
+export function opensConversation(operation: SmsComposeOperation): boolean {
+  return "target" in operation && operation.draft === true && operation.body === undefined
 }
 
 function composeKind(operation: SmsComposeOperation): Classification {
@@ -184,7 +190,7 @@ function composeKind(operation: SmsComposeOperation): Classification {
 }
 const SmsComposed = Schema.Struct({
   kind: Schema.Literal("sms-compose"),
-  status: Schema.Literals(["drafted", "submitted", "sent", "delivered", "unknown", "not-found", "unavailable", "cancelled", "failed"])
+  status: Schema.Literals(["opened", "ambiguous", "drafted", "submitted", "sent", "delivered", "unknown", "not-found", "unavailable", "cancelled", "failed"])
 })
 const SmsReply = Schema.Struct({ type: Schema.Literal("sms_reply_selected"), body: MessageBody })
 const SmsReplied = Schema.Struct({
@@ -195,10 +201,12 @@ const sendStatuses: ReadonlySet<string> = new Set(["submitted", "sent", "deliver
 
 function composeEvidence({ status }: typeof SmsComposed.Type, operation: SmsComposeOperation): Evidence | undefined {
   if (composeKind(operation).opType === "SmsDraft" && sendStatuses.has(status)) return undefined
+  if (status === "opened" ? !opensConversation(operation) : status === "drafted" && opensConversation(operation)) return undefined
   if (status === "not-found" && smsComposeTarget(operation).kind !== "contact") return undefined
+  if (status === "ambiguous" && !(opensConversation(operation) && smsComposeTarget(operation).kind === "contact")) return undefined
   switch (status) {
-    case "drafted": case "submitted": case "sent": case "delivered": return applied
-    case "not-found": case "unavailable": case "cancelled": return noSubmission
+    case "opened": case "drafted": case "submitted": case "sent": case "delivered": return applied
+    case "not-found": case "ambiguous": case "unavailable": case "cancelled": return noSubmission
     case "unknown": return uncertain
     case "failed": return failed
   }
