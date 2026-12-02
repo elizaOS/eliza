@@ -1,6 +1,7 @@
 // spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"
 import { assert, describe, it } from "@effect/vitest"
-import { postDiscordPart } from "../src/index.vibe"
+import type { IAgentRuntime } from "@elizaos/core"
+import { postDiscordPart, readDiscordConnection } from "../src/index.vibe"
 
 module node {
   import { createServer } from "node:http"
@@ -65,4 +66,31 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       try Effect.try(() => assert.deepStrictEqual({ creates: api.creates, kept: api.kept.length, id, nonceLength: typeof only?.nonce === "string" ? only.nonce.length : 0 }, { creates: 2, kept: 1, id: "1000", nonceLength: 24 }))
     }, 20_000)
   }
+
+  it("Trims the Discord API token and normalizes case and whitespace on policy settings", () => {
+    const makeRuntime = (settings: Record<string, unknown>) =>
+      ({ getSetting: (key: string) => settings[key] }) as unknown as IAgentRuntime
+    assert.strictEqual(readDiscordConnection(makeRuntime({ DISCORD_API_TOKEN: "   \n" })), undefined)
+    const config = readDiscordConnection(makeRuntime({
+      DISCORD_API_TOKEN: "  bot-secret-token\n",
+      DISCORD_DM_POLICY: "  DISABLED ",
+      DISCORD_GROUP_POLICY: " OPEN\t",
+      DISCORD_REQUIRE_MENTION: " FALSE ",
+    }))
+    assert.ok(config !== undefined)
+    assert.deepStrictEqual(
+      {
+        token: Redacted.value(config.token),
+        dmMode: config.dmMode,
+        groupMode: config.groupMode,
+        requireMention: config.requireMention,
+      },
+      {
+        token: "bot-secret-token",
+        dmMode: "DiscordDmDisabled",
+        groupMode: "DiscordGroupOpen",
+        requireMention: false,
+      },
+    )
+  })
 })
