@@ -44,7 +44,11 @@ were shown or that none matched. `contact_create` opens the phone's
 new-contact form filled with only the name, numbers and email addresses the
 owner gave, any of them or none, so a bare "create a contact" is proposed at
 once; the owner checks and saves the contact there, and the agent learns
-only that the form opened. `contact_read_selected` shares the one
+only that the form opened. An `sms_compose` draft with no text only opens
+the conversation with its recipient in Messages ("open my messages with
+Sam"): the phone finds a named contact itself, nothing is written or sent,
+and the agent learns only that the conversation opened, that no one
+matched or that several numbers did. `contact_read_selected` shares the one
 contact the owner has open in Contacts, after the owner approves sharing it.
 The address book itself never reaches the agent. `mms_send` belongs to this
 family only so that no other family claims it: no form offers it, so chat
@@ -54,7 +58,7 @@ what it needs, and of two forms of one operation (a Messages text named by
 removes them, a dial to a number only or also to a contact, a latest-sender
 read that can only keep its card or one that can name the whole sender) a
 phone is offered exactly the one its capabilities take. Whether a keypad, a Messages
-draft or a latest-sender read runs without its review card is decided below
+conversation, a Messages draft or a latest-sender read runs without its review card is decided below
 ("A keypad, a Messages draft or a who-texted-me read runs without its card
 only as the owner asked"); device operations' `directEligible` and
 [execution](./execution.md) decide the rest, never here. A reply draft in
@@ -480,11 +484,12 @@ pure def lawANarrowerAskIsClarifiedFirst(addressNegotiated: bool): bool =
 
 ### A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked
 
-A keypad, a Messages draft and a latest-sender read may skip their review
+A keypad, a Messages conversation, a Messages draft and a latest-sender read may skip their review
 card ([device operations](./operations.md)' `directEligible`); this family
 grounds one as asked, so that it carries a direct request's message, only
 when the current message asked for exactly that: a keypad that is empty or
-filled with a number the owner wrote, not only spoke, in this message; a
+filled with a number the owner wrote, not only spoke, in this message; the
+conversation with a contact the owner named or a number the owner wrote; a
 draft to a number the owner wrote, not only spoke, outside the words to
 send, or to the sender of the read just delivered, carrying that sender's
 thread; a read of the whole sender address because the owner asked for the
@@ -493,19 +498,21 @@ set `reviewRequested: false`, which the tool tells it to set unless the owner
 asked to see or approve it first. So one the owner asked to review first
 ("ask me first", "show me the approval", "wait for my approval"), and one
 whose `reviewRequested` the model left out, waits on its card. The keypad never
-dials, so it is not held, and the emergency keypad is never held or refused.
+dials and an opened conversation holds no text, so neither is held, and the emergency keypad is never held or refused.
 Every other keypad, draft or sender read is grounded for review, so the phone
 shows its card. A pending keypad the owner asked for is
 answered as the handoff it is: "Opening the keypad.", "Opening the keypad
 with 4153024399.", or, for an emergency, the keypad and how to dial from it.
 
 ```quint
-type DirectTelephony = KeypadOpen | MessagesDraft | SenderAddressRead
-pure def telephonyAsAsked(request: DirectTelephony, ownersOwn: bool, reviewAsked: bool): bool = ownersOwn and (request == KeypadOpen or not(reviewAsked))
+type DirectTelephony = KeypadOpen | ConversationOpen | MessagesDraft | SenderAddressRead
+pure def opensOnly(request: DirectTelephony): bool = request == KeypadOpen or request == ConversationOpen
+pure def telephonyAsAsked(request: DirectTelephony, ownersOwn: bool, reviewAsked: bool): bool = ownersOwn and (opensOnly(request) or not(reviewAsked))
 pure def lawWhatTheOwnerDidNotAskForKeepsItsCard(request: DirectTelephony, reviewAsked: bool): bool = not(telephonyAsAsked(request, false, reviewAsked))
 pure def lawAskingForReviewKeepsADraftOrAReadOnItsCard(request: DirectTelephony, ownersOwn: bool): bool =
-  request != KeypadOpen implies not(telephonyAsAsked(request, ownersOwn, true))
+  not(opensOnly(request)) implies not(telephonyAsAsked(request, ownersOwn, true))
 pure def lawTheOwnersOwnKeypadOpensAsAsked(reviewAsked: bool): bool = telephonyAsAsked(KeypadOpen, true, reviewAsked)
+pure def lawTheOwnersOwnConversationOpensAsAsked(reviewAsked: bool): bool = telephonyAsAsked(ConversationOpen, true, reviewAsked)
 ```
 
 ## Story: Hear what my phone did with a call, text or contact change, as far as it shows
@@ -523,7 +530,8 @@ and it answers the owner from that result in the context of the message, so
 the owner hears no fixed sentence. A started call was not answered as far as
 anyone knows, and an emergency number went to the phone's own dialer for the
 owner to place; a dial opened the dial screen, and no call is known to be
-placed; a keypad opened and nothing was dialed; a draft is in the text field
+placed; a keypad opened and nothing was dialed; a conversation opened and
+nothing was written; a draft is in the text field
 and nothing was sent; a submitted message is not yet sent, a sent one is not
 delivered, and only a delivered one was reported delivered; a contact was
 saved or deleted; contacts were shown to the owner and no detail was shared;

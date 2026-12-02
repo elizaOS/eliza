@@ -28,7 +28,7 @@ export {
 export { offeredViewNames, openViewAllowed, readViewProfileChange, supportedViews, viewProfileWire } from "./device-actions/capabilities.vibe"
 export { firstOfLocalDay } from "./device-actions/operation-schemas/device.schema.vibe"
 export { CalendarSource, day as localCalendarDay, MapsReadSelected } from "./device-actions/operation-schemas/personal.schema.vibe"
-export { smsComposeTarget, type SmsComposeOperation } from "./device-actions/operation-schemas/telephony.vibe"
+export { opensConversation, smsComposeTarget, type SmsComposeOperation } from "./device-actions/operation-schemas/telephony.vibe"
 export * from "./host/launch.schema.vibe"
 export * from "./access/routes.vibe"
 export {

@@ -23,7 +23,8 @@ Every operation has one wire type. A named calendar review is one wire type
 whose read and edit need different capabilities, so it is two operations
 here. A Messages text and a Messages draft are one wire type too
 (`sms_compose`, the draft marked `draft: true`): the draft only puts the
-text into the conversation and can never send, so it is its own operation.
+text into the conversation, or with no text only opens it, and can never
+send, so it is its own operation.
 No other two operations share a wire type.
 
 ```quint
