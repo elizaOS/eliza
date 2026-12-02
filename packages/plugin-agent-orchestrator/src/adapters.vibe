@@ -347,12 +347,10 @@ export function resolvePinnedAdapter(
   env: Readonly<Record<string, string | undefined>> = readHostEnv(),
 ): KnownAdapterId | undefined {
   const fromRuntime = typeof runtime?.getSetting === "function"
-    ? (runtime.getSetting("ELIZA_ACP_DEFAULT_AGENT") ?? runtime.getSetting("ELIZA_DEFAULT_AGENT_TYPE"))
+    ? runtime.getSetting("ELIZA_ACP_DEFAULT_AGENT")
     : undefined
   return normalizeTaskAgentAdapter(
-    (typeof fromRuntime === "string" ? fromRuntime : undefined)
-      ?? env.ELIZA_ACP_DEFAULT_AGENT
-      ?? env.ELIZA_DEFAULT_AGENT_TYPE,
+    (typeof fromRuntime === "string" ? fromRuntime : undefined) ?? env.ELIZA_ACP_DEFAULT_AGENT,
   )
 }
 

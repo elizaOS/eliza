@@ -87,7 +87,7 @@ public final class ChildJournal {
   synchronized void reserveLaunch(long epoch) throws IOException {
     Entry child = read();
     long last = lastEpoch(child);
-    if (epoch < 1 || epoch > MAX_EPOCH || (epoch != last + 1 && (epoch != last || epoch != unconfirmedEpoch)))
+    if (epoch < 1 || epoch > MAX_EPOCH || (epoch <= last && (epoch != last || epoch != unconfirmedEpoch)))
       throw new IOException("Cannot reserve launch epoch " + epoch + " after " + last);
     if (epoch == last) {
       if (child.pid() != 0 && child.epoch() == epoch) throw new IOException("The launch epoch already owns a child");

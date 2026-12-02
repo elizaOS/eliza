@@ -71,6 +71,9 @@ function weekdaySource(name: string): string {
 
 const monthNamePattern = compiled(
   `(${longestFirst(Object.keys(monthMap)).map(wholeWord).join("|")})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "iu")
+const dayFirstMonthNames = longestFirst(Object.keys(monthMap).filter((name) => name !== "out" && name !== "set")).map(wholeWord).join("|")
+const dayFirstMonthPattern = compiled(
+  `(?<!${spacedWordChar})(?<!\\d:)(?<!\\d:\\d{2}[-–—])(?<!\\d:\\d[-–—])(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[-–—]\\s*\\d{1,2}(?:st|nd|rd|th)?)?\\s+(?:of\\s+)?(${dayFirstMonthNames})\\.?(?:,?\\s+(\\d{4}))?\\b`, "iu")
 const weekdayNamePattern = compiled(
   `(?:(?<!${spacedWordChar})(this|next|last)\\s+)?(${longestFirst(Object.keys(weekdayMap).filter((name) => name.length > 1)).map(weekdaySource).join("|")})`, "iu")
 const cjkNextWeek = /(?:(?<![\p{L}\p{N}])(?:다음\s*주|담주)(?:\s*의)?|(?<!下)下个?(?:周|星期|礼拜|禮拜)?的?)\s*$/u
@@ -174,11 +177,19 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   const named = monthNamePattern.exec(text)
-  if (named !== null) {
+  const dayFirst = dayFirstMonthPattern.exec(text)
+  if (named !== null && (dayFirst === null || named.index <= dayFirst.index)) {
     const month = monthMap[lookupKey(named[1] ?? "")]
     if (month === undefined) return undefined
     const year = named[3] !== undefined ? Number(named[3]) : leadingYear(text.slice(0, named.index), today.year) ?? today.year
     const date = { year, month: month + 1, day: Number(named[2]) }
+    return realDay(date.year, date.month, date.day) ? date : undefined
+  }
+  if (dayFirst !== null) {
+    const month = monthMap[lookupKey(dayFirst[2] ?? "")]
+    if (month === undefined) return undefined
+    const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : leadingYear(text.slice(0, dayFirst.index), today.year) ?? today.year
+    const date = { year, month: month + 1, day: Number(dayFirst[1]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   const hasDayWord = weekdayNamePattern.test(text) || relativeDayOffset(text) !== undefined
@@ -186,6 +197,7 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
     const raw = numeric[4]
     const index = numeric.index ?? 0
     const before = text.slice(0, index)
+    if (/\d:$/.test(before)) continue
     const year = raw === undefined ? leadingYear(before, today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
     const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12

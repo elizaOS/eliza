@@ -54,6 +54,7 @@ export type ResolveFailure = typeof ResolveFailure.Type
 export type LedgerOutcome = typeof LedgerOutcome.Type
 
 export type ApprovalRecord = Details & { readonly state: ApprovalState; readonly revision: string }
+type FollowupApproval = Pick<ApprovalRecord, "id" | "state" | "action" | "reason">
 
 export interface CalendarApprovalExecutor {
   execute(request: ApprovalRecord): Promise<LedgerOutcome>
@@ -86,6 +87,7 @@ export interface ApprovalsHost {
 export interface ApprovalQueue {
   request(row: NewApproval): ApprovalRecord!(ApprovalsUnavailable | RequestRefused)
   list(query: PageQuery): ApprovalRecord[]!(ApprovalsUnavailable | PageRefused)
+  observeFollowups(trackedIds: readonly string[]): readonly FollowupApproval[]!ApprovalsUnavailable
   resolve(id: string, decision: ApprovalDecision, revision: string): ApprovalResolution!ApprovalsUnavailable
   lapseIfDue(id: string): boolean!ApprovalsUnavailable
 }
@@ -93,6 +95,7 @@ export interface ApprovalQueue {
 export interface OwnerApprovals {
   request(row: NewApproval): Promise<ApprovalRecord>
   list(query: PageQuery): Promise<ApprovalRecord[]>
+  observeFollowups(trackedIds: readonly string[]): Promise<readonly FollowupApproval[]>
   resolve(id: string, decision: ApprovalDecision, revision: string): Promise<ApprovalResolution>
 }
 
@@ -125,6 +128,7 @@ module edge {
 import { instant, plainJson, revisionOf } from edge
 
 const cacheKey = "owner-approvals"
+const followupDiscoveryLimit = 200
 const declined = { text: "Calendar change declined. Nothing was changed." }
 const lapsedChange = {
   text: "Calendar change was not made. The review expired.",
@@ -250,6 +254,20 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
     })
   }
 
+  effect function observeFollowups(trackedIds: readonly string[]): readonly FollowupApproval[]!ApprovalsUnavailable {
+    const { queue, details } = try read(host)
+    const tracked = new Set(trackedIds)
+    const discovered: string[] = []
+    for (const id of queue.newestFirst) {
+      if (!tracked.has(id) && rowAt(queue, id).phase === "Pending") discovered.push(id)
+      if (discovered.length === followupDiscoveryLimit) break
+    }
+    return [...tracked, ...discovered].flatMap((id) => {
+      const detail = details.get(id)
+      return detail === undefined ? [] : [{ id, state: approvalStates[rowAt(queue, id).phase], action: detail.action, reason: detail.reason }]
+    })
+  }
+
   effect function resolve(id: string, decision: ApprovalDecision, revision: string): ApprovalResolution!ApprovalsUnavailable {
     try lapseDue(id)
     const machine = try machineFor(host)
@@ -271,6 +289,7 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
   return {
     request: (row) => serial(request(row)),
     list: (query) => serial(list(query)),
+    observeFollowups: (trackedIds) => serial(observeFollowups(trackedIds)),
     resolve: (id, decision, revision) => serial(resolve(id, decision, revision)),
     lapseIfDue: (id) => serial(lapseDue(id)),
   }
@@ -304,6 +323,10 @@ export class OwnerApprovalsService extends Service implements OwnerApprovals {
 
   list(query: PageQuery): Promise<ApprovalRecord[]> {
     return runSquashed(this.queue.list(query))
+  }
+
+  observeFollowups(trackedIds: readonly string[]): Promise<readonly FollowupApproval[]> {
+    return runSquashed(this.queue.observeFollowups(trackedIds))
   }
 
   resolve(id: string, decision: ApprovalDecision, revision: string): Promise<ApprovalResolution> {

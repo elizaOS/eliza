@@ -11,7 +11,6 @@ import type {
   SpanSamplerOverride,
   SpanSamplerPlan,
 } from "../types/model.vibe"
-import { rawEnv } from "../utils/environment.vibe"
 
 export interface ResponseHandlerFieldShape {
   name: string
@@ -940,17 +939,9 @@ export function clearResponseGrammarCache(): void {
   plannerStrictCache.clear()
 }
 
-function guidedDecodeEnabledByDefault(): boolean {
-  const raw = (rawEnv("ELIZA_LOCAL_GUIDED_DECODE") ?? "")
-    .trim()
-    .toLowerCase()
-  return raw !== "0" && raw !== "false" && raw !== "off" && raw !== "no"
-}
-
 export function withGuidedDecodeProviderOptions<
   T extends Record<string, unknown>,
 >(providerOptions: T): T {
-  if (!guidedDecodeEnabledByDefault()) return providerOptions
   const existingEliza = (providerOptions as { eliza?: Record<string, unknown> }).eliza ?? {}
   ;(providerOptions as { eliza?: Record<string, unknown> }).eliza = {
     ...existingEliza,

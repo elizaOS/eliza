@@ -967,6 +967,18 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Digest brief", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
     [true, "Audit brief", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"],
   ])
+  const rangeTodayDayFirst = try rangeSaid("slot-20ah", "Rename the 9 March audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit dated" })
+  const rangeTodayDayFirstOrdinal = try rangeSaid("slot-20ai", "Rename the 9th March digest, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "digest", recurrenceScope: "instance", title: "Digest dated" })
+  assert.deepStrictEqual([rangeTodayDayFirst, rangeTodayDayFirstOrdinal].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit dated", "2030-03-09T23:00:00.000Z", "2030-03-09T23:15:00.000Z"],
+    [true, "Digest dated", "2030-03-10T00:00:00.000Z", "2030-03-10T00:15:00.000Z"],
+  ])
+  const rangeTodayCompeting = try rangeSaid("slot-20aj", "Rename the 9 March audit, I am back June 20, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit competing" })
+  const rangeTodayClockMinutes = try rangeSaid("slot-20ak", "Rename the 3:10 June audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit clock" })
+  assert.deepStrictEqual([rangeTodayCompeting, rangeTodayClockMinutes].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit competing", "2030-03-09T23:00:00.000Z", "2030-03-09T23:15:00.000Z"],
+    [true, "Audit clock", "2030-03-05T23:00:00.000Z", "2030-03-05T23:15:00.000Z"],
+  ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }

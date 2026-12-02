@@ -46,3 +46,13 @@ lemma lawAGroupRetryAtItsTimeIsAdmitted_ensures(checks: seq<Check>, now: int)
     assert admitsAll(checks, retry);
   }
 }
+
+lemma lawRequestLiesInItsWindow_ensures(now: int, windowMs: int)
+  ensures (lawRequestLiesInItsWindow(now, windowMs) == true)
+{
+  if now >= 0 && windowMs >= 1 {
+    assert quotient_cloud__shared__rateLimit(now, windowMs) == now / windowMs;
+    assert remainder_cloud__shared__rateLimit(now, windowMs) == now % windowMs;
+    assert windowStartOf(now, windowMs) == now - now % windowMs;
+  }
+}

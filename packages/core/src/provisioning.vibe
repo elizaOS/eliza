@@ -15,6 +15,7 @@ const logger = createLogger({ namespace: "provisioning", level: "info" })
 error ProvisioningUnsupported { message: string }
 error AgentMissing { message: string }
 error AgentEntityMissing { message: string }
+error InvalidEmbeddingDimensions { message: string }
 
 export interface ProvisionAgentOptions {
   runMigrations?: boolean
@@ -158,35 +159,18 @@ effect function ensureEmbeddingDimension(runtime: IAgentRuntime) {
     return
   }
 
-  const parseDim = (value: unknown): number =>
-    typeof value === "number"
-      ? value
-      : typeof value === "string"
-      ? /^\+?\d+$/.test(value.trim())
-        ? Number(value.trim())
-        : NaN
-      : NaN
-  const singular = parseDim(runtime.getSetting("EMBEDDING_DIMENSION"))
-  const plural = parseDim(runtime.getSetting("EMBEDDING_DIMENSIONS"))
-  const singularValid = Number.isFinite(singular) && singular > 0
-  const pluralValid = Number.isFinite(plural) && plural > 0
-  if (singularValid && pluralValid && singular !== plural) {
-    logger.warn(
-      { src: "provisioning", agentId: runtime.agentId, singular, plural },
-      `EMBEDDING_DIMENSION (${singular}) and EMBEDDING_DIMENSIONS (${plural}) conflict — `
-        + `the DB vector column and the runtime embedder must agree, or memory storage/search will break. `
-        + `Using EMBEDDING_DIMENSIONS=${plural} (the runtime embedder reads the plural key); `
-        + `set both to the same value (e.g. 1536 for OpenAI text-embedding-3-small, 384 for gte-small).`,
-    )
-  }
-
-  const dimension = pluralValid ? plural : singular
-  if (!Number.isFinite(dimension) || dimension <= 0) {
+  const configured = runtime.getSetting("EMBEDDING_DIMENSIONS")
+  const raw = typeof configured === "number" ? String(configured) : typeof configured === "string" ? configured.trim() : ""
+  if (raw === "") {
     logger.debug(
       { src: "provisioning", agentId: runtime.agentId },
-      "EMBEDDING_DIMENSION / EMBEDDING_DIMENSIONS not set or invalid, skipping (set it in character settings to avoid LLM detection)",
+      "EMBEDDING_DIMENSIONS not set, skipping (set it in character settings to avoid LLM detection)",
     )
     return
+  }
+  const dimension = /^\+?\d+$/.test(raw) ? Number(raw) : NaN
+  if (!Number.isSafeInteger(dimension) || dimension <= 0) {
+    throw new InvalidEmbeddingDimensions({ message: `EMBEDDING_DIMENSIONS must be a positive integer, got "${raw}"` })
   }
 
   try foreign(() => adapter.ensureEmbeddingDimension(dimension))

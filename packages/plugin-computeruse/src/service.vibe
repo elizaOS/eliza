@@ -114,12 +114,7 @@ export const VISION_CONTEXT_SERVICE_TYPE = "vision-context"
 export const VISION_CONTEXT_TASK_GOAL_CACHE_KEY = "vision-context:task-goal"
 export const MAX_FILE_OP_BYTES = 10 * 1024 * 1024
 
-export function parseComputerUseActionTimeoutMs(raw?: string): number {
-  const candidate = raw ?? getEnvValue("COMPUTER_USE_ACTION_TIMEOUT_MS")
-  const parsed = candidate ? Number(candidate) : 10_000
-  if (!Number.isFinite(parsed) || parsed < 1000) return 10_000
-  return Math.min(120_000, Math.round(parsed))
-}
+const COMPUTER_USE_ACTION_TIMEOUT_MS = 10_000
 
 export function parseSandboxRpcPort(raw?: string): number {
   const candidate = raw ?? getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")
@@ -289,9 +284,9 @@ export class ComputerUseService extends Service {
     this.computerConfig = {
       enabled: options.config?.enabled ?? getEnvValue("COMPUTER_USE_ENABLED") === "1",
       screenshotAfterAction: options.config?.screenshotAfterAction ?? getEnvValue("COMPUTER_USE_SCREENSHOT_AFTER_ACTION") !== "0",
-      actionTimeoutMs: options.config?.actionTimeoutMs ?? parseComputerUseActionTimeoutMs(),
+      actionTimeoutMs: options.config?.actionTimeoutMs ?? COMPUTER_USE_ACTION_TIMEOUT_MS,
       approvalMode,
-      browserHeadless: options.config?.browserHeadless ?? getEnvValue("COMPUTER_USE_BROWSER_HEADLESS") === "1",
+      browserHeadless: options.config?.browserHeadless ?? false,
       maxHistoryEntries: options.config?.maxHistoryEntries ?? 24,
       maxRetainedImages: options.config?.maxRetainedImages ?? 2,
       brainImagePolicy: options.config?.brainImagePolicy ?? "on-escalation",

@@ -73,7 +73,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
     throw new SlackAsked({ text: `No Slack conversation named "${channel}" in ${account.teamName} that you are a member of.`, reason: "unknown-channel" })
   }
   if (person !== "") {
-    const people = try workspaces.users(account.accountId, person)
+    const people = (try workspaces.users(account.accountId, person)).filter((user) => user.deactivated !== true)
     const exact = people.filter((user) => user.name.toLowerCase() === person.toLowerCase() || user.realName.toLowerCase() === person.toLowerCase() || user.id === person)
     const matches = exact.length > 0 ? exact : people
     const [one, ...others] = matches
