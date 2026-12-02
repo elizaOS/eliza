@@ -1234,11 +1234,12 @@ it.effect('A check-in mentions a calendar event changed recently by its provider
     { title: "Moved by the provider", startAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: recent, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
     { title: "Unreadable", startAt: seen.now + 20 * hour, synced: true, metadataValid: false, providerEditedAt: recent, providerCreatedAt: old, copyUpdatedAt: seen.now },
     { title: "Spanning today", startAt: seen.now - 20 * hour, endAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
-    { title: "Ended yesterday", startAt: seen.now - 30 * hour, endAt: seen.now - 26 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
+    { title: "Ended yesterday", startAt: seen.now - 14 * hour, endAt: seen.now - 12 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
+    { title: "All day yesterday", startAt: Date.UTC(2026, 10, 21, 10), endAt: Date.UTC(2026, 10, 22, 10), allDay: { first: "2026-11-21", until: "2026-11-22" }, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
   ]
   provide portsLayer(seen) {
     const { facts, partial } = try collectFacts(seen.now, "America/New_York")
-    try equal([facts.includes("Refreshed only"), facts.includes("Moved by the provider (changed recently)"), facts.includes("Unreadable"), facts.includes("Spanning today"), facts.includes("Ended yesterday"), partial], [false, true, false, true, false, true])
+    try equal([facts.includes("Refreshed only"), facts.includes("Moved by the provider (changed recently)"), facts.includes("Unreadable"), facts.includes("Spanning today"), facts.includes("Ended yesterday"), facts.includes("All day yesterday"), partial], [false, true, false, true, false, false, true])
 
     const { runtime } = ownerTurnRuntime()
     const zone = "Pacific/Pago_Pago"
