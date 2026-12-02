@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import {
-  LauncherUpdate, LauncherUpdatePage, type LauncherActivations, type LauncherClock, LauncherPageHost, type LauncherUpdates, type ManifestFormat, UpdateNames, carryLauncherPage, carryLauncherUpdate, followLauncherPage,
+  LauncherUpdate, LauncherUpdateMachine, LauncherUpdatePage, LauncherPageMachine, type LauncherActivations, type LauncherClock, LauncherPageHost, type LauncherUpdates, type ManifestFormat, UpdateNames, carryLauncherPage, carryLauncherUpdate, followLauncherPage,
   followLauncher, launcherActivations, launcherClock, observeLauncher, phoneLauncherUpdates, scheduleLauncherUpdates, updateNames,
 } from "../src/index.vibe"
 
@@ -119,7 +119,7 @@ function reactingUpdates(start: LauncherUpdate.Updates) {
       send: (event, isCurrent) => Effect.tap(base.send(event, isCurrent), (moved) => Effect.forEach(moved.out, (out) => Effect.forkDetach(Effect.provideContext(carried(out), services)), { discard: true })),
     }
     effect function carried(out: LauncherUpdate.Effect): void!!Carried {
-      provide LauncherUpdate.Machine = machine {
+      provide LauncherUpdateMachine = machine {
         const answer = try carryLauncherUpdate(format, out)
         if (answer !== undefined) try Effect.ignore(machine.send(answer))
       }
@@ -128,7 +128,7 @@ function reactingUpdates(start: LauncherUpdate.Updates) {
   })
 }
 
-type PageCarried = LauncherUpdates | LauncherActivations | LauncherUpdate.Machine | LauncherPageHost
+type PageCarried = LauncherUpdates | LauncherActivations | LauncherUpdateMachine | LauncherPageHost
 
 const reactingPage = Layer.effect(LauncherUpdatePage.Machine, effect {
   const kept = try Ref.make(LauncherUpdatePage.initial)
@@ -139,7 +139,7 @@ const reactingPage = Layer.effect(LauncherUpdatePage.Machine, effect {
     send: (event, isCurrent) => Effect.tap(base.send(event, isCurrent), (moved) => Effect.forEach(moved.out, (out) => Effect.forkDetach(Effect.provideContext(carried(out), services)), { discard: true })),
   }
   effect function carried(out: LauncherUpdatePage.Effect): void!!PageCarried {
-    provide LauncherUpdatePage.Machine = machine {
+    provide LauncherPageMachine = machine {
       const answer = try carryLauncherPage(out)
       if (answer !== undefined) try Effect.ignore(machine.send(answer))
     }
@@ -165,8 +165,12 @@ function pageHost(host: Host) {
   })
 }
 
+const drivenUpdates = Layer.effect(LauncherUpdateMachine, effect { return try LauncherUpdate.Machine })
+const drivenPage = Layer.effect(LauncherPageMachine, effect { return try LauncherUpdatePage.Machine })
+
 function launcher(device: Phone, start: LauncherUpdate.Updates = LauncherUpdate.initial) {
-  return reactingUpdates(start)
+  return drivenUpdates
+    |> Layer.provideMerge(%, reactingUpdates(start))
     |> Layer.provideMerge(%, Layer.mergeAll(phoneLauncherUpdates({ plugin: updater(device), name: "LauncherUpdater", ready: "updateReady", settled: "updateSettled" }), updateNames, launcherClock))
 }
 
@@ -489,7 +493,8 @@ it.effect("A phone still starting is read again once its first 30 seconds have p
 })
 
 function paging(device: Phone, host: Host) {
-  return reactingPage
+  return drivenPage
+    |> Layer.provideMerge(%, reactingPage)
     |> Layer.provideMerge(%, Layer.mergeAll(launcherActivations, pageHost(host)))
     |> Layer.provideMerge(%, launcher(device))
     |> Layer.provideMerge(%, KeyValueStore.layerMemory)
