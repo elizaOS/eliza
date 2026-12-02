@@ -339,6 +339,15 @@ pure def lawFloodWaitBlocksSubmit(now: int, phone: str): bool =
   not(canSendCode(waiting, phone, now)) and not(canStartQr(waiting, now))
 ```
 
+### A Telegram photo is returned only while the credential under which it was requested still holds
+
+The phone can show a small profile photo for the owner or a chat the current account knows. The resident keeps the provider's file location private and withholds a thumbnail from a request whose session ended before it answered. An absent or replaced photo leaves the existing initials or icon.
+
+```quint
+pure def holdsTelegramCredential(s: Auth, revision: int): bool =
+  s.stage == Authenticated and s.credentialRev == revision
+```
+
 ### Every sign-in request ends
 
 ```quint

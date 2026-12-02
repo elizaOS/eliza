@@ -491,8 +491,12 @@ The canonical mobile endpoints use the deployment's existing sealing keyring.
 The Google status, accounts, and Google mail and calendar content reads use
 MailAccess. Starting a Google connection (`connect/initiate`, `connect/native`)
 and disconnecting one admit the device key or a session, bound to the
-credential's own owner and organization; the key opens only Google's own
-consent, which the owner completes in the browser. Changing mail or calendar
+credential's own owner and organization. A browser connection the device
+key starts is always bound to the owner's own signed email: Google's answer
+for any other mailbox ends as `google_account_mismatch` and stores nothing, and
+an account with no signed email is refused, so the on-device agent can never
+link a Google account the owner does not hold. A session may bind a mailbox
+or leave the choice to the owner at Google. Changing mail or calendar
 requires a signed-in browser session. An active account's
 device key on a mail route is refused `403 access_denied` with reason `device_key_not_allowed`: the
 on-device agent holds that key and reads untrusted mail, so it can never read

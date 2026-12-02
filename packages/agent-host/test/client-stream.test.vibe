@@ -11,7 +11,7 @@ import { REPLY_STREAM_PROTOCOL, type ReplyOutcome } from "@elizaos/agent"
 import { cueRule, hostObjects, streamable, withoutWrittenCalls, writtenCallOf } from "../src/conversation/reply-text.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
-import { recordedTurn } from "../src/conversation/tool-record.vibe"
+import { recordedTurn, toolRecordOf } from "../src/conversation/tool-record.vibe"
 import { deviceKeyHex } from "./support/device.ts"
 
 module node {
@@ -1019,7 +1019,7 @@ it.live(`In one long chat, an earlier reply reaches the model with what its tool
     ['{"content":"Shopping List","checklist":"[\\"milk\\"]"}'],
     ['{"checklist":"[\\"milk\\"]","content":"Shopping List"}'],
     undefined,
-    ['{"operation":{"type":"system_volume","stream":"media","change":"max"}}'],
+    ['{"operation":{"type":"system_volume","stream":"media","change":"max","nested":{"no":1}}}'],
     [JSON.stringify({ cue: "x".repeat(120), a: "1", b: "2", c: "3", d: "4", e: "5", f: "6" })],
   ])
 }, 120_000)
@@ -1069,5 +1069,124 @@ it.live(`Redact a PIN or a yes I sent by mistake, and no later turn sends it to 
     stored: [{ steps: [{ action: "LOCK_SET", args: [["cue", ""], ["pin", "[Private information removed]"], ["remember", "[Private information removed]"]], outcome: "RecordedDone" }], more: 0 }],
     afterRedaction: [`LOCK_SET(${JSON.stringify({ cue: "", pin: "[Private information removed]", remember: "[Private information removed]" })})`],
     pinGone: true,
+  }))
+}, 120_000)
+
+it.live(`Structured object and array tool arguments stay structured and bounded in recorded history without broken truncated JSON strings, and redaction scrubs nested values (${planning}, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"; spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const capabilities = ["sms.compose.v1", "sms.compose.v2", "phone.call.v1"]
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner", hostContextRevision: 1, load: [deviceActionsModuleName],
+      allowed: ["REPLY", "IGNORE", "NONE", "PROPOSE_DEVICE_ACTION"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories,
+  })
+  const headers = {
+    "x-eliza-device-id": agent.agent.runtime.agentId,
+    "x-eliza-device-key": deviceKeyHex,
+    "x-eliza-device-capabilities": capabilities.join(","),
+  }
+  const enroll = answerOf(try call(agent, { method: "POST", path: "/api/client-devices/register", headers, body: { capabilities, workflowProtocol: 1 } }))
+  try Effect.try(() => assert.equal(enroll.status, 200))
+  const { id } = try conversation(agent)
+  const completions = () => cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions")
+  const completionAt = (index: number) => completions()[index]?.body as {
+    tools?: { function?: { name?: string; parameters?: { properties?: { operation?: { type?: string; anyOf?: unknown[] } } } } }[]
+    messages: { role: string; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }[]
+  }
+  const historyArgs = (index: number) => completionAt(index).messages
+    .flatMap(({ tool_calls: calls }) => (calls ?? []).filter(({ id: callId }) => callId.startsWith("history_")))
+    .map(({ function: { name, arguments: raw } }) => `${name}(${raw})`)
+  const ask = (said: string) => effect {
+    const before = completions().length
+    const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, headers, body: { text: said } })
+    return { done: summary((try read(answer.chunks, 0)).outcome), firstCall: before }
+  }
+  const secretBody = "Private token alpha-beta-gamma-delta-epsilon-zeta"
+  const mayaOp = { type: "sms_compose", target: { kind: "contact", query: "Maya" }, body: "Hey Maya, just saying hi! Hope you're doing well.", reviewRequested: false }
+  const shawOp = { type: "sms_compose", target: { kind: "contact", query: "Shaw" }, body: secretBody, reviewRequested: false }
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", cued("Drafting a hello to Maya.", { name: "PROPOSE_DEVICE_ACTION", arguments: { operation: JSON.stringify(mayaOp) } })),
+    text("Ready to send to Maya."),
+  ))
+  const first = try ask("Open messages and write a message to Maya to say hello")
+  try Effect.sync(() => cloud.script(
+    toolCalls("", cued("Drafting a hello to Shaw.", { name: "PROPOSE_DEVICE_ACTION", arguments: { operation: shawOp } })),
+    text("Ready to send to Shaw."),
+  ))
+  const second = try ask("Open messages and write a message to Shaw to say hello")
+  try Effect.sync(() => cloud.script(text("[answer] Noted.")))
+  try ask(secretBody)
+  try Effect.sync(() => cloud.script(text("[answer] Noted.")))
+  try ask("Maya")
+  try Effect.sync(() => cloud.script(text("[answer] Checking.")))
+  const beforeRedact = try ask("Did both drafts prepare?")
+  const listed = answerOf(try call(agent, { method: "GET", path: `/api/conversations/${id}/messages` }))
+  const sent = (listed.body as { messages: readonly { id: string; role: string; text: string }[] }).messages.filter(({ role }) => role === "user")
+  const redactions = try Effect.forEach([secretBody, "Maya"], (said) => effect {
+    const message = sent.find(({ text: shown }) => shown === said)
+    return answerOf(try call(agent, { method: "POST", path: `/api/conversations/${id}/messages/${message?.id ?? ""}/redact`, body: { expectedText: said } })).status
+  })
+  try Effect.sync(() => cloud.script(text("[answer] All set.")))
+  const afterRedact = try ask("Thanks.")
+
+  const offeredOp = completionAt(first.firstCall).tools?.find(({ function: tool }) => tool?.name === "PROPOSE_DEVICE_ACTION")?.function?.parameters?.properties?.operation
+  const secondHistory = historyArgs(second.firstCall)
+  const beforeHistory = historyArgs(beforeRedact.firstCall)
+  const afterHistory = historyArgs(afterRedact.firstCall)
+  const recordedDeep = toolRecordOf([{
+    action: "NOTES_CREATE",
+    cue: "",
+    params: {
+      checklist: ["charger", "badge", "passport", "cable", "adapter", "notebook", "extra"],
+      nested: { a: { b: { c: { d: { e: "too-deep" } } } }, keep: "ok" },
+    },
+    result: { success: true },
+    shown: [],
+    outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }],
+    response: 0,
+  }])
+  const boundedDeep = recordedTurn(recordedDeep, false, "reply-2")[0]?.toolCalls?.[0]?.arguments
+  const recordedSms = (cue: string, query: string, body: string) =>
+    `PROPOSE_DEVICE_ACTION(${JSON.stringify({ cue, operation: { body, type: "sms_compose", target: { kind: "contact", query }, reviewRequested: false } })})`
+  const mayaRecorded = recordedSms("[promise] Drafting a hello to Maya.", "Maya", "Hey Maya, just saying hi! Hope you're")
+  const shawRecorded = recordedSms("[promise] Drafting a hello to Shaw.", "Shaw", "Private token alpha-beta-gamma-delta-eps")
+
+  try Effect.try(() => assert.deepStrictEqual({
+    offeredType: offeredOp?.type,
+    offeredUnion: Array.isArray(offeredOp?.anyOf) && offeredOp.anyOf.length > 0,
+    first: first.done,
+    second: second.done,
+    secondHistory,
+    beforeHistory,
+    redactions,
+    afterHistory,
+    secretGone: !JSON.stringify(completionAt(afterRedact.firstCall).messages).includes("alpha-beta-gamma"),
+    mayaGoneFromRecords: !JSON.stringify(afterHistory).includes("Maya"),
+    ellipsisInRecordedOps: JSON.stringify(beforeHistory).includes("\u2026"),
+    boundedDeep,
+  }, {
+    offeredType: "object",
+    offeredUnion: true,
+    first: { kind: "Done", text: "Review this request on your phone before it can run.", failureKind: undefined, keyed: true },
+    second: { kind: "Done", text: "Review this request on your phone before it can run.", failureKind: undefined, keyed: true },
+    secondHistory: [mayaRecorded],
+    beforeHistory: [mayaRecorded, shawRecorded],
+    redactions: [200, 200],
+    afterHistory: [
+      recordedSms("[promise] Drafting a hello to [Private information removed].", "[Private information removed]", "Hey [Private information removed], just"),
+      recordedSms("[promise] Drafting a hello to Shaw.", "Shaw", "[Private information removed]"),
+    ],
+    secretGone: true,
+    mayaGoneFromRecords: true,
+    ellipsisInRecordedOps: false,
+    boundedDeep: {
+      cue: "",
+      checklist: ["charger", "badge", "passport", "cable", "adapter", "notebook"],
+      nested: { keep: "ok" },
+    },
   }))
 }, 120_000)

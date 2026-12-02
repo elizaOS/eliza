@@ -40,7 +40,7 @@ import { operator } from "./support/operator.vibe"
 import { chooseFor } from "../src/services/models.vibe"
 import { forwardScript, forwardScriptHash } from "../src/pages/forward-script.ts"
 import {
-  Deployment, deploymentLayer, parseProfile, accountUsable, checkEntitlement, CLEF_DECISIONS_PATH, CloudError, createCloudClient, creditFromSnapshot, deviceRoutes, EntitlementInvalid, httpVerb, lookupPath, parseEntitlementKeys, verifyEntitlement as verifyOnDevice, type AuthClass, type CloudClient, type DeviceRoute, unlistedRoutes,
+  Deployment, deploymentLayer, parseProfile, accountUsable, checkEntitlement, CLEF_DECISIONS_PATH, CloudError, createCloudClient, creditFromSnapshot, deviceRoutes, EntitlementInvalid, httpVerb, lookupPath, MapsPlacesResponse, MapsRoutesResponse, parseEntitlementKeys, verifyEntitlement as verifyOnDevice, type AuthClass, type CloudClient, type DeviceRoute, unlistedRoutes,
 } from "@elizaos/cloud"
 import { revokeAll, sweepGrants } from "../src/native-clients/device-keys.vibe"
 import { s256, signedIn } from "./support/identity-fixture.ts"
@@ -2426,6 +2426,87 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         cold: ["cancelled", [200, 200, 200], 1]
       }
     ))
+  }), 60_000)
+
+  it.live('Open and use Maps with a free or paid plan and no credits (spec/cloud/services/maps.md, "Maps included with a valid plan costs the account nothing")', () => scoped(effect {
+    const maps = try sync(() => googleMapsFake())
+    const cloud = try testCloud({
+      mount: (fakes) => fakes.mount("/maps/", maps.handler),
+      edit: (profile) => {
+        const staging = profile.environments.staging
+        return { ...profile, environments: { ...profile.environments, staging: { ...staging, maps: { ...staging.maps, funding: "included" } } } }
+      }
+    })
+    const free = try signedCaller(cloud, "included-free-maps")
+    const paid = try signedCaller(cloud, "included-paid-maps")
+    const now = try Clock.currentTimeMillis
+    const subscription = try subscribedTo(cloud, paid.organizationId, "cus_included_maps", now)
+    const periodKey = "renewal/staging/in_included_maps"
+    const period = try cloud.store.transaction((tx) => stepRow(tx, periodRows, periodKey, {
+      type: "openRenewal", invoiceId: "in_included_maps", planKey: subscription.planKey, startsAt: subscription.periodStart, endsAt: subscription.periodEnd
+    }, () => ({ organization_id: paid.organizationId, status: "open", period_start: subscription.periodStart, period_end: subscription.periodEnd, updated_at: now })))
+
+    const tilePath = "/api/v1/maps/tiles/0/0/0"
+    const anonymous = try cloud.call(tilePath, { headers: { "idempotency-key": "anonymous-tile" } })
+    const tile = try promise(() => openCloud(cloud.url, tilePath, { headers: { ...free.headers, "idempotency-key": "included-tile" } }))
+    const tileBytes = new Uint8Array(try promise(() => tile.arrayBuffer()))
+    const search = (headers: Readonly<Record<string, string>>, query: string) => cloud.call("/api/v1/maps/places/search", {
+      headers: { ...headers, "idempotency-key": "included-search" }, json: { query }
+    })
+    const freeSearch = try search(free.headers, "Brandenburger Tor")
+    const repeated = try search(free.headers, "Brandenburger Tor")
+    const conflicting = try search(free.headers, "Alexanderplatz")
+    const paidSearch = try search(paid.headers, "Brandenburger Tor")
+    const paidWithAllowance = (try limitsOf(cloud, paid.headers)).snapshot
+    const remainingAllowance = paidWithAllowance.allowance?.available ?? 0
+    try cloud.store.transaction(effect (tx: Tx) => {
+      try stepRow(tx, periodRows, periodKey, { type: "reserveHold", amount: remainingAllowance, now }, () => ({ updated_at: now }))
+      try stepRow(tx, periodRows, periodKey, { type: "settleHold", held: remainingAllowance, used: remainingAllowance, now }, () => ({ updated_at: now }))
+    })
+    const route = try cloud.call("/api/v1/maps/routes", {
+      headers: { ...paid.headers, "idempotency-key": "included-route" },
+      json: { from: { latitude: 52.517, longitude: 13.3888 }, to: { latitude: 52.5163, longitude: 13.3777 }, mode: "drive" }
+    })
+    const freeAfter = (try limitsOf(cloud, free.headers)).snapshot
+    const paidAfter = (try limitsOf(cloud, paid.headers)).snapshot
+    const usage = try sql(cloud, `SELECT CASE WHEN u.organization_id = $1 THEN 'free' ELSE 'paid' END AS plan,
+       r.operation, u.quote::int, u.sponsored_cost::int,
+       u.charged::int, u.from_allowance::int, u.from_credits::int, u.uncollected::int
+       FROM maps_requests r JOIN usage_records u ON u.hold_key = r.hold_key
+       WHERE u.organization_id IN ($1, $2) ORDER BY plan, r.operation`, [free.organizationId, paid.organizationId])
+
+    const searchResult = Schema.is(MapsPlacesResponse)
+    const routeResult = Schema.is(MapsRoutesResponse)
+    const mapsIncluded = Schema.is(Schema.Struct({ sponsoredMaps: Schema.Literal(true) }))
+    const placeNames = (body: unknown) => searchResult(body) ? body.places.map((place) => place.name) : []
+    try check(() => assert.deepStrictEqual({
+      anonymous: anonymous.status,
+      tile: [tile.status, tile.headers.get("content-type"), tileBytes],
+      searches: [freeSearch.status, placeNames(freeSearch.body), paidSearch.status, placeNames(paidSearch.body)],
+      replay: [repeated.status, repeated.body, conflicting.status],
+      route: [route.status, routeResult(route.body) ? route.body.routes[0]?.distanceMeters : undefined],
+      funds: [freeAfter.balance.usdMicros, paidWithAllowance.balance.usdMicros, paidWithAllowance.allowance?.available, paidAfter.balance.usdMicros, paidAfter.allowance?.available],
+      plans: [freeAfter.plan.key, paidAfter.plan.key, paidAfter.subscription?.status],
+      sponsoredMaps: [mapsIncluded(freeAfter), mapsIncluded(paidAfter)],
+      providerCalls: [maps.count("tile"), maps.count("searchText"), maps.count("computeRoutes")],
+      usage: usage.map((row) => [row.plan, row.operation, row.quote, row.sponsored_cost, row.charged, row.from_allowance, row.from_credits, row.uncollected])
+    }, {
+      anonymous: 401,
+      tile: [200, "image/png", tilePng],
+      searches: [200, ["Brandenburger Tor"], 200, ["Brandenburger Tor"]],
+      replay: [200, freeSearch.body, 409],
+      route: [200, 1520],
+      funds: [0, 0, period.state.available, 0, 0],
+      plans: ["free", "plus_monthly", "active"],
+      sponsoredMaps: [true, true],
+      providerCalls: [1, 2, 1],
+      usage: [
+        ["free", "places_search", 32_000, 32_000, 0, 0, 0, 0],
+        ["free", "tile", 600, 600, 0, 0, 0, 0],
+        ["paid", "places_search", 32_000, 32_000, 0, 0, 0, 0],
+        ["paid", "routes", 10_000, 10_000, 0, 0, 0, 0]
+      ]
+    }))
   }), 60_000)
 
   it.live("Blame the caller only for a place id the provider refuses, and answer a route to the same place (spec/cloud/services/maps.md, \"A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing\"; spec/cloud/services/maps.md, \"A route whose endpoints coincide is a zero-length route, never a malformed answer\")", () => scoped(effect {

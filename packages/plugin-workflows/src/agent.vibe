@@ -455,8 +455,8 @@ export const workflowAction: Action = {
   cacheStable: true,
   cacheScope: "agent",
   similes: ["AUTOMATION", "AUTOMATIONS", "CREATE_AUTOMATION", "EDIT_AUTOMATION", "RUN_AUTOMATION", "CREATE_WORKFLOW", "WORKFLOW_CREATE", "EDIT_WORKFLOW", "UPDATE_WORKFLOW", "RUN_WORKFLOW", "LIST_WORKFLOWS", "DEACTIVATE_WORKFLOW", "WORKFLOW_EXECUTIONS"],
-  description: "Manage everything the owner's Workflows list holds: workflows, scheduled prompts, and scheduled tasks such as check-ins. list names each with its schedule and the times it runs on date (default today), so it answers what is scheduled on a day. run starts any of them by name. create with cron saves and switches on a scheduled prompt: at each time the agent itself carries out instruction with all its tools (messages, email, Slack, Telegram, calendar and the rest) and posts the result in chat; use it for anything on a schedule that reads or summarizes the owner's apps. create without cron drafts a code workflow that only computes and writes model text, cannot read the owner's apps, cannot notify/message/remind (run history only), and stays off until reviewed in Workflows. modify edits chat-created workflows (turns off until reviewed); view-built workflows are edited & schedules turned on in Workflows view. remove archives & stops schedule; restore_removed & restore leave workflow off. dossier runs on-demand today briefing from reviewed phone sources.",
-  descriptionCompressed: "Manage the Workflows list (list|search|get|create|modify|rename|deactivate|remove|restore_removed|run|dossier|cancel_run|executions|revisions|restore|eval_samples). list gives schedules; run starts any row; create+cron saves a scheduled prompt; code workflows cannot notify and are reviewed in Workflows.",
+  description: "Manage everything the owner's Workflows list holds: workflows, scheduled prompts, and scheduled tasks such as check-ins. list names each with its schedule and the times it runs on date (default today), so it answers what is scheduled on a day. run starts any of them by name. create with cron saves and switches on a scheduled prompt: at each time the agent itself carries out instruction with all its tools (messages, email, Slack, Telegram, calendar and the rest) and posts the result in chat; use it for anything on a schedule that reads or summarizes the owner's apps. create without cron drafts a sandboxed JS code workflow (input, steps, model calls, approvals, signals, sleep) that only computes and writes model text; it cannot read phone Notes/Calendar/Reminders or the owner's other apps, access web/files, or notify/message/remind (run history only), and stays off until reviewed in Workflows. modify edits chat-created workflows (turns off until reviewed); view-built workflows are edited & schedules turned on in Workflows view. remove archives & stops schedule; restore_removed & restore leave workflow off. dossier runs on-demand today briefing from reviewed phone sources.",
+  descriptionCompressed: "Manage the Workflows list (list|search|get|create|modify|rename|deactivate|remove|restore_removed|run|dossier|cancel_run|executions|revisions|restore|eval_samples). list gives schedules; run starts any row; create+cron saves a scheduled prompt; code workflows cannot read phone Notes/Calendar/Reminders or notify, and are reviewed in Workflows.",
   summarize: (result, params) => {
     const op = typeof params.action === "string" ? params.action : "op"
     const target = typeof params.workflowName === "string" ? params.workflowName : typeof params.workflowId === "string" ? params.workflowId : typeof params.name === "string" ? params.name : ""
@@ -469,7 +469,7 @@ export const workflowAction: Action = {
     { name: "date", required: false, description: "list/search: the day (YYYY-MM-DD, owner's clock) whose scheduled times to report; default today.", descriptionCompressed: "Day to report", schema: { type: "string" } },
     { name: "executionId", required: false, description: "Run ID (cancel_run).", descriptionCompressed: "Run ID to cancel", schema: { type: "string" } },
     { name: "input", required: false, description: "run: input values keyed by the workflow's own input names.", descriptionCompressed: "Run input JSON", schema: { type: "object", additionalProperties: true } },
-    { name: "instruction", required: false, description: "Behavior (create/modify); for a scheduled prompt, what the agent does at each run, in full.", descriptionCompressed: "Workflow spec prompt", schema: { type: "string" } },
+    { name: "instruction", required: false, description: "What one run does (create/modify); for a scheduled prompt, what the agent does at each run, in full.", descriptionCompressed: "What one run does", schema: { type: "string" } },
     { name: "limit", required: false, description: "Max items: list/search (<=50), executions, revisions.", descriptionCompressed: "Max items", schema: { type: "number" } },
     { name: "name", required: false, description: "New name (create/rename); a short title for a scheduled prompt.", descriptionCompressed: "New or created name", schema: { type: "string" } },
     { name: "query", required: false, description: "Search words (name/desc).", descriptionCompressed: "Search terms", schema: { type: "string" } },
@@ -498,8 +498,18 @@ export const workflowAction: Action = {
     switch (report) {
       case "ReadFailed":
         return respond(notApplied(refused.code ?? "WORKFLOW_READ_FAILED", refused.message, refused.status === 400 ? undefined : "Workflows couldn't be read just now.", { status: refused.status, retryable }))
-      case "NothingChanged":
-        return respond(notApplied(refused.code ?? "WORKFLOW_NOT_APPLIED", `${refused.message} Nothing was changed.`, refused.status === 400 ? undefined : unchanged[op], { status: refused.status, retryable }))
+      case "NothingChanged": {
+        const clarify = refused.status === 422 && refused.code === "WORKFLOW_NEEDS_CLARIFICATION"
+        const guidance = clarify
+          ? " Explain this limitation to the owner and offer a scheduled prompt (create with cron), the Workflows view (for phone Notes, Calendar, Reminders, notifications, or schedules) or a phone reminder instead; do not retry the same create or modify call unchanged."
+          : ""
+        return respond(notApplied(
+          refused.code ?? "WORKFLOW_NOT_APPLIED",
+          `${refused.message} Nothing was changed.${guidance}`,
+          refused.status === 400 || clarify ? undefined : unchanged[op],
+          { status: refused.status, retryable },
+        ))
+      }
       case "ReconcileFirst":
         return respond(notApplied("WORKFLOW_OPERATION_FAILED_RECONCILE_BEFORE_RETRY",
           `${refused.message} The change may have gone through. Check the workflow's current state before trying again, and never retry it automatically.`,
@@ -593,7 +603,7 @@ export const activeWorkflowsProvider: Provider = {
         return { text: beside, ...(besideCompact === "" ? {} : { discoveryText: besideCompact }), data: { workflows: [], automations }, values: { hasWorkflows: held, ...(held ? { workflowCount: others.rows.length } : {}) } }
       case "NoMatches":
         return {
-          text: held ? beside : `# Matching Workflows\n\nNo workflows match "${query ?? ""}".`, ...(besideCompact === "" ? {} : { discoveryText: besideCompact }),
+          text: held ? beside : `# Matching Workflows\n\nNo workflows match "${query ?? ""}" by keyword. This is a keyword filter, not a full list: call WORKFLOW with action="list" to check all saved workflows before telling the owner they have none.`, ...(besideCompact === "" ? {} : { discoveryText: besideCompact }),
           data: { workflows: [], automations, ...searched }, values: { hasWorkflows: held, workflowCount: others.rows.length, workflowSearchQuery: query ?? "" },
         }
       case "Listed": {

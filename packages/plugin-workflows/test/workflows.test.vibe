@@ -721,6 +721,60 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   }))
 })
 
+it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
+  const unsupportedDraft = JSON.stringify({ unsupported: "Cannot read phone notes from generated code" })
+  const clarifyRig = try harness({ draft: () => unsupportedDraft })
+  const clarifyRuntime = chatRuntime()
+  workflowInstances.set(clarifyRuntime, { service: clarifyRig.service, digests: clarifyRig.digests, generated: clarifyRig.generated })
+  const created = try promise(() => workflowAction.handler(
+    clarifyRuntime,
+    { content: { text: "Create a workflow named Taco Night Prep that runs every Friday at 4pm and summarizes my Taco Night Plan note" } } as Memory,
+    undefined,
+    { parameters: { action: "create", name: "Taco Night Prep", instruction: "Run every Friday at 4pm and summarize my Taco Night Plan note" } },
+  ) as Promise<ActionResult>)
+  const routeRefusal = try promise(() => call(clarifyRig.routes, "/api/workflow/workflows/generate", { prompt: "Summarize my Taco Night Plan note" }))
+  const parsedHttp = workflowHttpError(routeRefusal.status, routeRefusal.body)
+  const brokenRig = try harness({ draft: () => "not-json" })
+  const brokenRuntime = chatRuntime()
+  workflowInstances.set(brokenRuntime, { service: brokenRig.service, digests: brokenRig.digests, generated: brokenRig.generated })
+  const unparsed = try promise(() => workflowAction.handler(
+    brokenRuntime,
+    { content: { text: "Create a workflow named Checklist" } } as Memory,
+    undefined,
+    { parameters: { action: "create", name: "Checklist", instruction: "Generate a checklist" } },
+  ) as Promise<ActionResult>)
+  const schedulePrompt = generatedDraftPrompt("Run every Friday at 4pm and prepare a taco night checklist")
+  const savedCount = ((try clarifyRig.service.list(false)) as readonly unknown[]).length
+  try check(() => assert.deepStrictEqual({
+    clarifySuccess: created.success,
+    clarifyError: created.error,
+    clarifyData: created.data,
+    clarifyProvenance: created.failureProvenance,
+    clarifyUserFacing: [created.userFacingText, created.verifiedUserFacing],
+    clarifyTextMentionsReason: created.text?.includes("Workflow needs clarification: Cannot read phone notes from generated code"),
+    clarifyTextMentionsAlternatives: created.text?.includes("Workflows view") && created.text?.includes("phone reminder"),
+    savedCount,
+    httpRefusal: [routeRefusal.status, parsedHttp.code, parsedHttp.clarification],
+    unparsedRefusal: [unparsed.error, unparsed.userFacingText, unparsed.verifiedUserFacing],
+    schedulePromptGuidesSingleRun: schedulePrompt.includes("configured separately in the Workflows view after review"),
+    actionGuidesPhoneLimits: (workflowAction.description ?? "").includes("cannot read phone Notes/Calendar/Reminders")
+      && (workflowAction.descriptionCompressed ?? "").includes("cannot read phone Notes/Calendar/Reminders"),
+  }, {
+    clarifySuccess: false,
+    clarifyError: "WORKFLOW_NEEDS_CLARIFICATION",
+    clarifyData: { status: 422, retryable: true, code: "WORKFLOW_NEEDS_CLARIFICATION" },
+    clarifyProvenance: { kind: "handler_error", boundary: "handler", code: "WORKFLOW_NEEDS_CLARIFICATION", retryable: true },
+    clarifyUserFacing: [undefined, undefined],
+    clarifyTextMentionsReason: true,
+    clarifyTextMentionsAlternatives: true,
+    savedCount: 0,
+    httpRefusal: [422, "WORKFLOW_NEEDS_CLARIFICATION", "Workflow needs clarification: Cannot read phone notes from generated code"],
+    unparsedRefusal: ["WORKFLOW_NOT_APPLIED", "The workflow was not created.", true],
+    schedulePromptGuidesSingleRun: true,
+    actionGuidesPhoneLimits: true,
+  }))
+})
+
 it.live(`Decide one reviewed approval once and run its device step only as reviewed (spec/workflow/approvals.md, "Story: Decide one reviewed approval once and run its device step only as reviewed"; spec/workflow/runScope.md, "Story: A reviewed calendar read stays inside its run's scope")`, effect () => {
   const phone: Phone = { performed: [], notes: [{ id: "n1", title: "Plan", text: "Ship it" }] }
   const rig = try harness({ phone })
@@ -1673,5 +1727,38 @@ export default async function (ctx: WorkflowContext) {
     compactedHelper: [true, true],
     actionOpt: [true, true, true, true, true, "replace-data", "WORKFLOW list [ok]"],
     providerOpt: [false, true, true],
+  }))
+})
+
+it.live(`Workflow search strips edge punctuation and NoMatches instructs listing (spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one")`, effect () => {
+  const rig = try harness()
+  try saved(rig, manual("Taco Night Prep", greeting.steps))
+  const runtime = chatRuntime()
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const askContext = (text: string) => promise(() => activeWorkflowsProvider.get(runtime, { content: { text } } as Memory, {} as Parameters<Provider["get"]>[2]))
+  const pickNames = (result: { readonly data?: unknown }) => ((result.data as { readonly workflows?: readonly { readonly name: string }[] } | undefined)?.workflows ?? []).map(({ name }) => name)
+  const plain = try askContext("pause my Taco Night workflow")
+  const punctuated = try askContext("pause my workflow: taco?")
+  const quoted = try askContext("run 'taco' workflow")
+  const punctuationOnly = try askContext("workflow ??? ---")
+  const genericList = try askContext("list my workflows")
+  const deictic = try askContext("pause that automation")
+  const unfiltered = try askContext("taco night")
+  try check(() => assert.deepStrictEqual({
+    plain: pickNames(plain),
+    punctuated: pickNames(punctuated),
+    quoted: pickNames(quoted),
+    punctuationOnly: [punctuationOnly.values?.hasWorkflows, pickNames(punctuationOnly)],
+    genericList: [genericList.values?.hasWorkflows, pickNames(genericList), genericList.text?.includes('action="list"'), genericList.text?.includes("keyword filter")],
+    deictic: [deictic.values?.hasWorkflows, pickNames(deictic), deictic.text?.includes('action="list"')],
+    unfiltered: [unfiltered.values?.hasWorkflows, pickNames(unfiltered)],
+  }, {
+    plain: ["Taco Night Prep"],
+    punctuated: ["Taco Night Prep"],
+    quoted: ["Taco Night Prep"],
+    punctuationOnly: [false, []],
+    genericList: [false, [], true, true],
+    deictic: [false, [], true],
+    unfiltered: [true, ["Taco Night Prep"]],
   }))
 })

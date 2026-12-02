@@ -179,7 +179,6 @@ export function smsComposeTarget(operation: SmsComposeOperation): typeof Recipie
   return "target" in operation ? operation.target : { kind: "contact", query: operation.query }
 }
 
-/** A draft-only compose with no text only opens the recipient's conversation. */
 export function opensConversation(operation: SmsComposeOperation): boolean {
   return "target" in operation && operation.draft === true && operation.body === undefined
 }
