@@ -266,7 +266,10 @@ export effect function createReminder(request: ReminderRequest) {
       try writeRecord(recentSaveKey(request.roomId), { taskId, title: plan.title, messageId: request.messageId, savedAt: now } satisfies typeof RecentSave.Type)
       try removeRecord(keptKey(request.roomId))
     }
-    const told = when.kind === "repeat" ? `${repeatWords(when.repeat)} (${zone})` : due.kind === "in" ? `in ${durationWords(due.minutes)}, at ${wallText(when.at, zone)}` : `at ${wallText(when.at, zone)} (${zone})`
+    const remainingMinutes = when.kind === "once" && due.kind === "in" ? Math.ceil((when.at - (try host.now())) / 60_000) : 0
+    const told = when.kind === "repeat" ? `${repeatWords(when.repeat)} (${zone})`
+      : remainingMinutes > 0 ? `in ${durationWords(remainingMinutes)}, at ${wallText(when.at, zone)}`
+      : `at ${wallText(when.at, zone)} (${zone})`
     return { kind: "settled", intent: settled, attempts, target: "reminder:" + key, said: `I'll remind you: "${plan.title}" ${told}.`, taskId } satisfies ReminderOutcome
   }
 }
