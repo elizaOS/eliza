@@ -104,7 +104,7 @@
       "kind": "intentional-v4-surface-retirement-and-source-input-reconciliation",
       "source": "packages/core/src/catalog/{schema,loader,runtime-kernel,generate}.ts",
       "sourceBehavior": "The pinned source admitted app entries and app launch/session metadata. The current v4 implementation still exposes app schemas/getApps and the wire apps overlay despite the explicit v4 catalog retirement. Retained generated data includes ten stale app entries and cannot be reproduced from the current 24 maintained inputs.",
-      "targetBehavior": "One plugin/connector schema validates first-party and runtime entries. App entry schemas/getApps/app-only decoder options and wire app normalization retire. Restore 31 exact non-app input snapshots and define two explicit current plugin(feature) inputs for knowledge and personal-assistant, preserving npm identities and selfcontrol without launch/session/route metadata. Preserve valid registration overrides/cache invalidation, connector auth, display order, lookup, search and freshness behavior.",
+      "targetBehavior": "One plugin/connector schema validates first-party and runtime entries. App entry schemas/getApps/app-only decoder options and wire app normalization retire. Restore 31 non-app input snapshots, exact except for configuration keys their plugins no longer read (each listed in retiredConfigKeys beside its original sourceSha256), and define two explicit current plugin(feature) inputs for knowledge and personal-assistant, preserving npm identities and selfcontrol without launch/session/route metadata. Preserve valid registration overrides/cache invalidation, connector auth, display order, lookup, search and freshness behavior.",
       "specification": "spec/core/catalog.md",
       "publicResult": "Retire getApps, appEntrySchema and appLaunchSchema from the root and DecodeRuntimeRegistryOptions from root/protocol (five name occurrences). Keep all sixteen package export leaves and the independent restart asset. Historical imports and export declarations remain recorded with explicit retirement disposition.",
       "approval": "Reconciles the existing v4 catalog contract; implementation/provenance candidate prepared for review. No root acceptance or package qualification is implied.",
@@ -138,7 +138,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-anthropic/registry-entry.json",
             "sourceBlob": "388772f57dee96d150d01be30627b9b0c961b9b9",
-            "sha256": "9376aacebeeb000b3e9804b005825adbd238f7a2575981a986eec2eb1ceb4288",
+            "sha256": "559f5d7393b4e3d6f77ad6dedb6abd43c5bec48f8fa3c6735afef90a594c83f9",
+            "sourceSha256": "9376aacebeeb000b3e9804b005825adbd238f7a2575981a986eec2eb1ceb4288",
+            "retiredConfigKeys": [
+              "ANTHROPIC_EXPERIMENTAL_TELEMETRY"
+            ],
             "kind": "plugin"
           },
           {
@@ -154,7 +158,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-coding-tools/registry-entry.json",
             "sourceBlob": "d3fd26ff3a3fdffd22f03e5b04ed919451435144",
-            "sha256": "c7d403152b74b24dffad5dbb2aee231757c479dad168831a17103c373ca16807",
+            "sha256": "933820a1061490bad47dfb48c0c958839a8cc8197d13a7fdf84007652776c3df",
+            "sourceSha256": "c7d403152b74b24dffad5dbb2aee231757c479dad168831a17103c373ca16807",
+            "retiredConfigKeys": [
+              "CODING_TOOLS_SHELL_TIMEOUT_MS"
+            ],
             "kind": "plugin"
           },
           {
@@ -162,7 +170,14 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-computeruse/registry-entry.json",
             "sourceBlob": "db0909adccfd1a6e1ff12297e0931cdecb87b714",
-            "sha256": "38409af1fa361b5e8cd7eb56b0a0e39128aaf19f5fb6cd7b9f49dde7129e68b3",
+            "sha256": "db1446ffa18e80fa988caf9a0721ca117ed419416142656ee2693fd5c106a75a",
+            "sourceSha256": "38409af1fa361b5e8cd7eb56b0a0e39128aaf19f5fb6cd7b9f49dde7129e68b3",
+            "retiredConfigKeys": [
+              "COMPUTER_USE_SCREENSHOT_AFTER_ACTION",
+              "COMPUTER_USE_ACTION_TIMEOUT_MS",
+              "COMPUTER_USE_APPROVAL_MODE",
+              "COMPUTER_USE_BROWSER_HEADLESS"
+            ],
             "kind": "plugin"
           },
           {
@@ -274,7 +289,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-openai/registry-entry.json",
             "sourceBlob": "213623aa4f9fb66f7f90017b7f499ef1874f81fc",
-            "sha256": "5e1c44a627d39fc5e441de1443cdaa6cfce8f75b27905673ca507d53d53c96ce",
+            "sha256": "1b550aa7a9d1df40830a5916650aee45ab086df0fdd680b468b08e7a8b3c4f78",
+            "sourceSha256": "5e1c44a627d39fc5e441de1443cdaa6cfce8f75b27905673ca507d53d53c96ce",
+            "retiredConfigKeys": [
+              "OPENAI_EXPERIMENTAL_TELEMETRY"
+            ],
             "kind": "plugin"
           },
           {

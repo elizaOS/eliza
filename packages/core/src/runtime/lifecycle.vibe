@@ -15,7 +15,6 @@ import type { IDatabaseAdapter } from "../types/database.vibe"
 import type { Plugin, RemotePluginInstallOptions, RemotePluginInstanceHandle } from "../types/plugin.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type { RuntimeStopOptions } from "../types/runtime.vibe"
-import { rawEnv } from "../utils/environment.vibe"
 import { timerDelay } from "../utils/retry.vibe"
 import { stringToUuid } from "../utils/string-to-uuid.vibe"
 import { validateUuid, type InvalidUuidSource, randomUuid } from "../utils/uuid.vibe"
@@ -103,7 +102,7 @@ effect function namingAuthority() {
 
 const anonymousNames = Effect.runSync(namingAuthority())
 
-const DEFAULT_FAST_ROOM_DRAIN_TIMEOUT_MS = 500
+const FAST_ROOM_DRAIN_TIMEOUT_MS = 500
 
 export interface RuntimeIdentity {
   readonly character: Character
@@ -343,17 +342,16 @@ effect function drainRooms(fast: boolean): void!(ElizaError | Foreign)!RuntimeKe
     try roomDrain
     return
   }
-  const timeoutMs = try shutdownTimeoutMs("ELIZA_FAST_ROOM_DRAIN_TIMEOUT_MS", DEFAULT_FAST_ROOM_DRAIN_TIMEOUT_MS)
-  if (try settleBeforeTimeout(roomDrain, timeoutMs)) return
+  if (try settleBeforeTimeout(roomDrain, FAST_ROOM_DRAIN_TIMEOUT_MS)) return
   const error = new ElizaError(
     "Fast runtime shutdown timed out while a room owner was still active",
     {
       code: "RUNTIME_FAST_STOP_ROOM_DRAIN_TIMEOUT",
-      context: { agentId: runtime.agentId, pendingRooms: queue.pendingTotal(), timeoutMs },
+      context: { agentId: runtime.agentId, pendingRooms: queue.pendingTotal(), timeoutMs: FAST_ROOM_DRAIN_TIMEOUT_MS },
       severity: "ephemeral",
     },
   )
-  runtime.reportError("AgentRuntime.stop.roomDrain", error, { pendingRooms: queue.pendingTotal(), timeoutMs })
+  runtime.reportError("AgentRuntime.stop.roomDrain", error, { pendingRooms: queue.pendingTotal(), timeoutMs: FAST_ROOM_DRAIN_TIMEOUT_MS })
   throw error
 }
 
@@ -608,14 +606,6 @@ export effect function getCurrentRunId(): UUID!Foreign!RuntimeKernel {
 
 export effect function getCurrentRoomId(): (UUID | undefined)!!RuntimeKernel {
   return (try cells()).roomId
-}
-
-export effect function shutdownTimeoutMs(envName: string, fallbackMs: number): number!! {
-  const raw = rawEnv(envName)
-  const parsed = Number(raw)
-  if (raw?.trim() === "0") return 0
-  if (Number.isFinite(parsed) && parsed > 0) return parsed
-  return fallbackMs
 }
 
 export effect function settleBeforeTimeout<E, R>(work: void!E!R, timeoutMs: number): boolean!E!R {

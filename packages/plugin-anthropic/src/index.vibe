@@ -61,8 +61,6 @@ import {
   getSmallModel,
   isAlwaysAdaptiveModel,
   isOpus4Model,
-  isStreamDisabledEnv,
-  isTemperatureLockedModel,
   resolveRequestedModelName,
   shouldEnable,
   supportsEffortParameter,
@@ -665,7 +663,7 @@ effect function buildSamplingAndThinking(options: {
     logger.warn("[Anthropic] dropping topP: not accepted alongside extended thinking")
   }
 
-  const temperatureLocked = isTemperatureLockedModel(runtime, modelName) || isOpus4Model(modelName)
+  const temperatureLocked = isOpus4Model(modelName)
   const sampling = anthropicSampling(
     params.temperature !== undefined,
     params.topP !== undefined,
@@ -902,7 +900,7 @@ effect function inference(
     hasToolChoice,
     hasSchema,
     wantsStream: params.stream === true,
-    streamingAllowed: !isStreamDisabledEnv(runtime),
+    streamingAllowed: true,
   }
 
   const transport = anthropicTransport(auth, input)
@@ -1519,9 +1517,7 @@ const modelMetadata: Record<string, ModelRegistrationMetadata> = {
     streamable: true,
     displayModelSettings: [
       "ANTHROPIC_RESPONSE_HANDLER_MODEL",
-      "ANTHROPIC_SHOULD_RESPOND_MODEL",
       "RESPONSE_HANDLER_MODEL",
-      "SHOULD_RESPOND_MODEL",
       "ANTHROPIC_SMALL_MODEL",
     ],
     displayModelDefault: DEFAULT_SMALL_MODEL,
@@ -1530,9 +1526,7 @@ const modelMetadata: Record<string, ModelRegistrationMetadata> = {
     streamable: true,
     displayModelSettings: [
       "ANTHROPIC_ACTION_PLANNER_MODEL",
-      "ANTHROPIC_PLANNER_MODEL",
       "ACTION_PLANNER_MODEL",
-      "PLANNER_MODEL",
       "ANTHROPIC_LARGE_MODEL",
     ],
     displayModelDefault: DEFAULT_LARGE_MODEL,
@@ -1569,19 +1563,14 @@ export const plugin: Plugin = {
     ANTHROPIC_LARGE_MODEL: env.ANTHROPIC_LARGE_MODEL ?? null,
     ANTHROPIC_MEGA_MODEL: env.ANTHROPIC_MEGA_MODEL ?? null,
     ANTHROPIC_RESPONSE_HANDLER_MODEL: env.ANTHROPIC_RESPONSE_HANDLER_MODEL ?? null,
-    ANTHROPIC_SHOULD_RESPOND_MODEL: env.ANTHROPIC_SHOULD_RESPOND_MODEL ?? null,
     ANTHROPIC_ACTION_PLANNER_MODEL: env.ANTHROPIC_ACTION_PLANNER_MODEL ?? null,
-    ANTHROPIC_PLANNER_MODEL: env.ANTHROPIC_PLANNER_MODEL ?? null,
     NANO_MODEL: env.NANO_MODEL ?? null,
     MEDIUM_MODEL: env.MEDIUM_MODEL ?? null,
     SMALL_MODEL: env.SMALL_MODEL ?? null,
     LARGE_MODEL: env.LARGE_MODEL ?? null,
     MEGA_MODEL: env.MEGA_MODEL ?? null,
     RESPONSE_HANDLER_MODEL: env.RESPONSE_HANDLER_MODEL ?? null,
-    SHOULD_RESPOND_MODEL: env.SHOULD_RESPOND_MODEL ?? null,
     ACTION_PLANNER_MODEL: env.ACTION_PLANNER_MODEL ?? null,
-    PLANNER_MODEL: env.PLANNER_MODEL ?? null,
-    ANTHROPIC_EXPERIMENTAL_TELEMETRY: env.ANTHROPIC_EXPERIMENTAL_TELEMETRY ?? null,
     ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL ?? null,
     ANTHROPIC_COT_BUDGET: env.ANTHROPIC_COT_BUDGET ?? null,
     ANTHROPIC_COT_BUDGET_SMALL: env.ANTHROPIC_COT_BUDGET_SMALL ?? null,
@@ -1592,7 +1581,6 @@ export const plugin: Plugin = {
     ANTHROPIC_AUTH_MODE: env.ANTHROPIC_AUTH_MODE ?? null,
     ANTHROPIC_REASONING_SMALL_MODEL: env.ANTHROPIC_REASONING_SMALL_MODEL ?? null,
     ANTHROPIC_REASONING_LARGE_MODEL: env.ANTHROPIC_REASONING_LARGE_MODEL ?? null,
-    ANTHROPIC_TEMPERATURE_LOCKED_MODELS: env.ANTHROPIC_TEMPERATURE_LOCKED_MODELS ?? null,
     ANTHROPIC_PROMPT_CACHE_TTL: env.ANTHROPIC_PROMPT_CACHE_TTL ?? null,
   },
   init: async (config, runtime) => {
@@ -1637,7 +1625,6 @@ export {
   getAuthMode,
   getBaseURL,
   getCoTBudget,
-  getExperimentalTelemetry,
   getImageModel,
   getLargeModel,
   getMediumModel,
@@ -1648,7 +1635,6 @@ export {
   getResponseHandlerModel,
   getRuntimeCacheControl,
   getSmallModel,
-  isTemperatureLockedModel,
   resolveAnthropicBaseURL,
   shouldEnable,
   type AnthropicAuthMode,

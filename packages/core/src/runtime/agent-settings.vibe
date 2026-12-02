@@ -15,18 +15,12 @@ import type { LLMModeType } from "../types/model.vibe"
 import type { Service } from "../types/service.vibe"
 import type { RuntimeSettings } from "../types/settings.vibe"
 import { parseBooleanValue } from "../utils/boolean.vibe"
-import { getNumberEnv, processEnv, rawEnv } from "../utils/environment.vibe"
+import { processEnv } from "../utils/environment.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
 export type OptimizationRootDirResolver = (explicit?: string | null) => string
 
-let resolveOptimizationRootDir: OptimizationRootDirResolver = (explicit) => {
-  const fromArg = explicit?.trim()
-  if (fromArg) return fromArg
-  const fromEnv = rawEnv("ELIZA_OPTIMIZATION_DIR")?.trim()
-  if (fromEnv) return fromEnv
-  return ".eliza/optimization"
-}
+let resolveOptimizationRootDir: OptimizationRootDirResolver = (explicit) => explicit?.trim() || ".eliza/optimization"
 
 export function registerOptimizationRootDirResolver(resolver: OptimizationRootDirResolver): void {
   resolveOptimizationRootDir = resolver
@@ -72,7 +66,7 @@ function conversationLengthOf(options: AgentRuntimeOptions): number {
     const parsed = parseInt(String(options.settings.CONVERSATION_LENGTH), 10)
     return Number.isNaN(parsed) ? 100 : parsed
   }
-  return getNumberEnv("CONVERSATION_LENGTH", 100) ?? 100
+  return 100
 }
 
 effect function ownedSettings(options: AgentRuntimeOptions) {
@@ -251,7 +245,7 @@ export effect function locateConfiguredSecretFragmentTaint(fragments: readonly S
 }
 
 effect function swapEnabled(key: string): boolean!SettingsFailure!RuntimeKernel {
-  return parseBooleanValue(try instanceSetting(key)) ?? parseBooleanValue(rawEnv(key)) ?? false
+  return parseBooleanValue(try instanceSetting(key)) ?? false
 }
 
 export effect function isSecretSwapEnabled(): boolean!SettingsFailure!RuntimeKernel {

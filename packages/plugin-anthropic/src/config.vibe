@@ -28,7 +28,6 @@ export interface PluginConfig {
   readonly ANTHROPIC_API_KEY?: string
   readonly ANTHROPIC_SMALL_MODEL?: string
   readonly ANTHROPIC_LARGE_MODEL?: string
-  readonly ANTHROPIC_EXPERIMENTAL_TELEMETRY?: string
   readonly ANTHROPIC_BASE_URL?: string
   readonly ANTHROPIC_COT_BUDGET?: string
   readonly ANTHROPIC_COT_BUDGET_SMALL?: string
@@ -135,9 +134,7 @@ export function getMegaModel(runtime: IAgentRuntime): ModelName {
 export function getResponseHandlerModel(runtime: IAgentRuntime): ModelName {
   const model =
     getRawSetting(runtime, "ANTHROPIC_RESPONSE_HANDLER_MODEL")
-    ?? getRawSetting(runtime, "ANTHROPIC_SHOULD_RESPOND_MODEL")
     ?? getRawSetting(runtime, "RESPONSE_HANDLER_MODEL")
-    ?? getRawSetting(runtime, "SHOULD_RESPOND_MODEL")
     ?? getSmallModel(runtime)
   return model as ModelName
 }
@@ -145,9 +142,7 @@ export function getResponseHandlerModel(runtime: IAgentRuntime): ModelName {
 export function getActionPlannerModel(runtime: IAgentRuntime): ModelName {
   const model =
     getRawSetting(runtime, "ANTHROPIC_ACTION_PLANNER_MODEL")
-    ?? getRawSetting(runtime, "ANTHROPIC_PLANNER_MODEL")
     ?? getRawSetting(runtime, "ACTION_PLANNER_MODEL")
-    ?? getRawSetting(runtime, "PLANNER_MODEL")
     ?? getLargeModel(runtime)
   return model as ModelName
 }
@@ -178,11 +173,6 @@ export function resolveRequestedModelName(params: GenerateTextParams, fallback: 
   return typeof requested === "string" && requested.trim().length > 0
     ? (requested.trim() as ModelName)
     : fallback
-}
-
-export function getExperimentalTelemetry(runtime: IAgentRuntime): boolean {
-  const raw = getRawSetting(runtime, "ANTHROPIC_EXPERIMENTAL_TELEMETRY")
-  return raw !== undefined && raw.toLowerCase() === "true"
 }
 
 function isAnthropicEffortLevel(value: string): value is AnthropicEffortLevel {
@@ -303,13 +293,6 @@ export function supportsExtendedEffort(modelName: string): boolean {
   return opus !== null && Number(opus[1]) >= 7
 }
 
-export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: string): boolean {
-  const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
-  if (!raw) return false
-  const target = modelName.toLowerCase()
-  return raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
-}
-
 const modelsWith128kOutput = new Set([
   "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
   "claude-opus-5", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
@@ -335,9 +318,4 @@ export function getRuntimeCacheControl(runtime: IAgentRuntime): AnthropicCacheCo
     return { type: "ephemeral", ttl: "1h" }
   }
   return { type: "ephemeral" }
-}
-
-export function isStreamDisabledEnv(runtime: IAgentRuntime): boolean {
-  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.toLowerCase()
-  return raw === "1" || raw === "true"
 }
