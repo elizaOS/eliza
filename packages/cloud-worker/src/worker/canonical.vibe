@@ -36,7 +36,7 @@ export type ProfileBindings = WorkerDatabase & NativeRegistryEnv & InferenceCach
   readonly ASSETS?: { fetch(request: Request): Promise<Response> }
 }
 
-error WorkerUnready { problem: string }
+error WorkerUnready { problem: string; cause?: string }
 
 interface Prepared {
   readonly profile: CloudProfile
@@ -135,7 +135,7 @@ effect function start(env: ProfileBindings, ready: Prepared) {
 }
 
 effect function connected(env: ProfileBindings) {
-  const opened = tryPromise({ try: () => openCloudDatabase(env, "safe"), catch: () => new WorkerUnready({ problem: "the database is unreachable or is not this environment's" }) })
+  const opened = tryPromise({ try: () => openCloudDatabase(env, "safe"), catch: (failure) => new WorkerUnready({ problem: "the database is unreachable or is not this environment's", cause: failure instanceof Error ? failure.message : String(failure) }) })
   const db = try acquireRelease(opened, (held) => promise(() => closeCloudDatabase(held)))
   return { db, store: try clientStore(db) }
 }
@@ -274,7 +274,7 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
     }
   }
   return answered catch effect (unready) => {
-    try annotateLogs(logError("the Worker is not ready to serve"), { problem: unready.problem })
+    try annotateLogs(logError("the Worker is not ready to serve"), { problem: unready.problem, ...(unready.cause === undefined ? {} : { cause: unready.cause }) })
     return refusalResponse(refused("ServiceUnavailable", "NoReason", now + 5000).refusal, now)
   }
 }
@@ -302,7 +302,7 @@ effect function relayed(request: Request, env: ProfileBindings, answer: Deferred
   })
   relaying catch effect (unready) => {
     const now = try Clock.currentTimeMillis
-    try annotateLogs(logError("the Worker is not ready to relay speech"), { problem: unready.problem })
+    try annotateLogs(logError("the Worker is not ready to relay speech"), { problem: unready.problem, ...(unready.cause === undefined ? {} : { cause: unready.cause }) })
     try Deferred.succeed(answer, unreadyAnswer(now))
   }
 }
@@ -331,7 +331,7 @@ export function workerReady(env: ProfileBindings): Promise<Response | undefined>
   return runPromise(effect {
     return checked catch effect (unready) => {
       const now = try Clock.currentTimeMillis
-      try annotateLogs(logError("the Worker is not ready to serve"), { problem: unready.problem })
+      try annotateLogs(logError("the Worker is not ready to serve"), { problem: unready.problem, ...(unready.cause === undefined ? {} : { cause: unready.cause }) })
       return unreadyAnswer(now)
     }
   })
@@ -377,7 +377,7 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
   })
   return runPromise(effect {
     ticked catch effect (unready) => {
-      try annotateLogs(logError("the Worker skipped its sweeps"), { problem: unready.problem })
+      try annotateLogs(logError("the Worker skipped its sweeps"), { problem: unready.problem, ...(unready.cause === undefined ? {} : { cause: unready.cause }) })
     }
   })
 }

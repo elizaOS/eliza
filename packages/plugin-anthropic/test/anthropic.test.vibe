@@ -83,6 +83,24 @@ void run()
     }
   }
 
+  export async function isolateClaudeCredentials(): Promise<() => Promise<void>> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-claude-credentials-"))
+    const keys = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "ELIZA_STATE_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_SUBSCRIPTION_ACCOUNT_ID"]
+    const saved = new Map(keys.map((key) => [key, process.env[key]]))
+    for (const key of keys) delete process.env[key]
+    process.env.HOME = directory
+    process.env.USERPROFILE = directory
+    process.env.CLAUDE_CONFIG_DIR = join(directory, ".claude")
+    process.env.ELIZA_STATE_DIR = join(directory, ".eliza")
+    return async () => {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+
   export interface CapturedRequest {
     readonly method: string
     readonly url: string
@@ -154,7 +172,7 @@ void run()
     }
   }
 }
-import { startAnthropicServer, withClaudeFixture } from node
+import { isolateClaudeCredentials, startAnthropicServer, withClaudeFixture } from node
 
 const LONE_SURROGATE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/
 
@@ -939,6 +957,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       assert.strictEqual(metaFailed.success, false)
       assert.strictEqual(!metaFailed.success && metaFailed.error.includes("500"), true)
 
+      const restoreCredentials = await isolateClaudeCredentials()
       clearTokenCache()
       const markedInvalid: string[] = []
       setAnthropicAccountPoolBridge({
@@ -997,6 +1016,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       } finally {
         setAnthropicAccountPoolBridge(null)
         clearTokenCache()
+        await restoreCredentials()
       }
     } finally {
       await server.close()

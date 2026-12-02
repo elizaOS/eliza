@@ -164,7 +164,7 @@ export async function compileSystemUpdateHost(host: SystemUpdateHost, work: stri
       "-classpath", [classes, ...dependencies].join(path.delimiter), ...files, ...sources.map((source) => path.join(PACKAGE, source))],
       { stdio: ["ignore", "ignore", "pipe"] });
   } catch (error) {
-    const stderr = (error as { stderr?: Buffer }).stderr?.toString("utf8") ?? "";
+    const stderr = error instanceof Error && "stderr" in error && Buffer.isBuffer(error.stderr) ? error.stderr.toString("utf8") : "";
     throw new Error(`javac could not compile the ${host} system update host:\n${stderr || String(error)}`, { cause: error });
   }
   return { classpath: [classes, ...dependencies].join(path.delimiter), fixtures: fixtures.map((source) => path.join(PACKAGE, source)) };
@@ -177,7 +177,39 @@ function java(classpath: string, main: string, args: readonly string[], status =
   return result.stdout.trim();
 }
 
-const lines = <A>(output: string): A[] => output.split("\n").filter(Boolean).map((line) => JSON.parse(line) as A);
+type Row = Readonly<Record<string, unknown>>;
+
+function row(main: string, line: string, keys: readonly string[]): Row {
+  const value: unknown = JSON.parse(line);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${main} printed ${line}, not a JSON object`);
+  const fields: Row = Object.fromEntries(Object.entries(value));
+  const extra = Object.keys(fields).filter((key) => !keys.includes(key));
+  const missing = keys.filter((key) => !Object.hasOwn(fields, key));
+  if (extra.length > 0 || missing.length > 0)
+    throw new Error(`${main} printed ${line} with unexpected fields [${extra.join(", ")}] and missing fields [${missing.join(", ")}]`);
+  return fields;
+}
+
+function text(main: string, fields: Row, key: string): string {
+  const value = fields[key];
+  if (typeof value !== "string") throw new Error(`${main} printed a non-string ${key}: ${JSON.stringify(value)}`);
+  return value;
+}
+
+function count(main: string, fields: Row, key: string): number {
+  const value = fields[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new Error(`${main} printed a non-count ${key}: ${JSON.stringify(value)}`);
+  return value;
+}
+
+function flag(main: string, fields: Row, key: string): boolean {
+  const value = fields[key];
+  if (typeof value !== "boolean") throw new Error(`${main} printed a non-boolean ${key}: ${JSON.stringify(value)}`);
+  return value;
+}
+
+const lines = <A>(main: string, output: string, parse: (main: string, line: string) => A): A[] =>
+  output.split("\n").filter(Boolean).map((line) => parse(main, line));
 
 async function withWork<A>(prefix: string, use: (work: string) => Promise<A>): Promise<A> {
   const work = mkdtempSync(path.join(realpathSync(tmpdir()), prefix));
@@ -205,6 +237,20 @@ export interface StorageRow {
   readonly status: string;
 }
 
+function parseStorageRow(main: string, line: string): StorageRow {
+  const fields = row(main, line, ["case", "action", "phase", "active", "journalWrites", "finishes", "scheduleCalls", "status"]);
+  return {
+    case: text(main, fields, "case"),
+    action: text(main, fields, "action"),
+    phase: text(main, fields, "phase"),
+    active: flag(main, fields, "active"),
+    journalWrites: count(main, fields, "journalWrites"),
+    finishes: count(main, fields, "finishes"),
+    scheduleCalls: count(main, fields, "scheduleCalls"),
+    status: text(main, fields, "status"),
+  };
+}
+
 export interface ScratchFailure {
   readonly operation: string;
   readonly errno?: number;
@@ -213,6 +259,19 @@ export interface ScratchFailure {
   readonly journalWrites: number;
   readonly retryPublished: boolean;
   readonly payloadSyncs: number;
+}
+
+type ScratchOutcome = Omit<ScratchFailure, "operation" | "errno">;
+
+function parseScratchOutcome(line: string): ScratchOutcome {
+  const fields = row(SCRATCH, line, ["initialPhase", "phase", "journalWrites", "retryPublished", "payloadSyncs"]);
+  return {
+    initialPhase: text(SCRATCH, fields, "initialPhase"),
+    phase: text(SCRATCH, fields, "phase"),
+    journalWrites: count(SCRATCH, fields, "journalWrites"),
+    retryPublished: flag(SCRATCH, fields, "retryPublished"),
+    payloadSyncs: count(SCRATCH, fields, "payloadSyncs"),
+  };
 }
 
 const SCRATCH_SLOT = "pre-apply-payload-scratch-v1";
@@ -235,9 +294,9 @@ const inventory = (directory: string) =>
 function scratchTrace(classpath: string, work: string) {
   const replay = (directory: string, mode: string, status = 0) => java(classpath, SCRATCH, [directory, mode], status);
   const faults: ScratchFailure[] = SCRATCH_FAULTS.map(([operation, errno], index) =>
-    ({ operation, errno, ...JSON.parse(replay(fresh(work, `fault-${index}`), `fault:${operation}:${errno}`)) }));
+    ({ operation, errno, ...parseScratchOutcome(replay(fresh(work, `fault-${index}`), `fault:${operation}:${errno}`)) }));
   const interruptions: ScratchFailure[] = ["write", "fsync"].map((operation) =>
-    ({ operation, ...JSON.parse(replay(fresh(work, `interrupt-${operation}`), `interrupt:${operation}`)) }));
+    ({ operation, ...parseScratchOutcome(replay(fresh(work, `interrupt-${operation}`), `interrupt:${operation}`)) }));
   const owned = fresh(work, "owned");
   const legacy = fresh(work, "legacy");
   const slot = path.join(owned, SCRATCH_SLOT);
@@ -288,7 +347,7 @@ export type ScratchTrace = ReturnType<typeof scratchTrace>;
 export function replayRunnerFailure(orgJson: () => Promise<string>): Promise<{ readonly storage: readonly StorageRow[]; readonly scratch: ScratchTrace }> {
   return withWork("system-update-runner-failure-", async (work) => {
     const { classpath } = await compileSystemUpdateHost("runner-failure", work, orgJson);
-    const storage = lines<StorageRow>(java(classpath, STORAGE, [fresh(work, "storage")]));
+    const storage = lines(STORAGE, java(classpath, STORAGE, [fresh(work, "storage")]), parseStorageRow);
     return { storage, scratch: scratchTrace(classpath, fresh(work, "scratch")) };
   });
 }
@@ -302,6 +361,20 @@ export interface HeldOutcome {
   readonly offerReads: number;
   readonly reclaimed: boolean;
   readonly status: string;
+}
+
+function parseHeldOutcome(main: string, line: string): HeldOutcome {
+  const fields = row(main, line, ["case", "phase", "engineBinds", "reboots", "schedules", "offerReads", "reclaimed", "status"]);
+  return {
+    case: text(main, fields, "case"),
+    phase: text(main, fields, "phase"),
+    engineBinds: count(main, fields, "engineBinds"),
+    reboots: count(main, fields, "reboots"),
+    schedules: count(main, fields, "schedules"),
+    offerReads: count(main, fields, "offerReads"),
+    reclaimed: flag(main, fields, "reclaimed"),
+    status: text(main, fields, "status"),
+  };
 }
 
 function certificate(work: string, alias: string): string {
@@ -318,6 +391,6 @@ function certificate(work: string, alias: string): string {
 export function replayHeldVerification(orgJson: () => Promise<string>): Promise<readonly HeldOutcome[]> {
   return withWork("system-update-held-", async (work) => {
     const { classpath } = await compileSystemUpdateHost("held-verification", work, orgJson);
-    return lines<HeldOutcome>(java(classpath, HELD, [fresh(work, "held"), certificate(work, "fixture"), certificate(work, "rotation")]));
+    return lines(HELD, java(classpath, HELD, [fresh(work, "held"), certificate(work, "fixture"), certificate(work, "rotation")]), parseHeldOutcome);
   });
 }
