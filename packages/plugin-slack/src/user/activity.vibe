@@ -40,7 +40,9 @@ export function slackNoticeBody(text: string): string {
 
 effect function slackNamed(workspaces: SlackWorkspaces, accountId: string, text: string): string!! {
   const names = new Map<string, string>()
-  for (const [, member = ""] of text.matchAll(slackMemberMention)) {
+  for (const match of text.matchAll(slackMemberMention)) {
+    if (match.index >= noticeLength) break
+    const member = match[1] ?? ""
     if (member !== "" && !names.has(member)) names.set(member, try workspaces.userName(accountId, member))
   }
   return text.replace(slackMemberMention, (_whole, member: string, label: string | undefined) => {
