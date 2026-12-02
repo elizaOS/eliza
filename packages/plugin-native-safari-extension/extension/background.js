@@ -8,6 +8,55 @@ async function sendNative(payload) {
   }
 }
 
+async function actionMessage(message, sender) {
+  const tab = sender.tab?.id;
+  if (!Number.isSafeInteger(tab) || tab < 0 || sender.frameId !== 0 ||
+      typeof message.document !== "string") return { ok: false };
+
+  const claimant = { document: message.document, tab };
+  if (message.type === "finish_action") {
+    const { host, urlDigest } = message.scope ?? {};
+    if (typeof host !== "string" || typeof urlDigest !== "string" || !/^[a-f0-9]{64}$/.test(urlDigest)) {
+      return { ok: false };
+    }
+    return sendNative({
+      type: "finish_action", ...claimant, host, urlDigest, id: message.id, claim: message.claim, outcome: message.outcome
+    });
+  }
+  if (typeof sender.url !== "string" || sender.url !== message.url) return { ok: false };
+
+  let scope;
+  try {
+    const address = new URL(sender.url);
+    if (address.protocol !== "https:" || address.username || address.password || !address.hostname) return { ok: false };
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(address.href));
+    scope = {
+      host: address.hostname,
+      urlDigest: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
+    };
+  } catch {
+    return { ok: false };
+  }
+
+  async function inFront() {
+    try {
+      const [active] = await ext.tabs.query({ active: true, lastFocusedWindow: true });
+      return active?.id === tab && active.url === sender.url;
+    } catch {
+      return false;
+    }
+  }
+
+  if (!(await inFront())) return { ok: false };
+  const reply = await sendNative({ type: "claim_action", ...claimant, ...scope });
+  if (reply?.ok !== true || !reply.action) return reply;
+  if (await inFront()) return { ...reply, scope };
+
+  const { id, claim } = reply.action;
+  await sendNative({ type: "finish_action", ...claimant, ...scope, id, claim, outcome: "refused" });
+  return { ok: false };
+}
+
 ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     if (!message || typeof message !== "object") {
@@ -31,6 +80,11 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } catch {
       }
       sendResponse({ ok: false, error: "This page is unavailable to Eliza." });
+      return;
+    }
+
+    if (message.type === "claim_action" || message.type === "finish_action") {
+      sendResponse(await actionMessage(message, sender));
       return;
     }
 

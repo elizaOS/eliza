@@ -5,7 +5,6 @@ import ElizaMemoryGraphCore
 
 public enum SafariBridgeStore {
     private static let activeTabFile = "safari_active_tab.json"
-    private static let actionQueueFile = "safari_action_queue.json"
 
     public static func loadPolicy() -> SafariAllowlistPolicy {
         let url = AppGroupContainer.safariBridgeDirectoryURL.appendingPathComponent(SafariExtensionAccess.policyFile)
@@ -39,69 +38,52 @@ public enum SafariBridgeStore {
         }
     }
 
-    public static func loadPendingActions() -> [SafariActionRequest] {
-        let url = AppGroupContainer.safariBridgeDirectoryURL.appendingPathComponent(actionQueueFile)
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([SafariActionRequest].self, from: data) else {
-            return []
-        }
-        return decoded
+    static var sharedBridgeDirectory: URL? {
+        AppGroupContainer.entitledRootURL.map { AppGroupContainer.safariBridgeDirectoryURL(in: $0) }
     }
 
-    public static func savePendingActions(_ actions: [SafariActionRequest]) {
-        let url = AppGroupContainer.safariBridgeDirectoryURL.appendingPathComponent(actionQueueFile)
-        if let data = try? JSONEncoder().encode(actions) {
-            try? data.write(to: url, options: .atomic)
-        }
+    private static func actionAuthority() throws -> (SafariActionJournal, SafariAllowlistPolicy) {
+        guard let directory = sharedBridgeDirectory,
+              let policy = SafariExtensionAccess.loadPolicy(in: directory) else { throw SafariActionJournal.Failure.unavailable }
+        return (SafariActionJournal(directory: directory), policy)
     }
 
-    public static func enqueueAction(_ action: SafariActionRequest) {
-        var existing = loadPendingActions()
-        existing.removeAll { $0.id == action.id }
-        existing.append(action)
-        savePendingActions(existing)
+    static func actionEntries() throws -> [SafariActionEntry] {
+        let (journal, _) = try actionAuthority()
+        return try journal.entries()
     }
 
-    public static func approveAction(id: String) {
-        let policy = loadPolicy()
-        let updated = loadPendingActions().map { item -> SafariActionRequest in
-            guard item.id == id, policy.isAllowed(item.targetDomain) else { return item }
-            return SafariActionRequest(
-                id: item.id,
-                kind: item.kind,
-                targetDomain: item.targetDomain,
-                selector: item.selector,
-                value: item.value,
-                url: item.url,
-                reason: item.reason,
-                approvedByOwner: true,
-                createdAt: item.createdAt
-            )
-        }
-        savePendingActions(updated)
+    public static func enqueueAction(_ action: SafariActionRequest) throws {
+        let (journal, policy) = try actionAuthority()
+        guard SafariActionJournal.permitted(action, policy: policy) else { throw SafariActionJournal.Failure.refused }
+        try journal.enqueue(action)
     }
 
-    public static func completeAction(id: String) {
-        var existing = loadPendingActions()
-        existing.removeAll { $0.id == id }
-        savePendingActions(existing)
+    static func approveAction(_ action: SafariActionRequest) throws {
+        let (journal, policy) = try actionAuthority()
+        try journal.approve(action, policy: policy)
+    }
+
+    static func dismissAction(_ action: SafariActionRequest) throws {
+        let (journal, _) = try actionAuthority()
+        try journal.dismiss(action)
     }
 }
 
 public enum SafariNativeMessageRouter {
     public static func handle(payload: [String: Any]) async -> [String: Any] {
-        await handle(payload: payload, policy: SafariBridgeStore.loadPolicy())
+        await handle(payload: payload, policy: SafariBridgeStore.loadPolicy(), actions: nil)
     }
 
     static func handleExtension(payload: [String: Any]) async -> [String: Any] {
-        let bridgeDirectory = AppGroupContainer.entitledRootURL.map { AppGroupContainer.safariBridgeDirectoryURL(in: $0) }
-        guard let policy = SafariExtensionAccess.loadPolicy(in: bridgeDirectory) else {
+        guard let bridgeDirectory = SafariBridgeStore.sharedBridgeDirectory,
+              let policy = SafariExtensionAccess.loadPolicy(in: bridgeDirectory) else {
             return ["ok": false, "error": "Shared Safari policy is unavailable", "overlayPillEnabled": false]
         }
-        return await handle(payload: payload, policy: policy)
+        return await handle(payload: payload, policy: policy, actions: SafariActionJournal(directory: bridgeDirectory))
     }
 
-    private static func handle(payload: [String: Any], policy: SafariAllowlistPolicy) async -> [String: Any] {
+    private static func handle(payload: [String: Any], policy: SafariAllowlistPolicy, actions: SafariActionJournal?) async -> [String: Any] {
         let type = (payload["type"] as? String) ?? ""
 
         switch type {
@@ -180,33 +162,42 @@ public enum SafariNativeMessageRouter {
                 }
             ]
 
-        case "get_pending_actions":
-            let host = (payload["domain"] as? String) ?? ""
-            let approved = SafariBridgeStore.loadPendingActions().filter { action in
-                action.approvedByOwner
-                    && policy.isAllowed(host)
-                    && policy.isAllowed(action.targetDomain)
-                    && policy.host(host, isWithin: action.targetDomain)
+        case "claim_action", "finish_action":
+            guard let actions, let tab = payload["tab"] as? Int,
+                  let instance = (payload["document"] as? String).flatMap(UUID.init(uuidString:)),
+                  let host = payload["host"] as? String, let digest = payload["urlDigest"] as? String,
+                  let document = SafariActionDocument(tab: tab, instance: instance, host: host, urlDigest: digest) else {
+                return ["ok": false, "error": "Missing Safari action document"]
             }
-            return [
-                "ok": true,
-                "actions": approved.map { action in
-                    [
-                        "id": action.id,
-                        "kind": action.kind.rawValue,
-                        "selector": action.selector ?? "",
-                        "value": action.value ?? "",
-                        "url": action.url ?? "",
-                        "reason": action.reason
+            do {
+                if type == "claim_action" {
+                    guard let offered = try actions.claim(document, policy: { SafariExtensionAccess.loadPolicy(in: actions.directory) }) else {
+                        return ["ok": true]
+                    }
+                    let request = offered.request
+                    return [
+                        "ok": true,
+                        "action": [
+                            "id": request.id,
+                            "claim": offered.claim.id.uuidString,
+                            "kind": request.kind.rawValue,
+                            "selector": request.selector ?? "",
+                            "value": request.value ?? "",
+                            "url": request.url ?? "",
+                            "destinationHost": offered.destinationHost ?? ""
+                        ] as [String: Any]
                     ]
                 }
-            ]
-
-        case "complete_action":
-            if let id = payload["id"] as? String {
-                SafariBridgeStore.completeAction(id: id)
+                guard let id = payload["id"] as? String,
+                      let claim = (payload["claim"] as? String).flatMap(UUID.init(uuidString:)),
+                      let outcome = (payload["outcome"] as? String).flatMap(SafariActionOutcome.init(rawValue:)) else {
+                    return ["ok": false, "error": "Invalid Safari action receipt"]
+                }
+                try actions.finish(id: id, claim: claim, document: document, outcome: outcome)
+                return ["ok": true]
+            } catch {
+                return ["ok": false, "error": "Safari action could not be recorded"]
             }
-            return ["ok": true]
 
         default:
             return ["ok": false, "error": "Unsupported message type: \(type)"]

@@ -15,6 +15,8 @@ import {
 } from "../src/index.vibe"
 
 module node {
+  import { deepStrictEqual } from "node:assert/strict"
+  import { createHash, webcrypto } from "node:crypto"
   import { readFileSync } from "node:fs"
   import { runInNewContext } from "node:vm"
 
@@ -62,16 +64,20 @@ module node {
           return reply
         }
         if ((message.type === "capture_page" || message.type === "bs_check_page") && message.url !== undefined) messages.push(message.url)
-        if (message.type === "get_pending_actions") finished.resolve()
+        if (message.type === "claim_action") finished.resolve()
         return { ok: true, actions: [] }
       } } },
       location,
+      crypto: { randomUUID: () => "synthetic-document" },
       window: {
         addEventListener(_type: string, listener: () => void) { onHide = listener },
         removeEventListener() { onHide = undefined },
         getSelection() { selectionReads++; return "Synthetic selection" },
       },
       document: {
+        visibilityState: "visible",
+        hasFocus: () => true,
+        addEventListener() {},
         title: "Synthetic page",
         get body() { bodyReads++; return { innerText: "Synthetic page body" } },
         createElement: () => ({ style: {}, attachShadow: () => ({
@@ -160,8 +166,142 @@ module node {
       typeof context === "object" && context !== null && "snapshot" in context,
     ])
   }
+
+  type ActionCase = "dispatch" | "no-element" | "navigate-away" | "hide" | "uncertain" | "wrong-destination" |
+    "foreign-form" | "blocked" | "resume" | "resume-inflight"
+
+  async function runAction(content: string, background: string, scenario: ActionCase) {
+    type Message = {
+      readonly type: string
+      readonly outcome?: string
+      readonly host?: string
+      readonly urlDigest?: string
+      readonly tab?: number
+      readonly document?: string
+    }
+    type Sender = { readonly tab: { readonly id: number }; readonly url: string; readonly frameId: number }
+    type Listener = (message: Message, sender: Sender, reply: (value: unknown) => void) => unknown
+    const initialURL = "https://page.test/private-fixture?private-query=fixture#private-fragment"
+    const instance = "56d7c33c-7df0-4447-9aef-25a0bb2ccba6"
+    const location = { href: initialURL, hostname: domain, assign() { effects++ } }
+    const done = Promise.withResolvers<void>()
+    const watching = Promise.withResolvers<void>()
+    const nativeWaiting = Promise.withResolvers<void>()
+    const releaseNative = Promise.withResolvers<void>()
+    const gates = new Map<string, () => void>()
+    const receipts: string[] = []
+    const packets: Message[] = []
+    let listener: Listener | undefined
+    let foreground = scenario !== "resume"
+    let issued = 0
+    let claims = 0
+    let effects = 0
+    runInNewContext(background, {
+      URL,
+      TextEncoder,
+      crypto: webcrypto,
+      browser: {
+        runtime: {
+          onMessage: { addListener(value: Listener) { listener = value } },
+          async sendNativeMessage(_application: string, message: Message) {
+            if (message.type === "get_status") return status(false)
+            if (message.type === "finish_action") {
+              packets.push(message)
+              if (message.outcome !== undefined) receipts.push(message.outcome)
+              if (message.outcome !== "dispatched" && scenario !== "resume-inflight") done.resolve()
+              return { ok: true }
+            }
+            if (message.type !== "claim_action") return { ok: false }
+            packets.push(message)
+            if (++claims > 1 || scenario === "blocked") { done.resolve(); return { ok: true } }
+            if (scenario === "navigate-away") location.href = "https://page.test/next"
+            if (scenario === "hide") gates.get("pagehide")?.()
+            if (scenario === "resume-inflight") {
+              nativeWaiting.resolve()
+              await releaseNative.promise
+            }
+            return {
+              ok: true,
+              action: {
+                id: "inert-action", claim: "inert-claim",
+                kind: scenario === "wrong-destination" ? "navigate" : scenario === "foreign-form" ? "submit" : "click",
+                selector: "#inert", url: "https://destination.test/next", destinationHost: "page.test",
+              },
+            }
+          },
+        },
+        tabs: { async query() { return [{ id: 7, url: location.href }] } },
+      },
+    })
+    runInNewContext(content, {
+      browser: { runtime: {
+        onMessage: { addListener() {} },
+        sendMessage(message: Message) {
+          if (message.type === "claim_action") issued++
+          const response = Promise.withResolvers<unknown>()
+          listener?.(message, { tab: { id: 7 }, url: location.href, frameId: 0 }, response.resolve)
+          return response.promise
+        },
+      } },
+      location,
+      URL,
+      crypto: { randomUUID: () => instance },
+      window: {
+        addEventListener(type: string, callback: () => void) { gates.set(type, callback) },
+        removeEventListener(type: string) { gates.delete(type) },
+      },
+      document: {
+        visibilityState: "visible", hasFocus: () => foreground,
+        addEventListener(type: string, callback: () => void) {
+          gates.set(type, callback)
+          watching.resolve()
+        },
+        querySelector() {
+          if (scenario === "no-element") return null
+          if (scenario === "foreign-form") return { isConnected: true, action: "https://destination.test/form", requestSubmit() { effects++ } }
+          return { isConnected: true, click() {
+            effects++
+            if (scenario === "uncertain") throw new Error("Synthetic effect boundary terminated")
+          } }
+        },
+      },
+    })
+    if (scenario === "resume") await watching.promise
+    if (scenario === "resume-inflight") {
+      await nativeWaiting.promise
+      foreground = false
+      gates.get("blur")?.()
+    }
+    const issuedBeforeResume = issued
+    if (scenario === "resume" || scenario === "resume-inflight") {
+      foreground = true
+      gates.get("visibilitychange")?.()
+      gates.get("focus")?.()
+      gates.get("focus")?.()
+      if (scenario === "resume-inflight" && issued !== 1) throw new Error("A second claim was issued before the first returned")
+      releaseNative.resolve()
+    }
+    await done.promise
+    const digest = createHash("sha256").update(initialURL).digest("hex")
+    for (const packet of packets) {
+      const expectedKeys = packet.type === "claim_action"
+        ? ["document", "host", "tab", "type", "urlDigest"]
+        : ["claim", "document", "host", "id", "outcome", "tab", "type", "urlDigest"]
+      deepStrictEqual(Object.keys(packet).sort(), expectedKeys)
+      deepStrictEqual([packet.host, packet.urlDigest, packet.tab, packet.document], [domain, digest, 7, instance])
+    }
+    return { effects, receipts, claims, issuedBeforeResume }
+  }
+
+  export async function actionDispatches(testUrl: string) {
+    const content = readFileSync(new URL("../extension/content.js", testUrl), "utf8")
+    const background = readFileSync(new URL("../extension/background.js", testUrl), "utf8")
+    const scenarios: ActionCase[] = ["dispatch", "no-element", "navigate-away", "hide", "uncertain", "wrong-destination",
+      "foreign-form", "blocked", "resume", "resume-inflight"]
+    return Promise.all(scenarios.map((scenario) => runAction(content, background, scenario)))
+  }
 }
-import { explicitReads, passiveReads } from node
+import { actionDispatches, explicitReads, passiveReads } from node
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
@@ -274,6 +414,18 @@ it.effect('Privacy-blocked domains are never captured or allowed even when also 
 
 it.effect('Proposed Safari actions refuse blocked or unlisted domains and always queue unapproved for owner review (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval")', effect () => {
   const { port, queued } = createFakeSafariPort()
+  try equal(try tryPromise(() => actionDispatches(import.meta.url)), [
+    { effects: 1, receipts: ["dispatched"], claims: 2, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 1, receipts: ["unknown"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: [], claims: 1, issuedBeforeResume: 0 },
+    { effects: 1, receipts: ["dispatched"], claims: 2, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 2, issuedBeforeResume: 1 },
+  ])
 
   const blockedOutcome = proposeSafariAction({
     kind: "click",

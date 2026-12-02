@@ -36,39 +36,130 @@
     }
   }
 
-  function executeApprovedAction(action) {
-    try {
-      if (action.kind === "navigate" && action.url) {
-        location.assign(action.url);
-        return { ok: true };
-      }
-      if (action.kind === "scroll") {
-        window.scrollBy({ top: Number(action.value || 420), behavior: "smooth" });
-        return { ok: true };
-      }
-      if (!action.selector) return { ok: false, error: "Missing selector" };
-      const el = document.querySelector(action.selector);
-      if (!el) return { ok: false, error: "Element not found" };
+  function actionEffect(action, current) {
+    if (action.kind === "navigate") {
+      const destination = new URL(action.url);
+      if (destination.protocol !== "https:" || destination.username || destination.password ||
+          destination.hostname !== action.destinationHost) return;
+      return () => location.assign(destination.href);
+    }
+    if (action.kind === "scroll") {
+      const top = Number(action.value || 420);
+      if (!Number.isFinite(top)) return;
+      return () => window.scrollBy({ top, behavior: "smooth" });
+    }
+    if (!action.selector) return;
+    const target = document.querySelector(action.selector);
+    if (!target?.isConnected) return;
+    const sameOrigin = address => new URL(address, location.href).origin === new URL(location.href).origin;
+    if (action.kind === "click" && typeof target.click === "function") {
+      const link = target.closest?.("a[href],area[href]");
+      if (link && !sameOrigin(link.href)) return;
+      if (target.type === "submit" && target.form &&
+          !sameOrigin(target.hasAttribute("formaction") ? target.formAction : target.form.action)) return;
+      return () => target.click();
+    }
+    if (action.kind === "submit") {
+      if (typeof target.action !== "string" || !sameOrigin(target.action)) return;
+      if (typeof target.requestSubmit === "function") return () => target.requestSubmit();
+      if (typeof target.submit === "function") return () => target.submit();
+    }
+    if (action.kind === "type" && typeof target.focus === "function" && "value" in target) {
+      return () => {
+        target.focus();
+        if (!current() || !target.isConnected) throw new Error("Safari document changed");
+        target.value = action.value || "";
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+        if (!current() || !target.isConnected) throw new Error("Safari document changed");
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+    }
+  }
 
-      if (action.kind === "click") {
-        el.click();
-        return { ok: true };
+  function dispatchAction(action, current) {
+    let apply;
+    try {
+      apply = actionEffect(action, current);
+    } catch {
+      return "refused";
+    }
+    if (!apply || !current()) return "refused";
+    try {
+      apply();
+      return "dispatched";
+    } catch {
+      return "unknown";
+    }
+  }
+
+  async function runApprovedActions(instance, url, current) {
+    while (current()) {
+      const reply = await ext.runtime.sendMessage({ type: "claim_action", url, document: instance });
+      if (reply?.ok !== true || !reply.action || !reply.scope) return;
+      const action = reply.action;
+      const outcome = current() ? dispatchAction(action, current) : "refused";
+      const receipt = await ext.runtime.sendMessage({
+        type: "finish_action", scope: reply.scope, document: instance, id: action.id, claim: action.claim, outcome
+      });
+      if (receipt?.ok !== true || outcome !== "dispatched" || action.kind === "navigate") return;
+    }
+  }
+
+  function watchApprovedActions() {
+    const instance = globalThis.crypto?.randomUUID?.();
+    if (!instance) return;
+    let live = true;
+    let foreground = false;
+    let generation = 0;
+    let queued = false;
+    let running = false;
+    const visible = () => live && document.visibilityState === "visible" && document.hasFocus();
+
+    async function drain() {
+      if (running) return;
+      running = true;
+      try {
+        while (queued && foreground) {
+          queued = false;
+          const url = location.href;
+          const ticket = generation;
+          const current = () => ticket === generation && visible() && location.href === url;
+          await runApprovedActions(instance, url, current).catch(() => {});
+        }
+      } finally {
+        running = false;
       }
-      if (action.kind === "type") {
-        el.focus();
-        el.value = action.value || "";
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-        return { ok: true };
+    }
+
+    function update(next = visible()) {
+      if (foreground === next) return;
+      foreground = next;
+      generation++;
+      queued = next;
+      if (next) void drain();
+    }
+
+    window.addEventListener("focus", () => update());
+    window.addEventListener("blur", () => update(false));
+    document.addEventListener("visibilitychange", () => update());
+    window.addEventListener("pagehide", () => { live = false; update(false); });
+    window.addEventListener("pageshow", () => { live = true; update(); });
+    update();
+  }
+
+  async function boot() {
+    try {
+      const capture = await captureSnapshot("passive");
+      if (!capture) return;
+      const { status, snapshot } = capture;
+      if (status?.overlayPillEnabled !== false) {
+        mountFloatingPill();
       }
-      if (action.kind === "submit") {
-        if (typeof el.requestSubmit === "function") el.requestSubmit();
-        else el.submit?.();
-        return { ok: true };
+      if (snapshot) {
+        await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snapshot });
       }
-      return { ok: false, error: "Unknown action kind" };
-    } catch (err) {
-      return { ok: false, error: String(err?.message ?? err) };
+    } finally {
+      watchApprovedActions();
     }
   }
 
@@ -153,28 +244,6 @@
       return true;
     }
   });
-
-  async function boot() {
-    const capture = await captureSnapshot("passive");
-    if (!capture) return;
-    const { status, snapshot } = capture;
-    if (status?.overlayPillEnabled !== false) {
-      mountFloatingPill();
-    }
-    if (snapshot) {
-      await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snapshot });
-    }
-    const pending = await ext.runtime.sendMessage({
-      type: "get_pending_actions",
-      domain: location.hostname
-    });
-    if (Array.isArray(pending?.actions)) {
-      for (const action of pending.actions) {
-        executeApprovedAction(action);
-        await ext.runtime.sendMessage({ type: "complete_action", id: action.id });
-      }
-    }
-  }
 
   boot().catch(() => {});
 })();
