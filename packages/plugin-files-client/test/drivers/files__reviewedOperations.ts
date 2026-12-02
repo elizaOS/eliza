@@ -201,7 +201,7 @@ async function createEntity(): Promise<Entity> {
       }
       const kind = inspectPlan(rows, answer);
       if (kind.movingToTrash) {
-        if (control.cancelling) return Effect.fail(new LibraryRefused({ answer: "LibraryStale", message: "Simulated move failure" }));
+        if (control.cancelling) return Effect.fail(new LibraryRefused({ answer: "LibraryStale", message: "The move was refused before committing." }));
         return Effect.flatMap(
           Effect.promise(() => {
             const wait = deferred<MoveOutcome>();
@@ -215,7 +215,7 @@ async function createEntity(): Promise<Entity> {
             ? Effect.sync(() => { applyPlan(rows, answer); })
             : outcome === "MoveUnknownOutcome"
               ? Effect.fail(new LibraryFailed({ message: "Simulated unknown move outcome" }))
-              : Effect.fail(new LibraryRefused({ answer: "LibraryStale", message: "Simulated move failure" })),
+              : Effect.fail(new LibraryRefused({ answer: "LibraryStale", message: "The move was refused before committing." })),
         );
       }
       if (kind.deletingTrashData) {

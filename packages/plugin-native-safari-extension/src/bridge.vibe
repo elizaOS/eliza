@@ -1,0 +1,189 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
+import { nativeReply } from "@elizaos/os-bridges"
+import {
+  Machine,
+  domainPermitted,
+  machine,
+  mayCaptureSafariPage,
+  mayExecuteSafariAction,
+  type SafariActionKind,
+} from "../gen/nativeSafariExtension.effect.vibe"
+import type { SafariActionPayload, SafariExtensionPlugin, SafariExtensionStatus } from "./native-contract.vibe"
+
+module capacitor {
+  import { registerPlugin } from "@capacitor/core"
+  import type { SafariExtensionPlugin } from "./native-contract.vibe"
+
+  export const native = registerPlugin<SafariExtensionPlugin>("ElizaSafariExtension")
+}
+import { native } from capacitor
+
+export const SafariExtension = native
+
+export error SafariActionRefused { reason: string; domain: string }
+
+schema SafariPageSummarySchema {
+  readonly id: string
+  readonly url: string
+  readonly domain: string
+  readonly title: string
+  readonly summary: string
+  readonly kind: string
+  readonly amountText: string | null
+  readonly capturedAt: string
+}
+
+schema SafariStatusSchema {
+  readonly ok: boolean
+  readonly engine: string
+  readonly passiveCaptureEnabled: boolean
+  readonly overlayPillEnabled: boolean
+  readonly allowedDomains: readonly string[]
+  readonly blockedDomains: readonly string[]
+  readonly activeTabUrl: string | null
+  readonly activeTabTitle: string | null
+  readonly capturedCount: number
+}
+
+schema SafariPagesReplySchema {
+  readonly pages: readonly SafariPageSummarySchema[]
+}
+
+schema SafariEnqueueReplySchema {
+  readonly ok: boolean
+  readonly id: string
+}
+
+schema SafariAnalyzeReplySchema {
+  readonly ok: boolean
+  readonly answer: string
+  readonly engine: string
+}
+
+const specActionKinds = {
+  navigate: "SafariNavigate",
+  click: "SafariClick",
+  type: "SafariType",
+  submit: "SafariSubmit",
+  scroll: "SafariScroll",
+  extract: "SafariExtract",
+} as const satisfies Record<SafariActionPayload["kind"], SafariActionKind>
+
+export function normalizeSafariDomain(raw: string): string {
+  const withoutScheme = raw.trim().toLowerCase().replace(/^https?:\/\//, "")
+  const host = (withoutScheme.split("/")[0] ?? "").replace(/^www\./, "")
+  return host
+}
+
+export function domainMatchesPolicyList(domain: string, list: readonly string[]): boolean {
+  const clean = normalizeSafariDomain(domain)
+  if (clean === "") return false
+  return list.some((entry) => {
+    const normalized = normalizeSafariDomain(entry)
+    return normalized !== "" && (clean === normalized || clean.endsWith(`.${normalized}`))
+  })
+}
+
+export function evaluateSafariDomainAccess(
+  domain: string,
+  policy: Pick<SafariExtensionStatus, "allowedDomains" | "blockedDomains">,
+) {
+  const normalized = normalizeSafariDomain(domain)
+  const blocked = domainMatchesPolicyList(normalized, policy.blockedDomains)
+  const allowedMatch = domainMatchesPolicyList(normalized, policy.allowedDomains)
+  return {
+    domain: normalized,
+    blocked,
+    allowedMatch,
+    permitted: domainPermitted(blocked, allowedMatch),
+  }
+}
+
+export function canCaptureSafariDomain(
+  domain: string,
+  policy: Pick<SafariExtensionStatus, "passiveCaptureEnabled" | "allowedDomains" | "blockedDomains">,
+  passive: boolean,
+): boolean {
+  const access = evaluateSafariDomainAccess(domain, policy)
+  return mayCaptureSafariPage(access.blocked, access.allowedMatch, passive, policy.passiveCaptureEnabled)
+}
+
+export function canExecuteApprovedSafariAction(
+  action: Pick<SafariActionPayload, "targetDomain" | "approvedByOwner">,
+  policy: Pick<SafariExtensionStatus, "allowedDomains" | "blockedDomains">,
+): boolean {
+  const access = evaluateSafariDomainAccess(action.targetDomain, policy)
+  return mayExecuteSafariAction(action.approvedByOwner === true, access.blocked, access.allowedMatch)
+}
+
+export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExtension) {
+  return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+}
+
+export effect function searchSafariMemory(query: string, limit = 30, port: SafariExtensionPlugin = SafariExtension) {
+  const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 30
+  return try nativeReply("ElizaSafariExtension", "getCapturedPages", SafariPagesReplySchema, () => port.getCapturedPages({
+    query: query.trim(),
+    limit: boundedLimit,
+  }))
+}
+
+export effect function analyzeActiveSafariTab(question?: string, port: SafariExtensionPlugin = SafariExtension) {
+  const trimmed = question?.trim()
+  return try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
+    trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
+  ))
+}
+
+export effect function proposeSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
+  const status = try readSafariStatus(port)
+  const access = evaluateSafariDomainAccess(action.targetDomain, status)
+  const reason = action.reason.trim()
+  if (reason === "") {
+    throw new SafariActionRefused({
+      reason: "A clear owner-facing reason is required before proposing a Safari action.",
+      domain: access.domain || action.targetDomain,
+    })
+  }
+  if (!access.permitted) {
+    throw new SafariActionRefused({
+      reason: access.blocked
+        ? `Domain "${access.domain || action.targetDomain}" is on the Safari privacy blocklist and cannot be targeted.`
+        : `Domain "${access.domain || action.targetDomain}" is not on the Safari allowlist.`,
+      domain: access.domain || action.targetDomain,
+    })
+  }
+  const nowMs = try Clock.currentTimeMillis
+  const actionId = (action.id ?? "").trim() || `safari-action-${nowMs}`
+  provide machine() {
+    const gate = try Machine
+    gate.send({
+      type: "proposeAction",
+      actionId,
+      targetDomain: access.domain,
+      domainBlocked: access.blocked,
+      domainAllowed: access.allowedMatch,
+      kind: specActionKinds[action.kind],
+    }) catch effect () => {
+      throw new SafariActionRefused({
+        reason: `Safari action proposal refused for "${access.domain}".`,
+        domain: access.domain,
+      })
+    }
+  }
+  const queued = try nativeReply("ElizaSafariExtension", "enqueueAction", SafariEnqueueReplySchema, () => port.enqueueAction({
+    ...action,
+    id: actionId,
+    targetDomain: access.domain,
+    reason,
+    approvedByOwner: false,
+  }))
+  return {
+    ok: queued.ok,
+    id: queued.id,
+    targetDomain: access.domain,
+    approvedByOwner: false as const,
+  }
+}
+
+export const queueSafariAction = proposeSafariAction

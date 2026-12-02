@@ -1,0 +1,192 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, State } from "@elizaos/core"
+import {
+  PhotoGraphRefused,
+  armPhotoGraphGeofences,
+  createPhotoGraphPlugin,
+  filterUnindexedAssetIds,
+  maxGeofenceRegions,
+  scanDeviceScreenshots,
+  selectGeofenceCandidates,
+  type PhotoGraphPlugin,
+  type PhotoGraphRecord,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const runtime = {} as IAgentRuntime
+const message = {} as Memory
+const state = {} as State
+
+function samplePlace(index: number): PhotoGraphRecord {
+  return {
+    id: `spot-${index}`,
+    source: "screenshot",
+    kind: "place",
+    title: `Saved Spot ${index}`,
+    summary: `Neighborhood spot #${index}`,
+    url: null,
+    placeName: `${index} Main St, San Francisco, CA`,
+    merchant: null,
+    amountText: null,
+    latitude: 37.76 + index * 0.001,
+    longitude: -122.42 - index * 0.001,
+    deadlineAt: null,
+    capturedAt: "2026-11-29T10:00:00Z",
+  }
+}
+
+function createFakePhotoGraphPort(placeCount = 3) {
+  const places = Array.from({ length: placeCount }, (_, idx) => samplePlace(idx + 1))
+  const receipt: PhotoGraphRecord = {
+    id: "asset:demo-zara-receipt",
+    source: "screenshot",
+    kind: "receipt",
+    title: "Zara Online Order Receipt",
+    summary: "Zara · $189.00 · Return window 14 days",
+    url: "https://www.zara.com/us",
+    placeName: null,
+    merchant: "Zara",
+    amountText: "$189.00",
+    latitude: null,
+    longitude: null,
+    deadlineAt: "2026-12-03T00:00:00Z",
+    capturedAt: "2026-11-18T10:00:00Z",
+  }
+  const allRecords = [receipt, ...places]
+  let armCalls = 0
+  let scanCalls = 0
+
+  const port: PhotoGraphPlugin = {
+    scanScreenshots: async (options) => {
+      scanCalls += 1
+      const limit = options?.limit ?? 250
+      return {
+        totalAssets: Math.min(limit, allRecords.length),
+        scannedAssets: Math.min(limit, allRecords.length),
+        newlyIndexed: 2,
+        statusText: "Indexed 2 screenshots on-device with Vision OCR.",
+      }
+    },
+    runDemoOCR: async () => ({ indexed: 5 }),
+    searchMemory: async (options) => {
+      const needle = (options?.query ?? "").toLowerCase()
+      const filtered = needle === ""
+        ? allRecords
+        : allRecords.filter((rec) => `${rec.title} ${rec.summary} ${rec.placeName ?? ""} ${rec.merchant ?? ""}`.toLowerCase().includes(needle))
+      return { records: filtered.slice(0, options?.limit ?? 40) }
+    },
+    getSavedPlaces: async () => ({ places }),
+    getUpcomingDeadlines: async () => ({ deadlines: [receipt] }),
+    armGeofences: async () => {
+      armCalls += 1
+      return { ok: true }
+    },
+    askMemory: async (options) => ({
+      answer: `Found Zara return ($189.00) for "${options.question}".`,
+      engine: "On-Device FTS5 Retrieval ($0)",
+    }),
+  }
+
+  return {
+    port,
+    getArmCalls: () => armCalls,
+    getScanCalls: () => scanCalls,
+  }
+}
+
+it.effect('Screenshot scanning refuses denied photo access or non-positive limits and deduplicates already-indexed assets (spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed")', effect () => {
+  const { port, getScanCalls } = createFakePhotoGraphPort()
+
+  const denied = scanDeviceScreenshots(100, port, "PhotosDenied") catch (error) => error instanceof PhotoGraphRefused ? "refused-denied" : "unexpected"
+  const zeroLimit = scanDeviceScreenshots(0, port, "PhotosAuthorized") catch (error) => error instanceof PhotoGraphRefused ? "refused-limit" : "unexpected"
+  const authorized = try scanDeviceScreenshots(50, port, "PhotosAuthorized")
+  const unindexed = filterUnindexedAssetIds(["asset-1", "", "asset-2", "asset-2", "asset-3"], ["asset-1"])
+
+  try equal({
+    denied,
+    zeroLimit,
+    scanCalls: getScanCalls(),
+    newlyIndexed: authorized.newlyIndexed,
+    unindexed,
+  }, {
+    denied: "refused-denied",
+    zeroLimit: "refused-limit",
+    scanCalls: 1,
+    newlyIndexed: 2,
+    unindexed: ["asset-2", "asset-3"],
+  })
+})
+
+it.effect('Geofence candidate selection and arming never exceed the Apple 20-region platform limit (spec/nativePhotoGraph/index.md, "Monitored geofence regions never exceed the platform limit of 20")', effect () => {
+  const { port, getArmCalls } = createFakePhotoGraphPort(30)
+  const manyPlaces = Array.from({ length: 30 }, (_, idx) => samplePlace(idx + 1))
+
+  const cappedAtDefault = selectGeofenceCandidates(manyPlaces)
+  const cappedAbovePlatformLimit = selectGeofenceCandidates(manyPlaces, 50)
+  const armed = try armPhotoGraphGeofences(port, 50)
+
+  try equal({
+    maxGeofenceRegions,
+    defaultCount: cappedAtDefault.length,
+    platformCappedCount: cappedAbovePlatformLimit.length,
+    armedOk: armed.ok,
+    armedCount: armed.monitoredCount,
+    armCalls: getArmCalls(),
+  }, {
+    maxGeofenceRegions: 20,
+    defaultCount: 18,
+    platformCappedCount: 20,
+    armedOk: true,
+    armedCount: 20,
+    armCalls: 1,
+  })
+})
+
+it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadlines, ask actions, and memory context provider (spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits")', effect () => {
+  const { port } = createFakePhotoGraphPort(25)
+  const plugin = createPhotoGraphPlugin(port)
+  const search = plugin.actions?.find((action) => action.name === "PHOTO_GRAPH_SEARCH")
+  const savedPlaces = plugin.actions?.find((action) => action.name === "PHOTO_GRAPH_SAVED_PLACES")
+  const deadlines = plugin.actions?.find((action) => action.name === "PHOTO_GRAPH_UPCOMING_DEADLINES")
+  const ask = plugin.actions?.find((action) => action.name === "PHOTO_GRAPH_ASK")
+  const provider = plugin.providers?.[0]
+
+  const searchRes = try tryPromise(() => search!.handler(runtime, message, state, { parameters: { query: "zara" } }))
+  const placesRes = try tryPromise(() => savedPlaces!.handler(runtime, message, state, { parameters: { geofenceCap: 25 } }))
+  const deadlinesRes = try tryPromise(() => deadlines!.handler(runtime, message, state, { parameters: { withinDays: 30 } }))
+  const askRes = try tryPromise(() => ask!.handler(runtime, message, state, { parameters: { question: "Any return windows closing soon?" } }))
+  const emptyAskRes = try tryPromise(() => ask!.handler(runtime, message, state, { parameters: { question: "   " } }))
+  const context = try tryPromise(() => provider!.get(runtime, message, state))
+
+  try equal({
+    searchSuccess: searchRes?.success,
+    searchCount: searchRes?.data?.count,
+    placesSuccess: placesRes?.success,
+    placesCappedCount: placesRes?.data?.count,
+    deadlinesSuccess: deadlinesRes?.success,
+    deadlinesCount: deadlinesRes?.data?.count,
+    askSuccess: askRes?.success,
+    askMentionsZara: askRes?.text?.includes("Zara"),
+    emptyAskSuccess: emptyAskRes?.success,
+    emptyAskCode: emptyAskRes?.data?.code,
+    providerAvailable: context.values?.photoGraphAvailable,
+    providerSavedPlaces: context.values?.savedPlacesCount,
+    providerDeadlines: context.values?.upcomingDeadlinesCount,
+  }, {
+    searchSuccess: true,
+    searchCount: 1,
+    placesSuccess: true,
+    placesCappedCount: 20,
+    deadlinesSuccess: true,
+    deadlinesCount: 1,
+    askSuccess: true,
+    askMentionsZara: true,
+    emptyAskSuccess: false,
+    emptyAskCode: "PHOTO_GRAPH_REFUSED",
+    providerAvailable: true,
+    providerSavedPlaces: 25,
+    providerDeadlines: 1,
+  })
+})
