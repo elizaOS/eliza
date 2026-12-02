@@ -1,8 +1,7 @@
 // spec/maps/screen/index.md, "While Maps is in front the agent is told what it shows, a place, a route or a search, by a handle that names it on this phone only"; spec/maps/screen/index.md, "The agent may ask to read the place on the card, which is put to the owner once its last read has ended"; spec/maps/screen/index.md, "Approving hands the agent the place shown, as a read sent once under its question's number, or starts guidance on the route shown"; spec/maps/screen/index.md, "The agent is told how its read ended: delivered, refused, or unknown when no answer can be trusted"
 import { NOT_DISPATCHED, type DeviceOperation, type OperationResultOf, readResult } from "@elizaos/agent"
 import * as Screen from "../../gen/maps__screen.effect.vibe"
-import { readable, shown } from "../../gen/maps__screen.effect.vibe"
-import type { Maps as State } from "../../gen/maps__screen.effect.vibe"
+import { readable, shownForAgent, type ChosenWay, type Maps as State } from "../../gen/maps__screen.effect.vibe"
 import { Atlas, type AtlasStore } from "./atlas.vibe"
 import { degreesOf } from "./geometry.vibe"
 import { MapsScreenHost } from "./host.vibe"
@@ -24,15 +23,18 @@ export interface MapsSelected {
 
 const refused = { kind: "refused", code: NOT_DISPATCHED } as const
 
-function shareableRoute(state: State, store: AtlasStore) {
-  const way = store.way(state.trip.route, state.chosen)
-  return way !== undefined && way.mode !== "transit" && (way.origin === "SomePlace" || way.origin === "Coordinates") ? way : undefined
+function routeOf(state: State, store: AtlasStore) {
+  const ticket = state.trip.route
+  const choice = state.chosen
+  const way = store.way(ticket, choice)
+  const observation: ChosenWay = way === undefined ? { tag: "NoWay" } : { tag: "ObservedWay", ticket, choice, origin: way.origin, transit: way.mode === "transit" }
+  return { way, observation }
 }
 
 export function selectedOf(state: State, inFront: boolean, store: AtlasStore): MapsSelected | undefined {
-  const what = shown(state, inFront)
+  const what = shownForAgent(state, inFront, routeOf(state, store).observation)
   if (!readable(what)) return undefined
-  const kind = what === "ShowsRoute" && shareableRoute(state, store) !== undefined ? "map-route" : "map-place"
+  const kind = what === "ShowsRoute" ? "map-route" : "map-place"
   return { kind, id: store.handleOf(state.place), revision: String(state.review.revision) }
 }
 
@@ -61,8 +63,8 @@ function readOf(state: State, place: number, operation: MapsReadSelected, store:
     const label = (state.saved.find((entry) => entry.place === place)?.name ?? spot.name).trim().slice(0, 300)
     return readResult<"maps_read_selected">(operation, { kind: "maps_read_selected", version: 1, target: operation.target, fields: { kind: "map-place", ...provider, label, coordinate: point(spot.at) } })
   }
-  const way = shareableRoute(state, store)
-  if (way === undefined) return undefined
+  const { way, observation } = routeOf(state, store)
+  if (way === undefined || shownForAgent(state, true, observation) !== "ShowsRoute") return undefined
   const from = way.line[0]
   const to = way.line.at(-1)
   if (from === undefined || to === undefined) return undefined
