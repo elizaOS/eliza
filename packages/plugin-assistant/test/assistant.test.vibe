@@ -490,6 +490,13 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
     const answered = try changeGoal({ op: "checkin", target: "Run a 10k", progress: "on_track", note: "ran 5k" }, "g5")
     const [goal] = try listGoals()
     try equal([answered.success, goal?.goal.reviewState, goal?.record.log.map(({ note }) => note)], [true, "OnTrack", ["ran 5k"]])
+    try changeGoal({ op: "create", title: "Meditate", cadence: "daily" }, "g5b")
+    const meditateMorning = rowsOf(seen, goalCheckinKind).find((row) => row.metadata.goalTitle === "Meditate" && row.metadata.slot === 1)
+    if (meditateMorning !== undefined) seen.tasks.set(meditateMorning.taskId, { ...meditateMorning, status: "Dismissed" })
+    try changeGoal({ op: "update", target: "Meditate", status: "paused" }, "g5c")
+    try changeGoal({ op: "update", target: "Meditate", status: "active" }, "g5d")
+    try equal(rowsOf(seen, goalCheckinKind).filter((row) => row.metadata.goalTitle === "Meditate" && row.status === "Scheduled").map((row) => row.metadata.slot), [2])
+    try changeGoal({ op: "delete", target: "Meditate" }, "g5e")
     const saved = [
       try changeGoal({ op: "create", title: "Run a half marathon", cadence: "none" }, "g6"),
       try changeGoal({ op: "create", title: "Run a marathon", cadence: "none" }, "g7"),

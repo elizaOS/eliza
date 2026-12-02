@@ -104,8 +104,23 @@ export effect function followGoalClock(zone: string, key: string) {
 
 type GoalEvent = Parameters<Machine.Shape["send"]>[0]
 
+effect function syncDismissedCheckins(record: GoalRecord, event: GoalEvent) {
+  const scheduler = try Scheduler
+  const machine = try Machine
+  let goal = try machine.get()
+  for (const slot of [1, 2, 3]) {
+    if (event.type === "dismissCheckin" && event.slot === slot) continue
+    const taskId = record.tasks[String(slot)]
+    if (taskId === undefined || !goal.liveSlots.includes(slot)) continue
+    const row = try scheduler.find(taskId)
+    if (row?.status === "Dismissed") goal = try machine.send({ type: "dismissCheckin", slot })
+  }
+  return goal
+}
+
 effect function stepGoal(record: GoalRecord, event: GoalEvent, key: string) {
   provide stored(stateKey(record.goalId)) {
+    try syncDismissedCheckins(record, event)
     const goal = try (try Machine).send(event)
     const kept = try reconcileTasks(record, goal, key)
     try keepRecord(kept)
