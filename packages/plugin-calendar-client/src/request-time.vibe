@@ -177,7 +177,7 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
   const text = normalized(value)
   const today = getZonedDateParts(now, timeZone)
   if (today === undefined) return undefined
-  const iso = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(text)
+  const iso = /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/.exec(text)
   if (iso !== null) {
     const date = { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
