@@ -163,12 +163,12 @@ public enum SafariNativeMessageRouter {
             ]
 
         case "claim_action", "finish_action":
-            guard let actions, let tab = payload["tab"] as? Int, tab >= 0,
+            guard let actions, let tab = payload["tab"] as? Int,
                   let instance = (payload["document"] as? String).flatMap(UUID.init(uuidString:)),
-                  let url = payload["url"] as? String else {
+                  let host = payload["host"] as? String, let digest = payload["urlDigest"] as? String,
+                  let document = SafariActionDocument(tab: tab, instance: instance, host: host, urlDigest: digest) else {
                 return ["ok": false, "error": "Missing Safari action document"]
             }
-            let document = SafariActionDocument(tab: tab, instance: instance, url: url)
             do {
                 if type == "claim_action" {
                     guard let offered = try actions.claim(document, policy: { SafariExtensionAccess.loadPolicy(in: actions.directory) }) else {

@@ -11,31 +11,49 @@ async function sendNative(payload) {
 async function actionMessage(message, sender) {
   const tab = sender.tab?.id;
   if (!Number.isSafeInteger(tab) || tab < 0 || sender.frameId !== 0 ||
-      typeof message.url !== "string" || typeof message.document !== "string") return { ok: false };
+      typeof message.document !== "string") return { ok: false };
 
-  const scope = { url: message.url, document: message.document, tab };
+  const claimant = { document: message.document, tab };
   if (message.type === "finish_action") {
+    const { host, urlDigest } = message.scope ?? {};
+    if (typeof host !== "string" || typeof urlDigest !== "string" || !/^[a-f0-9]{64}$/.test(urlDigest)) {
+      return { ok: false };
+    }
     return sendNative({
-      type: "finish_action", ...scope, id: message.id, claim: message.claim, outcome: message.outcome
+      type: "finish_action", ...claimant, host, urlDigest, id: message.id, claim: message.claim, outcome: message.outcome
     });
   }
-  if (sender.url !== scope.url) return { ok: false };
+  if (typeof sender.url !== "string" || sender.url !== message.url) return { ok: false };
+
+  let scope;
+  try {
+    const address = new URL(sender.url);
+    if (address.protocol !== "https:" || address.username || address.password || !address.hostname) return { ok: false };
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(address.href));
+    scope = {
+      host: address.hostname,
+      urlDigest: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
+    };
+  } catch {
+    return { ok: false };
+  }
 
   async function inFront() {
     try {
       const [active] = await ext.tabs.query({ active: true, lastFocusedWindow: true });
-      return active?.id === tab && active.url === scope.url;
+      return active?.id === tab && active.url === sender.url;
     } catch {
       return false;
     }
   }
 
   if (!(await inFront())) return { ok: false };
-  const reply = await sendNative({ type: "claim_action", ...scope });
-  if (reply?.ok !== true || !reply.action || await inFront()) return reply;
+  const reply = await sendNative({ type: "claim_action", ...claimant, ...scope });
+  if (reply?.ok !== true || !reply.action) return reply;
+  if (await inFront()) return { ...reply, scope };
 
   const { id, claim } = reply.action;
-  await sendNative({ type: "finish_action", ...scope, id, claim, outcome: "refused" });
+  await sendNative({ type: "finish_action", ...claimant, ...scope, id, claim, outcome: "refused" });
   return { ok: false };
 }
 

@@ -7,14 +7,15 @@ enum SafariActionOutcome: String, Codable, Sendable {
 }
 
 struct SafariActionDocument: Sendable {
-    let tab: Int
-    let instance: UUID
-    let url: String
+    let host: String
+    let identity: SafariActionClaim.Document
 
-    var host: String? { SafariActionJournal.webHost(url) }
-
-    var identity: SafariActionClaim.Document {
-        .init(tab: tab, instance: instance, urlDigest: SafariActionJournal.digest(Data(url.utf8)))
+    init?(tab: Int, instance: UUID, host: String, urlDigest: String) {
+        guard tab >= 0, host.utf8.count <= 253, SafariActionJournal.webHost("https://\(host)/") == host,
+              urlDigest.utf8.count == 64,
+              urlDigest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        self.host = host
+        identity = .init(tab: tab, instance: instance, urlDigest: urlDigest)
     }
 }
 
@@ -109,10 +110,10 @@ struct SafariActionJournal: Sendable {
 
     func claim(_ document: SafariActionDocument, policy: () -> SafariAllowlistPolicy?) throws -> Dispatch? {
         try transaction { entries in
-            guard let host = document.host, let policy = policy(), policy.isAllowed(host) else { return nil }
+            guard let policy = policy(), policy.isAllowed(document.host) else { return nil }
             for entry in entries.values.sorted(by: { $0.createdAt < $1.createdAt }) {
                 guard case .approved(let request) = entry.phase,
-                      policy.host(host, isWithin: request.targetDomain),
+                      policy.host(document.host, isWithin: request.targetDomain),
                       Self.permitted(request, policy: policy) else { continue }
                 let claim = SafariActionClaim(id: UUID(), document: document.identity)
                 entries[entry.id]?.phase = .claimed(claim)

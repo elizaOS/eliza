@@ -93,7 +93,10 @@ final class SafariAllowlistPolicyTests: XCTestCase {
                                            reason: "Synthetic click", approvedByOwner: true)
         let oldQueue = directory.appendingPathComponent("safari_action_queue.json")
         try JSONEncoder().encode([original]).write(to: oldQueue)
-        let page = SafariActionDocument(tab: 7, instance: UUID(), url: "https://allowed.test/current")
+        let digest = String(repeating: "a", count: 64)
+        let page = try XCTUnwrap(SafariActionDocument(tab: 7, instance: UUID(), host: "allowed.test", urlDigest: digest))
+        XCTAssertNil(SafariActionDocument(tab: 7, instance: UUID(), host: "allowed.test/path", urlDigest: digest))
+        XCTAssertNil(SafariActionDocument(tab: 7, instance: UUID(), host: "allowed.test", urlDigest: "short"))
         let pending = try XCTUnwrap(journal.entries().first?.request)
         XCTAssertFalse(pending.approvedByOwner)
         XCTAssertNil(try journal.claim(page, policy: { policy }))
@@ -105,10 +108,10 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         XCTAssertThrowsError(try journal.approve(changed, policy: policy))
         try journal.approve(pending, policy: policy)
 
-        let blocked = SafariActionDocument(tab: 8, instance: UUID(), url: "https://blocked.test/fixture")
+        let blocked = try XCTUnwrap(SafariActionDocument(tab: 8, instance: UUID(), host: "blocked.test", urlDigest: digest))
         XCTAssertNil(try journal.claim(blocked, policy: { policy }))
         XCTAssertNil(try journal.claim(page, policy: { nil }))
-        let contenders = [page, SafariActionDocument(tab: 9, instance: UUID(), url: page.url)]
+        let contenders = [page, try XCTUnwrap(SafariActionDocument(tab: 9, instance: UUID(), host: page.host, urlDigest: digest))]
         let winners = try await withThrowingTaskGroup(of: SafariActionJournal.Dispatch?.self) { group in
             for contender in contenders {
                 group.addTask { try SafariActionJournal(directory: directory).claim(contender, policy: { policy }) }
@@ -121,8 +124,8 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         }
         XCTAssertEqual(winners.count, 1)
         let dispatch = try XCTUnwrap(winners.first)
-        let owner = try XCTUnwrap(contenders.first { $0.instance == dispatch.claim.document.instance })
-        let other = try XCTUnwrap(contenders.first { $0.instance != owner.instance })
+        let owner = try XCTUnwrap(contenders.first { $0.identity.instance == dispatch.claim.document.instance })
+        let other = try XCTUnwrap(contenders.first { $0.identity.instance != owner.identity.instance })
         XCTAssertEqual(dispatch.request, pending)
 
         let reopened = SafariActionJournal(directory: directory)
@@ -130,6 +133,9 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         XCTAssertNil(try reopened.entries().first?.request)
         XCTAssertNil(try reopened.claim(owner, policy: { policy }))
         XCTAssertThrowsError(try reopened.finish(id: original.id, claim: dispatch.claim.id, document: other, outcome: .dispatched))
+        let wrongDigest = try XCTUnwrap(SafariActionDocument(tab: owner.identity.tab, instance: owner.identity.instance,
+                                                            host: owner.host, urlDigest: String(repeating: "b", count: 64)))
+        XCTAssertThrowsError(try reopened.finish(id: original.id, claim: dispatch.claim.id, document: wrongDigest, outcome: .dispatched))
         try reopened.finish(id: original.id, claim: dispatch.claim.id, document: owner, outcome: .unknown)
         try reopened.finish(id: original.id, claim: dispatch.claim.id, document: owner, outcome: .unknown)
         XCTAssertThrowsError(try reopened.finish(id: original.id, claim: dispatch.claim.id, document: owner, outcome: .dispatched))

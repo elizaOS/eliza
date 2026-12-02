@@ -92,27 +92,74 @@
     }
   }
 
-  async function runApprovedActions() {
+  async function runApprovedActions(instance, url, current) {
+    while (current()) {
+      const reply = await ext.runtime.sendMessage({ type: "claim_action", url, document: instance });
+      if (reply?.ok !== true || !reply.action || !reply.scope) return;
+      const action = reply.action;
+      const outcome = current() ? dispatchAction(action, current) : "refused";
+      const receipt = await ext.runtime.sendMessage({
+        type: "finish_action", scope: reply.scope, document: instance, id: action.id, claim: action.claim, outcome
+      });
+      if (receipt?.ok !== true || outcome !== "dispatched" || action.kind === "navigate") return;
+    }
+  }
+
+  function watchApprovedActions() {
     const instance = globalThis.crypto?.randomUUID?.();
     if (!instance) return;
-    const url = location.href;
     let live = true;
-    const retire = () => { live = false; };
-    const current = () => live && location.href === url && document.visibilityState === "visible" && document.hasFocus();
-    window.addEventListener("pagehide", retire, { once: true });
+    let foreground = false;
+    let generation = 0;
+    let queued = false;
+    let running = false;
+    const visible = () => live && document.visibilityState === "visible" && document.hasFocus();
+
+    async function drain() {
+      if (running) return;
+      running = true;
+      try {
+        while (queued && foreground) {
+          queued = false;
+          const url = location.href;
+          const ticket = generation;
+          const current = () => ticket === generation && visible() && location.href === url;
+          await runApprovedActions(instance, url, current).catch(() => {});
+        }
+      } finally {
+        running = false;
+      }
+    }
+
+    function update(next = visible()) {
+      if (foreground === next) return;
+      foreground = next;
+      generation++;
+      queued = next;
+      if (next) void drain();
+    }
+
+    window.addEventListener("focus", () => update());
+    window.addEventListener("blur", () => update(false));
+    document.addEventListener("visibilitychange", () => update());
+    window.addEventListener("pagehide", () => { live = false; update(false); });
+    window.addEventListener("pageshow", () => { live = true; update(); });
+    update();
+  }
+
+  async function boot() {
     try {
-      while (current()) {
-        const reply = await ext.runtime.sendMessage({ type: "claim_action", url, document: instance });
-        if (reply?.ok !== true || !reply.action) return;
-        const action = reply.action;
-        const outcome = current() ? dispatchAction(action, current) : "refused";
-        const receipt = await ext.runtime.sendMessage({
-          type: "finish_action", url, document: instance, id: action.id, claim: action.claim, outcome
-        });
-        if (receipt?.ok !== true || outcome !== "dispatched" || action.kind === "navigate") return;
+      const capture = await captureSnapshot("passive");
+      if (!capture) return;
+      const { status, snapshot } = capture;
+      if (status?.overlayPillEnabled !== false) {
+        mountFloatingPill();
+      }
+      if (snapshot) {
+        await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snapshot });
       }
     } finally {
-      window.removeEventListener("pagehide", retire);
+      watchApprovedActions();
     }
   }
 
@@ -197,19 +244,6 @@
       return true;
     }
   });
-
-  async function boot() {
-    const capture = await captureSnapshot("passive");
-    if (!capture) return;
-    const { status, snapshot } = capture;
-    if (status?.overlayPillEnabled !== false) {
-      mountFloatingPill();
-    }
-    if (snapshot) {
-      await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snapshot });
-    }
-    await runApprovedActions();
-  }
 
   boot().catch(() => {});
 })();
