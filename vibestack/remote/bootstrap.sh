@@ -4,6 +4,7 @@
 # Dafny (x86_64), a user systemd manager, and the laptop's home directory path
 # so worktrees live at the same absolute path on both machines.
 #   bash bootstrap.sh <node-version> <laptop-home>
+#   bash bootstrap.sh node <node-version> <directory>   one more Node, for a project that pins its own
 set -euo pipefail
 umask 022
 LOCAL_BIN="$HOME/.local/bin"
@@ -11,10 +12,39 @@ export PATH="$HOME/.vibestack/node/bin:$LOCAL_BIN:$PATH"
 note() { printf '\033[2m[remote] box: %s\033[0m\n' "$*" >&2; }
 die() { printf '[remote] box: %s\n' "$*" >&2; exit 2; }
 
+# --------------------------------------------------------------------- node
+# install_node <vX.Y.Z> <dir>: that exact Node, with pnpm, at <dir>. Built
+# beside <dir> on its device and renamed into place, so <dir> is whole
+# whenever it exists, whatever stops this script.
+install_node() {
+  local want="$1" dir="$2" arch stage
+  [[ "$want" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ -n "$dir" ] || die "usage: bootstrap.sh node <vX.Y.Z> <directory>"
+  if [ "$("$dir/bin/node" -v 2>/dev/null || true)" = "$want" ] && [ -x "$dir/bin/pnpm" ]; then return 0; fi
+  case "$(uname -m)" in x86_64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) die "unsupported arch $(uname -m)" ;; esac
+  note "installing node $want ($arch)"
+  mkdir -p "$(dirname "$dir")"
+  # What an install that was cut off left behind.
+  find "$(dirname "$dir")" -maxdepth 1 -name "$(basename "$dir").part-*" -mmin +60 -exec rm -rf {} +
+  stage="$(mktemp -d "$dir.part-XXXXXX")"
+  (
+    trap 'rm -rf "$stage" "$stage.old"' EXIT
+    chmod 755 "$stage"
+    curl -fsSL "https://nodejs.org/dist/$want/node-$want-linux-$arch.tar.xz" | tar -xJ -C "$stage" --strip-components 1
+    # npm starts through `env node`, and installs into the prefix of the Node
+    # it finds. Node 25+ no longer bundles corepack; pnpm 10 switches itself
+    # to the version a project's packageManager field pins.
+    PATH="$stage/bin:$PATH" npm install -g --silent pnpm@10 >&2
+    [ "$("$stage/bin/node" -v)" = "$want" ] || die "node $want does not run"
+    PATH="$stage/bin:$PATH" pnpm -v >/dev/null || die "pnpm does not run on node $want"
+    if [ -e "$dir" ]; then mv "$dir" "$stage.old"; fi
+    mv "$stage" "$dir"
+  )
+}
+
 # ---------------------------------------------------------------- bootstrap
 # bootstrap <node-version>: install the shared toolchain once per box.
 cmd_bootstrap() {
-  local want="$1" laptop_home="${2:-}" have="" arch
+  local want="$1" laptop_home="${2:-}" have=""
   [[ "$want" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid node version: $want"
   mkdir -p "$LOCAL_BIN" "$HOME/.vibestack"
   # Required to run anything, then optional: Java for Apalache (quint verify) and
@@ -48,23 +78,28 @@ cmd_bootstrap() {
       note "skipping ${optional[*]}: no apt-get with passwordless sudo"
     fi
   fi
-  if [ -x "$HOME/.vibestack/node/bin/node" ]; then have="$("$HOME/.vibestack/node/bin/node" -v)"; fi
-  # Same major as the laptop is enough: following every patch release would
-  # reinstall Node and pnpm, and so every box's node_modules, after each update.
-  if [ "${have%%.*}" != "${want%%.*}" ]; then
-    case "$(uname -m)" in x86_64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) die "unsupported arch $(uname -m)" ;; esac
-    note "installing node $want ($arch)"
-    local tmp; tmp="$(mktemp -d)"
-    curl -fsSL "https://nodejs.org/dist/$want/node-$want-linux-$arch.tar.xz" | tar -xJ -C "$tmp"
-    rm -rf "$HOME/.vibestack/node" && mv "$tmp/node-$want-linux-$arch" "$HOME/.vibestack/node" && rm -rf "$tmp"
+  # Each exact version lives in its own directory, ~/.vibestack/node-<version>;
+  # ~/.vibestack/node links to the one the agent runs on. A directory left by
+  # an older bootstrap moves beside the others and the link follows it at
+  # once, so a command running on this box keeps its Node; the link turns to
+  # the wanted version only when that is whole, pnpm included.
+  local root="$HOME/.vibestack"
+  if [ -d "$root/node" ] && ! [ -L "$root/node" ]; then
+    have="$("$root/node/bin/node" -v 2>/dev/null || true)"
+    if [[ "$have" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      if [ -e "$root/node-${have#v}" ]; then mv "$root/node" "$root/node.replaced-$$"; else mv "$root/node" "$root/node-${have#v}"; fi
+      ln -s "node-${have#v}" "$root/node"
+      rm -rf "$root/node.replaced-$$"
+    else
+      rm -rf "$root/node"
+    fi
   fi
-  # Node 25+ no longer bundles corepack. pnpm 10 switches itself to the
-  # version a project's packageManager field pins.
-  if ! [ -x "$HOME/.vibestack/node/bin/pnpm" ]; then
-    note "installing pnpm"
-    "$HOME/.vibestack/node/bin/npm" install -g --silent pnpm@10 >&2
+  install_node "$want" "$root/node-${want#v}"
+  if [ "$(readlink "$root/node" 2>/dev/null || true)" != "node-${want#v}" ]; then
+    ln -s "node-${want#v}" "$root/node.next-$$"
+    mv -T "$root/node.next-$$" "$root/node" 2>/dev/null || { rm -f "$root/node.next-$$"; ln -sfn "node-${want#v}" "$root/node"; }
   fi
-  # Nor corepack, which `corepack pnpm@<version>` needs on plain SSH boxes. Its
+  # Node 25+ ships no corepack, which `corepack pnpm@<version>` needs on plain SSH boxes. Its
   # package also ships a pnpm bin, so it gets its own prefix and only
   # `corepack` is linked, leaving pnpm 10 in place.
   if ! [ -x "$LOCAL_BIN/corepack" ]; then
@@ -87,5 +122,8 @@ cmd_bootstrap() {
   echo ok
 }
 
-cmd_bootstrap "$@"
+case "${1:-}" in
+  node) install_node "${2:-}" "${3:-}" ;;
+  *) cmd_bootstrap "$@" ;;
+esac
 

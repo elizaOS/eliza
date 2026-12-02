@@ -17,6 +17,7 @@ module node {
   import { surfacesFamily } from "../src/device-actions/proposal/families/surfaces.vibe"
   import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
   import type { MessageAvailability } from "../src/device-actions/proposal/family.vibe"
+  import { enrolledAs } from "../src/device-actions/device-owner.auth.vibe"
   import { openRequest } from "../src/device-actions/store.vibe"
   import { requestFault, text, toolCalls, type CloudFake, type Completion } from "./support/cloud-fake.ts"
   import { deviceClient, type DeviceClient } from "./support/device.ts"
@@ -86,7 +87,7 @@ module node {
     const kept = await Effect.runPromise(openRequest(runtime.adapter, proposalId))
     if (kept === undefined) throw new Error("The device request is gone")
     const state = await Effect.runPromise(kept.machine.get())
-    return lapseFirst ? (await Effect.runPromise(kept.machine.send({ type: "elapse", elapsed: 660_000 }, state.session.owner))).phase.tag : state.phase.tag
+    return lapseFirst ? (await Effect.runPromise(kept.machine.send({ type: "elapse", elapsed: 660_000 }, enrolledAs(state.enrollment)))).phase.tag : state.phase.tag
   }
 
   function completions(cloud: CloudFake): Completion[] {

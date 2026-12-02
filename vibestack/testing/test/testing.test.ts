@@ -389,6 +389,25 @@ it.effect("uses the selected profile", () => Effect.gen(function* () {
     expect(rerun.said).toContain("Shrunk input: -1");
   });
 
+  it("runs the built JavaScript of a workspace dependency as Node loads it, and transforms the package's own code", async () => {
+    const dir = fixture("built-dependency"), kit = `${dir}-kit`;
+    fs.rmSync(kit, { recursive: true, force: true });
+    for (const [file, text] of [
+      [path.join(kit, "package.json"), '{"name":"kit","type":"module","exports":"./dist/index.js"}'],
+      [path.join(kit, "dist/index.js"), "export const transformed = import.meta.env !== undefined;\n"],
+      [path.join(dir, "package.json"), '{"type":"module","dependencies":{"kit":"workspace:*"}}'],
+      [path.join(dir, "test/kit.test.ts"), 'import { expect, it } from "vitest";\nimport { transformed } from "kit";\nit("kit", () => expect([transformed, import.meta.env !== undefined]).toEqual([false, true]));\n'],
+    ]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    }
+    fs.mkdirSync(path.join(dir, "node_modules"));
+    fs.symlinkSync(kit, path.join(dir, "node_modules/kit"), "dir");
+    const run = await vitest(dir);
+    expect(run.status, run.said).toBe(0);
+    expect(run.said).toMatch(/Tests {2}15 passed \(15\)/);
+  }, 120_000);
+
   it("does not record a passing receipt for positional file filters or unmatched filters", async () => {
     const dir = fixture("positional-filter");
     const receipt = testReceipt(dir);

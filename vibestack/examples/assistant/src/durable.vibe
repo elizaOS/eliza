@@ -2,6 +2,7 @@
 // (spec/assistant.md, "Story: Survive a restart").
 import { apply, decodeState, initial, Machine, machineOver, NotAState } from "../gen/assistant.effect.vibe"
 import type * as T from "../gen/assistant.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 /**
  * A Machine kept in `file`: a missing file starts from `initial`, one that holds no state fails with `NotAState`.
@@ -36,7 +37,7 @@ export effect function opened(file: string) {
       ? initial
       : try mapError(flatMap(Effect.try(() => JSON.parse(text)), decodeState), () => new NotAState({ input: "saved assistant state" }))
   }
-  try save((try apply(try load(), { type: "restart" }, "World")).state)
+  try save((try apply(try load(), { type: "restart" }, sentBy("World"))).state)
   return try machineOver(load, (next) => orDie(save(next)))
 }
 

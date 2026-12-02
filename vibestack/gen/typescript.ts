@@ -7,7 +7,7 @@ import type { Json, Types } from "./types.ts";
 /** The names a module defines beside the spec's, and the locals of what it defines (TAKEN in gen.ts). */
 export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseSender", "initialHolds", "current", "event", "raw"];
 /** Prefixes reserved for the helpers a module may carry for itself, each named `<helper>_<module>`, and for local bindings. */
-export const HELPERS = ["quotient", "remainder", "exact", "equal", "nth", "get", "lookup\\d+", "typed\\d+", "snapshot", "local"];
+export const HELPERS = ["quotient", "remainder", "exact", "equal", "nth", "get", "lookup\\d+", "typed\\d+", "snapshot", "adapter", "local"];
 
 export interface Source {
   /** The line that opens the file, and one import line per spec this one imports. */
@@ -27,6 +27,8 @@ export interface Source {
 
 export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, local: L, source }: Source, roles: Roles, types: Types, print: Printer, helper: (which: string) => string): string {
   const { tsType, declaration, parsers } = types;
+  // The module Node runs marks its sets, for the Schemas read off it (gen/vibe.ts); the prover's is spelled as it was.
+  const carriedType = print.proof ? tsType : types.declared;
   const { transitions, always, steps, laws, opaques, sender, output, refines } = roles;
   const state = roles.stateType && tsType(roles.stateType);
   // Where some transition has output, `step` returns it beside the state, and a transition without output outputs nothing.
@@ -44,12 +46,12 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   // Who sent an event is never part of it: the program passes it to `enabled` and `step` from what it trusts.
   const carried = (t: Transition) => t.params.filter((p) => p.name !== SENDER);
   const by = sender ? `, ${SENDER}: ${tsType(sender)}` : "";
-  const out: string[] = [...header, ``, ...typedefs.map((d) => doc(d.name) + declaration(d))];
+  const out: string[] = [...header, ``, ...typedefs.map((d) => doc(d.name) + declaration(d, !print.proof))];
   if (state) out.push(
     ``,
     `/** One variant per transition in the spec${sender ? `, without \`${SENDER}\`: who sent it is passed beside it` : ""}. */`,
     `export type ${L("Event")} =`,
-    ...transitions.map((t) => `  | { type: ${JSON.stringify(t.name)}${carried(t).map((p) => `; ${p.name}: ${tsType(p.type)}`).join("")} }`).map((l, i, all) => (i === all.length - 1 ? l + ";" : l)),
+    ...transitions.map((t) => `  | { type: ${JSON.stringify(t.name)}${carried(t).map((p) => `; ${p.name}: ${carriedType(p.type)}`).join("")} }`).map((l, i, all) => (i === all.length - 1 ? l + ";" : l)),
   );
   // The program gives each opaque function, and replay the table a trace chose (simulate.ts, `standIn`). The proof
   // knows one only by its type and the laws assumed of it: LemmaScript declares an extern without its body.

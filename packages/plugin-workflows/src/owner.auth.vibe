@@ -1,0 +1,6 @@
+// spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export function workflowOwner(agentId: string): Sender<string> {
+  return authenticated(agentId)
+}

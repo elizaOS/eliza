@@ -1,6 +1,7 @@
 // boat.dev: one sandbox per worktree, created from the repository's template
-// snapshot when there is one, stopped by boat's own TTL when idle and resumed
-// on the next command. Wraps the `boat` CLI, which owns login and keys.
+// snapshot when there is one, kept on by its own jobs (`boat extend self`),
+// stopped by boat's TTL once idle and resumed on the next command. Wraps the
+// `boat` CLI, which owns login and keys.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -143,8 +144,8 @@ export function addressOf(info: unknown): { host: string; port: number | null } 
 }
 
 export function boatProvider(name: string, config: Extract<ProviderConfig, { kind: "boat" }>): Provider {
-  // Short by default for cost: keepAlive renews at a third of it while runs last.
-  const ttlSeconds = Math.round((config.idleMinutes ?? 10) * 60);
+  // Counted from the end of the last run: the box's jobs renew it (stayOn), and keepAlive from here, at a third of it.
+  const ttlSeconds = Math.round((config.idleMinutes ?? 30) * 60);
   const knownHosts = path.join(ensureDir(cacheDir()), "boat_known_hosts");
   const targetOf = (sandbox: Sandbox): SshTarget => ({
     host: sandbox.host ?? "", port: sandbox.port, user: "user", identityFile: KEY,
@@ -259,6 +260,7 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
       await sshControl(failed.ssh, "exit");
       return withLocalLock(`boat-${want.worktree.key}`, async () => boxOf(await wake(want, failed.name)));
     },
+    stayOn: () => ({ argv: ["boat", "extend", "self", "--ttl", String(ttlSeconds)], everyMs: ttlMs / 3, idleMs: ttlMs }),
     /** boat's TTL counts from the last start or extend, not from idleness: renew it while runs last. */
     async keepAlive(box, want) {
       const known = readState<Sandbox>("boat", want.worktree.key);

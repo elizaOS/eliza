@@ -2,6 +2,7 @@
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type Provider, type ProviderResult } from "@elizaos/core"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
 import { canRunRead, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, type Effect as AgentEffect, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
+import * as From from "../senders.auth.vibe"
 import type { TelegramAccount, TelegramAccountRefused } from "./service.vibe"
 
 export const telegramListChatsActionName = "TELEGRAM_LIST_CHATS"
@@ -61,7 +62,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
   }
 
   try account.onSession(effect (signedIn) => {
-    agent.send({ type: "sessionChanged", signedIn }, "Agent") catch () => undefined
+    agent.send({ type: "sessionChanged", signedIn }, From.agent) catch () => undefined
     try shade()
   })
 
@@ -83,10 +84,10 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
         case "SendText": {
           const observed: { message?: number } = {}
           const sent = account.send(effect.chat, effect.text, `telegram-proposal:${effect.id}`, 0, (message) => { observed.message = message }) catch () => ({ outcome: "unknown" as const })
-          const answer = agent.send({ type: "answered", id: effect.id, ok: sent.outcome === "delivered", known: sent.outcome !== "unknown" }, "Network") catch () => undefined
+          const answer = agent.send({ type: "answered", id: effect.id, ok: sent.outcome === "delivered", known: sent.outcome !== "unknown" }, From.network) catch () => undefined
           if (answer !== undefined) last = try carry(answer.out)
           if (answer !== undefined && sent.outcome === "unknown") {
-            const back = agent.send({ type: "readBackSend" }, "Agent") catch () => undefined
+            const back = agent.send({ type: "readBackSend" }, From.agent) catch () => undefined
             if (back !== undefined) last = try carry(back.out, observed.message === undefined ? undefined : { proposal: effect.id, message: observed.message })
           }
           break
@@ -95,7 +96,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
           const evidence = receipt?.proposal === effect.id
             ? { tag: "ExactSendReceipt" as const, message: receipt.message }
             : { tag: "NoExactSendReceipt" as const }
-          const answer = agent.send({ type: "readBackAnswered", ticket: effect.ticket, evidence }, "Network") catch () => undefined
+          const answer = agent.send({ type: "readBackAnswered", ticket: effect.ticket, evidence }, From.network) catch () => undefined
           if (answer !== undefined) last = try carry(answer.out)
           break
         }
@@ -119,7 +120,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
     effect propose(chat, text) {
       const target = try account.chat(chat)
       const id = try Ref.updateAndGet(nextId, (n) => n + 1)
-      const acted = (agent.send({ type: "propose", id, chat, text: text.trim(), postable: target?.canPost ?? true }, "Agent") catch effect () => {
+      const acted = (agent.send({ type: "propose", id, chat, text: text.trim(), postable: target?.canPost ?? true }, From.agent) catch effect () => {
         throw new ProposalRefused({
           status: 409,
           code: target !== undefined && !target.canPost ? "TELEGRAM_READ_ONLY_CHAT" : "TELEGRAM_PROPOSAL_REFUSED",
@@ -134,14 +135,14 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
       return shown
     },
     effect approve(id, revision) {
-      const acted = (agent.send({ type: "approve", id, revision }, "Owner") catch effect () => {
+      const acted = (agent.send({ type: "approve", id, revision }, From.owner) catch effect () => {
         throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
       })
       try shade()
       return { id, told: try carry(acted.out) }
     },
     effect decline(id) {
-      const acted = (agent.send({ type: "decline", id }, "Owner") catch effect () => {
+      const acted = (agent.send({ type: "decline", id }, From.owner) catch effect () => {
         throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
       })
       try shade()

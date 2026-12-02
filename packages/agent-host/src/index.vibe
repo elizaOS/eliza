@@ -30,6 +30,7 @@ export {
 export { deviceTurnFor, deviceTurnPort } from "./device-actions/proposal/turn.vibe"
 export { photosViewGuidance, shownPhoto, type ShownPhoto } from "./device-actions/photos-view.vibe"
 export { negotiatedOwnerTurn, type OwnerTurnFields } from "./device-actions/test-turn.vibe"
+export { deviceOwner } from "./device-actions/device-owner.auth.vibe"
 export {
   admitPayload, buildAgentBundle, BundleManifestUnreadable, BundleRefused, excludedPackages, fileAdmitted, fileExtension, modelWeightExtensions,
   payloadFile, ProfileGroups, readBundleManifest, residentLoadList,

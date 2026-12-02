@@ -27,6 +27,7 @@ import {
   suitableOpenAiEndpoint,
   type OpenAiAttempt,
   type OpenAiEndpoint,
+  type OpenAiRun,
 } from "../gen/openai.effect.vibe"
 import {
   getActionPlannerModel,
@@ -967,7 +968,7 @@ effect function executeTextRequest(
 
   provide machine() {
     const model = try Machine
-    let run = try model.send({
+    let run: OpenAiRun = try model.send({
       type: "beginOpenAi",
       primary: primaryTarget.specEndpoint,
       fallback: fallbackSpecEndpoint,

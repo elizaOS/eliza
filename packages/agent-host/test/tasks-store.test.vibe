@@ -13,9 +13,11 @@ module node {
   import { Redacted, Result } from "effect"
   import { createInteractiveTask, ElizaError, transitionInteractiveTask, type InteractiveTask, type TaskEvent, type TaskTransition } from "@elizaos/core"
   import { decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, storageKeySource, type TaskDatabaseOpener, type TaskRecord } from "../src/tasks/store.vibe"
+  import { launchAccount } from "../src/tasks/launch-owner.auth.vibe"
 
-  export const account = "owner-account"
   const owner = { agentId: "agent-1", actorId: "owner-1", connector: { source: "device", accountId: "device" } }
+  export const account = launchAccount({ ...owner, connector: { source: "device", accountId: "owner-account" } })
+  export const stranger = launchAccount({ ...owner, connector: { source: "device", accountId: "other-account" } })
 
   export function newKey(bytes = 32): string {
     return randomBytes(bytes).toString("base64")
@@ -140,7 +142,7 @@ module node {
 }
 
 import {
-  account, cancelled, closePermissions, decodes, exists, keyFor, laterBuild, leftUnderThisPid, newKey, openPermissions, replaceLock,
+  account, stranger, cancelled, closePermissions, decodes, exists, keyFor, laterBuild, leftUnderThisPid, newKey, openPermissions, replaceLock,
   stealingDatabase, storedIds, task, unknownOutcome,
 } from node
 
@@ -205,7 +207,7 @@ it.effect('Task storage opens only under verified custody and serves only authen
     slot: try outcome(reopened.create(try support("task", () => task("task-3")))),
     own: (try reopened.get("task-1"))?.task.id,
   }
-  const otherAccount = try outcome(reopened.open("other-account"))
+  const otherAccount = try outcome(reopened.open(stranger))
 
   try support("replace the writer lock", () => replaceLock(directory))
   const fenced = { status: try reopened.storageStatus(), read: try outcome(reopened.get("task-1")) }
@@ -261,7 +263,7 @@ it.effect('A record this build cannot read is held aside, keeps the slot until t
     current: try rejecting.current(),
     slot: try outcome(rejecting.create(try support("task", () => task("new")))),
     aside: (try rejecting.unreadable()).map(({ taskId, reason, releasedAt }) => ({ taskId, reason, releasedAt })),
-    stranger: try outcome(rejecting.acknowledgeUnreadable("other-account", "old")),
+    stranger: try outcome(rejecting.acknowledgeUnreadable(stranger, "old")),
   }
   try rejecting.close()
 

@@ -1,7 +1,8 @@
 // spec/agent/tasks/index.md, "Every task request comes from the launch account of a started host"; spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account"; spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"
-import { Service, logger, stringToUuid, type IAgentRuntime, type TaskOwner } from "@elizaos/core"
-import { ModuleRefused, type AgentModule, type ModuleContext, type ModuleFactory } from "../host/module.vibe"
-import { createTaskHost, modelOwner, type TaskHostHandle, type TaskHostOptions } from "./host.vibe"
+import { Service, logger, type IAgentRuntime, type TaskOwner } from "@elizaos/core"
+import { ModuleRefused, type AgentModule, type ModuleFactory } from "../host/module.vibe"
+import { createTaskHost, type TaskHostHandle, type TaskHostOptions } from "./host.vibe"
+import { modelOwner, taskOwner } from "./launch-owner.auth.vibe"
 import { bindTaskPresentation, type TaskPresentationPorts } from "./chat-task.vibe"
 import { taskRoutes } from "./routes.vibe"
 import { createTaskStore, storageKeySource } from "./store.vibe"
@@ -13,16 +14,6 @@ export type {
 export const tasksModuleName = "@elizaos/agent/tasks"
 export type { TaskPresentation, TaskPresentationPorts } from "./chat-task.vibe"
 export type TaskModulePorts = Pick<TaskHostOptions, "actuator" | "authorizer"> & { readonly presentation?: TaskPresentationPorts }
-
-function taskOwner(context: ModuleContext): TaskOwner | undefined {
-  const { account, callerRole } = context.launch
-  if (account === undefined || callerRole !== "owner") return undefined
-  return {
-    agentId: context.runtime.agentId,
-    actorId: context.ownerEntityId,
-    connector: { source: "device", accountId: stringToUuid(JSON.stringify(["task-account", account.organizationId, account.userId])) },
-  }
-}
 
 function taskService(host: TaskHostHandle, owner: TaskOwner | undefined, presentation: TaskPresentationPorts | undefined) {
   return class InteractiveTaskService extends Service {

@@ -19,7 +19,11 @@ export interface CacheEnvironment {
   CACHE_BUCKET: CacheBucket;
   CACHE_READ_TOKEN: string;
   CACHE_WRITE_TOKEN: string;
+  /** Optional: boxes write only under box/ and read box/ before the main namespace. A value that is not a token, or is one of the other two, grants nothing. */
+  CACHE_BOX_TOKEN?: string;
 }
+
+type Role = "read" | "write" | "box";
 
 declare const FixedLengthStream: {
   new(length: number): { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> };
@@ -38,10 +42,19 @@ class RequestError extends Error {
 }
 
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
-const keyOf = (hash: string) => {
+const keyOf = (hash: string, namespace = "") => {
   if (!HASH.test(hash)) throw new RequestError(400, "Invalid artifact hash");
-  return PREFIX + hash.toLowerCase();
+  return PREFIX + namespace + hash.toLowerCase();
 };
+/** Where a role looks for an artifact, in order; a role writes only to the first. */
+const keysOf = (hash: string, role: Role) => role === "box" ? [keyOf(hash, "box/"), keyOf(hash)] : [keyOf(hash)];
+async function first<T>(keys: readonly string[], look: (key: string) => Promise<T | null>): Promise<T | null> {
+  for (const key of keys) {
+    const found = await look(key);
+    if (found) return found;
+  }
+  return null;
+}
 const equal = (left: ArrayBuffer, right: ArrayBuffer) => {
   const a = new Uint8Array(left), b = new Uint8Array(right);
   let difference = 0;
@@ -67,19 +80,22 @@ function digestToken(value: string, cacheable = false): Promise<ArrayBuffer> {
   return promise;
 }
 
-async function authorize(request: Request, env: CacheEnvironment): Promise<"read" | "write"> {
+async function authorize(request: Request, env: CacheEnvironment): Promise<Role> {
   if (!TOKEN.test(env.CACHE_READ_TOKEN ?? "") || !TOKEN.test(env.CACHE_WRITE_TOKEN ?? "")
     || env.CACHE_READ_TOKEN === env.CACHE_WRITE_TOKEN) throw new RequestError(503, "Cache credentials are not configured");
+  const box = TOKEN.test(env.CACHE_BOX_TOKEN ?? "") && env.CACHE_BOX_TOKEN !== env.CACHE_READ_TOKEN && env.CACHE_BOX_TOKEN !== env.CACHE_WRITE_TOKEN ? env.CACHE_BOX_TOKEN : undefined;
   const token = request.headers.get("Authorization")?.match(/^Bearer ([!-~]{32,512})$/)?.[1];
   if (!token) throw new RequestError(401, "Unauthorized");
-  const [provided, read, write] = await Promise.all([
+  const [provided, read, write, boxed] = await Promise.all([
     digestToken(token),
     digestToken(env.CACHE_READ_TOKEN, true),
     digestToken(env.CACHE_WRITE_TOKEN, true),
+    box === undefined ? null : digestToken(box, true),
   ]);
   const mayRead = equal(provided, read), mayWrite = equal(provided, write);
   if (mayWrite) return "write";
   if (mayRead) return "read";
+  if (boxed && equal(provided, boxed)) return "box";
   throw new RequestError(401, "Unauthorized");
 }
 
@@ -179,7 +195,7 @@ async function handle(request: Request, env: CacheEnvironment): Promise<Response
     const worker = async () => {
       while (next < hashes.length) {
         const hash = hashes[next++] as string;
-        const artifact = await env.CACHE_BUCKET.head(keyOf(hash));
+        const artifact = await first(keysOf(hash, role), (key) => env.CACHE_BUCKET.head(key));
         result[hash] = artifact ? { size: artifact.size, taskDurationMs: Number(artifact.customMetadata?.["x-artifact-duration"] ?? 0),
           ...artifact.customMetadata?.["x-artifact-tag"] !== undefined ? { tag: artifact.customMetadata["x-artifact-tag"] } : {} } : null;
       }
@@ -189,13 +205,13 @@ async function handle(request: Request, env: CacheEnvironment): Promise<Response
   }
   const artifact = path.match(/^\/artifacts\/([^/]+)$/)?.[1];
   if (artifact === undefined) throw new RequestError(404, "Not found");
-  const key = keyOf(artifact);
+  const keys = keysOf(artifact, role);
   if (request.method === "PUT") {
-    if (role !== "write") throw new RequestError(403, "Forbidden");
-    return upload(request, env, key);
+    if (role === "read") throw new RequestError(403, "Forbidden");
+    return upload(request, env, keys[0]!);
   }
   if (request.method !== "GET" && request.method !== "HEAD") throw new RequestError(405, "Method not allowed");
-  const found = request.method === "HEAD" ? await env.CACHE_BUCKET.head(key) : await env.CACHE_BUCKET.get(key);
+  const found = request.method === "HEAD" ? await first(keys, (key) => env.CACHE_BUCKET.head(key)) : await first(keys, (key) => env.CACHE_BUCKET.get(key));
   if (!found) throw new RequestError(404, "Artifact not found");
   return new Response("body" in found ? found.body as ReadableStream<Uint8Array> : null, { headers: artifactHeaders(found) });
 }

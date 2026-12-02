@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Effect, ManagedRuntime } from "effect";
 import type { Driver, Options } from "../../gen/assistant.conformance.ts";
 import type { Actor, Chosen } from "../../gen/assistant.ts";
+import { sentBy } from "../../src/actors.auth.vibe";
 import { opened } from "../../src/durable.vibe";
 
 const directory = mkdtempSync(join(tmpdir(), "assistant-"));
@@ -36,8 +37,8 @@ export const driver: Driver & AsyncDisposable = {
     rmSync(file, { force: true });
     machine = await open();
   },
-  dispatch: (_key, event, by) => outcome(machine.send(event, by as Actor), event.type === "restart"),
-  receive: (_key, raw, by) => outcome(machine.receive(raw, by as Actor), (raw as { type?: unknown }).type === "restart"),
+  dispatch: (_key, event, by) => outcome(machine.send(event, sentBy(by as Actor)), event.type === "restart"),
+  receive: (_key, raw, by) => outcome(machine.receive(raw, sentBy(by as Actor)), (raw as { type?: unknown }).type === "restart"),
   observe: () => node.runPromise(machine.get()),
   observeOutput: () => out,
   [Symbol.asyncDispose]: async () => {

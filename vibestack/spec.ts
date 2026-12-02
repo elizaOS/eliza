@@ -23,6 +23,13 @@ if (command === "stories" || command === "tokens") {
       process.exitCode = 1;
     }
   }
+} else if (command === "worktrees" && rest[0] === "hook") {
+  try {
+    process.exitCode = await (await import("./worktrees.ts")).hookCommand(process.cwd(), rest.slice(1));
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exitCode = 1;
+  }
 } else if (command === "remote") {
   process.exitCode = await (await import("./remote/cli.ts")).main(rest, process.cwd());
 } else if (command === "worktrees" || command === "clean") {

@@ -3,6 +3,7 @@ import { Input, Telegraf, type Context } from "telegraf"
 import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import { initial, machineOver, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode } from "../gen/telegram.effect.vibe"
+import * as From from "./senders.auth.vibe"
 
 module node {
   import { createHash, randomUUID } from "node:crypto"
@@ -40,7 +41,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
   const current = try Ref.make(initial)
   const poller = try machineOver(() => Ref.get(current), next => Ref.set(current, next))
   const claim = { instanceId: key.instanceId, ownerId: config.ownerId, accountId: config.accountId, mode: config.mode, generation: 1 }
-  poller.send({ type: "claimTelegramPoller", claim }, "TelegramHost") catch effect error => { release(); throw error }
+  poller.send({ type: "claimTelegramPoller", claim }, From.host) catch effect error => { release(); throw error }
   const identity = try tryPromise({ try: () => bot.telegram.getMe(), catch: () => { release(); return new TelegramRequestFailed({ stage: "identity" }) } })
   bot.botInfo = identity
   const accountList = config.mode === "TelegramFull" ? [...config.accountChats] : []
@@ -84,7 +85,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     const text = (row.text ?? row.caption ?? "").trim()
     if (text === "") return
     const acceptedAt = try Clock.currentTimeMillis
-    poller.send({ type: "observeTelegramUpdate", claim, updatedAt: acceptedAt }, "TelegramHost") catch () => undefined
+    poller.send({ type: "observeTelegramUpdate", claim, updatedAt: acceptedAt }, From.host) catch () => undefined
     const chat = String(ctx.chat.id)
     const scope = ctx.chat.type === "private" ? "TelegramDirect" : ctx.chat.type === "channel" ? "TelegramChannel" : row.is_topic_message === true ? "TelegramTopic" : "TelegramGroup"
     const policy = { accountList, globalList: config.globalChats, dmPolicy: config.dmPolicy, pairedSender: false }
@@ -119,9 +120,9 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
   bot.on("channel_post", ctx => runPromise(inbound(ctx)))
   bot.catch(() => {})
   const connectedAt = try Clock.currentTimeMillis
-  try poller.send({ type: "connectTelegramPoller", claim, updatedAt: connectedAt }, "TelegramHost")
+  try poller.send({ type: "connectTelegramPoller", claim, updatedAt: connectedAt }, From.host)
   const worker = fork.detached ensuring(Effect.tryPromise(() => bot.launch({ dropPendingUpdates: false })), effect {
-    poller.send({ type: "terminateTelegramPoller", claim }, "TelegramHost") catch () => undefined
+    poller.send({ type: "terminateTelegramPoller", claim }, From.host) catch () => undefined
     release()
   })
   try Effect.try(() => runtime.registerMessageConnector({ source: "telegram", accountId: config.accountId, accountRouting: "connector", label: "Telegram", sendHandler: (_runtime, target, body) => runPromise(send(target, body)) }))
@@ -132,7 +133,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
       const stop = try exit(Effect.try(() => bot.stop("agent shutdown")))
       if (!Exit.isSuccess(stop)) throw new TelegramRequestFailed({ stage: "stop-before-ready" })
       try Fiber.await(worker)
-      poller.send({ type: "releaseTelegramPoller", claim }, "TelegramHost") catch () => undefined
+      poller.send({ type: "releaseTelegramPoller", claim }, From.host) catch () => undefined
     },
   }
 }

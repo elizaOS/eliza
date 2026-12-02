@@ -9,6 +9,7 @@ import { reconcileSubscription } from "../../src/billing/subscriptions.vibe";
 import { startFakeServer, stripePrice, type FakeRequest } from "../support/fakes.ts";
 import { ledger, within, type Settled } from "../support/ledger.ts";
 import { catalogPrices, secrets, testProfile } from "../support/profile.ts";
+import { tracedOwner } from "../support/traced-owner.auth.ts";
 
 type View = { readonly phase: "NotStarted"; readonly now: number } | Checkout;
 type Payment = { readonly customer: string; readonly subscription: string; readonly price: (typeof catalogPrices)[number] };
@@ -69,7 +70,7 @@ export const driver: Driver<View> & AsyncDisposable = {
       return "accepted";
     }
     const state = await observeCheckout();
-    const actor = sender(by);
+    const actor = tracedOwner(sender(by));
     const id = commandId ?? (event.type === "start" ? event.commandId : "unstarted");
     const started = event.type === "start" && state === undefined ? event : undefined;
     const fixed = started === undefined ? undefined : {

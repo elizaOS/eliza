@@ -1,7 +1,7 @@
 // The Effect face of a generated module, in VibeLang: gen/<name>.effect.vibe beside gen/<name>.ts. It is read off the
 // generated TypeScript itself, so it cannot say anything that module does not.
 import { HELPERS } from "./typescript.ts";
-import { fail } from "./types.ts";
+import { fail, SET_MARK } from "./types.ts";
 
 /** Helpers the generated module exports for its own use (typescript.ts), and the proof obligation of `initial`. */
 const INTERNAL = new RegExp(`^(?:${HELPERS.join("|")})_|^initialHolds$`);
@@ -9,11 +9,27 @@ const INTERNAL = new RegExp(`^(?:${HELPERS.join("|")})_|^initialHolds$`);
 const FAILURES = ["Rejected", "NotAnEvent", "NotAState", "NotASender"];
 /** What the adapter itself exports for a state machine; a spec that binds one of these cannot have an adapter. */
 const OWN = [...FAILURES, "Machine", "machine", "machineOver", "stored", "apply", "decodeEvent", "decodeState", "decodeSender"];
+/** The Schemas of a module's types, which an adapter exports under this one name; a spec that declares a type cannot bind it. */
+const SCHEMAS = "Schemas";
+/** The adapter's own bindings, under the prefix no spec may use (HELPERS): Effect's Schema module, the runtime every machine shares, and an integer as the generated parsers take one. */
+const CODEC = "adapter_codec";
+const RUNTIME = "adapter_runtime";
+const INT = "adapter_int";
 
 interface ParsedParam { name: string; type: string }
 interface ParsedConst { name: string; type: string; doc: string }
 interface ParsedFun { name: string; params: ParsedParam[]; paramsText: string; returnType: string; doc: string }
-interface ParsedModule { types: string[]; foreign: string[]; consts: ParsedConst[]; funs: ParsedFun[] }
+interface Field { name: string; type: string }
+/** A type as gen/<name>.ts declares it: a plain sum, a record, a sum whose variants carry fields (or `Event`, keyed by `type`), or another name for a type. */
+type Shape =
+  | { kind: "literals"; values: string[] }
+  | { kind: "record"; fields: Field[] }
+  | { kind: "variants"; key: string; variants: { name: string; fields: Field[] }[] }
+  | { kind: "alias"; type: string };
+interface Declared { name: string; shape: Shape }
+/** A type of another module, as this one's import line names it. */
+interface Foreign { module: string; name: string }
+interface ParsedModule { types: Declared[]; foreign: string[]; foreignTypes: Map<string, Foreign>; consts: ParsedConst[]; funs: ParsedFun[] }
 interface CachedTemplate { readonly beforeKey: string; readonly afterKey?: string }
 
 const TEMPLATE_CACHE_LIMIT = 64;
@@ -68,9 +84,37 @@ function cleanJsDoc(raw: string): string {
     .trim();
 }
 
+function fieldsOf(body: string): Field[] {
+  return splitTopLevel(body, ";").map((field) => {
+    const colon = scanUntil(field, 0, (ch) => ch === ":");
+    return { name: field.slice(0, colon).trim(), type: field.slice(colon + 1).trim() };
+  });
+}
+
+/** The declaration that starts on `lines[at]`, which `typescript.ts` writes on one line, or as one line for each variant after `=`. */
+function declaredAt(lines: string[], at: number): Shape {
+  const line = lines[at];
+  const record = line.match(/^export interface [\w$]+ \{(.*)\}$/);
+  if (record) return { kind: "record", fields: fieldsOf(record[1]) };
+  if (line.endsWith("=")) {
+    const variants: { name: string; fields: Field[] }[] = [];
+    let key = "tag";
+    for (let i = at + 1; i < lines.length && lines[i].startsWith("  | {"); i++) {
+      const [first, ...fields] = fieldsOf(lines[i].replace(/^  \| \{/, "").replace(/\};?$/, ""));
+      key = first.name;
+      variants.push({ name: JSON.parse(first.type) as string, fields });
+    }
+    return { kind: "variants", key, variants };
+  }
+  const body = line.slice(line.indexOf("=") + 1).replace(/;$/, "").trim();
+  const parts = splitTopLevel(body, "|");
+  return parts.every((part) => part.startsWith('"')) ? { kind: "literals", values: parts.map((part) => JSON.parse(part) as string) } : { kind: "alias", type: body };
+}
+
 function parseGeneratedTs(text: string): ParsedModule {
-  const types: string[] = [];
+  const types: Declared[] = [];
   const foreign: string[] = [];
+  const foreignTypes = new Map<string, Foreign>();
   const consts: ParsedConst[] = [];
   const funs: ParsedFun[] = [];
   const lines = text.split(/\r?\n/);
@@ -78,7 +122,7 @@ function parseGeneratedTs(text: string): ParsedModule {
   let inJsDoc = false;
   let jsDocLines: string[] = [];
 
-  for (const line of lines) {
+  for (const [at, line] of lines.entries()) {
     if (inJsDoc) {
       jsDocLines.push(line);
       if (line.includes("*/")) {
@@ -104,13 +148,18 @@ function parseGeneratedTs(text: string): ParsedModule {
     if (imp) {
       const items = splitTopLevel(imp[1], ",").filter((entry) => entry.startsWith("type ")).map((entry) => entry.slice(5).trim());
       if (items.length) foreign.push(`  import type { ${items.join(", ")} } from ${imp[2]}`);
+      const module = (JSON.parse(imp[2]) as string).replace(/^\.\//, "").replace(/\.ts$/, "");
+      for (const item of items) {
+        const [name, alias] = item.split(" as ");
+        foreignTypes.set(alias, { module, name });
+      }
       pendingDoc = "";
       continue;
     }
 
     const typeMatch = line.match(/^export (?:type|interface) ([A-Za-z_$][\w$]*)\b/);
     if (typeMatch) {
-      types.push(typeMatch[1]);
+      types.push({ name: typeMatch[1], shape: declaredAt(lines, at) });
       pendingDoc = "";
       continue;
     }
@@ -147,7 +196,91 @@ function parseGeneratedTs(text: string): ParsedModule {
     if (!line.startsWith(" ")) pendingDoc = "";
   }
 
-  return { types, foreign, consts, funs };
+  return { types, foreign, foreignTypes, consts, funs };
+}
+
+/**
+ * The Schema of each type gen/<name>.ts declares, as `Schemas.<Type>`: what the generated parsers accept of a value of
+ * that type (a whole number TypeScript holds exactly, a set that holds nothing twice, a map under the keys the
+ * generated state stores), so that a shell decodes, encodes and generates one without restating the type. Each is
+ * typed by the declaration it was read from, so the two cannot differ and still compile.
+ */
+function schemaLines(name: string, types: Declared[], foreignTypes: Map<string, Foreign>): string[] {
+  if (!types.length) return [];
+  const local = new Map(types.map((d) => [d.name, d]));
+  const modules = new Set<string>();
+  const own = (type: string) => `adapter_schema_${type}`;
+  const named = (type: string): string => {
+    if (local.has(type)) return own(type);
+    const from = foreignTypes.get(type) ?? fail(`internal: gen/${name}.ts names the type ${type}, which it neither declares nor imports`);
+    modules.add(from.module);
+    return `adapter_schemas_${from.module}.${from.name}`;
+  };
+  /** The variants of a plain sum this module declares, under any of its names; undefined for a type of another module. */
+  const variantsOf = (type: string): string[] | undefined => {
+    const shape = local.get(type)?.shape;
+    return shape?.kind === "literals" ? shape.values : shape?.kind === "alias" ? variantsOf(shape.type) : undefined;
+  };
+  const keyed = (pattern: string, value: string) =>
+    `${CODEC}.Record(${CODEC}.String, ${value}).check(${CODEC}.makeFilter((held) => Object.keys(held).every((k) => ${pattern}.test(k)))).pipe(${CODEC}.decodeTo(${CODEC}.Record(${CODEC}.String.check(${CODEC}.isPattern(${pattern})), ${value})))`;
+  const of = (type: string): string => {
+    const t = type.trim();
+    if (t === "number") return INT;
+    if (t === "boolean") return `${CODEC}.Boolean`;
+    if (t === "string") return `${CODEC}.String`;
+    if (t.endsWith("[]")) {
+      const inner = t.slice(0, -2).trim();
+      return inner.startsWith(SET_MARK) && !inner.endsWith("[]")
+        ? `${CODEC}.mutable(${CODEC}.UniqueArray(${of(inner.slice(SET_MARK.length))}))`
+        : `${CODEC}.mutable(${CODEC}.Array(${of(inner)}))`;
+    }
+    const map = t.match(/^Record<(.*)>$/);
+    if (!map) return named(t);
+    const [key, held] = splitTopLevel(map[1], ",");
+    const value = of(held);
+    // A string key is stored with "$" in front, and an integer key as its digits: fifteen of them are always exact.
+    if (key === "string") return keyed("/^\\$/", value);
+    if (key === "number") return keyed("/^(?:0|-?[1-9][0-9]{0,14})$/", value);
+    // A map need not hold every variant, though its generated type lists them all, so its Schema is typed by its use.
+    const variants = variantsOf(key);
+    if (variants) return `(${keyed(`/^(?:${variants.join("|")})$/`, value)} as ${CODEC}.Codec<any>)`;
+    const keySchema = named(key);
+    return `(${CODEC}.Record(${CODEC}.String, ${value}).check(${CODEC}.makeFilter((held) => Object.keys(held).every((k) => ${CODEC}.is(${keySchema})(k)))).pipe(${CODEC}.decodeTo(${CODEC}.Record(${keySchema} as any, ${CODEC}.optionalKey(${value})))) as unknown as ${CODEC}.Codec<any>)`;
+  };
+  const struct = (fields: Field[], tagged: string[] = []) => `${CODEC}.Struct({ ${[...tagged, ...fields.map((f) => `${f.name}: ${of(f.type)}`)].join(", ")} })`;
+  const schema = ({ shape }: Declared): string =>
+    shape.kind === "literals" ? `${CODEC}.Literals(${JSON.stringify(shape.values)})`
+    : shape.kind === "record" ? struct(shape.fields)
+    : shape.kind === "alias" ? of(shape.type)
+    : `${CODEC}.Union([${shape.variants.map((v) => struct(v.fields, [`${shape.key}: ${CODEC}.Literal(${JSON.stringify(v.name)})`])).join(", ")}])`;
+  // A constant is defined after those it mentions; no type of a spec can mention itself.
+  const ordered: Declared[] = [];
+  const placed = new Set<string>();
+  const mentioned = ({ shape }: Declared): string[] =>
+    (shape.kind === "record" ? shape.fields : shape.kind === "variants" ? shape.variants.flatMap((v) => v.fields) : shape.kind === "alias" ? [{ type: shape.type }] : [])
+      .flatMap((f) => f.type.match(/[A-Za-z_$][\w$]*/g) ?? []);
+  const place = (d: Declared) => {
+    if (placed.has(d.name)) return;
+    placed.add(d.name);
+    for (const other of mentioned(d)) if (local.has(other)) place(local.get(other)!);
+    ordered.push(d);
+  };
+  types.forEach(place);
+  const constants = ordered.map((d) => `const ${own(d.name)}: ${CODEC}.Codec<T.${d.name}> = ${schema(d)}`);
+  return [
+    `import * as ${CODEC} from "effect/Schema"`,
+    ...[...modules].sort().map((m) => `import { ${SCHEMAS} as adapter_schemas_${m} } from "./${m}.effect.vibe"`),
+    ``,
+    `const ${INT} = ${CODEC}.Int.check(${CODEC}.isBetween({ minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER }))`,
+    ...constants,
+    `/**`,
+    ` * A Schema for each type of gen/${name}.ts, by the type's name: a value of that type as \`parseEvent\` and \`parseState\``,
+    ` * take one (whole numbers held exactly, sets that hold nothing twice), to decode, encode or generate. A state also`,
+    ` * satisfies every \`always\` rule, which only \`decodeState\` checks.`,
+    ` */`,
+    `export const ${SCHEMAS} = { ${types.map((d) => `${d.name}: ${own(d.name)}`).join(", ")} }`,
+    ``,
+  ];
 }
 
 function snapshotHelperLines(name: string): string[] {
@@ -211,7 +344,8 @@ function snapshotHelperLines(name: string): string[] {
 }
 
 function buildTemplate(name: string, source: string, text: string): CachedTemplate {
-  const { types, foreign, consts, funs } = parseGeneratedTs(text);
+  const { types: declared, foreign, foreignTypes, consts, funs } = parseGeneratedTs(text);
+  const types = declared.map((d) => d.name);
   const doc = (said: string) => `  /** ${said ? `${said} ` : ""}@throws {never} */`;
   const wrapper = (f: ParsedFun) =>
     `${doc(f.doc)}\n  export function ${f.name}(${f.paramsText}): ${f.returnType} { return M.${f.name}(${f.params.map((p) => p.name).join(", ")}) }`;
@@ -220,43 +354,54 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
   const capture = `snapshot_in_${name}`;
   const storedCache = `snapshot_cache_${name}`;
   const cacheSet = `snapshot_cache_set_${name}`;
+  const prove = `adapter_prove_${name}`;
   const step = funs.find((f) => f.name === "step");
   const body = names.length ? [
     `module pure {`,
     `  import * as M from "./${name}.ts"`,
+    ...(step ? [`  import * as ${RUNTIME} from "./_machine.ts"`] : []),
     ...(types.length ? [`  import type { ${types.join(", ")} } from "./${name}.ts"`] : []),
     ...foreign,
     ...consts.map((c) => `${doc(c.doc)}\n  export const ${c.name}: ${c.type} = M.${c.name}`),
     ...funs.map(wrapper),
-    ...(step ? snapshotHelperLines(name) : []),
+    ...(step ? [
+      ...snapshotHelperLines(name),
+      `  /** @throws {never} */`,
+      `  export function ${prove}<A, B extends { readonly type: string }>(state: A, event: B): ${RUNTIME}.Proven<A, ${JSON.stringify(name)}, B> { return ${RUNTIME}.prove(${JSON.stringify(name)}, state, event) }`,
+    ] : []),
     `}`,
-    `import { ${[...names, ...step ? [freeze, capture, cacheSet] : []].join(", ")} } from pure`,
+    `import { ${[...names, ...step ? [freeze, capture, cacheSet, prove] : []].join(", ")} } from pure`,
     `export { ${names.join(", ")} }`,
   ] : [];
+  const reserved = (step ? [...OWN, SCHEMAS] : types.length ? [SCHEMAS] : []).find((n) => names.includes(n) || types.includes(n));
+  if (reserved) fail(`${source}: \`${reserved}\` is a name of the generated Effect adapter (gen/${name}.effect.vibe); name the definition otherwise`);
   const out = [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
-    `// gen/${name}.ts for Effect code: its definitions as functions that throw nothing${step ? ", and its state machine as typed failures and a service" : ""}.`,
+    `// gen/${name}.ts for Effect code: its definitions as functions that throw nothing${types.length ? ", a Schema for each of its types" : ""}${step ? ", and its state machine as typed failures and a service" : ""}.`,
     `export type * from "./${name}.ts"`,
+    ...(types.length ? [`import type * as T from "./${name}.ts"`] : []),
     ``,
     ...body,
+    ...schemaLines(name, declared, foreignTypes),
   ];
   if (!step) return { beforeKey: [...out, ``].join("\n") };
 
-  const clash = OWN.find((n) => names.includes(n) || types.includes(n));
-  if (clash) fail(`${source}: \`${clash}\` is a name of the generated Effect adapter (gen/${name}.effect.vibe); name the definition otherwise`);
   const typed = (typeText: string, otherwise: string) => (types.includes(typeText) ? `T.${typeText}` : otherwise);
   const state = typed(step.params[0].type, "Parameters<typeof step>[0]");
   const stepped = typed(step.returnType, "ReturnType<typeof step>");
   const sender = step.params[2] && typed(step.params[2].type, "Parameters<typeof step>[2]");
   const emits = step.returnType !== step.params[0].type;
-  const by = sender ? `, by: ${sender}` : "";
+  // Who sent an event is what the host's sign-in established (`Sender`), never a value parsed from what was sent.
+  const by = sender ? `, by: ${RUNTIME}.Sender<${sender}>` : "";
   const passed = sender ? ", by" : "";
   const guard = `, isCurrent?: (state: ${state}) => boolean`;
+  // What an accepted event leads to is also the proof that it was accepted, for a receipt to be filed from.
+  const proven = (event: string) => `${RUNTIME}.Proven<${stepped}, ${JSON.stringify(name)}, ${event}>`;
   const beforeKey = [
     ...out,
     `import * as KeyValueStore from "effect/persistence/KeyValueStore"`,
     `import { PreventSchedulerYield } from "effect/References"`,
-    `import type * as T from "./${name}.ts"`,
+    `import type * as ${RUNTIME} from "./_machine.ts"`,
     ``,
     `/** The rules do not allow this event in this state${sender ? " from this sender" : ""}. */`,
     `export error Rejected { event: T.Event; state: ${state}${sender ? `; by: ${sender}` : ""} }`,
@@ -289,10 +434,10 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
       `}`,
     ] : []),
     ``,
-    `/** \`step\`, failing where \`enabled\` refuses the event instead of leaving the state unchanged. */`,
-    `export effect function apply(current: ${state}, event: T.Event${by}): ${stepped}!Rejected {`,
+    `/** \`step\`, failing where \`enabled\` refuses the event instead of leaving the state unchanged. What it returns proves the event was accepted. */`,
+    `export effect function apply<E extends T.Event>(current: ${state}, event: E${by}): ${proven("E")}!Rejected {`,
     `  if (!enabled(current, event${passed})) throw new Rejected({ event, state: current${passed} })`,
-    `  return step(current, event${passed})`,
+    `  return ${prove}(step(current, event${passed}), event)`,
     `}`,
     ``,
     `/** The state, and the one way to change it: an event the rules allow, applied before the next is looked at. */`,
@@ -306,8 +451,8 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `  /** The state as it is kept now. */`,
     `  get(): ${state}!!`,
     `  /** An event already parsed. An optional source check runs under the writer immediately before saving. A value from outside goes through \`receive\`. */`,
-    `  send(event: T.Event${by}${guard}): ${stepped}!Rejected`,
-    `  receive(input: unknown${by}): ${stepped}!(NotAnEvent | Rejected)`,
+    `  send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected`,
+    `  receive(input: unknown${by}): ${proven("T.Event")}!(NotAnEvent | Rejected)`,
     `}`,
     ``,
     `/**`,
@@ -318,7 +463,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     ` */`,
     `export effect function machineOver<E>(load: () => ${state}!E, keep: (next: ${state}) => void!!): Machine.Shape!E {`,
     `  const shown = try SubscriptionRef.make(${capture}(try load()))`,
-    `  effect function send(event: T.Event${by}${guard}): ${stepped}!Rejected {`,
+    `  effect function send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected {`,
     `    const input = ${capture}({ event${passed} })`,
     `    uninterruptible {`,
     `      return try SubscriptionRef.modifyEffect(shown, effect () => {`,

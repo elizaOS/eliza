@@ -1,4 +1,5 @@
 // spec/browser/screen/index.md, "The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page"; spec/core/read.md, "Only the newest ticket's answer is taken, once"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "A restart ends every private tab and every native tab, and starts from one new tab"
+import type { Accepted } from "../../gen/_machine.ts"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import * as Page from "../../gen/browser__screen__address.effect.vibe"
@@ -21,11 +22,11 @@ export type BrowserScreenMachines = Tabs.Machine | Library.Machine | Site.Machin
 export type BrowserScreenProvides = BrowserScreenMachines | BrowserPages | LibraryRows | SiteRows | SharePages | PageReading | Reviewing
 type Running = BrowserScreenServices | BrowserScreenProvides
 
-interface Steps<S, Ev, Moved, Refused, Undecoded> {
+interface Steps<S, Ev extends { readonly type: string }, Moved, Spec extends string, Refused, Undecoded> {
   readonly changes: Stream.Stream<S>
   get(): S!!
-  send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused
-  receive(input: unknown): Moved!Undecoded
+  send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused
+  receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded
 }
 
 interface Reacting<S, Ev, Fx> {
@@ -61,9 +62,9 @@ export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.L
     let everything: Context.Context<Running> | undefined
     const within = <A>(work: A!!Running): A!! => Effect.suspend(() => everything === undefined ? Effect.die("the Browser is not running yet") : Effect.provideContext(work, everything))
 
-    effect function reacting<S, Ev, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Refused, Undecoded>(
-      inner: Steps<S, Ev, Moved, Refused, Undecoded>, { scope, jobOf, timersOf, nowOf }: Reacting<S, Ev, Fx>,
-    ): Steps<S, Ev, Moved, Refused, Undecoded>!! {
+    effect function reacting<S, Ev extends { readonly type: string }, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Spec extends string, Refused, Undecoded>(
+      inner: Steps<S, Ev, Moved, Spec, Refused, Undecoded>, { scope, jobOf, timersOf, nowOf }: Reacting<S, Ev, Fx>,
+    ): Steps<S, Ev, Moved, Spec, Refused, Undecoded>!! {
       const turn = try Semaphore.make(1)
       const armed = new Map<string, string>()
 
@@ -110,7 +111,7 @@ export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.L
           try FiberMap.run(running, name, waited, { startImmediately: false })
         }
       }
-      effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
+      effect function send<E extends Ev>(event: E, isCurrent?: (state: S) => boolean): (Moved & Accepted<Spec, E>)!Refused {
         return try Semaphore.withPermit(turn, effect {
           uninterruptible {
             const moved = try inner.send(stamped(event, nowOf(try steadyMillis())), isCurrent)
@@ -119,7 +120,7 @@ export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.L
           }
         })
       }
-      effect function receive(input: unknown): Moved!Undecoded {
+      effect function receive(input: unknown): (Moved & Accepted<Spec, Ev>)!Undecoded {
         return try Semaphore.withPermit(turn, effect {
           uninterruptible {
             const moved = try inner.receive(stamped(input, nowOf(try steadyMillis())))

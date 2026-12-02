@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { activityLabel, type CloudLinkService } from "@elizaos/agent-host"
 import { ContextRegistry, type IAgentRuntime, type Memory } from "@elizaos/core"
 import {
-  InboxDrafts, InboxScreen, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
+  InboxDrafts, InboxScreen, InboxSenders, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
 import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxPlugin, managedInboxRead } from "../src/index.vibe"
 
@@ -560,15 +560,15 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     const seen = (effect () => { availability.push(emailDraftAvailability(try list.get(), try composer.get(), true)) })
     try seen()
     try list.send({ type: "sessionChanged", signedIn: true })
-    try composer.send({ type: "sessionChanged" }, "World")
-    try composer.send({ type: "restart" }, "World")
+    try composer.send({ type: "sessionChanged" }, InboxSenders.world)
+    try composer.send({ type: "restart" }, InboxSenders.world)
     try seen()
     const grant = { read: true, send: true, modify: true }
     try list.send({ type: "accountsAnswered", ticket: (try list.get()).accounts.ticket, ok: true, connected: [{ account: 1, credential: 1, grant }] })
     try seen()
-    try composer.send({ type: "loaded", ticket: (try composer.get()).load.ticket, ok: true }, "World")
+    try composer.send({ type: "loaded", ticket: (try composer.get()).load.ticket, ok: true }, InboxSenders.world)
     try seen()
-    try composer.send({ type: "startedWith", kind: "Fresh", account: 1, replyTo: false, addressable: true, policy: { files: 10, mib: 5 } }, "Owner")
+    try composer.send({ type: "startedWith", kind: "Fresh", account: 1, replyTo: false, addressable: true, policy: { files: 10, mib: 5 } }, InboxSenders.owner)
     try seen()
   }
   assert.deepEqual(availability, ["signed-out", "checking", "draft-open", "ready", "draft-open"])
@@ -580,9 +580,9 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     const seen = (ownerConfirmed: boolean) => effect { destinations.push(emailDraftAvailability(try list.get(), try composer.get(), ownerConfirmed)) }
     const grant = { read: true, send: true, modify: true }
     try list.send({ type: "sessionChanged", signedIn: true })
-    try composer.send({ type: "sessionChanged" }, "World")
-    try composer.send({ type: "restart" }, "World")
-    try composer.send({ type: "loaded", ticket: (try composer.get()).load.ticket, ok: true }, "World")
+    try composer.send({ type: "sessionChanged" }, InboxSenders.world)
+    try composer.send({ type: "restart" }, InboxSenders.world)
+    try composer.send({ type: "loaded", ticket: (try composer.get()).load.ticket, ok: true }, InboxSenders.world)
     try list.send({ type: "accountsAnswered", ticket: (try list.get()).accounts.ticket, ok: true, connected: [{ account: 1, credential: 1, grant }, { account: 2, credential: 2, grant }] })
     try seen(true)
     try seen(false)

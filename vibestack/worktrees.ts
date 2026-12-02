@@ -5,10 +5,12 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { isRecord } from "./config.ts";
 import { onPath, tryLock, writeWhole } from "./run.ts";
-import { REGISTRY, WORKTREE_DIR } from "./skill-links.ts";
+import { AGENT_HOSTS, noteCommand, REGISTRY, unlinkWorktreeHook, WORKTREE_DIR, type AgentHost } from "./skill-links.ts";
 
-/** Who made a worktree. */
-type Agent = "claude" | "codex" | "gemini" | "human" | "unknown";
+/** Who can make a worktree: `gemini` stands for Antigravity and Gemini CLI, `cursor` for Cursor and Grok Build's Agents Window, `droid` for Factory. */
+const AGENTS = ["claude", "codex", "gemini", "grok", "cursor", "droid", "muse", "human", "unknown"] as const;
+type Agent = (typeof AGENTS)[number];
+const isAgent = (value: unknown): value is Agent => AGENTS.some((agent) => agent === value);
 
 /** What the registry keeps of a worktree: only what git cannot say. */
 interface Entry {
@@ -296,6 +298,8 @@ interface Link { top: string; dir: string; gitdir?: string }
 const agentRoots = (main: string) => [
   path.join(os.homedir(), ".codex", "worktrees"),
   path.join(os.homedir(), ".gemini", "antigravity", "worktrees"),
+  path.join(os.homedir(), ".grok", "worktrees"),
+  path.join(os.homedir(), ".cursor", "worktrees"),
   path.join(main, ".claude", "worktrees"),
   path.join(main, WORKTREE_DIR),
 ];
@@ -408,19 +412,31 @@ async function inventory(cwd: string, options: { network: boolean; idleDays: num
 
 function agentOfPath(worktree: string): Agent {
   const home = os.homedir();
-  if (worktree.startsWith(path.join(home, ".codex") + path.sep)) return "codex";
-  if (worktree.startsWith(path.join(home, ".gemini") + path.sep)) return "gemini";
+  for (const [dir, agent] of [[".codex", "codex"], [".gemini", "gemini"], [".grok", "grok"], [".cursor", "cursor"]] as const) {
+    if (worktree.startsWith(path.join(home, dir) + path.sep)) return agent;
+  }
   if (worktree.includes(`${path.sep}.claude${path.sep}worktrees${path.sep}`)) return "claude";
   return "unknown";
 }
 
-/** The agent running this command, as its environment says. */
-function agentOfEnvironment(env = process.env): Entry["createdBy"] {
+const madeIn = (agent: Agent, session: string | undefined): Entry["createdBy"] => ({ agent, ...(session ? { session } : {}) });
+
+/** The agent running this command, as its environment says; Grok first, since it also runs Claude Code's and Cursor's hooks. */
+function agentOfEnvironment(env = process.env): Entry["createdBy"] | undefined {
   const named = (env.AI_AGENT ?? "").toLowerCase();
-  if (env.CLAUDECODE || named.includes("claude")) return { agent: "claude", ...(env.CLAUDE_CODE_SESSION_ID ? { session: env.CLAUDE_CODE_SESSION_ID } : {}) };
-  if (Object.keys(env).some((name) => name.startsWith("CODEX_") && name !== "CODEX_HOME") || named.includes("codex")) return { agent: "codex", ...(env.CODEX_THREAD_ID ? { session: env.CODEX_THREAD_ID } : {}) };
-  if (env.GEMINI_CLI || named.includes("gemini")) return { agent: "gemini" };
-  return { agent: process.stdin.isTTY ? "human" : "unknown" };
+  if (env.GROK_SESSION_ID || named.includes("grok")) return madeIn("grok", env.GROK_SESSION_ID);
+  if (env.CLAUDECODE || named.includes("claude")) return madeIn("claude", env.CLAUDE_CODE_SESSION_ID);
+  if (env.CURSOR_PROJECT_DIR || named.includes("cursor")) return madeIn("cursor", undefined);
+  if (env.FACTORY_PROJECT_DIR || env.DROID_PROJECT_DIR || named.includes("droid")) return madeIn("droid", undefined);
+  if (Object.keys(env).some((name) => name.startsWith("CODEX_") && name !== "CODEX_HOME") || named.includes("codex")) return madeIn("codex", env.CODEX_THREAD_ID);
+  if (env.GEMINI_CLI || named.includes("gemini")) return madeIn("gemini", env.GEMINI_SESSION_ID);
+  return undefined;
+}
+
+/** Who made the worktree at `where`: the environment says, else the directory it is in, else a person at a terminal. */
+function madeBy(where: string, terminal: boolean): Entry["createdBy"] {
+  const byPath = agentOfPath(where);
+  return agentOfEnvironment() ?? { agent: byPath !== "unknown" ? byPath : terminal ? "human" : "unknown" };
 }
 
 function parseRegistry(file: string): Registry {
@@ -439,7 +455,7 @@ function parseRegistry(file: string): Registry {
       createdAt: value.createdAt,
       ...(text(value.purpose) ? { purpose: text(value.purpose) } : {}),
       createdBy: {
-        agent: agent === "claude" || agent === "codex" || agent === "gemini" || agent === "human" ? agent : "unknown",
+        agent: isAgent(agent) ? agent : "unknown",
         ...(text(value.createdBy.session) ? { session: text(value.createdBy.session) } : {}),
       },
     };
@@ -460,14 +476,14 @@ async function ensureIgnored({ main, common }: Place) {
 
 /**
  * Make the registry name exactly the linked worktrees git lists, from a listing taken under the registry's lock so a
- * worktree added meanwhile is never dropped: adopt the ones it lacks, apply `change`, then drop the ones git no longer
- * lists. The file is written whole, and only when it changed.
+ * worktree added meanwhile is never dropped: adopt the ones it lacks, apply `change`, which is told the paths just
+ * adopted, then drop the ones git no longer lists. The file is written whole, and only when it changed.
  */
-async function reconcile(place: Place, change: (registry: Registry, listed: Listed[]) => void = () => {}): Promise<{ registry: Registry; listed: Listed[]; admins: Map<string, string> }> {
+async function reconcile(place: Place, change: (registry: Registry, listed: Listed[], adopted: ReadonlySet<string>) => void = () => {}, waits = 1200): Promise<{ registry: Registry; listed: Listed[]; admins: Map<string, string> }> {
   const file = path.join(place.main, REGISTRY);
   const lock = path.join(place.common, "vibestack-worktrees.lock");
   let release = tryLock(lock);
-  for (let waited = 0; typeof release === "number" && waited < 1200; waited++) {
+  for (let waited = 0; typeof release === "number" && waited < waits; waited++) {
     await new Promise((resolve) => setTimeout(resolve, 25));
     release = tryLock(lock);
   }
@@ -478,6 +494,7 @@ async function reconcile(place: Place, change: (registry: Registry, listed: List
     const listed = await list(place.main);
     const admins = adminDirs(place.common);
     const linked = listed.filter((w) => w.path !== place.main && !w.bare);
+    const adopted = new Set(linked.map((w) => w.path).filter((where) => !registry.worktrees[where]));
     for (const w of linked) {
       registry.worktrees[w.path] ??= {
         ...(w.branch ? { branch: w.branch } : {}),
@@ -485,7 +502,7 @@ async function reconcile(place: Place, change: (registry: Registry, listed: List
         createdBy: { agent: agentOfPath(w.path) },
       };
     }
-    change(registry, listed);
+    change(registry, listed, adopted);
     const known = new Set(linked.map((w) => w.path));
     for (const where of Object.keys(registry.worktrees)) if (!known.has(where)) delete registry.worktrees[where];
     const sorted: Registry = { version: 1, worktrees: Object.fromEntries(Object.entries(registry.worktrees).sort(([a], [b]) => a.localeCompare(b))) };
@@ -588,9 +605,101 @@ function readFlags(args: string[], known: Record<string, "flag" | "value">): { f
   return { flags, rest };
 }
 
-/** `vibestack worktrees [--json]`, `vibestack worktrees add <name> --purpose <text> [--base <ref>]` and `vibestack worktrees note <path> <purpose>`. */
+/** How each agent host takes what its SessionStart hook prints, and which agent it stands for. */
+const HOSTS: Record<AgentHost, { agent: Agent; say: (text?: string) => string }> = {
+  claude: { agent: "claude", say: (text) => text ?? "" },
+  codex: { agent: "codex", say: (text) => text ?? "" },
+  antigravity: { agent: "gemini", say: (text) => JSON.stringify(text ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {}) },
+  cursor: { agent: "cursor", say: (text) => JSON.stringify(text ? { additional_context: text } : {}) },
+};
+
+/** How many 25 ms waits a hook gives the registry's lock before it leaves the worktree to the next adoption. */
+const HOOK_WAITS = 40;
+
+/** The linked worktree of a repository that `cwd` is in, with its own git directory, or nothing in a main worktree, a clone or outside git. */
+async function linkedWorktree(cwd: string): Promise<{ place: Place; gitDir: string; where: (listed: Listed[]) => Listed | undefined } | undefined> {
+  const dirs = await git(cwd, ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]);
+  const [gitDir, common] = dirs.out.trim().split("\n");
+  if (!dirs.ok || gitDir === common) return undefined;
+  const place = await repository(cwd);
+  return { place, gitDir, where: (listed) => listed.find((w) => w.path !== place.main && real(w.path) === place.current) };
+}
+
+/**
+ * `post-checkout <old> <new> <flag> [--tty]`: register a worktree `git worktree add` just made, with who made it. It is
+ * the first word on a new worktree, so its entry replaces one adopted just now and whatever a worktree that was at the
+ * path before this one's git directory was made left. Git sends the same all-zero `<old>` on a checkout out of an unborn
+ * branch, so an entry made since stays as it is; `worktrees add` writes its own entry after.
+ */
+async function postCheckout(cwd: string, [old = "", , flag, ...rest]: string[]) {
+  const linked = /^0+$/.test(old) && flag === "1" ? await linkedWorktree(cwd) : undefined;
+  if (!linked) return;
+  const terminal = rest.includes("--tty") || process.stderr.isTTY;
+  const born = Math.floor(fs.statSync(linked.gitDir).birthtimeMs);
+  await reconcile(linked.place, (registry, listed, adopted) => {
+    const made = linked.where(listed);
+    if (!made || !(adopted.has(made.path) || Date.parse(registry.worktrees[made.path].createdAt) < born)) return;
+    registry.worktrees[made.path] = { ...(made.branch ? { branch: made.branch } : {}), createdAt: new Date().toISOString(), createdBy: madeBy(made.path, terminal) };
+  }, HOOK_WAITS);
+}
+
+/** What the agent host sends a hook on stdin; nothing when it sends no JSON object, as the environment and the working directory still say enough. */
+function hookInput(): Record<string, unknown> {
+  if (process.stdin.isTTY) return {};
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(0, "utf8"));
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** `session-start --host <host>`: record the session an agent starts in a linked worktree, and ask it for the worktree's purpose when none is recorded. */
+async function sessionStart(host: AgentHost): Promise<string | undefined> {
+  const input = hookInput();
+  const first = (...values: unknown[]) => values.map((v) => Array.isArray(v) ? v[0] : v).find((v): v is string => typeof v === "string" && v !== "");
+  const cwd = first(input.cwd, input.workspacePaths, input.workspace_roots) ?? process.cwd();
+  const environment = agentOfEnvironment();
+  const agent = environment?.agent === "grok" ? "grok" : HOSTS[host].agent;
+  const session = (agent === "grok" ? environment?.session : undefined) ?? first(input.session_id, input.sessionId, input.conversationId, input.conversation_id);
+  const linked = await linkedWorktree(cwd);
+  if (!linked) return undefined;
+  let missing: Listed | undefined;
+  await reconcile(linked.place, (registry, listed) => {
+    const here = linked.where(listed);
+    const entry = here && registry.worktrees[here.path];
+    if (!here || !entry) return;
+    if (entry.createdBy.agent === "unknown") entry.createdBy = madeIn(agent, session);
+    else if (entry.createdBy.agent === agent && !entry.createdBy.session && session) entry.createdBy.session = session;
+    if (!entry.purpose) missing = here;
+  }, HOOK_WAITS);
+  return missing && `This worktree, ${missing.path} on ${missing.branch ? `branch ${missing.branch}` : "a detached HEAD"}, has no purpose in ${REGISTRY}. Before anything else, record what it is for: ${noteCommand(linked.place.common, missing.path)}`;
+}
+
+/** `vibestack worktrees hook <post-checkout|session-start|uninstall>`: what git's and the agents' hooks run, through the launcher `vibestack link` writes. A hook never fails its command. */
+export async function hookCommand(cwd: string, [sub, ...rest]: string[]): Promise<number> {
+  if (sub === "post-checkout") {
+    await postCheckout(cwd, rest).catch(() => undefined);
+    return 0;
+  }
+  if (sub === "session-start") {
+    const host = AGENT_HOSTS.find((name) => rest.join(" ") === `--host ${name}`);
+    if (!host) throw new Error(`usage: vibestack worktrees hook session-start --host <${AGENT_HOSTS.join("|")}>`);
+    process.stdout.write(HOSTS[host].say(await sessionStart(host).catch(() => undefined)));
+    return 0;
+  }
+  if (sub === "uninstall" && !rest.length) {
+    const removed = unlinkWorktreeHook(cwd, (message) => console.warn(`note: ${message}`));
+    console.log(removed.length ? `removed: ${removed.join(", ")}` : "no worktree hook to remove");
+    return 0;
+  }
+  throw new Error("usage: vibestack worktrees hook uninstall");
+}
+
+/** `vibestack worktrees [--json]`, `vibestack worktrees add <name> --purpose <text> [--base <ref>]`, `vibestack worktrees note <path> <purpose>` and `vibestack worktrees hook …`. */
 export async function worktreesCommand(cwd: string, args: string[]): Promise<number> {
   const [sub, ...rest] = args;
+  if (sub === "hook") return hookCommand(cwd, rest);
   if (sub === "add") {
     const { flags, rest: names } = readFlags(rest, { "--purpose": "value", "--base": "value" });
     const [name] = names;
@@ -601,7 +710,9 @@ export async function worktreesCommand(cwd: string, args: string[]): Promise<num
   if (sub === "note") {
     if (rest.length !== 2) throw new Error("usage: vibestack worktrees note <path> <purpose>");
     const place = await repository(cwd);
-    const target = real(path.resolve(cwd, rest[0]));
+    const named = path.resolve(cwd, rest[0]);
+    const top = await git(named, ["rev-parse", "--show-toplevel"]);
+    const target = real(top.ok ? top.out.trim() : named);
     await reconcile(place, (registry, listed) => {
       const match = listed.find((w) => w.path !== place.main && real(w.path) === target);
       if (!match) throw new Error(`${rest[0]} is not a linked worktree of ${place.main}`);
@@ -610,7 +721,7 @@ export async function worktreesCommand(cwd: string, args: string[]): Promise<num
     return 0;
   }
   const { flags, rest: extra } = readFlags(args, { "--json": "flag" });
-  if (extra.length) throw new Error("usage: vibestack worktrees [--json] | add <name> --purpose <text> [--base <ref>] | note <path> <purpose>");
+  if (extra.length) throw new Error("usage: vibestack worktrees [--json] | add <name> --purpose <text> [--base <ref>] | note <path> <purpose> | hook uninstall");
   const repo = await inventory(cwd, { network: false, idleDays: IDLE_DAYS, sized: (w) => !w.main });
   if (flags["--json"]) console.log(JSON.stringify({ repo: repo.main, base: repo.base, worktrees: repo.worktrees.map(row) }));
   else console.log(worktreeTable(repo.worktrees, Date.now()));
@@ -632,7 +743,7 @@ async function addWorktree(cwd: string, name: string, purpose: string, base?: st
   let made = target;
   await reconcile(place, (registry, listed) => {
     made = listed.find((w) => real(w.path) === real(target))?.path ?? target;
-    registry.worktrees[made] = { branch: name, base: from, createdAt: new Date().toISOString(), purpose, createdBy: agentOfEnvironment() };
+    registry.worktrees[made] = { branch: name, base: from, createdAt: new Date().toISOString(), purpose, createdBy: madeBy(made, Boolean(process.stdin.isTTY)) };
   });
   return made;
 }

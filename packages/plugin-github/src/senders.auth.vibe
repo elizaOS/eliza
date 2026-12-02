@@ -1,0 +1,7 @@
+// spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const owner: Sender<"GitHubOwner"> = authenticated("GitHubOwner")
+export const adapter: Sender<"GitHubAdapter"> = authenticated("GitHubAdapter")
+export const deviceHost: Sender<"GitHubDeviceHost"> = authenticated("GitHubDeviceHost")
+export const deviceAdapter: Sender<"GitHubDeviceAdapter"> = authenticated("GitHubDeviceAdapter")

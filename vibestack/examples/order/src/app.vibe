@@ -1,4 +1,5 @@
 // spec/index.md, "Story: Check out"
+import type { Sender } from "../gen/_machine.ts"
 import { type Order, type Role, NotAnEvent, Rejected, apply, decodeEvent } from "../gen/index.effect.vibe"
 
 // src/ledger.ts stays TypeScript, where `pnpm check` proves its contracts. What it throws is said here, as
@@ -19,10 +20,10 @@ export service OrderBook {
   get(id: string): Order!!
   /**
    * `input` may come straight from the network: it is decoded into an event before the rules see it. `by` is who sent
-   * it, known from how they signed in, never from the input (spec/index.md, "Staff can put a pending order on hold and
-   * release it again").
+   * it, known from how they signed in (src/sign-in.auth.vibe), never from the input (spec/index.md, "Staff can put a
+   * pending order on hold and release it again").
    */
-  dispatch(id: string, input: unknown, by: Role): Order!(NotAnEvent | Rejected)
+  dispatch(id: string, input: unknown, by: Sender<Role>): Order!(NotAnEvent | Rejected)
   balance(id: string): number!!
 }
 

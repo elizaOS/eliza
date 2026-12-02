@@ -40,6 +40,7 @@ function poolProvider(name: string, config: Extract<ProviderConfig, { kind: "ssh
       return failed;
     },
     async keepAlive() { /* always on */ },
+    stayOn: () => null,
     async list() {
       return Promise.all(config.boxes.map(async (box) => {
         const target = targetOf(box);

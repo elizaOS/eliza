@@ -1,6 +1,7 @@
 // What a project needs from a box: the committed `remote` key of
 // vibestack.json. It never says where commands run; that is machine config.
 // Pure: parsing, defaults, per-command requirements and routing.
+import type { Lifetime } from "./job.ts";
 
 export interface CommandOverride {
   memoryGb?: number;
@@ -9,6 +10,9 @@ export interface CommandOverride {
   watch?: boolean;
   /** Never run remotely. */
   local?: boolean;
+  /** This command's own `timeoutMinutes` and `stallMinutes`: a long cold check, a proof that thinks in silence. */
+  timeoutMinutes?: number;
+  stallMinutes?: number;
 }
 
 export interface RemoteProject {
@@ -26,9 +30,18 @@ export interface RemoteProject {
   /** Run in the box worktree before a command when `setupInputs` changed. */
   setup?: string[];
   setupInputs?: string[];
-  /** Run once per box per digest of this list, after setup. */
+  /** Run when this list or a lockfile among `setupInputs` changes, or a tool it installed is gone: what the box needs installed. */
   provision?: string[];
+  /** Run once per boot of the box in each worktree, after setup and provision: what a command needs running, such as a local database. */
+  start?: string[];
+  /** The most a command that is not watched may run, whoever is connected. */
   timeoutMinutes?: number;
+  /** A command that is not watched, whose processes used no CPU and wrote nothing for this long, is stopped. */
+  stallMinutes?: number;
+  /** How long a watched command (a dev server) outlives a client that went silent. */
+  detachHours?: number;
+  /** The exact Node version on the box, e.g. "26.13.1". */
+  node?: string;
 }
 
 export interface Requirements {
@@ -39,13 +52,17 @@ export interface Requirements {
   readonly cpus: number;
   readonly watch: boolean;
   readonly local: boolean;
-  readonly timeoutMs: number;
+  /** How the run ends when nobody ends it; `service` exactly when `watch`. */
+  readonly lifetime: Lifetime;
   readonly include: readonly string[];
   readonly outputs: readonly string[];
   readonly envNames: readonly string[];
   readonly setup: readonly string[];
   readonly setupInputs: readonly string[];
   readonly provision: readonly string[];
+  readonly start: readonly string[];
+  /** The exact Node version commands run with on the box: "26.13.1". */
+  readonly node: string;
 }
 
 export const DEFAULTS = {
@@ -55,15 +72,23 @@ export const DEFAULTS = {
   outputs: ["gen/**", "**/gen/**"],
   setup: ["pnpm install --frozen-lockfile --prefer-offline"],
   setupInputs: ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc", "patches/**"],
-  timeoutMinutes: 360,
+  timeoutMinutes: 1440,
+  stallMinutes: 45,
+  detachHours: 12,
 } as const;
+
+/** The box's Node unless the project names one: exact, so every box of a repository computes the same cache keys. */
+export const BOX_NODE = "26.13.1";
+const NODE_VERSION = /^\d+\.\d+\.\d+$/;
 
 const WATCHED = /(?:^|:)(?:dev|start|serve|preview|studio|storybook|watch)(?::|$)/;
 const GB = 1024 ** 3;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const KEYS = new Set(["memoryGb", "cpus", "commands", "include", "outputs", "env", "setup", "setupInputs", "provision", "timeoutMinutes"]);
-const OVERRIDE_KEYS = new Set(["memoryGb", "cpus", "watch", "local"]);
+const KEYS = new Set(["memoryGb", "cpus", "commands", "include", "outputs", "env", "setup", "setupInputs", "provision", "start", "timeoutMinutes", "stallMinutes", "detachHours", "node"]);
+/** The numbers a project sets, for every command or for one, and the most each may be. */
+const LIMITS = { memoryGb: 4096, cpus: 512, timeoutMinutes: 7 * 24 * 60, stallMinutes: 7 * 24 * 60 } as const;
+const isLimit = (key: string): key is keyof typeof LIMITS => Object.hasOwn(LIMITS, key);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function positive(value: unknown, field: string, source: string, max: number): number {
@@ -93,12 +118,15 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
       continue;
     }
     switch (key) {
-      case "memoryGb": out.memoryGb = positive(value, key, source, 4096); break;
-      case "cpus": out.cpus = positive(value, key, source, 512); break;
-      case "timeoutMinutes": out.timeoutMinutes = positive(value, key, source, 7 * 24 * 60); break;
+      case "memoryGb": case "cpus": case "timeoutMinutes": case "stallMinutes": out[key] = positive(value, key, source, LIMITS[key]); break;
+      case "detachHours": out.detachHours = positive(value, key, source, 7 * 24); break;
       case "include": case "outputs": case "setupInputs": out[key] = strings(value, key, source, relativeGlob); break;
       case "env": out.env = strings(value, key, source, (name) => ENV_NAME.test(name)); break;
-      case "setup": case "provision": out[key] = strings(value, key, source); break;
+      case "setup": case "provision": case "start": out[key] = strings(value, key, source); break;
+      case "node":
+        if (typeof value !== "string" || !NODE_VERSION.test(value)) throw new Error(`${source}.node must be an exact version such as "${BOX_NODE}"`);
+        out.node = value;
+        break;
       case "commands": {
         if (!isRecord(value)) throw new Error(`${source}.commands must map script names to overrides`);
         out.commands = {};
@@ -106,14 +134,11 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
           if (!isRecord(override)) throw new Error(`${source}.commands.${name} must be an object`);
           const parsed: CommandOverride = {};
           for (const [field, item] of Object.entries(override)) {
-            if (!OVERRIDE_KEYS.has(field)) {
-              if (mode === "strict") throw new Error(`${source}.commands.${name}: unknown key "${field}"`);
-              continue;
-            }
             if (field === "watch" || field === "local") {
               if (typeof item !== "boolean") throw new Error(`${source}.commands.${name}.${field} must be true or false`);
               parsed[field] = item;
-            } else parsed[field as "memoryGb" | "cpus"] = positive(item, `commands.${name}.${field}`, source, field === "cpus" ? 512 : 4096);
+            } else if (isLimit(field)) parsed[field] = positive(item, `commands.${name}.${field}`, source, LIMITS[field]);
+            else if (mode === "strict") throw new Error(`${source}.commands.${name}: unknown key "${field}"`);
           }
           out.commands[name] = parsed;
         }
@@ -130,20 +155,29 @@ export function requirementsFor(layers: readonly RemoteProject[], script: string
   const overrides = layers.map((layer) => ({ ...layer.commands?.["*"], ...(script ? layer.commands?.[script] : undefined) }));
   const override: CommandOverride = Object.assign({}, ...overrides);
   const memoryBytes = Math.round((override.memoryGb ?? merged.memoryGb ?? DEFAULTS.memoryGb) * GB);
+  const watch = override.watch ?? (script !== null && WATCHED.test(script));
   return {
     memoryBytes,
     // Most runs peak well below their limit; reserving all of it would admit few at a time.
     reserveBytes: override.memoryGb === undefined ? Math.min(memoryBytes, 2 * GB) : memoryBytes,
     cpus: override.cpus ?? merged.cpus ?? DEFAULTS.cpus,
-    watch: override.watch ?? (script !== null && WATCHED.test(script)),
+    watch,
     local: override.local ?? false,
-    timeoutMs: (merged.timeoutMinutes ?? DEFAULTS.timeoutMinutes) * 60_000,
+    lifetime: watch
+      ? { kind: "service", orphanMs: (merged.detachHours ?? DEFAULTS.detachHours) * 3_600_000 }
+      : {
+        kind: "result",
+        ceilingMs: (override.timeoutMinutes ?? merged.timeoutMinutes ?? DEFAULTS.timeoutMinutes) * 60_000,
+        stallMs: (override.stallMinutes ?? merged.stallMinutes ?? DEFAULTS.stallMinutes) * 60_000,
+      },
     include: merged.include ?? DEFAULTS.include,
     outputs: merged.outputs ?? DEFAULTS.outputs,
     envNames: merged.env ?? [],
     setup: merged.setup ?? DEFAULTS.setup,
     setupInputs: merged.setupInputs ?? DEFAULTS.setupInputs,
     provision: merged.provision ?? [],
+    start: merged.start ?? [],
+    node: merged.node ?? BOX_NODE,
   };
 }
 
@@ -161,8 +195,14 @@ export function boxRequirements(layers: readonly RemoteProject[]): { memoryBytes
 export const SHIMMED = ["pnpm", "npx", "pnpx", "vsr"] as const;
 export type Tool = (typeof SHIMMED)[number];
 
+/** What `vsr` answers itself, about this worktree's runs on its box, instead of running a program of that name there. */
+const RUNNER_COMMANDS = ["runs", "attach", "cancel"] as const;
+type RunnerCommand = (typeof RUNNER_COMMANDS)[number];
+const isRunnerCommand = (name: string | undefined): name is RunnerCommand => RUNNER_COMMANDS.some((command) => command === name);
+
 export type Route =
   | { readonly where: "local" }
+  | { readonly where: "runner"; readonly command: RunnerCommand; readonly args: readonly string[] }
   | { readonly where: "remote"; readonly argv: readonly string[]; readonly script: string | null };
 
 /** pnpm's own bookkeeping: cheap, about this machine, or interactive. */
@@ -214,6 +254,7 @@ export function route(tool: Tool, args: readonly string[], needsFor: (script: st
     if (LOCAL_SCRIPTS.has(`${script.name} ${pnpmSubcommand(args.slice(script.index + 1)).name}`)) return { where: "local" };
   }
   if (tool === "vsr" && args.length === 0) return { where: "local" };
+  if (tool === "vsr" && isRunnerCommand(args[0])) return { where: "runner", command: args[0], args: args.slice(1) };
   // Managing remote runs (`pnpm exec vibestack remote enable`) and this machine's checkouts (`worktrees`, `clean`) always happens here.
   if (args.some((arg, i) => /(?:^|\/)(?:vibestack|spec)(?:\.ts|\.js)?$/.test(arg) && LOCAL_COMMANDS.has(args[i + 1] ?? ""))) return { where: "local" };
   const script = scriptOf(tool, args);

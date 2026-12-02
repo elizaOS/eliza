@@ -1,0 +1,4 @@
+// spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const adapter: Sender<"XAdapter"> = authenticated("XAdapter")
