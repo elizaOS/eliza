@@ -53,23 +53,35 @@ public class ElizaPhotoGraphPlugin: CAPPlugin, CAPBridgedPlugin {
         let query = call.getString("query") ?? ""
         let limit = call.getInt("limit") ?? 50
         Task {
-            let records = (try? await MemoryGraphDatabase.shared.search(query: query, limit: limit)) ?? []
-            call.resolve(["records": records.map(serializeRecord)])
+            do {
+                let records = try await MemoryGraphDatabase.shared.search(query: query, limit: limit)
+                call.resolve(["records": records.map(serializeRecord)])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
         }
     }
 
     @objc func getSavedPlaces(_ call: CAPPluginCall) {
         Task {
-            let places = (try? await MemoryGraphDatabase.shared.geoTaggedRecords()) ?? []
-            call.resolve(["places": places.map(serializeRecord)])
+            do {
+                let places = try await MemoryGraphDatabase.shared.geoTaggedRecords()
+                call.resolve(["places": places.map(serializeRecord)])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
         }
     }
 
     @objc func getUpcomingDeadlines(_ call: CAPPluginCall) {
         let days = call.getInt("withinDays") ?? 45
         Task {
-            let deadlines = (try? await MemoryGraphDatabase.shared.upcomingDeadlines(withinDays: days)) ?? []
-            call.resolve(["deadlines": deadlines.map(serializeRecord)])
+            do {
+                let deadlines = try await MemoryGraphDatabase.shared.upcomingDeadlines(withinDays: days)
+                call.resolve(["deadlines": deadlines.map(serializeRecord)])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
         }
     }
 
@@ -87,7 +99,13 @@ public class ElizaPhotoGraphPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         Task {
-            let matches = (try? await MemoryGraphDatabase.shared.search(query: question, limit: 8)) ?? []
+            let matches: [MemoryRecord]
+            do {
+                matches = try await MemoryGraphDatabase.shared.search(query: question, limit: 8)
+            } catch {
+                call.reject(error.localizedDescription)
+                return
+            }
             let answer = await OnDeviceIntelligence.askMemory(question: question, records: matches)
             call.resolve([
                 "answer": answer.answer,
