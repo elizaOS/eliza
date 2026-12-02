@@ -271,9 +271,8 @@ const clockRange = compiled(
     + String.raw`${meridiem}?\s*${clockRangeJoin}\s*(\d{1,2})(?::(\d{2}))?(?:\s*${meridiem})?${clockRangeEnd}`,
   "iu",
 )
-const clockRange24 = compiled(String.raw`\b([01]?\d|2[0-3])(?::([0-5]\d))?\s*${clockRangeJoin}\s*([01]?\d|2[0-3])(?::([0-5]\d))?\b${clockRangeEnd}`, "iu")
-// Minutes on at least one side keep date spans like "2026-06-15" and bare hour
-// pairs like "9-10" out of the clock-range reading.
+const clockRange24 = compiled(String.raw`\b(?<!\d[/.\-])([01]?\d|2[0-3])(?::([0-5]\d))?\s*${clockRangeJoin}\s*([01]?\d|2[0-3])(?::([0-5]\d))?\b${clockRangeEnd}`, "iu")
+/** A 24-hour clock range only when at least one side states minutes, so date spans and bare hour pairs fall through to other readers. */
 const clockRange24Stated = (text: string): RegExpExecArray | null => {
   const match = clockRange24.exec(text)
   return match !== null && (match[2] !== undefined || match[4] !== undefined) ? match : null
