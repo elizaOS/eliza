@@ -31,6 +31,6 @@ export function storedVoice(key: string, earlierKeys: ReadonlyArray<string> = []
     const raw = try firstFound(earlierKeys)
     const kept = raw === undefined ? undefined : rememberedVoice(raw)
     const recovered = kept === undefined ? undefined : (Voice.decodeState({ ...Voice.initial, ...kept }) catch () => undefined)
-    return Voice.stored(key, recovered)
+    return Voice.stored(key, recovered === undefined ? undefined : Voice.restart(recovered))
   })
 }
