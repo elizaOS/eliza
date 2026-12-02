@@ -40,7 +40,7 @@ export function installBrowserProtection({
       { ...feed, mirror: feed.mirror ?? feed.id === "phishing" },
       { fetchImpl: fetch },
     );
-    const publication = Number.isFinite(publishedAt)
+    const publication = plausibleTime(publishedAt, downloadedAt)
       ? { tag: "PublishedAt", at: publishedAt }
       : { tag: "UnknownPublication" };
     return { domains: [...parseThreatDomains(body)], downloadedAt, publication };
