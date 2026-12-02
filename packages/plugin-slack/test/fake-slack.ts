@@ -112,11 +112,14 @@ function channels(): FakeChannel[] {
 
 const compare = (a: string, b: string) => Number(a) - Number(b);
 
+/** Slack's `last_read` of a conversation its member never read, which it refuses as `oldest`. */
+const neverRead = "0000000000.000000";
+
 function view(channel: FakeChannel, user: string) {
   return {
     id: channel.id, name: channel.name, is_channel: channel.kind === "channel", is_group: channel.kind === "private", is_private: channel.kind === "private",
     is_im: channel.kind === "im", is_mpim: channel.kind === "mpim", ...(channel.peer === undefined ? {} : { user: channel.peer }),
-    last_read: channel.lastRead[user] ?? "0", updated: 1_699_000_000_000,
+    last_read: Number(channel.lastRead[user] ?? "0") > 0 ? channel.lastRead[user] : neverRead, updated: 1_699_000_000_000,
   };
 }
 
@@ -236,6 +239,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
         case "conversations.info": return member ? answer({ channel: view(channel, user) }) : reply(response, { ok: false, error: "channel_not_found" });
         case "conversations.history": {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
+          if (fields.oldest === neverRead) return reply(response, { ok: false, error: "invalid_ts_oldest" });
           const oldest = fields.oldest ?? "0";
           const top = channel.messages.filter((message) => (message.thread_ts === undefined || message.thread_ts === message.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(b.ts, a.ts));
           const size = Number(fields.limit ?? "100");

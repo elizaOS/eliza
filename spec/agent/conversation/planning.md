@@ -427,7 +427,13 @@ recorded as done. The record names at most six steps, in the order they
 ran, and the last tool message says how many more calls followed; it keeps
 a step's cue cut to 120 characters, the longest a spoken cue can be, and the
 first six arguments of the step besides it, each text value cut to 40
-characters, so a record stays a few hundred bytes at most. The model reads its own call again
+characters, so a record stays a few kilobytes at most. An argument the
+model wrote as an object, or as the text of one, is kept as an object of
+its first six fields that are text, a number or yes/no, each text cut the
+same way, and a list as its first six such items: an earlier call reads with
+the shape its tool takes. Kept as cut text instead, the object was copied
+by the model as written, cut mark and all, into the next call, which was
+refused, and the change it asked for never ran. The model reads its own call again
 as it made it: the order of a call's arguments changes how it reads its
 earlier work, so a record never reorders them (a record stored before records
 kept that order gives them by name). A reply whose turn ran no step, a

@@ -9,6 +9,7 @@ export interface EmailDraftHandoff {
   readonly version: 1
   readonly requestMessageId: string
   readonly to: readonly string[]
+  readonly contacts?: readonly string[]
   readonly subject: string
   readonly body: string
 }
@@ -21,6 +22,7 @@ export interface EmailDraftOffer {
   readonly from?: string
   readonly draft: EmailDraftHandoff
   readonly status: "pending" | "opened" | "dismissed"
+  readonly unaddressed?: readonly string[]
 }
 
 export type EmailDraftAvailability = "ready" | "draft-open" | "signed-out" | "not-connected" | "choose-account" | "checking" | "unreachable"
@@ -29,12 +31,15 @@ const maxRecipients = 20
 const maxAddressLength = 254
 const maxSubjectLength = 998
 const maxBodyLength = 64_000
+const maxContacts = 10
+const maxContactLength = 120
 const headerBreak = /[\r\n]/
 
 const DraftPayload = Schema.Struct({
   version: Schema.Literal(1),
   requestMessageId: Schema.String,
   to: Schema.Array(Schema.String),
+  contacts: Schema.optionalKey(Schema.Array(Schema.String)),
   subject: Schema.optionalKey(Schema.String),
   body: Schema.String,
 })
@@ -53,6 +58,7 @@ const StoredOffer = Schema.Struct({
   from: Schema.optionalKey(Schema.String),
   draft: Schema.Struct({ ...DraftPayload.fields, subject: Schema.String }),
   status: Schema.Literals(["pending", "opened", "dismissed"]),
+  unaddressed: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 
 const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ values: ComposeValues }))
@@ -60,10 +66,10 @@ const decodeDirect = Schema.decodeUnknownOption(ComposeValues)
 const decodeStoredOffers = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(StoredOffer)))
 
 const subjectFits = (subject: string) => subject.length <= maxSubjectLength && !headerBreak.test(subject)
-const bodyFits = (body: string) => body.trim() !== "" && body.length <= maxBodyLength
+const bodyFits = (body: string) => body.length <= maxBodyLength
 
 function recipientsOf(addresses: readonly string[]): string[] | undefined {
-  if (addresses.length === 0 || addresses.length > maxRecipients) return undefined
+  if (addresses.length > maxRecipients) return undefined
   const seen = new Set<string>()
   const recipients: string[] = []
   for (const raw of addresses) {
@@ -78,11 +84,27 @@ function recipientsOf(addresses: readonly string[]): string[] | undefined {
   return recipients
 }
 
-export function admitEmailDraft(draft: { readonly requestMessageId: string; readonly to: readonly string[]; readonly subject: string; readonly body: string }): EmailDraftHandoff | undefined {
+function contactsOf(names: readonly string[]): string[] | undefined {
+  if (names.length > maxContacts) return undefined
+  const seen = new Set<string>()
+  const contacts: string[] = []
+  for (const raw of names) {
+    const name = raw.trim().replace(/\s+/gu, " ")
+    if (name === "" || name.length > maxContactLength || /[\p{Cc}<>@]/u.test(name)) return undefined
+    const key = name.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    contacts.push(name)
+  }
+  return contacts
+}
+
+export function admitEmailDraft(draft: { readonly requestMessageId: string; readonly to: readonly string[]; readonly contacts?: readonly string[]; readonly subject: string; readonly body: string }): EmailDraftHandoff | undefined {
   const to = recipientsOf(draft.to)
-  return to === undefined || !subjectFits(draft.subject) || !bodyFits(draft.body)
+  const contacts = contactsOf(draft.contacts ?? [])
+  return to === undefined || contacts === undefined || !subjectFits(draft.subject) || !bodyFits(draft.body)
     ? undefined
-    : { version: 1, requestMessageId: draft.requestMessageId, to, subject: draft.subject, body: draft.body }
+    : { version: 1, requestMessageId: draft.requestMessageId, to, ...(contacts.length === 0 ? {} : { contacts }), subject: draft.subject, body: draft.body }
 }
 
 export function emailDraftIn(
@@ -98,7 +120,7 @@ export function emailDraftIn(
     if (values === undefined) continue
     const { emailDraft } = values
     if (emailDraft.requestMessageId.trim().toLowerCase() !== expected) return undefined
-    const admitted = admitEmailDraft({ requestMessageId: expected, to: emailDraft.to, subject: emailDraft.subject ?? "", body: emailDraft.body })
+    const admitted = admitEmailDraft({ requestMessageId: expected, to: emailDraft.to, contacts: emailDraft.contacts, subject: emailDraft.subject ?? "", body: emailDraft.body })
     if (admitted === undefined) return undefined
     found.push(admitted)
   }
@@ -109,9 +131,9 @@ export function decodeEmailDraftOffers(raw: string | undefined): ReadonlyArray<E
   const parsed = raw === undefined ? Option.none() : decodeStoredOffers(raw)
   if (Option.isNone(parsed)) return []
   return parsed.value.flatMap((item) => {
-    const to = recipientsOf(item.draft.to)
-    if (item.id.trim() === "" || item.conversationId.trim() === "" || to === undefined || !subjectFits(item.draft.subject) || !bodyFits(item.draft.body)) return []
-    return [{ ...item, draft: { ...item.draft, to } }]
+    const draft = admitEmailDraft(item.draft)
+    if (item.id.trim() === "" || item.conversationId.trim() === "" || draft === undefined) return []
+    return [{ ...item, draft }]
   })
 }
 

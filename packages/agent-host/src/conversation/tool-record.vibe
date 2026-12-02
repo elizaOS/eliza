@@ -104,9 +104,19 @@ function bounded(value: unknown, depth: number, budget: { left: number }, normal
   return entries.length === 0 ? undefined : Object.fromEntries(entries)
 }
 
+function writtenObject(value: string): object | undefined {
+  if (!value.trimStart().startsWith("{")) return undefined
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function argsOf(params: Readonly<Record<string, unknown>>): RecordedStep["args"] {
   return Object.entries(params).flatMap(([name, value]) => {
-    const kept = bounded(value, 0, { left: maxRecordedLeaves }, true)
+    const kept = bounded(typeof value === "string" ? writtenObject(value) ?? value : value, 0, { left: maxRecordedLeaves }, true)
     return kept === undefined ? [] : [[name, kept] satisfies RecordedArgument]
   }).slice(0, maxRecordedArguments)
 }

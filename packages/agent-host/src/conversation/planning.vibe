@@ -897,6 +897,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
             ...attachedTexts(input.messages.at(-1)?.content),
             ...(turnContext.browserPage === undefined ? [] : [JSON.stringify(turnContext.browserPage)]),
             ...(turnContext.reviewedEmail === undefined ? [] : [JSON.stringify(turnContext.reviewedEmail)]),
+            ...(turnContext.screen === undefined ? [] : [JSON.stringify(turnContext.screen)]),
           ],
           host: hostObjects(input.hostNotes, results),
         }

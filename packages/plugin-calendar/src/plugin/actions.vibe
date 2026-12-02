@@ -779,7 +779,7 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
       const store = createStore(parameters.phoneCalendar === true, ask.phoneCalendar === true, ask.calendarDraft === true)
       if (store === "ProposeOnPhone" && ask.calendarDraft === true) {
         return failed(subaction, "Nothing was saved and nothing is waiting for approval: a new event opens in Calendar's new-event form on the phone, where the owner saves it.",
-          { code: "CALENDAR_PHONE_FORM", next: "Propose it now with PROPOSE_DEVICE_ACTION as calendar_create_local, filled only with the title, day and time the owner gave, and do not call create_event for it. Never say the event was created, added, saved or set up; once the phone reports the form opened, say only that it is open to check and save." })
+          { code: "CALENDAR_PHONE_FORM", next: "Propose it now with PROPOSE_DEVICE_ACTION as calendar_create_local, filled only with the title, day and time the owner gave, and do not call create_event for it. The form holds no repeat, guests or all-day: when the owner asked for any of them, say which did not carry over, for the owner to add in the form. Never say the event was created, added, saved or set up; once the phone reports the form opened, say only that it is open to check and save." })
       }
       if (store === "ProposeOnPhone") {
         return failed(subaction, "Nothing was saved here: this event goes on your phone's own calendar, which you review on the phone.",

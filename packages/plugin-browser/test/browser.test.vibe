@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { canActionRun, ContextRegistry, resolveActionContexts, type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import { activityLabel, deviceOwner, deviceTurnPort, offeredActions, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { capabilitiesHeader, type DeviceOperation } from "@elizaos/agent"
-import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, directBrowserDestination, directBrowserSearchQuery, groundBrowserDestination, groundBrowserSearchQuery, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand } from "@elizaos/plugin-browser-client"
+import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, besideBrowserOpen, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand } from "@elizaos/plugin-browser-client"
 import { browserAction, browserOpenAction, browserPlugin, opensOnScreen } from "../src/index.vibe"
 import { browserProposalFamily } from "../src/proposal.vibe"
 import { BROWSER_VIEW, type BrowserViewAsked, type BrowserViewAsker, type BrowserViewWait } from "../src/native-browser.vibe"
@@ -357,6 +357,17 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     try propose("open example.com in a new tab", navigate("https://example.com/", true), tabsOnly),
     try propose("Hey Eliza, visit wikipedia.org.", navigate("https://wikipedia.org/")),
   ]
+  const siteSearch = (query: string, site: string): DeviceOperation => ({ type: "browser_search", query, site })
+  const beside = [
+    try propose("Go to wikipedia.com and search for felines", siteSearch("felines", "wikipedia.com")),
+    try propose("search wikipedia.com for felines", siteSearch("Felines", "https://wikipedia.com")),
+    try propose("search for felines on wikipedia.com", siteSearch("felines", "wikipedia.com")),
+    try propose("Go to wikipedia.com and search for felines", siteSearch("big cats", "wikipedia.com")),
+    try propose("search wikipedia for felines", siteSearch("felines", "https://www.wikipedia.org/")),
+    try propose("Go to wikipedia.com and search for felines", navigate("wikipedia.com")),
+    try propose("Make a new tab and go to google.com", navigate("google.com", true)),
+    try propose("Make a new tab and go to google.com and delete my files", navigate("google.com", true)),
+  ]
   const shown = (try Effect.try(() => checked({ type: "browser_tabs_show" }))).operation
   const wikipedia = (try Effect.try(() => checked(navigate("https://wikipedia.org/", true)))).operation
   const told = [
@@ -397,6 +408,15 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
       "DEVICE_BROWSER_CLOSE_ALL_UNAVAILABLE", direct({ type: "browser_tab_close", all: true }), direct({ type: "browser_tab_close", target: "bbc" }),
       direct({ type: "browser_history", action: "back" }), direct(tabList), direct(tabList), direct(tabList), direct(tabList),
     ])
+    assert.deepStrictEqual(beside, [
+      direct(siteSearch("felines", "https://wikipedia.com/")), direct(siteSearch("felines", "https://wikipedia.com/")), direct(siteSearch("felines", "https://wikipedia.com/")),
+      reviewed(siteSearch("big cats", "https://wikipedia.com/")), reviewed(siteSearch("felines", "https://www.wikipedia.org/")),
+      direct(navigate("https://wikipedia.com/")), direct(navigate("https://google.com/", true)), reviewed(navigate("https://google.com/", true)),
+    ])
+    assert.deepStrictEqual(
+      [besideBrowserOpen("Don't make a new tab and go to google.com"), besideBrowserOpen("go to example.com and don't search for cats"), directBrowserSiteSearch("look up the weather on monday")],
+      [undefined, undefined, undefined])
+    assert.strictEqual(browserProposalFamily.proposedText(siteSearch("felines", "https://wikipedia.com/"), { direct: true, timeZone: undefined, ownerText: "" })?.forOwner, "Searching wikipedia.com for “felines”.")
     assert.strictEqual(told[0], "Opening wikipedia.org.")
     assert.match(String(told[1] ?? ""), /opens this exact requested address in its Browser right after this reply, with no review\. It has not loaded yet.*Which screen shows later is what each later message's screen context says/)
     assert.notMatch(`${told[0]} ${told[1]}`, /for the owner to open|ready to open/)
@@ -408,7 +428,7 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
       direct(navigate("https://example.com/")), direct(navigate("https://example.com/", true)), direct(navigate("https://example.com/")), direct(navigate("https://wikipedia.org/")),
     ])
     assert.deepStrictEqual(offeredForms(ownerTurn("", everyBrowserCapability)), [
-      "browser_navigate url newTab", "browser_search query", "browser_tab_new private", "browser_tab_switch target", "browser_tab_close target all", "browser_tabs_show",
+      "browser_navigate url newTab", "browser_search query site", "browser_tab_new private", "browser_tab_switch target", "browser_tab_close target all", "browser_tabs_show",
       "browser_find text", "browser_history action",
     ])
     assert.deepStrictEqual(offeredForms(ownerTurn("", tabsOnly)), ["browser_navigate url", "browser_tab_new private", "browser_tab_switch target", "browser_tab_close target all"])

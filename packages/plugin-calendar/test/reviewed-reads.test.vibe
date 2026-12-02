@@ -293,6 +293,68 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
   assert.deepStrictEqual(asked, [])
 })
 
+it.effect(`Read the days I asked about and open the event I pointed at with my change (spec/calendar/reviewedReads.md, "The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words"; spec/calendar/reviewedReads.md, "A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock")`, effect () => {
+  const { runtime, family, asked } = phoneModel()
+  const declared = [...phoneCapabilities, "calendar.day-read.v1", "calendar.edit-draft.v1"]
+  const negotiated = negotiation(true, declared.join(","))
+  const turn = (words: string, observation: DeviceTurn["observation"] = onHome): DeviceTurn =>
+    ({ ...phoneTurn(runtime, words, observation), capabilities: declared, negotiation: negotiated, admit: (operation) => validate(operation, negotiated, "NoBinding") })
+  const grounded = effect (operation: unknown, at: DeviceTurn) => {
+    const checked = readOperation(operation)
+    if (checked === undefined) return "DEVICE_OPERATION_INVALID"
+    const result = try family.ground(checked, at)
+    return result.kind === "Grounded" ? result.operation : result.code
+  }
+  const offered = (at: DeviceTurn) => family.forms.filter((form) => form.offered(at) && (form.now?.available(at) ?? true)).map(({ schema }) => JSON.stringify(schema.properties?.action?.enum ?? schema.properties?.type?.enum))
+  assert.deepStrictEqual(offered(turn("what's on my calendar today?", { ...onHome, view: "notes" })),
+    ['["calendar_read_next"]', '["calendar_create_local"]', '["calendar_read_day"]', '["calendar_edit_local"]'])
+  const today = { type: "calendar_read_day", date: "2026-11-22" }
+  assert.deepStrictEqual([try grounded(today, turn("What's on my calendar today?")), try grounded({ ...today, days: 7 }, turn("what's on this week?")),
+    try grounded({ ...today, days: 32 }, turn("what's on?")), try grounded({ type: "calendar_read_day", date: "tomorrow" }, turn("what's on tomorrow?"))],
+    [today, { ...today, days: 7 }, "DEVICE_OPERATION_INVALID", "DEVICE_OPERATION_INVALID"])
+  const byTime = { type: "calendar_edit_local", event: { date: "2026-11-22", time: "17:00" }, change: { time: "18:00" } }
+  const byTitle = { type: "calendar_edit_local", event: { title: "test event" }, change: { time: "19:00" } }
+  const fiveToSix = turn("Change the 5pm calendar event today to be at 6pm")
+  const named = turn("Change the “test event” time to be at 7pm")
+  assert.deepStrictEqual([
+    try grounded(byTime, fiveToSix), try grounded(byTitle, named),
+    try grounded({ ...byTitle, change: { time: "19:00", location: "Room 4", title: "test event" } }, named),
+    try grounded({ ...byTime, change: { time: "19:00" } }, fiveToSix), try grounded({ ...byTime, event: { time: "16:00" } }, fiveToSix),
+    try grounded({ ...byTitle, event: { title: "standup" } }, named), try grounded({ ...byTitle, event: {} }, named),
+    try grounded({ ...byTitle, change: {} }, named), try grounded({ ...byTitle, change: { title: "Party" } }, named),
+    try grounded({ ...byTime, change: { time: "6pm" } }, fiveToSix),
+  ], [
+    byTime, byTitle, { ...byTitle, change: { time: "19:00", location: "", title: "test event" } },
+    "CALENDAR_CLOCK_UNSAID", "CALENDAR_CLOCK_UNSAID", "CALENDAR_NAMED_NOT_REQUESTED", "CALENDAR_EVENT_NOT_POINTED_AT",
+    "CALENDAR_CHANGE_NOT_STATED", "CALENDAR_TITLE_NOT_STATED", "DEVICE_OPERATION_INVALID",
+  ])
+  const lunch = { type: "calendar_create_local", fields: { ...proposedFields, start: "2026-11-22T11:00:00.000Z", end: "2026-11-22T12:00:00.000Z" } }
+  assert.deepStrictEqual([try grounded(lunch, turn("Add lunch with Sam today at noon")), try grounded(lunch, turn("Add lunch with Sam at noon"))], [lunch, "CALENDAR_CREATE_PAST_START"])
+  const earlier = (operation: unknown, result: unknown) => ({ proposalId: "p1", requestMessageId: "00000000-0000-4000-8000-000000000001" as UUID, operation: readOperation(operation)!.operation, result, settledAt: turnStarted })
+  const after = effect (operation: unknown, result: unknown) => (try (family.continueAfterRead?.(earlier(operation, result), turn("What's on my calendar today?")) ?? succeed(undefined)))?.text
+  const dayResult = { version: 1, kind: "calendar_read_day", status: "read", date: "2026-11-22", days: 1, timeZone: "Europe/Berlin", complete: true }
+  const event = { title: "test event", start: "2026-11-22T16:00:00.000Z", end: "2026-11-22T17:00:00.000Z", allDay: false }
+  const moved = { ...event, start: "2026-11-22T17:00:00.000Z", end: "2026-11-22T18:00:00.000Z" }
+  const editResult = { version: 1, kind: "calendar_edit_local", timeZone: "Europe/Berlin" }
+  assert.deepStrictEqual([
+    try after(today, { ...dayResult, events: [event] }), try after(today, { ...dayResult, events: [] }),
+    try after(today, { ...dayResult, status: "permission-required", complete: false, events: [] }),
+    try after(byTime, { ...editResult, status: "opened", events: [event], shown: moved }),
+    try after(byTime, { ...editResult, status: "no-match", events: [] }),
+    try after(byTime, { ...editResult, status: "several", events: [event, { ...event, title: "Pickup" }] }),
+    try after(byTime, { ...editResult, status: "draft-open", events: [] }),
+  ], [
+    "Your phone's calendar has 1 event on Sunday, November 22:\n• “test event”, 5:00 PM – 6:00 PM",
+    "Nothing is on your phone's calendar on Sunday, November 22.",
+    "Calendar can't read your phone's calendar yet. Open Calendar on your phone and allow calendar access, then ask again.",
+    "I found “test event”, 5:00 PM – 6:00 PM on Sunday, November 22 and opened it in Calendar as “test event”, 6:00 PM – 7:00 PM on Sunday, November 22. Check it and tap Save there; nothing has changed yet.",
+    "I couldn't find that event on your phone's calendar. Nothing was changed.",
+    "More than one event on your phone's calendar matches:\n• “test event”, 5:00 PM – 6:00 PM on Sunday, November 22\n• “Pickup”, 5:00 PM – 6:00 PM on Sunday, November 22\nTell me which one, by its title or its time. Nothing was changed.",
+    "Calendar has an unsaved event open on your phone. Save or discard it there, then ask again. Nothing was changed.",
+  ])
+  assert.deepStrictEqual(asked, [])
+})
+
 it.effect(`A change after a shared read is the edit the model read (spec/calendar/reviewedReads.md, "A change after a shared read is the edit the model read from the owner's request, keeping every other field")`, effect () => {
   const shared = { ...fields, title: "Standup", start: "2026-11-22T16:00:00.000Z", end: "2026-11-22T16:30:00.000Z", timeZone: "Europe/Berlin" }
   const read = { proposalId: "p1", requestMessageId: "00000000-0000-4000-8000-000000000001" as UUID, operation: { type: "calendar_read_selected", target } as const,

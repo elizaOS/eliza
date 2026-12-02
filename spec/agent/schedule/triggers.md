@@ -8,7 +8,11 @@ occurrence runs as a core exclusive scheduled task:
 core scheduling (`spec/core/scheduling.md`) and its task service owners
 (`spec/core/taskServiceOwners.md`) own exclusivity and stop, and the core [missed occurrence window](../../core/occurrenceWindow.md) is the
 window after which a late occurrence is missed. Workflow schedules are not
-triggers.
+triggers. A plugin of the same agent reaches the same triggers through the
+module's `prompt-triggers` service: it lists them, saves one under the
+create rule, switches one on or off under the enable rule, and starts a
+run now without waiting for the run's turn to end, which answers started,
+busy while a run of that trigger is in progress, or gone.
 
 The summary is `{id, displayName, instructions, triggerType: once|cron|event,
 timezone, scheduledAtIso?, cronExpression?, eventKind?, enabled, revision}`.

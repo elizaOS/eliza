@@ -156,6 +156,11 @@ it right after the reply, never that it loaded or what it shows. An open not
 bound to the message, such as a link of the page the message carried or an
 address the model proposed, still waits for the owner's review on the
 phone, and a phone that did not negotiate the capability reviews every open.
+The same phone runs a Browser control bound to the owner's message (below)
+at once too, since a phone that opens the owner's own address without a
+card searches, switches, opens and lists tabs, finds and moves through
+history on the owner's own words the same way; a tab close always waits
+for its review.
 
 ```quint
 pure def openRunsAtOnce(bound: bool, opensDirectly: bool): bool = bound and opensDirectly
@@ -226,7 +231,17 @@ it'll rain in Austin tomorrow" searched as "Austin weather tomorrow") is
 still offered, with the model's words, and is never bound to the message,
 so the owner reviews it on the phone (below). An empty query, one longer
 than the search limit, and a message that cannot be read ground no search,
-and nothing is proposed.
+and nothing is proposed. A search may name one site to search (`site`),
+grounded as an open of that address is
+([request grounding](./requestGrounding.md)): an address the owner's message
+states keeps the owner's spelling, an address the model proposed for a site
+the message does not state is kept for the owner's review, and a negated or
+invalid one grounds no search. The phone opens that site and searches it
+with the site's own search field, and where the page has none it searches
+the web for the words and the site. An open the model proposes while the
+owner's whole message asks to search a typed site, such as an address it
+made up for the site's results, grounds as that site search with the
+owner's own address and words, on a phone that negotiated searches.
 
 ```quint
 type SearchWords = { readable: bool, fits: bool, typedAsWholeWords: bool, typedSpelling: str, proposed: str }
@@ -243,7 +258,10 @@ pure val wordsValues = Set(typedWords, { ...typedWords, typedAsWholeWords: false
 ### A search, tab switch or find runs without my review only on words I typed for it, and a search only as my whole message
 
 A grounded search is bound to the owner's current message only when that
-whole message is the search and its words are the query; a tab switch or a
+whole message is the search and its words are the query, and a search of a
+site only when the whole message asks to search that typed address for
+those words ("go to example.com and search for cats", "search example.com
+for cats", "search for cats on example.com"); a tab switch or a
 find only when the owner typed its words in that message; showing the tab
 list always, since it only shows the phone's own list and changes nothing; a
 new tab, a tab close and a history move whenever they are grounded, except a

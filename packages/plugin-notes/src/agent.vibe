@@ -431,7 +431,7 @@ function writeActions(notes: NotesCollection): Action[] {
     notesAction(notes, {
       name: "NOTES_MOVE",
       writes: true,
-      description: "Move one note to a device folder or remove (folder=null); folders are device-created only; text unchanged.",
+      description: "Move one saved note into a folder the device listed, or out of its folder (folder=null); text unchanged. A folder the device did not list does not exist: only the phone makes one, through its reviewed notes_folder_create proposal, never this action.",
       parameters: [
         idParameter(),
         contentParameter("Note title/text."),
