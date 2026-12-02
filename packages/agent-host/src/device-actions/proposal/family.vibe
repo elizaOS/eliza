@@ -101,7 +101,7 @@ export interface DeviceProposalFamily {
 export function directRequests(turn: Pick<DeviceTurn, "message" | "negotiation">, family: FamilyName, type?: DeviceOperationType): boolean {
   const mode = readTurnContext(turn.message).voiceUi?.agentActionMode
   const scope = mode === "direct-request-v1" ? "DirectForEveryFamily" : mode === "direct-files-v1" || mode === "direct-files-only-v1" ? "DirectForFiles" : "NoDirectRequest"
-  return directRequestOf(scope, family === "files", type === "browser_navigate", negotiatedHas(turn.negotiation, "BrowserOpenDirectV1"), type === "phone_keypad" || type === "contact_create")
+  return directRequestOf(scope, family === "files", type === "browser_navigate", negotiatedHas(turn.negotiation, "BrowserOpenDirectV1"), type === "phone_keypad" || type === "contact_create" || type === "calendar_create_local")
 }
 
 export function showsReviewCards(turn: Pick<DeviceTurn, "message">): boolean {

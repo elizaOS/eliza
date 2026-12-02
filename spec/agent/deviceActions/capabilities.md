@@ -41,7 +41,7 @@ type Capability =
   | SmsLatestSenderV1 | SmsLatestSenderV2 | NotesRecordV1 | PhotosViewSelectedV1 | CameraLibraryIdV1 | CameraCaptureLensV1
   | SmsComposeV2 | ContactsWriteV2 | ContactsShowV1 | ContactsReadV1 | ContactsLookupV1 | PhoneKeypadV1
   | BrowserSearchV1 | BrowserTabsV1 | BrowserTabsCloseAllV1 | BrowserTabsShowV1 | BrowserFindV1 | BrowserHistoryV1 | BrowserOpenNewTabV1 | BrowserOpenDirectV1
-  | FilesShownTargetV1 | TelephonyViewsV1 | ContactsDraftV1
+  | FilesShownTargetV1 | TelephonyViewsV1 | ContactsDraftV1 | CalendarDraftV1
 pure def capabilityName(c: Capability): str = match c {
   | CalendarLocalEventV1 => "calendar.local-event.v1" | CalendarCreateV1 => "calendar.create.v1" | CalendarNextReadV1 => "calendar.next-read.v1"
   | CalendarAgendaReadV1 => "calendar.agenda-read.v1" | CalendarAvailabilityReadV1 => "calendar.availability-read.v1"
@@ -62,6 +62,7 @@ pure def capabilityName(c: Capability): str = match c {
   | BrowserFindV1 => "browser.find.v1" | BrowserHistoryV1 => "browser.history.v1" | BrowserOpenNewTabV1 => "browser.open-new-tab.v1"
   | BrowserOpenDirectV1 => "browser.open-direct.v1"
   | FilesShownTargetV1 => "files.shown-target.v1" | TelephonyViewsV1 => "views.telephony.v1" | ContactsDraftV1 => "contacts.draft.v1"
+  | CalendarDraftV1 => "calendar.draft.v1"
 }
 pure val allCapabilities: Set[Capability] = Set(
   CalendarLocalEventV1, CalendarCreateV1, CalendarNextReadV1, CalendarAgendaReadV1, CalendarAvailabilityReadV1, CalendarNamedReadV1,
@@ -71,7 +72,7 @@ pure val allCapabilities: Set[Capability] = Set(
   PhoneCallV1, ContactsWriteV1, VoicemailReadV1, VoicemailDeleteV1, SmsLatestSenderV1, SmsLatestSenderV2, NotesRecordV1,
   PhotosViewSelectedV1, CameraLibraryIdV1, CameraCaptureLensV1, SmsComposeV2, ContactsWriteV2, ContactsShowV1, ContactsReadV1, ContactsLookupV1,
   PhoneKeypadV1, BrowserSearchV1, BrowserTabsV1, BrowserTabsCloseAllV1, BrowserTabsShowV1, BrowserFindV1, BrowserHistoryV1,
-  BrowserOpenNewTabV1, BrowserOpenDirectV1, FilesShownTargetV1, TelephonyViewsV1, ContactsDraftV1)
+  BrowserOpenNewTabV1, BrowserOpenDirectV1, FilesShownTargetV1, TelephonyViewsV1, ContactsDraftV1, CalendarDraftV1)
 pure def isCapabilityName(name: str): bool = allCapabilities.exists(c => capabilityName(c) == name)
 pure def lawTheVocabularyListsEveryCapability(c: Capability): bool = allCapabilities.contains(c)
 pure def lawNoTwoCapabilitiesShareAName(a: Capability, b: Capability): bool = capabilityName(a) == capabilityName(b) implies a == b
@@ -169,7 +170,9 @@ or email addresses needs `contacts.write.v2` beside `contacts.write.v1`, and
 a dial to a contact needs `contacts.lookup.v1` beside `phone.dial.v1`, since
 only that phone looks the name up for the owner to pick a number. A new
 contact needs `contacts.draft.v1` alone: the phone only opens its
-new-contact form filled in, and the owner saves it there.
+new-contact form filled in, and the owner saves it there. A new event on
+the phone needs `calendar.draft.v1` alone, for the same reason: the phone
+only opens its new-event form filled in.
 
 ```quint
 pure def clockHandoffNeed(withRepeatDays: bool): Need =

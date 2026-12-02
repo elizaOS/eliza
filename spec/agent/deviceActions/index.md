@@ -542,10 +542,10 @@ Files directly keeps every other family's card). A Browser open (`browser_naviga
 grounded as asked carries it too on a request that negotiated
 `browser.open-direct.v1`, the phone that opens an address the owner's whole
 message asked for at once ([Browser](../../browser/control.md)); that
-capability binds no other operation. Opening the Phone keypad and opening
-Contacts' new-contact form filled in are screens the owner finishes
-themselves: the keypad never dials and the form saves only on the owner's
-own Save, so one grounded as asked carries the message on any live turn,
+capability binds no other operation. Opening the Phone keypad, and opening
+Contacts' new-contact form or Calendar's new-event form filled in, are
+screens the owner finishes themselves: the keypad never dials and a form
+saves only on the owner's own Save, so one grounded as asked carries the message on any live turn,
 whatever its mode, and the phone opens it at once with no card. Any other
 proposal carries none, so the phone
 never runs it without its card, whatever the operation and the owner's

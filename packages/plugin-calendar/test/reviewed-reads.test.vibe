@@ -147,7 +147,7 @@ it.effect('See and create times in the zone I am asking about (spec/calendar/rea
   ])
 })
 
-const phoneCapabilities = ["calendar.local-event.v1", "calendar.create.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "calendar.named-read.v1", "device.named-target.v1"]
+const phoneCapabilities = ["calendar.local-event.v1", "calendar.draft.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "calendar.named-read.v1", "device.named-target.v1"]
 const turnStarted = Date.UTC(2026, 10, 22, 15, 0)
 
 function phoneModel(replies: readonly string[] = []) {
@@ -195,7 +195,7 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
   assert.deepStrictEqual(offered(turn("delete this", onCalendar)), [
     '["calendar_read_next"]', '["calendar_create_local"]', '["calendar_read_selected"]', '["calendar_delete"]', '["read"]', '["delete"]', '["calendar_availability"]',
   ])
-  assert.deepStrictEqual(offered(turn("add lunch tomorrow at noon", { ...onHome, view: "notes" })), ['["calendar_read_next"]'])
+  assert.deepStrictEqual(offered(turn("add lunch tomorrow at noon", { ...onHome, view: "notes" })), ['["calendar_read_next"]', '["calendar_create_local"]'])
   assert.deepStrictEqual([offered(turn("add lunch tomorrow at noon")).includes('["calendar_create_local"]'), offered(turn("put lunch with Ana on my phone calendar Friday at noon")).includes('["calendar_create_local"]')],
     [true, true])
   assert.deepStrictEqual(offered(turn("delete this", { ...onHome, view: "calendar", sensitive: true })), [])
@@ -249,6 +249,8 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
     try create("Add lunch tomorrow at noon", { title: "Lunch with the board" }), try create("Add lunch with Sam at noon", { start: "2026-11-22T11:00:00.000Z", end: "2026-11-22T12:00:00.000Z" })],
     ["CALENDAR_CLOCK_UNSAID", "CALENDAR_CLOCK_UNSAID", "CALENDAR_OTHER_ZONE_NAMED", "CALENDAR_CLOCK_UNSAID", "CALENDAR_TITLE_NOT_STATED", "CALENDAR_CREATE_PAST_START"])
   assert.deepStrictEqual(try create("Add lunch with Sam every Monday at noon"), { type: "calendar_create_local", fields: proposedFields })
+  assert.deepStrictEqual([try grounded({ type: "calendar_create_local", fields: {} }, turn("create a calendar event")), try grounded({ type: "calendar_create_local", fields: { title: "Lunch with Sam" } }, turn("Add lunch with Sam"))],
+    [{ type: "calendar_create_local", fields: {} }, { type: "calendar_create_local", fields: { title: "Lunch with Sam" } }])
   assert.deepStrictEqual([try create("put lunch with Ana on my phone calendar Friday at noon", { ...ana, start: "2026-11-27T12:00:00+01:00", end: "2026-11-27T13:00+01:00" }),
     try create("put lunch with Ana on my phone calendar Friday at noon", { ...ana, start: "2026-11-27T11:00:00Z" }), try create("put lunch with Ana on my phone calendar Friday at noon", { ...ana, start: "2026-11-27T12:00:00" })],
     [{ type: "calendar_create_local", fields: { ...proposedFields, ...ana } }, { type: "calendar_create_local", fields: { ...proposedFields, ...ana } }, "DEVICE_OPERATION_INVALID"])
