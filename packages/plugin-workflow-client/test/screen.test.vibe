@@ -4,7 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { WORKFLOW_ENGINE, workflowHttpError, type WorkflowApproval, type WorkflowRun } from "../src/index.vibe"
 import {
   type WorkflowDefinitions, type WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
-  WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, workflowDefinitions,
+  WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalsJob, workflowPendingApproval,
   WorkflowsAutomations, automationWords, automationsJob,
@@ -53,8 +53,8 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
     return { runId: approval.runId, workflowId, workflowVersionId: versionId, finished: false, cancellationRequested: false, approvals: [approval] }
   }
   if (path === base) return definitionOf(agent)
-  if (path === `${base}/activate`) {
-    agent.active = true
+  if (path === `${base}/activate` || path === `${base}/deactivate`) {
+    agent.active = path.endsWith("/activate")
     return definitionOf(agent)
   }
   if (path === `${base}/executions`) return { executions: agent.runs }
@@ -112,7 +112,7 @@ function agentHost(agent: Agent) {
   })
 }
 
-type Services = WorkflowsScreenHost | WorkflowRows | WorkflowDefinitions | WorkflowRunRefs | WorkflowHistory | WorkflowsVoice | WorkflowsAssistant | KeyValueStore.KeyValueStore
+type Services = WorkflowsScreenHost | WorkflowRows | WorkflowDefinitions | WorkflowRunRefs | WorkflowHistory | WorkflowsVoice | WorkflowsAssistant | WorkflowsAutomations.Machine | KeyValueStore.KeyValueStore
 type Machines = WorkflowsList.Machine | WorkflowsScreen.Machine | WorkflowsRuns.Machine | WorkflowsSheet.Machine
 type Needs = Services | Machines
 
@@ -236,6 +236,18 @@ effect function journey(agent: Agent): void!unknown!Needs {
     ],
     runsOnAgent: 4, posts: 4,
   })
+
+  try backWorkflowList()
+  try refreshWorkflowList()
+  const switchKey = `device/workflows/change/owner-a/${workflowId}`
+  const flipped = []
+  for (const left of [1, 0]) {
+    try store.set(switchKey, JSON.stringify({ id: left, mutation: "", workflowId, version: versionId, change: "TurnOn" }))
+    const shown = (try (try WorkflowRows).view(1)).rows[0]
+    if (shown !== undefined) try toggleListRow(1, shown)
+    flipped.push({ active: agent.active, held: (try store.get(switchKey)) !== undefined })
+  }
+  assert.deepStrictEqual(flipped, [{ active: true, held: true }, { active: false, held: false }])
 }
 
 it.effect('Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent\'s answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent\'s record settles a request with no answer: applied, never to apply, or free to send again")', effect () => {
@@ -244,7 +256,7 @@ it.effect('Find a workflow, turn it on, and run it once when the reply is lost (
     Layer.succeed(WorkflowsVoice, { read: () => succeed(false), silence: () => Effect.void }),
     Layer.succeed(WorkflowsAssistant, { attach: () => succeed(false), tell: () => Effect.void }),
   )
-  const services = Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, workflowRunRefs, workflowHistory, device, KeyValueStore.layerMemory)
+  const services = Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, workflowRunRefs, workflowHistory, device, WorkflowsAutomations.machine(), KeyValueStore.layerMemory)
   provide Layer.provideMerge(carrying, services) {
     try journey(agent)
   }

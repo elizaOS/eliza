@@ -295,7 +295,9 @@ export effect function toggleListRow(owner: number, row: WorkflowRow): void!!(Wo
       const store = try KeyValueStore.KeyValueStore
       const key = changeKey(host.keyPrefix, scope, row.id)
       const change: Change = row.on ? "TurnOff" : "TurnOn"
-      if ((store.get(key) catch () => "unreachable") !== undefined) return
+      const previous = store.get(key) catch () => "unreachable"
+      const left = previous === undefined || previous === "unreachable" ? undefined : (Schema.decodeUnknownEffect(HeldChange)(previous) catch () => undefined)
+      if (previous !== undefined && left?.id !== 0) return
       const stored = effect {
         try store.set(key, JSON.stringify({ id: 0, mutation: "", workflowId: row.id, version: row.record.versionId, change }))
         return true
