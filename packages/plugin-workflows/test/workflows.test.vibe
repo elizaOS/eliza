@@ -656,6 +656,60 @@ it.live(`Change only the workflow the planner's name and ID agree on (spec/workf
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
 })
 
+it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
+  const unsupportedDraft = JSON.stringify({ unsupported: "Cannot read phone notes from generated code" })
+  const clarifyRig = try harness({ draft: () => unsupportedDraft })
+  const clarifyRuntime = chatRuntime()
+  workflowInstances.set(clarifyRuntime, { service: clarifyRig.service, digests: clarifyRig.digests, generated: clarifyRig.generated })
+  const created = try promise(() => workflowAction.handler(
+    clarifyRuntime,
+    { content: { text: "Create a workflow named Taco Night Prep that runs every Friday at 4pm and summarizes my Taco Night Plan note" } } as Memory,
+    undefined,
+    { parameters: { action: "create", name: "Taco Night Prep", instruction: "Run every Friday at 4pm and summarize my Taco Night Plan note" } },
+  ) as Promise<ActionResult>)
+  const routeRefusal = try promise(() => call(clarifyRig.routes, "/api/workflow/workflows/generate", { prompt: "Summarize my Taco Night Plan note" }))
+  const parsedHttp = workflowHttpError(routeRefusal.status, routeRefusal.body)
+  const brokenRig = try harness({ draft: () => "not-json" })
+  const brokenRuntime = chatRuntime()
+  workflowInstances.set(brokenRuntime, { service: brokenRig.service, digests: brokenRig.digests, generated: brokenRig.generated })
+  const unparsed = try promise(() => workflowAction.handler(
+    brokenRuntime,
+    { content: { text: "Create a workflow named Checklist" } } as Memory,
+    undefined,
+    { parameters: { action: "create", name: "Checklist", instruction: "Generate a checklist" } },
+  ) as Promise<ActionResult>)
+  const schedulePrompt = generatedDraftPrompt("Run every Friday at 4pm and prepare a taco night checklist")
+  const savedCount = ((try clarifyRig.service.list(false)) as readonly unknown[]).length
+  try check(() => assert.deepStrictEqual({
+    clarifySuccess: created.success,
+    clarifyError: created.error,
+    clarifyData: created.data,
+    clarifyProvenance: created.failureProvenance,
+    clarifyUserFacing: [created.userFacingText, created.verifiedUserFacing],
+    clarifyTextMentionsReason: created.text?.includes("Workflow needs clarification: Cannot read phone notes from generated code"),
+    clarifyTextMentionsAlternatives: created.text?.includes("Workflows view") && created.text?.includes("phone reminder"),
+    savedCount,
+    httpRefusal: [routeRefusal.status, parsedHttp.code, parsedHttp.clarification],
+    unparsedRefusal: [unparsed.error, unparsed.userFacingText, unparsed.verifiedUserFacing],
+    schedulePromptGuidesSingleRun: schedulePrompt.includes("configured separately in the Workflows view after review"),
+    actionGuidesPhoneLimits: (workflowAction.description ?? "").includes("cannot read phone Notes/Calendar/Reminders")
+      && (workflowAction.descriptionCompressed ?? "").includes("cannot read phone Notes/Calendar/Reminders"),
+  }, {
+    clarifySuccess: false,
+    clarifyError: "WORKFLOW_NEEDS_CLARIFICATION",
+    clarifyData: { status: 422, retryable: true, code: "WORKFLOW_NEEDS_CLARIFICATION" },
+    clarifyProvenance: { kind: "handler_error", boundary: "handler", code: "WORKFLOW_NEEDS_CLARIFICATION", retryable: true },
+    clarifyUserFacing: [undefined, undefined],
+    clarifyTextMentionsReason: true,
+    clarifyTextMentionsAlternatives: true,
+    savedCount: 0,
+    httpRefusal: [422, "WORKFLOW_NEEDS_CLARIFICATION", "Workflow needs clarification: Cannot read phone notes from generated code"],
+    unparsedRefusal: ["WORKFLOW_NOT_APPLIED", "The workflow was not created.", true],
+    schedulePromptGuidesSingleRun: true,
+    actionGuidesPhoneLimits: true,
+  }))
+})
+
 it.live(`Decide one reviewed approval once and run its device step only as reviewed (spec/workflow/approvals.md, "Story: Decide one reviewed approval once and run its device step only as reviewed"; spec/workflow/runScope.md, "Story: A reviewed calendar read stays inside its run's scope")`, effect () => {
   const phone: Phone = { performed: [], notes: [{ id: "n1", title: "Plan", text: "Ship it" }] }
   const rig = try harness({ phone })
