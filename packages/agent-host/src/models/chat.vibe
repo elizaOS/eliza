@@ -252,13 +252,23 @@ module wireFormat {
     })
   }
 
+  function sharedUnionType(schema: Record<string, unknown>): string | undefined {
+    if (schema.type !== undefined) return undefined
+    const branches = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : undefined
+    if (branches === undefined || branches.length === 0) return undefined
+    const first = typeof branches[0] === "object" && branches[0] !== null ? (branches[0] as { type?: unknown }).type : undefined
+    if (typeof first !== "string") return undefined
+    return branches.every((branch) => typeof branch === "object" && branch !== null && (branch as { type?: unknown }).type === first) ? first : undefined
+  }
+
   function advertised(schema: unknown, strict: boolean, inProperties = false): unknown {
     if (Array.isArray(schema)) return schema.map((item) => advertised(item, strict))
     if (typeof schema !== "object" || schema === null) return schema
     if (inProperties) {
       return Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, advertised(value, strict)]))
     }
-    return Object.fromEntries(Object.entries(schema).flatMap(([key, value]) => {
+    const inferred = strict ? undefined : sharedUnionType(schema as Record<string, unknown>)
+    const entries = Object.entries(schema).flatMap(([key, value]) => {
       if (key === "pattern" && typeof value === "string") return []
       if (key === "$schema" && typeof value === "string") return []
       if (key === "additionalProperties" && value === true) return []
@@ -271,7 +281,8 @@ module wireFormat {
         return [[key, advertised(value, strict, true)]]
       }
       return [[key, dataKeywords.has(key) ? value : advertised(value, strict)]]
-    }))
+    })
+    return Object.fromEntries(inferred === undefined ? entries : [["type", inferred], ...entries])
   }
 
   /** @throws {never} */
@@ -310,10 +321,21 @@ module wireFormat {
     readonly arguments: WrittenArguments
   }
 
+  function textSchema(schema: { type?: unknown; anyOf?: readonly unknown[]; oneOf?: readonly unknown[] } | undefined): boolean {
+    if (schema === undefined) return true
+    const type = schema.type
+    if (type !== undefined) return type === "string" || (Array.isArray(type) && type.includes("string"))
+    const branches = [...(Array.isArray(schema.anyOf) ? schema.anyOf : []), ...(Array.isArray(schema.oneOf) ? schema.oneOf : [])]
+    return branches.length === 0
+      || branches.some((branch) => typeof branch !== "object" || branch === null || textSchema(branch as { type?: unknown; anyOf?: readonly unknown[]; oneOf?: readonly unknown[] }))
+  }
+
   function writtenAsText(tool: ToolDefinition, key: string): boolean {
     const properties: unknown = (tool.parameters as { properties?: unknown } | undefined)?.properties
-    const type: unknown = typeof properties === "object" && properties !== null ? (properties as Record<string, { type?: unknown } | undefined>)[key]?.type : undefined
-    return type === undefined || type === "string" || (Array.isArray(type) && type.includes("string"))
+    const field = typeof properties === "object" && properties !== null
+      ? (properties as Record<string, { type?: unknown; anyOf?: readonly unknown[]; oneOf?: readonly unknown[] } | undefined>)[key]
+      : undefined
+    return textSchema(field)
   }
 
   function writtenValue(tool: ToolDefinition, key: string, raw: string): WrittenArguments[string] {
