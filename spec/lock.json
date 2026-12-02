@@ -19269,7 +19269,7 @@
         "131b99180168"
       ],
       "Story: Set my availability using the dates in my own message / A stated weekday or day of the month is read on the member's own calendar": [
-        "1939e693e943",
+        "d8853198d7c9",
         "3bf2f86c035b"
       ],
       "Story: Set my availability using the dates in my own message / Only the authenticated turn may request a state write or relay": [
@@ -19977,34 +19977,34 @@
         "4fc1fcb7fc77"
       ],
       "Story: Start the agent after checking its payload / A start begins a new launch only from Stopped or Failed, and a start asked during a stop runs after the exit": [
-        "37ce8e1ad26c",
-        "32cbec56c23c",
+        "3ab55837ed55",
+        "adbc9925bc1e",
         "61315af00491"
       ],
       "Story: Start the agent after checking its payload / A child is spawned only after the stale child is reaped, a key is held and every check passed": [
         "8baf046d0da1",
         "969eed0411c9",
-        "596b12cde62c"
+        "9d5c4c9d9351"
       ],
       "Story: Start the agent after checking its payload / The agent runs only once it answers ready for this launch, and a launch that never does is restarted after the health delay": [
         "75720008cf08",
         "974674c859f6",
-        "f5db6f3dc1d4"
+        "c80d66da2cb3"
       ],
       "Story: Start the agent after checking its payload / A stop before the spawn spawns nothing, and a stop of a live child waits for its exit": [
         "8bcd68d212de",
         "2455119c7d57",
-        "cdc02f70e969"
+        "9a88348f4b60"
       ],
       "Story: Start the agent after checking its payload / The service restarted by Android keeps the epoch, the key and the hold, and leaves its old child to be reaped": [
         "47e3afb59d49",
-        "7e70875e01bb",
-        "3fa744e5fbc2"
+        "a95b2256cb5f",
+        "a24184eb2bde"
       ],
       "Story: Start the agent after checking its payload / The status names a failure exactly when the service failed, and the notification is up in every state but Stopped": [
         "0cbc70110e09",
         "a3508d784efb",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: See a failed agent even when I silence its status": [
         "1211af43c45a"
@@ -20012,7 +20012,7 @@
       "Story: See a failed agent even when I silence its status / A failed agent's notice is on the alerts channel with the failure words, and a starting, running or stopping agent's on the status channel": [
         "b9d7d8a369f5",
         "18ac217c0c1b",
-        "8fd14f9fc3bb"
+        "c0912cc92a99"
       ],
       "## Story: Restart a crashed or unhealthy agent until it stays up": [
         "01fd71dcc2af"
@@ -20020,17 +20020,17 @@
       "Story: Restart a crashed or unhealthy agent until it stays up / Any exit after readiness is a crash, and every crash is restarted after the health delay": [
         "9c6c9e2d2a79",
         "2526d059956c",
-        "d25ae73ac00d"
+        "42f5aa684f1d"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / An unhealthy verdict kills the child and counts as a crash": [
         "dbb861188ac3",
         "ef2aea100e0a",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / Five minutes of running reset the restart delay": [
         "48c657874d82",
-        "3f9a23a9d72f",
-        "3fa744e5fbc2"
+        "10420017323e",
+        "a24184eb2bde"
       ],
       "## Story: Start the agent when I sign in and stop it when I sign out": [
         "49bdb1edf991"
@@ -20038,17 +20038,17 @@
       "Story: Start the agent when I sign in and stop it when I sign out / Sign-out or an expired key fails the agent as Credential, and a key that arrives then starts it": [
         "7f572cc70377",
         "2b19228c905d",
-        "93eb622a6b93"
+        "458fb89984dc"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / Another account's key restarts the agent on that account's directory": [
         "149f1896cd19",
         "39e2cdb59efe",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / A replaced mail broker restarts a starting or running agent, and leaves a stopping agent's exit to decide what follows": [
         "58cecbc0ca57",
         "0f8fd2ceea4f",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Hand a new device key of the same account to the running agent": [
         "f3e2020ac530"
@@ -20056,7 +20056,7 @@
       "Story: Hand a new device key of the same account to the running agent / A newer key of the same account is pushed to a running agent and never changes the phase": [
         "ca5000948043",
         "1cb3eb0ef75b",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Recover my agent's records after a storage failure": [
         "5f27f0e07784"
@@ -20064,7 +20064,7 @@
       "Story: Recover my agent's records after a storage failure / Only the exact review token of this failure moves the data aside, and then the agent may start": [
         "4834d81ccf58",
         "d36ffe705740",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Hold the agent for an app update": [
         "b18155a084a5"
@@ -20072,7 +20072,7 @@
       "Story: Hold the agent for an app update / A hold is taken only with no child, blocks every start and is released only for its target or an ended attempt": [
         "2954654df470",
         "14612832341a",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ]
     },
     "spec/os/android/deletionWindow.md": {
@@ -24974,7 +24974,7 @@
         "795411c47934"
       ],
       "## Story: Be told when someone needs me on Slack": [
-        "1e5ddc1dd094"
+        "c8df6604931a"
       ],
       "Story: Be told when someone needs me on Slack / A new message raises a notice for a direct message, a mention or a reply in the owner's thread": [
         "eb45259a65b0",
