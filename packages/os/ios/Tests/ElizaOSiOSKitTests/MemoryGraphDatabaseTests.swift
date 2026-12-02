@@ -88,6 +88,26 @@ final class MemoryGraphDatabaseTests: XCTestCase {
         XCTAssertEqual(stats.screenshotCount, 1)
         XCTAssertEqual(stats.placesCount, 1)
         XCTAssertEqual(stats.deadlinesCount, 1)
+
+        let pageAnswer = await OnDeviceIntelligence.analyzeWebPage(
+            title: "Synthetic private Safari page",
+            url: "https://private-page.test/example",
+            text: "A private fixture includes a service fee.",
+            question: "What are the fees?",
+            relatedMemories: [screenshot]
+        )
+        let memoryAnswer = await OnDeviceIntelligence.askMemory(question: "Where was my saved restaurant?", records: [screenshot], database: database)
+        let graphStream = await OnDeviceIntelligence.streamAssistantReply(
+            userMessage: "What was in the graph?",
+            history: [ChatHistoryTurn(role: "assistant", text: "Synthetic private graph history")],
+            activeTabSummary: "Synthetic private graph tab",
+            database: database,
+            onDelta: { _, _ in }
+        )
+        for (answer, engine) in [(pageAnswer.answer, pageAnswer.engineUsed), (memoryAnswer.answer, memoryAnswer.engineUsed), (graphStream.fullText, graphStream.engineUsed)] {
+            XCTAssertFalse(answer.isEmpty)
+            XCTAssertTrue(engine.contains("On-Device") || engine.hasPrefix("Apple Intelligence"))
+        }
     }
 
     func testUpsertReplacesRecordAndRefreshesFTS() async throws {
