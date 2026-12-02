@@ -110,14 +110,15 @@ effect function restoredFrom(ticket: number): TabsEvent!!(BrowserTabHost | Brows
     const hasMembership = host.web === undefined && saved.normalTabsV1 !== undefined
     const membership = hasMembership ? Option.getOrUndefined(nativeTabMembership(saved.normalTabsV1)) : undefined
     if (hasMembership && (membership === undefined || !validNormalTabs(membership) || new Set(membership.members).size !== membership.members.length)) return failedRestore(ticket)
-    const back = restoreBrowsing(saved, { visits: (try pages.history()).map((row) => row.url) }, s.untouched || host.web !== undefined)
+    const historyOnly = host.web === undefined && !s.untouched
+    const back = restoreBrowsing(saved, { visits: (try pages.history()).map((row) => row.url) }, !historyOnly)
     const rows = back.restored.map((row, index) => ({ ...row, tab: adopting ? s.issued + index + 1 : browserTabNumber(row.id) }))
     if (membership !== undefined && rows.some(({ id, tab }) => !membership.members.includes(tab) || id !== browserTabId(tab))) return failedRestore(ticket)
     const incoming = adopting ? rows.map((row) => row.tab) : []
     const cur = rows.find((row) => row.id === back.cur)?.tab ?? 0
     const shown = adopting ? cur : s.kept.includes(cur) ? cur : (s.kept[0] ?? 0)
-    const restored: TabsEvent = membership === undefined ? { type: "restored", ticket, ok: true, shown, incoming }
-      : { type: "restoreCommitted", ticket, committed: membership }
+    const restored: TabsEvent = historyOnly ? { type: "restoreNativeHistory", ticket, knownIssued: membership?.issued ?? s.issued }
+      : membership === undefined ? { type: "restored", ticket, ok: true, shown, incoming } : { type: "restoreCommitted", ticket, committed: membership }
     if (!Tabs.enabled(s, restored)) return failedRestore(ticket)
     if (!Tabs.step(s, restored).state.hydrated) return restored
     try pages.keepVisits(back.visits, back.visitTimes, new Map(rows.map(({ title, url }) => [url, title])))
