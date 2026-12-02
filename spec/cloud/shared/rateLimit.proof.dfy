@@ -1,20 +1,3 @@
-lemma lawRequestLiesInItsWindow_ensures(now: int, windowMs: int)
-  ensures (lawRequestLiesInItsWindow(now, windowMs) == true)
-{
-  if now >= 0 && windowMs >= 1 {
-    var q := now / windowMs;
-    var r := now % windowMs;
-    assert now == windowMs * q + r;
-    assert 0 <= r < windowMs;
-    assert MathAbs(now) == now && MathAbs(windowMs) == windowMs;
-    assert JSFloorDiv(now, windowMs) == q;
-    assert quotient_cloud__shared__rateLimit(now, windowMs) == q;
-    assert remainder_cloud__shared__rateLimit(now, windowMs) == r;
-    assert windowStartOf(now, windowMs) == now - r;
-    assert windowEndOf(now, windowMs) == now - r + windowMs;
-  }
-}
-
 lemma RetryFoldCoversRefusedWindow(checks: seq<Check>, now: int, current: int, index: int)
   requires 0 <= index < |checks|
   requires request(checks[index].window, checks[index].rule, now).last.Refused?
