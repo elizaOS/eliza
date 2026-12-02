@@ -89,6 +89,17 @@ final class MemoryGraphDatabaseTests: XCTestCase {
         XCTAssertEqual(stats.placesCount, 1)
         XCTAssertEqual(stats.deadlinesCount, 1)
 
+        XCTAssertTrue(AIProviderSettings().cloudBaseURL.isEmpty)
+        let configuredProvider = AIProviderSettings(
+            mode: .elizaCloud,
+            cloudBaseURL: "https://workspace.test/example",
+            cloudModel: "workspace-model"
+        )
+        let storedProvider = try JSONEncoder().encode(configuredProvider)
+        XCTAssertEqual(try JSONDecoder().decode(AIProviderSettings.self, from: storedProvider), configuredProvider)
+        let existingNote = try JSONDecoder().decode(MemorySource.self, from: Data(#""alpha_note""#.utf8))
+        XCTAssertEqual(existingNote.label, "Assistant")
+
         let pageAnswer = await OnDeviceIntelligence.analyzeWebPage(
             title: "Synthetic private Safari page",
             url: "https://private-page.test/example",

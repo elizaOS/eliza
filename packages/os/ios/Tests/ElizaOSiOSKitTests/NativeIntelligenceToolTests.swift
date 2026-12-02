@@ -649,12 +649,24 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertFalse(nativeInstr.contains("\"additionalProperties\""))
         XCTAssertTrue(nativeInstr.hasPrefix("You are Alpha, the personal assistant on Alpha Phone by Alpha Compute."))
 
-        // Empty system prompt defaults cleanly to Alpha identity (never Apple FoundationModels slop)
+        let callerPrompt = "You are Juniper, the assistant for Example Workspace."
+        let callerInstructions = OnDeviceIntelligence.buildNativeToolSystemInstructions(
+            systemPrompt: callerPrompt,
+            hasTools: true
+        )
+        XCTAssertEqual(callerInstructions.components(separatedBy: "\n\n").first, callerPrompt)
+        XCTAssertFalse(callerInstructions.contains("Alpha"))
+        XCTAssertEqual(
+            OnDeviceIntelligence.buildNativeToolSystemInstructions(systemPrompt: callerPrompt, hasTools: false, compact: true),
+            callerPrompt
+        )
+
         let fallbackInstr = OnDeviceIntelligence.buildNativeToolSystemInstructions(
             systemPrompt: "",
             hasTools: true
         )
-        XCTAssertTrue(fallbackInstr.contains("You are Alpha"))
+        XCTAssertTrue(fallbackInstr.contains("You are the user's personal assistant."))
+        XCTAssertFalse(fallbackInstr.contains("Alpha"))
         XCTAssertFalse(fallbackInstr.lowercased().contains("apple foundation"))
         XCTAssertFalse(fallbackInstr.lowercased().contains("or model"), "Native tool rules must not prime the 3B model with 'or model'")
 

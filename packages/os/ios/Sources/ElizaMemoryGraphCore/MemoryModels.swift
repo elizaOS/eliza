@@ -14,7 +14,7 @@ public enum MemorySource: String, Codable, CaseIterable, Sendable, Identifiable 
         case .safariPage: return "Safari"
         case .screenshot: return "Screenshot"
         case .photo: return "Photo"
-        case .alphaNote: return "Alpha"
+        case .alphaNote: return "Assistant"
         case .manual: return "Saved"
         }
     }
@@ -244,7 +244,7 @@ public enum AIProviderMode: String, Codable, CaseIterable, Sendable, Identifiabl
     public var label: String {
         switch self {
         case .onDevice: return "On-Device ($0 Private)"
-        case .elizaCloud: return "Eliza / Alpha Cloud"
+        case .elizaCloud: return "Eliza Cloud"
         case .customOpenAI: return "Custom OpenAI Endpoint"
         }
     }
@@ -258,7 +258,7 @@ public struct AIProviderSettings: Codable, Equatable, Sendable {
 
     public init(
         mode: AIProviderMode = .onDevice,
-        cloudBaseURL: String = "https://api.alphaphone.dev",
+        cloudBaseURL: String = "",
         cloudModel: String = "gpt-4o-mini",
         apiKey: String = ""
     ) {

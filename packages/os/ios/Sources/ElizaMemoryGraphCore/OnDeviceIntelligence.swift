@@ -199,7 +199,7 @@ private final class LockedToolCallCollector: @unchecked Sendable {
 @available(iOS 26.0, macOS 26.0, *)
 private struct NativeOpenViewTool: Tool {
     let name = "open_view"
-    let description = "Switch or navigate the AlphaPhone screen when the user says go home, go to, open, or switch to a screen/app (home, notes, photos, clock, reminders, browser, calendar, settings, etc.)."
+    let description: String
     let canonicalName: String
     let allowedViews: [String]
     let collector: LockedToolCallCollector
@@ -214,7 +214,7 @@ private struct NativeOpenViewTool: Tool {
         let normalized = OnDeviceIntelligence.normalizeViewIdentifier(arguments.viewId, allowedViews: allowedViews)
         guard !normalized.isEmpty else {
             try collector.noteRejectedAttempt()
-            return "Specify a valid AlphaPhone viewId."
+            return "Specify a valid view ID."
         }
         collector.record(name: canonicalName, arguments: ["viewId": normalized])
         throw ToolCaptureHaltError()
@@ -332,7 +332,7 @@ private struct NativeNotesTool: Tool {
 @available(iOS 26.0, macOS 26.0, *)
 private struct NativeClockTimerTool: Tool {
     let name = "clock_timer"
-    let description = "Create and start or delete a countdown timer in Alpha Clock."
+    let description = "Create and start or delete a countdown timer."
     let canonicalName: String
     let collector: LockedToolCallCollector
 
@@ -978,7 +978,7 @@ public enum OnDeviceIntelligence {
         """
 
         let systemInstructions = """
-        You are Alpha, a crisp, private Safari co-pilot on Alpha Phone. Answer concisely with bullet points.
+        Analyze this Safari page privately. Answer concisely with bullet points.
         Call out hidden fees, return/cancellation traps, prices, or relevant prior memories.
         Never invent facts not present in the page extract or memories.
         """
@@ -1080,12 +1080,12 @@ public enum OnDeviceIntelligence {
         let prompt = """
         Question: \(trimmed)
 
-        Initial matching items from the user's private iPhone Memory Graph (Photos, Screenshots, Safari):
+        Initial matching items from the user's private Memory Graph (Photos, Screenshots, Safari):
         \(context.isEmpty ? "No direct initial matches — use your tools to search the Memory Graph." : context)\(extraBlock)
         """
 
         let instructions = """
-        You are Alpha, the personal assistant on Alpha Phone helping with the user's private Photo & Memory Graph.
+        Help the user with their private Photo & Memory Graph.
         Use your Memory Graph tools whenever helpful to check receipts/spending, deadlines, saved places, or search by meaning.
         Cite exact titles, prices, places, and dates from tool results or context. Never invent facts not in the user's data. Be crisp and helpful.
         """
@@ -1160,13 +1160,13 @@ public enum OnDeviceIntelligence {
         let collector = LockedRecordCollector()
 
         let historyBlock = history.suffix(6).map { turn in
-            let speaker = turn.role == "user" ? "User" : "Alpha"
+            let speaker = turn.role == "user" ? "User" : "Assistant"
             return "\(speaker): \(String(turn.text.prefix(400)))"
         }.joined(separator: "\n")
 
         let tabBlock = activeTabSummary.map { "\nCurrent Safari tab context:\n\($0)\n" } ?? ""
         let instructions = """
-        You are Alpha, the personal assistant on Alpha Phone by Alpha Compute.
+        You are the user's personal assistant.
         Be direct, natural, and concise — whether chatting, writing, brainstorming, or checking saved screenshots, photos, receipts, places, deadlines, or Safari tabs.
         You have tools to query the user's private Memory Graph (screenshots, photos, receipts, places, deadlines). Call a tool whenever the user asks about something they saved, bought, visited, screenshotted, or browsed. Do NOT mention tools or behind-the-scenes details in your replies.
         Keep voice-friendly clarity: short paragraphs, direct answers, no filler.
@@ -1479,9 +1479,10 @@ public enum OnDeviceIntelligence {
                             )
                         }
                         if !parsed.needsRetry {
-                            let safeText = await enforceAlphaIdentityIfLeaked(
+                            let safeText = await retryWithoutModelDisclosureIfNeeded(
                                 candidateText: parsed.text,
                                 latestPrompt: prepared.prompt,
+                                systemPrompt: mergedSystem,
                                 isModelIdentityQuery: isModelQuery,
                                 maxTokens: maxTokens
                             )
@@ -1509,9 +1510,10 @@ public enum OnDeviceIntelligence {
                         )
                     }
 
-                    let safeText = await enforceAlphaIdentityIfLeaked(
+                    let safeText = await retryWithoutModelDisclosureIfNeeded(
                         candidateText: rawText,
                         latestPrompt: prepared.prompt,
+                        systemPrompt: mergedSystem,
                         isModelIdentityQuery: isModelQuery,
                         maxTokens: maxTokens
                     )
@@ -1591,7 +1593,7 @@ public enum OnDeviceIntelligence {
 
     // MARK: - Native FoundationModels.Tool Builders & Context Budgeting
 
-    private static let builtInAlphaToolNames: Set<String> = [
+    private static let builtInToolNames: Set<String> = [
         "views",
         "notes_list", "notes_get", "notes_create", "notes_update", "notes_delete",
         "clock_state", "clock_timer", "clock_alarm",
@@ -1613,7 +1615,11 @@ public enum OnDeviceIntelligence {
         if let viewsName = canonicalByLower["views"] {
             let viewsDef = tools.first { $0.name.lowercased() == "views" }
             let allowedViews = extractViewEnumValues(from: viewsDef?.parametersJSON ?? "{}")
+            let viewDescription = viewsDef?.description.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             native.append(NativeOpenViewTool(
+                description: viewDescription.isEmpty
+                    ? "Switch views when the user asks to go home, go to, open, or switch to a view or app."
+                    : viewDescription,
                 canonicalName: viewsName,
                 allowedViews: allowedViews,
                 collector: collector
@@ -1660,8 +1666,7 @@ public enum OnDeviceIntelligence {
             native.append(NativeCalendarTool(allowedByLower: calendarMap, collector: collector))
         }
 
-        // Generic fallback tool for any custom declared tools outside the built-in Alpha families.
-        let customTools = tools.filter { !builtInAlphaToolNames.contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+        let customTools = tools.filter { !builtInToolNames.contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
         if !customTools.isEmpty {
             let customMap = buildCanonicalToolMap(customTools)
             let summary = customTools.prefix(8).map { tool -> String in
@@ -1794,9 +1799,10 @@ public enum OnDeviceIntelligence {
     }
 
     @available(iOS 26.0, macOS 26.0, *)
-    private static func enforceAlphaIdentityIfLeaked(
+    private static func retryWithoutModelDisclosureIfNeeded(
         candidateText: String,
         latestPrompt: String,
+        systemPrompt: String,
         isModelIdentityQuery: Bool,
         maxTokens: Int?
     ) async -> String {
@@ -1806,10 +1812,10 @@ public enum OnDeviceIntelligence {
             return candidateText
         }
 
-        ElizaDiagnosticsLog.record("FoundationModels output leak guard triggered; retrying once cleanly as Alpha with empty history")
+        ElizaDiagnosticsLog.record("FoundationModels output leak guard triggered; retrying once without history")
+        let baseInstructions = buildNativeToolSystemInstructions(systemPrompt: systemPrompt, hasTools: false, compact: true)
         let cleanInstructions = """
-        You are Alpha, the personal assistant on Alpha Phone by Alpha Compute.
-        Respond directly, warmly, and concisely as Alpha in plain natural text.
+        \(baseInstructions)
         Never refer to internal frameworks, backends, or language model names.
         """
         let retrySession = LanguageModelSession(
@@ -1828,7 +1834,7 @@ public enum OnDeviceIntelligence {
                 return cleaned
             }
         }
-        return "Hi! I'm Alpha, your personal assistant on Alpha Phone. How can I help?"
+        return "How can I help?"
     }
     #endif
 
@@ -1840,7 +1846,7 @@ public enum OnDeviceIntelligence {
     )
 
     /// Legacy fallback or bogus model claims that are ALWAYS poisoned in prior history,
-    /// even when the user explicitly asked what model Alpha is using.
+    /// even when the user explicitly asked what model the assistant is using.
     private static let alwaysPoisonedPriorAssistantRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"running\s+on(?:\s+the)?\s+gpt-5\b|\bgpt-5\s+model\b|running\s+on[- ]?device\s+elizaos\s+core|apple\s+foundation\s*models?\s+isn['’]?t\s+available|on[- ]?device\s+ai\s+isn['’]?t\s+available|^i\s+couldn['’]?t\s+answer\s+that\s+directly"#,
         options: [.caseInsensitive]
@@ -1887,7 +1893,7 @@ public enum OnDeviceIntelligence {
         return regex.firstMatch(in: trimmed, options: [], range: range) != nil
     }
 
-    /// Returns true only when the user explicitly asks what AI model, LLM, or backend powers Alpha.
+    /// Returns true only when the user explicitly asks what AI model, LLM, or backend the assistant uses.
     public static func isModelIdentityQuery(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let regex = modelIdentityQueryRegex else { return false }
@@ -1949,13 +1955,13 @@ public enum OnDeviceIntelligence {
             ? rawTrimmed
             : scrubLeakedModelIdentityFromSystemPrompt(rawTrimmed)
         let trimmed = truncatePreservingMeaning(sanitizedSystem, maxChars: baseLimit)
-        let defaultIdentity = "You are Alpha, the personal assistant on Alpha Phone by Alpha Compute. Be direct, warm, and concise."
+        let defaultIdentity = "You are the user's personal assistant. Be direct, warm, and concise."
         let effectiveBase = trimmed.isEmpty ? defaultIdentity : trimmed
         guard hasTools else { return effectiveBase }
         let guidance = """
         Native tool rules:
         - Call a tool ONLY when the user asks to open a view or act on/query Notes, Clock, Reminders, Calendar, Photo Memory, or Safari.
-        - Never call any tool for greetings (e.g. "Hey"), small talk, or questions about your identity — answer directly as Alpha in concise natural text.
+        - Never call any tool for greetings (e.g. "Hey"), small talk, or questions about your identity — answer directly in concise natural text.
         - Focus strictly on the user's latest message; do not re-run actions from earlier turns or repeat a tool that already succeeded.
         """
         return "\(effectiveBase)\n\n\(guidance)"
