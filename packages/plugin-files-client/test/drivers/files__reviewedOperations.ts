@@ -1,336 +1,499 @@
 // spec/files/reviewedOperations.md, "Story: Act only on the file revision I reviewed"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect";
+import { Clock, Effect, Layer } from "effect";
 import type { Driver, Options } from "../../gen/files__reviewedOperations.conformance.ts";
-import type { MoveOutcome, TrashRow } from "../../gen/files__reviewedOperations.ts";
-import { LibraryFailed, LibraryRefused, LibraryStore, LIBRARY_ROOT, type LibraryRow } from "../../src/storage/library.vibe";
-import { libraryVolume } from "../../src/storage/library-volume.vibe";
+import type { Event, MoveOutcome, TrashPhase, TrashRow } from "../../gen/files__reviewedOperations.ts";
+import { LibraryFailed, LibraryRefused, LibraryStore, LIBRARY_ROOT, type LibraryPlan, type LibraryRefusal, type LibraryRow } from "../../src/storage/library.vibe";
+import { importLibraryFile, libraryVolume } from "../../src/storage/library-volume.vibe";
+import { TRASH } from "../../src/storage/trash-journal.vibe";
 import { FilesVolume } from "../../src/storage/volume.vibe";
 
-interface Gate<A> {
-  readonly wait: Effect.Effect<A>;
-  readonly open: (value: A) => Promise<void>;
-  readonly openSync: (value: A) => void;
+type Volume = FilesVolume["Service"];
+
+type Gate =
+  | { readonly kind: "idle" }
+  | { readonly kind: "beforeMove"; readonly release: (outcome: MoveOutcome) => void; readonly done: Promise<void> }
+  | { readonly kind: "beforeUndo"; readonly release: () => void; readonly done: Promise<void> }
+  | { readonly kind: "beforeCompletePrune"; readonly release: (acknowledged: boolean) => void; readonly done: Promise<void> };
+
+interface Deferred<A> {
+  readonly promise: Promise<A>;
+  readonly resolve: (value: A) => void;
 }
 
-function makeGate<A>(): Gate<A> {
-  const held = Effect.runSync(Deferred.make<A>());
-  return {
-    wait: Deferred.await(held),
-    open: (value) => Effect.runPromise(Deferred.done(held, Exit.succeed(value))).then(() => undefined),
-    openSync: (value) => { Deferred.doneUnsafe(held, Exit.succeed(value)); },
-  };
+interface Control {
+  now: number;
+  gate: Gate;
+  cancelling: boolean;
+  prunedDeletedAt: number;
+  pruneHit: boolean;
+  pruneErase: boolean;
+  pauseNextRowsRead: boolean;
+  pauseNextRecordDelete: boolean;
+  nextRecordDeleteSucceeds: boolean | undefined;
+  onBeforeMove: (() => void) | undefined;
+  onBeforeUndo: (() => void) | undefined;
+  onBeforeCompletePrune: (() => void) | undefined;
+  activeDone: Promise<void>;
 }
 
 interface Entity {
-  rows: Map<string, LibraryRow>;
-  readonly fileId: string;
-  now: number;
-  deletedAt: number;
-  closing: boolean;
-  running: Fiber.Fiber<unknown, unknown> | undefined;
-  moveGate: Gate<MoveOutcome> | undefined;
-  moveReady: Gate<void> | undefined;
-  undoGate: Gate<void> | undefined;
-  undoReady: Gate<void> | undefined;
-  pruneInfoGate: Gate<boolean> | undefined;
-  pruneInfoReady: Gate<void> | undefined;
-  pruneDataResult: boolean;
-  pruneAttempted: boolean;
-  directCompleteAck: boolean | undefined;
-  run: <A, E>(work: Effect.Effect<A, E, FilesVolume>) => Effect.Effect<A, E>;
+  readonly rows: Map<string, LibraryRow>;
+  readonly storeLayer: Layer.Layer<LibraryStore>;
+  readonly volume: Volume;
+  readonly clock: Clock.Clock;
+  readonly control: Control;
 }
+
+const mismatchedToken = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const itemPath = "Download/item.txt";
+const missingPath = "Download/missing.txt";
+const invalidPath = "../escape.txt";
+const trashPath = `${TRASH}/item.txt`;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 const entities = new Map<string, Entity>();
 
-function findTrashFolderId(rows: Map<string, LibraryRow>): string | undefined {
+function deferred<A>(): Deferred<A> {
+  let resolve!: (value: A) => void;
+  const promise = new Promise<A>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+function isTrashPhase(value: unknown): value is TrashPhase {
+  return value === "Visible" || value === "Journaled" || value === "InTrash" || value === "MoveFailed" || value === "MoveUnknown" || value === "Expiring" || value === "Gone";
+}
+
+function parseTrashRow(bytes: Uint8Array | undefined): TrashRow | undefined {
+  if (bytes === undefined) return undefined;
+  const parsed: unknown = JSON.parse(decoder.decode(bytes));
+  if (typeof parsed !== "object" || parsed === null || !("row" in parsed)) return undefined;
+  const row = parsed.row;
+  if (typeof row !== "object" || row === null) return undefined;
+  if (!("phase" in row) || !("journal" in row) || !("resident" in row) || !("deletedAt" in row)) return undefined;
+  if (!isTrashPhase(row.phase) || typeof row.journal !== "boolean" || typeof row.resident !== "boolean" || typeof row.deletedAt !== "number") return undefined;
+  return { phase: row.phase, journal: row.journal, resident: row.resident, deletedAt: row.deletedAt };
+}
+
+function cloneRow(row: LibraryRow): LibraryRow {
+  return row.bytes === undefined ? { ...row } : { ...row, bytes: row.bytes.slice() };
+}
+
+function snapshotOf(rows: Map<string, LibraryRow>): LibraryRow[] {
+  return [...rows.values()].map(cloneRow);
+}
+
+function applyPlan(rows: Map<string, LibraryRow>, plan: LibraryPlan): void {
+  for (const id of plan.remove) rows.delete(id);
+  for (const row of plan.put) rows.set(row.id, cloneRow(row));
+}
+
+function trashFolderId(rows: Map<string, LibraryRow>): string | undefined {
   for (const row of rows.values()) {
-    if (row.parentId === LIBRARY_ROOT && row.directory && row.name === ".Trash-files") return row.id;
+    if (row.parentId === LIBRARY_ROOT && row.name === TRASH && row.directory) return row.id;
   }
   return undefined;
 }
 
-function findJournalRow(rows: Map<string, LibraryRow>): { readonly id: string; readonly row: TrashRow } | undefined {
-  const trashId = findTrashFolderId(rows);
+function trashRecordId(rows: Map<string, LibraryRow>): string | undefined {
+  const trashId = trashFolderId(rows);
   if (trashId === undefined) return undefined;
-  for (const entry of rows.values()) {
-    if (entry.parentId === trashId && entry.name.endsWith(".json") && entry.bytes !== undefined) {
-      const parsed = JSON.parse(new TextDecoder().decode(entry.bytes)) as { readonly row: TrashRow };
-      return { id: entry.name.slice(0, -".json".length), row: parsed.row };
+  const records = [...rows.values()].filter((row) => row.parentId === trashId && row.name.endsWith(".json"));
+  if (records.length !== 1) return undefined;
+  return records[0].name.slice(0, -".json".length);
+}
+
+function freshControl(): Control {
+  return {
+    now: 0,
+    gate: { kind: "idle" },
+    cancelling: false,
+    prunedDeletedAt: 0,
+    pruneHit: false,
+    pruneErase: false,
+    pauseNextRowsRead: false,
+    pauseNextRecordDelete: false,
+    nextRecordDeleteSucceeds: undefined,
+    onBeforeMove: undefined,
+    onBeforeUndo: undefined,
+    onBeforeCompletePrune: undefined,
+    activeDone: Promise.resolve(),
+  };
+}
+
+function makeClock(control: Control): Clock.Clock {
+  return {
+    currentTimeMillisUnsafe: () => control.now,
+    currentTimeMillis: Effect.sync(() => control.now),
+    currentTimeNanosUnsafe: () => BigInt(control.now) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(control.now) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => BigInt(control.now) * 1_000_000n,
+    monotonicTimeNanos: Effect.sync(() => BigInt(control.now) * 1_000_000n),
+    sleep: () => Effect.void,
+  };
+}
+
+function runOf<A, E>(entity: Entity, work: Effect.Effect<A, E>): Promise<A> {
+  return Effect.runPromise(Effect.provideService(work, Clock.Clock, entity.clock));
+}
+
+async function seedStore(entity: Entity): Promise<void> {
+  entity.rows.clear();
+  await runOf(entity, entity.volume.createFolder("", "Download"));
+  const fileBytes = encoder.encode("reviewed file");
+  await runOf(entity, Effect.provide(importLibraryFile("Download", { name: "item.txt", mimeType: "text/plain", bytes: fileBytes }), entity.storeLayer));
+}
+
+function inspectPlan(rows: Map<string, LibraryRow>, answer: LibraryPlan): {
+  readonly movingToTrash: boolean;
+  readonly writtenJournal: TrashRow | undefined;
+  readonly deletingTrashData: boolean;
+  readonly deletingTrashRecord: boolean;
+} {
+  const trashId = trashFolderId(rows);
+  if (trashId === undefined) {
+    return { movingToTrash: false, writtenJournal: undefined, deletingTrashData: false, deletingTrashRecord: false };
+  }
+  const movingToTrash = answer.put.some((row) => row.parentId === trashId && !row.name.endsWith(".json"));
+  const journalRow = answer.put.find((row) => row.parentId === trashId && row.name.endsWith(".json"));
+  const writtenJournal = journalRow === undefined ? undefined : parseTrashRow(journalRow.bytes);
+  let deletingTrashData = false;
+  let deletingTrashRecord = false;
+  for (const id of answer.remove) {
+    const existing = rows.get(id);
+    if (existing !== undefined && existing.parentId === trashId) {
+      if (existing.name.endsWith(".json")) deletingTrashRecord = true;
+      else deletingTrashData = true;
     }
   }
-  return undefined;
+  return { movingToTrash, writtenJournal, deletingTrashData, deletingTrashRecord };
 }
 
-function readState(entity: Entity): TrashRow {
-  const found = findJournalRow(entity.rows);
-  if (found !== undefined) {
-    entity.deletedAt = found.row.deletedAt;
-    return found.row;
-  }
-  if (entity.rows.has(entity.fileId)) {
-    return { phase: "Visible", journal: false, resident: false, deletedAt: 0 };
-  }
-  return { phase: "Gone", journal: false, resident: false, deletedAt: entity.deletedAt };
-}
+async function createEntity(): Promise<Entity> {
+  const rows = new Map<string, LibraryRow>();
+  const control = freshControl();
+  const clock = makeClock(control);
 
-function createEntity(): Entity {
-  const fileId = "file-1";
-  const initialRow: LibraryRow = {
-    id: fileId,
-    parentId: LIBRARY_ROOT,
-    name: "file.txt",
-    mimeType: "text/plain",
-    directory: false,
-    size: 5,
-    revision: "rev-1",
-    createdAt: 0,
-    modifiedAt: 0,
-    bytes: new TextEncoder().encode("hello"),
-  };
-  const entity: Entity = {
-    rows: new Map([[fileId, initialRow]]),
-    fileId,
-    now: 0,
-    deletedAt: 0,
-    closing: false,
-    running: undefined,
-    moveGate: undefined,
-    moveReady: undefined,
-    undoGate: undefined,
-    undoReady: undefined,
-    pruneInfoGate: undefined,
-    pruneInfoReady: undefined,
-    pruneDataResult: true,
-    pruneAttempted: false,
-    directCompleteAck: undefined,
-    run: <A, E>(work: Effect.Effect<A, E, FilesVolume>) => work as Effect.Effect<A, E>,
-  };
-
-  const clock: Clock.Clock = {
-    currentTimeMillisUnsafe: () => entity.now,
-    currentTimeMillis: Effect.sync(() => entity.now),
-    currentTimeNanosUnsafe: () => BigInt(entity.now) * 1_000_000n,
-    currentTimeNanos: Effect.sync(() => BigInt(entity.now) * 1_000_000n),
-    monotonicTimeNanosUnsafe: () => BigInt(entity.now) * 1_000_000n,
-    monotonicTimeNanos: Effect.sync(() => BigInt(entity.now) * 1_000_000n),
-    sleep: (duration) => Effect.sleep(Duration.millis(Math.min(1, Duration.toMillis(duration)))),
-  };
-
-  const applyPlan = (plan: Parameters<LibraryStore.Shape["commit"]>[0]): Effect.Effect<void, LibraryFailed | LibraryRefused> =>
-    Effect.suspend(() => {
-      const answer = plan([...entity.rows.values()]);
+  const storeLayer = Layer.succeed(LibraryStore, {
+    rows: () => {
+      if (control.pauseNextRowsRead) {
+        control.pauseNextRowsRead = false;
+        if (!control.cancelling) {
+          return Effect.map(
+            Effect.promise(() => {
+              const wait = deferred<void>();
+              control.gate = { kind: "beforeUndo", release: () => wait.resolve(), done: control.activeDone };
+              const notify = control.onBeforeUndo;
+              control.onBeforeUndo = undefined;
+              notify?.();
+              return wait.promise;
+            }),
+            () => snapshotOf(rows),
+          );
+        }
+      }
+      return Effect.sync(() => snapshotOf(rows));
+    },
+    commit: (plan: (all: readonly LibraryRow[]) => LibraryPlan | LibraryRefusal) => Effect.suspend((): Effect.Effect<void, LibraryFailed | LibraryRefused> => {
+      const answer = plan(snapshotOf(rows));
       if (typeof answer === "string") {
         return Effect.fail(new LibraryRefused({ answer, message: answer }));
       }
-      for (const id of answer.remove) entity.rows.delete(id);
-      for (const next of answer.put) entity.rows.set(next.id, next);
-      return Effect.void;
-    });
-
-  const storeLayer = Layer.succeed(LibraryStore, {
-    rows: () => Effect.sync(() => [...entity.rows.values()]),
-    commit: (plan) =>
-      Effect.suspend(() => {
-        const snapshot = [...entity.rows.values()];
-        const preview = plan(snapshot);
-        if (typeof preview === "string") {
-          return Effect.fail(new LibraryRefused({ answer: preview, message: preview }));
-        }
-        const trashId = findTrashFolderId(entity.rows);
-        const isMoveToTrash = !entity.closing && trashId !== undefined && preview.put.length === 1 && preview.remove.length === 0 &&
-          preview.put[0].id === entity.fileId && preview.put[0].parentId === trashId;
-        if (isMoveToTrash) {
-          const g = makeGate<MoveOutcome>();
-          entity.moveGate = g;
-          entity.moveReady?.openSync(undefined);
-          return Effect.flatMap(g.wait, (outcome) => {
-            entity.moveGate = undefined;
-            if (outcome === "MoveSucceeded") return applyPlan(plan);
-            if (outcome === "MoveUnknownOutcome") return Effect.fail(new LibraryFailed({ message: "unavailable" }));
-            return Effect.fail(new LibraryRefused({ answer: "LibraryStale", message: "stale" }));
-          });
-        }
-        const isWriteMoveFailed = !entity.closing && trashId !== undefined && preview.put.length === 1 && preview.put[0].parentId === trashId &&
-          preview.put[0].name.endsWith(".json") && preview.put[0].bytes !== undefined &&
-          new TextDecoder().decode(preview.put[0].bytes).includes('"phase":"MoveFailed"');
-        if (isWriteMoveFailed) {
-          return Effect.flatMap(applyPlan(plan), () => {
-            if (entity.closing) return Effect.void;
-            const g = makeGate<void>();
-            entity.undoGate = g;
-            entity.undoReady?.openSync(undefined);
-            return Effect.tap(g.wait, () => Effect.sync(() => { entity.undoGate = undefined; }));
-          });
-        }
-        const isPruneData = preview.remove.includes(entity.fileId);
-        if (isPruneData) {
-          entity.pruneAttempted = true;
-          if (!entity.pruneDataResult) {
-            return Effect.fail(new LibraryRefused({ answer: "LibraryBatchRefused", message: "refused" }));
-          }
-          return applyPlan(plan);
-        }
-        const isEraseJournal = trashId !== undefined && preview.remove.length === 1 && preview.put.length === 0 &&
-          entity.rows.get(preview.remove[0])?.parentId === trashId &&
-          entity.rows.get(preview.remove[0])?.name.endsWith(".json");
-        if (isEraseJournal) {
-          const direct = entity.directCompleteAck;
-          if (direct !== undefined) {
-            entity.directCompleteAck = undefined;
-            return direct ? applyPlan(plan) : Effect.fail(new LibraryFailed({ message: "unavailable" }));
-          }
-          if (!entity.closing && readState(entity).phase === "Expiring") {
-            const g = makeGate<boolean>();
-            entity.pruneInfoGate = g;
-            entity.pruneInfoReady?.openSync(undefined);
-            return Effect.flatMap(g.wait, (ack) => {
-              entity.pruneInfoGate = undefined;
-              return ack ? applyPlan(plan) : Effect.fail(new LibraryFailed({ message: "unavailable" }));
-            });
+      const kind = inspectPlan(rows, answer);
+      if (kind.movingToTrash) {
+        if (control.cancelling) return Effect.fail(new LibraryRefused({ answer: "LibraryStale", message: "Simulated move failure" }));
+        return Effect.flatMap(
+          Effect.promise(() => {
+            const wait = deferred<MoveOutcome>();
+            control.gate = { kind: "beforeMove", release: wait.resolve, done: control.activeDone };
+            const notify = control.onBeforeMove;
+            control.onBeforeMove = undefined;
+            notify?.();
+            return wait.promise;
+          }),
+          (outcome): Effect.Effect<void, LibraryFailed | LibraryRefused> => outcome === "MoveSucceeded"
+            ? Effect.sync(() => { applyPlan(rows, answer); })
+            : outcome === "MoveUnknownOutcome"
+              ? Effect.fail(new LibraryFailed({ message: "Simulated unknown move outcome" }))
+              : Effect.fail(new LibraryRefused({ answer: "LibraryStale", message: "Simulated move failure" })),
+        );
+      }
+      if (kind.deletingTrashData) {
+        control.pruneHit = true;
+        return control.pruneErase
+          ? Effect.sync(() => { applyPlan(rows, answer); })
+          : Effect.fail(new LibraryFailed({ message: "Simulated erase failure" }));
+      }
+      if (kind.deletingTrashRecord) {
+        if (control.pauseNextRecordDelete) {
+          control.pauseNextRecordDelete = false;
+          if (!control.cancelling) {
+            return Effect.flatMap(
+              Effect.promise(() => {
+                const wait = deferred<boolean>();
+                control.gate = { kind: "beforeCompletePrune", release: wait.resolve, done: control.activeDone };
+                const notify = control.onBeforeCompletePrune;
+                control.onBeforeCompletePrune = undefined;
+                notify?.();
+                return wait.promise;
+              }),
+              (acknowledged) => acknowledged
+                ? Effect.sync(() => { applyPlan(rows, answer); })
+                : Effect.fail(new LibraryFailed({ message: "Simulated record cleanup failure" })),
+            );
           }
         }
-        return applyPlan(plan);
-      }),
+        if (control.nextRecordDeleteSucceeds !== undefined) {
+          const allow = control.nextRecordDeleteSucceeds;
+          control.nextRecordDeleteSucceeds = undefined;
+          return allow
+            ? Effect.sync(() => { applyPlan(rows, answer); })
+            : Effect.fail(new LibraryFailed({ message: "Simulated record cleanup failure" }));
+        }
+      }
+      return Effect.sync(() => {
+        applyPlan(rows, answer);
+        const written = kind.writtenJournal;
+        if (written !== undefined) {
+          if (written.phase === "MoveFailed" && !control.cancelling) control.pauseNextRowsRead = true;
+          if (written.phase === "Expiring") {
+            control.prunedDeletedAt = written.deletedAt;
+            if (!control.cancelling) control.pauseNextRecordDelete = true;
+          }
+        }
+      });
+    }),
   });
 
-  const volumeLayer = libraryVolume().pipe(Layer.provide(storeLayer));
-  const volume = Effect.runSync(Effect.provide(FilesVolume, volumeLayer));
-  const fullLayer = Layer.succeed(FilesVolume, volume);
-
-  entity.run = <A, E>(work: Effect.Effect<A, E, FilesVolume>) =>
-    work.pipe(
-      Effect.provide(fullLayer),
-      Effect.provideService(Clock.Clock, clock),
-    );
+  const volume = await Effect.runPromise(
+    Effect.gen(function* () { return yield* FilesVolume; }).pipe(Effect.provide(libraryVolume().pipe(Layer.provide(storeLayer)))),
+  );
+  const entity: Entity = { rows, storeLayer, volume, clock, control };
+  await seedStore(entity);
   return entity;
 }
 
-function getEntity(key: string): Entity {
+async function entityOf(key: string): Promise<Entity> {
   const existing = entities.get(key);
   if (existing !== undefined) return existing;
-  const made = createEntity();
+  const made = await createEntity();
   entities.set(key, made);
   return made;
 }
 
-async function finishRunning(entity: Entity): Promise<void> {
-  const fiber = entity.running;
-  entity.running = undefined;
-  if (fiber !== undefined) await Effect.runPromise(Fiber.await(fiber));
+async function drain(entity: Entity): Promise<void> {
+  const { control } = entity;
+  control.cancelling = true;
+  const current = control.gate;
+  control.gate = { kind: "idle" };
+  switch (current.kind) {
+    case "idle":
+      return;
+    case "beforeMove":
+      current.release("MoveFailedOutcome");
+      await current.done;
+      return;
+    case "beforeUndo":
+      current.release();
+      await current.done;
+      return;
+    case "beforeCompletePrune":
+      current.release(true);
+      await current.done;
+      return;
+  }
 }
 
-export const driver: Driver<TrashRow> = {
+function hasVisibleItem(rows: Map<string, LibraryRow>): boolean {
+  let downloadId: string | undefined;
+  for (const row of rows.values()) {
+    if (row.parentId === LIBRARY_ROOT && row.name === "Download" && row.directory) {
+      downloadId = row.id;
+      break;
+    }
+  }
+  if (downloadId === undefined) return false;
+  for (const row of rows.values()) {
+    if (row.parentId === downloadId && row.name === "item.txt" && !row.directory) return true;
+  }
+  return false;
+}
+
+function storeRow(entity: Entity): TrashRow {
+  const trashId = trashFolderId(entity.rows);
+  const children = trashId === undefined ? [] : [...entity.rows.values()].filter((row) => row.parentId === trashId);
+  const records = children.filter((row) => row.name.endsWith(".json"));
+  const payloads = children.filter((row) => !row.name.endsWith(".json"));
+  if (records.length > 1) throw new Error(`Expected at most one trash journal, found ${records.length}`);
+  if (records.length === 1) {
+    const id = records[0].name.slice(0, -".json".length);
+    const row = parseTrashRow(records[0].bytes);
+    if (row === undefined) throw new Error(`Corrupt trash journal ${records[0].name}`);
+    const resident = payloads.some((payload) => payload.name === id);
+    if (row.resident !== resident || !row.journal) {
+      throw new Error(`Journal ${JSON.stringify(row)} disagrees with store residency ${String(resident)}`);
+    }
+    return { phase: row.phase, journal: true, resident, deletedAt: row.deletedAt };
+  }
+  if (payloads.length > 0) {
+    throw new Error(`Orphan trash payload without journal: ${payloads.map((row) => row.name).join(", ")}`);
+  }
+  if (hasVisibleItem(entity.rows)) {
+    return { phase: "Visible", journal: false, resident: false, deletedAt: 0 };
+  }
+  return { phase: "Gone", journal: false, resident: false, deletedAt: entity.control.prunedDeletedAt };
+}
+
+function targetFor(row: Extract<Event, { type: "journal" }>["row"]): string {
+  if (!row.validPath) return invalidPath;
+  if (!row.currentOwner) return trashPath;
+  if (!row.pathExists) return missingPath;
+  return itemPath;
+}
+
+async function sendJournal(entity: Entity, event: Extract<Event, { type: "journal" }>): Promise<"accepted" | "refused"> {
+  const { control } = entity;
+  if (control.gate.kind !== "idle" || event.op !== "Trash" || event.at < 0) return "refused";
+  if (storeRow(entity).phase === "MoveUnknown") return "refused";
+  const path = targetFor(event.row);
+  let reviewed: readonly string[] | undefined;
+  if (event.row.reviewRequired) {
+    if (event.row.reviewMatches && path === itemPath) {
+      const tokens = await runOf(entity, entity.volume.reviewedIdentities([path]).pipe(Effect.catch(() => Effect.succeed(undefined))));
+      reviewed = tokens ?? [mismatchedToken];
+    } else {
+      reviewed = [mismatchedToken];
+    }
+  }
+  control.now = event.at;
+  const paused = deferred<void>();
+  control.onBeforeMove = () => paused.resolve();
+  const completion = deferred<void>();
+  control.activeDone = completion.promise;
+  const work = runOf(entity, entity.volume.trash({ paths: [path], ...(reviewed === undefined ? {} : { reviewed }) })).finally(() => {
+    completion.resolve();
+  });
+  const outcome = await Promise.race([
+    paused.promise.then(() => "paused" as const),
+    work.then(() => "finished" as const),
+  ]);
+  if (outcome === "paused") return "accepted";
+  control.onBeforeMove = undefined;
+  return "refused";
+}
+
+async function sendMoveToTrash(entity: Entity, event: Extract<Event, { type: "moveToTrash" }>): Promise<"accepted" | "refused"> {
+  const { control } = entity;
+  if (control.gate.kind !== "beforeMove") return "refused";
+  const { release, done } = control.gate;
+  control.gate = { kind: "idle" };
+  if (event.moveOutcome !== "MoveFailedOutcome") {
+    release(event.moveOutcome);
+    await done;
+    return "accepted";
+  }
+  const paused = deferred<void>();
+  control.onBeforeUndo = () => paused.resolve();
+  release("MoveFailedOutcome");
+  const outcome = await Promise.race([
+    paused.promise.then(() => "paused" as const),
+    done.then(() => "finished" as const),
+  ]);
+  control.onBeforeUndo = undefined;
+  if (outcome !== "paused") throw new Error("Failed trash move did not pause before undoing its journal");
+  return "accepted";
+}
+
+async function sendUndoFailedJournal(entity: Entity): Promise<"accepted" | "refused"> {
+  const { control } = entity;
+  if (control.gate.kind !== "beforeUndo") return "refused";
+  const { release, done } = control.gate;
+  control.gate = { kind: "idle" };
+  release();
+  await done;
+  return "accepted";
+}
+
+async function sendRestoreFromTrash(entity: Entity): Promise<"accepted" | "refused"> {
+  const { control } = entity;
+  if (control.gate.kind !== "idle") return "refused";
+  const id = trashRecordId(entity.rows);
+  if (id === undefined) return "refused";
+  const outcomes = await runOf(entity, entity.volume.restore([id]));
+  return outcomes[0]?.status === "restored" ? "accepted" : "refused";
+}
+
+async function sendPrune(entity: Entity, event: Extract<Event, { type: "prune" }>): Promise<"accepted" | "refused"> {
+  const { control } = entity;
+  if (control.gate.kind !== "idle") return "refused";
+  if (storeRow(entity).phase === "Expiring") return "refused";
+  control.now = event.at;
+  control.pruneHit = false;
+  control.pruneErase = event.erased;
+  const paused = deferred<void>();
+  control.onBeforeCompletePrune = () => paused.resolve();
+  const completion = deferred<void>();
+  control.activeDone = completion.promise;
+  const work = runOf(entity, entity.volume.trashList()).finally(() => {
+    completion.resolve();
+  });
+  const outcome = await Promise.race([
+    paused.promise.then(() => "paused" as const),
+    work.then(() => "finished" as const),
+  ]);
+  control.onBeforeCompletePrune = undefined;
+  if (outcome === "paused") return "accepted";
+  return control.pruneHit ? "accepted" : "refused";
+}
+
+async function sendCompletePrune(entity: Entity, event: Extract<Event, { type: "completePrune" }>): Promise<"accepted" | "refused"> {
+  const { control } = entity;
+  if (control.gate.kind === "beforeCompletePrune") {
+    const { release, done } = control.gate;
+    control.gate = { kind: "idle" };
+    release(event.writeAcknowledged);
+    await done;
+    return "accepted";
+  }
+  if (control.gate.kind !== "idle") return "refused";
+  if (storeRow(entity).phase !== "Expiring") return "refused";
+  control.nextRecordDeleteSucceeds = event.writeAcknowledged;
+  await runOf(entity, entity.volume.trashList());
+  return "accepted";
+}
+
+async function send(key: string, event: Event): Promise<"accepted" | "refused"> {
+  const entity = await entityOf(key);
+  switch (event.type) {
+    case "journal": return await sendJournal(entity, event);
+    case "moveToTrash": return await sendMoveToTrash(entity, event);
+    case "undoFailedJournal": return await sendUndoFailedJournal(entity);
+    case "restoreFromTrash": return await sendRestoreFromTrash(entity);
+    case "prune": return await sendPrune(entity, event);
+    case "completePrune": return await sendCompletePrune(entity, event);
+    default: {
+      const unreachable: never = event;
+      return unreachable;
+    }
+  }
+}
+
+export const driver: Driver<TrashRow> & { [Symbol.asyncDispose](): Promise<void> } = {
   async reset() {
     for (const entity of entities.values()) {
-      entity.closing = true;
-      entity.moveGate?.openSync("MoveUnknownOutcome");
-      entity.undoGate?.openSync(undefined);
-      entity.pruneInfoGate?.openSync(false);
-      if (entity.running !== undefined) {
-        await Effect.runPromise(Fiber.interrupt(entity.running));
-      }
+      await drain(entity);
+      Object.assign(entity.control, freshControl());
+      await seedStore(entity);
     }
+  },
+  dispatch: (key, event) => send(key, event),
+  observe: async (key) => storeRow(await entityOf(key)),
+  async [Symbol.asyncDispose]() {
+    for (const entity of entities.values()) await drain(entity);
     entities.clear();
   },
-  async dispatch(key, event) {
-    const entity = getEntity(key);
-    const current = readState(entity);
-    switch (event.type) {
-      case "journal": {
-        if (current.phase !== "Visible" || event.at < 0 || event.op !== "Trash" || !event.row.currentOwner) return "refused";
-        entity.now = event.at;
-        const path = !event.row.validPath ? "../bad" : !event.row.pathExists ? "missing.txt" : "file.txt";
-        let reviewed: readonly string[] | undefined;
-        if (event.row.reviewRequired) {
-          if (event.row.reviewMatches && event.row.validPath && event.row.pathExists) {
-            reviewed = await Effect.runPromise(entity.run(Effect.flatMap(FilesVolume, (v) => v.reviewedIdentities(["file.txt"]))));
-          } else {
-            reviewed = ["A".repeat(43)];
-          }
-        }
-        const moveReady = makeGate<void>();
-        const settled = makeGate<void>();
-        entity.moveReady = moveReady;
-        const fiber = Effect.runFork(Effect.exit(entity.run(
-          Effect.flatMap(FilesVolume, (v) => v.trash({ paths: [path], ...(reviewed === undefined ? {} : { reviewed }) })),
-        )).pipe(Effect.tap(() => Effect.sync(() => { settled.openSync(undefined); }))));
-        entity.running = fiber;
-        await Effect.runPromise(Effect.raceFirst(moveReady.wait, settled.wait));
-        entity.moveReady = undefined;
-        if (entity.moveGate === undefined) {
-          await finishRunning(entity);
-          return "refused";
-        }
-        return "accepted";
-      }
-      case "moveToTrash": {
-        if (current.phase !== "Journaled" || entity.moveGate === undefined) return "refused";
-        const g = entity.moveGate;
-        if (event.moveOutcome === "MoveFailedOutcome") {
-          const undoReady = makeGate<void>();
-          entity.undoReady = undoReady;
-          await g.open(event.moveOutcome);
-          await Effect.runPromise(undoReady.wait);
-          entity.undoReady = undefined;
-        } else {
-          await g.open(event.moveOutcome);
-          await finishRunning(entity);
-        }
-        return "accepted";
-      }
-      case "undoFailedJournal": {
-        if (current.phase !== "MoveFailed" || entity.undoGate === undefined) return "refused";
-        const g = entity.undoGate;
-        await g.open(undefined);
-        await finishRunning(entity);
-        return "accepted";
-      }
-      case "restoreFromTrash": {
-        if (current.phase !== "InTrash") return "refused";
-        const found = findJournalRow(entity.rows);
-        if (found === undefined) return "refused";
-        const outcomes = await Effect.runPromise(entity.run(Effect.flatMap(FilesVolume, (v) => v.restore([found.id]))));
-        if (outcomes[0]?.status !== "restored") return "refused";
-        return "accepted";
-      }
-      case "prune": {
-        if (current.phase !== "InTrash") return "refused";
-        entity.now = event.at;
-        entity.pruneDataResult = event.erased;
-        entity.pruneAttempted = false;
-        const pruneInfoReady = makeGate<void>();
-        const settled = makeGate<void>();
-        entity.pruneInfoReady = pruneInfoReady;
-        const fiber = Effect.runFork(Effect.exit(entity.run(
-          Effect.flatMap(FilesVolume, (v) => v.trashList()),
-        )).pipe(Effect.tap(() => Effect.sync(() => { settled.openSync(undefined); }))));
-        entity.running = fiber;
-        await Effect.runPromise(Effect.raceFirst(pruneInfoReady.wait, settled.wait));
-        entity.pruneInfoReady = undefined;
-        if (entity.pruneInfoGate === undefined) {
-          await finishRunning(entity);
-        }
-        return entity.pruneAttempted ? "accepted" : "refused";
-      }
-      case "completePrune": {
-        if (current.phase !== "Expiring") return "refused";
-        if (entity.pruneInfoGate !== undefined) {
-          const g = entity.pruneInfoGate;
-          await g.open(event.writeAcknowledged);
-          await finishRunning(entity);
-          return "accepted";
-        }
-        entity.directCompleteAck = event.writeAcknowledged;
-        await Effect.runPromise(entity.run(Effect.flatMap(FilesVolume, (v) => v.trashList())));
-        return "accepted";
-      }
-      default: {
-        const unreachable: never = event;
-        return unreachable;
-      }
-    }
-  },
-  observe: (key) => readState(getEntity(key)),
 };
 
-export const options: Options<TrashRow> = { keys: ["a", "b"] };
+export const options: Options<TrashRow> = {
+  keys: ["a", "b"],
+};

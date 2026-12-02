@@ -257,13 +257,15 @@ pure def stepAcknowledgingNeverTouchesTheText(before: ReplyStream, via: str, aft
 pure def sometimesAcknowledgedThenTool(s: ReplyStream): bool = s.ack == AckSent and s.inFlight and s.progress != NoProgress
 ```
 
-### The early reply is written at most once, and a stream that announced it ends with an answered done carrying the same action results
+### The early reply is written at most once, and a stream that announced it carries the same action results if it ends with done
 
-`reply_ready` lets a voice client speak a stored plain reply with no action
-results while delivery cleanup settles. A reply whose write failed has no
-announcement. Task presentations wait for the terminal because their
-choices and revision are checked again after storage. An announcement
-still waiting when the terminal comes is never written.
+`reply_ready` lets a voice client speak a stored reply while delivery
+cleanup settles. A reply whose write failed has no announcement. Task
+presentations wait for the terminal because their choices and revision are
+checked again after storage. An announcement still waiting when the terminal
+comes is never written, and if the stream later ends with `done` after
+announcing `reply_ready`, that `done` frame has no failure and carries the
+same action results.
 
 ```quint
 pure def announcedResults(r: Readiness): int = match r { | ReadyPending(x) => x.results | ReadySent(x) => x.results | NotReady => -1 }
@@ -277,7 +279,7 @@ pure def stepReadyAtMostOnce(before: ReplyStream, after: ReplyStream, out: List[
   (isReadySent(before.ready) implies (after.ready == before.ready and not(written(out).some(f => isReadyFrame(f))))) and
   (written(out).some(f => isReadyFrame(f)) implies isReadySent(after.ready))
 pure def doneAgrees(e: Ending, r: Readiness): bool = match e {
-  | Done(x) => r == NotReady or (x.failure == "" and x.results == announcedResults(r)) | Errored(_) => r == NotReady }
+  | Done(x) => r == NotReady or (x.failure == "" and x.results == announcedResults(r)) | Errored(_) => true }
 pure def alwaysAnAnnouncedReplyEndsAnswered(s: ReplyStream): bool =
   (isFinishing(s.phase) or isSent(s.phase)) implies doneAgrees(ending(s.phase), s.ready)
 pure def sometimesReadyThenDone(s: ReplyStream): bool = s.ready != NotReady and not(readyPending(s.ready)) and isSent(s.phase)
@@ -299,7 +301,7 @@ pure def canFinish(s: ReplyStream, reply: int, kind: T::ReplyKind, results: int)
   (s.ready != NotReady implies (announcedResults(s.ready) == results and T::failureKind(kind) == ""))
 pure def finish(s: ReplyStream, reply: int, units: List[int], kind: T::ReplyKind, results: int): StreamStep =
   writeNext(false, { ...s, progress: NoProgress, phase: Finishing({ end: Done({ reply: reply, fullText: units, results: results, failure: T::failureKind(kind) }) }) })
-pure def canAnswerError(s: ReplyStream, code: str): bool = (s.role == Streams or s.role == Waits) and isOpen(s.phase) and s.ready == NotReady and code != ""
+pure def canAnswerError(s: ReplyStream, code: str): bool = (s.role == Streams or s.role == Waits) and isOpen(s.phase) and code != ""
 pure def answerError(s: ReplyStream, code: str): StreamStep =
   writeNext(false, { ...s, progress: NoProgress, phase: Finishing({ end: Errored({ code: code }) }) })
 pure val replyValues = Set(3)
