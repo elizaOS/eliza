@@ -29,9 +29,10 @@ const Message = Schema.Struct({
 const MessagesPage = Schema.Struct({ messages: Schema.Array(Message), has_more: Schema.optionalKey(Schema.Boolean), response_metadata: Next })
 const User = Schema.Struct({
   id: Schema.String, name: OptString, real_name: OptString, deleted: Schema.optionalKey(Schema.Boolean),
-  profile: Schema.optionalKey(Schema.NullOr(Schema.Struct({ real_name: OptString, display_name: OptString }))),
+  profile: Schema.optionalKey(Schema.NullOr(Schema.Struct({ real_name: OptString, display_name: OptString, image_72: OptString }))),
 })
 const UsersPage = Schema.Struct({ members: Schema.Array(User), response_metadata: Next })
+const UserInfo = Schema.Struct({ user: User })
 schema Posted {
   readonly ts: string
 }
@@ -65,7 +66,6 @@ export interface SlackConversation {
 interface DirectoryUser {
   readonly view: SlackUserView
   readonly handle: string
-  readonly deleted: boolean
 }
 
 interface UserDirectory {
@@ -97,6 +97,7 @@ interface Counted {
 interface Cache {
   conversations?: WorkspaceSnapshot<readonly SlackConversation[]>
   users?: WorkspaceSnapshot<UserDirectory>
+  readonly strangers: Map<string, DirectoryUser | undefined>
   readonly counts: Map<string, Counted>
   readonly threadReplies: Map<string, number>
 }
@@ -108,6 +109,9 @@ const countWindow = 100
 const countLife = 300_000
 const listPages = 50
 const emptyDirectory: UserDirectory = { byId: new Map(), byHandle: new Map() }
+const slackMemberId = /^[UW][A-Z0-9]{2,}$/
+const unknownMember = new Set(["user_not_found", "user_not_visible"])
+export const slackMemberMention = /<@([UW][A-Z0-9]+)(?:\|([^<>]*))?>/g
 const systemSubtypes = new Set([
   "channel_join", "channel_leave", "channel_archive", "channel_unarchive",
   "group_join", "group_leave", "group_archive", "group_unarchive",
@@ -152,8 +156,11 @@ function directoryEntry(user: typeof User.Type): DirectoryUser {
   const realName = user.profile?.real_name ?? user.real_name ?? ""
   const displayName = user.profile?.display_name ?? ""
   const handle = user.name ?? ""
-  const view: SlackUserView = { id: user.id, name: displayName || handle || realName || user.id, realName }
-  return { view, handle, deleted: user.deleted === true }
+  const image = user.profile?.image_72 ?? ""
+  const view: SlackUserView = {
+    id: user.id, name: displayName || handle || realName || user.id, realName, ...(image.startsWith("https://") ? { image } : {}), ...(user.deleted === true ? { deactivated: true } : {}),
+  }
+  return { view, handle }
 }
 
 function indexUsers(entries: readonly DirectoryUser[]): UserDirectory {
@@ -162,7 +169,7 @@ function indexUsers(entries: readonly DirectoryUser[]): UserDirectory {
   for (const entry of entries) byId.set(entry.view.id, entry)
   for (const entry of entries) {
     const key = entry.handle.toLowerCase()
-    if (key !== "" && (!byHandle.has(key) || byHandle.get(key)?.deleted === true)) byHandle.set(key, entry)
+    if (key !== "" && (!byHandle.has(key) || byHandle.get(key)?.view.deactivated === true)) byHandle.set(key, entry)
   }
   for (const entry of entries) {
     const key = entry.view.name.toLowerCase()
@@ -207,7 +214,7 @@ function hasBareChannelMention(text: string): boolean {
 }
 
 function resolveSlackMentions(text: string, people: UserDirectory, channels: ReadonlyMap<string, SlackConversation>): string {
-  const withUsers = text.replace(/<@([UW][A-Z0-9]+)(?:\|([^<>]*))?>/g, (whole, id: string, existing: string | undefined) => {
+  const withUsers = text.replace(slackMemberMention, (whole, id: string, existing: string | undefined) => {
     if (existing !== undefined && existing.trim() !== "") return whole
     const entry = people.byId.get(id)
     const label = entry === undefined ? "" : cleanLabel(userLabel(entry))
@@ -357,7 +364,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   const cacheOf = (accountId: string): Cache => {
     const known = caches.get(accountId)
     if (known !== undefined) return known
-    const made: Cache = { counts: new Map(), threadReplies: new Map() }
+    const made: Cache = { strangers: new Map(), counts: new Map(), threadReplies: new Map() }
     caches.set(accountId, made)
     return made
   }
@@ -406,6 +413,18 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
 
   effect function safeDirectory(accountId: string): UserDirectory!! {
     return (directory(accountId) catch () => undefined)?.value ?? emptyDirectory
+  }
+
+  effect function member(accountId: string, user: string): (DirectoryUser | undefined)!(SlackFailure | SlackNoAccount) {
+    const listedUser = (try safeDirectory(accountId)).byId.get(user)
+    const cache = cacheOf(accountId)
+    if (listedUser !== undefined || cache.strangers.has(user)) return listedUser ?? cache.strangers.get(user)
+    const found = accounts.withToken(accountId, (account) => Effect.map(call(account, "users.info", { user }, UserInfo), (answer) => directoryEntry(answer.user))) catch effect (failure) => {
+      if (failure._tag === "SlackRefused" && unknownMember.has(failure.code)) return undefined
+      throw failure
+    }
+    cache.strangers.set(user, found)
+    return found
   }
 
   effect function safeOwner(accountId: string): (AccountOwner | undefined)!! {
@@ -468,8 +487,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   }
 
   effect function nameOf(accountId: string, user: string): string!! {
-    const people = try safeDirectory(accountId)
-    const entry = people.byId.get(user)
+    const entry = member(accountId, user) catch () => undefined
     return entry === undefined ? user : userLabel(entry)
   }
 
@@ -550,9 +568,11 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     },
     lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),
     users: effect (accountId, query) => {
+      const person = slackMemberId.test(query.trim()) ? (member(accountId, query.trim()) catch () => undefined) : undefined
+      if (person !== undefined) return [person.view]
       const wanted = query.trim().toLowerCase()
       return [...(try directory(accountId)).value.byId.values()]
-        .filter((entry) => !entry.deleted)
+        .filter((entry) => entry.view.deactivated !== true)
         .map((entry) => entry.view)
         .filter((user) => wanted === "" || user.id.toLowerCase() === wanted || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted))
         .slice(0, 50)
