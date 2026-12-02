@@ -358,6 +358,18 @@ function conversationSelector(
   }
 }
 
+effect function everyPage<A>(page: (cursor: string | undefined) => { readonly items: readonly A[]; readonly next: string | undefined }!SlackFailure): { readonly complete: boolean; readonly items: readonly A[] }!SlackFailure {
+  const items: A[] = []
+  let cursor: string | undefined
+  for (let index = 0; index < listPages; index++) {
+    const answer = try page(cursor)
+    items.push(...answer.items)
+    cursor = answer.next
+    if (cursor === undefined || cursor === "") break
+  }
+  return { complete: cursor === undefined || cursor === "", items }
+}
+
 export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
   const caches = new Map<string, Cache>()
   const counting = new Map<string, Semaphore.Semaphore>()
@@ -377,15 +389,10 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const known = cache.conversations
     if (known !== undefined && at - known.at < listLife && (userId === undefined || known.userId === userId)) return known
     const inventory = try accounts.withToken(accountId, effect (account) => {
-      const found: SlackConversation[] = []
-      let cursor: string | undefined
-      for (let page = 0; page < listPages; page++) {
-        const answer = try call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage)
-        found.push(...answer.channels.map(conversationOf))
-        cursor = answer.response_metadata?.next_cursor ?? undefined
-        if (cursor === undefined || cursor === "") break
-      }
-      return { at, userId: account.userId, complete: cursor === undefined || cursor === "", value: found }
+      const pages = try everyPage((cursor) => Effect.map(
+        call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage),
+        (answer) => ({ items: answer.channels.map(conversationOf), next: answer.response_metadata?.next_cursor ?? undefined })))
+      return { at, userId: account.userId, complete: pages.complete, value: pages.items }
     })
     cache.conversations = inventory
     return inventory
@@ -397,15 +404,10 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const known = cache.users
     if (known !== undefined && at - known.at < usersLife && (userId === undefined || known.userId === userId)) return known
     const people = try accounts.withToken(accountId, effect (account) => {
-      const found: DirectoryUser[] = []
-      let cursor: string | undefined
-      for (let page = 0; page < listPages; page++) {
-        const answer = try call(account, "users.list", { limit: 200, cursor }, UsersPage)
-        for (const user of answer.members) found.push(directoryEntry(user))
-        cursor = answer.response_metadata?.next_cursor ?? undefined
-        if (cursor === undefined || cursor === "") break
-      }
-      return { at, userId: account.userId, complete: cursor === undefined || cursor === "", value: indexUsers(found) }
+      const pages = try everyPage((cursor) => Effect.map(
+        call(account, "users.list", { limit: 200, cursor }, UsersPage),
+        (answer) => ({ items: answer.members.map((user) => directoryEntry(user)), next: answer.response_metadata?.next_cursor ?? undefined })))
+      return { at, userId: account.userId, complete: pages.complete, value: indexUsers(pages.items) }
     })
     cache.users = people
     return people

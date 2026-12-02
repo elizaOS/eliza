@@ -64,12 +64,10 @@ export interface PromptTriggers extends TriggerService {
 
 export const promptTriggersServiceType = "prompt-triggers"
 
-/** The owner's prompt triggers as a plugin of the same agent reads, saves, switches and starts them. */
 export interface PromptTriggersApi extends Service {
   list(): Promise<readonly SavedTrigger[]>
   create(draft: TriggerDraft): Promise<TriggerWrite>
   setEnabled(id: string, on: boolean, expected: RevisionCheck): Promise<TriggerWrite>
-  /** Start one run now without waiting for its turn to end. */
   runNow(id: string): Promise<Fired>
 }
 

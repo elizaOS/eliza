@@ -112,7 +112,6 @@ function channels(): FakeChannel[] {
 
 const compare = (a: string, b: string) => Number(a) - Number(b);
 
-/** Slack's `last_read` of a conversation its member never read, which it refuses as `oldest`. */
 const neverRead = "0000000000.000000";
 
 function view(channel: FakeChannel, user: string) {
