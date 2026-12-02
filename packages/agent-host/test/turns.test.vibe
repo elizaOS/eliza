@@ -554,6 +554,8 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
   const unnamedAgain = try send(first, id, { text: "Say something.", clientMessageId: "m-5" })
   const storedUnnamed = try host("stored unnamed failure", () => first.agent.runtime.getMemoryById(replyOf(unnamed).messageId as UUID))
   const unnamedNote = lastTurnPrompt(cloud)
+  const unnamedReport = first.agent.runtime.getRecentReportedErrors().filter(({ scope }) => scope === "MessageService.respond")
+    .map(({ message, context }) => ({ message, errorName: context?.errorName, failureKind: context?.failureKind, diagnosticOnly: context?.diagnosticOnly })).at(-1)
 
   try Effect.sync(() => cloud.script(unavailable(1), text("Recovered answer.")))
   const regain = try Effect.sync(() => loseRoomOwnershipOnceAfterReply(first.agent.runtime))
@@ -620,9 +622,10 @@ it.live(`A repeat joins, replays or conflicts by its key, a busy room is 429, a 
       { owner: 200, text: "Slow answer.", joinedSame: true, busy: { status: 429, body: { error: "ROOM_BUSY" } }, otherBody: { status: 409, body: { error: "CHAT_IDEMPOTENCY_CONFLICT" } }, calls: 3 })
     assert.deepStrictEqual({
       status: unnamed.status, text: replyOf(unnamed).text, failureKind: replyOf(unnamed).failureKind, planAction: replyOf(unnamed).planAction,
-      replayed: replyOf(unnamedAgain).messageId === replyOf(unnamed).messageId, stored: storedUnnamed?.content.failureKind, note: unnamedNote,
+      replayed: replyOf(unnamedAgain).messageId === replyOf(unnamed).messageId, stored: storedUnnamed?.content.failureKind, note: unnamedNote, report: unnamedReport,
     }, {
       status: 200, text: "", failureKind: "provider_issue", planAction: "retry", replayed: true, stored: "provider_issue",
+      report: { message: "The turn produced no reply", errorName: "Error", failureKind: "provider_issue", diagnosticOnly: true },
       note: "Note from the agent host, not the person: your last response gave the person no answer, so none of it was sent. No tool can be called now, so nothing can be done, opened, sent or looked up in this turn. If the person's latest message is a question you can answer from what you already know, answer it now, in your own words. Otherwise tell the person plainly, in your own words, that you can't do it, and write no tool call as text.",
     })
     assert.deepStrictEqual({

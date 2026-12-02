@@ -224,9 +224,8 @@ receives `403 access_denied` with reason `device_key_not_allowed`, even if
 the request also carries a browser session cookie. Writes to Google through
 the connection require the owner's browser session. The device uses
 separate routes with its key for inbox arrival notices, attachment handoff
-redemption, its reminder schedule and native connect. The Grace Google
-mount (`deployment`) also lets a device key disconnect its own owner's
-connection only. The owner can search Inbox, Sent, Drafts or Trash.
+redemption, its reminder schedule and native connect, and its key may also
+start the owner's browser consent and disconnect the owner's own connection. The owner can search Inbox, Sent, Drafts or Trash.
 Counts show the provider’s unread Inbox messages and total draft messages across
 the mailbox, including messages beyond the displayed page. A Gmail message read returns named attachment
 descriptors without attachment bytes. Fetching a supported part requires the

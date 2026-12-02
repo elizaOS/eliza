@@ -69,7 +69,7 @@ export const area: Area = {
   routes: [
     { method: "GET", path: `${googlePath}/status`, auth: "MailAccess", handler: status },
     { method: "GET", path: `${googlePath}/accounts`, auth: "MailAccess", handler: accounts },
-    { method: "POST", path: `${googlePath}/disconnect`, auth: "SignedSession", handler: disconnect },
+    { method: "POST", path: `${googlePath}/disconnect`, auth: "ServiceAccess", handler: disconnect },
     { method: "POST", path: `${googlePath}/connect/native`, auth: "ServiceAccess", maxBodyBytes: 16 * 1024, handler: connectNative },
     ...browserConnectRoutes,
     ...mailReadRoutes,
