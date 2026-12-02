@@ -1012,19 +1012,11 @@ public struct MemoryInsightsStripView: View {
 }
 
 public struct AIProviderSettingsView: View {
-    @State private var settings = AppGroupContainer.loadAISettings()
-    @State private var savedBanner = false
-
     public init() {}
 
     public var body: some View {
         Form {
             Section("AI Inference Engine") {
-                Picker("Mode", selection: $settings.mode) {
-                    ForEach(AIProviderMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Active Runtime")
                         .font(.subheadline)
@@ -1041,18 +1033,6 @@ public struct AIProviderSettingsView: View {
                 }
             }
 
-            if settings.mode != .onDevice {
-                Section("Remote / Cloud Endpoint (Optional)") {
-                    TextField("Base URL", text: $settings.cloudBaseURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Model", text: $settings.cloudModel)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("API Key / Token (stored in Keychain)", text: $settings.apiKey)
-                }
-            }
-
             Section("Storage & Privacy") {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("App Group")
@@ -1064,22 +1044,9 @@ public struct AIProviderSettingsView: View {
                 }
                 .padding(.vertical, 2)
                 LabeledContent("Database", value: "Local SQLite FTS5")
-                Text("All screenshots, OCR text, and Safari memories stay 100% on-device unless you explicitly switch to Cloud/API mode.")
+                Text("Photo and Safari analysis runs on this device.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-
-            Section {
-                Button("Save Settings") {
-                    AppGroupContainer.saveAISettings(settings)
-                    savedBanner = true
-                }
-                .foregroundStyle(Color.accentColor)
-                if savedBanner {
-                    Text("Saved securely to Keychain + App Group.")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                }
             }
         }
         .navigationTitle("AI & Privacy")

@@ -899,17 +899,9 @@ public enum OnDeviceIntelligence {
     }
 
     public static var activeEngineLabel: String {
-        let settings = AppGroupContainer.loadAISettings()
-        switch settings.mode {
-        case .onDevice:
-            return appleIntelligenceAvailable
-                ? "Apple FoundationModels (On-Device)"
-                : "On-Device Vision + NLTagger ($0)"
-        case .elizaCloud:
-            return "Eliza / Alpha Cloud"
-        case .customOpenAI:
-            return "Custom API (\(settings.cloudModel))"
-        }
+        appleIntelligenceAvailable
+            ? "Apple FoundationModels (On-Device)"
+            : "On-Device Vision + NLTagger ($0)"
     }
 
     public static func extract(
@@ -991,9 +983,13 @@ public enum OnDeviceIntelligence {
         Never invent facts not present in the page extract or memories.
         """
 
-        if let response = await generateWithConfiguredEngine(instructions: systemInstructions, prompt: prompt) {
-            return MemoryAnswer(answer: response.text, engineUsed: response.engine, citedRecords: relatedMemories)
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable,
+           let answer = try? await runAppleFoundationModel(instructions: systemInstructions, prompt: prompt),
+           !answer.isEmpty {
+            return MemoryAnswer(answer: answer, engineUsed: "Apple FoundationModels (On-Device)", citedRecords: relatedMemories)
         }
+        #endif
 
         let extracted = extractHeuristically(text: text, titleHint: title, urlHint: url, capturedAt: Date())
         var lines: [String] = []
@@ -1094,33 +1090,27 @@ public enum OnDeviceIntelligence {
         Cite exact titles, prices, places, and dates from tool results or context. Never invent facts not in the user's data. Be crisp and helpful.
         """
 
-        let settings = AppGroupContainer.loadAISettings()
-        if settings.mode == .onDevice {
-            #if canImport(FoundationModels)
-            if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
-                let tools: [any Tool] = [
-                    SearchMemoryGraphTool(database: database, collector: collector),
-                    ReceiptSpendingTool(database: database, collector: collector),
-                    UpcomingDeadlinesTool(database: database, collector: collector),
-                    SavedPlacesTool(database: database, collector: collector),
-                ]
-                let session = LanguageModelSession(tools: tools, instructions: instructions)
-                if let response = try? await session.respond(to: Prompt(prompt)) {
-                    let answerText = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !answerText.isEmpty {
-                        return MemoryAnswer(
-                            answer: answerText,
-                            engineUsed: "Apple Intelligence · Graph Tools",
-                            citedRecords: collector.snapshot(limit: 8)
-                        )
-                    }
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
+            let tools: [any Tool] = [
+                SearchMemoryGraphTool(database: database, collector: collector),
+                ReceiptSpendingTool(database: database, collector: collector),
+                UpcomingDeadlinesTool(database: database, collector: collector),
+                SavedPlacesTool(database: database, collector: collector),
+            ]
+            let session = LanguageModelSession(tools: tools, instructions: instructions)
+            if let response = try? await session.respond(to: Prompt(prompt)) {
+                let answerText = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !answerText.isEmpty {
+                    return MemoryAnswer(
+                        answer: answerText,
+                        engineUsed: "Apple Intelligence · Graph Tools",
+                        citedRecords: collector.snapshot(limit: 8)
+                    )
                 }
             }
-            #endif
-        } else if !workingRecords.isEmpty,
-                  let response = await generateWithConfiguredEngine(instructions: instructions, prompt: prompt) {
-            return MemoryAnswer(answer: response.text, engineUsed: response.engine, citedRecords: collector.snapshot(limit: 8))
         }
+        #endif
 
         let finalCited = collector.snapshot(limit: 8)
         if finalCited.isEmpty {
@@ -1185,40 +1175,34 @@ public enum OnDeviceIntelligence {
         \(historyBlock.isEmpty ? "" : "Recent conversation:\n\(historyBlock)\n\n")\(tabBlock)User: \(trimmed)
         """
 
-        let settings = AppGroupContainer.loadAISettings()
-        if settings.mode == .onDevice {
-            #if canImport(FoundationModels)
-            if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
-                let tools: [any Tool] = [
-                    SearchMemoryGraphTool(database: database, collector: collector),
-                    ReceiptSpendingTool(database: database, collector: collector),
-                    UpcomingDeadlinesTool(database: database, collector: collector),
-                    SavedPlacesTool(database: database, collector: collector),
-                ]
-                let session = LanguageModelSession(tools: tools, instructions: instructions)
-                do {
-                    var emitted = ""
-                    let stream = session.streamResponse(to: Prompt(prompt))
-                    for try await snapshot in stream {
-                        let step = computeStreamDelta(emitted: emitted, cumulative: snapshot.content)
-                        emitted = step.nextEmitted
-                        if !step.delta.isEmpty {
-                            await onDelta(step.delta, emitted)
-                        }
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
+            let tools: [any Tool] = [
+                SearchMemoryGraphTool(database: database, collector: collector),
+                ReceiptSpendingTool(database: database, collector: collector),
+                UpcomingDeadlinesTool(database: database, collector: collector),
+                SavedPlacesTool(database: database, collector: collector),
+            ]
+            let session = LanguageModelSession(tools: tools, instructions: instructions)
+            do {
+                var emitted = ""
+                let stream = session.streamResponse(to: Prompt(prompt))
+                for try await snapshot in stream {
+                    let step = computeStreamDelta(emitted: emitted, cumulative: snapshot.content)
+                    emitted = step.nextEmitted
+                    if !step.delta.isEmpty {
+                        await onDelta(step.delta, emitted)
                     }
-                    let finalClean = emitted.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !finalClean.isEmpty {
-                        return (finalClean, "Apple Intelligence (On-Device)", collector.snapshot(limit: 6))
-                    }
-                } catch {
-                    ElizaDiagnosticsLog.record("FoundationModels stream error: \(error.localizedDescription)")
                 }
+                let finalClean = emitted.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !finalClean.isEmpty {
+                    return (finalClean, "Apple Intelligence (On-Device)", collector.snapshot(limit: 6))
+                }
+            } catch {
+                ElizaDiagnosticsLog.record("FoundationModels stream error: \(error.localizedDescription)")
             }
-            #endif
-        } else if let cloudReply = await generateWithConfiguredEngine(instructions: instructions, prompt: prompt) {
-            await onDelta(cloudReply.text, cloudReply.text)
-            return (cloudReply.text, cloudReply.engine, collector.snapshot(limit: 6))
         }
+        #endif
 
         // Clean fallback when Apple Intelligence is unavailable (e.g. Simulator or disabled in Settings)
         let matches = (try? await database.search(query: trimmed, limit: 6)) ?? []
@@ -2965,42 +2949,6 @@ public enum OnDeviceIntelligence {
         return 0
     }
 
-    private static func generateWithConfiguredEngine(
-        instructions: String,
-        prompt: String
-    ) async -> (text: String, engine: String)? {
-        let settings = AppGroupContainer.loadAISettings()
-
-        switch settings.mode {
-        case .onDevice:
-            #if canImport(FoundationModels)
-            if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
-                if let text = try? await runAppleFoundationModel(instructions: instructions, prompt: prompt),
-                   !text.isEmpty {
-                    return (text, "Apple FoundationModels (On-Device)")
-                }
-            }
-            #endif
-            return nil
-
-        case .elizaCloud, .customOpenAI:
-            guard !settings.apiKey.isEmpty,
-                  let endpoint = resolvedChatCompletionsURL(base: settings.cloudBaseURL) else {
-                return nil
-            }
-            if let text = try? await runOpenAICompatible(
-                endpoint: endpoint,
-                apiKey: settings.apiKey,
-                model: settings.cloudModel,
-                instructions: instructions,
-                prompt: prompt
-            ), !text.isEmpty {
-                return (text, settings.mode == .elizaCloud ? "Eliza / Alpha Cloud" : settings.cloudModel)
-            }
-            return nil
-        }
-    }
-
     #if canImport(FoundationModels)
     @available(iOS 26.0, macOS 26.0, *)
     private static func runAppleFoundationModel(instructions: String, prompt: String) async throws -> String {
@@ -3009,53 +2957,6 @@ public enum OnDeviceIntelligence {
         return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     #endif
-
-    private static func resolvedChatCompletionsURL(base: String) -> URL? {
-        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasSuffix("/chat/completions") {
-            return URL(string: trimmed)
-        }
-        return URL(string: "\(trimmed)/v1/chat/completions")
-    }
-
-    private static func runOpenAICompatible(
-        endpoint: URL,
-        apiKey: String,
-        model: String,
-        instructions: String,
-        prompt: String
-    ) async throws -> String {
-        var req = URLRequest(url: endpoint)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 20
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-
-        let payload: [String: Any] = [
-            "model": model.isEmpty ? "gpt-4o-mini" : model,
-            "messages": [
-                ["role": "system", "content": instructions],
-                ["role": "user", "content": prompt]
-            ],
-            "temperature": 0.2
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-        let (data, response) = try await URLSession.shared.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            return ""
-        }
-        struct ChatResponse: Decodable {
-            struct Choice: Decodable {
-                struct Message: Decodable { let content: String? }
-                let message: Message
-            }
-            let choices: [Choice]
-        }
-        let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
-        return decoded.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    }
 
     private static let statusBarTokens: Set<String> = [
         "5g", "5guw", "5ge", "5guc", "4g", "3g", "lte", "wi-fi", "wifi", "sos",
