@@ -125,7 +125,8 @@ removes single values, which need the newer capability as well
 ([capabilities](./capabilities.md)); an opening of the Phone, Messages or
 Contacts view, which needs `views.telephony.v1`; a phone keypad with a
 number filled in (`phone.keypad.v1`), showing a contact search
-(`contacts.show.v1`), and reading the contact open in Contacts
+(`contacts.show.v1`), opening the phone's new-contact form filled with what
+the owner gave (`contacts.draft.v1`), and reading the contact open in Contacts
 (`contacts.read.v1`); a Files share, move or trash that names `shown` positions in place of
 paths, which needs `files.shown-target.v1` beside `files.browser.v1`
 ([shown targets](../../files/shownTargets.md)); a typed address opened in a
@@ -174,7 +175,7 @@ pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match
       else if (t == VoicemailDeleteSelected) needOne(VoicemailDeleteV1) else if (t == SmsLatestSender) smsLatestSenderNeed(versionTwo)
       else if (t == PhoneKeypad) needOne(PhoneKeypadV1) else if (t == ContactShow) needOne(ContactsShowV1)
       else if (t == ContactReadSelected) needOne(ContactsReadV1) else if (t == ContactUpdate) contactUpdateNeed(versionTwo)
-      else needOne(ContactsWriteV1)
+      else if (t == ContactCreate) needOne(ContactsDraftV1) else needOne(ContactsWriteV1)
   | ClockFamily => clockHandoffNeed(versionTwo)
   | WorkflowFamily => anyButClock
   | BaseFamily =>
@@ -466,7 +467,7 @@ pure def mayRunDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
   directEligible(prop.opType) and prop.binding == NoBinding and boundToCurrentMessage
 pure def sendsSharesOrDeletes(t: OperationType): bool =
   (family(t) == TelephonyFamily and t != SmsReplySelected and t != MessagesReadSelected and t != VoicemailReadSelected and t != SmsLatestSender
-    and t != SmsDraft and t != PhoneKeypad and t != ContactShow and t != ContactReadSelected)
+    and t != SmsDraft and t != PhoneKeypad and t != ContactShow and t != ContactReadSelected and t != ContactCreate)
   or family(t) == ClockFamily or t == FilesShare or t == FilesTrash or t == PhotosShare or t == PhotoLibraryReview
   or t == NotesDelete or t == CalendarDelete or t == ReminderCancel or t == BrowserTabClose
 pure def lawNothingThatSendsSharesOrDeletesRunsDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
@@ -664,8 +665,8 @@ An applied read reports what the phone held, never a change: the
 agent records it as no effect, and a later turn never learns it as one
 ([device requests](./index.md)). So do the steps that change only what a
 screen shows (filtering or opening Photos or Files, searching, inspecting
-or selecting library photos, opening the Phone keypad and showing matching
-contacts) and the album, share and library
+or selecting library photos, opening the Phone keypad, showing matching
+contacts and opening the new-contact form, which the owner saves there) and the album, share and library
 reviews, which only open a review in Photos that the owner confirms there.
 Every other applied operation is recorded as the change it made.
 
@@ -675,7 +676,7 @@ pure def changesNothing(t: OperationType): bool =
   or t == ReminderReadSelected or t == CalendarReadNext or t == CalendarReadSelected or t == CalendarNamedRead
   or t == ReadSelectedNotes or t == ReadCalendarRange or t == ReadSelectedReminders
   or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected
-  or t == PhoneKeypad or t == ContactShow
+  or t == PhoneKeypad or t == ContactShow or t == ContactCreate
   or t == PhotosFilter or t == PhotosOpen or t == PhotoLibrarySearch or t == PhotoLibraryInspect or t == PhotoLibrarySelect
   or t == FilesFilter or t == FilesOpen or t == PhotosAlbumCreate or t == PhotosShare or t == PhotoLibraryReview
 pure def lawEveryCompletableReadChangesNothing(t: OperationType, binding: ReadBinding): bool = completableRead(t, binding) implies changesNothing(t)

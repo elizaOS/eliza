@@ -124,8 +124,13 @@ const Called = Schema.Struct({
 const PhoneNumbers = Schema.Array(PhoneNumber).check(Schema.isMaxLength(8), Schema.makeFilter((values) => new Set(values).size === values.length))
 const Email = Schema.String.check(Schema.isPattern(/^[^\s@]{1,64}@[^\s@]{1,189}$/), Schema.makeFilter(safeText))
 const Emails = Schema.Array(Email).check(Schema.isMaxLength(8), Schema.makeFilter((values) => new Set(values).size === values.length))
-const contactFields = { displayName: Query, phoneNumbers: PhoneNumbers, emailAddresses: Emails }
-const ContactCreate = Schema.Struct({ type: Schema.Literal("contact_create"), contact: Schema.Struct(contactFields) })
+const ContactCreate = Schema.Struct({
+  type: Schema.Literal("contact_create"),
+  contact: Schema.Struct({
+    displayName: Schema.optionalKey(Query), phoneNumbers: Schema.optionalKey(PhoneNumbers), emailAddresses: Schema.optionalKey(Emails)
+  }),
+})
+const ContactDrafted = Schema.Struct({ kind: Schema.Literal("contact-draft"), status: Schema.Literals(["opened", "unavailable"]) })
 const ContactChanges = Schema.Struct({
   displayName: Schema.optionalKey(Query), phoneNumbers: Schema.optionalKey(PhoneNumbers), emailAddresses: Schema.optionalKey(Emails)
 }).check(Schema.makeFilter((value) => Object.keys(value).length > 0))
@@ -147,11 +152,11 @@ const ContactWritten = Schema.Struct({
   status: Schema.Literals(["saved", "deleted", "not-found", "stale", "unavailable", "cancelled", "failed", "unknown"])
 })
 
-function contactEvidence(result: typeof ContactWritten.Type, operation: typeof ContactCreate.Type | typeof ContactUpdate.Type | typeof ContactDelete.Type): Evidence | undefined {
+function contactEvidence(result: typeof ContactWritten.Type, operation: typeof ContactUpdate.Type | typeof ContactDelete.Type): Evidence | undefined {
   switch (result.status) {
     case "saved": return operation.type === "contact_delete" ? undefined : applied
     case "deleted": return operation.type === "contact_delete" ? applied : undefined
-    case "not-found": case "stale": return operation.type === "contact_create" ? undefined : failed
+    case "not-found": case "stale": return failed
     case "unknown": return uncertain
     default: return failed
   }
@@ -272,7 +277,7 @@ export const telephonyOperations = {
   phone_call: outcome(PhoneCall, Called, "PhoneCall", (result, operation) =>
     operation.target.kind !== "contact" && (result.contact || result.status === "not-found") ? undefined :
     result.status === "placed" || result.status === "emergency-handoff" ? applied : failed),
-  contact_create: outcome(ContactCreate, ContactWritten, "ContactCreate", contactEvidence),
+  contact_create: outcome(ContactCreate, ContactDrafted, "ContactCreate", appliedWhen("opened")),
   contact_update: outcome(ContactUpdate, ContactWritten, (operation) => ({
     opType: "ContactUpdate", versionTwo: operation.add !== undefined || operation.remove !== undefined,
   }), contactEvidence),

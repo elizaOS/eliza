@@ -40,7 +40,11 @@ international call prefix (`011` or `00`); the prefix itself is not counted.
 never dials, and only the owner's Call tap there places a call.
 `contact_show` opens Contacts filtered by a name the owner said: the
 matches are shown to the owner only, and the agent learns only that they
-were shown or that none matched. `contact_read_selected` shares the one
+were shown or that none matched. `contact_create` opens the phone's
+new-contact form filled with only the name, numbers and email addresses the
+owner gave, any of them or none, so a bare "create a contact" is proposed at
+once; the owner checks and saves the contact there, and the agent learns
+only that the form opened. `contact_read_selected` shares the one
 contact the owner has open in Contacts, after the owner approves sharing it.
 The address book itself never reaches the agent. `mms_send` belongs to this
 family only so that no other family claims it: no form offers it, so chat
@@ -313,7 +317,7 @@ pure def lawOnlyAnEmergencyRequestTurnsToTheDialer(callOrKeypad: bool, namesServ
 ### A contact change saves only numbers and email addresses the owner wrote, when the message writes any
 
 A number saved under a contact's name becomes the recipient of every later
-"call" and "text" of that name, so the numbers a `contact_create` writes, and
+"call" and "text" of that name, so the numbers a `contact_create` fills in, and
 those a `contact_update` sets, adds or removes, are grounded like a call's
 when the message writes or speaks any number: each is one the owner wrote or
 spoke in this message, in the owner's dial form, once. A run of
