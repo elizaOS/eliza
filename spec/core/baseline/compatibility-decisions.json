@@ -170,12 +170,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-computeruse/registry-entry.json",
             "sourceBlob": "db0909adccfd1a6e1ff12297e0931cdecb87b714",
-            "sha256": "db1446ffa18e80fa988caf9a0721ca117ed419416142656ee2693fd5c106a75a",
+            "sha256": "c72bc539d30cec45181d505d23c148d7323c3e9f280477e90316c7c6061400e1",
             "sourceSha256": "38409af1fa361b5e8cd7eb56b0a0e39128aaf19f5fb6cd7b9f49dde7129e68b3",
             "retiredConfigKeys": [
               "COMPUTER_USE_SCREENSHOT_AFTER_ACTION",
               "COMPUTER_USE_ACTION_TIMEOUT_MS",
-              "COMPUTER_USE_APPROVAL_MODE",
               "COMPUTER_USE_BROWSER_HEADLESS"
             ],
             "kind": "plugin"
@@ -473,7 +472,19 @@
         ],
         "existingMaintainedInputs": {
           "count": 24,
-          "disposition": "All current bytes preserved; no eight viewer-app restoration and no raw app-kind pin activation."
+          "disposition": "All current bytes preserved except configuration keys their plugins no longer read (each listed in retiredConfigKeys beside its original sourceSha256); no eight viewer-app restoration and no raw app-kind pin activation.",
+          "reconciledInputs": [
+            {
+              "input": "packages/core/src/catalog/curated/plugins/nearai.json",
+              "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
+              "sha256": "d9ae43e7f9878ba7e8f96de1ff5efe506ee7abb5f87e9245dd76955d609d8524",
+              "sourceSha256": "c72891fbe641400846941ac30e85663ff78bb3287ed9f72e600325bec8faa987",
+              "retiredConfigKeys": [
+                "NEARAI_EXPERIMENTAL_TELEMETRY"
+              ],
+              "kind": "plugin"
+            }
+          ]
         },
         "retiredRawFacets": [
           {
