@@ -646,7 +646,7 @@ it.effect(`A text keeps the recipient's name when the words to send are inside i
     ["Noah", "no", "message Noah: no"],
     ["Brooke", "ok", "send a text to Brooke: ok"],
     ["Sam", "hi", "text Sam hi"],
-    ["shaw walters", "hello", 'open messages and send a text to shaw walters "hello"'],
+    ["sam lee", "hello", 'open messages and send a text to sam lee "hello"'],
   ]
   try Effect.try(() => assert.deepStrictEqual(
     requests.map(([query, body, request]): readonly [string, unknown] => [request, groundTelephonyTarget(named(query, body), request, [], false)]),

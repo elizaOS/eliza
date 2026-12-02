@@ -77,7 +77,7 @@ reaches the agent.
 > message, so that a number the model invented, one a document carried, or
 > one inside the text I asked to send never reaches my phone's review.
 > When I name a person without a number ("open messages and send a text to
-> shaw walters hello"), I want that one text proposed to the contact as I
+> sam lee hello"), I want that one text proposed to the contact as I
 > wrote their name, never a search for their number or a reply that the
 > agent lacks it, and opening Messages is no substitute for it.
 
