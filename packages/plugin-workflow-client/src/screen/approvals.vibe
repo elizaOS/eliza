@@ -116,10 +116,12 @@ effect function notice(runId: number, digest: number): void!!ApprovalsNeeds {
     return (try host.owner()) === scope
   }
   if (!(try current)) return
+  const device = try WorkflowApprovalDevice
+  try device.remind(digest)
   const receipt = workflowClient(host.request).approvals(attempted.run) catch () => null
   if (receipt === null || receipt.finished || receipt.cancellationRequested) return
   const exact = receipt.approvals.find((entry) => entry.status === "pending" && sameAsking(attempted.approval, entry))
-  if (exact !== undefined) try (try WorkflowApprovalDevice).notify(digest, attempted.run, exact, current)
+  if (exact !== undefined && (try current)) try device.notify(digest, attempted.run, exact, current)
 }
 
 export function approvalsJob(fx: Out): WorkflowsJob<Event, ApprovalsNeeds> {
@@ -130,10 +132,7 @@ export function approvalsJob(fx: Out): WorkflowsJob<Event, ApprovalsNeeds> {
     when { tag: "SendDeviceDecision", let number, let runNumber, let approved }: answerJob("device decision",
       map(effect { return try (try WorkflowApprovalDevice).decide(number, runNumber, approved) }, (acknowledged): Event => ({ type: "deviceAnswered", number, acknowledged })),
       { type: "deviceAnswered", number, acknowledged: false });
-    when { tag: "WantNotice", let runId, let digest }: runJob(`offer approval ${digest}`, effect {
-      if (digest > 0) try (try WorkflowApprovalDevice).remind(digest)
-      try notice(runId, digest)
-    });
+    when { tag: "WantNotice", let runId, let digest }: runJob(`offer approval ${digest}`, notice(runId, digest));
     when { tag: "DropNotice", let digest }: runJob(`withdraw approval ${digest}`, effect {
       if (digest > 0) try (try WorkflowApprovalDevice).withdraw(digest)
     });
