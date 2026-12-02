@@ -462,7 +462,11 @@ export const activeWorkflowsProvider: Provider = {
         }
       case "NoWorkflows": return { text: "", data: { workflows: [] }, values: { hasWorkflows: false } }
       case "NoMatches":
-        return { text: `# Matching Workflows\n\nNo workflows match "${query ?? ""}".`, data: { workflows: [], ...searched }, values: { hasWorkflows: false, workflowCount: 0, workflowSearchQuery: query ?? "" } }
+        return {
+          text: `# Matching Workflows\n\nNo workflows match "${query ?? ""}" by keyword. This is a keyword filter, not a full list: call WORKFLOW with action="list" to check all saved workflows before telling the owner they have none.`,
+          data: { workflows: [], ...searched },
+          values: { hasWorkflows: false, workflowCount: 0, workflowSearchQuery: query ?? "" },
+        }
       case "Listed": {
         const lines = shown.map((workflow) => `- **${workflow.name}** (ID: ${workflow.id}, Status: ${workflow.active ? "ACTIVE" : "INACTIVE"}, Steps: ${workflow.steps.length})`)
         const compact = shown.slice(0, 20).map((workflow) => `${workflow.name} (${workflow.id}, ${workflow.active ? "on" : "off"})`).join("; ")
