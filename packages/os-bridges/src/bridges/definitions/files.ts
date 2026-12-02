@@ -49,15 +49,22 @@ export interface CategoryFolder {
   latest: StorageEntry;
 }
 
-export interface TrashEntry {
-  id: string;
-  name: string;
-  origin: string;
-  directory: boolean;
-  mimeType: string;
-  size: number;
-  deletedAt: number;
-}
+export type TrashEntry =
+  | {
+      readonly id: string;
+      readonly name: string;
+      readonly origin: string;
+      readonly directory: boolean;
+      readonly mimeType: string;
+      readonly size: number;
+      readonly deletedAt: number;
+      readonly unreadable?: undefined;
+    }
+  | {
+      readonly id: string;
+      readonly name: string;
+      readonly unreadable: true;
+    };
 
 export type FileOutcomeStatus = "copied" | "moved" | "unchanged" | "trashed" | "restored" | "changed" | "missing" | "invalid" | "failed";
 

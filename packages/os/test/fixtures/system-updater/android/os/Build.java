@@ -1,6 +1,10 @@
 package android.os;
 
 public final class Build {
-    public static final long TIME = 0;
-    public static final String FINGERPRINT = "source";
+    public static long TIME = 0;
+    public static String FINGERPRINT = "source";
+
+    public static final class VERSION {
+        public static String SECURITY_PATCH = "";
+    }
 }

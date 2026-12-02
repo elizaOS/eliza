@@ -404,32 +404,31 @@ describe("WP0 Foundation: request authentication", () => {
 
   it.live("Limit a device key to 120 requests a minute before it is looked up (spec/cloud/shared/rateLimit.md, \"Story: Refuse excess requests with a usable retry time\")", () => scoped(effect {
     const reached: Array<string> = []
-    const cloud = try testHttp(probes(reached))
-    const call = cloud.call
-    const now = try Clock.currentTimeMillis
-    const windowEnd = Math.floor(now / minuteMs) * minuteMs + minuteMs
-    if (windowEnd - now < 20_000) try Effect.sleep(Duration.millis(windowEnd - now + 50))
-    const start = try Clock.currentTimeMillis
-    try account(cloud, "owner", "active", { sessions: 0, devices: 0 }, start)
-    const key = deviceKey("7")
-    try grant(cloud, "owner", key, "active", start - minuteMs, start + 60 * minuteMs)
-    const unknown = deviceKey("8")
-    const statuses: Array<number> = []
-    for (let index = 0; index < 120; index += 1) {
-      const answer = try call("/probe/service", key)
-      statuses.push(answer.status)
+    const { now: start, clock } = try subscriptionClock()
+    provide Clock.Clock = clock.clock {
+      const cloud = try testHttp(probes(reached))
+      const call = cloud.call
+      try account(cloud, "owner", "active", { sessions: 0, devices: 0 }, start)
+      const key = deviceKey("7")
+      try grant(cloud, "owner", key, "active", start - minuteMs, start + 60 * minuteMs)
+      const unknown = deviceKey("8")
+      const statuses: Array<number> = []
+      for (let index = 0; index < 120; index += 1) {
+        const answer = try call("/probe/service", key)
+        statuses.push(answer.status)
+      }
+      const over = try call("/probe/service", key)
+      const unknownStatuses: Array<number> = []
+      for (let index = 0; index < 121; index += 1) {
+        const answer = try call("/probe/service", unknown)
+        unknownStatuses.push(answer.status)
+      }
+      const overBody = over.body as { readonly error: string; readonly retryAt?: number }
+      try check(() => assert.deepStrictEqual(
+        [statuses.every((status) => status === 200), over.status, overBody.error, typeof overBody.retryAt, over.headers["retry-after"] !== undefined, reached.length, unknownStatuses.slice(0, 120).every((status) => status === 401), unknownStatuses[120]],
+        [true, 429, "rate_limited", "number", true, 120, true, 429]
+      ))
     }
-    const over = try call("/probe/service", key)
-    const unknownStatuses: Array<number> = []
-    for (let index = 0; index < 121; index += 1) {
-      const answer = try call("/probe/service", unknown)
-      unknownStatuses.push(answer.status)
-    }
-    const overBody = over.body as { readonly error: string; readonly retryAt?: number }
-    try check(() => assert.deepStrictEqual(
-      [statuses.every((status) => status === 200), over.status, overBody.error, typeof overBody.retryAt, over.headers["retry-after"] !== undefined, reached.length, unknownStatuses.slice(0, 120).every((status) => status === 401), unknownStatuses[120]],
-      [true, 429, "rate_limited", "number", true, 120, true, 429]
-    ))
   }))
 
   it.live("Answer a failed credential or revocation lookup as an outage (spec/cloud/identity/sessions.md, \"A failed credential or revocation lookup is an outage, never a credential refusal\")", () => scoped(effect {

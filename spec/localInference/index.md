@@ -17,3 +17,15 @@ models from here.
 | Text generation and embeddings | [Text and embeddings](./textAndEmbeddings.md) |
 | Speaking replies on the device | [Speech output](./speechOutput.md) |
 | Choosing the route a reply is heard on, and falling back to the device | [Speech route](./speechRoute.md) |
+
+On the device, `@elizaos/plugin-local-inference-client` exports the Voice
+machines, followers, restart storage and wake-listener shell. The host
+supplies the microphone, assistant conversation and playback adapters.
+
+| Area | Specification |
+| --- | --- |
+| Talking with the agent and dictating, sharing the one microphone | [Voice](./screen/index.md) |
+| The recorder that turns speech into text the owner edits | [Dictation](./screen/dictation.md) |
+| Where the owner's speech is heard and spoken, and the disclosure before it leaves the device | [Where speech goes](./screen/route.md) |
+| Reading a message, a note or a page aloud | [Speech out loud](./screen/output.md) |
+| The wake listener's status, pause and turn-off | [The listener](./screen/listener.md) |

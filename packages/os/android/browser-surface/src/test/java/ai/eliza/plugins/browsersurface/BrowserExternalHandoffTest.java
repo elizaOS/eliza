@@ -3,11 +3,37 @@ package ai.eliza.plugins.browsersurface;
 import static org.junit.Assert.*;
 
 import android.content.Intent;
+import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.RoboCookieManager;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.webkit.Navigation;
+import androidx.webkit.NavigationListener;
+import androidx.webkit.Profile;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import androidx.webkit.WebViewRenderProcess;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.util.ReflectionHelpers;
 
 /** Actual Android intent construction. No handler is launched and no call or message is sent. */
 @RunWith(RobolectricTestRunner.class)
@@ -59,17 +85,22 @@ public final class BrowserExternalHandoffTest {
       assertNull(BrowserExternalHandoff.intentFor(raw, OWNER, HOST));
   }
   private static final class Host extends BrowserTabHostPlugin {
-    final androidx.appcompat.app.AppCompatActivity activity = org.robolectric.Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity.class).get();
+    final AppCompatActivity activity;
     final java.util.List<String> notices = new java.util.ArrayList<>();
+    final java.util.List<JSObject> findReplies = new java.util.ArrayList<>();
+    final java.util.List<JSObject> observedPages = new java.util.ArrayList<>();
     @Override public android.content.Context getContext() { return activity; }
     @Override public androidx.appcompat.app.AppCompatActivity getActivity() { return activity; }
     final BrowserTabHostConfig config;
     Host() { this(HOST); }
-    Host(BrowserTabHostConfig config) { this.config = config; }
+    Host(BrowserTabHostConfig config) { this(config, Robolectric.buildActivity(AppCompatActivity.class).get()); }
+    Host(BrowserTabHostConfig config, AppCompatActivity activity) { this.config = config; this.activity = activity; }
     @Override protected BrowserTabHostConfig tabHostConfig() { return config; }
     @Override protected BrowserBookmarkStore openBookmarkStore(android.content.Context context) { throw new AssertionError("Handoff opens no bookmark store"); }
     @Override protected BrowserSessionStore openSessionStore(android.content.Context context) { throw new AssertionError("Handoff opens no session store"); }
     @Override protected void notifyListeners(String event, com.getcapacitor.JSObject value) {
+      if ("findResult".equals(event)) findReplies.add(value);
+      if ("stateChanged".equals(event)) observedPages.add(value);
       if ("notice".equals(event) && value != null) {
         String message = value.getString("message");
         if (message != null && !message.isEmpty()) notices.add(message);
@@ -84,6 +115,289 @@ public final class BrowserExternalHandoffTest {
     org.robolectric.util.ReflectionHelpers.setField(tab, "web", new android.webkit.WebView(host.activity));
     java.util.Map<String, Object> tabs = org.robolectric.util.ReflectionHelpers.getField(host, "tabs");
     tabs.put("selected", tab); org.robolectric.util.ReflectionHelpers.setField(host, "presentedId", "selected"); return tab;
+  }
+  public static final class FocusedActivity extends AppCompatActivity {
+    @Override public boolean hasWindowFocus() { return true; }
+  }
+
+  public static final class NavigationActivity extends AppCompatActivity {
+    private FrameLayout content;
+    @Override public <T extends View> T findViewById(int id) {
+      if (id != android.R.id.content) return super.findViewById(id);
+      if (content == null) { content = new FrameLayout(this); content.setId(id); }
+      return content.findViewById(id);
+    }
+  }
+
+  @Implements(value = WebViewFeature.class, isInAndroidSdk = false)
+  public static final class NavigationFeatures {
+    @Implementation protected static boolean isFeatureSupported(String name) {
+      return Set.of(WebViewFeature.MULTI_PROFILE, WebViewFeature.MULTI_PROCESS, WebViewFeature.GET_WEB_VIEW_RENDERER,
+          WebViewFeature.NAVIGATION_LISTENER, WebViewFeature.VISUAL_STATE_CALLBACK).contains(name);
+    }
+  }
+
+  @Implements(value = WebViewCompat.class, isInAndroidSdk = false)
+  public static final class NavigationCompat {
+    private static NavigationListener events;
+    private static Runnable paint;
+    @Implementation protected static void setProfile(WebView web, String name) {}
+    @Implementation protected static boolean isMultiProcessEnabled() { return true; }
+    @Implementation protected static Profile getProfile(WebView web) {
+      CookieManager cookies = new RoboCookieManager() {
+        private boolean accepts;
+        @Override public void setAcceptThirdPartyCookies(WebView view, boolean value) { accepts = value; }
+        @Override public boolean acceptThirdPartyCookies(WebView view) { return accepts; }
+      };
+      return (Profile) Proxy.newProxyInstance(Profile.class.getClassLoader(), new Class<?>[]{Profile.class},
+          (proxy, method, arguments) -> "getCookieManager".equals(method.getName()) ? cookies : null);
+    }
+    @Implementation protected static WebViewRenderProcess getWebViewRenderProcess(WebView web) {
+      return new WebViewRenderProcess() { @Override public boolean terminate() { return true; } };
+    }
+    @Implementation protected static void addNavigationListener(WebView web, NavigationListener listener) { events = listener; }
+    @Implementation protected static void postVisualStateCallback(WebView web, long id, WebViewCompat.VisualStateCallback callback) {
+      paint = () -> callback.onComplete(id);
+    }
+  }
+
+  private static final class EnginePeer implements InvocationHandler {
+    private final Map<String, Object> evidence;
+    private Object peer;
+    EnginePeer(Map<String, Object> evidence) { this.evidence = evidence; }
+    @Override public Object invoke(Object proxy, Method method, Object[] arguments) throws Exception {
+      if (!method.getName().equals("getOrCreatePeer")) return evidence.get(method.getName());
+      if (peer == null) peer = ((Callable<?>) arguments[0]).call();
+      return peer;
+    }
+  }
+
+  private static Navigation observedNavigation(String url, boolean sameDocument, EnginePeer page) {
+    return observedNavigation(url, sameDocument, page, false, false);
+  }
+
+  private static Navigation observedNavigation(String url, boolean sameDocument, EnginePeer page, boolean back, boolean forward) {
+    return Navigation.forInvocationHandler(new EnginePeer(Map.of("getUrl", url, "getPage", page,
+        "didCommit", true, "didCommitErrorPage", false, "isSameDocument", sameDocument,
+        "wasInitiatedByPage", !back && !forward, "isBack", back, "isForward", forward)));
+  }
+
+  private static String moveWithinPage(Host host, WebView web, EnginePeer page, String command, String url) throws Exception {
+    NavigationCompat.paint = null;
+    LoadingCall move = new LoadingCall("command", new JSObject().put("command", command));
+    host.command(move);
+    assertNotNull(move.reply);
+    boolean back = "back".equals(command);
+    Navigation completed = observedNavigation(url, true, page, back, !back);
+    NavigationCompat.events.onNavigationStarted(completed);
+    assertEquals(url, web.getUrl());
+    NavigationCompat.events.onNavigationCompleted(completed);
+    assertTrue(host.observedPages.getLast().getBoolean("loading"));
+    assertNotNull("A same-page history command still needs visual evidence", NavigationCompat.paint);
+    NavigationCompat.paint.run();
+    JSObject result = host.observedPages.getLast();
+    String historyLoad = move.reply.getString("navigation");
+    assertEquals(url, result.getString("url"));
+    assertEquals(historyLoad, result.getString("navigation"));
+    assertTrue(result.getBoolean("committed"));
+    assertFalse(result.getBoolean("loading"));
+    assertFalse(result.optBoolean("sameDocument"));
+    return historyLoad;
+  }
+
+  // spec/browser/screen/address.md, "A page that replaces its own address at its own origin, without loading another document, is still the same load"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"
+  @Test @Config(shadows = {NavigationFeatures.class, NavigationCompat.class})
+  public void aPageCanChangeItsAddressBeforePaintAndAfterShowing() throws Exception {
+    String original = "https://example.invalid/original";
+    String rewritten = "https://example.invalid/rewritten";
+    String fragment = rewritten + "#details";
+    Host host = new Host(HOST, Robolectric.buildActivity(NavigationActivity.class).get());
+    ReflectionHelpers.setField(host, "downloads", new BrowserDownloads(host.activity, new BrowserDownloads.Config("fixture", false)));
+    LoadingCall create = new LoadingCall("create", new JSObject());
+    host.create(create);
+    assertNotNull(create.reply);
+    Map<String, Object> tabs = ReflectionHelpers.getField(host, "tabs");
+    WebView web = ReflectionHelpers.getField(tabs.get("selected"), "web");
+    try {
+      Shadows.shadowOf(web).performNoPageLoadClientCallbacks();
+      WebViewClient client = Shadows.shadowOf(web).getWebViewClient();
+      LoadingCall navigate = new LoadingCall("navigate", new JSObject().put("url", original));
+      host.navigate(navigate);
+      assertNotNull(navigate.reply);
+      EnginePeer page = new EnginePeer(Map.of("getUrl", original));
+      Navigation began = observedNavigation(original, false, page);
+      if (NavigationCompat.events != null) NavigationCompat.events.onNavigationStarted(began);
+      client.onPageStarted(web, original, null);
+      if (NavigationCompat.events != null) NavigationCompat.events.onNavigationCompleted(began);
+      String nativeLoad = host.observedPages.getLast().getString("navigation");
+
+      ReflectionHelpers.setField(Shadows.shadowOf(web), "originalUrl", rewritten);
+      if (NavigationCompat.events != null) NavigationCompat.events.onNavigationCompleted(observedNavigation(rewritten, true, page));
+      client.onPageCommitVisible(web, original);
+      client.onPageFinished(web, rewritten);
+      assertTrue(host.observedPages.getLast().getBoolean("loading"));
+      if (NavigationCompat.paint != null) NavigationCompat.paint.run();
+      NavigationCompat.paint = null;
+      assertEquals(rewritten, host.observedPages.getLast().getString("url"));
+      assertTrue(host.observedPages.getLast().getBoolean("committed"));
+      assertFalse(host.observedPages.getLast().getBoolean("loading"));
+
+      ReflectionHelpers.setField(Shadows.shadowOf(web), "originalUrl", fragment);
+      if (NavigationCompat.events != null) NavigationCompat.events.onNavigationCompleted(observedNavigation(fragment, true, page));
+      JSObject current = host.observedPages.getLast();
+      assertEquals(fragment, current.getString("url"));
+      assertEquals(nativeLoad, current.getString("navigation"));
+      assertTrue(current.getBoolean("sameDocument"));
+
+      Shadows.shadowOf(web).pushEntryToHistory(rewritten);
+      Shadows.shadowOf(web).pushEntryToHistory(fragment);
+      String backLoad = moveWithinPage(host, web, page, "back", rewritten);
+      String forwardLoad = moveWithinPage(host, web, page, "forward", fragment);
+      assertNotEquals(nativeLoad, backLoad);
+      assertNotEquals(backLoad, forwardLoad);
+      assertEquals(1, Shadows.shadowOf(web).getGoBackInvocations());
+      assertEquals(1, Shadows.shadowOf(web).getGoForwardInvocations());
+
+      NavigationCompat.paint = null;
+      host.command(new LoadingCall("command", new JSObject().put("command", "back")));
+      Navigation stale = observedNavigation(rewritten, true, page, true, false);
+      NavigationCompat.events.onNavigationStarted(stale);
+      host.navigate(new LoadingCall("navigate", new JSObject().put("url", rewritten)));
+      NavigationCompat.events.onNavigationCompleted(stale);
+      assertNull(NavigationCompat.paint);
+      assertTrue(host.observedPages.getLast().getBoolean("loading"));
+    } finally { web.destroy(); }
+  }
+
+  private static final class LoadingCall extends PluginCall {
+    JSObject reply;
+    boolean refused;
+    LoadingCall(String method, JSObject arguments) {
+      super(null, "browser", "test", method, arguments.put("session", "loading-session").put("id", "selected"));
+    }
+    @Override public void resolve(JSObject data) { reply = data; }
+    @Override public void reject(String message) { refused = true; }
+  }
+
+  // spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"
+  @Test public void stoppingUsesTheAcceptedLoadAcrossItsWebViewStartAndRefusesAnOlderLoad() throws Exception {
+    Host host = new Host(HOST, Robolectric.buildActivity(FocusedActivity.class).get());
+    Object tab = tab(host);
+    WebView web = ReflectionHelpers.getField(tab, "web");
+    try {
+      ReflectionHelpers.setField(host, "session", "loading-session");
+      ReflectionHelpers.setField(tab, "message", new TextView(host.activity));
+      LoadingCall first = new LoadingCall("navigate", new JSObject().put("url", "https://example.invalid/first"));
+      host.navigate(first);
+      assertNotNull(first.reply);
+      String firstNavigation = first.reply.getString("navigation");
+      java.lang.reflect.Method engineStarted = BrowserTabHostPlugin.class.getDeclaredMethod("loading", tab.getClass(), boolean.class);
+      engineStarted.setAccessible(true);
+      engineStarted.invoke(host, tab, true);
+      assertNotEquals(firstNavigation, String.valueOf((long) ReflectionHelpers.getField(tab, "navigation")));
+
+      LoadingCall stillFirst = new LoadingCall("command", new JSObject().put("command", "stop").put("navigation", firstNavigation));
+      host.command(stillFirst);
+      assertNotNull(stillFirst.reply);
+      assertEquals(Boolean.FALSE, stillFirst.reply.getBoolean("loading"));
+
+      LoadingCall second = new LoadingCall("navigate", new JSObject().put("url", "https://example.invalid/second"));
+      host.navigate(second);
+      assertNotNull(second.reply);
+      LoadingCall tooLate = new LoadingCall("command", new JSObject().put("command", "stop").put("navigation", firstNavigation));
+      host.command(tooLate);
+      assertTrue(tooLate.refused);
+      assertEquals(Boolean.TRUE, ReflectionHelpers.getField(tab, "loading"));
+    } finally { web.destroy(); }
+  }
+  // spec/browser/screen/address.md, "Only the answer to the latest search counts"
+  @Test public void findRepliesKeepTheSearchActiveWhenAndroidIssuedThem() throws Exception {
+    Host host = new Host();
+    Object tab = tab(host);
+    WebView web = ReflectionHelpers.getField(tab, "web");
+    try {
+      ReflectionHelpers.setField(host, "session", "loading-session");
+      ReflectionHelpers.setField(tab, "navigation", 2L);
+      ReflectionHelpers.setField(tab, "committed", true);
+      java.lang.reflect.Method found = BrowserTabHostPlugin.class.getDeclaredMethod(
+          "findResult", tab.getClass(), int.class, int.class, boolean.class);
+      found.setAccessible(true);
+
+      LoadingCall first = new LoadingCall("find", new JSObject().put("query", "cats").put("navigation", "2").put("ticket", 41));
+      host.find(first);
+      assertNotNull(first.reply);
+      found.invoke(host, tab, 0, 3, true);
+      JSObject queued = host.findReplies.get(0);
+
+      LoadingCall stale = new LoadingCall("find", new JSObject().put("query", "dogs").put("navigation", "1").put("ticket", 42));
+      host.find(stale);
+      assertTrue(stale.refused);
+      LoadingCall current = new LoadingCall("find", new JSObject().put("query", "dogs").put("navigation", "2").put("ticket", 42));
+      host.find(current);
+      assertNotNull(current.reply);
+      found.invoke(host, tab, 0, 2, true);
+      assertEquals(41L, queued.getLong("ticket"));
+      assertEquals("2", queued.getString("navigation"));
+      assertEquals(42L, host.findReplies.get(1).getLong("ticket"));
+
+      host.clearFind(new LoadingCall("clearFind", new JSObject()));
+      assertTrue(host.findReplies.get(2).getBoolean("cleared"));
+      found.invoke(host, tab, 0, 2, true);
+      assertEquals(3, host.findReplies.size());
+    } finally { web.destroy(); }
+  }
+
+  @Implements(value = WebViewFeature.class, isInAndroidSdk = false)
+  public static final class SiteStorage {
+    private static int attempts;
+    @Implementation public static boolean isFeatureSupported(String feature) {
+      if (WebViewFeature.DELETE_BROWSING_DATA.equals(feature)) attempts++;
+      return false;
+    }
+  }
+  private static final class SiteClearCall extends PluginCall {
+    boolean refused;
+    SiteClearCall(String url, String navigation) {
+      super(null, "browser", "test", "clearSiteData", new JSObject()
+          .put("session", "review-session").put("id", "selected").put("url", url).put("navigation", navigation));
+    }
+    @Override public void reject(String message) { refused = true; }
+  }
+  // spec/browser/screen/site.md, "Clearing a site's data needs a loaded site, and runs one at a time"
+  @Test @Config(shadows = SiteStorage.class)
+  public void clearingSiteDataChecksTheReviewedDocumentBeforeReachingWebStorage() throws Exception {
+    Host host = new Host();
+    Object tab = tab(host);
+    WebView web = ReflectionHelpers.getField(tab, "web");
+    try {
+      String address = "https://example.invalid/";
+      web.loadUrl(address);
+      assertEquals(address, web.getUrl());
+      ReflectionHelpers.setField(host, "session", "review-session");
+      ReflectionHelpers.setField(host, "presentedId", null);
+      ReflectionHelpers.setField(tab, "url", address);
+      ReflectionHelpers.setField(tab, "navigation", 2L);
+      ReflectionHelpers.setField(tab, "committed", true);
+      SiteStorage.attempts = 0;
+
+      SiteClearCall old = new SiteClearCall(address, "1");
+      host.clearSiteData(old);
+      assertTrue(old.refused);
+      assertEquals(0, SiteStorage.attempts);
+
+      SiteClearCall missing = new SiteClearCall(address, null);
+      host.clearSiteData(missing);
+      assertTrue(missing.refused);
+      ReflectionHelpers.setField(tab, "loading", true);
+      SiteClearCall loading = new SiteClearCall(address, "2");
+      host.clearSiteData(loading);
+      assertTrue(loading.refused);
+      assertEquals(0, SiteStorage.attempts);
+
+      ReflectionHelpers.setField(tab, "loading", false);
+      host.clearSiteData(new SiteClearCall(address, "2"));
+      assertEquals(1, SiteStorage.attempts);
+    } finally { web.destroy(); }
   }
   private static void handoff(Host host, Object tab, String uri, boolean gesture) throws Exception {
     java.lang.reflect.Method method = BrowserTabHostPlugin.class.getDeclaredMethod("handoff", tab.getClass(), String.class, boolean.class);

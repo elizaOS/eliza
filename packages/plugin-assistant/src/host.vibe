@@ -2,6 +2,7 @@
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { ModelType, ServiceType, type IAgentRuntime, type Memory, type NotificationService, type ReminderPresentation, type Service, type UUID } from "@elizaos/core"
 import type { ScheduledTasksApi } from "@elizaos/agent-host"
+import type { CalendarEventFacts, CalendarService } from "@elizaos/plugin-calendar"
 import { sentAgain, type DeliveryEnd } from "../gen/assistant__reminderEscalation.effect.vibe"
 
 export error SchedulerUnavailable { reason: string }
@@ -95,20 +96,11 @@ export service Approvals {
   list(): (readonly ApprovalView[])!ApprovalsUnavailable
 }
 
-export interface CalendarEventFacts {
-  readonly title: string
-  readonly startAt: number
-  readonly endAt?: number
-  readonly location?: string
-  readonly synced: boolean
-  readonly metadataValid: boolean
-  readonly providerEditedAt: string | undefined
-  readonly providerCreatedAt: string | undefined
-  readonly copyUpdatedAt: number
-}
+export type { CalendarEventFacts }
+type CalendarWindow = Parameters<CalendarService["eventsBetween"]>[0]
 
 export service Calendar {
-  events(startAt: number, endAt: number): (readonly CalendarEventFacts[])!CalendarUnavailable
+  events(window: CalendarWindow): (readonly CalendarEventFacts[])!CalendarUnavailable
 }
 
 export service Facts {
@@ -298,17 +290,17 @@ function runtimeApprovals(runtime: IAgentRuntime): Approvals.Shape {
 const calendarServiceType = "calendar"
 
 interface CalendarReads extends Service {
-  eventsBetween(window: { readonly startAt: number; readonly endAt: number }): Promise<readonly CalendarEventFacts[]>
+  eventsBetween: CalendarService["eventsBetween"]
 }
 
 const isCalendarReads = (service: Service | null): service is CalendarReads => service !== null && typeof Reflect.get(service, "eventsBetween") === "function"
 
 function runtimeCalendar(runtime: IAgentRuntime): Calendar.Shape {
   return {
-    effect events(startAt, endAt) {
+    effect events(window) {
       const reads = runtime.getService<Service>(calendarServiceType)
       if (!isCalendarReads(reads)) return []
-      return try tryPromise({ try: () => reads.eventsBetween({ startAt, endAt }), catch: (cause) => new CalendarUnavailable({ reason: String(cause) }) })
+      return try tryPromise({ try: () => reads.eventsBetween(window), catch: (cause) => new CalendarUnavailable({ reason: String(cause) }) })
     },
   }
 }

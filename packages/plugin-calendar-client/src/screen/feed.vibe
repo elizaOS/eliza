@@ -1,0 +1,65 @@
+// spec/calendar/screen/presentation.md, "An event's page is offered only for a Google event at a plain HTTPS address without credentials"; spec/calendar/screen/writing.md, "An invitee answers Going or Maybe from the invitation; Decline stays the deletion's decline"; spec/calendar/screen/presentation.md, "A day is free only when the read covering it was complete"; spec/calendar/screen/index.md, "Only the newest answer for each source is shown, and only while it may still be read"
+import type { AndroidCalendarEvent } from "@elizaos/os-bridges"
+import { Schema } from "effect"
+import { pageOffered } from "../../gen/calendar__screen__presentation.ts"
+import { type Provider, answersOffered, cancellation, mutability, ownAnswer } from "../../gen/calendar__screen__writing.ts"
+import { EventRecord } from "../mutations/records.schema.vibe"
+import { repeatText, type ShownPerson, type ShownRead } from "./rows.vibe"
+import { localDateStart, plainHttps } from "./time.vibe"
+
+export type FeedEvent = typeof EventRecord.Type
+
+export const FeedAnswer = Schema.Struct({ state: Schema.Literals(["complete", "partial", "unavailable"]), timeMin: Schema.String, timeMax: Schema.String, events: Schema.Array(EventRecord) })
+
+export const FeedEvents = Schema.Struct({ events: Schema.Array(EventRecord) })
+
+const providers: Readonly<Record<string, Provider>> = {
+  eliza: "AgentProvider", google: "GoogleProvider", device: "PhoneProvider", microsoft: "MicrosoftProvider", apple_calendar: "AppleProvider", ics: "IcsProvider",
+}
+
+export function feedVersion(event: FeedEvent): string {
+  const etag = typeof event.metadata["etag"] === "string" ? event.metadata["etag"] : ""
+  return etag !== "" ? etag : event.updatedAt
+}
+
+const managed = (event: FeedEvent): boolean => event.metadata["managed"] === true
+
+export function feedRow(event: FeedEvent): ShownRead {
+  const begin = event.isAllDay ? localDateStart(event.startAt) : Date.parse(event.startAt)
+  const end = event.isAllDay ? localDateStart(event.endAt) : Date.parse(event.endAt)
+  const own = event.attendees.find((person) => person.self && !person.organizer)
+  const organizes = event.provider === "eliza" || event.organizer?.["self"] === true || event.attendees.some((person) => person.self && person.organizer)
+  const answer = ownAnswer(own !== undefined, own?.responseStatus ?? "")
+  const recurring = (event.recurringEventId ?? "") !== ""
+  const mode = cancellation(organizes, own !== undefined, false, false)
+  const page = event.htmlLink ?? ""
+  const people: ReadonlyArray<ShownPerson> = event.attendees.filter((person) => !person.self).map((person) => ({
+    name: person.displayName ?? person.email ?? "", email: person.email ?? "", organizer: person.organizer, status: person.responseStatus ?? "",
+  }))
+  const version = feedVersion(event)
+  return {
+    key: event.id, calendarId: event.calendarId, title: event.title, place: event.location, notes: event.description,
+    begin, end, allDay: event.isAllDay, recurring, repeat: repeatText(event.recurrence ?? [], recurring),
+    link: pageOffered(event.provider === "google", plainHttps(page), false) ? page : "", video: event.conferenceLink ?? "",
+    people, answer, answerable: answersOffered(mode, answer, true, managed(event), recurring), managed: managed(event), series: event.recurringEventId ?? "",
+    editable: mutability(Object.hasOwn(providers, event.provider) ? providers[event.provider] : "IcsProvider", version !== "") === "Editable", cancel: mode,
+    version, changedAt: Date.parse(event.updatedAt),
+  }
+}
+
+export function feedRows(feed: typeof FeedAnswer.Type, asked: { readonly timeMin: string; readonly timeMax: string }): { readonly rows: ReadonlyArray<ShownRead>; readonly partial: boolean; readonly exact: boolean } | undefined {
+  if (feed.state === "unavailable") return undefined
+  const exact = Date.parse(feed.timeMin) === Date.parse(asked.timeMin) && Date.parse(feed.timeMax) === Date.parse(asked.timeMax)
+  return { rows: feed.events.map(feedRow).filter((row) => Number.isFinite(row.begin) && Number.isFinite(row.end)), partial: feed.state === "partial", exact }
+}
+
+export function phoneRow(event: AndroidCalendarEvent): ShownRead {
+  const begin = event.allDay ? localDateStart(new Date(event.begin).toISOString()) : event.begin
+  const end = event.allDay ? localDateStart(new Date(event.end).toISOString()) : event.end
+  return {
+    key: event.id, calendarId: event.calendarId, title: event.title ?? "", place: event.location ?? "", notes: event.body ?? "",
+    ...(event.creationId === undefined ? {} : { creationId: event.creationId }),
+    begin, end, allDay: event.allDay, recurring: event.recurring, repeat: repeatText([], event.recurring), link: "", video: "",
+    people: [], answer: "NotInvited", answerable: false, managed: false, series: event.recurring ? event.id : "", editable: true, cancel: "OrganizerCancel", version: "",
+  }
+}

@@ -37,9 +37,10 @@ function nearMisses(list: Todos, target: string): readonly Todo[] {
   })
 }
 
-function namedTexts(list: Todos, words: string): readonly string[] {
-  if (list.todos.some((todo) => todo.content === words)) return [words]
-  const loose = [...new Set(list.todos.filter((todo) => plain(todo.content) === plain(words)).map((todo) => todo.content))]
+function namedTexts(list: Todos, words: string, requestKey: string): readonly string[] {
+  if (list.mutations.some(({ key }) => key === requestKey)) return [words]
+  const asked = plain(words)
+  const loose = [...new Set(list.todos.filter((todo) => plain(todo.content) === asked).map((todo) => todo.content))]
   return loose.length === 0 ? [words] : loose
 }
 
@@ -62,7 +63,8 @@ export effect function changeTodos(input: unknown, message: Memory) {
     const parsedId = Number(digits)
     const todoId = digits === undefined ? 0 : Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : -1
     const reference = todoId > 0 ? `t-${todoId}` : trimmedTarget
-    const named = trimmedTarget === undefined || todoId !== 0 ? [] : namedTexts(before, trimmedTarget)
+    const keyOf = (selector: string) => `${messageId}:${request.op}${todoId === 0 ? "" : "-ref"}:${selector}`
+    const named = trimmedTarget === undefined || todoId !== 0 ? [] : namedTexts(before, trimmedTarget, keyOf(trimmedTarget))
     if (targetText !== undefined && named.length > 1) {
       const candidates = before.todos.filter((todo) => named.includes(todo.content))
       return {
@@ -73,7 +75,7 @@ export effect function changeTodos(input: unknown, message: Memory) {
     }
     const selector = request.op === "create" ? request.content.trim() : request.op === "clear" ? "" : named[0] ?? reference ?? ""
     const content = todoId === 0 ? selector : matching(before, selector, todoId)[0]?.content ?? selector
-    const key = `${messageId}:${request.op}${todoId === 0 ? "" : "-ref"}:${selector}`
+    const key = keyOf(selector)
     const facts = { operation: `todo.${request.op}`, kind: request.op === "clear" ? "todo-list" : "todo", id: request.op === "clear" ? listKey : selector, key, at }
     const target = `${facts.kind}:${facts.id}`
     const asked = try readRecord(questionKey, decodeQuestion)

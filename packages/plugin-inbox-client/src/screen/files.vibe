@@ -1,0 +1,18 @@
+// spec/inbox/screen/message.md, "An attachment is reviewed before it is opened or saved, and one use is in flight at a time"; spec/inbox/screen/message.md, "An attachment the app can neither show nor save still answers a tap: it is to be opened in Gmail"
+import type { MailMessage } from "@elizaos/cloud"
+import { scanImageTypes } from "@elizaos/plugin-files-client"
+
+export type MailFilePart = MailMessage["attachments"][number]
+
+const previewTextBytes = 512 * 1024
+const exactFileBytes = 5 * 1024 * 1024
+
+export function canPreviewAttachment(file: MailFilePart): boolean {
+  const type = file.mimeType.toLowerCase()
+  return file.partId !== "" && file.size >= 0 && (type === "text/plain" ? file.size <= previewTextBytes
+    : (type === "application/pdf" || scanImageTypes.includes(type)) && file.size <= exactFileBytes)
+}
+
+export function canSaveAttachment(file: MailFilePart): boolean {
+  return file.partId !== "" && file.size >= 0 && file.size <= exactFileBytes
+}

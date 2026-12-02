@@ -1,0 +1,59 @@
+// spec/calendar/screen/index.md, "The assistant is given the open event only while it shows, and the day shown only on a plain, current day"; spec/calendar/screen/index.md, "Each detail of the phone's shown is inspected by the phone, and only the newest inspection counts"
+import { type Calendar, dayGiven, selectedEvent, sourceGiven } from "../../gen/calendar__screen.ts"
+import type { ShownRow } from "./rows.vibe"
+
+export type CalendarObject =
+  | { readonly kind: "canonical-calendar-event"; readonly id: string; readonly revision: string }
+  | { readonly kind: "calendar-event" | "calendar-source"; readonly id: string; readonly revision: string; readonly accountId: string; readonly sourceRevision: string }
+
+export interface CalendarSubject {
+  readonly day: number
+  readonly event: CalendarObject | undefined
+}
+
+export const noSubject: CalendarSubject = { day: 0, event: undefined }
+
+const identifier = /^[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,511}$/
+const token = /^[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,255}$/
+const revision = /^(?:[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,255}|(?:W\/)?"[!#-~]+")$/
+
+export function subjectAdmitted(event: CalendarObject): boolean {
+  if (!identifier.test(event.id) || event.revision.length > 256 || !revision.test(event.revision)) return false
+  return event.kind === "canonical-calendar-event" || (token.test(event.accountId) && token.test(event.sourceRevision))
+}
+
+export function subjectDay(day: number): string {
+  return new Date(day * 86_400_000).toISOString().slice(0, 10)
+}
+
+export function sameSubject(a: CalendarSubject, b: CalendarSubject): boolean {
+  return a.day === b.day && JSON.stringify(a.event) === JSON.stringify(b.event)
+}
+
+export interface Inspections {
+  readonly keep: (ticket: number, object: CalendarObject) => void
+  readonly of: (ticket: number) => CalendarObject | undefined
+}
+
+export function createInspections(): Inspections {
+  const kept = new Map<number, CalendarObject>()
+  return {
+    keep(ticket, object) {
+      kept.set(ticket, object)
+      for (const older of kept.keys()) if (older < ticket) kept.delete(older)
+    },
+    of: (ticket) => kept.get(ticket),
+  }
+}
+
+function feedObject(row: ShownRow | undefined): CalendarObject | undefined {
+  if (row === undefined || row.source !== "Google" || row.version === "") return undefined
+  const event: CalendarObject = { kind: "canonical-calendar-event", id: row.key, revision: row.version }
+  return subjectAdmitted(event) ? event : undefined
+}
+
+export function calendarSubjectOf(s: Calendar, inspections: Inspections, find: (id: number) => ShownRow | undefined): CalendarSubject {
+  const open = selectedEvent(s)
+  const event = open !== 0 ? (s.local ? inspections.of(s.inspection.ticket) : feedObject(find(open))) : sourceGiven(s) ? inspections.of(s.inspection.ticket) : undefined
+  return { day: dayGiven(s) ? s.anchor : 0, event }
+}

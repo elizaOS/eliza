@@ -1,6 +1,7 @@
 // spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/services/google/calendar.md, "Story: Change an event only at the revision I read"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
 import { type Rejected, type NotAState, apply, decodeState, initial, isUnknown, canElapse, canReceiveReply, canResolve, connectorOf, receiptStatus, type Event, type LookupResult, type ProviderReply, type Receipt } from "../../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import { calendarStaleAfter, feedByteLimit, requestFit, rowAccess, writeLifetime, type CalendarRole, type RecurrenceFit, type RevisionHeader, type WriteOp } from "../../../gen/cloud__services__google__calendar.effect.vibe"
+import { calendarListGranted, type GoogleScope } from "../../../gen/cloud__services__google__connection.effect.vibe"
 import { millisPerSecond, statusOf, type Refusal, type RefusalCode } from "../../../gen/cloud__shared__types.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
@@ -9,7 +10,7 @@ import { requestDigest } from "../../shared/dispatch-once.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
-import { googleJson } from "../../providers/google.vibe"
+import { googleJson, type GoogleFailure } from "../../providers/google.vibe"
 import { knownScopes, useGrant } from "./grant-access.vibe"
 
 type WriteKind = "create" | "change" | "delete"
@@ -349,10 +350,40 @@ effect function writeBody<A>(context: RouteContext, schema: Schema.Codec<A>) {
   return { body, bytes: new TextEncoder().encode(raw).length }
 }
 
+function isPrimaryCalendar(grant: Grant, calendarId: string): boolean {
+  return calendarId === "primary" || (grant.email !== "" && calendarId.toLowerCase() === grant.email.toLowerCase())
+}
+
+function primaryCalendarRow(grant: Grant, scopes: Array<GoogleScope>) {
+  const access = rowAccess(scopes, "Owner")
+  return {
+    calendarId: "primary",
+    accountId: grant.subject,
+    accountEmail: grant.email,
+    label: grant.email || "primary",
+    accessRole: "owner" as const,
+    ...access,
+    ...(access.write ? { recurrenceLines: true, privateCreate: true } : {})
+  }
+}
+
+function isCalendarListForbidden(scopes: Array<GoogleScope>, failure: GoogleFailure): boolean {
+  return failure._tag === "Rejected" && failure.status === 403 && scopes.includes("ScopeCalendarEvents")
+}
+
 effect function calendarAccess(grant: Grant & { readonly scopes: ReadonlyArray<string> }, calendarId: string) {
-  const entry = decoded(CalendarEntry, google(grant, "GET", `/users/me/calendarList/${encodeURIComponent(calendarId)}`) catch effect (failure) => { throw readRefusal(failure) })
+  const scopes = knownScopes(grant.scopes)
+  if (!calendarListGranted(scopes)) {
+    return isPrimaryCalendar(grant, calendarId) ? rowAccess(scopes, "Owner") : { read: false, write: false }
+  }
+  const raw = google(grant, "GET", `/users/me/calendarList/${encodeURIComponent(calendarId)}`) catch effect (failure) => {
+    if (isCalendarListForbidden(scopes, failure) && isPrimaryCalendar(grant, calendarId)) return null
+    throw readRefusal(failure)
+  }
+  if (raw === null) return rowAccess(scopes, "Owner")
+  const entry = decoded(CalendarEntry, raw)
   if (entry === undefined) throw refused("ProviderInvalidResponse")
-  return rowAccess(knownScopes(grant.scopes), calendarRoles[entry.accessRole ?? "reader"])
+  return rowAccess(scopes, calendarRoles[entry.accessRole ?? "reader"])
 }
 
 effect function eventBody(fields: Fields): EventBody!Refused {
@@ -411,7 +442,7 @@ effect function readPages(grant: Grant, path: string, query: Readonly<Record<str
   do {
     const params = new URLSearchParams(query)
     if (token !== undefined) params.set("pageToken", token)
-    const page = decoded(Page, google(grant, "GET", `${path}?${params}`) catch effect (failure) => { throw readRefusal(failure) })
+    const page = decoded(Page, try google(grant, "GET", `${path}?${params}`))
     if (page === undefined) throw refused("ProviderInvalidResponse")
     try keep(page.items ?? [], page.timeZone ?? null)
     token = page.nextPageToken
@@ -425,8 +456,9 @@ effect function calendarsRoute(context: RouteContext) {
   const query = try queryOf(context)
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
   const scopes = knownScopes(grant.scopes)
+  if (!calendarListGranted(scopes)) return json([primaryCalendarRow(grant, scopes)])
   const rows: Array<unknown> = []
-  try readPages(grant, "/users/me/calendarList", { minAccessRole: "reader", showHidden: "false", maxResults: "250" }, effect (items) => {
+  const listed = readPages(grant, "/users/me/calendarList", { minAccessRole: "reader", showHidden: "false", maxResults: "250" }, effect (items) => {
     for (const item of items) {
       const entry = decoded(CalendarEntry, item)
       if (entry === undefined) throw refused("ProviderInvalidResponse")
@@ -443,8 +475,12 @@ effect function calendarsRoute(context: RouteContext) {
         ...(access.write ? { recurrenceLines: true, privateCreate: true } : {})
       })
     }
-  })
-  return json(rows)
+  }) catch effect (failure) => {
+    if (failure instanceof Refused) throw failure
+    if (rows.length === 0 && isCalendarListForbidden(scopes, failure)) return false
+    throw readRefusal(failure)
+  }
+  return json(listed === false ? [primaryCalendarRow(grant, scopes)] : rows)
 }
 
 effect function feedRoute(context: RouteContext) {
@@ -459,7 +495,7 @@ effect function feedRoute(context: RouteContext) {
   const events: Array<Card> = []
   const encoder = new TextEncoder()
   let bytes = 0
-  try readPages(grant, eventsPath(query.calendarId), { timeMin, timeMax, timeZone, singleEvents: "true", orderBy: "startTime", showDeleted: "false", maxResults: "2500" }, effect (items, zone) => {
+  readPages(grant, eventsPath(query.calendarId), { timeMin, timeMax, timeZone, singleEvents: "true", orderBy: "startTime", showDeleted: "false", maxResults: "2500" }, effect (items, zone) => {
     for (const item of items) {
       const event = decoded(GoogleEventSchema, item)
       const card = event === undefined ? null : eventCard(query.calendarId, event, zone ?? timeZone)
@@ -468,7 +504,9 @@ effect function feedRoute(context: RouteContext) {
       if (bytes > feedByteLimit) throw refused("ContentTooLarge")
       events.push(card)
     }
-  })
+  }) catch effect (failure) => {
+    throw failure instanceof Refused ? failure : readRefusal(failure)
+  }
   const answer = { accountId: owner.userId, calendarId: query.calendarId, events, syncedAt: new Date(context.now).toISOString(), nextPageToken: null }
   if (encoder.encode(JSON.stringify(answer)).length > feedByteLimit) throw refused("ContentTooLarge")
   return json(answer)
@@ -486,6 +524,7 @@ effect function eventRoute(context: RouteContext) {
   const query = try queryOf(context)
   const eventId = try eventIdOf(context)
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
+  if (!(try calendarAccess(grant, query.calendarId)).read) throw refused("AccessDenied")
   return json({ event: try readEvent(grant, query.calendarId, eventId) })
 }
 

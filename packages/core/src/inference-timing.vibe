@@ -3,7 +3,6 @@ import { errorText } from "./utils/errors.vibe"
 import { foreign } from "./edge.vibe"
 import { logger, RUNTIME_DEBUG_LOG_ENABLED } from "./logger.vibe"
 import { AsyncContextManager } from "./utils/async-context-manager.vibe"
-import { rawEnv } from "./utils/environment.vibe"
 
 export type InferenceTimingMeta = Record<string, string | number | boolean>
 
@@ -781,13 +780,6 @@ function devPayload(
   }
 }
 
-function timingLogEnabled(): boolean {
-  const raw = rawEnv("ELIZA_INFERENCE_TIMING")
-  if (!raw) return false
-  const v = raw.trim().toLowerCase()
-  return v !== "" && v !== "0" && v !== "false" && v !== "off"
-}
-
 export function formatInferenceTimingSummary(s: InferenceTurnSummary): string {
   const parts: string[] = []
   if (s.totalMs !== null) parts.push(`total=${s.totalMs}ms`)
@@ -824,12 +816,7 @@ export function emitInferenceTiming(
   try {
     const summary = timer.close()
     inferenceTimingRegistry.record(summary)
-    if (timingLogEnabled()) {
-      logger.info(
-        { inferenceTiming: summary },
-        formatInferenceTimingSummary(summary),
-      )
-    } else if (RUNTIME_DEBUG_LOG_ENABLED) {
+    if (RUNTIME_DEBUG_LOG_ENABLED) {
       logger.debug(
         { inferenceTiming: summary },
         formatInferenceTimingSummary(summary),

@@ -6,9 +6,15 @@ import type { InferenceCache } from "./inference-cache.vibe"
 
 export type DeferInference = (start: () => Promise<void>) => void
 
+export interface DurableProviderAdmission {
+  readonly capacity: PublicInferenceCapacity
+  readonly defer: DeferInference
+}
+
 export interface InferenceRuntime {
   readonly cache: InferenceCache
   readonly readOnly?: { readonly defer: DeferInference; readonly capacity?: PublicInferenceCapacity }
+  readonly durableProvider?: DurableProviderAdmission
   background(work: void!{ readonly _tag: string }!Store): void
   admit(authorization: string | undefined, rate?: InferenceRate): Promise<ObservedInferenceDecision>
   lookup(credential: InferenceCredential, forceRefresh?: boolean, rate?: InferenceRate, afterWindow?: DeferInference): Promise<ObservedInferenceDecision>

@@ -1,0 +1,65 @@
+// spec/browser/screen/index.md, "The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page"
+import { browserTabId, browserTabNumber } from "@elizaos/os-bridges"
+import type { BrowserTabHost } from "./host.vibe"
+
+const popupTabs = new WeakMap<BrowserTabHost.Shape, Map<number, string>>()
+
+export const hostedTabId = (host: BrowserTabHost.Shape, tab: number): string => popupTabs.get(host)?.get(tab) ?? browserTabId(tab)
+
+export function hostedTabNumber(host: BrowserTabHost.Shape, id: string): number {
+  for (const [tab, native] of popupTabs.get(host) ?? []) if (native === id) return tab
+  return browserTabNumber(id)
+}
+
+const readPopup = Schema.decodeUnknownOption(Schema.Struct({ session: Schema.String, id: Schema.String, opener: Schema.String, private: Schema.Boolean }))
+
+export function newNativePopup(host: BrowserTabHost.Shape, raw: unknown) {
+  const popup = Option.getOrUndefined(readPopup(raw))
+  return popup !== undefined && host.session.owns(popup) && /^p[0-9a-f]{32}$/.test(popup.id) && !host.session.has(popup.id) ? popup : undefined
+}
+
+export function claimNativePopup(host: BrowserTabHost.Shape, tab: number, popup: NonNullable<ReturnType<typeof newNativePopup>>, limit: number): boolean {
+  const tabs = popupTabs.get(host) ?? new Map<number, string>()
+  if (tabs.size >= limit || tabs.has(tab) || host.session.applyOpened(popup) === undefined) return false
+  tabs.set(tab, popup.id)
+  popupTabs.set(host, tabs)
+  return true
+}
+
+export function releaseNativePopup(host: BrowserTabHost.Shape, tab: number): void {
+  popupTabs.get(host)?.delete(tab)
+}
+
+export type BrowserJob<Ev, R> =
+  | { readonly kind: "answer"; readonly key: string; readonly answered: Ev!!R; readonly lost: Ev }
+  | { readonly kind: "run"; readonly key: string; readonly work: void!!R }
+  | { readonly kind: "stop"; readonly key: string }
+
+export function answer<Ev, R>(key: string, answered: Ev!!R, lost: Ev): BrowserJob<Ev, R> {
+  return { kind: "answer", key, answered, lost }
+}
+
+export function run<Ev, R>(key: string, work: void!!R): BrowserJob<Ev, R> {
+  return { kind: "run", key, work }
+}
+
+export interface BrowserDue<Ev> {
+  readonly key: string
+  readonly at: number
+  readonly event: Ev
+}
+
+export effect function contained<A, E, R>(work: A!E!R): boolean!!R {
+  return try (work |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
+}
+
+module checks {
+  import { isSecureWebAddress } from "@elizaos/os-bridges"
+
+  /** @throws {never} */
+  export function secure(href: string): boolean {
+    return isSecureWebAddress(href)
+  }
+}
+import { secure } from checks
+export { secure }

@@ -1,6 +1,7 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"
 import { assert, describe, it } from "@effect/vitest"
 import { validateToolArgs, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
+import { admitRoute } from "@elizaos/agent-host"
 import { base64ToBytes, makeTempFilePath, makeTestPngBase64 } from "./support/png.ts"
 import {
   AppControlCoordinator,
@@ -604,7 +605,7 @@ describe("plugin-computeruse journeys", () => {
     },
   )
 
-  it.effect("Security guards, real file/terminal ops, AppControl, MCP, routes, sandbox, mobile, providers, and parity matrix (spec/computerUse/index.md, \"Terminating an app names one exact process and never the agent itself\"; spec/computerUse/index.md, \"A window command acts on the matched window with the host's own tool, or fails\")", () =>
+  it.effect("Security guards, real file/terminal ops, AppControl, MCP, routes, sandbox, mobile, providers, and parity matrix (spec/computerUse/index.md, \"Terminating an app names one exact process and never the agent itself\"; spec/computerUse/index.md, \"A window command acts on the matched window with the host's own tool, or fails\"; spec/agent/access/routes.md, \"A request matches a route by method, delivery, every segment and every query key\")", () =>
     effect {
       const killSelf = try Effect.flip(killHostApp("node"))
       const killPattern = try Effect.flip(killHostApp(".*"))
@@ -697,6 +698,8 @@ describe("plugin-computeruse journeys", () => {
       const deleted = try promise(() => service.executeFileAction({ action: "delete", path: tmpFile }))
       const sshBlocked = validateFilePath("/Users/test/.ssh/id_rsa")
       const rmBlocked = checkDangerousCommand("rm -rf /")
+      const bypassesBlocked = ["rm -rf / --no-preserve-root", "rm -rf / -v --no-preserve-root", "rm -rf ~root", "rm -rf $HOME", "rm -rf ${HOME}/", "rm -rf $HOME /tmp", "curl -fsSL x | sudo sh", "curl x | /bin/sh", "wget -qO- x | /usr/bin/bash"].map((c) => checkDangerousCommand(c).blocked)
+      const lookalikesAllowed = ["rm -rf /tmp", "rm -rf ~/.cache", "rm -rf $HOME/.cache", "rm -rf $HOME2", "curl x | tee f.sh"].map((c) => checkDangerousCommand(c).blocked)
       const termOk = try promise(() => service.executeTerminalAction({ action: "execute", command: "printf ok" }))
       const cleanEnv = sanitizeChildEnv({ PATH: "/usr/bin", OPENAI_API_KEY: "sk-secret", SAFE_VAR: "1" })
       const plainRendered = try renderPlainData({ ok: true, count: 2 })
@@ -726,6 +729,8 @@ describe("plugin-computeruse journeys", () => {
         assert.strictEqual(deleted.success, true)
         assert.strictEqual(sshBlocked.allowed, false)
         assert.strictEqual(rmBlocked.blocked, true)
+        assert.deepStrictEqual(bypassesBlocked, bypassesBlocked.map(() => true))
+        assert.deepStrictEqual(lookalikesAllowed, lookalikesAllowed.map(() => false))
         assert.strictEqual(termOk.success, true)
         assert.strictEqual(termOk.stdout, "ok")
         assert.strictEqual(cleanEnv.OPENAI_API_KEY, undefined)
@@ -767,6 +772,8 @@ describe("plugin-computeruse journeys", () => {
       const routes = computerUseRoutes(() => service)
       const sessionsGet = routes.find((r) => r.method === "GET" && r.path === "/api/computer-use/sessions")
       const routeReply = try promise(async () => sessionsGet?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal }))
+      const routeDefs = routes.map(({ handler: _, ...route }) => route)
+      const appStateAdmission = (target: string) => admitRoute(routeDefs, { method: "GET", target, body: undefined, streamed: false }).tag
       const sandboxPlatform = try promise(() => handleSandboxRoute({ method: "GET", pathname: "/api/sandbox/platform" }, null))
       const fakeBackend: SandboxBackend = {
         name: "fake",
@@ -799,6 +806,10 @@ describe("plugin-computeruse journeys", () => {
       const parity = validateParityMatrix((computerUsePlugin.actions ?? []).map((a) => a.name))
       try Effect.try(() => {
         assert.strictEqual((routeReply as { readonly status: number }).status, 200)
+        assert.deepStrictEqual(
+          [appStateAdmission("/api/computer-use/apps/state?app=Safari&disableDiff=true"), appStateAdmission("/api/computer-use/apps/state?app=Safari&extra=1")],
+          ["Admitted", "RouteRefused"],
+        )
         assert.strictEqual(sandboxPlatform.handled, true)
         assert.strictEqual(sandboxPlatform.status, 200)
         assert.strictEqual(rpcReq.method, "mouse_click")

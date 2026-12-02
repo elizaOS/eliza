@@ -51,7 +51,8 @@ pure def lawOldReviewExpires(reviewedAt: int, now: int, unchanged: bool): bool =
 
 An owner's request for a new email to explicit recipients, made from a
 phone whose composer can take it while a Gmail source is active, answers
-with the draft for that composer and the identity of the request; no
+with the draft for that composer and the identity of the request, in the
+action's data, which is what the conversation forwards to the phone; no
 provider draft is made and no chat confirmation is armed. When the current
 owner turn has both a Gmail source and an available composer, a thread,
 channel or another world, or a request naming an account, sender, copies,

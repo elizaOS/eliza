@@ -4,7 +4,7 @@ import type { AgentPlugin } from "../src/host/module.vibe"
 import { smokeBoot } from "../src/bundle/smoke.vibe"
 import { bundledPluginMap } from "../src/plugins/profile.vibe"
 import { host, scratch } from "./support/kernel.vibe"
-import { productActionName, productPlugin, umbrellaActionName, umbrellaProductPlugin, umbrellaSubactionName } from "./support/product-plugin/index.ts"
+import productPlugin, { productActionName, umbrellaActionName, umbrellaProductPlugin, umbrellaSubactionName } from "./support/product-plugin/index.ts"
 
 const failingProductPlugin = {
   name: "failing-product-fixture",
@@ -30,11 +30,11 @@ module node {
   import * as path from "node:path"
   import { bundleEntrySource } from "../src/bundle/entry.vibe"
   import { agentDir } from "./support/child.ts"
-  import { productPlugin, umbrellaProductPlugin } from "./support/product-plugin/index.ts"
+  import productPlugin, { umbrellaProductPlugin } from "./support/product-plugin/index.ts"
 
   export async function bundleSmoke(root: string, state: string): Promise<{ code: number | null; stdout: string }> {
     const fixture = path.join(agentDir, "test/support/product-plugin/index.ts")
-    for (const [name, exported] of [[umbrellaProductPlugin.name, "umbrellaProductPlugin"], [productPlugin.name, "productPlugin"]]) {
+    for (const [name, exported] of [[umbrellaProductPlugin.name, "umbrellaProductPlugin"], [productPlugin.name, "default"]]) {
       const directory = path.join(root, "node_modules", name)
       await mkdir(directory, { recursive: true })
       await writeFile(path.join(directory, "package.json"), JSON.stringify({ name, version: "0.0.0", type: "module", exports: "./index.mjs" }))

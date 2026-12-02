@@ -1,0 +1,141 @@
+// spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words"; spec/localInference/screen/index.md, "The agent's reply is spoken a sentence at a time, sentences streamed before the reply is complete included, and only for the current turn"
+module pure {
+  import { clockWords, meridiemOf, twelveHour } from "../../gen/localInference__screen.ts"
+
+  const controlTags = ["APPROVAL", "PROPOSAL", "REVIEW", "DRAFT", "CALENDAR_APPROVAL", "EMAIL_DRAFT"] as const
+  const controlTagPattern = new RegExp(`\\[(${controlTags.join("|")})[^\\]]*\\]`, "gi")
+
+  function holdControlTag(text: string): string {
+    const open = text.lastIndexOf("[")
+    if (open < 0 || text.indexOf("]", open) >= 0) return text
+    const tail = text.slice(open + 1).toUpperCase()
+    return controlTags.some((tag) => tag.startsWith(tail) || tail.startsWith(tag)) ? text.slice(0, open) : text
+  }
+
+  /** @throws {never} */
+  export function speakableText(text: string, streaming = false): string {
+    const stripped = text.replace(controlTagPattern, "")
+    return (streaming ? holdControlTag(stripped) : stripped)
+      .replace(/:[ \t]*(?=\r?\n)/g, ".")
+      .replace(/\s*\n\s*/g, "\n")
+      .replace(/[^\S\n]+/g, " ")
+      .trimStart()
+  }
+
+  const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+  const ordinals = [
+    "", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+    "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
+    "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth",
+    "twenty-ninth", "thirtieth", "thirty-first",
+  ]
+  const ones = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+  const tens = ["", "", "twenty", "thirty", "forty", "fifty"]
+
+  function numberWords(n: number): string {
+    if (n < 20) return ones[n] ?? String(n)
+    return n % 10 === 0 ? tens[n / 10] ?? String(n) : `${tens[Math.floor(n / 10)] ?? ""} ${ones[n % 10] ?? ""}`
+  }
+
+  function namesPattern(names: readonly string[]): string {
+    return names.flatMap((name) => (name.length > 3 ? [name, name.slice(0, 3)] : [name])).flatMap((name) => [name, name.toUpperCase()]).join("|")
+  }
+
+  const weekdayNames = namesPattern(weekdays)
+  const monthNames = `${namesPattern(months)}|Sept|SEPT`
+  const namedDate = new RegExp(
+    String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?![\p{L}\d/-]|[.:]\d)`,
+    "gu",
+  )
+  const clock = String.raw`(?:0?[1-9]|1[0-2])(?::[0-5]\d)?`
+  const bareClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`
+  const meridiem = String.raw`[ \t]*[aApP]\.?[ \t]*[mM](?:\.(?=[ \t]*[,;!?–—−-]|[ \t]+(?:\p{Ll}|[tT][oO][ \t])))?`
+  const rangeSeparator = String.raw`(?:[ \t]*[-–—−][ \t]*|[ \t]+[tT][oO][ \t]+)`
+  const clockEnd = String.raw`(?![\p{L}\d:/-]|\.\d)`
+  const clockStart = String.raw`(?<![\p{L}\d:+./−-])`
+  const clockRange = new RegExp(String.raw`${clockStart}(?:(${clock}(?:${meridiem})?)${rangeSeparator}(${clock}${meridiem})|(${bareClock})${rangeSeparator}(${bareClock}))${clockEnd}`, "gu")
+  const clockWithMeridiem = new RegExp(String.raw`${clockStart}(${clock}${meridiem})${clockEnd}`, "gu")
+  const bareClockTime = new RegExp(String.raw`${clockStart}${bareClock}${clockEnd}`, "gu")
+  const unfinishedWeekday = new RegExp(String.raw`\b(?:${weekdayNames})\.,?(?:[ \t]+([A-Z][A-Za-z]*)\.?(?:[ \t]+0)?)?[ \t]*$`, "u")
+  const unfinishedMonth = new RegExp(String.raw`\b(?:${monthNames})\.(?:[ \t]+0)?[ \t]*$`, "u")
+  const unfinishedClock = new RegExp(String.raw`${clockStart}${clock}[ \t]*[ap](?:\.|\.?[ \t]*m\.(?:[ \t]+t(?:o)?)?)[ \t]*$`, "iu")
+  const abbreviation = /\b(?:Dr|Mr|Mrs|Ms|Prof|Jr|Sr|St|vs|e\.g|i\.e)\./gi
+
+  function hidePeriods(text: string): string {
+    return text.replaceAll(".", "·")
+  }
+
+  /** @throws {never} */
+  export function failureName(failure: unknown, depth = 0): string {
+    if (typeof failure !== "object" || failure === null) return typeof failure
+    const tag: unknown = Reflect.get(failure, "_tag")
+    const cause: unknown = Reflect.get(failure, "cause")
+    if (typeof tag === "string") return cause === undefined || depth >= 3 ? tag : `${tag} from ${failureName(cause, depth + 1)}`
+    const made: unknown = Reflect.get(failure, "constructor")
+    return typeof made === "function" ? made.name : "object"
+  }
+
+  /** @throws {never} */
+  export function takeCompleteSentences(buffer: string, final: boolean): { readonly ready: readonly string[]; readonly consumed: number } {
+    const scan = (final ? buffer : buffer
+      .replace(unfinishedWeekday, (tail, month?: string) =>
+        month === undefined || months.some((name) => name.startsWith(month) || name.toUpperCase().startsWith(month)) ? hidePeriods(tail) : tail)
+      .replace(unfinishedMonth, hidePeriods)
+      .replace(unfinishedClock, hidePeriods))
+      .replace(abbreviation, hidePeriods)
+      .replace(namedDate, hidePeriods)
+      .replace(clockRange, hidePeriods)
+      .replace(clockWithMeridiem, hidePeriods)
+    const ready: string[] = []
+    let consumed = 0
+    for (const boundary of scan.matchAll(/[.!?](?=\s|$)\s*/g)) {
+      if (!final && boundary[0] === "." && boundary.index + 1 === scan.length && /\d/.test(scan.charAt(boundary.index - 1))) break
+      ready.push(buffer.slice(consumed, boundary.index + 1).trim())
+      consumed = boundary.index + boundary[0].length
+    }
+    if (final) {
+      const tail = buffer.slice(consumed).trim()
+      if (tail !== "") ready.push(tail)
+      consumed = buffer.length
+    }
+    return { ready, consumed }
+  }
+
+  function clockSaid(value: string): string {
+    const found = /^(\d{1,2})(?::(\d{2}))?[ \t]*([ap])?/i.exec(value)
+    if (found === null) return value
+    const hour = Number(found[1])
+    const minute = Number(found[2] ?? "0")
+    const written = found[3] === undefined ? "NoMeridiem" : found[3].toLowerCase() === "p" ? "Afternoon" : "Morning"
+    const period = meridiemOf(hour, written)
+    const suffix = period === "Afternoon" ? " P M" : period === "Morning" ? " A M" : ""
+    switch (clockWords(hour, minute, written, found[2] !== undefined)) {
+      case "NoonWord": return "noon"
+      case "MidnightWord": return "midnight"
+      case "HourAndMinutes": return `${numberWords(twelveHour(hour))} ${minute < 10 ? "oh " : ""}${numberWords(minute)}${suffix}`
+      case "HourOClock": return `${numberWords(twelveHour(hour))} o'clock`
+      case "HourAlone": return `${numberWords(twelveHour(hour))}${suffix}`
+    }
+  }
+
+  /** @throws {never} */
+  export function spokenForm(sentence: string): string {
+    return sentence
+      .replace(namedDate, (_, day: string | undefined, month: string, date: string) => {
+        const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
+        const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
+        return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(date)] ?? date}`
+      })
+      .replace(clockRange, (_, from?: string, to?: string, fromBare?: string, toBare?: string) => `${clockSaid(from ?? fromBare ?? "")} to ${clockSaid(to ?? toBare ?? "")}`)
+      .replace(clockWithMeridiem, clockSaid)
+      .replace(bareClockTime, clockSaid)
+      .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
+      .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
+      .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
+      .replace(/\s+/g, " ")
+  }
+}
+import { failureName, speakableText, spokenForm, takeCompleteSentences } from pure
+export { failureName, speakableText, spokenForm, takeCompleteSentences }

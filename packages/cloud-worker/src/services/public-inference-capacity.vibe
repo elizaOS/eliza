@@ -1,5 +1,5 @@
-// spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"
-import type { EnvironmentProfile } from "@elizaos/cloud"
+// spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
+import { offersSpeech, type EnvironmentProfile } from "@elizaos/cloud"
 import { audioTypes } from "../../gen/cloud__services__speech.effect.vibe"
 import { providerCapacityRemaining } from "../../gen/cloud__shared__metering.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
@@ -25,6 +25,7 @@ const day = 86_400_000
 const minute = 60_000
 const maximumClaims = 4
 const maximumSlots = 512
+const maximumStages = 64
 
 export interface PublicInferenceOperation {
   readonly provider: string
@@ -48,6 +49,8 @@ interface LocalPermits {
 
 export interface PublicInferencePermit {
   readonly id: string
+  readonly startsBefore: number
+  returnUnused(): void
   reportTokens(usage: unknown): void
 }
 
@@ -105,6 +108,7 @@ function permittedChatRoute(limits: typeof limitsSchema.Type | undefined, baseUr
     max_price: { prompt: priced.maximumPromptPer1K / 1000, completion: priced.maximumCompletionPer1K / 1000, request: 0, image: 0 } } }
 }
 
+/** @public */
 export function missingPublicSupplierLimits(encoded: string | undefined, settings: EnvironmentProfile): readonly string[] {
   const config = Option.getOrUndefined(readLimits(encoded))
   if (!config) return ["valid public exposure limits"]
@@ -119,11 +123,16 @@ export function missingPublicSupplierLimits(encoded: string | undefined, setting
     }
   }
   if (settings.speech) {
-    for (const model of settings.speech.tts.modelIds) for (const voice of settings.speech.tts.voiceIds) {
-      operations.push({ provider: "cartesia", operation: "synthesis/" + model + "/" + voice })
+    const offered = settings.speech.operations
+    if (offersSpeech(offered, { tag: "SpokenReply" })) {
+      for (const model of settings.speech.tts.modelIds) for (const voice of settings.speech.tts.voiceIds) {
+        operations.push({ provider: "cartesia", operation: "synthesis/" + model + "/" + voice })
+      }
     }
-    for (const mime of [...audioTypes, "pcm", "opus"]) operations.push({ provider: "cartesia", operation: "transcription/" + mime })
-    operations.push({ provider: "cartesia", operation: "realtime-window" })
+    const formats = offered?.transcription ?? [...audioTypes, "pcm", "opus"]
+    for (const format of formats) operations.push({ provider: "cartesia", operation: "transcription/" + format })
+    if (formats.includes("opus") && !config.batchMicrosPerSecond || formats.includes("pcm") && !(config.batchMicrosPerSecond ?? config.pcmBatchMicrosPerSecond)) unroutable.push("cartesia/transcription per-second price")
+    if (offersSpeech(offered, { tag: "LiveConversation" })) operations.push({ provider: "cartesia", operation: "realtime-window" })
   }
   operations.push({ provider: "cloudflare", operation: "clef" })
   return unroutable.concat(operations.filter((op) => {
@@ -134,8 +143,53 @@ export function missingPublicSupplierLimits(encoded: string | undefined, setting
 }
 
 type ScopeConfig = { readonly PUBLIC_INFERENCE_EXPOSURE_LIMITS?: string }
-const stages = new Map<string, Map<string, LocalPermits>>()
+interface StageState {
+  readonly slots: Map<string, LocalPermits>
+  run: <A, E>(work: A!E!Store) => Promise<A>
+}
+const stages = new Map<string, StageState>()
 const parsedLimits = new WeakMap<object, typeof limitsSchema.Type | undefined>()
+
+function retireStage(stage: StageState, defer: DeferInference) {
+  const unused: string[] = []
+  for (const entry of stage.slots.values()) unused.push(...entry.available.splice(0))
+  stage.slots.clear()
+  if (unused.length) defer(() => stage.run(returnUnusedCapacity(unused)))
+}
+
+function stageFor(namespace: string, run: StageState["run"], now: number, defer: DeferInference): StageState {
+  const existing = stages.get(namespace)
+  if (existing !== undefined) {
+    existing.run = run
+    stages.delete(namespace)
+    stages.set(namespace, existing)
+    return existing
+  }
+  if (stages.size >= maximumStages) {
+    for (const [name, entry] of stages) {
+      if (stages.size < maximumStages) break
+      let active = false
+      for (const slot of entry.slots.values()) {
+        if (slot.end > now && (slot.available.length > 0 || slot.pending)) {
+          active = true
+          break
+        }
+      }
+      if (!active) {
+        retireStage(entry, defer)
+        stages.delete(name)
+      }
+    }
+    for (const [name, entry] of stages) {
+      if (stages.size < maximumStages) break
+      retireStage(entry, defer)
+      stages.delete(name)
+    }
+  }
+  const created: StageState = { slots: new Map<string, LocalPermits>(), run }
+  stages.set(namespace, created)
+  return created
+}
 
 effect function reserveCapacity(dimensions: ReadonlyArray<Dimension>, until: number, requested: number) {
   const store = try Store
@@ -166,8 +220,6 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
   if (!parsedLimits.has(env)) parsedLimits.set(env, Option.getOrUndefined(readLimits(env.PUBLIC_INFERENCE_EXPOSURE_LIMITS)))
   const limits = parsedLimits.get(env)
   const namespace = deployment + "/" + (env.PUBLIC_INFERENCE_EXPOSURE_LIMITS ?? "")
-  const slots = stages.get(namespace) ?? new Map<string, LocalPermits>()
-  stages.set(namespace, slots)
   return { chatRoute: (baseUrl, operation) => permittedChatRoute(limits, baseUrl, operation), take(grant, operation, now, defer) {
     const daily = (Math.floor(now / day) + 1) * day
     const until = Math.min(cachedGrantExpiry(grant), grant.checkedAt + minute, daily)
@@ -179,21 +231,9 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     const cost = operation.maximumAudioSeconds === undefined || perSecond === undefined ? maximum :
       Math.pow(2, Math.ceil(Math.log2(operation.maximumAudioSeconds))) * perSecond
     if (!Number.isSafeInteger(cost) || cost < 1 || cost > maximum) return retry()
+    const { slots } = stageFor(namespace, run, now, defer)
     const owner = grant.caller
     const keyId = owner.kind === "deviceKey" ? owner.grantKey : owner.sessionKey
-    const rateEnd = (Math.floor(now / minute) + 1) * minute
-    const rateClass = operation.operation.startsWith("chat/") ? "CompletionsRequests" : "StandardRequests"
-    const dimensions: Dimension[] = [
-      { end: daily, scope: "stage", ceiling: limits.globalMicros, units: cost, financial: true },
-      { end: daily, scope: "provider/" + operation.provider, ceiling: providerCap, units: cost, financial: true },
-      { end: daily, scope: "org/" + owner.organizationId, ceiling: limits.accountMicros, units: cost, financial: true },
-      { end: daily, scope: "user/" + owner.userId, ceiling: limits.accountMicros, units: cost, financial: true },
-    ]
-    const rpm = planRpm(grant.planKey, rateClass)
-    for (const end of until <= rateEnd ? [rateEnd] : [rateEnd, rateEnd + minute]) {
-      if (owner.kind === "deviceKey") dimensions.push({ end, scope: "device/" + keyId, ceiling: deviceKeyPerMinute, units: 1, financial: false })
-      if (!grant.complimentaryCompute && rpm > 0) dimensions.push({ end, scope: rateClass + "/" + owner.organizationId, ceiling: rpm, units: 1, financial: false })
-    }
     const key = JSON.stringify([keyId, owner.userId, owner.organizationId, operation.provider, operation.operation, cost, grant.planKey, grant.complimentaryCompute === true])
     const retire = (entry: LocalPermits) => {
       const unused = entry.available.splice(0)
@@ -217,20 +257,36 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
       }
       held = { end: until, available: [], pending: false }
       slots.set(key, held)
+    } else {
+      slots.delete(key)
+      slots.set(key, held)
     }
     const slot = held
     const acquired = slot.available.pop()
     if (slot.available.length <= 1 && !slot.pending) {
       slot.pending = true
       const requested = maximumClaims - slot.available.length
+      const rateEnd = (Math.floor(now / minute) + 1) * minute
+      const rateClass = operation.operation.startsWith("chat/") ? "CompletionsRequests" : "StandardRequests"
+      const dimensions: Dimension[] = [
+        { end: daily, scope: "stage", ceiling: limits.globalMicros, units: cost, financial: true },
+        { end: daily, scope: "provider/" + operation.provider, ceiling: providerCap, units: cost, financial: true },
+        { end: daily, scope: "org/" + owner.organizationId, ceiling: limits.accountMicros, units: cost, financial: true },
+        { end: daily, scope: "user/" + owner.userId, ceiling: limits.accountMicros, units: cost, financial: true },
+      ]
+      const rpm = planRpm(grant.planKey, rateClass)
+      for (const end of until <= rateEnd ? [rateEnd] : [rateEnd, rateEnd + minute]) {
+        if (owner.kind === "deviceKey") dimensions.push({ end, scope: "device/" + keyId, ceiling: deviceKeyPerMinute, units: 1, financial: false })
+        if (!grant.complimentaryCompute && rpm > 0) dimensions.push({ end, scope: rateClass + "/" + owner.organizationId, ceiling: rpm, units: 1, financial: false })
+      }
       defer(async () => {
         try {
-          if (Date.now() >= slot.end) return
+          if (Date.now() >= slot.end || slots.get(key) !== slot) return
           const issued = await run(reserveCapacity(dimensions, slot.end, requested))
           if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(...issued)
           else if (issued.length) await run(returnUnusedCapacity(issued))
         } catch (cause) {
-          await run(annotateLogs(logWarning("public inference permits could not be issued"), { provider: operation.provider, operation: operation.operation, failure: String(cause) }))
+          await runPromise(annotateLogs(logWarning("public inference permits could not be issued"), { provider: operation.provider, operation: operation.operation, failure: String(cause) }))
         } finally {
           slot.pending = false
         }
@@ -238,7 +294,14 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     }
     if (acquired === undefined) return retry()
     const tariffs = limits.reportedTokenPrices?.[operation.provider]?.[operation.operation]
-    return { id: acquired, reportTokens(raw) {
+    let returned = false
+    return { id: acquired, startsBefore: slot.end, returnUnused() {
+      if (returned) return
+      returned = true
+      if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(acquired)
+      else defer(() => run(returnUnusedCapacity([acquired])))
+    }, reportTokens(raw) {
+      if (returned) return
       const usage = Option.getOrUndefined(supplierTokens(raw))
       if (!tariffs || !usage) return
       const upper = Math.ceil((usage.prompt_tokens * tariffs.inputPer1K + usage.completion_tokens * tariffs.outputPer1K) / 1000)

@@ -169,7 +169,8 @@ effect function settle<A>(outcome: Outcome<A>): A!Refused {
 effect function authorize(context: RouteContext) {
   const query = context.query
   const clientId = query.get("client_id")
-  const environment = environments[query.get("environment") ?? ""]
+  const requestedEnvironment = query.get("environment") ?? ""
+  const environment = Object.hasOwn(environments, requestedEnvironment) ? environments[requestedEnvironment] : undefined
   const rawRedirect = query.get("redirect_uri")
   const challenge = query.get("code_challenge") ?? ""
   const appState = query.get("state") ?? ""

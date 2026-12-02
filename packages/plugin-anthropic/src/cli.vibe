@@ -32,7 +32,7 @@ interface ClaudeCliJsonOutput {
 
 module node {
   import { spawn } from "node:child_process"
-  import { createInterface } from "node:readline"
+  import type { Readable } from "node:stream"
   import { ElizaError } from "@elizaos/core"
 
   /** @throws {never} */
@@ -157,6 +157,37 @@ module node {
     })
   }
 
+  async function* stdoutRecords(stdout: Readable, maxBytes: number): AsyncGenerator<string> {
+    let record = Buffer.alloc(0)
+    let seen = 0
+    for await (const chunk of stdout) {
+      if (!Buffer.isBuffer(chunk)) throw new TypeError("Claude CLI stdout must be bytes")
+      for (let start = 0; start < chunk.length;) {
+        const newline = chunk.indexOf(10, start)
+        const end = newline === -1 ? chunk.length : newline
+        const needed = seen + end - start
+        if (needed > maxBytes) {
+          throw new ElizaError("[Anthropic CLI] stdout record exceeded its size limit", {
+            code: "ANTHROPIC_CLI_OUTPUT_LIMIT",
+            context: { label: "stdout", maxBytes, observedBytes: needed },
+          })
+        }
+        if (needed > record.length) {
+          const spare = Buffer.alloc(Math.min(maxBytes, Math.max(needed, record.length * 2)))
+          record.copy(spare, 0, 0, seen)
+          record = spare
+        }
+        chunk.copy(record, seen, start, end)
+        seen = needed
+        if (newline === -1) break
+        yield record.toString("utf8", 0, seen).replace(/\r$/, "")
+        seen = 0
+        start = newline + 1
+      }
+    }
+    if (seen > 0) yield record.toString("utf8", 0, seen).replace(/\r$/, "")
+  }
+
   /** @throws {never} */
   export function spawnClaudeCliSseResponse(options: {
     args: string[]
@@ -182,25 +213,30 @@ module node {
       child.once("error", () => resolve(1))
       child.once("close", (code) => resolve(code ?? 1))
     })
-    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+    const output = stdoutRecords(child.stdout, options.maxBytes)
     const encoder = new TextEncoder()
+    const maxEventCharacters = 1_048_576
+    let terminal: Uint8Array | undefined
+    let completed = false
+    let stopped = false
+    function stop() {
+      if (stopped) return
+      stopped = true
+      child.stdout.destroy()
+      void output.return(undefined).catch(() => undefined)
+      if (child.exitCode === null) child.kill()
+    }
     const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        let terminal: string | undefined
-        let completed = false
-        let bytes = 0
+      async pull(controller) {
         try {
-          for await (const line of lines) {
-            bytes += Buffer.byteLength(line, "utf8")
-            if (line.length > 1048576 || bytes > options.maxBytes) {
-              throw new ElizaError(`[Anthropic CLI] stdout exceeded ${options.maxBytes} bytes`, {
-                code: "ANTHROPIC_CLI_OUTPUT_LIMIT",
-                context: { label: "stdout", maxBytes: options.maxBytes, observedBytes: bytes },
-              })
-            }
+          for (;;) {
+            const next = await output.next()
+            if (next.done) break
+            const line = next.value
             if (!line.startsWith("{")) continue
             const value: unknown = JSON.parse(line)
             if (typeof value !== "object" || value === null || !("type" in value)) continue
+            let data: object
             if (value.type === "result") {
               const rec = value as {
                 subtype?: unknown
@@ -210,28 +246,29 @@ module node {
               }
               completed = rec.subtype === "success" && rec.is_error !== true
               const usageEntry = rec.modelUsage ? Object.values(rec.modelUsage)[0] : undefined
-              if (usageEntry && typeof usageEntry.inputTokens === "number" && typeof usageEntry.outputTokens === "number") {
-                const usageDelta = {
-                  type: "message_delta",
-                  delta: { stop_reason: typeof rec.stop_reason === "string" ? rec.stop_reason : "end_turn" },
-                  usage: { input_tokens: usageEntry.inputTokens, output_tokens: usageEntry.outputTokens },
-                }
-                controller.enqueue(encoder.encode("data: " + JSON.stringify(usageDelta) + "\n\n"))
+              if (!usageEntry || typeof usageEntry.inputTokens !== "number" || typeof usageEntry.outputTokens !== "number") continue
+              data = {
+                type: "message_delta",
+                delta: { stop_reason: typeof rec.stop_reason === "string" ? rec.stop_reason : "end_turn" },
+                usage: { input_tokens: usageEntry.inputTokens, output_tokens: usageEntry.outputTokens },
               }
-              continue
+            } else {
+              if (value.type !== "stream_event") continue
+              if (line.length > maxEventCharacters) {
+                throw new ElizaError("[Anthropic CLI] stream event exceeded its size limit", {
+                  code: "ANTHROPIC_CLI_OUTPUT_LIMIT",
+                  context: { label: "stdout", maxCharacters: maxEventCharacters, observedCharacters: line.length },
+                })
+              }
+              if (!("event" in value) || typeof value.event !== "object" || value.event === null || !("type" in value.event)) continue
+              if (value.event.type === "message_stop") {
+                terminal = encoder.encode("data: " + JSON.stringify(value.event) + "\n\n")
+                continue
+              }
+              data = value.event
             }
-            if (
-              value.type !== "stream_event"
-              || !("event" in value)
-              || typeof value.event !== "object"
-              || value.event === null
-              || !("type" in value.event)
-            ) {
-              continue
-            }
-            const data = "data: " + JSON.stringify(value.event) + "\n\n"
-            if (value.event.type === "message_stop") terminal = data
-            else controller.enqueue(encoder.encode(data))
+            controller.enqueue(encoder.encode("data: " + JSON.stringify(data) + "\n\n"))
+            return
           }
           const exitCode = await ended
           if (exitCode !== 0 || !completed || terminal === undefined) {
@@ -240,19 +277,14 @@ module node {
               `[Anthropic CLI] claude -p stream failed (exit ${exitCode}): ${stderrText.slice(0, 500)}`,
             )
           }
-          controller.enqueue(encoder.encode(terminal))
+          controller.enqueue(terminal)
           controller.close()
         } catch (cause) {
           controller.error(cause)
-        } finally {
-          lines.close()
-          if (child.exitCode === null) child.kill()
         }
+        stop()
       },
-      cancel() {
-        lines.close()
-        if (child.exitCode === null) child.kill()
-      },
+      cancel: stop,
     })
     return new Response(stream, { headers: { "Content-Type": "text/event-stream" } })
   }

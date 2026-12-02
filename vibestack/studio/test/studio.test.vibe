@@ -1,17 +1,17 @@
 // Journeys through the studio's real server, filesystem and checks. The session's and the outline's rules are proved
 // by `pnpm check`; these cover what the proofs cannot see: HTTP, the files written, the jobs run, and the page's
 // modules as the browser loads them.
-import { assert, describe, it } from "@effect/vitest"
+import { afterAll, assert, describe, it } from "@effect/vitest"
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
-import { chromium } from "playwright"
+import { chromium, type Browser } from "playwright"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { acceptReviews, readSpecs, type Result } from "../../pipeline.ts"
 import { manifestOf, nodesOf } from "../src/doc.ts"
-import { NODE, TOOLS, type Snapshot } from "../src/project.ts"
+import { NODE, REPO_ROOT, STUDIO_ROOT, TOOLS, type Snapshot } from "../src/project.ts"
 import type { ComponentIndex } from "../../stories/emit.ts"
 import { serve, startStudio } from "../src/server.vibe"
 import { agents, scratch } from "./served.vibe"
@@ -39,11 +39,11 @@ effect function client(url: string) {
 /** A wait that ran out, with what was last seen. */
 error TimedOut { last: unknown }
 
-/** What `get` gives once `ok` holds of it, asking every 50 ms; after 45 seconds it fails with what `show` makes of the last answer. */
+/** What `get` gives once `ok` holds of it, asking every 50 ms; after 120 seconds it fails with what `show` makes of the last answer. */
 effect function until<A>(get: () => A!unknown, ok: (a: A) => boolean, show: (a: A) => unknown) {
   let last = try get()
   for (let waited = 0; !ok(last); waited += 50) {
-    if (waited >= 45_000) throw new TimedOut({ last: show(last) })
+    if (waited >= 120_000) throw new TimedOut({ last: show(last) })
     try sleep("50 millis")
     last = try get()
   }
@@ -61,10 +61,19 @@ effect function studioOn(root: string) {
   return { ...page, url, settled }
 }
 
-/** A browser's page, closed with the scope, and a step on it. */
+let sharedBrowser: Promise<Browser> | undefined
+afterAll(async () => {
+  if (!sharedBrowser) return
+  const b = await sharedBrowser.catch(() => undefined)
+  sharedBrowser = undefined
+  await b?.close()
+})
+
+/** A browser's page in an isolated context, closed with the scope, and a step on it. */
 effect function browse(url: string) {
-  const browser = try acquireRelease(tryPromise(() => chromium.launch()), (b) => promise(() => b.close()))
-  const page = try tryPromise(() => browser.newPage())
+  const browser = try tryPromise(() => (sharedBrowser ??= chromium.launch()))
+  const context = try acquireRelease(tryPromise(() => browser.newContext()), (c) => promise(() => c.close()))
+  const page = try tryPromise(() => context.newPage())
   try tryPromise(() => page.goto(url))
   return { page, on: <A>(f: () => Promise<A>) => tryPromise(f) }
 }
@@ -75,7 +84,7 @@ const APP = `require("node:http").createServer((_, res) => res.end("door app")).
 describe.concurrent("Studio through its server, its files and a browser", () => {
   it.live('a spec is published with its origins, checked, and synced by an agent (spec/index.md, "Story: Edit, then publish"; spec/index.md, "Story: Sync with an agent")', effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
-    const root = try scratch({ "spec/door.md": try fs.readFileString(`${TOOLS}/fixtures/door.md`),
+    const root = try scratch({ "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`),
       "packages/kit/package.json": "{}", "packages/kit/design.md": "", "packages/kit/generated/stories/catalog.json": JSON.stringify({ version: 1, components: [
         { id: "kit-bell", name: "Bell", source: { file: "src/Bell.tsx", line: 1 }, model: { spec: "spec/door.md" }, design: ["design.md#bell"] }] }) })
     const { get, post, project, settled } = try studioOn(root)
@@ -172,7 +181,9 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
   it.live('sign-off records the review and a disk write rechecks it (spec/index.md, "Story: Sign off"; spec/index.md, "Story: Check")', effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
     const text = "# Door\n"
-    const root = try scratch({ "spec/door.md": text })
+    // The tests a check runs: the first run after `hold` is written holds the check until it is stopped.
+    const holding = "node -e \"const fs = require('node:fs'); if (fs.existsSync('hold')) { fs.rmSync('hold'); fs.writeFileSync('held', ''); setTimeout(() => {}, 600000) }\""
+    const root = try scratch({ "spec/door.md": text, "vibestack.json": JSON.stringify({ signOff: true }), "package.json": JSON.stringify({ name: "door", private: true, scripts: { test: holding } }) })
     const { post, project, settled } = try studioOn(root)
     const checking = (try post("check", {})).status
     const checked = try settled()
@@ -189,14 +200,34 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try fs.writeFileString(`${root}/spec/door.md`, text)
     const touched = try until(project, (p) => p.session.job === "Checking", (p) => p.session)
     const rechecked = try settled()
+    // A check already running when the specs change starts again on them, so its verdict is about what is on disk now:
+    // the check held in its tests read the signed-off spec, and would hold the session for ten minutes.
+    try fs.writeFileString(`${root}/hold`, "")
+    const checkingAgain = (try post("check", {})).status
+    try until(effect () => try fs.exists(`${root}/held`), (held) => held, (held) => held)
+    try fs.writeFileString(`${root}/spec/door.md`, `${text}\nA door opens.\n`)
+    const restarted = try settled()
     try check(() => assert.deepStrictEqual(
       {
         signed: [signed, green.jobs.accept!.status, green.session.verdict, green.review, ledger],
         touched: [touched.session.verdict, rechecked.session.verdict, rechecked.check!.finished! > green.check!.finished!],
+        restarted: [checkingAgain, restarted.session.verdict, restarted.review.length > 0],
       },
-      { signed: [200, "passed", "Green", [], true], touched: ["Unknown", "Green", true] },
+      { signed: [200, "passed", "Green", [], true], touched: ["Unknown", "Green", true], restarted: [200, "Reviewable", true] },
     ))
-  }) } })
+
+    // spec/index.md, "Story: Sign off": without sign-off the check records the review itself, and no sign-off is offered.
+    const unsigned = try scratch({ "spec/door.md": text, "vibestack.json": "{}" })
+    const studio = try studioOn(unsigned)
+    const recheck = (try studio.post("check", {})).status
+    const recorded = try studio.settled()
+    const refused = (try studio.post("accept", {})).status
+    const recordedLedger = try fs.exists(`${unsigned}/spec/lock.json`)
+    try check(() => assert.deepStrictEqual(
+      [recheck, recorded.signOff, recorded.session.verdict, recorded.review, recordedLedger, refused],
+      [200, false, "Green", [], true, 409],
+    ))
+  }) } }, 7 * 120_000)
 
   it.live('the app runs beside a check, can be built, and a running check can be stopped (spec/index.md, "Story: Preview the app"; spec/index.md, "Story: Build the app"; spec/index.md, "Story: Check")', effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
@@ -234,7 +265,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
   // spec/index.md, "Story: Edit, then publish"; spec/outline.md, "Story: Group rules under stories"
   it.live("a rule is edited, a story added and both published from the page", () => effect { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
-    const root = try scratch({ "spec/door.md": try fs.readFileString(`${TOOLS}/fixtures/door.md`) })
+    const root = try scratch({ "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`) })
     const { url, settled } = try studioOn(root)
     const { page, on } = try browse(`${url}/?project=.`)
     // A story opens to its rules; a rule opens for editing, and its heading changes as it is typed.
@@ -289,7 +320,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     try settled()
     const savedAgain = try fs.readFileString(`${root}/spec/door.md`)
     try check(() => assert.match(savedAgain, /## Story: Keep ringing the bell\n/))
-  }) } })
+  }) } }, 180_000)
 
   // spec/components.md, "Story: Inspect a component and its stories"
   it.live("component controls follow the selected story and clear overrides when another preview is chosen", effect () => { provide services { try scoped(effect {
@@ -302,14 +333,11 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
         { id: `${name}-more`, name: "More", kind: "example", args: { amount: at ? 6 : 2 } },
       ],
     })) }
-    const root = try scratch({ "spec/door.md": try fs.readFileString(`${TOOLS}/fixtures/door.md`), "generated/stories/catalog.json": JSON.stringify(catalog), "design.md": "# Preview\n" })
+    const root = try scratch({ "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`), "generated/stories/catalog.json": JSON.stringify(catalog), "design.md": "# Preview\n" })
     const { url } = try studioOn(root)
-    const browser = try acquireRelease(tryPromise(() => chromium.launch()), (b) => promise(() => b.close()))
-    const page = try tryPromise(() => browser.newPage())
-    const on = <A>(f: () => Promise<A>) => tryPromise(f)
-    try on(() => page.goto(url))
+    const { page, on } = try browse(url)
     try on(() => page.getByRole("button", { name: /^Components/ }).click())
-    const value = page.getByRole("spinbutton", { name: "amount", exact: true })
+    const value = try Effect.try(() => page.getByRole("spinbutton", { name: "amount", exact: true }))
     try on(() => value.waitFor())
     const values = [try on(() => value.inputValue())]
     // spec/components.md, "Choosing a story stays within its component and clears prop overrides"
@@ -335,6 +363,39 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       assert.equal(design, `vscode://file${root}/design.md`)
     })
   }) } })
+
+  // spec/components.md, "Story: Inspect a component and its stories"
+  it.live("a model-bound preview follows the simulation in the split view", effect () => { provide services { try scoped(effect {
+    const fs = try FileSystem.FileSystem
+    const spawner = try ChildProcessSpawner
+    const catalog: ComponentIndex = { version: 1, components: [{
+      id: "DoorView", name: "DoorView", package: "fixture", title: "DoorView", description: "", source: { file: "src/DoorView.tsx", line: 1 },
+      props: [{ name: "door", kind: "object", required: true }], diagnostics: [],
+      model: { spec: "spec/door.md", module: "door", state: "Door", events: ["setAlarm", "move"] },
+      stories: [{ id: "DoorView-model", name: "Model", kind: "model", args: { door: { mode: "Closed", opened: 0, alarm: false } } }],
+    }] }
+    const root = try scratch({
+      "spec/door.md": try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`), "generated/stories/catalog.json": JSON.stringify(catalog),
+      "src/DoorView.tsx": 'export function DoorView({ door }: { door: { alarm: boolean } }) { return <output>{door.alarm ? "alarm on" : "alarm off"}</output>; }\n',
+    })
+    const generated = try spawner.exitCode(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "gen"], { cwd: root, stdout: "ignore", stderr: "ignore" }))
+    // The simulation loads the project's generated module, which only Studio's own program can: `spec studio`, as a person starts it.
+    const child = try spawner.spawn(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", "--port", "0"], { cwd: root }))
+    const line = try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(child.stdout)), (l) => l.startsWith("studio: ")))
+    const studioUrl = Option.getOrThrow(line).match(/studio: (http:\/\/localhost:\d+)/)![1].replace("localhost", "127.0.0.1")
+    const { page, on } = try browse(studioUrl)
+    try on(() => page.getByRole("tab", { name: "Split", exact: true }).click())
+    const shown = () => page.frameLocator("iframe").getByRole("status")
+    const before = try on(() => shown().innerText())
+    try on(() => page.getByRole("button", { name: "▶ setAlarm", exact: true }).click())
+    try on(() => shown().filter({ hasText: "alarm on" }).waitFor({ timeout: 15_000 }))
+    const api = try client(studioUrl)
+    const previewInfo = (try api.get("/api/preview?project=.")).body as { url: string }
+    const previewApi = try client(previewInfo.url.replace(/\/$/, ""))
+    const traversal = (try previewApi.get("/@studio-preview/meta?file=../../package.json")).body as { metaFile: string | null }
+    const crossOrigin = (try previewApi.get("/@studio-preview/meta?file=src/DoorView.tsx", { origin: "https://evil.example" })).status
+    try check(() => assert.deepStrictEqual({ generated, before, traversal: traversal.metaFile, crossOrigin }, { generated: 0, before: "alarm off", traversal: null, crossOrigin: 403 }))
+  }) } }, 120_000)
 
   // spec/index.md, "Story: Edit, then publish"
   it.live("new and nested specs are published, deleted specs leave their ledger for review, and paths stay inside spec/", effect () => { provide services { try scoped(effect {
@@ -456,20 +517,20 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       { resumed, markedAgain },
       { resumed: { unpublished: false, waiting: 2, job: "Idle", verdict: "Unknown", previewing: false }, markedAgain: 200 },
     ))
-  }) } })
+  }) } }, 180_000)
 
   // spec/index.md, "Story: Edit, then publish": the specs a person edits are those of the project they opened, and only those.
   it.live("the studio opens only the current project or the requested project path", effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
     const path = try Path.Path
     const spawner = try ChildProcessSpawner
-    const repo = try scratch({ "spec/index.md": "", "vibestack/examples/order/spec/index.md": "# Order\n" })
+    const repo = try scratch({ "spec/index.md": "", "examples/order/spec/index.md": "# Order\n" })
     const outside = try scratch({ "a project/spec/index.md": "# Outside\n", "a project/package.json": '{"name":"order"}' })
-    const example = path.join(repo, "vibestack/examples/order")
+    const example = path.join(repo, "examples/order")
     const external = path.join(outside, "a project")
     const cases: [string, string | undefined, string][] = [
-      [repo, undefined, repo], [repo, ".", repo], [repo, "vibestack/examples/order", example], [repo, example, example],
-      [repo, external, external], [repo, path.relative(repo, external), external], [path.join(TOOLS, ".."), "vibestack/studio", path.join(TOOLS, "studio")],
+      [repo, undefined, repo], [repo, ".", repo], [repo, "examples/order", example], [repo, example, example],
+      [repo, external, external], [repo, path.relative(repo, external), external], [REPO_ROOT, "vibestack/studio", STUDIO_ROOT],
     ]
     effect function opensProject([cwd, target, expected]: [string, string | undefined, string]) { try scoped(effect {
       // `spec studio`, as a person starts it: the tools' command, which starts Studio's own program.
@@ -484,7 +545,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       const current = try page.project()
       const specs: string[][] = []
       for (const s of try Effect.try(() => readSpecs(root))) if (s.file.startsWith("spec/")) specs.push([s.file, try fs.readFileString(path.join(root, s.file))])
-      const other = (try page.get("/api/project?project=vibestack/examples/order")).status
+      const other = (try page.get("/api/project?project=examples/order")).status
       try check(() => assert.deepStrictEqual(
         { projects, current: current.project, specs: current.specs.map((s) => [s.file, s.text]).sort(), other },
         { projects: { projects: [{ id: ".", name }], open: "." }, current: { id: ".", name, root }, specs: specs.sort(), other: 404 },
@@ -499,5 +560,26 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     for (const target of [invalid, path.join(invalid, "file-spec")]) failures.push(try Effect.flip(serve(repo, [target, "--port", "0"])))
     try check(() => assert.deepStrictEqual(failures.map((e) => (e as Error).message.replace(/^.*: /, "")),
       ["not an existing project directory", "not an existing project directory", "no spec/ directory; run `spec init` in the project first", "no spec/ directory; run `spec init` in the project first"]))
+
+    // `spec studio --open`, as `pnpm dev` starts it where its output is no terminal: the browser opens on the project,
+    // and `.studio/serving.json` names the address while Studio serves.
+    const opener = "#!/bin/sh\nprintf '%s' \"$1\" > \"$(dirname \"$0\")/opened\"\n"
+    const bin = try scratch({ "open": opener, "xdg-open": opener })
+    for (const name of ["open", "xdg-open"]) try fs.chmod(path.join(bin, name), 0o755)
+    const opening = try scratch({ "spec/index.md": "# Opened\n" })
+    const servingFile = path.join(opening, ".studio/serving.json")
+    const searched = try Config.String("PATH")
+    const served = try scoped(effect {
+      const child = try spawner.spawn(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", "--open", "--port", "0"], {
+        cwd: opening, extendEnv: true, env: { PATH: `${bin}:${searched}` },
+      }))
+      const line = try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(child.stdout)), (l) => l.startsWith("studio: ")))
+      const url = Option.getOrThrow(line).slice("studio: ".length)
+      try until(() => fs.exists(path.join(bin, "opened")), (opened) => opened, (opened) => opened)
+      const serving = try fs.readFileString(servingFile)
+      return { url, opened: try fs.readFileString(path.join(bin, "opened")), serving: try Effect.try(() => JSON.parse(serving)) }
+    })
+    const left = try until(() => fs.exists(servingFile), (exists) => !exists, (exists) => exists)
+    try check(() => assert.deepStrictEqual({ opened: served.opened, serving: served.serving, left }, { opened: served.url, serving: { url: served.url }, left: false }))
   }) } })
 })

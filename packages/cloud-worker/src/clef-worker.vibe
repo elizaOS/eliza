@@ -1,4 +1,6 @@
-// spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
+// spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model"
+import type { InferenceCache } from "./services/inference-cache.vibe"
+import { newId } from "./shared/sealing.vibe"
 import type { InferenceRuntime } from "./services/inference-runtime.vibe"
 import { cachedGrantRefusal, type ObservedInferenceDecision, type ObservedInferenceGrant } from "./services/inference-admission.vibe"
 import { inferenceCredential } from "./http/request-auth.vibe"
@@ -6,8 +8,8 @@ import { refusalResponse, refused, Refused } from "./http/refusal.vibe"
 import { browserNativeRegistration, type NativeRegistryEnv } from "./native-registry.vibe"
 import type { Client } from "pg"
 import { SecureRandom } from "effect/crypto"
-import type { DecisionCounter, DecisionCounts, DecisionScope } from "../gen/cloud.ts"
-import { decisionAccountLimit, decisionAccountMatches, decisionContinuationLimit, decisionCounterFits, decisionDailyLimit, decisionFundingOf, decisionIdleCounter, decisionQuotaAdmission } from "../gen/cloud.effect.vibe"
+import type { DecisionAttemptOutcome, DecisionCounter, DecisionCounts, DecisionScope } from "../gen/cloud.ts"
+import { decisionAccountLimit, decisionAccountMatches, decisionAttemptOutcome, decisionAttemptRecoveryMs, decisionAttemptRetentionMs, decisionAttemptUnits, decisionContinuationLimit, decisionCounterFits, decisionDailyLimit, decisionFundingOf, decisionIdleCounter, decisionQuotaAdmission } from "../gen/cloud.effect.vibe"
 import { isPaid, planRpm } from "./billing/plans.vibe"
 import { readPolicy } from "./billing/policy.vibe"
 import { toInt, type Tx } from "./store/connection.vibe"
@@ -168,24 +170,84 @@ if hits(KEYS[2]) >= tonumber(ARGV[3]) then
   if hits(KEYS[3]) >= tonumber(ARGV[5]) then return "minute-full" end
   target = 3
 end
+if redis.call("EXISTS", KEYS[4]) ~= 0 then return "attempt-exists" end
+local scope = target == 2 and "organization-day" or "subscription-minute"
+redis.call("ZADD", KEYS[5], ARGV[11], ARGV[7])
+redis.call("HSET", KEYS[4], "state", "dispatched", "id", ARGV[7], "userId", ARGV[8], "organizationId", ARGV[9],
+  "admittedAt", ARGV[10], "recoverAt", ARGV[11], "observedAt", ARGV[12], "scope", scope)
+if ARGV[13] ~= "" then redis.call("HSET", KEYS[4], "supplierId", ARGV[13], "supplierStartsBefore", ARGV[14]) end
 count(KEYS[1], ARGV[2])
 count(KEYS[target], target == 2 and ARGV[4] or ARGV[6])
-return target == 2 and "organization-day" or "subscription-minute"`
+return scope`
 
-async function cachedQuota(runtime: InferenceRuntime, grant: ObservedInferenceGrant): Promise<Scope> {
-  const denied = cachedGrantRefusal(grant, Date.now())
+const closeClefAttempt = `
+local state = redis.call("HGET", KEYS[1], "state")
+if not state or state ~= "dispatched" then
+  redis.call("ZREM", KEYS[2], ARGV[1])
+  return 0
+end
+if ARGV[6] == "sweep" and tonumber(redis.call("HGET", KEYS[1], "recoverAt")) > tonumber(ARGV[4]) then return 0 end
+redis.call("HSET", KEYS[1], "state", ARGV[2], "units", ARGV[3], "settledAt", ARGV[4])
+redis.call("PEXPIRE", KEYS[1], ARGV[5])
+redis.call("ZREM", KEYS[2], ARGV[1])
+return 1`
+
+const attemptKey = (cache: InferenceCache, id: string) => cache.prefix + "clef:attempt:" + id
+const attemptQueue = (cache: InferenceCache) => cache.prefix + "clef:pending"
+
+function settleClefAttempt(cache: InferenceCache, id: string, outcome: DecisionAttemptOutcome, at: number, source: "live" | "sweep") {
+  return cache.command(["EVAL", closeClefAttempt, 2, attemptKey(cache, id), attemptQueue(cache),
+    id, outcome, decisionAttemptUnits(outcome), at, decisionAttemptRetentionMs, source])
+}
+
+export effect function sweepClefAttempts(cache: InferenceCache, at: number) {
+  const raw = try tryPromise(() => cache.command(["ZRANGEBYSCORE", attemptQueue(cache), "-inf", at, "LIMIT", 0, 100]))
+  const ids = try Schema.decodeUnknownEffect(Schema.Array(Schema.String))(raw)
+  for (const id of ids) try tryPromise(() => settleClefAttempt(cache, id, "DecisionUnknown", at, "sweep"))
+}
+
+interface DecisionAdmission {
+  readonly scope: Scope
+  readonly supplierStartsBefore?: number
+  readonly settle?: (outcome: DecisionAttemptOutcome) => Promise<unknown>
+}
+
+async function cachedQuota(runtime: InferenceRuntime, grant: ObservedInferenceGrant, retain: (work: Promise<unknown>) => void): Promise<DecisionAdmission> {
+  const now = Date.now()
+  const denied = cachedGrantRefusal(grant, now)
   if (denied !== undefined) throw denied
+  const gate = runtime.durableProvider
+  const supplier = gate?.capacity.take(grant, { provider: "cloudflare", operation: "clef" }, now, gate.defer)
+  if (supplier instanceof Refused) throw supplier
   const daily = decisionDailyLimit(grant.clefFunding)
   const extra = decisionContinuationLimit(grant.clefFunding.tag === "SubscribedDecisionFunding" ? grant.clefFunding.rpm : 0)
-  const prefix = runtime.cache.prefix
-  const outcome = await runtime.cache.command(["EVAL", countDecision, 3,
+  const { cache } = runtime
+  const { prefix } = cache
+  const id = newId()
+  const settle = (end: DecisionAttemptOutcome) => {
+    const result = settleClefAttempt(cache, id, end, Date.now(), "live")
+      .then((closed) => {
+        if (closed === 1 && end === "DecisionUnsent") supplier?.returnUnused()
+        return closed
+      })
+    retain(result)
+    return result
+  }
+  const outcome = await cache.command(["EVAL", countDecision, 5,
     prefix + decisionAccountLimit.name + ":" + grant.caller.userId,
     prefix + daily.name + ":" + grant.caller.organizationId,
-    prefix + extra.name + ":" + grant.caller.organizationId,
-    decisionAccountLimit.limit, decisionAccountLimit.windowMs, daily.limit, daily.windowMs, extra.limit, extra.windowMs])
+    prefix + extra.name + ":" + grant.caller.organizationId, attemptKey(cache, id), attemptQueue(cache),
+    decisionAccountLimit.limit, decisionAccountLimit.windowMs, daily.limit, daily.windowMs, extra.limit, extra.windowMs,
+    id, grant.caller.userId, grant.caller.organizationId, now, now + decisionAttemptRecoveryMs, grant.checkedAt,
+    supplier?.id ?? "", supplier?.startsBefore ?? 0])
+    .catch(async (failure: unknown) => {
+      await settle("DecisionUnsent").catch(() => undefined)
+      throw failure
+    })
+  if (outcome === "organization-day" || outcome === "subscription-minute") return { scope: outcome, settle, supplierStartsBefore: supplier?.startsBefore }
+  if (outcome === "account-full" || outcome === "daily-full" || outcome === "minute-full" || outcome === "attempt-exists") supplier?.returnUnused()
   if (outcome === "account-full") throw new RateLimited()
   if (outcome === "daily-full" || outcome === "minute-full") throw new DecisionLimited({ scope: outcome === "daily-full" ? "organization-day" : "subscription-minute" })
-  if (outcome === "organization-day" || outcome === "subscription-minute") return outcome
   throw new Error("unrecognized Clef quota result")
 }
 
@@ -195,9 +257,9 @@ for i=1,2 do
 end
 return 1`
 
-async function observedQuota(runtime: InferenceRuntime, defer: NonNullable<InferenceRuntime["readOnly"]>["defer"], decision: Extract<ObservedInferenceDecision, {kind: "allowed"}>): Promise<Scope> {
+async function observedQuota(runtime: InferenceRuntime, defer: NonNullable<InferenceRuntime["readOnly"]>["defer"], decision: Extract<ObservedInferenceDecision, {kind: "allowed"}>): Promise<DecisionAdmission> {
   const { grant, clef } = decision
-  const denied = cachedGrantRefusal(grant, Date.now(), true)
+  const denied = cachedGrantRefusal(grant, Date.now())
   if (denied !== undefined) throw denied
   if (!clef) throw new Error("Clef quota unavailable")
   const daily = decisionDailyLimit(grant.clefFunding)
@@ -211,10 +273,10 @@ async function observedQuota(runtime: InferenceRuntime, defer: NonNullable<Infer
   defer(async () => { await runtime.cache.command(["EVAL", recordDecision, 2,
     prefix + decisionAccountLimit.name + ":" + grant.caller.userId, prefix + scope.name + ":" + grant.caller.organizationId,
     decisionAccountLimit.windowMs, scope.windowMs]) })
-  return continuing ? "subscription-minute" : "organization-day"
+  return { scope: continuing ? "subscription-minute" : "organization-day" }
 }
 
-export async function cachedClefRequest(request: Request, env: ClefEnv & NativeRegistryEnv, runtime: InferenceRuntime): Promise<Response> {
+export async function cachedClefRequest(request: Request, env: ClefEnv & NativeRegistryEnv, runtime: InferenceRuntime, retain: (work: Promise<unknown>) => void): Promise<Response> {
   const header = request.headers.get("authorization")
   const cookie = header === null ? readCookie(request, accessCookie) : null
   const authorization = header ?? (cookie === null ? undefined : "Bearer " + cookie)
@@ -225,16 +287,19 @@ export async function cachedClefRequest(request: Request, env: ClefEnv & NativeR
   if (decision.kind === "denied") return HttpServerResponse.toWeb(refusalResponse(decision.refusal, Date.now()))
   const grant = decision.grant
   if (credential.kind === "deviceKey" && (!grant.deviceClientId || grant.deviceClientId !== browserNativeRegistration(env)?.clientId)) return unknown()
-  return answerDecision(request, env, grant.caller.userId, () => runtime.readOnly ? observedQuota(runtime, runtime.readOnly.defer, decision) : cachedQuota(runtime, grant), grant, runtime.readOnly)
+  return answerDecision(request, env, grant.caller.userId, () => runtime.readOnly ? observedQuota(runtime, runtime.readOnly.defer, decision) : cachedQuota(runtime, grant, retain), grant, runtime.readOnly)
 }
 
 export function clefRequest(request: Request, env: ClefEnv, db: Client, account: string): Promise<Response> {
-  return answerDecision(request, env, account, () => Effect.runPromise(Effect.provide(admit(db, account), SecureRandom.layerWebCrypto)))
+  return answerDecision(request, env, account, async () => {
+    const scope = await Effect.runPromise(Effect.provide(admit(db, account), SecureRandom.layerWebCrypto))
+    return scope === undefined ? undefined : { scope }
+  })
 }
 
 error ClefProviderFailed { cause: unknown }
 
-async function answerDecision(request: Request, env: ClefEnv, account: string, quota: () => Promise<Scope | undefined>, grant?: ObservedInferenceGrant, observed?: InferenceRuntime["readOnly"]): Promise<Response> {
+async function answerDecision(request: Request, env: ClefEnv, account: string, quota: () => Promise<DecisionAdmission | undefined>, grant?: ObservedInferenceGrant, observed?: InferenceRuntime["readOnly"]): Promise<Response> {
   const expected = request.headers.get("x-eliza-account")
   if (!decisionAccountMatches(account, expected === null ? { tag: "AnyCurrentDecisionAccount" } : { tag: "ExpectedDecisionAccount", id: expected })) return WorkerResponse.json({ error: "account_mismatch" }, { status: 403 })
   if (request.method !== "POST") return WorkerResponse.json({ error: "method_not_allowed" }, { status: 405, headers: { allow: "POST" } })
@@ -250,31 +315,42 @@ async function answerDecision(request: Request, env: ClefEnv, account: string, q
   if (Option.isNone(decoded)) return WorkerResponse.json({ error: "invalid_decision" }, { status: 400 })
   const binding = env.AI
   if (!binding) return unavailable("disabled")
-  let scope: Scope | undefined
+  let admitted: DecisionAdmission | undefined
   try {
-    scope = await quota()
+    admitted = await quota()
   } catch (error) {
     if (error instanceof Refused) return HttpServerResponse.toWeb(refusalResponse(error.refusal, Date.now()))
     if (error instanceof DecisionLimited) return WorkerResponse.json({ error: "rate_limited" }, { status: 429, headers: { [scopeHeader]: error.scope } })
     if (error instanceof RateLimited) return WorkerResponse.json({ error: "rate_limited" }, { status: 429 })
     return unavailable("provider_error")
   }
-  if (scope === undefined) return WorkerResponse.json({ error: "authentication_required" }, { status: 401 })
+  if (admitted === undefined) return WorkerResponse.json({ error: "authentication_required" }, { status: 401 })
+  let started = false
+  let answered = false
   try {
     const input: Parameters<typeof binding.run>[1] = { model, ...question(decoded.value) }
     const answer = await Effect.runPromise(Effect.timeout(Effect.tryPromise({
       try: () => {
-        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, Date.now(), observed !== undefined)
+        const now = Date.now()
+        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, now)
         if (denied) return Promise.reject(denied)
-        const permit = grant && observed?.capacity?.take(grant, { provider: "cloudflare", operation: "clef" }, Date.now(), observed.defer)
-        return permit instanceof Refused ? Promise.reject(permit) : binding.run(modelId, input)
+        if (admitted.supplierStartsBefore !== undefined && now >= admitted.supplierStartsBefore) {
+          return Promise.reject(refused("ServiceUnavailable", "NoReason", now + 1000))
+        }
+        const permit = grant && observed?.capacity?.take(grant, { provider: "cloudflare", operation: "clef" }, now, observed.defer)
+        if (permit instanceof Refused) return Promise.reject(permit)
+        started = true
+        return binding.run(modelId, input)
       },
       catch: (cause) => cause instanceof Refused ? cause : new ClefProviderFailed({ cause })
     }), providerDeadlineMs), { signal: request.signal })
+    answered = true
     const found = decision(decoded.value, answer)
-    return found ? WorkerResponse.json(found, { headers: { [scopeHeader]: scope } }) : unavailable("provider_error")
+    return found ? WorkerResponse.json(found, { headers: { [scopeHeader]: admitted.scope } }) : unavailable("provider_error")
   } catch (error) {
     if (error instanceof Refused) return HttpServerResponse.toWeb(refusalResponse(error.refusal, Date.now()))
     return unavailable("provider_error")
+  } finally {
+    await admitted.settle?.(decisionAttemptOutcome(started, answered)).catch(() => undefined)
   }
 }

@@ -1,0 +1,36 @@
+// spec/localInference/screen/index.md, "After a restart only the account and the owner's answer to the disclosure remain"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Voice from "../../gen/localInference__screen.effect.vibe"
+
+module earlier {
+  /** @throws {never} */
+  export function rememberedVoice(raw: string): { readonly permission: unknown; readonly route: unknown } | undefined {
+    try {
+      const state: unknown = JSON.parse(raw)
+      if (typeof state !== "object" || state === null || !("permission" in state) || !("route" in state)) return undefined
+      return { permission: state.permission, route: state.route }
+    } catch {
+      return undefined
+    }
+  }
+}
+import { rememberedVoice } from earlier
+
+effect function firstFound(keys: ReadonlyArray<string>): (string | undefined)!!KeyValueStore.KeyValueStore {
+  const store = try KeyValueStore.KeyValueStore
+  for (const key of keys) {
+    const found = store.get(key) catch () => undefined
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+export function storedVoice(key: string, earlierKeys: ReadonlyArray<string> = []) {
+  return Layer.unwrap(effect {
+    if ((try firstFound([key])) !== undefined) return Voice.stored(key)
+    const raw = try firstFound(earlierKeys)
+    const kept = raw === undefined ? undefined : rememberedVoice(raw)
+    const recovered = kept === undefined ? undefined : (Voice.decodeState({ ...Voice.initial, ...kept }) catch () => undefined)
+    return Voice.stored(key, recovered === undefined ? undefined : Voice.restart(recovered))
+  })
+}

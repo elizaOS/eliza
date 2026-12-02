@@ -487,6 +487,7 @@ type Lookup =
   | { readonly kind: "unread" }
   | { readonly kind: "missing" }
   | { readonly kind: "badRange" }
+  | { readonly kind: "unresolvedDate" }
 
 effect function target(host: CalendarHost, asked: TargetAsk): Lookup!! {
   const { parameters, now, zone } = asked
@@ -506,6 +507,7 @@ effect function target(host: CalendarHost, asked: TargetAsk): Lookup!! {
   if (read === undefined) return { kind: "missing" }
   const said = read.events.length === 0 ? undefined
     : eventDayInWords(asked.text, { moving: asked.moving, titles: read.events.map((event) => event.title), query, zone, now: new Date(now) })
+  if (said === "UnresolvedDate") return { kind: "unresolvedDate" }
   const dayStart = said === undefined ? undefined : startOfCivilDay(said.date, zone)
   const dayEnd = said === undefined ? undefined : startOfCivilDay(addDaysToLocalDate(said.date, 1), zone)
   const saidDayRead = dayStart === undefined || dayEnd === undefined || dayStart < 0 ? undefined : try host.search({ timeMin: dayStart, timeMax: dayEnd, ...named })
@@ -822,6 +824,7 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
     case "delete_event": {
       const lookup = try target(host, { parameters, text, moving: subaction === "update_event", scope: parameters.recurrenceScope, zone, now })
       if (lookup.kind === "badRange") return failed(subaction, rangeUnreadable)
+      if (lookup.kind === "unresolvedDate") return failed(subaction, "Which calendar date do you mean?", { requiresInput: true, missing: ["date"] })
       if (lookup.kind === "ambiguous") {
         const shown = lookup.matches.slice(0, 5)
         return failed(subaction, `${lookup.offDay ? "None of them starts on that day. " : ""}Which one? ${shown.map((event) => line(event, zone)).join("; ")}`,

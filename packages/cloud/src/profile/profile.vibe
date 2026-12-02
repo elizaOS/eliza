@@ -1,5 +1,6 @@
-// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"; spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"
-import { corsGrant, enabledServices, profileAccepted, routeOpen, methodsAnswer, type MethodsAnswer, type Capability as SpecCapability, type EnvironmentProfile as ProfileRow, type Profile as SpecProfile, type SignInSetup } from "../../gen/cloud__deployment.effect.vibe"
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"; spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
+import { maxSttBodyBytes } from "../../gen/cloud__services__speech.effect.vibe"
+import { corsGrant, enabledServices, profileAccepted, routeOpen, speechDeliveryOffered, type SpeechDelivery, methodsAnswer, type MethodsAnswer, type Capability as SpecCapability, type EnvironmentProfile as ProfileRow, type Profile as SpecProfile, type SignInSetup } from "../../gen/cloud__deployment.effect.vibe"
 import { CloudEnvironment as EnvironmentSchema, CloudProfile, type Capability, type EnvironmentProfile, type LegalDocument } from "./profile.schema.ts"
 
 export type { Capability, CloudProfile, EnvironmentProfile, LegalDocument }
@@ -165,12 +166,24 @@ export function signInMethods(settings: EnvironmentProfile): MethodsAnswer {
   return methodsAnswer(signInSetup(settings))
 }
 
+type DeclaredSpeech = NonNullable<NonNullable<EnvironmentProfile["speech"]>["operations"]>
+
+export function offersSpeech(offer: DeclaredSpeech | undefined, delivery: SpeechDelivery): boolean {
+  return offer === undefined || speechDeliveryOffered({ ...offer, transcription: [...offer.transcription] }, delivery)
+}
+
 export interface ServiceDocument {
   readonly success: true
   readonly version: 1
-  readonly service: { readonly name: string; readonly terms: LegalDocument; readonly privacy: LegalDocument }
+  readonly service: {
+    readonly name: string
+    readonly terms: LegalDocument
+    readonly privacy: LegalDocument
+    readonly speech?: DeclaredSpeech & { readonly maximumUploadBytes: number }
+  }
 }
 
 export function serviceDocument(profile: CloudProfile, settings: EnvironmentProfile): ServiceDocument {
-  return { success: true, version: 1, service: { name: settings.name, terms: settings.documents.terms, privacy: settings.documents.privacy } }
+  const speech = settings.capabilities.includes("speech") ? settings.speech?.operations : undefined
+  return { success: true, version: 1, service: { name: settings.name, terms: settings.documents.terms, privacy: settings.documents.privacy, ...(speech === undefined ? {} : { speech: { ...speech, maximumUploadBytes: maxSttBodyBytes } }) } }
 }

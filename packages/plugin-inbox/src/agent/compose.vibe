@@ -1,21 +1,10 @@
 // spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/outgoing.md, "A send keeps the request identity of the owner turn that asked for it"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Memory } from "@elizaos/core"
 import { composeAnswer } from "../../gen/inbox__handoff.effect.vibe"
-import { canonicalUuid } from "@elizaos/plugin-inbox-client"
-
-export const inboxComposeActionName = "INBOX_COMPOSE_EMAIL"
-
-export interface EmailDraftHandoff {
-  readonly version: 1
-  readonly requestMessageId: string
-  readonly to: readonly string[]
-  readonly subject: string
-  readonly body: string
-}
+import { admitEmailDraft, canonicalUuid, inboxComposeActionName } from "@elizaos/plugin-inbox-client"
 
 const richerFields = ["accountId", "connectorAccountId", "from", "cc", "bcc", "attachments", "sendAt", "sendAtMs", "at"] as const
 const threadFields = ["thread", "threadId", "inReplyToId", "channelId", "worldId"] as const
-const address = /^[^\s@]{1,64}@[^\s@]{1,189}$/
 
 function given(options: unknown): Readonly<Record<string, unknown>> {
   const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
@@ -24,16 +13,14 @@ function given(options: unknown): Readonly<Record<string, unknown>> {
 
 const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "" && value !== false
 
-function recipients(value: unknown): string[] {
-  const listed = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : []
-  return listed.flatMap((entry) => typeof entry === "string" && address.test(entry.trim()) ? [entry.trim()] : [])
-}
+const decodeRecipients = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 const draftOpened = "The draft opens in the requesting phone's Inbox composer for the owner to review, change and send. Nothing was sent, and no provider draft was made."
 
 export function emailDraftAnswer(message: Memory, options: unknown): ActionResult | undefined {
   const parameters = given(options)
-  const to = recipients(parameters.to)
+  const rawRecipients = typeof parameters.to === "string" ? parameters.to.split(",") : parameters.to
+  const to = Option.getOrUndefined(decodeRecipients(rawRecipients))
   const body = typeof parameters.body === "string" ? parameters.body : ""
   const answer = composeAnswer({
     ownerTurn: typeof message.id === "string" && canonicalUuid(message.id),
@@ -46,15 +33,12 @@ export function emailDraftAnswer(message: Memory, options: unknown): ActionResul
     case "ComposeNotOffered": return undefined
     case "ComposeInInbox": return { success: false, text: "Open Inbox to prepare this email with those details.", data: { handoff: "inbox" } }
     case "ComposeOnPhone": {
-      if (to.length === 0 || body.trim() === "") return { success: false, text: "Say who the email is to and what it should say.", data: { handoff: "incomplete" } }
-      const emailDraft = {
-        version: 1, requestMessageId: (message.id ?? "").toLowerCase(), to, subject: typeof parameters.subject === "string" ? parameters.subject : "", body,
-      } satisfies EmailDraftHandoff
-      return {
-        success: true, text: draftOpened,
-        values: { mode: "local-compose", targetId: "inbox", emailDraft: { ...emailDraft, to: [...emailDraft.to] } },
-        data: { actionName: inboxComposeActionName },
-      }
+      const emailDraft = to === undefined ? undefined : admitEmailDraft({
+        requestMessageId: (message.id ?? "").toLowerCase(), to, subject: typeof parameters.subject === "string" ? parameters.subject : "", body,
+      })
+      if (emailDraft === undefined) return { success: false, text: "Say who the email is to and what it should say.", data: { handoff: "incomplete" } }
+      const values = { mode: "local-compose", targetId: "inbox", emailDraft: { ...emailDraft, to: [...emailDraft.to] } }
+      return { success: true, text: draftOpened, values, data: { actionName: inboxComposeActionName, values } }
     }
   }
 }

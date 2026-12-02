@@ -3,8 +3,8 @@
 The resident due-time alerting machine for Reminders. It schedules alerts for
 dated reminders, rings a banner only once a reminder's due time arrives, lets
 the owner complete, snooze (strictly into the future) or dismiss the exact
-revision ringing, syncs each banner action once via the kit's
-[attempt](./kit/attempt.md), and re-arms waiting alerts after a restart.
+revision ringing, syncs each banner action once via the shared
+[attempt](../core/attempt.md), and re-arms waiting alerts after a restart.
 
 ## Story: Alert on due reminders and act from the banner
 
@@ -15,7 +15,7 @@ revision ringing, syncs each banner action once via the kit's
 ### Alerts tracks each scheduled reminder alert, which ringing alert currently occupies the banner, and the next attempt id
 
 ```quint
-import attempt as A from "./kit/attempt"
+import attempt as A from "../core/attempt"
 
 type AlertPhase = Scheduled | Ringing | Completed | Snoozed | Dismissed
 type AlertEntry = {
@@ -170,7 +170,9 @@ pure def snoozeFromBanner(s: Alerts, id: int, expectedRevision: int, until: int,
 
 The Calendar can snooze a scheduled alert before it rings, and can retry an alert
 that has no active timer. The carrier rechecks the selected item revision before
-changing the reminder, and keeps its original due instant. An older answer
+saving `StoreCalendarSnooze`, keeps its original due instant, and reports
+`stored` back with the attempt outcome; the machine matches `(id, attemptId)`
+and re-arms `ArmCalendarSnooze` whenever `stored` is true. An older answer
 does not change the banner or arm another reminder.
 
 ```quint

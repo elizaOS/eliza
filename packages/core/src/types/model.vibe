@@ -210,6 +210,7 @@ export interface GenerateTextParams {
   [MODEL_CANONICAL_CONTEXT]?: ContextObject
 
   [MODEL_PROVIDER_ATTEMPTS]?: ModelProviderAttempt[]
+  [MODEL_USAGE_RESULT]?: boolean
 
   prepareModelAttempt?: (
     attempt: ModelAttemptContext,
@@ -290,10 +291,13 @@ export const MODEL_PROVIDER_ATTEMPTS: unique symbol = Symbol.for(
   "eliza.modelProviderAttempts",
 )
 
+export const MODEL_USAGE_RESULT: unique symbol = Symbol.for("eliza.modelUsageResult")
+
 export interface ModelProviderAttempt {
   modelType: string
   provider: string
   handler: object
+  requestUnsent?: boolean
   error?: unknown
 }
 

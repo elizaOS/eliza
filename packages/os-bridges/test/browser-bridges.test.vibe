@@ -136,10 +136,16 @@ it.effect("Only this session's later events replace a tab's document, and every 
   const reloaded = { revisionChanged: loading?.revisionChanged, documentChanged: loading?.documentChanged, committedPage: loading?.committedPage, revision: tabs.revision("t1") - revision }
   tabs.applyState(committed({ url: "https://example.test/b" }))
   const moved = tabs.revision("t1") - revision
+  const wrongOrigin = tabs.applyState(committed({ url: "https://different.test/b", sameDocument: true }))
+  const wrongNavigation = tabs.applyState(committed({ url: "https://example.test/b#switch", navigation: "3", sameDocument: true }))
+  const beforeFragment = tabs.pageBinding("t1")
+  const fragment = tabs.applyState(committed({ url: "https://example.test/b#section", sameDocument: true }))
+  const readdressed = { url: fragment?.info.url, documentChanged: fragment?.documentChanged, accepted: fragment?.readdressed,
+    stillCurrent: tabs.current(beforeFragment, "t1"), revision: tabs.revision("t1") - revision }
   const begun = (tabs.beginNavigation("t1", "https://example.test/c") ?? 0) - revision
   const pending = { loading: tabs.info("t1")?.loading, committed: tabs.info("t1")?.committed }
   try Effect.try(() => assert.deepStrictEqual(
-    { foreign, unknown, accepted, replayed, malformed, kept, retitled, reloaded, moved, begun, pending },
+    { foreign, unknown, accepted, replayed, malformed, kept, retitled, reloaded, moved, wrongOrigin, wrongNavigation, readdressed, begun, pending },
     {
       foreign: undefined,
       unknown: undefined,
@@ -150,7 +156,10 @@ it.effect("Only this session's later events replace a tab's document, and every 
       retitled: false,
       reloaded: { revisionChanged: true, documentChanged: true, committedPage: false, revision: 1 },
       moved: 2,
-      begun: 3,
+      wrongOrigin: undefined,
+      wrongNavigation: undefined,
+      readdressed: { url: "https://example.test/b#section", documentChanged: false, accepted: true, stillCurrent: false, revision: 3 },
+      begun: 4,
       pending: { loading: true, committed: false },
     },
   ))
@@ -216,12 +225,17 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
   const normal = try opened(false)
   const normalPopup = normal.applyOpened({ session: S, id: "p2", opener: "t1" })
   const askedPrivate = normal.applyOpened({ session: S, id: "p3", private: true })?.private
+  normal.applyState(committed())
+  const findReply = { session: S, id: "t1", navigation: "2", ticket: 4 }
   const find = [
-    normal.findResult({ session: S, id: "t1", index: 9, count: 3, done: true }, "t1"),
-    normal.findResult({ session: S, id: "t1", index: 1, count: 1 }, "t2"),
+    normal.findResult({ ...findReply, index: 9, count: 3, done: true }, "t1"),
+    normal.findResult({ ...findReply, index: 1, count: 1 }, "t2"),
     normal.findResult({ session: S, id: "t1", cleared: true }, "t1"),
-    normal.findResult({ session: S, id: "t1", index: -4, count: 1e9 }, "t1"),
-    normal.findResult({ session: "x", id: "t1", index: 0, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, index: -4, count: 1e9 }, "t1"),
+    normal.findResult({ ...findReply, session: "x", index: 0, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, navigation: "1", index: 1, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, ticket: undefined, index: 1, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, ticket: 0.5, index: 1, count: 1 }, "t1"),
   ]
   const notice = normal.notice({ session: S, id: "t1", message: "x".repeat(500) })?.length
   try Effect.try(() => assert.deepStrictEqual(
@@ -235,7 +249,11 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
       foreign: undefined,
       normalPopup: { id: "p2", private: false },
       askedPrivate: true,
-      find: [{ cleared: false, index: 3, count: 3, done: true }, undefined, { cleared: true }, { cleared: false, index: 0, count: 1e9, done: false }, undefined],
+      find: [
+        { cleared: false, ticket: 4, count: 3, index: 3, done: true },
+        undefined, { cleared: true }, { cleared: false, ticket: 4, count: 1e9, index: 0, done: false },
+        undefined, undefined, undefined, undefined,
+      ],
       notice: 500,
       foreignNotice: undefined,
     },

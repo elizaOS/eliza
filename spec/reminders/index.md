@@ -10,7 +10,7 @@ shows is built from the client's machines.
 | --- | --- |
 | On the agent | [Reminder lists on the agent](./lists.md), [recurrence](./recurrence.md) |
 | On a device | [The Reminders screen](./app.md), [its editor](./editor.md), [its alerts](./alerts.md) |
-| Shared components | [read](./kit/read.md), [attempt](./kit/attempt.md), [undo](./kit/undo.md), [draft](./kit/draft.md) |
+| Shared components | [read](../core/read.md), [attempt](../core/attempt.md), [undo](../core/undo.md), [draft](../core/draft.md) |
 
 [Reminders](../assistant/reminders.md) and [reminder escalation](../assistant/reminderEscalation.md) own reminder creation, quiet hours and escalation outcomes. This plugin owns legacy import idempotency and reminder delivery metadata.
 

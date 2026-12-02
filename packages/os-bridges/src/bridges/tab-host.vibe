@@ -1,6 +1,6 @@
 // spec/os/browser/tabHost/document.md, "Only a later event from this live tab replaces its document"; spec/os/browser/tabHost/document.md, "A tab reserves an identity only in the session the host bound"; spec/os/browser/tabHost/document.md, "A private tab stays private for as long as it is held"; spec/os/browser/tabHost/document.md, "Every new address moves the document revision forward, and it never moves back"; spec/os/browser/tabHost/document.md, "A captured page is current only for the selected foreground tab, its navigation and its revision"; spec/os/browser/tabHost/document.md, "Only a bound normal tab whose address storage admits contributes to the saved session"; spec/os/browser/tabHost/document.md, "A pop-up opens only from a tap on the selected settled tab, in its opener's privacy"
 import { boundPage, enabled, held, initial, isCurrentPage, isPrivate, mayOpenInAnotherBrowser, mayPersist, step, type BrowserTab, type Event, type PageIdentity } from "../../gen/os__browser__tabHost__document.effect.vibe"
-import { isSecureWebAddress } from "../../gen/os__browser__address.effect.vibe"
+import { isSecureWebAddress, isWebAddress } from "../../gen/os__browser__address.effect.vibe"
 import { webAddress } from "../browser/address.ts"
 import type { BrowserFindOutcome, BrowserPageBinding, BrowserPageGuard, BrowserTabInfo, BrowserTabSelection, BrowserTabSessionOptions, BrowserTabStateChange } from "./definitions/tab-host.ts"
 
@@ -62,11 +62,12 @@ schema TabState {
   private?: boolean
   surfaceResumed?: boolean
   externalOnly?: boolean
+  sameDocument?: boolean
 }
 schema TabOpened { session: string; id: string; opener?: string; private?: boolean }
 schema TabEvent { session: string; id: string }
 schema TabNotice { session: string; id: string; message: string }
-schema FindResult { session: string; id: string; navigation?: string; cleared?: boolean; index?: number; count?: number; done?: boolean }
+schema FindResult { session: string; id: string; navigation?: string; ticket?: number; cleared?: boolean; index?: number; count?: number; done?: boolean }
 
 export function validBrowserTabId(id: unknown): id is string {
   return typeof id === "string" && TAB_ID.test(id)
@@ -76,7 +77,7 @@ export function newBrowserTabId(): string {
   return `b${newSessionId().replace(/-/g, "")}`
 }
 
-function navigationId(navigation: string | undefined): number {
+export function browserNavigationId(navigation: string | undefined): number {
   return navigation !== undefined && NAVIGATION_ID.test(navigation) && Number.isSafeInteger(Number(navigation)) ? Number(navigation) : 0
 }
 
@@ -180,14 +181,22 @@ export class BrowserTabSession {
     const tab = event === undefined ? undefined : this.numbers.get(event.id)
     const before = event === undefined ? undefined : this.states.get(event.id)
     if (event === undefined || tab === undefined || before === undefined || !Number.isSafeInteger(event.sequence)) return undefined
+    const { sameDocument, ...snapshot } = event
+    const readdressed = sameDocument === true
+    const navId = browserNavigationId(event.navigation)
+    const url = webAddress(event.url ?? "")
+    if (readdressed && (navId <= 0 || navId !== before.navId || url.href === before.url.href ||
+      !isWebAddress(url) || !isWebAddress(before.url) || URL.parse(url.href)?.origin !== URL.parse(before.url.href)?.origin ||
+      (before.status !== "PageCommitted" && before.status !== "PageLoading") ||
+      event.committed !== true || (event.error ?? "") !== "" || event.externalOnly === true)) return undefined
     const after = this.advance(event.id, {
       type: "observeTab",
       observation: {
         session: this.owns(event) ? BOUND : FOREIGN,
         tab,
         seq: event.sequence,
-        navId: navigationId(event.navigation),
-        url: webAddress(event.url ?? ""),
+        navId,
+        url,
         loading: event.loading === true,
         failed: (event.error ?? "") !== "",
         externalOnly: event.externalOnly === true,
@@ -199,7 +208,7 @@ export class BrowserTabSession {
     const previous = this.infos.get(event.id)
     const info: BrowserTabInfo = {
       ...previous,
-      ...event,
+      ...snapshot,
       ...(event.externalOnly === true ? { committed: false } : {}),
       ...(boundPage(after) ? { savedUrl: event.url } : {}),
     }
@@ -209,7 +218,8 @@ export class BrowserTabSession {
       previous,
       info,
       revisionChanged: after.revision !== before.revision,
-      documentChanged: after.status === "PageLoading" || after.status === "PageFailed" || after.navId !== before.navId || after.url.href !== before.url.href,
+      documentChanged: !readdressed && (after.status === "PageLoading" || after.status === "PageFailed" || after.navId !== before.navId || after.url.href !== before.url.href),
+      readdressed,
       committedPage: mayPersist(after),
       surfaceResumed: event.surfaceResumed === true,
     }
@@ -247,9 +257,12 @@ export class BrowserTabSession {
     const event = decoded(FindResult, raw)
     if (event === undefined || !this.owns(event) || !findTab || event.id !== findTab) return undefined
     if (event.cleared === true) return { cleared: true }
-    if (event.count === undefined || event.index === undefined || !Number.isFinite(event.count) || !Number.isFinite(event.index)) return undefined
-    const count = Math.max(0, event.count)
-    return { cleared: false, count, index: Math.max(0, Math.min(event.index, count)), done: event.done === true }
+    const { ticket, navigation, count: reported, index } = event
+    if (navigation === undefined || navigation !== this.info(findTab)?.navigation) return undefined
+    if (ticket === undefined || !Number.isSafeInteger(ticket) || ticket <= 0) return undefined
+    if (reported === undefined || index === undefined || !Number.isSafeInteger(reported) || !Number.isSafeInteger(index)) return undefined
+    const count = Math.max(0, reported)
+    return { cleared: false, ticket, count, index: Math.max(0, Math.min(index, count)), done: event.done === true }
   }
 
   forget(ids: Iterable<string>): void {
@@ -318,7 +331,7 @@ export class BrowserTabSession {
   }
 
   private identity(binding: BrowserPageBinding): PageIdentity {
-    return { session: BOUND, tab: this.numbers.get(binding.id) ?? 0, navId: navigationId(binding.navigation), href: binding.url, revision: binding.revision }
+    return { session: BOUND, tab: this.numbers.get(binding.id) ?? 0, navId: browserNavigationId(binding.navigation), href: binding.url, revision: binding.revision }
   }
 
   private numberOf(selected: string | undefined | null): number {

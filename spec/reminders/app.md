@@ -22,9 +22,9 @@ synchronization with the resident agent.
 List 1 is always the default non-deletable Reminders list.
 
 ```quint
-import read as R from "./kit/read"
-import attempt as A from "./kit/attempt"
-import undo as U from "./kit/undo"
+import read as R from "../core/read"
+import attempt as A from "../core/attempt"
+import undo as U from "../core/undo"
 import recurrence.* from "./recurrence"
 
 type SmartView = TodayView | ScheduledView | AllView | FlaggedView | OverdueView | CompletedView
@@ -455,6 +455,10 @@ pure def deleteItem(s: Reminders, itemId: int, at: int): Moved =
 
 ### Undo within five seconds restores a hidden deletion or reverts the completed reminder's exact prior state
 
+When the owner undoes a completion, the machine restores `completed`,
+`dueDay` and `snoozedUntil` from the snapshot and keeps the current `hasDue`
+value.
+
 ```quint
 pure def canUndoAction(s: Reminders, now: int): bool =
   U::canUndo(s.undo, now) and not(writing(s))
@@ -479,6 +483,12 @@ pure def undoAction(s: Reminders, now: int): Moved =
 
 ### Once the five-second window expires, a held deletion is committed and a held completion settles
 
+Reminders times this window with the app's clock. App time holds its prior
+reading during backward wall-clock adjustments. Its latest saved reading
+sets a floor across restarts. At startup, if the wall clock reads
+January 1, 2026 at 00:00 UTC or later and the saved floor is more than
+366 days ahead, the app discards that floor and uses the wall-clock reading.
+
 ```quint
 pure def canExpireUndo(s: Reminders, now: int): bool =
   U::canRelease(s.undo, now) and not(writing(s))
@@ -499,9 +509,10 @@ pure def expireUndo(s: Reminders, now: int): Moved = holdEnding(s.undoData.kind,
 
 ### A change the owner starts while an Undo is held ends the hold at once: a held deletion is committed and a held completion settles
 
-The owner who checks off or deletes one reminder after another does not wait
-five seconds between them: the next change ends the hold of the one before,
-as its expiry would.
+The Reminders app settles a held Undo before it sends its next item or list
+write, just as it does when the window expires. The machine requires the app
+to settle the hold before deleting a list, clearing completed items, toggling
+completion, or deleting an item.
 
 ```quint
 pure def canSettleUndo(s: Reminders): bool = undoHeld(s) and not(writing(s))
@@ -749,6 +760,36 @@ pure def sometimesDeleteUndone(s: Reminders): bool =
 
 pure def sometimesListDeletedWithItems(s: Reminders): bool =
   s.nextListId >= 3 and s.lists.length() == 1 and s.items.length() > 0
+
+pure val deletionTarget: ItemSpec = {
+  listId: 2, hasDue: false, dueDay: 0, hasDueTime: false, dueMinute: 0,
+  repeat: NoRepeat, priority: NoPriority, flagged: false,
+}
+pure val deletionControl: ItemSpec = { ...deletionTarget, listId: defaultListId, flagged: true }
+pure val unaffectedByListDeletion: ItemEntry = { ...blankItem, id: 2, flagged: true, revision: 1 }
+pure val reassignedByListDeletion: ItemEntry = { ...blankItem, id: 1, revision: 2 }
+
+pure def sometimesListDeletedByReassign(s: Reminders): bool =
+  s.lists == List(defaultList) and s.nextListId == 3 and s.nextItemId == 3 and s.write.id == 4 and writing(s)
+    and s.items == List(reassignedByListDeletion, unaffectedByListDeletion)
+
+pure val eval_witness_sometimesListDeletedByReassign = (
+  "createList", ("writeAnswered", 1, true, true),
+  ("createItem", deletionTarget), ("writeAnswered", 2, true, true),
+  ("createItem", deletionControl), ("writeAnswered", 3, true, true),
+  ("deleteList", 2, ReassignToDefault),
+)
+
+pure def sometimesListDeletedByCascade(s: Reminders): bool =
+  s.lists == List(defaultList) and s.nextListId == 3 and s.nextItemId == 3 and s.write.id == 4 and writing(s)
+    and s.items == List(unaffectedByListDeletion)
+
+pure val eval_witness_sometimesListDeletedByCascade = (
+  "createList", ("writeAnswered", 1, true, true),
+  ("createItem", deletionTarget), ("writeAnswered", 2, true, true),
+  ("createItem", deletionControl), ("writeAnswered", 3, true, true),
+  ("deleteList", 2, CascadeItems),
+)
 
 pure def sometimesSyncFailed(s: Reminders): bool = s.sync.status == R::Failed
 

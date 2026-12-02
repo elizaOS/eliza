@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { activityLabel, type CloudLinkService } from "@elizaos/agent-host"
 import { ContextRegistry, type IAgentRuntime, type Memory } from "@elizaos/core"
 import {
-  managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
+  InboxDrafts, InboxScreen, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
 import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxPlugin, managedInboxRead } from "../src/index.vibe"
 
@@ -38,6 +38,7 @@ const story = {
   broker: `spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"`,
   brokerRefusals: 'spec/inbox/managedRead.md, "The agent tells a broker refusal as the cloud refusal of the same cause"',
   handoff: `spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"`,
+  screenDraft: `spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"`,
   failures: 'spec/inbox/failures.md, "Story: Know what happened when Gmail fails"',
   progress: `spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"`,
 }
@@ -309,7 +310,7 @@ it.effect(`Page a folder once per message, notice a changed mailbox, and keep ca
   assert.isFalse(saved.has("mailbox"))
 })
 
-it.effect(`Mark a message read once, skip an unconfirmed automatic repeat, and retry only when asked (${story.readState})`, effect () => {
+it.effect(`Mark a message read once, skip an unconfirmed automatic repeat, and retry only when asked after a fresh list (${story.readState})`, effect () => {
   const cloud = fakeCloud()
   const guard = try mailReadStateGuard()
   const message = { messageId: "m1", expectedHistoryId: "41", unread: false }
@@ -318,6 +319,10 @@ it.effect(`Mark a message read once, skip an unconfirmed automatic repeat, and r
   assert.equal((try guard.set(cloud.client, "grant-a", { ...message, messageId: "m2" }, false)).status, "failed")
   assert.equal((try guard.set(cloud.client, "grant-a", { ...message, messageId: "m2" }, false)).status, "skipped")
   const sent = cloud.state.dispatches
+  assert.equal((try guard.set(cloud.client, "grant-a", { ...message, messageId: "m2" }, true)).status, "needs-fresh-list")
+  assert.equal(cloud.state.dispatches, sent)
+  try guard.listReadAfresh()
+  assert.equal((try guard.set(cloud.client, "grant-a", { ...message, messageId: "m2" }, false)).status, "skipped")
   assert.equal((try guard.set(cloud.client, "grant-a", { ...message, messageId: "m2" }, true)).status, "changed")
   assert.equal(cloud.state.dispatches, sent + 1)
 })
@@ -457,7 +462,7 @@ it.effect(`Open the Inbox from an ordinary tap and ask only about the exact mess
   assert.deepEqual(try openNoticeTap(ports), { phase: "ClosedAsk", failure: "NoAskFailure" })
 })
 
-it.effect(`Read the managed inbox fresh for the current account, and hand a new email to the phone's composer, showing Inbox while it works (${story.managed}; ${story.handoff}; ${story.progress})`, effect () => {
+it.effect(`Read the managed inbox fresh for the current account, and hand a new email to the phone's composer, showing Inbox while it works (${story.managed}; ${story.handoff}; ${story.screenDraft}; ${story.progress})`, effect () => {
   const cloud = fakeCloud()
   assert.deepEqual(try managedInboxRead(cloud.client, { query: "in:inbox" }), { kind: "refused", reason: "missing-limit" })
   assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, account: "grant-b" }), { kind: "refused", reason: "account-override" })
@@ -507,7 +512,99 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.match(handed?.text ?? "", /Inbox composer for the owner to review, change and send\. Nothing was sent/u)
   assert.equal(emailDraftAnswer(request, { parameters: { to: ["bo@example.com"], body: "Noon?", cc: ["cy@example.com"] } })?.data?.handoff, "inbox")
   assert.isUndefined(emailDraftAnswer({ ...request, content: { text: "Email Bo", source: "discord" } }, { parameters: { to: ["bo@example.com"], body: "Noon?" } }))
+  assert.deepEqual([{ to: ["bo@example"], body: "Noon?" }, { to: ["bo@example.com"], subject: "Hi\r\nBcc: x@y.co", body: "Noon?" }].map((parameters) => emailDraftAnswer(request, { parameters })?.data?.handoff),
+    ["incomplete", "incomplete"])
+  const agentDraft = (to: readonly unknown[]) => emailDraftAnswer(request, { parameters: { to, body: "Noon?" } })
+  assert.deepEqual([
+    agentDraft(["bo@example.com", "undotted@example"]),
+    agentDraft(["bo@example.com", 123]),
+    agentDraft(["bo@example.com", " "]),
+    agentDraft(["bo@example.com\n"]),
+  ].map((result) => [result?.success, result?.data?.handoff]), [
+    [false, "incomplete"], [false, "incomplete"], [false, "incomplete"], [false, "incomplete"],
+  ])
+  assert.deepEqual(agentDraft(["  Bo@Example.com ", "bo@example.com", "cy@example.com"])?.values?.emailDraft,
+    { version: 1, requestMessageId: request.id, to: ["Bo@Example.com", "cy@example.com"], subject: "", body: "Noon?" })
   assert.equal(cloud.state.dispatches, 0)
+
+  const offered = [{ action: inboxComposeActionName, data: handed?.data ?? null }]
+  assert.deepEqual(emailDraftIn(offered, request.id), { version: 1, requestMessageId: request.id ?? "", to: ["bo@example.com"], subject: "Lunch", body: "Noon?" })
+  assert.isUndefined(emailDraftIn(offered, "another-turn"))
+  assert.isUndefined(emailDraftIn([...offered, ...offered], request.id))
+  const direct = (emailDraft: Readonly<Record<string, unknown>>) => [{ action: inboxComposeActionName, data: { mode: "local-compose", targetId: "inbox", emailDraft: { version: 1, requestMessageId: "M2U", body: "Ping", ...emailDraft } } }]
+  assert.deepEqual(emailDraftIn(direct({ to: ["carol@example.com", "Carol@Example.com", "dan@example.com"] }), "m2u"),
+    { version: 1, requestMessageId: "m2u", to: ["carol@example.com", "dan@example.com"], subject: "", body: "Ping" })
+  assert.deepEqual([{ to: ["a@b.co"], subject: "Bad\r\nBcc: x@y.co" }, { to: ["a@b.co\n"] }, { to: [] }, { to: ["a@b.co"], body: " " }].map((draft) => emailDraftIn(direct(draft), "m2u")),
+    [undefined, undefined, undefined, undefined])
+  const draft = emailDraftIn(offered, request.id)
+  if (draft === undefined) return try die("The exact owner turn did not produce a draft")
+  const historical = {
+    id: "offer-lunch", conversation: 1, conversationId: request.roomId, message: "reply-to-lunch", from: "Inbox",
+    draft: { ...draft, to: ["  Bo@Example.com ", "bo@example.com", "noon+notes@example.com"] }, status: "pending",
+  } satisfies EmailDraftOffer
+  const invalid = { ...historical, id: "invalid-offer", draft: { ...draft, to: ["bo@example"] } }
+  const tooMany = Array.from({ length: 21 }, () => "bo@example.com")
+  assert.deepEqual({
+    fresh: [emailDraftIn(direct({ to: invalid.draft.to }), "m2u"), emailDraftIn(direct({ to: tooMany }), "m2u")],
+    recovered: decodeEmailDraftOffers(JSON.stringify([invalid, historical])),
+    malformedHistory: decodeEmailDraftOffers(JSON.stringify([historical, { ...historical, draft: null }])),
+  }, {
+    fresh: [undefined, undefined],
+    recovered: [{ ...historical, draft: { ...draft, to: ["Bo@Example.com", "noon+notes@example.com"] } }],
+    malformedHistory: [],
+  })
+  const availability: string[] = []
+  provide Layer.merge(InboxScreen.machine(), InboxDrafts.machine()) {
+    const list = try InboxScreen.Machine
+    const composer = try InboxDrafts.Machine
+    const seen = (effect () => { availability.push(emailDraftAvailability(try list.get(), try composer.get(), true)) })
+    try seen()
+    try list.send({ type: "sessionChanged", signedIn: true })
+    try composer.send({ type: "sessionChanged" }, "World")
+    try composer.send({ type: "restart" }, "World")
+    try seen()
+    const grant = { read: true, send: true, modify: true }
+    try list.send({ type: "accountsAnswered", ticket: (try list.get()).accounts.ticket, ok: true, connected: [{ account: 1, credential: 1, grant }] })
+    try seen()
+    try composer.send({ type: "loaded", ticket: (try composer.get()).load.ticket, ok: true }, "World")
+    try seen()
+    try composer.send({ type: "startedWith", kind: "Fresh", account: 1, replyTo: false, addressable: true, policy: { files: 10, mib: 5 } }, "Owner")
+    try seen()
+  }
+  assert.deepEqual(availability, ["signed-out", "checking", "draft-open", "ready", "draft-open"])
+  const destinations: Array<string | EmailDestination | undefined> = []
+  const sessions: number[] = []
+  provide Layer.merge(InboxScreen.machine(), InboxDrafts.machine()) {
+    const list = try InboxScreen.Machine
+    const composer = try InboxDrafts.Machine
+    const seen = (ownerConfirmed: boolean) => effect { destinations.push(emailDraftAvailability(try list.get(), try composer.get(), ownerConfirmed)) }
+    const grant = { read: true, send: true, modify: true }
+    try list.send({ type: "sessionChanged", signedIn: true })
+    try composer.send({ type: "sessionChanged" }, "World")
+    try composer.send({ type: "restart" }, "World")
+    try composer.send({ type: "loaded", ticket: (try composer.get()).load.ticket, ok: true }, "World")
+    try list.send({ type: "accountsAnswered", ticket: (try list.get()).accounts.ticket, ok: true, connected: [{ account: 1, credential: 1, grant }, { account: 2, credential: 2, grant }] })
+    try seen(true)
+    try seen(false)
+    destinations.push(emailDestination(try list.get(), try composer.get()))
+    try list.send({ type: "chooseAccount", account: 2 })
+    destinations.push(emailDestination(try list.get(), try composer.get()))
+    sessions.push((try composer.get()).session)
+    try list.send({ type: "checkAccess" })
+    try list.send({ type: "accountsAnswered", ticket: (try list.get()).accounts.ticket, ok: true, connected: [] })
+    try seen(true)
+  }
+  assert.deepEqual(destinations, ["choose-account", "unreachable", undefined, { account: 2, draft: 0, session: sessions[0] }, "not-connected"])
+  assert.isTrue(fitsDraft("", "x".repeat(64_000), false))
+  assert.isFalse(fitsDraft("", "x".repeat(64_001), false))
+  assert.isFalse(fitsDraft("x".repeat(99_000), "y".repeat(999), true))
+  const words = { to: ["bo@example.com"], cc: [], bcc: [], subject: "Lunch", text: "Noon?", files: [], mode: "compose" } as const
+  assert.deepEqual(readWords(JSON.stringify({ kept: words, torn: { to: "a@b.co", text: "hi" } })), { kept: { ...words, answers: undefined } })
+  assert.isUndefined(readOneWords(JSON.stringify({ ...words, files: [{ name: "a.pdf", mimeType: "application/pdf", size: -1, data: "QUJD" }] })))
+  const kept = { selection: { account: 1, folder: "Incoming", query: "" }, letters: [{ message: 1, card: wireCard(card("m1")) }] }
+  const ledger = { ...blankLedger(), next: 2, kept }
+  assert.deepEqual(readLedger(JSON.stringify(ledger))?.kept?.letters.map((letter) => revisionOf(letter.card)), [41])
+  assert.isUndefined(readLedger(JSON.stringify({ ...ledger, kept: { ...kept, letters: [{ message: 1, card: { ...wireCard(card("m1")), metadata: undefined } }] } })))
   const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
   try promise(() => Promise.resolve(inboxPlugin.init?.({}, runtime)))
   assert.deepEqual(inboxPlugin.actions?.map((action) => activityLabel(runtime, action)), ["Using Inbox", "Using Inbox"])

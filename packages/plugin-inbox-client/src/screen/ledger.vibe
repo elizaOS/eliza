@@ -1,0 +1,70 @@
+// spec/inbox/screen/index.md, "Story: See my mail"; spec/inbox/screen/index.md, "Story: See my last list when offline"; spec/inbox/screen/index.md, "A read that fails offline or for another reason keeps what was on screen and the count, and says why"; spec/inbox/screen/message.md, "A message that could not be reached, or that changed in Gmail, offers Retry; a conversation that changed is reopened at its newest message"
+import { mailCardSchema, type MailCard } from "@elizaos/cloud"
+import type { Folder, Selection } from "../../gen/inbox__screen.ts"
+
+export interface Letter {
+  readonly message: number
+  readonly card: MailCard
+  readonly draftId?: string
+}
+
+export interface Kept {
+  readonly selection: Selection
+  readonly letters: ReadonlyArray<Letter>
+  readonly credential?: number
+}
+
+export interface Ledger {
+  readonly accounts: Record<string, number>
+  readonly credentials: Record<string, number>
+  readonly labels?: Record<string, string>
+  readonly messages: Record<string, number>
+  readonly cards: Record<string, MailCard>
+  readonly next: number
+  readonly kept: Kept | undefined
+  readonly incomingKept?: Kept | undefined
+}
+
+export const blankLedger = (): Ledger => ({ accounts: {}, credentials: {}, labels: {}, messages: {}, cards: {}, next: 1, kept: undefined, incomingKept: undefined })
+
+const whole = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
+const SelectionSchema = Schema.Struct({
+  account: whole,
+  folder: Schema.Literals(["Incoming", "Starred", "Sent", "DraftsFolder", "AllMail", "Archived", "Spam", "Trashed"]),
+  query: Schema.String,
+})
+const KeptSchema = Schema.Struct({
+  selection: SelectionSchema,
+  letters: Schema.Array(Schema.Struct({ message: whole, card: mailCardSchema, draftId: Schema.optionalKey(Schema.String) })),
+  credential: Schema.optionalKey(whole),
+})
+const LedgerSchema = Schema.Struct({
+  accounts: Schema.Record(Schema.String, whole),
+  credentials: Schema.Record(Schema.String, whole),
+  labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  messages: Schema.Record(Schema.String, whole),
+  cards: Schema.Record(Schema.String, mailCardSchema),
+  next: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+  kept: Schema.optionalKey(KeptSchema),
+  incomingKept: Schema.optionalKey(KeptSchema),
+})
+const decodeLedger = Schema.decodeUnknownOption(Schema.fromJsonString(LedgerSchema))
+
+export function readLedger(text: string | undefined): Ledger | undefined {
+  const found = text === undefined ? undefined : Option.getOrUndefined(decodeLedger(text))
+  return found === undefined ? undefined : { ...found, kept: found.kept, incomingKept: found.incomingKept }
+}
+
+const folderSearches: Readonly<Record<Folder, string>> = {
+  Incoming: "in:inbox", Starred: "is:starred", Sent: "in:sent", DraftsFolder: "in:drafts", AllMail: "in:all",
+  Archived: "in:all -in:inbox -in:spam -in:trash -in:sent -in:drafts", Spam: "in:spam", Trashed: "in:trash",
+}
+
+export function searchOf(folder: Folder, query: string): string {
+  return query.trim() === "" ? folderSearches[folder] : `${folderSearches[folder]} ${query.trim()}`
+}
+
+export function revisionOf(card: MailCard | undefined): number {
+  const history = Number(card?.metadata.historyId ?? "0")
+  return Number.isSafeInteger(history) ? history : 0
+}

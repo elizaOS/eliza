@@ -56,13 +56,12 @@ export function cachedGrantExpiry(grant: ObservedInferenceGrant): number {
   return Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
 }
 
-export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number, readOnly = false): Refused | undefined {
+export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number): Refused | undefined {
   const caller = grant.caller
   if (!cachedCredentialLive(caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt, now)) {
     return refused("AuthenticationRequired", "CredentialExpired")
   }
-  const valid = readOnly ? readOnlyCacheCourse(true, grant.checkedAt, grant.expiresAt, now) !== "WaitForRefresh" : cachedProviderStartAllowed(grant.checkedAt, grant.expiresAt, now)
-  return valid ? undefined : refused("ServiceUnavailable", "NoReason", now + 1000)
+  return cachedProviderStartAllowed(grant.checkedAt, grant.expiresAt, now) ? undefined : refused("ServiceUnavailable", "NoReason", now + 1000)
 }
 
 effect function readObservedFunds(tx: Tx, signed: { readonly userId: string; readonly organizationId: string }, policy: Policy, credentialEnd: number, now: number) {
@@ -177,7 +176,7 @@ if not raw or (not request.limits and not request.replay and not request.clef an
 local ok, entry = pcall(cjson.decode, raw)
 local now = request.now
 if not ok or type(entry) ~= "table" or entry.digest ~= request.digest or type(entry.checkedAt) ~= "number"
-    or entry.checkedAt > now
+    or entry.checkedAt > now or now - entry.checkedAt >= request.maxAgeMs
     or type(entry.decision) ~= "table" or entry.decision.kind ~= "allowed" then return snapshot end
 local grant = entry.decision.grant
 if type(grant) ~= "table" or type(grant.caller) ~= "table" or grant.caller.kind ~= request.kind
@@ -186,7 +185,7 @@ local credentialEnd = grant.caller.kind == "deviceKey" and grant.caller.expiresA
 if type(credentialEnd) ~= "number" or credentialEnd <= now then return snapshot end
 local org = grant.caller.organizationId
 local cap = request.limits and request.limits[grant.planKey]
-if (not request.computeRoute or grant.complimentaryCompute ~= true) and cap and atLimit(request.planPrefix .. org, cap) then return {false, 3, false} end
+if (not request.computeRoute or grant.complimentaryCompute ~= true) and cap and atLimit(request.planPrefix .. org, cap) then return {raw, 3, false} end
 local views = {}
 if request.replay then
   local encoded = string.gsub(org, "[^%w_%-%.!~%*'()]", function(c) return string.format("%%%02X", string.byte(c)) end)
@@ -294,6 +293,10 @@ async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">,
 
 const planLimits = (rate: RateClass) => ({ Free: planRpm("Free", rate), PlusMonthly: planRpm("PlusMonthly", rate), ProMonthly: planRpm("ProMonthly", rate) })
 const rates = { StandardRequests: planLimits("StandardRequests"), CompletionsRequests: planLimits("CompletionsRequests") }
+const rateLimitsJson = {
+  StandardRequests: JSON.stringify(rates.StandardRequests),
+  CompletionsRequests: JSON.stringify(rates.CompletionsRequests),
+}
 
 export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInferenceDecision> {
   const credential = input.credential ?? inferenceCredential(input.authorization)
@@ -310,7 +313,7 @@ export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInfe
       await input.cache.command(["EVAL", readGrantAndCountRates, 3, key,
         prefix + "ingress:" + (ingress ? tokenDigest(ingress.subject) : ""), prefix + "key:" + digest,
         end - input.now, ingress?.limit ?? 0, credential?.kind === "deviceKey" || credential?.kind === "lease" ? deviceKeyPerMinute : 0,
-        rate ?? "", input.now, rate === undefined ? "{}" : JSON.stringify(rates[rate]), prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? "", input.rate.complimentaryComputeRoute ? "compute" : "ordinary"])
+        rate ?? "", input.now, rate === undefined ? "{}" : rateLimitsJson[rate], prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? "", input.rate.complimentaryComputeRoute ? "compute" : "ordinary"])
   } catch { return warming(input.now) }
   if (raw === -1) return denial(limitedUntil(end))
   if (credential === undefined) return unknownCredential()
@@ -354,7 +357,7 @@ export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil">
     else {
       const request = {
         computeRoute: input.rate.complimentaryComputeRoute, ingressLimit: ingress?.limit ?? 0, deviceLimit: deviceCap, limits: rate === undefined ? undefined : rates[rate], planPrefix,
-        now: input.now, digest, kind: credential?.kind, prefix: input.cache.prefix,
+        now: input.now, maxAgeMs: cacheMaxAgeMs, digest, kind: credential?.kind, prefix: input.cache.prefix,
         replay: input.rate.replay ? encodeURIComponent(input.rate.replay.requestId) : undefined,
         replayService: input.rate.replay?.service, legacyReplay: input.rate.replay ? tokenDigest(input.rate.replay.requestId) : undefined,
         clef: input.rate.clef ? clefScopes : undefined, socket: input.rate.socket?.id, day: utcDayStart(input.now),
@@ -374,15 +377,17 @@ export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil">
   const ownsDecision = entry !== undefined && entry.digest === digest && (entry.decision.kind === "denied" || entry.decision.grant.caller.kind === credential?.kind)
   const grant = entry?.decision.kind === "allowed" ? entry.decision.grant : undefined
   const checkedAt = entry?.checkedAt ?? 0
-  const course = readOnlyCacheCourse(ownsDecision, checkedAt, grant?.expiresAt ?? checkedAt + cacheMaxAgeMs, input.now)
-  const credentialExpired = grant !== undefined && input.now >= (grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt)
+  const now = Date.now()
+  const observedForRequest = ownsDecision && (input.rate === undefined || checkedAt <= input.now)
+  const course = readOnlyCacheCourse(observedForRequest, checkedAt, grant?.expiresAt ?? checkedAt + cacheMaxAgeMs, now)
+  const credentialExpired = grant !== undefined && !cachedCredentialLive(grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt, now)
   const usable = grant !== undefined && course !== "WaitForRefresh" && !credentialExpired
   const counters: string[] = []
   if (ingress && ingress.limit > 0 && limited !== 1) counters.push(ingressKey)
   if (deviceCap > 0 && (limited === 0 || limited === 3)) counters.push(deviceKey)
   if (rate !== undefined && usable && (!input.rate?.complimentaryComputeRoute || grant.complimentaryCompute !== true) && limited === 0) counters.push(planPrefix + grant.caller.organizationId)
   if (counters.length > 0) input.waitUntil(async () => { await input.cache.command(["EVAL", countObservedRates, counters.length, ...counters, minute]) })
-  if (limited !== 0) return denial(limitedUntil(end))
+  if (limited === 1 || limited === 2 || (limited === 3 && usable)) return denial(limitedUntil(end))
   if (credential === undefined) return unknownCredential()
   if (input.forceRefresh || course !== "UseCurrent") input.waitUntil(async () => {
     if (refreshing.has(key)) return
@@ -393,7 +398,7 @@ export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil">
     try { await refreshGrant(input, key, digest, observed, hasCapacity) } finally { if (hasCapacity) refreshing.delete(key) }
   })
   if (ownsDecision && credentialExpired) return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
-  if (entry === undefined || course === "WaitForRefresh") return warming(input.now)
+  if (entry === undefined || course === "WaitForRefresh") return warming(now)
   const decision = entry.decision
   return decision.kind === "denied" ? decision : { kind: "allowed", grant: { ...decision.grant, checkedAt }, ...views }
 }

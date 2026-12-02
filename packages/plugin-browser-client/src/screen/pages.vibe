@@ -1,0 +1,165 @@
+// spec/browser/screen/library.md, "A page that commits in a normal tab is counted in history, which keeps the newest hundred"; spec/browser/screen/library.md, "Removing a history row forgets only the visit the owner selected"; spec/browser/screen/index.md, "A history edit is carried by the same session writer"
+import { DEFAULT_BROWSING_LIMITS } from "@elizaos/os-bridges"
+import * as Page from "../../gen/browser__screen__address.effect.vibe"
+import type { Event as ShareEvent } from "../../gen/browser__screen__share.effect.vibe"
+
+export type PageMachine = Page.Machine.Shape
+export type PageRuntime = ManagedRuntime.ManagedRuntime<Page.Machine, never>
+
+interface NavigationApproval {
+  readonly load: number
+  readonly current: boolean!!
+}
+
+interface PageAim {
+  readonly address: string
+  readonly approval?: NavigationApproval
+}
+
+export type HistoryRow = { readonly url: string; readonly stamp: number; readonly title?: string; readonly at?: number }
+export type HistoryEdit = { readonly ticket: number; readonly stamps: ReadonlySet<number> }
+export type HistoryChange =
+  | { readonly kind: "visited"; readonly count: number }
+  | { readonly kind: "edited"; readonly ticket: number; readonly ok: boolean; readonly count: number; readonly remaining: number }
+  | { readonly kind: "wiped" }
+
+interface PresentationLane {
+  readonly permit: Semaphore.Semaphore
+  hideAcknowledged: boolean
+}
+
+export service BrowserPages {
+  readonly subscribe: (listener: () => void) => () => void
+  readonly version: () => number
+  readonly presentation: PresentationLane
+  notify(): void!!
+  of(tab: number): PageMachine!!
+  runtime(tab: number): PageRuntime!!
+  aim(tab: number, address: string, approval?: NavigationApproval): void!!
+  navigationAim(tab: number): Option.Option<PageAim>!!
+  seek(tab: number, text: string): void!!
+  sought(tab: number): string!!
+  desktop(tab: number): boolean!!
+  setDesktop(tab: number, enabled: boolean): void!!
+  end(tab: number): void!!
+  history(): readonly HistoryRow[]!!
+  keepVisits(addresses: readonly string[], times: Readonly<Record<string, number>> | undefined, titles: ReadonlyMap<string, string>): void!!
+  visit(url: string, at: number, title: string | undefined): void!!
+  readonly historyChanges: Stream.Stream<HistoryChange>
+  historyEdit(): (HistoryEdit | undefined)!!
+  stageHistory(edit: HistoryEdit): boolean!!
+  finishHistory(edit: HistoryEdit, ok: boolean): void!!
+  wipeHistory(): void!!
+  share(tab: number, event: ShareEvent): boolean!!
+}
+
+export interface PageMaking {
+  page(tab: number): PageMachine!!
+  share(tab: number, event: ShareEvent): boolean!!
+}
+
+export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Scope.Scope {
+  const made = new Map<number, { readonly machine: PageMachine; runtime?: PageRuntime }>()
+  const aims = new Map<number, PageAim>()
+  const finds = new Map<number, string>()
+  const desktops = new Set<number>()
+  const listeners = new Set<() => void>()
+  let history: readonly HistoryRow[] = []
+  let stamp = 0
+  let editing: HistoryEdit | undefined
+  let rev = 0
+  const presentation: PresentationLane = { permit: try Semaphore.make(1), hideAcknowledged: false }
+  const historyQueue = try Queue.unbounded<HistoryChange>()
+  function notifyListeners() {
+    rev += 1
+    for (const listener of [...listeners]) listener()
+  }
+  const note = (url: string, title?: string, at?: number): HistoryRow => ({
+    url, stamp: ++stamp, ...(title === undefined || title === "" || title === url ? {} : { title }), ...(at === undefined ? {} : { at }),
+  })
+  effect function held(tab: number): { readonly machine: PageMachine; runtime?: PageRuntime }!! {
+    const known = made.get(tab)
+    if (known !== undefined) return known
+    const fresh = { machine: try making.page(tab) }
+    made.set(tab, fresh)
+    return fresh
+  }
+  try addFinalizer(() => effect {
+    for (const { runtime } of made.values()) if (runtime !== undefined) try ignore(tryPromise(() => runtime.dispose()))
+    made.clear()
+    aims.clear()
+    finds.clear()
+    desktops.clear()
+  })
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    version: () => rev,
+    presentation,
+    notify: () => sync(notifyListeners),
+    effect of(tab: number): PageMachine!! {
+      return (try held(tab)).machine
+    },
+    effect runtime(tab: number): PageRuntime!! {
+      const one = try held(tab)
+      if (one.runtime === undefined) one.runtime = ManagedRuntime.make(Layer.succeed(Page.Machine, one.machine))
+      return one.runtime
+    },
+    aim: (tab: number, address: string, approval?: NavigationApproval) => sync(() => { aims.set(tab, { address, ...(approval === undefined ? {} : { approval }) }) }),
+    navigationAim: (tab: number) => sync(() => Option.fromNullishOr(aims.get(tab))),
+    seek: (tab: number, text: string) => sync(() => { finds.set(tab, text); notifyListeners() }),
+    sought: (tab: number) => sync(() => finds.get(tab) ?? ""),
+    desktop: (tab: number) => sync(() => desktops.has(tab)),
+    setDesktop: (tab: number, enabled: boolean) => sync(() => {
+      if (enabled) desktops.add(tab)
+      else desktops.delete(tab)
+      notifyListeners()
+    }),
+    history: () => sync(() => history),
+    keepVisits: (urls: readonly string[], times: Readonly<Record<string, number>> | undefined, titles: ReadonlyMap<string, string>) => sync(() => {
+      const live = new Map(history.map((row) => [row.url, row]))
+      history = urls.map((url) => live.get(url) ?? note(url, titles.get(url), times?.[url]))
+      notifyListeners()
+    }),
+    visit: (url: string, at: number, title: string | undefined) => sync(() => {
+      history = [note(url, title, at), ...history.filter((visit) => visit.url !== url)].slice(0, DEFAULT_BROWSING_LIMITS.history)
+      Queue.offerUnsafe(historyQueue, { kind: "visited", count: history.length })
+      notifyListeners()
+    }),
+    historyChanges: Stream.fromQueue(historyQueue),
+    historyEdit: () => sync(() => editing),
+    stageHistory: (edit: HistoryEdit) => sync(() => {
+      if (editing !== undefined) return false
+      editing = edit
+      return true
+    }),
+    finishHistory: (edit: HistoryEdit, ok: boolean) => sync(() => {
+      if (editing !== edit) return
+      editing = undefined
+      const count = history.length
+      const kept = history.filter((one) => !edit.stamps.has(one.stamp))
+      if (ok) {
+        history = kept
+        notifyListeners()
+      }
+      Queue.offerUnsafe(historyQueue, { kind: "edited", ticket: edit.ticket, ok, count, remaining: count - kept.length })
+    }),
+    wipeHistory: () => sync(() => {
+      history = []
+      Queue.offerUnsafe(historyQueue, { kind: "wiped" })
+      notifyListeners()
+    }),
+    share: (tab: number, event: ShareEvent) => making.share(tab, event),
+    effect end(tab: number): void!! {
+      const one = made.get(tab)
+      made.delete(tab)
+      aims.delete(tab)
+      finds.delete(tab)
+      desktops.delete(tab)
+      notifyListeners()
+      if (one?.runtime !== undefined) try promise(() => one.runtime?.dispose() ?? Promise.resolve())
+    },
+  }
+}

@@ -41,9 +41,19 @@
   "devDependencies": {
     "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "react": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
     "vibestack": "workspace:*",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

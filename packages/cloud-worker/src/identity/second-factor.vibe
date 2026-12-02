@@ -297,7 +297,8 @@ effect function completeMfa(context: RouteContext) {
     const caller = signInCaller(context.now, who.personEpoch)
     const before = try current(tx, who, caller)
     const seen = try observe(method, secrets, code, before, `challenge:${body.challengeId}`, secrets.challengeDigest)
-    const stepped = stepFactors(tx, who, caller, { type: "completeChallenge", method, ...seen }, { challenge_digest: null }) catch effect (failure) => match (failure) {
+    const accepted = factorCodeAccepted(before.factors, method, caller.now, seen.codeMatches, seen.matchedStep)
+    const stepped = stepFactors(tx, who, caller, { type: "completeChallenge", method, ...seen }, accepted ? { challenge_digest: null } : {}) catch effect (failure) => match (failure) {
       when Rejected: throw new Refused({ refusal: challengeRefusal(failure.state, method) });
       default: throw failure;
     }

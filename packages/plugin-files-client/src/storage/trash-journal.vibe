@@ -42,9 +42,14 @@ export function unrestorable(id: string, read: TrashRecordRead, resident: boolea
   return answer === "ItemRestorable" ? undefined : { path: id, status: answer === "ItemUnreadable" ? "failed" : "missing" }
 }
 
+const trashedAt = (item: TrashEntry): number => item.unreadable === true ? Number.NEGATIVE_INFINITY : item.deletedAt
+
+export function newerFirst(a: TrashEntry, b: TrashEntry): number {
+  return trashedAt(a) === trashedAt(b) ? 0 : trashedAt(b) > trashedAt(a) ? 1 : -1
+}
+
 export function newestFirst(items: TrashEntry[]): TrashEntry[] {
-  const at = (item: TrashEntry) => item.unreadable === true ? Number.NEGATIVE_INFINITY : item.deletedAt
-  return items.sort((a, b) => at(a) === at(b) ? 0 : at(b) > at(a) ? 1 : -1)
+  return items.sort(newerFirst)
 }
 
 export effect function checkErase(ids: readonly string[], confirmed: boolean, invalid: string): void!VolumeRefused {

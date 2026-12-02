@@ -1,4 +1,5 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker serves only after the server's own start checks pass and its bindings agree with its profile"
+import type { EnvironmentProfile } from "@elizaos/cloud";
 import type { Client } from "pg";
 import { secrets, testProfile } from "./profile.ts";
 
@@ -7,6 +8,7 @@ export interface WorkerDeployment {
   readonly web: string;
   readonly digest: string;
   readonly fakeUrl?: string;
+  readonly speechOperations?: NonNullable<EnvironmentProfile["speech"]>["operations"];
 }
 
 export interface BoundRegistration {
@@ -25,7 +27,7 @@ export interface BoundRegistration {
 
 const defaultTtlMs = 30 * 86_400_000;
 
-export function workerBindings({ api, web, digest, fakeUrl = "https://fakes.example.test" }: WorkerDeployment) {
+export function workerBindings({ api, web, digest, speechOperations, fakeUrl = "https://fakes.example.test" }: WorkerDeployment) {
   const base = testProfile(fakeUrl);
   const { production, staging } = base.environments;
   const { billing: _unsold, ...unbilled } = staging;
@@ -36,6 +38,7 @@ export function workerBindings({ api, web, digest, fakeUrl = "https://fakes.exam
       staging: {
         ...unbilled, api, web, databaseIdentity: digest, firstPartyOrigins: [web],
         capabilities: staging.capabilities.filter((capability) => capability !== "billing"),
+        ...(speechOperations && unbilled.speech ? { speech: { ...unbilled.speech, operations: speechOperations } } : {}),
         mail: production.mail, sms: { kind: "none" },
       },
     },

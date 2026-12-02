@@ -126,6 +126,21 @@ final class EngineInstaller {
         }
     }
 
+    /**
+     * Make the booted slot active again and discard the applied update. The engine accepts the reset from idle as
+     * well, so a recovery that may have stopped half way repeats it; only a call that returned settles it.
+     */
+    static void keepSourceSlot() throws IOException {
+        int before = observeStatus();
+        if (before != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT && before != UpdateEngine.UpdateStatusConstants.IDLE) {
+            throw new IOException("The update engine is busy; recovery waits");
+        }
+        new UpdateEngine().resetStatus();
+        if (observeStatus() != UpdateEngine.UpdateStatusConstants.IDLE) {
+            throw new IOException("Recovery outcome needs review");
+        }
+    }
+
     /** Process-local detach never resubmits an uncertain request. */
     void detach() {
         boolean uncertain = ownsAttempt;

@@ -76,10 +76,13 @@ a body.
 - Inside bodies: `assert`, `assert … by`, `calc`, `forall … ensures`, `if`,
   `match`, `var`, `reveal`, calls to lemmas, and the attributes `{:trigger}`
   and `{:induction}`.
-- Names from Dafny's standard library (`Std.…`) only as the generated code
-  writes them, such as `Std.Collections.Seq.Filter`: the library holds axioms,
-  and `dafny audit` does not report them in the unit. `ProofLib.<Name>` only
-  for what `vibestack/proof/lib.dfy` declares.
+- Of Dafny's standard library only `Std.Collections.Seq.Filter`, `FoldLeft`
+  and `All`, the names LemmaScript writes. The tools add those three to the
+  unit as the library declares them (`STD_SEQ` in
+  `vibestack/prove.ts`), verified there with the rest, and never
+  load the library itself, whose axioms a proof must not reach.
+  `ProofLib.<Name>` only for what `vibestack/proof/lib.dfy`
+  declares.
 - Refused: block comments, `@`, any other attribute, character literals, NUL,
   anything but ASCII outside comments and strings, and the words that
   declare or trust something: `assume`, `expect`, `function`, `predicate`,
@@ -122,8 +125,8 @@ a body.
   it imports are `<fn>_ensures`.)
 - The laws of the unit's [opaque functions](../../../SPEC.md#opaque-functions), assumed:
   `<law>_ensures(args)`.
-- The generated `_ensures` lemmas, and Dafny's standard library by the names
-  the generated code uses.
+- The generated `_ensures` lemmas, and `Std.Collections.Seq.Filter`,
+  `FoldLeft` and `All`.
 
 `step_ensures` gets a body from the tools that calls each transition's lemma;
 supply one to replace it.

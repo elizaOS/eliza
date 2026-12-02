@@ -2,6 +2,7 @@
 import { HttpEffect } from "effect/http"
 import { Socket } from "effect/socket"
 import { workerStart, type CatalogObservation, type IdentityRead } from "../../gen/cloud__deployment.effect.vibe"
+import { sweepClefAttempts } from "../clef-worker.vibe"
 import { observeCatalog } from "../billing/plans.vibe"
 import { refusalBody, refusalResponse, refused } from "../http/refusal.vibe"
 import { respond } from "../http/transport.vibe"
@@ -12,7 +13,7 @@ import { PageTemplates } from "../pages/templates.vibe"
 import { renderedTemplate } from "../pages/rendered.ts"
 import { ProviderSockets, realtimeOpenBudget } from "../providers/speech.vibe"
 import { guardProviderWebSocket } from "../providers/socket.ts"
-import { type Deployment, capabilityEnabled, deploymentLayer, parseEnvironment, parseProfile, requireSecrets, specProfile, type CloudEnvironment, type CloudProfile } from "@elizaos/cloud"
+import { Deployment, capabilityEnabled, deploymentLayer, parseEnvironment, parseProfile, requireSecrets, specProfile, type CloudEnvironment, type CloudProfile } from "@elizaos/cloud"
 import { inferenceAdmissionDraining, inferenceCache, type InferenceCacheBindings, type InferenceCache } from "../services/inference-cache.vibe"
 import { inferenceCredential, readInferenceGrant, readOnlyInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
@@ -37,9 +38,35 @@ export type ProfileBindings = WorkerDatabase & NativeRegistryEnv & InferenceCach
 
 error WorkerUnready { problem: string }
 
+const noRequestDatabase: Store.Shape = {
+  location: { kind: "connected-pg" },
+  transaction: () => Effect.die("inference attempted a request-path database transaction")
+}
+
+function basePlatformLayer(env: ProfileBindings, deployment: Deployment.Shape) {
+  return Layer.mergeAll(
+    Layer.succeed(ProviderSockets, workerSockets),
+    Layer.succeed(PageTemplates, { read: (file: string) => assetTemplate(env, file) }),
+    Layer.succeed(Deployment, deployment),
+    FetchHttpClient.layer
+  )
+}
+
+function computePlatformLayer(baseLayer: ReturnType<typeof basePlatformLayer>) {
+  return Layer.merge(Layer.succeed(Store, noRequestDatabase), baseLayer)
+}
+
+effect function deploymentFor(env: ProfileBindings, profile: CloudProfile, environment: CloudEnvironment) {
+  provide deploymentLayer(profile, environment, env).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(textBindings(env))))) {
+    return try Deployment
+  }
+}
+
 interface Prepared {
   readonly profile: CloudProfile
   readonly environment: CloudEnvironment
+  readonly baseLayer: ReturnType<typeof basePlatformLayer>
+  readonly computeLayer: ReturnType<typeof computePlatformLayer>
 }
 
 const prepared = new WeakMap<object, Prepared>()
@@ -51,7 +78,9 @@ effect function preparedFor(env: ProfileBindings): Prepared!WorkerUnready {
   const raw = try Effect.try({ try: () => JSON.parse(env.CLOUD_PROFILE) as unknown, catch: () => new WorkerUnready({ problem: "CLOUD_PROFILE is not the profile's JSON" }) })
   const profile = parseProfile(raw) catch effect (invalid) => { throw new WorkerUnready({ problem: invalid.problem }) }
   const environment = parseEnvironment(env.CLOUD_ENVIRONMENT) catch effect (invalid) => { throw new WorkerUnready({ problem: invalid.problem }) }
-  const ready: Prepared = { profile, environment }
+  const deployment = try deploymentFor(env, profile, environment)
+  const baseLayer = basePlatformLayer(env, deployment)
+  const ready: Prepared = { profile, environment, baseLayer, computeLayer: computePlatformLayer(baseLayer) }
   prepared.set(env, ready)
   return ready
 }
@@ -87,14 +116,8 @@ async function assetTemplate(env: ProfileBindings, file: string): Promise<string
   return asset.ok ? await asset.text() : undefined
 }
 
-function platformLayer(env: ProfileBindings, ready: Prepared, store: Store.Shape) {
-  return Layer.mergeAll(
-    Layer.succeed(Store, store),
-    Layer.succeed(ProviderSockets, workerSockets),
-    Layer.succeed(PageTemplates, { read: (file: string) => assetTemplate(env, file) }),
-    deploymentLayer(ready.profile, ready.environment, env).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(textBindings(env))))),
-    FetchHttpClient.layer
-  )
+function platformLayer(ready: Prepared, store: Store.Shape) {
+  return store === noRequestDatabase ? ready.computeLayer : Layer.merge(Layer.succeed(Store, store), ready.baseLayer)
 }
 
 function bindingsAgree(env: ProfileBindings, ready: Prepared): boolean {
@@ -153,14 +176,9 @@ export function inferenceCacheFor(env: ProfileBindings) {
 
 const migratedSpeech = new WeakSet<object>()
 
-const noRequestDatabase: Store.Shape = {
-  location: { kind: "connected-pg" },
-  transaction: () => Effect.die("inference attempted a request-path database transaction")
-}
-
 effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, work: A!E!(Store | Deployment)) {
   const { store } = try connected(env)
-  provide platformLayer(env, ready, store) {
+  provide platformLayer(ready, store) {
     try start(env, ready)
     if (!migratedSpeech.has(env)) {
       const cache = inferenceCacheFor(env)
@@ -188,21 +206,22 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
     if (afterReply !== undefined) return decision
     const leaseId = refreshInferenceFunding(cache, organizationId) catch effect (failure) => {
       try annotateLogs(logWarning("inference funding awaits its ledger"), { organizationId, failure: failure._tag })
-      return undefined
+      throw failure
     }
     const dayOwner = refreshSpeechDay(cache, decision.grant.caller.userId, decision.grant.speechUsageDay) catch effect (failure) => {
       try annotateLogs(logWarning("realtime speech awaits its ledger"), { organizationId, failure: failure._tag })
-      return undefined
+      throw failure
     }
     return { kind: "allowed", grant: { ...decision.grant,
       ...(leaseId === undefined ? {} : { fundingLeaseId: leaseId }),
       ...(dayOwner === undefined ? {} : { speechDayOwnerId: dayOwner })
     } } satisfies InferenceDecision
   })), "12 seconds"))
+  const capacity = publicInferenceCapacity(env, cache.grantsPrefix, run)
   if (afterReply !== undefined) {
     const defer = (start: () => Promise<void>) => keepAlive(afterReply.then(start))
     return {
-      cache, readOnly: { defer, capacity: publicInferenceCapacity(env, cache.grantsPrefix, run) },
+      cache, readOnly: { defer, capacity },
       background: (work) => defer(() => run(work)),
       admit: (authorization, rate) => readOnlyInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization, true)) }),
       lookup: (credential, forceRefresh, rate, afterWindow = defer) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: afterWindow, refresh: () => refresh(loadInferenceGrantFor(credential, true)) })
@@ -210,6 +229,7 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
   }
   return {
     cache,
+    ...(capacity === undefined ? {} : { durableProvider: { capacity, defer: (start: () => Promise<void>) => keepAlive(start()) } }),
     background: (work) => keepAlive(run(work)),
     admit: (authorization, rate) => readInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrant(authorization)) }),
     lookup: (credential, forceRefresh) => readInferenceGrant({ credential, forceRefresh, cache, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrantFor(credential)) })
@@ -254,12 +274,12 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
       if (finished) try Scope.addFinalizer(try Scope.Scope, sync(finished.resolve))
       const completion = afterReply && finished ? try sync(() => ({ afterBody: Promise.all([afterReply, finished.promise]).then(() => {}) })) : undefined
       const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime), completion?.afterBody) : undefined
-      provide platformLayer(env, ready, noRequestDatabase) {
+      provide ready.computeLayer {
         return try provideService(respond(mode === "compute" ? computeRoutes : relayRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
       }
     }
     const { db, store } = try connected(env)
-    provide platformLayer(env, ready, store) {
+    provide platformLayer(ready, store) {
       try start(env, ready)
       return try Effect.interruptible(provideService(respond(workerRoutes, { fallback: returnPageRoute,
         rateCache: mode === "cachedDeployment" ? inferenceCacheFor(env) : undefined,
@@ -284,7 +304,7 @@ effect function relayed(request: Request, env: ProfileBindings, answer: Deferred
   const relaying = scoped(effect {
     const ready = try preparedFor(env)
     const store = runtime === undefined ? (try connected(env)).store : noRequestDatabase
-    provide platformLayer(env, ready, store) {
+    provide platformLayer(ready, store) {
       if (runtime === undefined) try start(env, ready)
       const pair = socketPair()
       const socket = try Socket.fromWebSocket(acquireRelease(sync(pair.accept), closeSocket))
@@ -320,7 +340,7 @@ export function workerReady(env: ProfileBindings): Promise<Response | undefined>
   const checked = scoped(effect {
     const ready = try preparedFor(env)
     const { store } = try connected(env)
-    provide platformLayer(env, ready, store) {
+    provide platformLayer(ready, store) {
       try start(env, ready)
     }
     return undefined
@@ -348,19 +368,20 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
   const ticked = scoped(effect {
     if (due.length === 0 && !cached) return
     const ready = try preparedFor(env)
+    const cache = cached && bindingsAgree(env, ready) ? inferenceCacheFor(env) : undefined
+    if (cache !== undefined) {
+      sweepClefAttempts(cache, scheduledAt) catch effect () => { try logWarning("Clef attempts await the next scheduled sweep") }
+    }
     const { db, store } = try connected(env)
-    provide platformLayer(env, ready, store) {
+    provide platformLayer(ready, store) {
       try start(env, ready)
-      if (cached) {
-        const cache = inferenceCacheFor(env)
-        if (cache !== undefined) {
-          const draining = inferenceAdmissionDraining(cache) catch () => true
-          migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
-          sweepPublicInferenceCapacity(env, scheduledAt) catch effect () => { try logWarning("expired public provider reservations await the next sweep") }
-          flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
-          flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
-          flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }
-        }
+      if (cache !== undefined) {
+        const draining = inferenceAdmissionDraining(cache) catch () => true
+        migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
+        sweepPublicInferenceCapacity(env, scheduledAt) catch effect () => { try logWarning("expired public provider reservations await the next sweep") }
+        flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
+        flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
+        flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }
       }
       tryPromise({ try: () => sweepDeviceOffers(db), catch: (error) => error }) catch effect () => {
         try annotateLogs(logError("a sweep failed"), { sweep: "device offers" })

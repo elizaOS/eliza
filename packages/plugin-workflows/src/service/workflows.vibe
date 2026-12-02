@@ -21,6 +21,7 @@ import { TYPED_STEPS_NODE, type ParentMessage, type WorkerDraftBatchAnswer, type
 import type { GeneratedEntry, GeneratedWait } from "../worker/engine.vibe"
 import { workflowStore, type WorkflowStoreUnavailable, type ApprovalRow, type DefinitionRow, type ReceiptRow, type RunEvent, type RunRow, type StoredDefinition, type StoredRunEvent } from "./store.vibe"
 import type { WorkflowDraftOptions, WorkflowHost, WorkflowWorkerConnection } from "./host.vibe"
+import type { TokenUsage } from "@elizaos/core"
 import { importEarlierWorkflows } from "./prior.vibe"
 
 export const PHONE_CATALOG_REVISION = "phone-workflow-catalog-6"
@@ -190,6 +191,7 @@ function runView(row: RunRow) {
         modelCallsUsed: row.budget.modelCallsUsed, maxModelCalls: row.budget.maxModelCalls,
         costMicrosUsed: row.budget.costMicrosUsed, maxCostMicros: row.budget.maxCostMicros,
         compactedSteps: row.compactedSteps ?? 0,
+        ...(row.providerUsageOverage === undefined ? {} : { providerUsageOverage: row.providerUsageOverage }),
       },
     }),
     events: row.events.slice(-100).map((event) => runEventView(row, event)),
@@ -801,12 +803,112 @@ effect function beforeDeadline<A>(work: A!!, deadline: number): Option.Option<A>
   return try timeoutOption(work, Math.max(0, deadline - at))
 }
 
+type DraftRequest = { readonly prompt: string; readonly tier: B.ModelTier }
+type DraftAnswer = { readonly text: string | undefined; readonly failure: string | undefined }
+
+function reportedUsage(usage: Partial<TokenUsage> | undefined) {
+  const promptTokens = usage?.promptTokens
+  const completionTokens = usage?.completionTokens
+  if (promptTokens === undefined || completionTokens === undefined || !Number.isSafeInteger(promptTokens) || promptTokens < 0
+    || !Number.isSafeInteger(completionTokens) || completionTokens < 0) return undefined
+  const tokens = promptTokens + completionTokens
+  return Number.isSafeInteger(tokens) ? { promptTokens, completionTokens, tokens } : undefined
+}
+
+function workflowModelDrafts(host: WorkflowHost, { lock, persist, runOf }: Pick<WorkflowRows, "lock" | "persist" | "runOf">) {
+  const optionsFor = (tier: B.ModelTier, maxTokens?: number): WorkflowDraftOptions =>
+    ({ modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", purpose: "step_draft", maxTokens })
+  const budgetError = "Workflow run exceeded its token, cost, or model-call budget"
+  const unknownUsage = "Workflow cannot start another model call because the preceding call did not settle its usage"
+  const overage = "Workflow provider reported token or estimated cost use above the authorized budget"
+
+  const admit = (runId: string, requests: readonly DraftRequest[]) => lock(effect {
+    const row = try runOf(runId)
+    let budget = row.budget ?? B.initial
+    const caps: (number | undefined)[] = []
+    for (const request of requests) {
+      const promptTokens = estimateWorkflowTokens(request.prompt.length)
+      const output = B.draftOutputBound(budget, promptTokens, request.tier)
+      const maxTokens = output.tag === "LimitedCompletion" ? output.tokens : undefined
+      const tokens = promptTokens + (output.tag === "NoOutputRoom" ? 1 : maxTokens ?? 0)
+      const micros = estimateWorkflowCostMicros(tokens, request.tier)
+      if (output.tag === "NoOutputRoom" || !B.canAdmitModelCall(budget, tokens, micros)) {
+        if (B.canRefuseOverBudget(budget, tokens, micros)) budget = B.refuseOverBudget(budget, tokens, micros)
+        try persist({ ...row, budget })
+        const failure = B.awaitingModelUsage(budget) || budget.phase === "BudgetUsageUnknown" ? unknownUsage :
+          budget.phase === "BudgetUsageOverage" ? overage : budgetError
+        return { failure, caps, modelCall: budget.modelCallsUsed }
+      }
+      budget = B.admitModelCall(budget, tokens, micros)
+      caps.push(maxTokens)
+    }
+    try persist({ ...row, budget })
+    return { failure: undefined, caps, modelCall: budget.modelCallsUsed }
+  })
+
+  const settle = (runId: string, modelCall: number, tier: B.ModelTier, usage: Partial<TokenUsage> | undefined) => lock(effect {
+    const row = try runOf(runId)
+    const budget = row.budget ?? B.initial
+    if (!B.canLoseModelUsage(budget) || modelCall !== budget.modelCallsUsed) return undefined
+    const counts = reportedUsage(usage)
+    const cost = counts === undefined ? undefined : estimateWorkflowCostMicros(counts.tokens, tier)
+    if (counts === undefined || cost === undefined || !Number.isSafeInteger(cost)
+      || !Number.isSafeInteger(budget.tokensUsed + counts.tokens) || !Number.isSafeInteger(budget.costMicrosUsed + cost)
+      || !B.canSettleModelUsage(budget, counts.tokens, cost)) {
+      try persist({ ...row, budget: B.loseModelUsage(budget) })
+      return undefined
+    }
+    const settled = B.settleModelUsage(budget, counts.tokens, cost)
+    if (settled.phase !== "BudgetUsageOverage") {
+      try persist({ ...row, budget: settled })
+      return undefined
+    }
+    const { promptTokens, completionTokens } = counts
+    try persist({ ...row, budget: settled, providerUsageOverage: { modelCall, promptTokens, completionTokens, estimatedCostMicros: cost } })
+    return overage
+  })
+
+  return effect function draftRequests(runId: string, requests: readonly DraftRequest[], deadline: number): readonly DraftAnswer[]!WorkflowRefused {
+    const budget = (try runOf(runId)).budget ?? B.initial
+    const draft = host.draft
+    const draftWithUsage = host.draftWithUsage
+    if (!B.requiresModelUsage(budget)) {
+      const { failure } = try admit(runId, requests)
+      if (failure !== undefined || draft === undefined) return requests.map(() => ({ text: undefined, failure }))
+      return try forEach(requests, effect (request) => {
+        const text = try beforeDeadline(orElseSucceed(draft(request.prompt, optionsFor(request.tier)), () => undefined), deadline)
+        return { text: Option.getOrUndefined(text), failure: undefined }
+      }, { concurrency: "unbounded" })
+    }
+
+    const answers: DraftAnswer[] = []
+    for (const request of requests) {
+      const admission = try admit(runId, [request])
+      if (admission.failure !== undefined) {
+        answers.push({ text: undefined, failure: admission.failure })
+        continue
+      }
+      const options = optionsFor(request.tier, admission.caps[0])
+      const work: ({ readonly text: string | undefined; readonly usage?: Partial<TokenUsage> } | undefined)!! = draftWithUsage !== undefined
+        ? Effect.catch(draftWithUsage(request.prompt, options), (failure) => succeed({ text: undefined, usage: failure.usage }))
+        : draft === undefined ? succeed(undefined)
+        : map(orElseSucceed(draft(request.prompt, options), () => undefined), (text) => text === undefined ? undefined : { text })
+      const answer = Option.getOrUndefined(try beforeDeadline(work, deadline))
+      const failure = try settle(runId, admission.modelCall, request.tier, answer?.usage)
+      answers.push({ text: failure === undefined ? answer?.text : undefined, failure })
+    }
+    return answers
+  }
+}
+
 function workflowWorker(
   host: WorkflowHost,
   { event, executed, lock, now, persist, runOf, updateRun }: Pick<WorkflowRows, "event" | "executed" | "lock" | "now" | "persist" | "runOf" | "updateRun">,
   { handle, handleGenerated, resultNotice }: Pick<ReturnType<typeof workflowWorkerTurns>, "handle" | "handleGenerated" | "resultNotice">,
   { running, stopping }: { readonly running: Map<string, Fiber.Fiber<void, never>>; readonly stopping: Ref.Ref<boolean> },
 ) {
+  const draftRequests = workflowModelDrafts(host, { lock, persist, runOf })
+
   effect function drive(runId: string, resume?: WorkerResume): void!! {
     void (effect {
       const port = host.worker
@@ -832,29 +934,6 @@ function workflowWorker(
           type: "start", runId: starting.id, spec: starting.spec, specDigest: starting.specDigest, anchorAt: starting.anchorAt, values: starting.values, results: starting.results, next: starting.next, allowed: starting.allowed,
           ...(resume === undefined ? {} : { resume }),
         })
-      const admitBudget = (runId_: string, requests: readonly { readonly prompt: string; readonly tier: B.ModelTier }[]) => lock(effect {
-        const current = try runOf(runId_)
-        let nextBudget = current.budget ?? B.initial
-        const maxTokens: (number | undefined)[] = []
-        for (const item of requests) {
-          const inputTokens = estimateWorkflowTokens(item.prompt.length)
-          const output = B.draftOutputBound(nextBudget, inputTokens, item.tier)
-          const limit = output.tag === "LimitedCompletion" ? output.tokens : undefined
-          const tokens = inputTokens + (limit ?? (output.tag === "NoOutputRoom" ? 1 : 0))
-          const costMicros = estimateWorkflowCostMicros(tokens, item.tier)
-          if (output.tag !== "NoOutputRoom" && B.canAdmitModelCall(nextBudget, tokens, costMicros)) {
-            nextBudget = B.admitModelCall(nextBudget, tokens, costMicros)
-            maxTokens.push(limit)
-          } else {
-            if (B.canRefuseOverBudget(nextBudget, tokens, costMicros)) nextBudget = B.refuseOverBudget(nextBudget, tokens, costMicros)
-            try persist({ ...current, budget: nextBudget })
-            return { failure: "Workflow run exceeded its token, cost, or model-call budget", maxTokens }
-          }
-        }
-        try persist({ ...current, budget: nextBudget })
-        return { failure: undefined, maxTokens }
-      })
-
       for (;;) {
         const heard = try beforeDeadline(connection.next, deadline)
         const message = Option.isSome(heard) ? heard.value : RUN_OVERRAN
@@ -862,7 +941,6 @@ function workflowWorker(
         const effectBatchCall = generated && message?.type === "needsEffectBatch" ? message : undefined
         if (effectCall !== undefined) try lock(effect { try persist(try journaled(try runOf(runId), { type: "dispatchEffect", call: effectCall.call, digest: effectCall.digest })) })
         if (effectBatchCall !== undefined) try lock(effect { try persist(try journaled(try runOf(runId), { type: "dispatchEffect", call: effectBatchCall.call, digest: effectBatchCall.digest })) })
-        const draft = host.draft
         let drafted: string | undefined
         let draftBatch: WorkerDraftBatchAnswer[] | undefined
         let batchTexts: string[] | undefined
@@ -870,47 +948,31 @@ function workflowWorker(
 
         if (!generated && message?.type === "needsDraft") {
           const tier = message.modelTier ?? selectWorkflowModelTier("ModelDraftStep", message.prompt.length)
-          const admitted = try admitBudget(runId, [{ prompt: message.prompt, tier }])
-          budgetFailure = admitted.failure
-          if (budgetFailure === undefined && draft !== undefined) {
-            const opts: WorkflowDraftOptions = { modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[0], purpose: "step_draft" }
-            drafted = Option.getOrUndefined(try beforeDeadline(orElseSucceed(draft(message.prompt, opts), () => undefined), deadline))
-          }
+          const [answer] = try draftRequests(runId, [{ prompt: message.prompt, tier }], deadline)
+          drafted = answer?.text
+          budgetFailure = answer?.failure
         } else if (!generated && message?.type === "needsDraftBatch") {
-          const admitted = try admitBudget(runId, message.drafts.map((item) => ({ prompt: item.prompt, tier: item.modelTier })))
-          budgetFailure = admitted.failure
-          if (budgetFailure === undefined && draft !== undefined) {
-            const settled = try forEach(message.drafts, effect (item, index) => {
-              const opts: WorkflowDraftOptions = { modelClass: item.modelTier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[index], purpose: "step_draft" }
-              const answer = Option.getOrUndefined(try beforeDeadline(orElseSucceed(draft(item.prompt, opts), () => undefined), deadline))
-              return answer === undefined
-                ? { stepId: item.stepId, ok: false, message: "The text model could not draft this step" } satisfies WorkerDraftBatchAnswer
-                : { stepId: item.stepId, ok: true, text: answer } satisfies WorkerDraftBatchAnswer
-            }, { concurrency: "unbounded" })
-            draftBatch = settled
-          }
+          const answers = try draftRequests(runId, message.drafts.map((item) => ({ prompt: item.prompt, tier: item.modelTier })), deadline)
+          draftBatch = message.drafts.map((item, index): WorkerDraftBatchAnswer => {
+            const answer = answers[index]
+            return answer?.text === undefined
+              ? { stepId: item.stepId, ok: false, message: answer?.failure ?? "The text model could not draft this step" }
+              : { stepId: item.stepId, ok: true, text: answer.text }
+          })
         } else if (effectCall !== undefined) {
           const tier: B.ModelTier = effectCall.request.fast === true ? "FastEvalTier" : selectWorkflowModelTier("ModelDraftStep", effectCall.request.prompt.length)
-          const admitted = try admitBudget(runId, [{ prompt: effectCall.request.prompt, tier }])
-          budgetFailure = admitted.failure
-          if (budgetFailure === undefined && draft !== undefined) {
-            const opts: WorkflowDraftOptions = { modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[0], purpose: "step_draft" }
-            drafted = Option.getOrUndefined(try beforeDeadline(orElseSucceed(draft(effectCall.request.prompt, opts), () => undefined), deadline))
-          }
+          const [answer] = try draftRequests(runId, [{ prompt: effectCall.request.prompt, tier }], deadline)
+          drafted = answer?.text
+          budgetFailure = answer?.failure
         } else if (effectBatchCall !== undefined) {
-          const items = effectBatchCall.requests.map((req) => ({
-            prompt: req.prompt,
-            tier: (req.fast === true ? "FastEvalTier" : selectWorkflowModelTier("ModelDraftStep", req.prompt.length)) as B.ModelTier,
+          const items = effectBatchCall.requests.map((request) => ({
+            prompt: request.prompt,
+            tier: (request.fast === true ? "FastEvalTier" : selectWorkflowModelTier("ModelDraftStep", request.prompt.length)) as B.ModelTier,
           }))
-          const admitted = try admitBudget(runId, items)
-          budgetFailure = admitted.failure
-          if (budgetFailure === undefined && draft !== undefined) {
-            const answers = try forEach(items, (item, index) => {
-              const opts: WorkflowDraftOptions = { modelClass: item.tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[index], purpose: "step_draft" }
-              return map(beforeDeadline(orElseSucceed(draft(item.prompt, opts), () => undefined), deadline), (opt) => Option.getOrUndefined(opt))
-            }, { concurrency: "unbounded" })
-            if (answers.every((text): text is string => text !== undefined)) batchTexts = answers
-          }
+          const answers = try draftRequests(runId, items, deadline)
+          budgetFailure = answers.find((answer) => answer.failure !== undefined)?.failure
+          const texts = answers.map((answer) => answer.text)
+          if (texts.every((text): text is string => text !== undefined)) batchTexts = texts
         }
 
         const handled = try lock(effect {
@@ -1348,7 +1410,9 @@ function workflowDefinitions(
       const edited = try admitted(current.row, { type: "editWorkflow" })
       const at = iso(try now)
       const spec: PhoneWorkflowSpec = { ...current.row.spec, name, description }
-      const next: DefinitionRow = { ...current.row, admission: edited, name, description, spec, specDigest: try workflowSha(spec), updatedAt: at }
+      const code = current.row.generated
+      if (code === undefined) return try refuse(409, "Workflow changed before saving", notApplied)
+      const next: DefinitionRow = { ...current.row, admission: edited, name, description, spec, specDigest: try workflowSha([spec, code.sourceDigest]), updatedAt: at }
       const receipt = { mutationId, workflowId: id, previousVersionId: p.expectedVersionId, versionId: versionId(edited.version), name, description, active: edited.active, appliedAt: at }
       try writeDefinition(current, next, { mutationId, owner, kind: "metadata", data: { kind: "metadata", receipt } })
       try arm(next)
@@ -1412,8 +1476,12 @@ function workflowDefinitions(
     if (current.row.origin === "generated" && code !== undefined) {
       try lock(effect {
         const fresh = try definitionOf(id)
+        if (fresh.row.origin !== "generated" || fresh.row.lifecycleState.removed) {
+          return try refuse(409, "Workflow changed before this edit was saved", { code: "WORKFLOW_GENERATED_NOT_APPLIED", workflowId: id })
+        }
         const edited = try admitted(fresh.row, { type: "editWorkflow" })
-        const changed: DefinitionRow = { ...fresh.row, admission: edited, spec: { ...revision.spec, name: fresh.row.name }, specDigest: revision.specDigest, generated: code, updatedAt: iso(try now) }
+        const spec: PhoneWorkflowSpec = { ...revision.spec, name: fresh.row.name }
+        const changed: DefinitionRow = { ...fresh.row, admission: edited, description: spec.description, spec, specDigest: try workflowSha([spec, code.sourceDigest]), generated: code, updatedAt: iso(try now) }
         const settled = edited.active ? try admitted(changed, { type: "changeActivation", form: "ExactRequest", expected: edited.version, enable: false }) : edited
         const next = { ...changed, admission: settled }
         try writeDefinition(fresh, next, { mutationId: try workflowUuid(), owner, kind: "generated", data: { receipt: { workflowId: id, operation: "restore", versionId: versionId(settled.version), sourceDigest: code.sourceDigest } } })
@@ -1615,7 +1683,9 @@ export effect function openWorkflows(host: WorkflowHost) {
   }
 
   effect function recoverRun(row: RunRow): void!WorkflowRefused {
-    const restarted = row.execution.stopping ? try executed(row, { type: "restartWorkerService" }) : row
+    const budget = row.budget
+    const usageClosed = budget !== undefined && B.canLoseModelUsage(budget) ? { ...row, budget: B.loseModelUsage(budget) } : row
+    const restarted = usageClosed.execution.stopping ? try executed(usageClosed, { type: "restartWorkerService" }) : usageClosed
     if (restarted.execution.worker) {
       const recovered = restarted.generated !== undefined && restarted.generated.pending !== ""
         ? { ...(try journaled(restarted, { type: "recoverEffect", receiptFound: false })), error: "The agent stopped while a model call was in flight, so its outcome is unknown. It was not sent again." }

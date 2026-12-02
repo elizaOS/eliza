@@ -1,0 +1,37 @@
+// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/editor.md, "Story: Write an event"; spec/calendar/screen/deletions.md, "Story: Undo a deletion before it is sent"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"; spec/calendar/screen/actions.md, "Story: Let the agent change my phone's calendar only through my reviews"; spec/calendar/screen/sharing.md, "Story: Choose the calendars and see the answer before it is shared"; spec/calendar/screen/link.md, "Story: Link a Google calendar I can write to, and be told it is synced only when it is"; spec/calendar/screen/reminderReopen.md, "Story: Review reopening the selected reminder without an alert"
+export * as CalendarScreen from "../../gen/calendar__screen.effect.vibe"
+export * as CalendarEditor from "../../gen/calendar__screen__editor.effect.vibe"
+export * as CalendarDeletions from "../../gen/calendar__screen__deletions.effect.vibe"
+export * as CalendarAgentChanges from "../../gen/calendar__screen__agent.effect.vibe"
+export * as CalendarPhoneActions from "../../gen/calendar__screen__actions.effect.vibe"
+export * as CalendarSharing from "../../gen/calendar__screen__sharing.effect.vibe"
+export * as CalendarLink from "../../gen/calendar__screen__link.effect.vibe"
+export * as CalendarWriting from "../../gen/calendar__screen__writing.effect.vibe"
+export * as CalendarPresentation from "../../gen/calendar__screen__presentation.effect.vibe"
+export * as CalendarReminderReopen from "../../gen/calendar__screen__reminderReopen.effect.vibe"
+export * as CalendarPermission from "../../gen/core__permission.effect.vibe"
+
+module renderer {
+  export async function loadCalendarScreenHooks() {
+    const [screen, editor, deletions, agent, link, sharing, reminderReopen] = await Promise.all([
+      import("../../gen/calendar__screen.react.ts"),
+      import("../../gen/calendar__screen__editor.react.ts"),
+      import("../../gen/calendar__screen__deletions.react.ts"),
+      import("../../gen/calendar__screen__agent.react.ts"),
+      import("../../gen/calendar__screen__link.react.ts"),
+      import("../../gen/calendar__screen__sharing.react.ts"),
+      import("../../gen/calendar__screen__reminderReopen.react.ts"),
+    ])
+    return {
+      useCalendarScreen: screen.useMachine,
+      useCalendarEditor: editor.useMachine,
+      useCalendarDeletions: deletions.useMachine,
+      useCalendarAgentChanges: agent.useMachine,
+      useCalendarLink: link.useMachine,
+      useCalendarSharing: sharing.useMachine,
+      useCalendarReminderReopen: reminderReopen.useMachine,
+    }
+  }
+}
+import { loadCalendarScreenHooks } from renderer
+export { loadCalendarScreenHooks }

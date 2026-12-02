@@ -1,5 +1,7 @@
+// spec/os/browser/protection.md, "A page shows look-alike advice always, unscanned advice only as the build chose, and a mark only for the same finding and a bound owner"
 /** Optional advice for loaded pages. This never grants a navigation or task exception. */
 import { detectDomainLookalike } from "./domain-lookalike.mjs";
+import { publishedListIsStale } from "#protection-model";
 
 /** Runs only in the isolated main-frame realm. No account identity enters the page. */
 export function renderProtectionAdvisory(state) {
@@ -98,6 +100,8 @@ const defaultCopy = {
   region: "Website warning",
   unavailable: "This website wasn’t scanned",
   unavailableDetail: "Protection lists are unavailable.",
+  outdated: "This website wasn’t checked against current lists",
+  outdatedDetail: "Protection lists are over a week old and may miss newer sites.",
   lookalike: "This address may be pretending to be another website.",
   lookalikeDetail: "Similar spelling is a warning, not proof of fraud.",
   marked: "Marked as not suspicious",
@@ -109,7 +113,8 @@ const defaultCopy = {
 
 /** The owner comes only from trusted host composition, never a website message.
  * Changing or retiring it clears all in-memory acknowledgements before any await.
- * `unscanned: false` draws no bar when the lists are unavailable; a lookalike still warns.
+ * `unscanned: false` draws no bar when the lists are unavailable or over a week old; a lookalike
+ * still warns.
  * `unscannedWhileLoading: false` draws no unscanned bar until the first list refresh has
  * finished (no protection record is saved yet): a first start whose lists are still
  * downloading shows nothing, and a refresh that ended without lists shows the bar. */
@@ -174,16 +179,25 @@ export function createProtectionAdvisory(
     } catch {
       /* Missing is not a clean scan. */
     }
-    // "current" means the threat rules are loaded. Their age does not matter.
-    const current = protection?.status === "current";
-    // No saved record: the first refresh has not finished, so the lists may still be downloading.
+    const loaded = protection?.status === "current";
+    const legacyDate = Number.isFinite(protection?.publishedAt)
+      ? protection.publishedAt
+      : protection?.updatedAt;
+    const datedAt = loaded && Object.hasOwn(protection, "newestListDate")
+      ? protection.newestListDate
+      : legacyDate;
+    const outdated = loaded &&
+      (!Number.isFinite(datedAt) || publishedListIsStale(datedAt, Date.now()));
+    const current = loaded && !outdated;
     const loading = !protection;
     const similar = detectDomainLookalike(url.href, referenceDomains);
     const evidence = similar
       ? `lookalike:${similar.suggested}`
       : current
         ? "current"
-        : "unavailable";
+        : outdated
+          ? "outdated"
+          : "unavailable";
     if (replaced()) return;
     if (revision !== epoch) return again();
     if (
@@ -201,8 +215,16 @@ export function createProtectionAdvisory(
             nonce,
             origin: url.origin,
             copy: labels,
-            title: similar ? labels.lookalike : labels.unavailable,
-            detail: similar ? labels.lookalikeDetail : labels.unavailableDetail,
+            title: similar
+              ? labels.lookalike
+              : outdated
+                ? labels.outdated
+                : labels.unavailable,
+            detail: similar
+              ? labels.lookalikeDetail
+              : outdated
+                ? labels.outdatedDetail
+                : labels.unavailableDetail,
             marked:
               owner !== null && acknowledgements.get(url.origin) === evidence,
             canMark: owner !== null,

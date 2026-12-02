@@ -1,0 +1,660 @@
+// spec/maps/screen/index.md, "Story: Search for a place"; spec/maps/screen/index.md, "Story: Get directions"; spec/maps/screen/index.md, "Story: Navigate"; spec/maps/screen/index.md, "Story: Look at a place"; spec/maps/screen/index.md, "Story: Let the agent help with Maps"; spec/maps/screen/places.md, "Story: Keep my saved places"
+import { assert, it } from "@effect/vitest"
+import { NOT_DISPATCHED } from "@elizaos/agent"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { TestClock } from "effect/testing"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
+import {
+  Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
+  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
+} from "../src/screen/index.vibe"
+
+const owner = { id: "owner-1", organization_id: "org-1", organization: { id: "org-1", name: "Owner" } }
+const provider = "openstreetmap"
+const start = { latitude: 37.7749, longitude: -122.4194 }
+const ferry = { latitude: 37.7955, longitude: -122.3937 }
+const fetchedAt = 1_800_000_000_000
+
+const coverage = {
+  available: true, providerId: provider, connectionId: "conn_0123456789abcdef", revision: "2026-11", attribution: "OpenStreetMap contributors",
+  sources: { data: "OpenStreetMap", search: "OpenStreetMap", routing: "OpenStreetMap" },
+  disclosure: { recipients: [{ role: "gateway", name: "Cloud", operator: "Cloud" }], cloudRecords: "operation-and-result-code" },
+  regions: [{ id: "world", name: "World", bounds: [-180, -90, 180, 90] }],
+  capabilities: { map: false, search: true, placeDetails: true, geocode: true, reverseGeocode: true, placeLookup: true, modes: ["drive", "walk"], alternatives: true, traffic: "none", transit: "none", offline: { map: false, search: false, routing: false } },
+}
+
+const tiled = { ...coverage, capabilities: { ...coverage.capabilities, map: true }, tiles: { urlTemplate: "/api/v1/maps/tiles/{z}/{x}/{y}", mapType: "roadmap", minZoom: 0, maxZoom: 18, tileSize: 256, attribution: "OpenStreetMap contributors" } }
+
+const place = (details: boolean) => ({
+  providerId: provider, id: "node/1", name: "Ferry Building", coordinate: ferry, attribution: "OpenStreetMap contributors", fetchedAt,
+  ...(details ? { phone: "+1 415 983 8030", website: "https://www.ferrybuildingmarketplace.com/" } : {}),
+})
+
+const route = {
+  providerId: provider, id: "route-1", from: start, to: ferry, mode: "drive", geometry: [start, { latitude: 37.785, longitude: -122.405 }, ferry],
+  distanceMeters: 3200, durationSeconds: 600, attribution: "OpenStreetMap contributors", fetchedAt, traffic: "none",
+  steps: [
+    { instruction: "Head northeast on Market Street", coordinate: start, distanceMeters: 2000, maneuver: "depart" },
+    { instruction: "Arrive at the Ferry Building", coordinate: ferry, distanceMeters: 0, maneuver: "arrive" },
+  ],
+}
+
+const alternative = { ...route, id: "route-2", attribution: "Alternate route contributors", durationSeconds: 750, traffic: "live" as const }
+
+const ferryRef = { provider, providerPlaceId: "node/1", name: "Ferry Building", coordinates: ferry }
+
+interface Reply {
+  readonly status: number
+  readonly body: unknown
+  readonly headers?: Readonly<Record<string, string>>
+  readonly hangs?: boolean
+  readonly wait?: Promise<void>
+}
+
+const ok = (body: unknown): Reply => ({ status: 200, body })
+
+const served: Readonly<Record<string, Reply>> = {
+  "/api/v1/user": ok({ success: true, data: owner }),
+  "/api/v1/maps/capabilities": ok(coverage),
+  "/api/v1/maps/places/search": ok({ providerId: provider, attribution: "OpenStreetMap contributors", places: [place(false)] }),
+  "/api/v1/maps/places/details": ok({ providerId: provider, attribution: "OpenStreetMap contributors", place: place(true) }),
+  "/api/v1/maps/routes": ok({ providerId: provider, attribution: "OpenStreetMap contributors", routes: [route, alternative] }),
+  "/api/v1/maps/geocode": ok({ providerId: provider, attribution: "OpenStreetMap contributors", places: [place(false)] }),
+}
+
+interface Asked {
+  readonly path: string
+  readonly body: unknown
+}
+
+type Replies = (path: string, body: unknown) => Reply | undefined
+
+module network {
+  import { createCloudClient } from "@elizaos/cloud"
+
+  /** @throws {never} */
+  export function cloudOver(asked: { readonly path: string; readonly body: unknown }[], replyOf: (path: string, body: unknown) => { readonly status: number; readonly body: unknown; readonly headers?: Readonly<Record<string, string>>; readonly hangs?: boolean; readonly wait?: Promise<void> } | undefined) {
+    return createCloudClient({
+      baseUrl: "https://cloud.example.com",
+      credential: () => "eliza_mobile_owner",
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init)
+        const path = new URL(request.url).pathname
+        const text = await request.text()
+        const body = text === "" ? undefined : JSON.parse(text)
+        asked.push({ path, body })
+        const reply = replyOf(path, body) ?? { status: 404, body: { error: "not_found" } }
+        if (reply.hangs === true) {
+          await new Promise((_, reject) => request.signal.addEventListener("abort", () => {
+            asked.push({ path: `aborted ${path}`, body })
+            reject(request.signal.reason)
+          }))
+        }
+        if (reply.wait !== undefined) await reply.wait
+        return Response.json(reply.body, { status: reply.status, ...(reply.headers === undefined ? {} : { headers: reply.headers }) })
+      },
+    })
+  }
+}
+import { cloudOver } from network
+
+interface Phone {
+  readonly asked: Asked[]
+  readonly shown: SubscriptionRef.SubscriptionRef<boolean>
+  readonly fixes: Queue.Queue<Heard>
+  readonly ended: Queue.Queue<GuidanceEnded>
+  readonly guided: string[]
+  readonly opened: string[]
+  grant: LocationGrant
+}
+
+function hostOf(phone: Phone, replies: Replies) {
+  const cloud = cloudOver(phone.asked, (path, body) => replies(path, body) ?? served[path])
+  const host = Layer.succeed(MapsScreenHost, {
+    cloud, savedKey: "maps/saved", earlierSavedKey: "maps/saved-earlier",
+    pageShown: () => succeed(true),
+    pageVisible: Stream.never,
+    mapsShown: () => SubscriptionRef.get(phone.shown),
+    mapsShownChanges: SubscriptionRef.changes(phone.shown),
+    assistantFull: () => succeed(false),
+    showMaps: () => SubscriptionRef.set(phone.shown, true),
+    showCalendar: () => sync(() => { phone.opened.push("calendar") }),
+    dialer: () => succeed(true),
+    copyText: (text) => sync(() => { phone.opened.push(`copy:${text}`); return true }),
+    share: (title) => sync(() => { phone.opened.push(`share:${title}`); return true }),
+    open: (url) => sync(() => { phone.opened.push(url) }),
+    online: Stream.never,
+    notificationTaps: Stream.never,
+  })
+  const location = Layer.succeed(MapsScreenLocation, {
+    permission: () => sync(() => phone.grant),
+    request: () => sync(() => {
+      phone.opened.push("asked for location")
+      phone.grant = "approximate"
+      return phone.grant
+    }),
+    watch: () => Stream.fromQueue(phone.fixes),
+    rough: () => succeed(Option.none()),
+    networkFix: () => sync(() => Option.some({ lat: 37_774_900, lng: -122_419_400, accuracy: 900, precise: false, taken: Date.now() })),
+    clear: () => succeed(true),
+    openSettings: () => succeed(false),
+  })
+  const guidance = Layer.succeed(MapsGuidance, {
+    start: (journey, title) => sync(() => { phone.guided.push(`start ${journey}: ${title}`); return true }),
+    update: () => succeed(true),
+    arrived: (title, text) => sync(() => { phone.guided.push(`${title}: ${text}`) }),
+    stop: (journey) => sync(() => { phone.guided.push(`stop ${journey}`) }),
+    say: (text) => sync(() => { phone.guided.push(`say ${text}`) }),
+    hush: () => Effect.void,
+    opened: () => succeed(false),
+    ended: Stream.fromQueue(phone.ended),
+  })
+  return Layer.mergeAll(host, location, guidance, atlasLayer, mapsReads, mapsHandoff)
+}
+
+function phoneLayer(phone: Phone, replies: Replies) {
+  return Layer.provideMerge(hostOf(phone, replies), KeyValueStore.layerMemory)
+}
+
+function running(phone: Phone, replies: Replies) {
+  return Layer.provideMerge(mapsScreenRunning, phoneLayer(phone, replies))
+}
+
+effect function phoneOf(): Phone!! {
+  return { asked: [], shown: try SubscriptionRef.make(false), fixes: try Queue.unbounded<Heard>(), ended: try Queue.unbounded<GuidanceEnded>(), guided: [], opened: [], grant: "precise" }
+}
+
+effect function until(test: (state: MapsScreen.Maps) => boolean, wait: Duration.Input = "3 seconds"): MapsScreen.Maps!!MapsScreen.Machine {
+  const screen = try MapsScreen.Machine
+  return try (Stream.runHead(Stream.filter(screen.changes, test)) |> Effect.map(%, Option.getOrThrow) |> Effect.timeout(%, wait)
+    |> Effect.catch(%, () => Effect.flatMap(screen.get(), (state) => Effect.die(new Error(`Maps never got there from ${JSON.stringify(state)}`)))))
+}
+
+effect function sent(event: MapsScreen.Event): void!!MapsScreen.Machine {
+  try Effect.orDie((try MapsScreen.Machine).send(event))
+}
+
+effect function fixAt(phone: Phone, at: { readonly latitude: number; readonly longitude: number }): void!! {
+  try Queue.offer(phone.fixes, { kind: "started" })
+  try Queue.offer(phone.fixes, { kind: "fix", lat: Math.round(at.latitude * 1e6), lng: Math.round(at.longitude * 1e6), accuracy: 8, precise: true, taken: try Clock.currentTimeMillis })
+}
+
+const asks = (phone: Phone, path: string) => phone.asked.filter((asked) => asked.path === path).length
+
+effect function eventually(test: () => boolean): void!! {
+  try (Effect.sync(test) |> Effect.repeat(%, { until: (done) => done, schedule: Schedule.spaced("10 millis") }) |> Effect.timeout(%, "3 seconds") |> Effect.orDie(%))
+}
+
+effect function checked<A>(actual: A, expected: A): void!! {
+  try (Effect.try(() => assert.deepStrictEqual(actual, expected)) |> Effect.orDie(%))
+}
+
+it.live(`Search for a place, get directions and navigate, and let the agent read the place I approved (spec/maps/screen/index.md, "Story: Search for a place"; spec/maps/screen/index.md, "Story: Get directions"; spec/maps/screen/index.md, "Story: Navigate"; spec/maps/screen/index.md, "Story: Let the agent help with Maps"; spec/maps/screen/index.md, "Only the newest search's answer is shown: results, none, or a failure"; spec/maps/screen/index.md, "Typing searches once the owner pauses for 350 milliseconds, and Enter searches at once"; spec/maps/screen/places.md, "A phone updated from the earlier Maps client keeps its saved places"; spec/maps/screen/index.md, "A saved list that cannot be read is never written over, and a change is told only once it reads back")`, effect () => {
+  const phone = try phoneOf()
+  const replies: Replies = (path, body) =>
+    path === "/api/v1/maps/places/search" && typeof body === "object" && body !== null && "query" in body && body.query === "slow" ? { status: 200, body: {}, hangs: true } : undefined
+  provide phoneLayer(phone, replies) {
+    const earlierKey = "maps/saved-earlier"
+    const earlier = try savedPlaces(earlierKey)
+    const home = try Effect.orDie(earlier.save({ label: "Home", coordinate: start }))
+    const library = try Effect.orDie(earlier.save({ label: "Library", coordinate: { latitude: 37.78, longitude: -122.40 } }))
+    const legacy = JSON.stringify({ version: 1, items: [home,
+      { ...home, label: undefined }, { ...home, label: "Invalid coordinate", coordinate: null },
+      { ...home, label: "Out of range", coordinate: { latitude: 91, longitude: 181 } }, library,
+    ] })
+    const kv = try KeyValueStore.KeyValueStore
+    try Effect.orDie(kv.set(earlierKey, legacy))
+    provide mapsScreenRunning {
+      const screen = try MapsScreen.Machine
+      try until((s) => s.trip.away)
+      try (try MapsHandoff).hand("ferry")
+      const adopted = try until((s) => s.saved.length === 2 && s.keepable)
+      let keptHome: string | undefined
+      try eventually(() => {
+        keptHome = Effect.runSync(Effect.orDie(kv.get("maps/saved")))
+        return keptHome !== undefined
+      })
+      const [reloaded] = try restoredSavedPlaces()
+      const oldBytes = try Effect.orDie(kv.get(earlierKey))
+      try checked([adopted.saved.map((s) => s.name), keptHome?.includes("\"Home\""), reloaded, oldBytes],
+        [["Home", "Library"], true, { type: "restoreSaved", saved: adopted.saved }, legacy])
+
+      try SubscriptionRef.set(phone.shown, true)
+      const found = try until((s) => s.link.provider !== 0 && s.search.status === "Loaded" && s.results === 1)
+      try checked(
+        [found.link.offer, found.query, phone.asked.find((a) => a.path === "/api/v1/maps/places/search")?.body],
+        [{ drive: true, transit: false, walk: true, bicycle: false }, "ferry", { query: "ferry", limit: 10 }],
+      )
+
+      try sent({ type: "search", query: "slow", chars: 4 })
+      try until((s) => s.query === "slow" && s.search.status === "Loading")
+      try sent({ type: "typeQuery", query: "ferry building", chars: 14, now: 0 })
+      const typed = try until((s) => s.query === "ferry building" && s.search.status === "Loaded")
+      try checked(
+        [typed.results, typed.recent.slice(0, 2), phone.asked.filter((a) => a.path.endsWith("/api/v1/maps/places/search")).map((a) => [a.path, (a.body as { readonly query?: unknown }).query]).sort()],
+        [1, ["ferry building", "slow"], [
+          ["/api/v1/maps/places/search", "ferry"], ["/api/v1/maps/places/search", "slow"],
+          ["/api/v1/maps/places/search", "ferry building"], ["aborted /api/v1/maps/places/search", "slow"],
+        ].sort()],
+      )
+
+      const atlas = try Atlas
+      const [ferryPlace] = atlas.snapshot().results
+      try sent({ type: "pickResult", place: ferryPlace ?? 0 })
+      const detailed = try until((s) => s.details.status === "Loaded")
+      try checked([detailed.place, atlas.spot(detailed.place)?.phone], [ferryPlace, "+1 415 983 8030"])
+
+      const selected = try mapsSelected()
+      if (selected === undefined) return try Effect.die("Maps shows no place to the agent")
+      const operation = { type: "maps_read_selected" as const, target: { kind: selected.kind, id: selected.id, revision: selected.revision } }
+      const stale = try mapsReadSelected({ ...operation, target: { ...operation.target, revision: String(Number(selected.revision) + 1) } }, () => Promise.resolve(true))
+      const declined = try mapsReadSelected(operation, () => Promise.resolve(false))
+      let ownerChecks = 0
+      const withdrawn = try mapsReadSelected(operation, () => Promise.resolve(++ownerChecks === 1))
+      const afterWithdrawal = try screen.get()
+      try checked([ownerChecks, withdrawn, afterWithdrawal.question, afterWithdrawal.telling.id],
+        [2, { kind: "refused", code: NOT_DISPATCHED }, "NoQuestion", 0])
+      const checking = try Deferred.make<void>()
+      const authority = try Deferred.make<boolean>()
+      let calls = 0
+      const pending = fork mapsReadSelected(operation, async () => {
+        if (++calls === 1) return true
+        await runPromise(Deferred.succeed(checking, undefined))
+        return runPromise(Deferred.await(authority))
+      })
+      try Effect.orDie(Effect.timeout(Deferred.await(checking), "3 seconds"))
+      try Fiber.interrupt(pending)
+      try Deferred.succeed(authority, false)
+      const cleared = try screen.get()
+      try checked([cleared.question, try (try MapsReads).holds(cleared.asked)], ["NoQuestion", false])
+      const read = try mapsReadSelected(operation, () => Promise.resolve(true))
+      try checked([selected.kind, stale.kind, declined.kind, read], ["map-place", "refused", "refused", {
+        kind: "applied",
+        result: {
+          kind: "maps_read_selected", version: 1, target: operation.target,
+          fields: { kind: "map-place", providerId: provider, providerRevision: "2026-11", attribution: "OpenStreetMap contributors", label: "Ferry Building", coordinate: ferry },
+        },
+      }])
+
+      try sent({ type: "openDirections" })
+      try fixAt(phone, start)
+      const routed = try until((s) => s.trip.route !== 0 && s.trip.plan.status === "Loaded")
+      try checked(
+        [routed.trip.origin, routed.trip.turns, phone.asked.find((a) => a.path === "/api/v1/maps/routes")?.body],
+        ["MyLocation", 2, { from: start, to: ferry, mode: "drive" }],
+      )
+      const live = try mapsSelected()
+      if (live === undefined) return try Effect.die("Maps shows no destination to the agent")
+      const liveRead = try mapsReadSelected({ type: "maps_read_selected", target: live }, () => Promise.resolve(true))
+      const privateRoute = try mapsReadSelected({ type: "maps_read_selected", target: { ...live, kind: "map-route" } }, () => Promise.resolve(true))
+      const liveDestination = {
+        kind: "applied" as const,
+        result: {
+          kind: "maps_read_selected" as const, version: 1 as const, target: live,
+          fields: { kind: "map-place" as const, providerId: provider, providerRevision: "2026-11", attribution: "OpenStreetMap contributors", label: "Ferry Building", coordinate: ferry },
+        },
+      }
+      try checked([live.kind, liveRead, privateRoute], ["map-place", liveDestination, { kind: "refused", code: NOT_DISPATCHED }])
+
+      const startPlace = adopted.saved[0]?.place
+      if (startPlace === undefined) return try Effect.die("The saved origin was not restored")
+      try sent({ type: "startFrom", place: startPlace, lat: 37_774_900, lng: -122_419_400 })
+      const explicit = try until((s) => s.trip.route !== routed.trip.route && s.trip.plan.status === "Loaded")
+      const chosenOrigin = try mapsSelected()
+      if (chosenOrigin === undefined) return try Effect.die("Maps shows no route from the chosen origin")
+      const explicitRead = try mapsReadSelected({ type: "maps_read_selected", target: chosenOrigin }, () => Promise.resolve(true))
+      try checked([explicit.trip.origin, chosenOrigin.kind, explicitRead], ["SomePlace", "map-route", {
+        kind: "applied",
+        result: {
+          kind: "maps_read_selected", version: 1, target: chosenOrigin,
+          fields: {
+            kind: "map-route", providerId: provider, providerRevision: "2026-11", attribution: "OpenStreetMap contributors",
+            from: start, to: ferry, mode: "drive", distanceMeters: 3200, durationSeconds: 600, traffic: "none",
+          },
+        },
+      }])
+
+      let selectionChecks = 0
+      const changed = try mapsReadSelected({ type: "maps_read_selected", target: chosenOrigin }, async () => {
+        if (++selectionChecks === 2) await runPromise(screen.send({ type: "chooseRoute", index: 1, turns: 2 }))
+        return true
+      })
+      const afterChange = try screen.get()
+      try checked([changed, afterChange.chosen, afterChange.question, afterChange.telling.id],
+        [{ kind: "refused", code: NOT_DISPATCHED }, 1, "NoQuestion", explicit.asked + 1])
+      const shownAlternative = try mapsSelected()
+      if (shownAlternative === undefined) return try Effect.die("Maps shows no chosen alternative")
+      const alternativeRead = try mapsReadSelected({ type: "maps_read_selected", target: shownAlternative }, () => Promise.resolve(true))
+      try checked(alternativeRead, {
+        kind: "applied",
+        result: {
+          kind: "maps_read_selected", version: 1, target: shownAlternative,
+          fields: {
+            kind: "map-route", providerId: alternative.providerId, providerRevision: "2026-11", attribution: alternative.attribution,
+            from: start, to: ferry, mode: "drive", distanceMeters: 3200, durationSeconds: alternative.durationSeconds, traffic: alternative.traffic,
+          },
+        },
+      })
+
+      try sent({ type: "startGuidance" })
+      try until((s) => s.trip.guidance === "Going" && s.trip.service === "Running")
+      try Queue.offer(phone.fixes, { kind: "started" })
+      try sent({ type: "agentReroute", precise: true, ageMs: 0, accuracy: 8 })
+      const rerouted = try until((s) => s.trip.route !== explicit.trip.route && s.trip.plan.status === "Loaded")
+      const liveAgain = try mapsSelected()
+      if (liveAgain === undefined) return try Effect.die("Maps shows no reroute destination to the agent")
+      const rerouteRead = try mapsReadSelected({ type: "maps_read_selected", target: liveAgain }, () => Promise.resolve(true))
+      const privateReroute = try mapsReadSelected({ type: "maps_read_selected", target: { ...liveAgain, kind: "map-route" } }, () => Promise.resolve(true))
+      try checked([rerouted.trip.origin, liveAgain.kind, rerouteRead, privateReroute],
+        ["SomePlace", "map-place", { ...liveDestination, result: { ...liveDestination.result, target: liveAgain } }, { kind: "refused", code: NOT_DISPATCHED }])
+      try Queue.offer(phone.fixes, { kind: "fix", lat: 37_795_500, lng: -122_393_700, accuracy: 8, precise: true, taken: try Clock.currentTimeMillis })
+      const arrived = try until((s) => s.trip.guidance === "Arrived" && s.link.locator === "Nobody")
+      try sent({ type: "endGuidance" })
+      const ended = try until((s) => s.trip.guidance === "Stopped" && s.directions)
+      try eventually(() => phone.guided.includes("stop 1"))
+      try checked(
+        [arrived.trip.journey, ended.trip.route === rerouted.trip.route, phone.guided.filter((line) => line.startsWith("start") || line.startsWith("stop"))],
+        [1, true, ["start 1: Navigating to Ferry Building", "stop 1"]],
+      )
+
+      try sent({ type: "goBack" })
+      try until((s) => !s.directions && s.place === ferryPlace)
+      try sent({ type: "namePlace", name: "Ferry" })
+      const saved = try until((s) => s.saved.length === 3 && s.notice === "PlaceSaved")
+      const kept = try Effect.orDie(kv.get("maps/saved"))
+      try checked(
+        [saved.saved.map((s) => s.name), kept?.includes("Ferry Building"), kept?.includes("415"), kept?.includes("ferrybuilding")],
+        [["Home", "Library", "Ferry"], true, false, false],
+      )
+
+      try sent({ type: "startRenaming" })
+      try sent({ type: "namePlace", name: "\u{1F6A2}".repeat(301) })
+      const tooLong = try until((s) => s.notice === "NotKept")
+      try checked([tooLong.keepable, try Effect.orDie(kv.get("maps/saved"))], [true, kept])
+    }
+  }
+})
+
+it.live(`Connect through my cloud account: a wait Cloud names holds the coverage read, a signed-out phone reads nothing, a map without credits is not drawn, and a drawn map is credited for the view in place (spec/maps/screen/index.md, "Story: Connect through my cloud account"; spec/maps/screen/credits.md, "Story: See the map for what I am looking at"; spec/maps/screen/credits.md, "Only the answer to the latest copyright request, for the view in place, is shown, and a failed one never breaks the map"; spec/maps/screen/connection.md, "A wait Cloud names holds every Maps request back until it ends: a rate limit for at most a day, a spent allowance for at most 400 days, and any other wait one minute"; spec/maps/screen/connection.md, "Signing in, out or to another account retires the provider and reads the new account's coverage"; spec/maps/screen/index.md, "Cloud's wait holds the screen's requests until it ends, and its end lets them go again")`, effect () => {
+  const held = try phoneOf()
+  const limited: Replies = (path) => (path === "/api/v1/maps/capabilities" ? { status: 429, body: { error: "rate_limited" }, headers: { "retry-after": "1" } } : undefined)
+  provide running(held, limited) {
+    try SubscriptionRef.set(held.shown, true)
+    const holding = try until((s) => MapsConnection.holding(s.link) && s.link.coverage.status === "Failed")
+    const released = try until((s) => !MapsConnection.holding(s.link))
+    try checked([holding.link.wait, holding.link.account, released.link.holds, asks(held, "/api/v1/maps/capabilities")], ["RateLimited", 1, 1, 1])
+  }
+
+  const signedOut = try phoneOf()
+  provide running(signedOut, (path) => (path === "/api/v1/user" ? { status: 401, body: { error: "authentication_required" } } : undefined)) {
+    try SubscriptionRef.set(signedOut.shown, true)
+    const out = try until((s) => s.link.known)
+    try checked([out.link.account, out.link.provider, asks(signedOut, "/api/v1/maps/capabilities")], [0, 0, 0])
+  }
+
+  const unpaid = try phoneOf()
+  const noCredits: Replies = (path) =>
+    path === "/api/v1/maps/capabilities" ? ok(tiled) : path.startsWith("/api/v1/maps/tiles/") ? { status: 402, body: { error: "insufficient_credits" } } : undefined
+  provide running(unpaid, noCredits) {
+    try SubscriptionRef.set(unpaid.shown, true)
+    const answered = try until((s) => s.link.coverage.status === "Loaded")
+    try checked([answered.link.provider, (try Atlas).snapshot().insufficientCredits, asks(unpaid, "/api/v1/maps/tiles/0/0/0")], [0, true, 1])
+  }
+
+  const drawn = try phoneOf()
+  const tiles: Replies = (path) =>
+    path === "/api/v1/maps/capabilities" ? ok(tiled)
+      : path.startsWith("/api/v1/maps/tiles/") && path !== "/api/v1/maps/tiles/viewport" ? ok({ tile: path })
+      : path === "/api/v1/maps/tiles/viewport" ? ok({ providerId: provider, copyright: "Map data OpenStreetMap contributors" })
+      : undefined
+  provide running(drawn, tiles) {
+    try SubscriptionRef.set(drawn.shown, true)
+    const cloudMap = try until((s) => s.link.provider !== 0 && s.link.basemap === "Cloud")
+    try sent({ type: "reportMap", plane: cloudMap.link.plane, ok: true })
+    const credits = try MapsCredits.Machine
+    try (Stream.runHead(Stream.filter(credits.changes, (c) => c.drawn && c.raster)) |> Effect.timeout(%, "3 seconds") |> Effect.orDie(%))
+    const cached = try Effect.orDie(mapTile(0, 0, 0, new AbortController().signal))
+    const fetched = try Effect.orDie(mapTile(1, 1, 0, new AbortController().signal))
+    try cameraSettled({ zoom: 12, north: 37.8, south: 37.7, east: -122.3, west: -122.5 })
+    const credited = try (Stream.runHead(Stream.filter(credits.changes, (c) => c.copyrightShown)) |> Effect.timeout(%, "3 seconds") |> Effect.orDie(%))
+    try checked(
+      [cached.length > 0, fetched.length > 0, asks(drawn, "/api/v1/maps/tiles/0/0/0"), asks(drawn, "/api/v1/maps/tiles/1/1/0"), Option.map(credited, (c) => c.copyright)],
+      [true, true, 1, 1, Option.some("Map data OpenStreetMap contributors")],
+    )
+  }
+})
+
+it.live(`Keep guiding away from Maps on a route the agent proposed, then come from a Calendar event, with a saved list that cannot be read (spec/maps/screen/index.md, "Story: Keep guiding away from Maps"; spec/maps/screen/index.md, "Story: Come from a Calendar event"; spec/maps/screen/index.md, "The agent may propose a route to a place from coordinates, another place or the phone, which is put to the owner when it arrives"; spec/maps/screen/index.md, "The agent may reroute the guidance the owner started, from a fix that can guide when the reroute is sent, or stop it"; spec/maps/screen/index.md, "Arriving with Maps away is told once on the phone"; spec/maps/screen/index.md, "Android confirms or loses the service of this journey"; spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A saved list that cannot be read is never written over, and a change is told only once it reads back")`, effect () => {
+  const phone = try phoneOf()
+  provide phoneLayer(phone, () => undefined) {
+    const kv = try KeyValueStore.KeyValueStore
+    try Effect.orDie(kv.set("maps/saved", "not a list"))
+    provide mapsScreenRunning {
+      try until((s) => !s.keepable)
+      try SubscriptionRef.set(phone.shown, true)
+      try until((s) => s.link.provider !== 0)
+      const relay = try mapsScreenRelay()
+      const navigation = relay.current()
+      if (navigation === undefined) return try Effect.die("Maps names no owner to the relay")
+
+      const proposed = try Effect.orDie(relay.execute(navigation, { kind: "start", request: { destination: ferryRef, travelMode: "walk" } }))
+      try fixAt(phone, start)
+      const asking = try until((s) => s.question === "StartTrip" && s.trip.plan.status === "Loaded" && s.trip.travel === "Walk")
+      try checked([proposed, asking.trip.guidance], [{ state: "awaiting-confirmation", placeName: "Ferry Building", travelMode: "walk" }, "Stopped"])
+      try sent({ type: "approve" })
+      try until((s) => s.trip.guidance === "Going" && s.trip.service === "Running")
+
+      try fixAt(phone, start)
+      const atlas = try Atlas
+      try until((s) => s.trip.guidance === "Going" && atlas.snapshot().here !== undefined)
+      const routesBefore = asks(phone, "/api/v1/maps/routes")
+      const rerouted = try Effect.orDie(relay.execute(navigation, { kind: "reroute" }))
+      try until((s) => s.trip.guidance === "Going" && !s.trip.rerouting && s.trip.plan.status === "Loaded")
+      try checked([rerouted, asks(phone, "/api/v1/maps/routes") - routesBefore], [{ state: "navigating" }, 1])
+
+      try SubscriptionRef.set(phone.shown, false)
+      try until((s) => s.trip.away && s.trip.guidance === "Going")
+      try fixAt(phone, ferry)
+      try until((s) => s.trip.guidance === "Arrived")
+      try eventually(() => phone.guided.some((line) => line.startsWith("Arrived")))
+      try checked(phone.guided.filter((line) => line.startsWith("Arrived")), ["Arrived: Arrived at Ferry Building."])
+
+      try SubscriptionRef.set(phone.shown, true)
+      try until((s) => !s.trip.away)
+      try sent({ type: "endGuidance" })
+      try until((s) => s.trip.guidance === "Stopped")
+      try sent({ type: "goBack" })
+      try SubscriptionRef.set(phone.shown, false)
+      try until((s) => s.trip.away)
+      const entered = try enteredFromEvent(7, "1 Ferry Building")
+      const fromEvent = try until((s) => s.fromEvent === 7)
+      try checked([entered, try SubscriptionRef.get(phone.shown), fromEvent.place !== 0, fromEvent.keepable, try Effect.orDie(kv.get("maps/saved"))], [true, true, true, false, "not a list"])
+
+      try until((s) => s.details.status === "Loaded")
+      try sent({ type: "openDirections" })
+      try fixAt(phone, start)
+      try until((s) => s.trip.plan.status === "Loaded")
+      try sent({ type: "startGuidance" })
+      const going = try until((s) => s.trip.guidance === "Going" && s.trip.service === "Running")
+      try Queue.offer(phone.ended, { journey: going.trip.journey, by: "notification" })
+      try until((s) => s.trip.guidance === "Stopped")
+    }
+  }
+})
+
+it.live('Use my location: the owner is told why before the device asks, and a rough fix from the network stands in when no precise one comes (spec/maps/screen/connection.md, "Story: Use my location"; spec/maps/screen/index.md, "What Android reports about location is taken at once; guidance without it ends")', effect () => {
+  const phone = try phoneOf()
+  phone.grant = "prompt"
+  provide running(phone, () => undefined) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((s) => s.link.provider !== 0)
+    try sent({ type: "useMyLocation" })
+    const explaining = try until((s) => s.explaining)
+    try sent({ type: "continueDisclosure" })
+    const located = try until((s) => s.link.location.grant === "Limited" && s.link.locator === "Nobody", "8 seconds")
+    const atlas = try Atlas
+    try eventually(() => atlas.snapshot().here !== undefined)
+    try checked([explaining.link.location.grant, phone.opened, located.missedFix, atlas.snapshot().here?.approximate], ["Unasked", ["asked for location"], false, true])
+  }
+}, 15_000)
+
+it.live('Reject an unsupported agent travel mode before planning another mode (spec/maps/screen/index.md, "Directions are asked for a way of travelling the provider offers, and another way asks again from the same start")', effect () => {
+  const phone = try phoneOf()
+  provide running(phone, () => undefined) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((state) => !state.trip.away && state.link.provider !== 0)
+    const relay = try mapsScreenRelay()
+    const resident = relay.current()
+    if (resident === undefined) return try Effect.die("Maps has no active account")
+    const delivered = try Deferred.make<Readonly<Record<string, unknown>>>()
+    let offered = false
+    effect function request(body: Readonly<Record<string, unknown>>) {
+      if (body.phase === "result") {
+        try Deferred.succeed(delivered, body)
+        return { protocol: 1, request: null }
+      }
+      if (body.phase !== "poll") return { protocol: 1, request: null }
+      if (offered) return try Effect.never
+      offered = true
+      return { protocol: 1, request: {
+        id: "43245000-1234-4234-8234-123456789012",
+        expiresAt: (try Clock.currentTimeMillis) + 10000,
+        operation: { kind: "start", request: { destination: ferryRef, travelMode: "bicycle" } },
+      } }
+    }
+    const reply = try withMapsNavigationRelay(relay, request, "fixture", Effect.orDie(Effect.timeout(Deferred.await(delivered), "3 seconds")))
+    if (reply.status !== undefined) {
+      try fixAt(phone, start)
+      try until((state) => state.trip.plan.status === "Loaded")
+    }
+    const calls = phone.asked.filter((entry) => entry.path === "/api/v1/maps/routes")
+    try checked([reply.failed, reply.status, calls.map((entry) => entry.body)], [{ code: "MAPS_UNSUPPORTED_REGION", message: "Cloud Maps does not plan bicycle routes." }, undefined, []])
+    try sent({ type: "changeAccount", account: 2 })
+    try until((state) => state.link.account === 2 && state.link.provider !== 0)
+    const retired = relay.execute(resident, { kind: "select", place: ferryRef }) catch (failure) => failure.code
+    try checked([retired, (try (try MapsScreen.Machine).get()).place], ["MAPS_PROVIDER_CHANGED", 0])
+  }
+})
+
+it.live('Keep the Google source on a relayed Cloud card (spec/maps/screen/connection.md, "Story: Serve Maps through my cloud account")', effect () => {
+  const phone = try phoneOf()
+  const googleCoverage = { ...coverage, providerId: "eliza-cloud-google", sources: { ...coverage.sources, data: "Google Maps" } }
+  provide running(phone, (path) => path === "/api/v1/maps/capabilities" ? ok(googleCoverage)
+    : path === "/api/v1/maps/places/details" ? { status: 404, body: { error: "not_found" } } : undefined) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((state) => !state.trip.away && state.link.google)
+    const relay = try mapsScreenRelay()
+    const resident = relay.current()
+    if (resident === undefined) return try Effect.die("Maps has no active account")
+    const selected = try Effect.orDie(relay.execute(resident, { kind: "select", place: { ...ferryRef, provider: "eliza-cloud" } }))
+    const shown = try (try MapsScreen.Machine).get()
+    const spot = (try Atlas).spot(shown.place)
+    try checked([selected.state, spot?.providerId, spot?.google], ["selected", "eliza-cloud-google", true])
+  }
+})
+
+it.live('Plans an immediate phone fix exactly once in the agent-selected mode (spec/maps/screen/index.md, "Directions are asked for a way of travelling the provider offers, and another way asks again from the same start")', effect () => {
+  const phone = try phoneOf()
+  provide running(phone, () => undefined) {
+    try SubscriptionRef.set(phone.shown, true)
+    try until((state) => !state.trip.away && state.link.provider !== 0 && state.link.location.grant === "Granted")
+    const screen = try MapsScreen.Machine
+    const routes = "/api/v1/maps/routes"
+    const relay = try Effect.provideService(mapsScreenRelay(), MapsScreen.Machine, {
+      ...screen,
+      send: (event, current) => Effect.tap(screen.send(event, current), () => event.type === "proposeRoute"
+        ? Effect.andThen(fixAt(phone, start), eventually(() => asks(phone, routes) > 0))
+        : Effect.void),
+    })
+    const owner = relay.current()
+    if (owner === undefined) return try Effect.die("Maps has no active account")
+    const receipt = try Effect.exit(relay.execute(owner, { kind: "start", request: { destination: ferryRef, travelMode: "walk" } }))
+    try until((state) => state.trip.plan.status === "Loaded")
+    const modes = phone.asked.filter((entry) => entry.path === "/api/v1/maps/routes").map((entry) => {
+      const body = entry.body
+      return typeof body === "object" && body !== null && "mode" in body ? body.mode : undefined
+    })
+    try checked([receipt._tag, modes], ["Success", ["walk"]])
+  }
+})
+
+it.live(`Opens the Calendar destination and a conversation map card after a cold Maps account connects (spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone's map once Maps is on screen, never over navigation")`, effect () => {
+  const phone = try phoneOf()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const user = "/api/v1/user"
+  const coverage = "/api/v1/maps/capabilities"
+  const geocoding = "/api/v1/maps/geocode"
+  provide running(phone, (path) => path === user ? { ...ok({ success: true, data: owner }), wait: promise } : undefined) {
+    const entering = fork enteredFromEvent(17, "Ferry Building")
+    try eventually(() => asks(phone, user) === 1)
+    try Effect.sleep("100 millis")
+    const beforeAccount = asks(phone, geocoding)
+    try sync(() => resolve())
+    const opened = try Fiber.join(entering)
+    const state = try until((s) => s.link.provider !== 0)
+    const reads = phone.asked.filter((call) => [user, coverage, geocoding].includes(call.path)).map((call) => call.path)
+    try checked([beforeAccount, opened, state.fromEvent, (try Atlas).spot(state.place)?.name, reads],
+      [0, true, 17, "Ferry Building", [user, coverage, geocoding]])
+  }
+  const fromChat = try phoneOf()
+  const pendingAccount = Promise.withResolvers<void>()
+  const card = { ...ferryRef, ...ferry, provider: "eliza-cloud" }
+  provide running(fromChat, (path) => path === user ? { ...ok({ success: true, data: owner }), wait: pendingAccount.promise } : undefined) {
+    const opening = fork openedFromChat(card)
+    try eventually(() => asks(fromChat, user) === 1)
+    const beforeAccount = try until((state) => !state.trip.away)
+    const prematurelyOpened = try Effect.timeoutOption(Fiber.join(opening), "100 millis")
+    try sync(() => pendingAccount.resolve())
+    const opened = try Effect.orDie(Effect.timeout(Fiber.join(opening), "3 seconds"))
+    const state = try (try MapsScreen.Machine).get()
+    const spot = (try Atlas).spot(state.place)
+    try checked([beforeAccount.place, Option.isNone(prematurelyOpened), opened, spot?.name, spot?.providerId, asks(fromChat, geocoding)],
+      [0, true, true, "Ferry Building", provider, 0])
+  }
+})
+
+it.live(`Skips or retires a Calendar lookup and leaves coordinate cards usable when Maps cannot use its account (spec/maps/screen/connection.md, "Signing in, out or to another account retires the provider and reads the new account's coverage"; spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone's map once Maps is on screen, never over navigation")`, effect () => {
+  const user = "/api/v1/user"
+  const coverage = "/api/v1/maps/capabilities"
+  const geocoding = "/api/v1/maps/geocode"
+  const unavailable = try phoneOf()
+  provide running(unavailable, (path) => path === coverage ? { status: 503, body: { error: "unavailable" } } : undefined) {
+    try checked([try enteredFromEvent(17, "Ferry Building"), asks(unavailable, geocoding)], [false, 0])
+  }
+  const closed = try phoneOf()
+  provide running(closed, (path) => path === user ? { status: 503, body: { error: "unavailable" } } : undefined) {
+    const entering = fork enteredFromEvent(17, "Ferry Building")
+    try eventually(() => asks(closed, user) > 0)
+    try SubscriptionRef.set(closed.shown, false)
+    try checked([try Effect.orDie(Effect.timeout(Fiber.join(entering), "3 seconds")), asks(closed, geocoding)], [false, 0])
+  }
+  for (const reason of ["account", "screen"]) {
+    const phone = try phoneOf()
+    provide running(phone, (path) => path === geocoding ? { status: 200, body: {}, hangs: true } : undefined) {
+      const entering = fork enteredFromEvent(17, "Ferry Building")
+      try eventually(() => asks(phone, geocoding) === 1)
+      if (reason === "account") try sent({ type: "changeAccount", account: 2 })
+      else try SubscriptionRef.set(phone.shown, false)
+      const result = try Effect.orDie(Effect.timeout(Fiber.join(entering), "3 seconds"))
+      try eventually(() => asks(phone, `aborted ${geocoding}`) === 1)
+      const state = try (try MapsScreen.Machine).get()
+      try checked([result, asks(phone, geocoding), state.fromEvent, state.place], [false, 1, 0, 0])
+    }
+  }
+  const offline = try phoneOf()
+  provide running(offline, (path) => path === user ? { status: 200, body: {}, hangs: true } : undefined), TestClock.layer() {
+    const card = { ...ferryRef, ...ferry }
+    const waiting = fork openedFromChat(card)
+    try TestClock.withLive(eventually(() => asks(offline, user) === 1))
+    try TestClock.adjust("15 seconds")
+    const refused = try TestClock.withLive(Effect.orDie(Effect.timeout(Fiber.join(waiting), "3 seconds")))
+    const screen = try MapsScreen.Machine
+    const before = try screen.get()
+    const coordinatesOpened = try openedFromChat({ ...card, provider: "coordinates" })
+    const place = (try screen.get()).place
+    const spot = (try Atlas).spot(place)
+    try checked([refused, before.place, coordinatesOpened, spot?.name, spot?.providerId, offline.asked.map((call) => call.path)],
+      [false, 0, true, "Ferry Building", "coordinates", [user]])
+  }
+})

@@ -15,6 +15,9 @@ import android.util.SparseArray;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import androidx.webkit.Navigation;
+import androidx.webkit.NavigationListener;
+import androidx.webkit.Page;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebStorageCompat;
 import androidx.webkit.WebViewCompat;
@@ -191,7 +194,26 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  /** Kept separate from dispatch so resolver changes cannot bypass page/owner checks. */
  private java.util.function.Function<Intent,java.util.List<android.content.pm.ResolveInfo>> externalBrowserResolver =
   intent->getContext().getPackageManager().queryIntentActivities(intent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY|android.content.pm.PackageManager.GET_RESOLVED_FILTER);
- private static class Tab { BrowserReadingWorld readingWorld; BrowserBlobCapture capture; String findQuery; /** Latest main-frame request or redirect target (any thread). */ volatile String pendingMain; /** Origin of a submitted HTTP sign-in whose result is pending; Save waits for it. */ String authSaveOrigin; int authAttempts; boolean passkeys; String id, profile, opener, url = "", error = "", finishedUrl = "", lastCommittedUrl = ""; WebView web; OccludingSurfaceLayout frame; TextView message; /** Engine-attested login fields (null when the WebView cannot attest field origins). */ BrowserLoginFields fields; boolean priv, handedOff, loading, dead, committed, documentStarted, autofillEnabled; int httpStatus, autofillVirtualId=View.NO_ID; long navigation; Runnable timeout; }
+ private static class Tab {
+  Navigation engineNavigation;
+  EngineDocument engineDocument;
+  HistoryMove historyMove;
+  BrowserReadingWorld readingWorld; BrowserBlobCapture capture; ActiveFind find; /** Latest main-frame request or redirect target (any thread). */ volatile String pendingMain; /** Origin of a submitted HTTP sign-in whose result is pending; Save waits for it. */ String authSaveOrigin; int authAttempts; boolean passkeys; String id, profile, opener, url = "", error = "", finishedUrl = "", lastCommittedUrl = ""; WebView web; OccludingSurfaceLayout frame; TextView message; /** Engine-attested login fields (null when the WebView cannot attest field origins). */ BrowserLoginFields fields; boolean priv, handedOff, loading, dead, committed, documentStarted, autofillEnabled; int httpStatus, autofillVirtualId=View.NO_ID; long navigation, loadStartNavigation; Runnable timeout;
+ }
+
+ private static final class EngineDocument {
+  final Page page;
+  final long navigation;
+  String url;
+  boolean awaitingPaint;
+  EngineDocument(Page page,long navigation,String url){this.page=page;this.navigation=navigation;this.url=url;}
+ }
+
+ private record HistoryMove(EngineDocument from,long navigation,boolean back) {
+  boolean matches(Navigation move) {
+   return !move.wasInitiatedByPage() && (back ? move.isBack() : move.isForward());
+  }
+ }
  /** Credentials stay in the framework/provider and the remote document. No bridge API
   * reads fields or replaces Chromium's frame-specific webDomain metadata. The only addition
   * is the committed top-level origin, which the password provider requires to equal the
@@ -299,6 +321,9 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  private void loading(Tab t) { loading(t,false,false); }
  private void loading(Tab t,boolean startedCallback) { loading(t,startedCallback,false); }
  private void loading(Tab t,boolean startedCallback,boolean keepReading) {
+  if(!startedCallback)t.engineNavigation=null;
+  t.engineDocument=null;
+  t.historyMove=null;
   if(reading!=null)reading.cancelFor(t.id);
   if(startedCallback&&t.autofillEnabled&&!paused&&Objects.equals(presentedId,t.id))commitAutofill(t);
   else disableAutofill(t);
@@ -310,13 +335,18 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if(fullscreenTab==t)exitFullscreen(true);
   if(!startedCallback)t.authAttempts=0;
   if(t.readingWorld!=null&&!startedCallback&&!keepReading)t.readingWorld.invalidate();
-  t.navigation++;if(fileTab==t)cancelFile();
+  t.navigation++;
+  if(!startedCallback||!t.loading)t.loadStartNavigation=t.navigation;
+  if(fileTab==t)cancelFile();
   clearTimeout(t); t.loading=true; t.committed=false; t.documentStarted=startedCallback; t.error=""; t.httpStatus=0; t.finishedUrl="";
   t.web.setVisibility(View.INVISIBLE); t.message.setText("Loading website…"); t.message.setVisibility(View.VISIBLE);
   t.timeout=()->{if(t.loading&&!t.dead)fail(t,"This page is taking too long. Check your connection, then reload from the menu.");};
   navigationHandler.postDelayed(t.timeout,30000);
  }
  private void dispose(Tab t) {
+  t.engineNavigation=null;
+  t.engineDocument=null;
+  t.historyMove=null;
   if(t.readingWorld!=null)t.readingWorld.close();
   if(t.capture!=null)t.capture.close();
   if(reading!=null)reading.cancelFor(t.id);
@@ -364,6 +394,81 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  private void fail(Tab t, String message) { finishAuthSave(t,null); disableAutofill(t); clearTimeout(t); t.error = message; t.loading = false; t.committed = false; t.web.stopLoading(); t.web.setVisibility(View.INVISIBLE); t.message.setText(message); t.message.setVisibility(View.VISIBLE); emit(t); }
  private JSObject state(Tab t) { JSObject s = new JSObject(); s.put("session", session); s.put("id", t.id); s.put("sequence", ++sequence); s.put("navigation", String.valueOf(t.navigation)); s.put("url", t.url); s.put("title", t.dead ? "" : t.web.getTitle()); s.put("loading", t.loading); s.put("committed", t.committed); s.put("httpStatus", t.httpStatus); s.put("progress", t.dead ? 0 : t.web.getProgress()); s.put("canBack", !t.dead && t.web.canGoBack()); s.put("canForward", !t.dead && t.web.canGoForward()); s.put("error", t.error); s.put("private", t.priv); return s; }
  private void emit(Tab t) { if (tabs.get(t.id) == t) notifyListeners("stateChanged", state(t)); }
+
+ private boolean liveDocumentTab(Tab t) { return !destroyed && !t.dead && tabs.get(t.id) == t; }
+
+ private void commitVisible(Tab t,String url) {
+  if (!liveDocumentTab(t) || !t.error.isEmpty() || !url.equals(t.web.getUrl())) return;
+  if (WebViewCompat.getWebViewRenderProcess(t.web) == null) { fail(t,"Isolated browser renderer is unavailable."); return; }
+  clearTimeout(t); t.lastCommittedUrl=url; t.committed=true; t.loading=!(url.equals(t.finishedUrl) || t.web.getProgress()==100); t.url=url;
+  t.message.setVisibility(View.GONE); t.web.setVisibility(View.VISIBLE); finishAuthSave(t,url); syncAutofill(t); emit(t);
+ }
+
+ private void paintDocument(Tab t,EngineDocument document) {
+  if (document.awaitingPaint) return;
+  document.awaitingPaint=true;
+  WebViewCompat.postVisualStateCallback(t.web,document.navigation,new WebViewCompat.VisualStateCallback() {
+   @Override public void onComplete(long revision) {
+    document.awaitingPaint=false;
+    if (t.engineDocument==document && t.navigation==revision && !t.committed) commitVisible(t,document.url);
+   }
+  });
+ }
+
+ // spec/browser/screen/address.md, "A page that replaces its own address at its own origin, without loading another document, is still the same load"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"
+ private void completedNavigation(Tab t,Navigation navigation) {
+  if (!liveDocumentTab(t) || !navigation.didCommit() || navigation.didCommitErrorPage() || !t.error.isEmpty()) return;
+  Page page=navigation.getPage();
+  String url=navigation.getUrl();
+  if (page==null || !safe(url)) return;
+  if (!navigation.isSameDocument()) {
+   if (navigation.equals(t.engineNavigation) && t.documentStarted) {
+    t.engineNavigation=null;
+    t.engineDocument=new EngineDocument(page,t.navigation,url);
+   }
+   return;
+  }
+  HistoryMove history=t.historyMove;
+  if (history!=null) {
+   if (!navigation.equals(t.engineNavigation)) return;
+   t.historyMove=null;
+   t.engineNavigation=null;
+   if (history.navigation()!=t.navigation || !history.from().page.equals(page) || !url.equals(t.web.getUrl())
+       || !BrowserWebOrigin.sameOrigin(history.from().url,url)) return;
+   EngineDocument moved=new EngineDocument(page,t.navigation,url);
+   t.engineDocument=moved;
+   t.finishedUrl=url;
+   t.url=url;
+   paintDocument(t,moved);
+   return;
+  }
+  EngineDocument document=t.engineDocument;
+  if (document==null || document.navigation!=t.navigation || !document.page.equals(page)
+      || !url.equals(t.web.getUrl()) || !BrowserWebOrigin.sameOrigin(document.url,url) || document.url.equals(url)) return;
+  document.url=url;
+  t.url=url;
+  if (!t.committed) { paintDocument(t,document); return; }
+  t.lastCommittedUrl=url;
+  notifyListeners("stateChanged",state(t).put("sameDocument",true));
+ }
+
+ private void observeDocumentNavigation(Tab t) {
+  if (!WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)
+      || !WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)) return;
+  WebViewCompat.addNavigationListener(t.web,new NavigationListener() {
+   @Override public void onNavigationStarted(Navigation navigation) {
+    if (!liveDocumentTab(t)) return;
+    if (!navigation.isSameDocument()) {
+     t.engineNavigation=navigation;
+     t.engineDocument=null;
+     t.historyMove=null;
+    } else if (t.historyMove!=null && t.historyMove.matches(navigation)) {
+     t.engineNavigation=navigation;
+    }
+   }
+   @Override public void onNavigationCompleted(Navigation navigation) { completedNavigation(t,navigation); }
+  });
+ }
  /**
   * Capacitor can deliver a call the page made just before the activity was destroyed after
   * handleOnDestroy. Nothing may then create a WebView or show a dialog on the dead activity (a
@@ -430,11 +535,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
     }
     @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { if (r.isForMainFrame()) t.pendingMain=r.getUrl().toString(); if (r.isForMainFrame() && !safe(r.getUrl().toString())) return new WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0])); return null; }
     @Override public void onPageStarted(WebView v, String url, Bitmap icon) { if (!safe(url)) { fail(t,"This address type is not supported."); return; } t.url=url; if(t.readingWorld!=null)t.readingWorld.pageStarted(url); loading(t,true); emit(t); }
-    @Override public void onPageCommitVisible(WebView v, String url) {
-     if (!t.error.isEmpty() || !url.equals(v.getUrl())) return;
-     if (WebViewCompat.getWebViewRenderProcess(v) == null) { fail(t,"Isolated browser renderer is unavailable."); return; }
-     clearTimeout(t); t.lastCommittedUrl=url; t.committed=true; t.loading=!(url.equals(t.finishedUrl) || v.getProgress()==100); t.url=url; t.message.setVisibility(View.GONE); t.web.setVisibility(View.VISIBLE); finishAuthSave(t,url); syncAutofill(t); emit(t);
-    }
+    @Override public void onPageCommitVisible(WebView v, String url) { commitVisible(t,url); }
     @Override public void onPageFinished(WebView v, String url) { if (!t.error.isEmpty() || !safe(url) || !url.equals(t.url)) return; t.finishedUrl=url; if(t.committed) { clearTimeout(t); t.loading=false; syncAutofill(t); emit(t); } }
     @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler handler, String host, String realm) { httpAuth(t,handler,host,realm); }
     @Override public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError error) { handler.cancel(); fail(t,"Secure connection failed. The certificate was not accepted."); }
@@ -444,8 +545,9 @@ public abstract class BrowserTabHostPlugin extends Plugin {
      // retry links and traffic challenges. Transport/TLS failures remain fatal.
      if (r.isForMainFrame()) { t.httpStatus=response.getStatusCode(); emit(t); }
     }
-    @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) { finishAuthSave(t,null); if(t.readingWorld!=null)t.readingWorld.close(); if(reading!=null)reading.cancelFor(t.id);disableAutofill(t); if(t.fields!=null)t.fields.close(); clearTimeout(t); t.dead=true; if(siteDialogTab==t)dismissSiteDialogs(); if(fullscreenTab==t)exitFullscreen(true); t.loading=false; t.committed=false; t.error="Browser renderer stopped. Close this tab and open a new one."; t.frame.removeView(v); v.destroy(); t.message.setText(t.error); t.message.setVisibility(View.VISIBLE); JSObject event=new JSObject(); event.put("session",session); event.put("id",t.id); event.put("sequence",++sequence); event.put("error",t.error); event.put("loading",false); notifyListeners("stateChanged",event); return true; }
+    @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) { finishAuthSave(t,null); if(t.readingWorld!=null)t.readingWorld.close(); if(reading!=null)reading.cancelFor(t.id);disableAutofill(t); if(t.fields!=null)t.fields.close(); clearTimeout(t); t.dead=true; if(siteDialogTab==t)dismissSiteDialogs(); if(fullscreenTab==t)exitFullscreen(true); t.loading=false; t.committed=false; t.error="Browser renderer stopped. Close this tab and open a new one."; t.frame.removeView(v); v.destroy(); t.message.setText(t.error); t.message.setVisibility(View.VISIBLE); JSObject event=new JSObject(); event.put("session",session); event.put("id",t.id); event.put("sequence",++sequence); event.put("navigation",String.valueOf(t.navigation)); event.put("error",t.error); event.put("loading",false); notifyListeners("stateChanged",event); return true; }
    });
+   observeDocumentNavigation(t);
    t.web.setWebChromeClient(new WebChromeClient() {
     @Override public void onProgressChanged(WebView v,int p) { if(p==100 && t.committed && t.error.isEmpty()) t.loading=false; syncAutofill(t); emit(t); }
     @Override public void onReceivedTitle(WebView v,String title) { emit(t); }
@@ -747,14 +849,17 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if(t!=null){JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("active",false);notifyListeners("fullscreen",event);}
  }
  // ---- Find in page -----------------------------------------------------------------
+ private record ActiveFind(String navigation, Long ticket) {}
  private void findResult(Tab t,int ordinal,int count,boolean done){
-  if(t.findQuery==null||tabs.get(t.id)!=t)return;
-  JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("navigation",String.valueOf(t.navigation));
+  ActiveFind find=t.find;
+  if(find==null||tabs.get(t.id)!=t)return;
+  JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("navigation",find.navigation());
+  if(find.ticket()!=null)event.put("ticket",find.ticket());
   event.put("index",count==0?0:ordinal+1);event.put("count",count);event.put("done",done);notifyListeners("findResult",event);
  }
  /** Navigation, tab change and close clear the highlights and tell the renderer. */
  private void clearFind(Tab t){
-  if(t.findQuery==null)return;t.findQuery=null;
+  if(t.find==null)return;t.find=null;
   if(!t.dead)t.web.clearMatches();
   if(tabs.get(t.id)!=t)return;
   JSObject event=new JSObject();event.put("session",session);event.put("id",t.id);event.put("cleared",true);event.put("index",0);event.put("count",0);event.put("done",true);notifyListeners("findResult",event);
@@ -763,11 +868,19 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   String query=call.getString("query","");
   if(!BrowserTabHostConfig.validFindQuery(query))throw new IllegalArgumentException();
   // An emptied search box removes the highlights but keeps the find bar open.
-  if(query.isEmpty()){if(t.findQuery!=null){t.findQuery=null;t.web.clearMatches();}return;}
+  if(query.isEmpty()){if(t.find!=null){t.find=null;t.web.clearMatches();}return;}
   if(!t.committed||!t.error.isEmpty())throw new IllegalStateException();
-  t.findQuery=query;t.web.findAllAsync(query);
+  String navigation=String.valueOf(t.navigation);
+  Object rawTicket=call.getData().opt("ticket");
+  Long ticket=null;
+  if(rawTicket!=null){
+   if(!(rawTicket instanceof Number number)||number.doubleValue()!=number.longValue()||
+      number.longValue()<=0||number.longValue()>9_007_199_254_740_991L||!navigation.equals(call.getString("navigation")))throw new IllegalArgumentException();
+   ticket=number.longValue();
+  }
+  t.find=new ActiveFind(navigation,ticket);t.web.findAllAsync(query);
  }); }
- @PluginMethod public void findNext(PluginCall call) { run(call,t->{ if(t.findQuery!=null)t.web.findNext(!Boolean.FALSE.equals(call.getBoolean("forward",true))); }); }
+ @PluginMethod public void findNext(PluginCall call) { run(call,t->{ if(t.find!=null)t.web.findNext(!Boolean.FALSE.equals(call.getBoolean("forward",true))); }); }
  @PluginMethod public void clearFind(PluginCall call) { run(call,this::clearFind); }
  /** Once per install, when the first tab opens: say plainly that passkeys are unsupported and
   * what to use instead. Informational only; it does not detect a passkey sign-in. */
@@ -840,7 +953,28 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  /** Close a pop-up after its callback returns; a WebView is not destroyed inside its own callback. */
  private void closePopup(Tab t){navigationHandler.post(()->{if(tabs.get(t.id)!=t)return;tabs.remove(t.id);dispose(t);tabClosed(t.id);});}
  @PluginMethod public void navigate(PluginCall call) { String url=call.getString("url"); if (url==null || !safe(url)) { call.reject("Enter an HTTP or HTTPS address without credentials"); return; } run(call,t -> { t.url=url; loading(t); emit(t); if(t.readingWorld!=null)t.readingWorld.prepare(url); t.web.loadUrl(url); }); }
- @PluginMethod public void command(PluginCall call) { run(call,t -> { String expected=call.getString("navigation");if(expected!=null&&(paused||!getActivity().hasWindowFocus()||siteDialog!=null||!expected.equals(String.valueOf(t.navigation))))throw new IllegalStateException("Browser foreground or document changed"); String op=call.getString("command"); if ("back".equals(op)) { if(t.web.canGoBack()){loading(t,false,true);if(t.readingWorld!=null)t.readingWorld.prepareHistory(-1);t.web.goBack();} } else if ("forward".equals(op)) { if(t.web.canGoForward()){loading(t,false,true);if(t.readingWorld!=null)t.readingWorld.prepareHistory(1);t.web.goForward();} } else if ("reload".equals(op)) {loading(t);if(t.readingWorld!=null)t.readingWorld.prepare(t.web.getUrl());t.web.reload();} else if ("stop".equals(op)) { clearTimeout(t); if(!t.committed)fail(t,"Loading stopped. Reload from the menu to try again."); else {t.web.stopLoading();t.loading=false;syncAutofill(t);} } else throw new IllegalArgumentException(); emit(t); }); }
+ // spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"
+ private boolean withinLoadingNavigation(Tab tab,String expected) {
+  if(!tab.loading)return false;
+  try{
+   long nav=Long.parseLong(expected);
+   return nav>=tab.loadStartNavigation&&nav<=tab.navigation&&expected.equals(String.valueOf(nav));
+  }catch(NumberFormatException invalid){return false;}
+ }
+ private void moveHistory(Tab t,boolean back) {
+  if (back ? !t.web.canGoBack() : !t.web.canGoForward()) return;
+  EngineDocument shown=t.committed && !t.loading ? t.engineDocument : null;
+  loading(t,false,true);
+  if (shown!=null) t.historyMove=new HistoryMove(shown,t.navigation,back);
+  if (t.readingWorld!=null) t.readingWorld.prepareHistory(back ? -1 : 1);
+  if (back) t.web.goBack(); else t.web.goForward();
+ }
+
+ @PluginMethod public void command(PluginCall call) { run(call,t -> {
+  String op=call.getString("command"),expected=call.getString("navigation");
+  if(expected!=null&&(paused||!getActivity().hasWindowFocus()||siteDialog!=null||
+   (!expected.equals(String.valueOf(t.navigation))&&!("stop".equals(op)&&withinLoadingNavigation(t,expected)))))
+   throw new IllegalStateException("Browser foreground or document changed"); if ("back".equals(op)) moveHistory(t,true); else if ("forward".equals(op)) moveHistory(t,false); else if ("reload".equals(op)) {loading(t);if(t.readingWorld!=null)t.readingWorld.prepare(t.web.getUrl());t.web.reload();} else if ("stop".equals(op)) { clearTimeout(t); if(!t.committed)fail(t,"Loading stopped. Reload from the menu to try again."); else {t.web.stopLoading();t.loading=false;syncAutofill(t);} } else throw new IllegalArgumentException(); emit(t); }); }
  private BelowHostInputRouter tabInputRouter;
  /** Below-host tabs use the same gesture router as BrowserSurfacePlugin. */
  private BelowHostInputRouter ensureTabInputRouter() {
@@ -957,6 +1091,15 @@ public abstract class BrowserTabHostPlugin extends Plugin {
    org.json.JSONObject state=new org.json.JSONObject();
    state.put("history",call.getArray("history",new JSArray()));state.put("tabs",call.getArray("tabs",new JSArray()));state.put("cur",call.getString("cur",""));
    JSObject visitTimes=call.getObject("visitTimes");if(visitTimes!=null)state.put("visitTimes",visitTimes);
+   if(call.getData().has("normalTabsV1")){
+    org.json.JSONObject membership=call.getData().getJSONObject("normalTabsV1");
+    org.json.JSONArray members=membership.getJSONArray("members");
+    for(int i=0;i<members.length();i++){
+     Tab tab=tabs.get("tab"+members.getLong(i));
+     if(tab!=null&&tab.priv)throw new IllegalArgumentException("Private Browser tab in saved membership");
+    }
+    state.put("normalTabsV1",membership);
+   }
    call.resolve(JSObject.fromJSONObject(sessionStore.write(state)));
   }catch(Exception unavailable){call.reject("Tabs and history could not be saved.");}
  }); }
@@ -968,25 +1111,42 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if(clearing){call.reject("Browsing data is already being cleared.");return;}
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)||!WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)){call.reject("This Android WebView cannot clear browser data. Update Android System WebView.");return;}
   clearing=true;JSArray closed=new JSArray();
-  for(Tab tab:new ArrayList<>(tabs.values()))if(!tab.priv){tabs.remove(tab.id);dispose(tab);closed.put(tab.id);tabClosed(tab.id);}
-  try{sessionStore.clear();sessionStore.clearPermissions();downloads.clearHistory();}catch(Exception unavailable){clearing=false;call.reject("Browsing history could not be cleared.");return;}
+  boolean sessionDeleted=false;
+  try{
+   for(Tab tab:new ArrayList<>(tabs.values()))if(!tab.priv){
+    tabs.remove(tab.id);closed.put(tab.id);
+    try{dispose(tab);}finally{tabClosed(tab.id);}
+   }
+   sessionStore.clear();sessionDeleted=true;
+   sessionStore.clearPermissions();downloads.clearHistory();
+  }catch(Exception unavailable){incompleteClear(call,closed,sessionDeleted,"Browsing history could not be cleared.");return;}
   // WebView.destroy posts native destruction; clear after those tasks.
-  navigationHandler.post(()->{
+  if(!navigationHandler.post(()->{
    try{
     androidx.webkit.Profile profile=ProfileStore.getInstance().getOrCreateProfile(config().persistentProfile);
     CookieManager cookies=profile.getCookieManager();
     cookies.removeAllCookies(removed->{
-     try{WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->{cookies.flush();clearing=false;JSObject result=new JSObject();result.put("closed",closed);call.resolve(result);});}
-     catch(Exception unavailable){clearing=false;call.reject("Website data could not be cleared.");}
+     try{WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->{
+      try{cookies.flush();}catch(Exception unavailable){incompleteClear(call,closed,true,"Website data could not be cleared.");return;}
+      clearing=false;JSObject result=new JSObject();result.put("closed",closed);call.resolve(result);
+     });}
+     catch(Exception unavailable){incompleteClear(call,closed,true,"Website data could not be cleared.");}
     });
-   }catch(Exception unavailable){clearing=false;call.reject("Website data could not be cleared.");}
-  });
+   }catch(Exception unavailable){incompleteClear(call,closed,true,"Website data could not be cleared.");}
+  }))incompleteClear(call,closed,true,"Website data could not be cleared.");
  }); }
+ private void incompleteClear(PluginCall call,JSArray closed,boolean sessionDeleted,String message) {
+  clearing=false;
+  JSObject evidence=new JSObject();evidence.put("closed",closed);evidence.put("sessionDeleted",sessionDeleted);
+  call.reject(message,"BROWSER_CLEAR_INCOMPLETE",null,evidence);
+ }
  /** Cookies and storage for the selected tab's site (registrable domain) only. */
  @PluginMethod public void clearSiteData(PluginCall call) { getActivity().runOnUiThread(()->{if(closed(call))return;
   if(!Objects.equals(session,call.getString("session"))){call.reject("Expired browser session");return;}
   Tab t=tabs.get(call.getString("id"));
-  if(t==null||t.dead||!safe(t.url)||!Objects.equals(call.getString("url"),t.url)){call.reject("Load a website before clearing its data.");return;}
+  if(paused||t==null||t.dead||!t.committed||t.loading||!t.error.isEmpty()||!safe(t.url)
+   ||!Objects.equals(call.getString("navigation"),String.valueOf(t.navigation))
+   ||!Objects.equals(call.getString("url"),t.url)||!Objects.equals(t.web.getUrl(),t.url)){call.reject("The page changed. Review the site again before clearing its data.");return;}
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)){call.reject("This Android WebView cannot clear site data.");return;}
   try{
    String[] site=new String[1];

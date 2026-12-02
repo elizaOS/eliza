@@ -5,6 +5,7 @@ import {
   ElizaError,
   EventType,
   ModelType,
+  MODEL_USAGE_RESULT,
   runWithStreamingContext,
   type GenerateTextResult,
   type IAgentRuntime,
@@ -137,6 +138,118 @@ function makeRuntime(
     },
   } as unknown as IAgentRuntime
 }
+
+it('Return the OpenAI token report from one workflow request and preserve an explicit cap (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings")', async () => {
+  const server = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      choices: [{ message: { content: "Done." }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 7, completion_tokens: 11, total_tokens: 18 },
+    }))
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint })
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<string | GenerateTextResult>
+    const ordinary = await handler(runtime, { prompt: "Read." })
+    const counted = await handler(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as GenerateTextResult
+    const countedRequest = server.requests[1]?.json
+    assert.deepStrictEqual([ordinary, counted.text, counted.usage, server.requests.length], [
+      "Done.", "Done.", { promptTokens: 7, completionTokens: 11, totalTokens: 18 }, 2,
+    ])
+    assert.strictEqual(countedRequest?.max_completion_tokens ?? countedRequest?.max_tokens, 37)
+    assert.isFalse("includeUsage" in (countedRequest ?? {}))
+  } finally {
+    await server.stop()
+  }
+})
+
+it('Deliver a long OpenAI stream with its terminal usage and refuse oversized retained output (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
+  const row = "X" + " ".repeat(128) + "\n"
+  const rows = 32_264
+  const completionTokens = 96_792
+  const obfuscation = "o".repeat(72 * 1024)
+  let includeToolOutput = false
+  const server = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    for (let start = 0; start < rows; start += 128) {
+      const content = row.repeat(Math.min(128, rows - start))
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }], obfuscation })}\n\n`)
+    }
+    if (includeToolOutput) {
+      const fragment = "ø".repeat(64 * 1024)
+      for (let index = 0; index < 96; index++) {
+        const input = index === 0 ? `{"text":"${fragment}` : index === 95 ? `${fragment}"}` : fragment
+        const tool = { index: 0, function: { name: index === 0 ? "record" : undefined, arguments: input } }
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [tool] }, finish_reason: null }] })}\n\n`)
+      }
+    }
+    const usage = { prompt_tokens: 7, completion_tokens: completionTokens, total_tokens: 7 + completionTokens }
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: includeToolOutput ? "tool_calls" : "stop" }], usage })}\n\n`)
+    res.end("data: [DONE]\n\n")
+  })
+  try {
+    const runtime = makeRuntime({
+      OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint, OPENAI_LARGE_MODEL: "gpt-5.5", OPENAI_FALLBACK_MODEL: "backup-model",
+    })
+    const handler = plugin.models?.[ModelType.TEXT_LARGE] as (runtime: IAgentRuntime, params: unknown) => Promise<TextStreamResult>
+    const streamed = await handler(runtime, { prompt: "Print the file.", stream: true })
+    assert.isTrue(await streamed.text === row.repeat(rows))
+    let readAfterCompletion = ""
+    for await (const delta of streamed.textStream) readAfterCompletion += delta
+    assert.isTrue(readAfterCompletion === row.repeat(rows))
+    assert.deepStrictEqual(await streamed.usage, { promptTokens: 7, completionTokens, totalTokens: 7 + completionTokens })
+    assert.strictEqual(await streamed.finishReason, "stop")
+    assert.strictEqual(server.requests.length, 1)
+    const request = server.requests[0]?.json
+    assert.deepStrictEqual([request?.model, request?.max_tokens, request?.max_completion_tokens], ["gpt-5.5", undefined, undefined])
+
+    includeToolOutput = true
+    const oversized = await handler(runtime, { prompt: "Print and record the file.", stream: true })
+    const results = await Promise.allSettled([oversized.text, oversized.usage, oversized.finishReason])
+    assert.deepStrictEqual(results.map((result) => result.status === "rejected" && result.reason instanceof OpenAiFailure
+      ? [result.reason.reason, result.reason.retryable]
+      : result.status),
+    Array.from({ length: 3 }, () => ["OpenAI exceeded the response output budget.", false]))
+    assert.strictEqual(server.requests.length, 2)
+  } finally {
+    await server.stop()
+  }
+})
+
+it('Deliver the same completion regardless of event fragmentation (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
+  const spaces = 127_900 * 128
+  const fragments = 8_000
+  const completionTokens = 127_902
+  const expected = "X" + " ".repeat(spaces) + "\n"
+  const server = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    const event = (content: string) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`
+    res.write(event("X"))
+    const fragment = event(" ")
+    for (let index = 0; index < fragments; index++) res.write(fragment)
+    const chunkSize = 128 * 1024
+    for (let start = fragments; start < spaces; start += chunkSize) {
+      res.write(event(" ".repeat(Math.min(chunkSize, spaces - start))))
+    }
+    res.write(event("\n"))
+    const usage = { prompt_tokens: 7, completion_tokens: completionTokens, total_tokens: 7 + completionTokens }
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage })}\n\n`)
+    res.end("data: [DONE]\n\n")
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint, OPENAI_LARGE_MODEL: "gpt-5.5" })
+    const handler = plugin.models?.[ModelType.TEXT_LARGE] as (runtime: IAgentRuntime, params: unknown) => Promise<TextStreamResult>
+    const response = await handler(runtime, { prompt: "Print the file.", stream: true })
+    let streamed = ""
+    for await (const delta of response.textStream) streamed += delta
+    assert.isTrue(streamed === expected && await response.text === expected)
+    assert.strictEqual((await response.usage)?.completionTokens, completionTokens)
+    assert.strictEqual(await response.finishReason, "stop")
+    assert.strictEqual(server.requests.length, 1)
+  } finally {
+    await server.stop()
+  }
+})
 
 it('OpenAI & Cerebras prompt-cache usage, omitted content on tool_calls, normalized ToolCall shape, and batch-uniform wire strict gating work end to end (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "Tools are sent strict only when every tool in the request is strict"; spec/openai/index.md, "Reported usage carries the cached prompt tokens the provider reports")', async () => {
   let callIndex = 0

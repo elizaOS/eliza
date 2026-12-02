@@ -80813,7 +80813,10 @@
         }
       ],
       "text": "import { ttsDebug } from \"@elizaos/core\";",
-      "v4Package": "cloud"
+      "v4Package": "cloud",
+      "v4RetiredNames": [
+        "ttsDebug"
+      ]
     },
     {
       "file": "plugins/plugin-elizacloud/src/lib/server-cloud-tts.ts",
@@ -80832,7 +80835,10 @@
         }
       ],
       "text": "import { ttsDebugTextPreview } from \"@elizaos/core\";",
-      "v4Package": "cloud"
+      "v4Package": "cloud",
+      "v4RetiredNames": [
+        "ttsDebugTextPreview"
+      ]
     },
     {
       "file": "plugins/plugin-elizacloud/src/lib/state-paths.ts",
@@ -87161,7 +87167,11 @@
         }
       ],
       "text": "import { type AgentRuntime, ModelType, ttsDebug, ttsDebugTextPreview, } from \"@elizaos/core\";",
-      "v4Package": "localInference"
+      "v4Package": "localInference",
+      "v4RetiredNames": [
+        "ttsDebug",
+        "ttsDebugTextPreview"
+      ]
     },
     {
       "file": "plugins/plugin-local-inference/src/routes/native-pcm-turn-route.ts",

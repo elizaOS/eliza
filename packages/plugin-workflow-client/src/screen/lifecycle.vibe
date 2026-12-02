@@ -1,0 +1,346 @@
+// spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/index.md, "Story: Keep a workflow to its owner and through a restart"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Model from "../../gen/workflow__screen.effect.vibe"
+import type { Change, Effect as Out, Event } from "../../gen/workflow__screen.effect.vibe"
+import * as Automations from "../../gen/workflow__screen__automations.effect.vibe"
+import * as Listing from "../../gen/workflow__screen__list.effect.vibe"
+import { canFile } from "../../gen/workflow__screen__request.effect.vibe"
+import {
+  type RemoteWorkflow, WorkflowActivationRejected, WorkflowHttpError, WorkflowLifecycleRejected, WorkflowMetadataRejected, WorkflowPauseRejected,
+  WorkflowResponseInvalid, workflowClient,
+} from "../client/workflow-client.vibe"
+import { WorkflowsScreenHost } from "./host.vibe"
+import { type WorkflowsJob, answerJob, declinedStatus } from "./jobs.vibe"
+import { type WorkflowRow, WorkflowRows } from "./list.vibe"
+import { TriggerReply, agentAsk } from "./routes.vibe"
+import { shelf } from "./shelf.vibe"
+
+interface Definition {
+  readonly row: number
+  readonly version: number
+  readonly workflow: RemoteWorkflow
+}
+
+export interface DefinitionSnapshot {
+  readonly seen?: Definition
+  readonly edit?: { readonly row: number; readonly name: string }
+  readonly toggling: ReadonlySet<number>
+}
+
+const emptyDefinition: DefinitionSnapshot = { toggling: new Set() }
+
+export service WorkflowDefinitions {
+  read(row: number): (Definition | undefined)!!
+  store(row: number, workflow: RemoteWorkflow): number!!
+  rename(row: number, name: string): void!!
+  name(row: number): string!!
+  setToggling(row: number, active: boolean): void!!
+  snapshot(this: void): DefinitionSnapshot
+  subscribe(this: void, listener: () => void): () => void
+}
+
+export const workflowDefinitions = Layer.sync(WorkflowDefinitions, () => {
+  const kept = shelf<DefinitionSnapshot>(emptyDefinition)
+  return {
+    read: (row: number) => sync(() => {
+      const seen = kept.snapshot().seen
+      return seen?.row === row ? seen : undefined
+    }),
+    store: (row: number, workflow: RemoteWorkflow) => sync(() => {
+      const current = kept.snapshot()
+      const seen = current.seen
+      const version = seen?.row !== row ? 1 : seen.workflow.versionId === workflow.versionId ? seen.version : seen.version + 1
+      kept.set({ ...current, seen: { row, workflow, version } })
+      return version
+    }),
+    rename: (row: number, name: string) => sync(() => {
+      kept.update((current) => ({ ...current, edit: { row, name } }))
+    }),
+    name: (row: number) => sync(() => {
+      const edit = kept.snapshot().edit
+      return edit?.row === row ? edit.name : ""
+    }),
+    setToggling: (row: number, active: boolean) => sync(() => {
+      kept.update((current) => {
+        const next = new Set(current.toggling)
+        if (active) next.add(row)
+        else next.delete(row)
+        return { ...current, toggling: next }
+      })
+    }),
+    snapshot: kept.snapshot,
+    subscribe: kept.subscribe,
+  }
+})
+
+export function scheduledWorkflow(workflow: RemoteWorkflow): boolean {
+  const spec = workflow.phoneSpec
+  if (workflow.hostedDigest === true) return true
+  if (typeof spec !== "object" || spec === null || !("trigger" in spec)) return false
+  const trigger = spec.trigger
+  return typeof trigger === "object" && trigger !== null && "kind" in trigger && trigger.kind === "time"
+}
+
+export type WorkflowNeeds = WorkflowsScreenHost | WorkflowRows | Model.Machine | WorkflowDefinitions | Listing.Machine | KeyValueStore.KeyValueStore
+
+export const selectedRow = (place: Listing.Place): number => place.tag === "ListingDetail" ? place.row : 0
+
+effect function read(ticket: number, owner: number): Event!!WorkflowNeeds {
+  const host = try WorkflowsScreenHost
+  const machine = try Model.Machine
+  const list = try Listing.Machine
+  const state = try machine.get()
+  const failed: Event = { type: "workflowRead", ticket, ok: false, version: Math.max(1, state.version), name: 1, active: false, removed: false, scheduled: false }
+  const rows = try WorkflowRows
+  const target = state.target
+  const selected = try rows.row(owner, target)
+  const scope = try host.owner()
+  if (state.owner !== owner || selected?.kind !== "Routine" || !(try rows.sameOwner(scope, owner))) return failed
+  const result = (workflowClient(host.request).detail(selected.id) catch () => undefined)
+  const reaffirmed = try host.owner()
+  const live = try machine.get()
+  if (result === undefined || scope !== reaffirmed || live.target !== target || live.owner !== owner
+    || !Model.canWorkflowRead(live, ticket, Math.max(1, live.version), 1) || selectedRow((try list.get()).place) !== target) return failed
+  const version = try (try WorkflowDefinitions).store(target, result)
+  const name = Math.max(1, Math.min(Model.maxName, result.name.length))
+  return { type: "workflowRead", ticket, ok: true, version, name, active: result.active, removed: result.removed, scheduled: scheduledWorkflow(result) }
+}
+
+schema HeldChangeRecord {
+  readonly id: Schema.Int
+  readonly mutation: string
+  readonly workflowId: Schema.NonEmptyString
+  readonly version: Schema.NonEmptyString
+  readonly change: "TurnOn" | "TurnOff" | "Rename" | "Remove" | "Restore"
+}
+const HeldChange = Schema.fromJsonString(HeldChangeRecord)
+
+const changeKey = (prefix: string, owner: string, id: string) => `${prefix}/change/${encodeURIComponent(owner)}/${encodeURIComponent(id)}`
+
+const declined = (failure: unknown) =>
+  failure instanceof WorkflowActivationRejected || failure instanceof WorkflowPauseRejected || failure instanceof WorkflowLifecycleRejected
+  || failure instanceof WorkflowMetadataRejected || (failure instanceof WorkflowHttpError && declinedStatus(failure.status))
+
+effect function heldChange(store: KeyValueStore.KeyValueStore, key: string) {
+  const raw = store.get(key) catch () => undefined
+  return raw === undefined ? undefined : (Schema.decodeUnknownEffect(HeldChange)(raw) catch () => undefined)
+}
+
+effect function lifecycleDeps() {
+  const host = try WorkflowsScreenHost
+  const machine = try Model.Machine
+  const definition = try WorkflowDefinitions
+  const rows = try WorkflowRows
+  const store = try KeyValueStore.KeyValueStore
+  const state = try machine.get()
+  const scope = try host.owner()
+  return { host, machine, definition, rows, store, workflow: workflowClient(host.request), state, scope }
+}
+
+effect function changed(id: number, change: Change, version: number, name: number): Event!!WorkflowNeeds {
+  const { host, definition, rows, store, workflow, state, scope } = try lifecycleDeps()
+  const exact = try definition.read(state.target)
+  if (exact?.version !== version || !(try rows.sameOwner(scope, state.owner))) return { type: "changeAnswered", id, applied: false }
+  const current = exact.workflow
+  const key = changeKey(host.keyPrefix, scope, current.id)
+  const previous = store.get(key) catch () => "unreachable"
+  const kept = previous === undefined || previous === "unreachable" ? undefined : (Schema.decodeUnknownEffect(HeldChange)(previous) catch () => undefined)
+  if (previous === "unreachable") return { type: "changeUnanswered" }
+  if (state.change.again) {
+    if (change !== "TurnOn" && change !== "TurnOff" && (kept === undefined || kept.id !== id || kept.workflowId !== current.id || kept.version !== current.versionId || kept.change !== change)) {
+      return { type: "changeUnanswered" }
+    }
+  } else if (previous !== undefined && (kept === undefined || kept.id >= id)) {
+    return { type: "changeUnanswered" }
+  }
+  const persist = effect (mutation: string) => {
+    store.set(key, JSON.stringify({ id, mutation, workflowId: current.id, version: current.versionId, change }))
+      catch effect () => { throw new WorkflowResponseInvalid({ message: "Could not retain the change" }) }
+  }
+  let dispatched = state.change.again
+  const outcome = effect {
+    if (change === "TurnOn" || change === "TurnOff") {
+      if (!state.change.again) try persist("")
+      dispatched = true
+      if (change === "TurnOn") try workflow.activate(current.id, current.versionId)
+      else try workflow.pause(current.id, current.versionId)
+      try ignore(store.remove(key))
+    } else {
+      const keep = effect (mutation: string) => {
+        try persist(mutation)
+        dispatched = true
+      }
+      if (change === "Rename") {
+        const text = try definition.name(state.target)
+        if (text.length !== name) return "refused"
+        if (state.change.again && kept !== undefined) {
+          const trimmed = text.trim()
+          if (trimmed === "" || trimmed.length > 200 || current.description.length > 4000) return "refused"
+          try host.request(`/api/workflow/workflows/${encodeURIComponent(current.id)}/metadata`, { mutationId: kept.mutation, expectedVersionId: current.versionId, name: trimmed, description: current.description })
+          const confirmed = try workflow.reconcileMetadata(current.id, current.versionId, kept.mutation)
+          if (confirmed === null || confirmed.name !== trimmed || confirmed.description !== current.description) return "unknown"
+        } else {
+          try workflow.changeMetadata(current.id, current.versionId, text, current.description, keep)
+        }
+      } else {
+        const operation = change === "Remove" ? "remove" as const : "restore" as const
+        if (state.change.again && kept !== undefined) {
+          try host.request(`/api/workflow/workflows/${encodeURIComponent(current.id)}/lifecycle`, { mutationId: kept.mutation, expectedVersionId: current.versionId, operation })
+          const confirmed = try workflow.reconcileLifecycle(current.id, current.versionId, kept.mutation, operation)
+          if (confirmed === null) return "unknown"
+        } else {
+          try workflow.lifecycle(current.id, current.versionId, operation, keep)
+        }
+      }
+      try ignore(store.remove(key))
+    }
+    return "applied"
+  } catch (failure) => !dispatched || declined(failure) ? "refused" : "unknown"
+  if ((try host.owner()) !== scope || outcome === "unknown") return { type: "changeUnanswered" }
+  if (outcome === "refused" && !state.change.again) try ignore(store.remove(key))
+  try host.refresh()
+  return { type: "changeAnswered", id, applied: outcome === "applied" }
+}
+
+effect function checked(ticket: number, id: number): Event!!WorkflowNeeds {
+  const { host, machine, definition, rows, store, workflow, state, scope } = try lifecycleDeps()
+  const failed: Event = { type: "changeChecked", ticket, ok: false, found: false, version: Math.max(1, state.version) }
+  const exact = try definition.read(state.target)
+  if (exact === undefined || !(try rows.sameOwner(scope, state.owner))) return failed
+  const key = changeKey(host.keyPrefix, scope, exact.workflow.id)
+  const kept = try heldChange(store, key)
+  if (kept === undefined || kept.id !== id || kept.workflowId !== exact.workflow.id) return failed
+  const answer = effect {
+    if (kept.change === "TurnOn" || kept.change === "TurnOff") {
+      const current = try workflow.detail(kept.workflowId)
+      const found = kept.change === "TurnOn" ? current.active && !current.removed : !current.active
+      return { found, current }
+    }
+    if (kept.mutation === "") return undefined
+    const expected = kept.change === "Rename" ? try workflow.reconcileMetadata(kept.workflowId, kept.version, kept.mutation)
+      : try workflow.reconcileLifecycle(kept.workflowId, kept.version, kept.mutation, kept.change === "Remove" ? "remove" : "restore")
+    const current = try workflow.detail(kept.workflowId)
+    return { found: expected !== null, current }
+  } catch () => undefined
+  const confirmed = try host.owner()
+  const live = try machine.get()
+  if (answer === undefined || scope !== confirmed || live.owner !== state.owner || live.target !== state.target
+    || !Model.canChangeChecked(live, ticket, Math.max(1, live.version))) return failed
+  const version = try definition.store(state.target, answer.current)
+  if (answer.found || version !== live.named) try ignore(store.remove(key))
+  if (answer.found) try host.refresh()
+  return { type: "changeChecked", ticket, ok: true, found: answer.found, version }
+}
+
+export function workflowJob(fx: Out): WorkflowsJob<Event, WorkflowNeeds> {
+  return match (fx) {
+    when { tag: "ReadWorkflow", let ticket, let owner }: answerJob("workflow detail", read(ticket, owner),
+      { type: "workflowRead", ticket, ok: false, version: 1, name: 1, active: false, removed: false, scheduled: false });
+    when { tag: "AskAgent", let id, let change, let version, let name }: answerJob("workflow change", changed(id, change, version, name),
+      { type: "changeUnanswered" });
+    when { tag: "ReadRecord", let ticket, let id }: answerJob("workflow change receipt", checked(ticket, id),
+      { type: "changeChecked", ticket, ok: false, found: false, version: 1 });
+  }
+}
+
+export effect function followListedWorkflow(owner: number, row: number): void!!(WorkflowRows | Model.Machine) {
+  const machine = try Model.Machine
+  const held = try machine.get()
+  if (held.owner !== owner) try ignore(machine.send({ type: "ownerChanged", owner }))
+  const selected = try (try WorkflowRows).row(owner, row)
+  if (selected?.kind !== "Routine") {
+    try ignore(machine.send({ type: "closeWorkflow" }))
+    return
+  }
+  if (row !== held.target) try ignore(machine.send({ type: "selectWorkflow", row }))
+  if ((try machine.get()).target === row) try ignore(machine.send({ type: "readWorkflow" }))
+}
+
+export function sendChangeWhenReady(ready: boolean): { readonly type: "sendChange" } | undefined {
+  return ready ? { type: "sendChange" } : undefined
+}
+
+export effect function reviewWorkflowName(row: number, proposed: string, unfinished: boolean, interrupted: boolean): void!!(Model.Machine | WorkflowDefinitions) {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  const name = proposed.trim()
+  if (state.target !== row || state.review.showing || name === "" || name.length > Model.maxName) return
+  try (try WorkflowDefinitions).rename(row, name)
+  if (name.length !== state.renaming) try ignore(machine.send({ type: "editName", chars: name.length }))
+  try ignore(machine.send({ type: "reviewChange", wanted: "Rename", unfinished, interrupted }))
+}
+
+export effect function toggleListRow(owner: number, row: WorkflowRow): void!!(WorkflowNeeds | Automations.Machine) {
+  if (row.removed || (row.kind !== "Routine" && row.kind !== "Prompt")) return
+  const host = try WorkflowsScreenHost
+  const listing = try Listing.Machine
+  const listState = try listing.get()
+  if (listState.owner !== owner || listState.list.status !== "Loaded" || listState.place.tag !== "ListingRows") return
+  const rows = try WorkflowRows
+  const scope = try host.owner()
+  if (!(try rows.sameOwner(scope, owner))) return
+  if (row.kind === "Routine" && !row.on && scheduledWorkflow(row.record)) {
+    if (Listing.canOpenRow(listState, row.number)) try ignore(listing.send({ type: "openRow", row: row.number }))
+    return
+  }
+  const definition = try WorkflowDefinitions
+  if (definition.snapshot().toggling.has(row.number)) return
+  if (row.kind === "Routine") {
+    if (!canFile((try (try Model.Machine).get()).change)) return
+  } else if (!canFile((try (try Automations.Machine).get()).change)) return
+  try definition.setToggling(row.number, true)
+  try Effect.ensuring(effect {
+    if (row.kind === "Routine") {
+      const workflow = workflowClient(host.request)
+      const store = try KeyValueStore.KeyValueStore
+      const key = changeKey(host.keyPrefix, scope, row.id)
+      const change: Change = row.on ? "TurnOff" : "TurnOn"
+      const previous = store.get(key) catch () => "unreachable"
+      const left = previous === undefined || previous === "unreachable" ? undefined : (Schema.decodeUnknownEffect(HeldChange)(previous) catch () => undefined)
+      if (previous !== undefined && left?.id !== 0) return
+      const stored = effect {
+        try store.set(key, JSON.stringify({ id: 0, mutation: "", workflowId: row.id, version: row.record.versionId, change }))
+        return true
+      } catch () => false
+      if (!stored) return
+      const applied = effect {
+        if (row.on) try workflow.pause(row.id, row.record.versionId)
+        else try workflow.activate(row.id, row.record.versionId)
+        return true
+      } catch () => false
+      if (applied || (try host.owner()) === scope) try ignore(store.remove(key))
+    } else {
+      const path = `/api/triggers/${encodeURIComponent(row.id)}`
+      const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.put(path), { enabled: !row.on, expectedRevision: row.record.revision })
+      try ignore(agentAsk(request, TriggerReply))
+    }
+    if ((try host.owner()) === scope) try host.refresh()
+  }, definition.setToggling(row.number, false))
+}
+
+export effect function backWorkflow(): boolean!!Model.Machine {
+  const machine = try Model.Machine
+  if (!Model.canCancelReview(try machine.get())) return false
+  try ignore(machine.send({ type: "cancelReview" }))
+  return true
+}
+
+export interface SettledChange { readonly owner: number; readonly target: number; readonly id: number; readonly free: boolean }
+
+export function settledChangeOf(state: Model.Workflows): SettledChange {
+  return { owner: state.owner, target: state.target, id: state.change.attempt.id,
+    free: !state.change.offered && (state.change.attempt.outcome === "Unknown" || state.change.attempt.outcome === "Refused") }
+}
+
+export effect function releaseSettledChange(state: SettledChange): void!!WorkflowNeeds {
+  const { free, id } = state
+  if (!free || id <= 0) return
+  const host = try WorkflowsScreenHost
+  const exact = try (try WorkflowDefinitions).read(state.target)
+  const scope = try host.owner()
+  if (exact === undefined || !(try (try WorkflowRows).sameOwner(scope, state.owner))) return
+  const key = changeKey(host.keyPrefix, scope, exact.workflow.id)
+  const store = try KeyValueStore.KeyValueStore
+  const kept = try heldChange(store, key)
+  if (kept?.id === id) try ignore(store.remove(key))
+}

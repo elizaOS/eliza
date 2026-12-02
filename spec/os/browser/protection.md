@@ -3,8 +3,9 @@
 The owned browser blocks hosts named by reviewed public threat lists, and the
 device answers "is this site known to be harmful?" from the lists it has
 actually loaded. A site no list names is never blocked, and a list that
-failed to load is never read as "safe". Only the fixed public list
-addresses are fetched; a visited address is never sent, saved or logged.
+failed to load or is over a week old is never read as "safe". Only the
+fixed public list addresses are fetched; a visited address is never sent,
+saved or logged.
 
 The shell fetches lists, writes network rules and matches hosts by whole
 labels; this file decides what those facts mean, over
@@ -150,7 +151,7 @@ pure val requestValues: Set[ProtectedRequest] = Set(listedVisit, { ...listedVisi
 
 > As a person, I want a site checked against the threat lists my device has
 > actually loaded, and look-alike addresses pointed out, so that a list that
-> failed to load is reported rather than read as safe.
+> failed to load or has gone stale is reported rather than read as safe.
 
 ### A check uses one to eight distinct reviewed lists in their configured order
 
@@ -164,8 +165,8 @@ pure def lawRepeatedListIsRefused(id: str): bool = not(feedsConfigured(List(id, 
 
 ### A failed refresh keeps the loaded list, and no refresh of a list starts within a minute of its last one ending
 
-A loaded list counts at any age; a refresh is due when none is loaded or
-it is six hours old or dated over five minutes ahead. One refresh per list
+A loaded list still blocks at any age; a refresh is due when none is loaded
+or it is six hours old or dated over five minutes ahead. One refresh per list
 runs at a time.
 
 ```quint
@@ -249,16 +250,20 @@ pure def lawAfterSevenDaysPublicationNoticeIsShown(publishedAt: int): bool =
   publishedListIsStale(publishedAt, publishedAt + publicationNoticeAfterMs + 1)
 ```
 
-### A hit in any loaded list blocks, a loaded list without a hit is no known threat, and with no list loaded the site is unscanned, never clean
+### A hit in any loaded list blocks, a list dated within seven days without a hit is no known threat, and with no such list the site is unscanned, never clean
 
 Only an HTTPS web address of at most 4,096 units is checked; a host with
 no dot, an IPv4 address or a bracketed literal is local. A block names the
-first list, in configured order, that hit.
+first list, in configured order, that hit. A list is dated by its
+publication, or by its download when the source gives no date, and is
+stale more than seven days after that date. A stale list still blocks;
+when only stale lists are loaded the site is unscanned because they are
+stale.
 
 ```quint
-type FeedLookup = ListNotLoaded | ListClear | ListHit
+type FeedLookup = ListNotLoaded | ListClear | ListStale | ListHit
 type ReputationQuery = { site: WebAddress, localHost: bool }
-type UnscannedReason = InvalidSiteAddress | LocalSiteAddress | ListsUnavailable
+type UnscannedReason = InvalidSiteAddress | LocalSiteAddress | ListsUnavailable | OnlyStaleLists
 type SiteVerdict = SiteBlocked({ feed: int }) | NoKnownThreat | Unscanned({ reason: UnscannedReason })
 pure val reputationUnitsLimit = 4096
 type HitScan = { scanned: int, hit: int }
@@ -266,11 +271,20 @@ pure val noHitYet: HitScan = { scanned: 0, hit: -1 }
 pure def scanLookup(acc: HitScan, l: FeedLookup): HitScan =
   { scanned: acc.scanned + 1, hit: if (acc.hit < 0 and l == ListHit) acc.scanned else acc.hit }
 pure def firstHit(lookups: List[FeedLookup]): int = lookups.foldl(noHitYet, scanLookup).hit
+pure def listDatedAt(publication: Publication, downloadedAt: int): int = match publication {
+  | PublishedAt(p) => p.at
+  | UnknownPublication => downloadedAt
+}
+pure def loadedLookup(listed: bool, publication: Publication, downloadedAt: int, now: int): FeedLookup =
+  if (listed) ListHit
+  else if (publishedListIsStale(listDatedAt(publication, downloadedAt), now)) ListStale
+  else ListClear
 pure def siteVerdict(query: ReputationQuery, lookups: List[FeedLookup]): SiteVerdict =
   if (not(isSecureWebAddress(query.site)) or query.site.units > reputationUnitsLimit) Unscanned({ reason: InvalidSiteAddress })
   else if (query.localHost) Unscanned({ reason: LocalSiteAddress })
   else if (firstHit(lookups) >= 0) SiteBlocked({ feed: firstHit(lookups) })
   else if (lookups.includes(ListClear)) NoKnownThreat
+  else if (lookups.includes(ListStale)) Unscanned({ reason: OnlyStaleLists })
   else Unscanned({ reason: ListsUnavailable })
 pure def lawNoLoadedListIsNeverClean(query: ReputationQuery, lookups: List[FeedLookup]): bool =
   siteVerdict(query, lookups) == NoKnownThreat implies lookups.includes(ListClear)
@@ -279,6 +293,13 @@ pure def lawAnyLoadedHitBlocks(query: ReputationQuery, lookups: List[FeedLookup]
   (isSecureWebAddress(query.site) and query.site.units <= reputationUnitsLimit and not(query.localHost) and lookups.includes(ListHit)) implies
     (match verdict { | SiteBlocked(b) => lookups.nthOr(b.feed, ListNotLoaded) == ListHit | _ => false })
 }
+pure def lawStaleListBlocksButNeverVouches(listed: bool, publication: Publication, downloadedAt: int, now: int): bool = {
+  val lookup = loadedLookup(listed, publication, downloadedAt, now)
+  (listed implies lookup == ListHit) and
+    (publishedListIsStale(listDatedAt(publication, downloadedAt), now) implies lookup != ListClear)
+}
+pure val publicationValues: Set[Publication] = Set(UnknownPublication, PublishedAt({ at: 0 }), PublishedAt({ at: -604800001 }))
+pure val downloadedAtValues = Set(-604800001, 0)
 pure val queryValues: Set[ReputationQuery] = Set({ site: secureAddress, localHost: false }, { site: secureAddress, localHost: true },
   { site: { ...secureAddress, href: "http://example.test/", units: 20, scheme: HttpScheme }, localHost: false })
 ```
@@ -310,19 +331,21 @@ pure def lawSuggestionIsAnotherReferenceSite(host: str, domain: str, references:
 
 ### A page shows look-alike advice always, unscanned advice only as the build chose, and a mark only for the same finding and a bound owner
 
-The build chooses whether an uncovered page shows the unscanned bar, also
-while the first lists download. A mark binds the owner and the finding.
+A page is uncovered while the lists are missing, still downloading, or
+loaded but stale by the dating of a check. The build chooses whether an
+uncovered page shows the unscanned bar, also while the first lists
+download. A mark binds the owner and the finding.
 
 ```quint
-type ListsStatus = ListsCurrent | ListsLoading | ListsMissing
+type ListsStatus = ListsCurrent | ListsOutdated | ListsLoading | ListsMissing
 type UnscannedPolicy = { showUnscanned: bool, showWhileLoading: bool }
 type AdviceOwner = OwnerBound | NoOwner
-type AdviceEvidence = SimilarTo({ reference: str }) | ListsLoaded | ListsNotLoaded
+type AdviceEvidence = SimilarTo({ reference: str }) | ListsLoaded | ListsLoadedOutdated | ListsNotLoaded
 type AdviceMark = NotMarked | MarkedFor({ evidence: AdviceEvidence })
 type PageAdvice = NoAdvice | LookalikeAdvice({ suggested: str, marked: bool }) | UnscannedAdvice({ marked: bool })
 pure def adviceEvidence(similar: Lookalike, lists: ListsStatus): AdviceEvidence = match similar {
   | LooksLike(l) => SimilarTo({ reference: l.suggested })
-  | _ => if (lists == ListsCurrent) ListsLoaded else ListsNotLoaded
+  | _ => if (lists == ListsCurrent) ListsLoaded else if (lists == ListsOutdated) ListsLoadedOutdated else ListsNotLoaded
 }
 pure def pageAdvice(similar: Lookalike, lists: ListsStatus, policy: UnscannedPolicy, owner: AdviceOwner, mark: AdviceMark): PageAdvice = {
   val marked = owner == OwnerBound and mark == MarkedFor({ evidence: adviceEvidence(similar, lists) })
@@ -338,6 +361,8 @@ pure def lawUnscannedMarkNeverHidesALookalike(similar: Lookalike, lists: ListsSt
   val advice = pageAdvice(similar, lists, policy, owner, MarkedFor({ evidence: ListsNotLoaded }))
   similar != NotLookalike implies (match advice { | LookalikeAdvice(a) => not(a.marked) | _ => false })
 }
+pure def lawStaleListsAdviseAsTheBuildChose(policy: UnscannedPolicy, owner: AdviceOwner, mark: AdviceMark): bool =
+  (pageAdvice(NotLookalike, ListsOutdated, policy, owner, mark) != NoAdvice) == policy.showUnscanned
 pure val similarValues: Set[Lookalike] = Set(NotLookalike, LooksLike({ suggested: "example.test" }))
 pure val policyValues: Set[UnscannedPolicy] = Set({ showUnscanned: true, showWhileLoading: true }, { showUnscanned: true, showWhileLoading: false },
   { showUnscanned: false, showWhileLoading: false })

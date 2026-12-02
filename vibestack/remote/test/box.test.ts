@@ -1,0 +1,71 @@
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { requirementsFor } from "../project.ts";
+import { decodeFromBox, encode, lineReader, type FromBox, type Link, type Numbered, type RunRequest, type ToBox } from "../wire.ts";
+
+const BOX = path.join(import.meta.dirname, "..", "box.ts");
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until<T>(read: () => T | undefined, what: string, ms = 120_000): Promise<T> {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(25)) {
+    const value = read();
+    if (value !== undefined) return value;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** Runs `script` on a box whose home is a fresh directory, as the client would, until its exit frame. */
+async function runOnBox(script: string, memoryBytes: number) {
+  // Unix socket paths are short on macOS: keep the box home under /tmp.
+  const home = fs.mkdtempSync("/tmp/vsb-");
+  dirs.push(home);
+  const src = path.join(home, "src");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: src, encoding: "utf8" }).trim();
+  fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, ".gitignore"), "gen/\n");
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "ignore gen");
+  const bare = path.join(home, ".vibestack", "repos", "r.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git("push", "-q", bare, "HEAD:refs/heads/main");
+  const run: RunRequest = {
+    agent: "test", repoKey: "r", key: "k", worktree: path.join(home, "wt"), cwd: "", origin: null, originToken: null,
+    state: git("rev-parse", "HEAD"), head: null, delivered: null, argv: ["sh", "-c", script], script: null, env: {},
+    needs: { ...requirementsFor([{ setup: [], include: [] }], null), memoryBytes },
+  };
+  const child = spawn(process.execPath, [BOX, "run", "big-1", "new"], { env: { ...process.env, HOME: home, VS_LEASE_MS: "5000" }, stdio: ["pipe", "pipe", "pipe"] });
+  const lines: (Numbered<FromBox> | Link)[] = [];
+  child.stdout.on("data", lineReader((line) => lines.push(decodeFromBox(line))));
+  const send = (frame: ToBox | Link, n?: number) => { if (child.stdin.writable) child.stdin.write(encode(frame, n)); };
+  const frames = () => lines.filter((line): line is Numbered<FromBox> => "frame" in line).map((line) => line.frame);
+  const ping = setInterval(() => send({ t: "ack", n: lines.filter((line) => "frame" in line).length }), 200);
+  const closed = new Promise<void>((resolve) => child.on("close", () => { clearInterval(ping); resolve(); }));
+  send({ t: "hello", seen: 0 });
+  send({ t: "start", run }, 1);
+  const exit = await until(() => frames().find((frame) => frame.t === "exit"), "the exit frame");
+  clearInterval(ping);
+  send({ t: "bye" }, 2);
+  await closed;
+  const text = (t: "out" | "err") => frames().map((frame) => (frame.t === t ? Buffer.from(frame.data, "base64").toString() : "")).join("");
+  const result = frames().find((frame) => frame.t === "result");
+  const files = result?.t === "result" ? execFileSync("git", ["ls-tree", "-r", "--name-only", result.result], { cwd: bare, encoding: "utf8" }).split("\n") : [];
+  return { record: exit.t === "exit" ? exit.record : null, out: text("out"), err: text("err"), files };
+}
+
+describe("box memory", () => {
+  it("runs a command that asks for more than the box has under a limit below it, records both, and brings gen/ back", async () => {
+    const asked = os.totalmem() * 4;
+    const { record, out, err, files } = await runOnBox("echo ran; mkdir -p gen; echo x > gen/x.txt", asked);
+    expect(out).toBe("ran\n");
+    expect(err).toContain(`asks for ${(asked / 1024 ** 3).toFixed(1)} GB`);
+    expect(record).toMatchObject({ outcome: "exited", exitCode: 0, requestedBytes: asked, cgroupPeakBytes: expect.any(Number) as number });
+    expect(record!.limitBytes).toBeLessThanOrEqual(os.totalmem() * 0.9);
+    expect(files).toContain("gen/x.txt");
+  }, 300_000);
+});

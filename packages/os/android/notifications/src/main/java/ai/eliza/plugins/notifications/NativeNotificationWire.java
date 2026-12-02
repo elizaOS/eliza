@@ -18,6 +18,26 @@ public final class NativeNotificationWire {
         return NativeNotificationInbox.checked(payload.has("nativeNotification")
             ? payload.getJSONObject("nativeNotification") : payload.getJSONObject("notification"));
     }
+    public record Withdrawal(String id, String nativeEpoch) {}
+
+    public static Withdrawal withdrawal(String frame) throws Exception {
+        if (frame.getBytes(StandardCharsets.UTF_8).length > 4 * 1024 * 1024)
+            throw new IllegalArgumentException("Native notification frame too large");
+        JSONObject event = new JSONObject(frame);
+        if (!"agent_event".equals(event.optString("type")) || !"notification".equals(event.optString("stream"))) return null;
+        JSONObject payload = event.getJSONObject("payload");
+        if (!"notification_update".equals(payload.optString("type"))) return null;
+        JSONObject notice = payload.has("nativeNotification") ? payload.getJSONObject("nativeNotification") : payload.getJSONObject("notification");
+        boolean removed = payload.optBoolean("removed", false);
+        boolean ended = removed || (notice.has("readAt") && !notice.isNull("readAt"));
+        String id = notice.getString("id");
+        if (!id.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) throw new IllegalArgumentException("Invalid notification id");
+        String epoch = notice.optString("nativeEpoch", null);
+        if (epoch != null && !epoch.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) throw new IllegalArgumentException("Invalid notification epoch");
+        return ended && (epoch != null || removed)
+            ? new Withdrawal(id.toLowerCase(java.util.Locale.ROOT), epoch == null ? null : epoch.toLowerCase(java.util.Locale.ROOT)) : null;
+    }
+
     static long sequence(JSONObject object, String field, boolean zero) throws Exception {
         Object raw = object.get(field);
         if (!(raw instanceof Number)) throw new IllegalArgumentException("Invalid notification sequence");

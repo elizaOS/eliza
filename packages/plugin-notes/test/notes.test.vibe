@@ -294,6 +294,13 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const byNearId = try getting(message("open the note about taco night"), { noteId: plan.value.note.id })
   const shopping = try notes.create({ content: "Taco Night Shopping\nCilantro, onions" })
   const twoNear = try getting(message("open the note about taco night"), { title: "Taco Night" })
+  const friday = try notes.create({ content: "Friday Movie Night\nBring popcorn" })
+  const snacks = try notes.create({ content: "Snacks\nfor movie night" })
+  const endTitled = try getting(message("open the note about movie night"), { title: "Movie Night" })
+  const joinedBody = try notes.update({ id: friday.value.note.id }, { textEdit: { field: "body", oldText: "\n", newText: "" } })
+  const uniqueEditedTitle = try getting(message("open the note about movie night"), { title: "Movie Night" })
+  const planForMovie = try notes.create({ content: "Movie Night Plan\nPick a film" })
+  const twoEditedTitles = try getting(message("open the note about movie night"), { title: "Movie Night" })
   const editor = (try promise(() => notesServiceClass(notes).start(undefined as never))) as unknown as { matchesSavedEditor(noteId: string, query: string): Promise<boolean> }
   const opensBy = (query: string) => promise(() => editor.matchesSavedEditor(plan.value.note.id, query))
   const editorMatches = [try opensBy(plan.value.note.id), try opensBy("Taco Night Plan"), try opensBy("Taco Night"), try opensBy(shopping.value.note.id)]
@@ -309,6 +316,9 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     [nearTitle.success, nearTitle.data?.code, nearTitle.data?.readOnlyOperation, nearTitle.data?.noteId, nearTitle.data?.awaitingUserInput, nearTitle.data?.candidateIds, nearTitle.text?.includes(`(noteId ${plan.value.note.id})`), nearTitle.text?.includes("Before changing, adding to, moving or deleting it"), nearTitle.text?.includes("carnitas")],
     [byNearId.success, byNearId.data?.noteId],
     [twoNear.success, twoNear.data?.code, twoNear.data?.awaitingUserInput, Array.isArray(twoNear.data?.candidateIds) ? [...twoNear.data.candidateIds].sort() : undefined],
+    [endTitled.success, endTitled.data?.code, endTitled.data?.candidateIds, endTitled.text?.includes(`(noteId ${friday.value.note.id})`)],
+    [joinedBody.value.body, uniqueEditedTitle.data?.code, uniqueEditedTitle.data?.candidateIds, uniqueEditedTitle.text?.includes("Bring popcorn")],
+    [twoEditedTitles.data?.code, twoEditedTitles.data?.awaitingUserInput, Array.isArray(twoEditedTitles.data?.candidateIds) ? [...twoEditedTitles.data.candidateIds].sort() : undefined],
     editorMatches,
   ], [
     [true, "NOTES_TITLE_NOT_FOUND", true, true, [weekend.value.note.id], [{ id: weekend.value.note.id, title: "Weekend" }], false],
@@ -319,6 +329,9 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     [true, "NOTES_NEAR_TITLE", true, undefined, undefined, [plan.value.note.id], true, true, false],
     [true, plan.value.note.id],
     [true, "NOTES_TITLE_NOT_FOUND", true, [plan.value.note.id, shopping.value.note.id].sort()],
+    [true, "NOTES_NEAR_TITLE", [friday.value.note.id], true],
+    ["Bring popcorn", "NOTES_NEAR_TITLE", [friday.value.note.id], false],
+    ["NOTES_TITLE_NOT_FOUND", true, [friday.value.note.id, planForMovie.value.note.id, snacks.value.note.id].sort()],
     [true, true, false, false],
   ])
 
