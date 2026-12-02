@@ -244,12 +244,17 @@ export effect function deliverRoutine(task: TaskRow) {
     }
     return { kind: "undeliverable", error: "The routine is muted" } satisfies DeliveryAnswer
   }
-  if (lastShown?.taskId !== task.taskId || lastShown.occurrence !== state.occurrences || lastShown.snoozes !== state.snoozes) {
-    try keepRoutine({ ...record, shownTask: { taskId: task.taskId, occurrence: state.occurrences, snoozes: state.snoozes } })
-  }
-  const shown = try stepRoutine(routineId, { type: "showOccurrence" })
   const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: undefined, presentation })
-  if (answer.kind === "delivered") scheduleRoutineNudges(routineId, title, shown.occurrences, shown.snoozes) catch () => undefined
+  if (answer.kind === "delivered") {
+    if (lastShown?.taskId !== task.taskId || lastShown.occurrence !== state.occurrences || lastShown.snoozes !== state.snoozes) {
+      try keepRoutine({ ...record, shownTask: { taskId: task.taskId, occurrence: state.occurrences, snoozes: state.snoozes } })
+    }
+    const shown = stepRoutine(routineId, { type: "showOccurrence" }) catch effect (failure) => {
+      try annotateLogs(logWarning("a delivered routine occurrence was not counted shown, so its answer will be refused"), { routineId, failure: failure._tag })
+      return undefined
+    }
+    if (shown !== undefined) scheduleRoutineNudges(routineId, title, shown.occurrences, shown.snoozes) catch () => undefined
+  }
   return answer
 }
 

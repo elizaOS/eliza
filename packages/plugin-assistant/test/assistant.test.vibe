@@ -18,7 +18,7 @@ import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, 
 import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
@@ -1505,4 +1505,19 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
   try TestClock.setTime(Date.UTC(2030, 0, 6))
   try equal<unknown>([try renew("Remind me on 2030-01-05 at 9am to renew my passport"), try renew("Remind me on 2030-01-06 at 1:05am to renew my passport")],
     ["REMINDER_TIME_PASSED", "REMINDER_TIME_PASSED"])
+})
+
+it.effect('A routine occurrence whose delivery never left is not shown, cannot be answered, and is the one the retry delivers (spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const made = try createRoutine({ idempotencyKey: "retry:stretch", title: "Stretch", times: ["07:00"] })
+    const [row] = rowsOf(seen, routineKind)
+    seen.presentFailures.push("NothingSent")
+    const first = try deliverRoutine(row)
+    const afterFail = try listRoutines()
+    const answeredEarly = try changeRoutine({ op: "complete", target: "Stretch" }, "r1")
+    const second = try deliverRoutine(row)
+    const afterRetry = try listRoutines()
+    try equal([made.created, first.kind, seen.presented.length, afterFail[0]?.occurrence, answeredEarly.success, second.kind, afterRetry[0]?.occurrence], [true, "retry", 1, "OccurrencePending", false, "delivered", "OccurrenceVisible"])
+  }
 })
