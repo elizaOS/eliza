@@ -228,7 +228,7 @@ export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | "U
   const cut = asked.moving ? unnamed.search(destinationMarker) : -1
   const about = cut === -1 ? unnamed : unnamed.slice(0, cut)
   const named = [...asked.titles, asked.query].map((name) => nameIn(name, text)).find((found) => found !== null)
-  const namesToday = named !== undefined && named.index < about.length && /\btoday['’]s\s*$/i.test(text.slice(0, named.index))
+  const namesToday = named !== undefined && named.index < about.length && /\btoday['’]s(?:\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)|noon|midnight|(?:[01]\d|2[0-3]):[0-5]\d))?\s*$/i.test(text.slice(0, named.index))
   const date = explicitLocalDate(about, asked.zone, asked.now, namesToday ? "eventWithPossessiveToday" : "event")
   if (date === undefined || date === "UnresolvedDate") return date
   const followsName = named !== undefined && named !== null
