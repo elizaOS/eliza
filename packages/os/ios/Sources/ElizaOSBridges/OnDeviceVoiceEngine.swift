@@ -942,14 +942,15 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             if preferred == .openai {
                 effectiveModelId = openAiModelId
                 effectiveVoiceId = openAiVoiceId
-                let candidateKey = rawVoiceKey ?? openAiFallbackKey
+                let candidateKey = loadStoredOpenAiVoiceApiKey() ?? openAiFallbackKey
                 effectiveConfigured = candidateKey != nil
                 effectiveMaskedKey = DirectKeySecurity.maskApiKey(candidateKey)
             } else {
                 effectiveModelId = cartesiaModelId
                 effectiveVoiceId = cartesiaVoiceId
-                effectiveConfigured = rawVoiceKey != nil
-                effectiveMaskedKey = DirectKeySecurity.maskApiKey(rawVoiceKey)
+                let cartesiaKey = loadStoredCartesiaVoiceApiKey()
+                effectiveConfigured = cartesiaKey != nil
+                effectiveMaskedKey = DirectKeySecurity.maskApiKey(cartesiaKey)
             }
         }
 
@@ -1067,6 +1068,28 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         return DirectKeySecurity.validateApiKey(raw)
     }
 
+    nonisolated static func isOpenAiStyleKey(_ key: String) -> Bool {
+        key.hasPrefix("sk-") && !key.hasPrefix("sk-ant-") && !key.hasPrefix("sk-or-")
+    }
+
+    nonisolated static func isCartesiaStyleKey(_ key: String) -> Bool {
+        key.hasPrefix("sk_car_")
+    }
+
+    private func loadStoredOpenAiVoiceApiKey() -> String? {
+        guard let key = loadStoredVoiceApiKey(), !Self.isCartesiaStyleKey(key) else {
+            return nil
+        }
+        return key
+    }
+
+    private func loadStoredCartesiaVoiceApiKey() -> String? {
+        guard let key = loadStoredVoiceApiKey(), !Self.isOpenAiStyleKey(key) else {
+            return nil
+        }
+        return key
+    }
+
     private func loadFallbackOpenAiLlmApiKey() -> String? {
         guard let raw = try? secretStore.readSecret(slot: ElizaSecureStoreCore.directLlmApiKeySlot),
               let valid = DirectKeySecurity.validateApiKey(raw) else {
@@ -1090,7 +1113,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
     }
 
     private func resolveOpenAiTtsCredentials() -> (apiKey: String, modelId: String, voiceId: String)? {
-        let key = loadStoredVoiceApiKey() ?? loadFallbackOpenAiLlmApiKey()
+        let key = loadStoredOpenAiVoiceApiKey() ?? loadFallbackOpenAiLlmApiKey()
         guard let apiKey = key else { return nil }
         let storedModel = (voiceDefaults.string(forKey: VoiceDefaultsKey.openAiModelId) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1105,7 +1128,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         if requireEnabled && !voiceDefaults.bool(forKey: VoiceDefaultsKey.enabled) {
             return nil
         }
-        guard let apiKey = loadStoredVoiceApiKey() else {
+        guard let apiKey = loadStoredCartesiaVoiceApiKey() else {
             return nil
         }
         let storedModel = (voiceDefaults.string(forKey: VoiceDefaultsKey.modelId) ?? "")

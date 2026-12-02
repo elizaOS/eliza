@@ -513,6 +513,15 @@ final class VoiceDspAndPersonaTests: XCTestCase {
         let nonOpenAiCfg = engine.getVoiceConfig()
         XCTAssertFalse(nonOpenAiCfg.openAiFallbackKeyAvailable)
         XCTAssertEqual(nonOpenAiCfg.provider, "apple")
+
+        try secrets.writeSecret("sk-proj-openai-voice-only-5566", slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+        let autoCfg = try engine.saveVoiceConfig(preferredProvider: "auto")
+        XCTAssertEqual(autoCfg.provider, "openai")
+
+        try secrets.writeSecret("sk_car_cartesia-only-key-4321", slot: ElizaSecureStoreCore.directVoiceApiKeySlot)
+        let cartesiaKeyCfg = try engine.saveVoiceConfig(preferredProvider: "openai")
+        XCTAssertEqual(cartesiaKeyCfg.provider, "apple")
+        XCTAssertFalse(cartesiaKeyCfg.configured)
     }
 
     // MARK: - 4. Chunked Fast Synthesis, Apple Voice Quality, Silero VAD & STT 1110 Recovery
