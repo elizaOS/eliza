@@ -245,3 +245,25 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
     assert.deepStrictEqual(fixture.delivered, cases.filter(([, , , delivered]) => delivered).map(([tool, args]) => ({ [tool]: args })))
   })
 }), 30_000)
+
+it("mcpToolParameters preserves original JSON schema in description when required names are dropped", () => {
+  const payloadSchema = {
+    type: "object",
+    description: "Payload",
+    properties: { a: { type: "string" } },
+    required: ["a", "b"],
+    additionalProperties: true,
+  }
+  const [param] = mcpToolParameters({
+    type: "object",
+    properties: { payload: payloadSchema },
+    required: ["payload"],
+  })
+  assert.deepStrictEqual(param?.schema, {
+    type: "object",
+    properties: { a: { type: "string" } },
+    required: ["a"],
+    additionalProperties: true,
+  })
+  assert.strictEqual(param?.description, `Payload JSON schema: ${JSON.stringify(payloadSchema)}`)
+})

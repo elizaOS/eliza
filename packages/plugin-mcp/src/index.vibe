@@ -182,6 +182,7 @@ function omitsConstraints(node: unknown, depth: number): boolean {
   if (shape.anyValue) return Object.keys(node).some((keyword) => keyword !== "description" && keyword !== "title")
   return Object.entries(node).some(([keyword, value]) =>
     !WIRE_KEYWORDS.has(keyword) ||
+    (keyword === "required" && Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) ||
     (keyword === "properties" && isSchemaNode(value) && Object.values(value).some((child) => omitsConstraints(child, depth + 1))) ||
     (keyword === "items" && omitsConstraints(value, depth + 1)) ||
     (keyword === "additionalProperties" && isSchemaNode(value) && omitsConstraints(value, depth + 1)))
