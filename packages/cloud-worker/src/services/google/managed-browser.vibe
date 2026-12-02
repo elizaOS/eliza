@@ -131,7 +131,7 @@ effect function init(context: RouteContext) {
   try store.transaction(effect (tx: Tx) => {
     const request: ConnectRequest = { side: sideOf(body.side), capabilities, appReturn: try returnFit(tx, target) }
     if (!initiateAdmitted(google !== undefined, request)) throw new Refused({ refusal: initiateRefusal(google !== undefined, request) })
-    const expectedEmailDigest = try bindMailbox(tx, caller, body.emailBinding)
+    const expectedEmailDigest = try bindMailbox(tx, caller, context.caller.kind === "deviceKey" ? { ...body.emailBinding } : body.emailBinding)
     const opened = try stepConnection(tx, key, at, { type: "begin", supported: true, configured: true, request }, { organization_id: caller.organizationId, user_id: caller.userId })
     try tx.query(
       "INSERT INTO google_connect_states (state_digest, organization_id, user_id, capabilities, redirect_url, verifier, expires_at, expected_email_digest) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)",
