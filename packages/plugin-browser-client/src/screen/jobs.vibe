@@ -175,13 +175,14 @@ const incompleteClear = Schema.decodeUnknownOption(Schema.Struct({
 
 // spec/os/browser/tabHost/storage.md, "A clear deletes the saved session before the site data, and is reported cleared only when both are gone"
 effect function eraseNative(tabs: Browser): EraseResult!!BrowserTabHost {
+  const host = try BrowserTabHost
   return effect {
     try hosted("clearBrowsingData", (plugin, session) => plugin.clearBrowsingData({ session }))
     return fullyCleared
   } catch (failure) => {
     const answered = Option.getOrUndefined(incompleteClear(failure.cause))
     if (answered === undefined || !answered.data.closed.every(validBrowserTabId)) return cannotConfirmClear
-    return { tag: "PartlyCleared", closed: Tabs.normal(tabs).filter((tab) => answered.data.closed.includes(browserTabId(tab))),
+    return { tag: "PartlyCleared", closed: Tabs.normal(tabs).filter((tab) => answered.data.closed.includes(hostedTabId(host, tab))),
       sessionDeleted: answered.data.sessionDeleted }
   }
 }
@@ -204,8 +205,10 @@ effect function erased(): TabsEvent!!TabsNeeds {
   const tabs = try (try Tabs.Machine).get()
   const result = host.web === undefined ? (try eraseNative(tabs)) : (try eraseWeb())
   const closed = Tabs.erasedTabs(tabs, result)
-  host.session.forget(closed.map(browserTabId))
-  for (const tab of closed) try pages.end(tab)
+  for (const tab of closed) {
+    forgetHostedTab(host, tab)
+    try pages.end(tab)
+  }
   const sessionDeleted = Tabs.sessionWasErased(result)
   if (sessionDeleted) try pages.wipeHistory()
   if (result.tag === "FullyCleared") try ignore((try Site.Machine).send({ type: "wiped" }))
