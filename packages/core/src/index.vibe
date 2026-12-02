@@ -891,6 +891,7 @@ export {
   type SecretSwapSessionOptions,
   SecretSwapUnresolvedPlaceholderError,
 } from "./security/secret-swap.vibe"
+export { ownerReplyText, restoreOwnerReplyText, withOwnerReplyScope } from "./security/owner-reply.vibe"
 export { privacyPlugin, type PrivacyMode } from "./security/privacy-plugin.vibe"
 export { AgentEventService, resolveHeartbeatIndicator } from "./services/agent-event.vibe"
 export {

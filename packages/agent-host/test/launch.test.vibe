@@ -89,7 +89,7 @@ it.effect('View declarations are exactly {id, label, path, aliases?} within thei
     [{ ...view, label: "x".repeat(81) }], [{ ...view, label: "No\u0007tes" }], [{ ...view, path: "notes" }], [{ ...view, path: "/notes/" }],
     [{ ...view, path: `/${"p".repeat(256)}` }], [{ ...view, aliases: [] }], [{ ...view, aliases: ["a", "b", "c", "d", "e"] }],
     [{ ...view, aliases: ["Memo"] }], [{ ...view, aliases: ["memo "] }], [{ ...view, viewType: "gui" }],
-    Array.from({ length: 33 }, (_, at) => ({ id: `v${at}`, label: `V${at}`, path: `/v${at}` })),
+    Array.from({ length: 49 }, (_, at) => ({ id: `v${at}`, label: `V${at}`, path: `/v${at}` })),
     Array.from({ length: 32 }, (_, at) => ({ id: `v${at}`.padEnd(64, "v"), label: `${at}${"語".repeat(78)}`, path: `/${"p".repeat(255)}`, aliases: ["a", "b", "c", "d"] })),
   ].map(withViews), (document) => refusal(document))
   try Effect.try(() => assert.deepStrictEqual([accepted.launch.views?.map((declared) => declared.id), refused],

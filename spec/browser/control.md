@@ -175,9 +175,10 @@ pure def lawOnlyAPhoneThatOpensDirectlyOpensAtOnce(bound: bool): bool = not(open
 > whether it did.
 
 A Browser request my phone opens without review is told as sent, in the
-model's words, from the Browser's own sentence ("wikipedia.org is ready to
-open." for an open, which never says it opened) given to the model as what
-the phone shows. One proposed
+Browser's own sentence, which is the whole reply and says what the phone is
+about to do, never that it did it ("Opening wikipedia.org." for an open,
+"Switching to the “reddit” tab." for a switch, "Going back." for a history
+move), since the phone runs it only after the reply. One proposed
 again after it applied is reported from its stored receipt with no sentence of the Browser's own, so
 the model words the reply from that historical result and never says how
 the page looks.

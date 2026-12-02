@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Redacted, Schema } from "effect";
-import { ContextRegistry, NotificationService, type Action, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core";
+import { ContextRegistry, NotificationService, satisfiesContextGate, type Action, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core";
 import type { LocalRoute, ModuleContext } from "@elizaos/agent-host";
 import type { FakeSlack } from "./fake-slack.ts";
 
@@ -112,12 +112,15 @@ export async function act(actions: readonly Action[], name: string, runtime: IAg
   return action.handler(runtime, ownerTurn, undefined, { parameters } as never);
 }
 
-/** The actions that act for the owner now: each asked for a workspace that does not exist, which only an action with no workspace connected refuses as not connected. */
+/** The contexts the agent host runs an owner's conversation turn in. */
+const ownerConversation = ["general"];
+
+/** The actions that act for the owner now: each passes the gate of the owner's conversation, and, asked for a workspace that does not exist, is not refused as not connected, which only an action with no workspace connected is. */
 export async function offered(actions: readonly Action[], runtime: IAgentRuntime): Promise<string[]> {
   const names: string[] = [];
   for (const action of actions) {
     const answer = await act(actions, action.name, runtime, { limit: 1, workspace: "no-such-workspace", query: "none", text: "none" });
-    if (answer?.data?.refusal !== "not-connected") names.push(action.name);
+    if (satisfiesContextGate(ownerConversation, { contexts: action.contexts }, ["OWNER"]) && answer?.data?.refusal !== "not-connected") names.push(action.name);
   }
   return names.sort();
 }
