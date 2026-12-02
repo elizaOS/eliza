@@ -300,7 +300,7 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
         : target.subtasks.find((sub) => sub.title.toLowerCase() === title)
         ?? target.subtasks.find((sub) => sub.title.toLowerCase().includes(title ?? ""))
       if (chosen === undefined) return refused("No matching subtask found.")
-      return done(`Updated subtask on "${target.title}".`, try patchItem(book, target.id, { subtasks: target.subtasks.map((sub) => sub.id === chosen.id ? { ...sub, done: !sub.done } : sub) }))
+      return done(`Updated subtask on "${target.title}".`, try patchItem(book, target.id, { subtasks: target.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }
     default: {
       const named = params.listId !== undefined || params.listName !== undefined || params.list !== undefined
