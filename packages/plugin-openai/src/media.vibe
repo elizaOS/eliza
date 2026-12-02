@@ -37,7 +37,6 @@ import {
   getNumericSetting,
   getProviderMode,
   getResearchModel,
-  getResearchTimeout,
   getUsageProvider,
   hasExplicitEmbeddingDimensions,
   hasExplicitEmbeddingEndpoint,
@@ -452,7 +451,7 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
       })
     }
     const model = params.model ?? getResearchModel(runtime)
-    const timeoutMs = getResearchTimeout(runtime)
+    const timeoutMs = 3_600_000
     const inputTools = params.tools ?? []
     const hasDataSource = inputTools.some(
       (tool) => tool.type === "web_search_preview" || tool.type === "file_search" || tool.type === "mcp",
