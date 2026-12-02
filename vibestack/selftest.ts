@@ -2098,6 +2098,7 @@ pure val amountValues = Set(0, 1)`;
 
   test("the Effect adapter exports a Schema of each type, typed by it and tested on generated values; a proof stays with the state send returned, and a receipt carries the event it was accepted with", async () => {
     const root = fixtures(["hall", "parcel"], (f) => Object.assign(f, PACKAGE, {
+      "vitest.config.ts": 'import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n',
       "spec/till.md": ruleSpec("type Who = Clerk | Guest\ntype Till = { taken: int }\npure val initial: Till = { taken: 0 }\npure def canTake(t: Till, amount: int, by: Who): bool = by == Clerk and amount > 0\npure def take(t: Till, amount: int, by: Who): Till = { taken: t.taken + amount }\npure def look(t: Till, by: Who): Till = t", "A till"),
       "src/till.auth.vibe": `${citing("spec/till.md", "A till")}import { type Sender, authenticated } from "vibestack/machine"
 import type { Who } from "../gen/till.effect.vibe"
