@@ -909,8 +909,12 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const debrief = try run("slot-20w", { subaction: "create_event", title: "Debrief", startAt: "2030-03-01T15:45", durationMinutes: 15, repeat: "daily" })
   const catchup = try run("slot-20y", { subaction: "create_event", title: "Catchup", startAt: "2030-03-01T16:45", durationMinutes: 15, repeat: "daily" })
   const workshop = try run("slot-20-literal-create", { subaction: "create_event", title: "Today's 3-4pm Workshop", startAt: "2030-03-01T22:45", durationMinutes: 15, repeat: "daily" })
-  assert.deepStrictEqual([debrief, catchup, workshop].map((row) => [row.success, at(row.data, "code")]),
-    [[true, undefined], [true, undefined], [true, undefined]])
+  const rangeHost = try calendarHost({ cache: memoryCache(), agentId: "clock-ranges", approvals: () => undefined })
+  const rangeSaid = (id: string, text: string, parameters: Record<string, unknown>) => runCalendarAction(rangeHost, { ...ask, id, text }, { reviewBeforeCreate: false, statedClock: "none", ...parameters })
+  const audit = try rangeSaid("slot-20aa", "", { subaction: "create_event", title: "Audit", startAt: "2030-03-01T15:00", durationMinutes: 15, repeat: "daily" })
+  const digest = try rangeSaid("slot-20ac", "", { subaction: "create_event", title: "Digest", startAt: "2030-03-01T16:00", durationMinutes: 15, repeat: "daily" })
+  assert.deepStrictEqual([debrief, catchup, workshop, audit, digest].map((row) => [row.success, at(row.data, "code")]),
+    [[true, undefined], [true, undefined], [true, undefined], [true, undefined], [true, undefined]])
   try TestClock.setTime(Date.parse("2030-03-02T07:30:00Z"))
   const rounds = { subaction: "update_event", query: "rounds", recurrenceScope: "instance" }
   const greeting = try said("slot-20l", "Today, please rename the rounds 3 days from tomorrow, just this one", { ...rounds, title: "Planning" })
@@ -947,6 +951,33 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   assert.deepStrictEqual([rangeToday, rangeTodayBoth].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
     [true, "Debrief notes", "2030-03-01T23:45:00.000Z", "2030-03-02T00:00:00.000Z"],
     [true, "Catchup notes", "2030-03-02T00:45:00.000Z", "2030-03-02T01:00:00.000Z"],
+  ])
+  const rangeToday24h = try rangeSaid("slot-20ab", "Rename today's 15:00-16:00 audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit notes" })
+  const rangeToday24hBoth = try rangeSaid("slot-20ad", "Rename today's 16:00-17:00 digest, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "digest", recurrenceScope: "instance", title: "Digest notes" })
+  assert.deepStrictEqual([rangeToday24h, rangeToday24hBoth].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit notes", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"],
+    [true, "Digest notes", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
+  ])
+  const rangeToday24hSingle = try rangeSaid("slot-20ae", "Rename today's 9:00-10:00 audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit plan" })
+  assert.deepStrictEqual([rangeToday24hSingle.success, at(rangeToday24hSingle.data, "event", "title"), ...span(rangeToday24hSingle)],
+    [true, "Audit plan", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"])
+  const rangeTodayMixed = try rangeSaid("slot-20af", "Rename today's 9:00am-10:00 digest, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "digest", recurrenceScope: "instance", title: "Digest brief" })
+  const rangeTodayMixedShort = try rangeSaid("slot-20ag", "Rename today's 9am-10 audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit brief" })
+  assert.deepStrictEqual([rangeTodayMixed, rangeTodayMixedShort].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Digest brief", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
+    [true, "Audit brief", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"],
+  ])
+  const rangeTodayDayFirst = try rangeSaid("slot-20ah", "Rename the 9 March audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit dated" })
+  const rangeTodayDayFirstOrdinal = try rangeSaid("slot-20ai", "Rename the 9th March digest, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "digest", recurrenceScope: "instance", title: "Digest dated" })
+  assert.deepStrictEqual([rangeTodayDayFirst, rangeTodayDayFirstOrdinal].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit dated", "2030-03-09T23:00:00.000Z", "2030-03-09T23:15:00.000Z"],
+    [true, "Digest dated", "2030-03-10T00:00:00.000Z", "2030-03-10T00:15:00.000Z"],
+  ])
+  const rangeTodayCompeting = try rangeSaid("slot-20aj", "Rename the 9 March audit, I am back June 20, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit competing" })
+  const rangeTodayClockMinutes = try rangeSaid("slot-20ak", "Rename the 3:10 June audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit clock" })
+  assert.deepStrictEqual([rangeTodayCompeting, rangeTodayClockMinutes].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit competing", "2030-03-09T23:00:00.000Z", "2030-03-09T23:15:00.000Z"],
+    [true, "Audit clock", "2030-03-05T23:00:00.000Z", "2030-03-05T23:15:00.000Z"],
   ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))

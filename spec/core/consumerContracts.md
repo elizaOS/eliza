@@ -189,6 +189,12 @@ spec, with these exceptions:
   observations retire the exact captured key";
 - `TrajectoryChatMessage` is dropped with trajectory export, which v4 no
   longer provides;
+- a name listed in `v4RetiredNames` at the import that recorded it is
+  dropped with the export v4 removed, for the reason the baseline's
+  `v4Reduction` records for that import and name;
+- the five request issuer headings recorded for
+  `actions/task-extraction-context.ts` are dropped with that module, which
+  v4 no longer provides;
 - the deep path `runtime/prepared-model-request` is dropped as an import
   path, because no declared leaf serves it, and its guard is reached through
   the root entry, owned by "A request guard captures its exact admitted

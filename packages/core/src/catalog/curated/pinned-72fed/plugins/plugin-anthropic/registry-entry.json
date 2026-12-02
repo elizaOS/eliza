@@ -40,15 +40,6 @@
       "help": "Override the default Anthropic large model identifier used by the plugin",
       "placeholder": "e.g., gpt-4o, claude-sonnet-4-20250514",
       "advanced": false
-    },
-    "ANTHROPIC_EXPERIMENTAL_TELEMETRY": {
-      "type": "boolean",
-      "required": false,
-      "sensitive": false,
-      "default": "False",
-      "label": "Experimental Telemetry",
-      "help": "Enable experimental telemetry features for enhanced debugging and usage analytics.",
-      "advanced": true
     }
   },
   "render": {

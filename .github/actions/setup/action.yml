@@ -44,31 +44,28 @@ runs:
       continue-on-error: true
       uses: actions/cache/restore@v6
       with:
-        path: ${{ runner.temp }}/dafny
-        key: dafny-extracted-v1-${{ runner.os }}-${{ runner.arch }}-a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
+        path: ${{ runner.temp }}/dafny-4.11.0-x64-ubuntu-22.04.zip
+        key: dafny-release-${{ runner.os }}-${{ runner.arch }}-a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
     - name: Install Dafny
       if: inputs.verification == 'true' && !startsWith(inputs.job, 'simulate-')
       shell: bash
       run: |
         version=4.11.0
-        dafny_dir="$RUNNER_TEMP/dafny"
         archive="$RUNNER_TEMP/dafny-$version-x64-ubuntu-22.04.zip"
         checksum="a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179"
-        if [ ! -x "$dafny_dir/dafny" ]; then
-          rm -rf "$dafny_dir"
+        if ! { [ -f "$archive" ] && printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --strict --status; }; then
           curl --fail --location --retry 3 --retry-all-errors -o "$archive" "https://github.com/dafny-lang/dafny/releases/download/v$version/dafny-$version-x64-ubuntu-22.04.zip"
           printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --strict
-          unzip -q "$archive" -d "$RUNNER_TEMP"
-          rm -f "$archive"
         fi
-        "$dafny_dir/dafny" --version
-        echo "$dafny_dir" >> "$GITHUB_PATH"
+        unzip -q "$archive" -d "$RUNNER_TEMP"
+        "$RUNNER_TEMP/dafny/dafny" --version
+        echo "$RUNNER_TEMP/dafny" >> "$GITHUB_PATH"
     - if: inputs.verification == 'true' && inputs.job == 'verify' && steps.restore-dafny.outputs.cache-hit != 'true'
       continue-on-error: true
       uses: actions/cache/save@v6
       with:
-        path: ${{ runner.temp }}/dafny
-        key: dafny-extracted-v1-${{ runner.os }}-${{ runner.arch }}-a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
+        path: ${{ runner.temp }}/dafny-4.11.0-x64-ubuntu-22.04.zip
+        key: dafny-release-${{ runner.os }}-${{ runner.arch }}-a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
     - uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc

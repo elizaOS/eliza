@@ -1463,7 +1463,7 @@
         "8ac1bcd12ec7"
       ],
       "Story: Ask the agent to do something and hear what happened / A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing": [
-        "a4345b86bbca",
+        "d1850fb6f43f",
         "19c3c90c2eee"
       ],
       "Story: Ask the agent to do something and hear what happened / Every planner call asks the model at temperature zero, unless the model takes only its default": [
@@ -2171,7 +2171,7 @@
     },
     "spec/agent/deviceActions/telephony.md": {
       "@document": [
-        "214a3c6fa8a0"
+        "f40e2f495d71"
       ],
       "## Story: Call or text the person I named, as I named them": [
         "2ab9be426711"
@@ -2594,7 +2594,7 @@
     },
     "spec/agent/schedule/scheduledTasks.md": {
       "@document": [
-        "2358e4627674"
+        "d3bb9ca55d8d"
       ],
       "## Story: Keep a recurring task exact through retries, races and restarts": [
         "11958572ea40"
@@ -2624,7 +2624,7 @@
         "bac2cb6d8766"
       ],
       "Story: Keep a recurring task exact through retries, races and restarts / A keyed verb applies once per key": [
-        "01cceb43b181",
+        "01b9ae2fbb3a",
         "171e83547bb0",
         "bac2cb6d8766"
       ],
@@ -4246,7 +4246,7 @@
         "4d5d4bad9c50"
       ],
       "## Story: Open an address on the screen I asked from": [
-        "52c4b47a9d17"
+        "1a07b95a84fb"
       ],
       "Story: Open an address on the screen I asked from / An open has one home: the Browser proposal where my enrolled phone takes it, else the screen I asked from": [
         "0a3edc3cfbc1",
@@ -4266,7 +4266,7 @@
     },
     "spec/browser/index.md": {
       "@document": [
-        "3e09cae9a39d"
+        "54fd41d80295"
       ]
     },
     "spec/browser/inference.md": {
@@ -4411,6 +4411,989 @@
       "Story: Open a destination stated in this message / An address opens in a tab of its own only when the model asked for one and the phone has one, and an empty tab stays empty": [
         "511b182610e0",
         "45b73b93bca4"
+      ]
+    },
+    "spec/core/read.md": {
+      "@document": [
+        "f0c9bb34bd12"
+      ],
+      "## Story: Read from outside": [
+        "3693de774757"
+      ],
+      "Story: Read from outside / A read is idle, loading, loaded or failed, under the ticket of its last asking": [
+        "e3b0c44298fc",
+        "39f6665cf835"
+      ],
+      "Story: Read from outside / Asking again takes the next ticket, whatever came before": [
+        "e3b0c44298fc",
+        "d8d1c295033f",
+        "1971873b704a"
+      ],
+      "Story: Read from outside / Only the newest ticket's answer is taken, once": [
+        "e3b0c44298fc",
+        "97b8047d35bb",
+        "1971873b704a"
+      ],
+      "Story: Read from outside / An answer to an older asking is refused": [
+        "e3b0c44298fc",
+        "66ce1952a8ae",
+        "4b3d57c567cd"
+      ],
+      "Story: Read from outside / An answer is not taken twice": [
+        "e3b0c44298fc",
+        "7965c93464f3",
+        "167779918350"
+      ],
+      "Story: Read from outside / A read left behind returns to idle under its ticket, and one retired while loading fails": [
+        "e3b0c44298fc",
+        "ceca4f6fc39e",
+        "1971873b704a"
+      ],
+      "Story: Read from outside / A dropped or retired read refuses later answers and keeps its ticket": [
+        "e3b0c44298fc",
+        "2b46e593c2d7",
+        "2cb95cb6f0b0"
+      ]
+    },
+    "spec/os/browser/address.md": {
+      "@document": [
+        "797ef03fefa5"
+      ],
+      "## Story: Classify what I typed": [
+        "3502332a998c"
+      ],
+      "Story: Classify what I typed / Typed text is an address to open, words to search for, or a refusal with its reason": [
+        "5919ebb2771f",
+        "4767673fa48a"
+      ],
+      "Story: Classify what I typed / Blank text, text with a control character or backslash, and text that is too long are refused before anything else": [
+        "b5b8f1cb291c",
+        "e352ee2701f3",
+        "b203f5855022"
+      ],
+      "Story: Classify what I typed / Only an HTTP or HTTPS address that parsed without credentials is ever opened": [
+        "c84c0888b36c",
+        "9a2d62a749b9",
+        "b203f5855022"
+      ],
+      "Story: Classify what I typed / An address typed without a scheme opens with the caller's default protocol": [
+        "224b12651056",
+        "8df6c9ddb07f",
+        "b203f5855022"
+      ],
+      "Story: Classify what I typed / A number or a time of day is searched, never opened": [
+        "d508dfef6b85",
+        "8d4bf2f71e2b",
+        "b203f5855022"
+      ],
+      "Story: Classify what I typed / A clean colon query is searched": [
+        "9ada3a2592a5",
+        "b7e48712353a",
+        "b203f5855022"
+      ],
+      "Story: Classify what I typed / A search never carries an at sign to the search provider": [
+        "6c06e8b245ee",
+        "88e02bc10e07",
+        "b203f5855022"
+      ],
+      "## Story: Share only plain web addresses": [
+        "3702fdc55753"
+      ],
+      "Story: Share only plain web addresses / A web address is HTTP or HTTPS with a valid host, no credentials, clean text and at most 8,192 units": [
+        "284b242d843e",
+        "6090388b574d",
+        "b203f5855022"
+      ]
+    },
+    "spec/browser/screen/shared.md": {
+      "@document": [
+        "ea9683bc7ec0"
+      ],
+      "## Story: Tell normal tabs from private tabs": [
+        "2834dad82a0f"
+      ],
+      "Story: Tell normal tabs from private tabs / A tab is normal or private": [
+        "e3b0c44298fc",
+        "abdaf0ad9cdb"
+      ]
+    },
+    "spec/browser/screen/address.md": {
+      "@document": [
+        "6ff9a5e4a469"
+      ],
+      "## Story: Go where I typed": [
+        "f9896bd1f879"
+      ],
+      "Story: Go where I typed / A tab's page is blank, loading, shown, failed or stopped, under the number of its latest load, in a normal or a private tab": [
+        "fc2072081be1",
+        "aff2d2d4cb4e",
+        "1bb7bd883aac"
+      ],
+      "Story: Go where I typed / What the simulator tries": [
+        "e3b0c44298fc",
+        "3b9ff466c80c",
+        "b203f5855022"
+      ],
+      "Story: Go where I typed / What was typed is classified by the device's address rule, assuming HTTPS where no scheme is typed": [
+        "c4c5ef2d532e",
+        "f9eef1c95dcb",
+        "b203f5855022"
+      ],
+      "Story: Go where I typed / Submitting text opens it, searches for it or says why not, and blank text is not submitted": [
+        "b667f6ae029a",
+        "7b9aca83e3b2",
+        "5c4da9dec1f7"
+      ],
+      "Story: Go where I typed / Every submission has exactly one outcome: one load, or a refusal": [
+        "e3b0c44298fc",
+        "31c030bc4555",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Go where I typed / A name or a password in what was typed is never sent to search, nor opened": [
+        "a88c5c8d974e",
+        "4d35fe44b594",
+        "b6ad8dd2cf62"
+      ],
+      "Story: Go where I typed / Text that is too long to be an address is refused, never searched nor opened": [
+        "71d94412c4af",
+        "2b894f9817d6",
+        "b6ad8dd2cf62"
+      ],
+      "Story: Go where I typed / A query with a colon in it is still a query": [
+        "fc54f2dbdaa4",
+        "57814587117c",
+        "b6ad8dd2cf62"
+      ],
+      "Story: Go where I typed / Words that are not shaped like an address, numbers and times are searched, never opened": [
+        "3f161f39b998",
+        "d6d59a82cdca",
+        "b6ad8dd2cf62"
+      ],
+      "Story: Go where I typed / An address typed with http or https is opened or refused, never searched": [
+        "65498f757356",
+        "55070d551802",
+        "b6ad8dd2cf62"
+      ],
+      "Story: Go where I typed / A typed address can be refused, and a search can be under way": [
+        "e3b0c44298fc",
+        "2655867c0cbc",
+        "8a6d4c9c4c6a"
+      ],
+      "## Story: Watch a page load": [
+        "e097150638a8"
+      ],
+      "Story: Watch a page load / Only the latest load of the page commits it or fails it": [
+        "6a6c7f60762c",
+        "ff66ad911106",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Watch a page load / A browser frame can be shown for the latest request, with no secure mark": [
+        "a3d5bbcd5906",
+        "df496084c989",
+        "7800a8a6ac78"
+      ],
+      "Story: Watch a page load / Another load of the shown browser frame reports that the page is blocked": [
+        "f15f5bed0e78",
+        "7dc38e06ec0b",
+        "6d1847ed7cbb"
+      ],
+      "Story: Watch a page load / Stop ends the load under way, and its late answer is refused": [
+        "e3b0c44298fc",
+        "cbdda148339c",
+        "7800a8a6ac78"
+      ],
+      "Story: Watch a page load / Reload loads a shown, failed or stopped page again": [
+        "44d351683c73",
+        "32a2e5e01ed9",
+        "6d1847ed7cbb"
+      ],
+      "Story: Watch a page load / A page can go on to another page by itself, through a link or a redirect": [
+        "76a598684607",
+        "b8bc0e6d6c21",
+        "6d1847ed7cbb"
+      ],
+      "Story: Watch a page load / A page that replaces its own address at its own origin, without loading another document, is still the same load": [
+        "b98dfc3cbd74",
+        "7c67b986c93f",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Watch a page load / A load whose page replaced its own address still commits, and the commit is history": [
+        "6c976ab83143",
+        "e37402047abb",
+        "6644d032edf1"
+      ],
+      "Story: Watch a page load / Another origin, or another document, is never taken as the same load": [
+        "e3b0c44298fc",
+        "3ded0f37de01",
+        "c1d474fd124d"
+      ],
+      "Story: Watch a page load / Back and forward move through the tab's own pages": [
+        "e3b0c44298fc",
+        "8dd7008d2a7c",
+        "6d1847ed7cbb"
+      ],
+      "Story: Watch a page load / The secure mark shows only on a page that committed over HTTPS": [
+        "8853d8acb273",
+        "a86c904b3862",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Watch a page load / The secure mark is drawn only in the phone's own Browser, beside a page that committed over HTTPS": [
+        "7c5205688100",
+        "bc337fe760a2",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Watch a page load / Load numbers only go forward": [
+        "e3b0c44298fc",
+        "2fd9404bc3f1",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Watch a page load / Only a page that committed in a normal tab becomes history": [
+        "0f3459d9a5e9",
+        "d0b875620854",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Watch a page load / A secure page can be shown, a load can be stopped, and the owner can go forward again": [
+        "e3b0c44298fc",
+        "9286d553267c",
+        "8a6d4c9c4c6a"
+      ],
+      "## Story: Browse privately": [
+        "2b0b09bc0352"
+      ],
+      "Story: Browse privately / A tab is private from the start, or never": [
+        "e3b0c44298fc",
+        "ebfcbb783f58",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Browse privately / A private page can be shown": [
+        "e3b0c44298fc",
+        "78e9a8f6a14c",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Browse privately / A tab with no page says \"Search or address\" in its bar, a private tab as a normal one, and only the private mark tells them apart": [
+        "1accf9bc7ffa",
+        "d273408dd3e9",
+        "8a6d4c9c4c6a"
+      ],
+      "## Story: Find in page": [
+        "6884f3ebeda6"
+      ],
+      "Story: Find in page / The find bar opens over a shown page": [
+        "1fe7ba0f8318",
+        "feda9a319979",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Find in page / Typing searches the page, and clearing the text clears the search": [
+        "e3b0c44298fc",
+        "a4ec5ebaf440",
+        "98875b97b718"
+      ],
+      "Story: Find in page / Only the answer to the latest search counts": [
+        "278b81d8d00c",
+        "d1a2526237f1",
+        "74ab479ecc71"
+      ],
+      "Story: Find in page / Next and previous move between the matches there are": [
+        "423fcc81fb0a",
+        "9fae9c4ef7ed",
+        "0f872e7bbe37"
+      ],
+      "Story: Find in page / Closing the find bar clears the search": [
+        "e3b0c44298fc",
+        "083aeec03cf3",
+        "5c4da9dec1f7"
+      ],
+      "Story: Find in page / The find bar is open only over a shown page, and matches are only counted while it is open": [
+        "a5a8f9c31c31",
+        "6bee643a1f3a",
+        "0f872e7bbe37"
+      ],
+      "Story: Find in page / A search of the page is under way only while the find bar is open": [
+        "2eb95ba006dd",
+        "f30d90cff479",
+        "8a6d4c9c4c6a"
+      ],
+      "Story: Find in page / Matches can be found": [
+        "e3b0c44298fc",
+        "dfe5dedb57d6",
+        "8a6d4c9c4c6a"
+      ]
+    },
+    "spec/os/browser/tabHost/storage.md": {
+      "@document": [
+        "908e938647cc"
+      ],
+      "## Story: Keep my normal tabs and history across restarts": [
+        "3bde65b8438b"
+      ],
+      "Story: Keep my normal tabs and history across restarts / An address is saved only when it is a web address of at most 4,096 units, and bookmarked only over HTTPS": [
+        "e3b0c44298fc",
+        "d6bb32debc68",
+        "06739c5d157f"
+      ],
+      "Story: Keep my normal tabs and history across restarts / A saved session keeps the first valid row of each tab and address": [
+        "2751343d38e9",
+        "97894d472e04",
+        "34cf499060d2"
+      ],
+      "Story: Keep my normal tabs and history across restarts / A visit time is kept only for a kept history address, as a positive whole number of milliseconds": [
+        "0e47f7a7154c",
+        "88ae2d806544"
+      ],
+      "Story: Keep my normal tabs and history across restarts / A snapshot offers the codec at most eight normal tabs whose address is known": [
+        "9a37445e9418",
+        "446093b4c47c",
+        "461423b9688f"
+      ],
+      "Story: Keep my normal tabs and history across restarts / A native save can carry the exact normal tab membership in the same record": [
+        "250df57195f6",
+        "de4db497525d",
+        "461423b9688f"
+      ],
+      "Story: Keep my normal tabs and history across restarts / Only the bridge session that first used the store may use it": [
+        "e12ee683dd62",
+        "6e2dba2ce5d1",
+        "461423b9688f"
+      ],
+      "## Story: Restore my tabs only when nothing is open": [
+        "4d8e9cdc5a2a"
+      ],
+      "Story: Restore my tabs only when nothing is open / Saved tabs replace only an untouched single new tab, and otherwise only history is merged": [
+        "47520eb35c04",
+        "58e019c71c97",
+        "b05b927ecc84"
+      ],
+      "## Story: Keep my bookmarks whole": [
+        "6a04662c741b"
+      ],
+      "Story: Keep my bookmarks whole / A bookmark list is read whole, and a damaged record is never replaced": [
+        "ff86778f42d2",
+        "3efbf38eb067",
+        "b05b927ecc84"
+      ],
+      "Story: Keep my bookmarks whole / A bookmark change moves its address to the front or removes it, keeps at most 100, and is kept only when its commit succeeded": [
+        "5f11282318a5",
+        "62bc18f9927c",
+        "697ea39d5c7b"
+      ],
+      "## Story: Clear my browsing data for good": [
+        "b1b312d43b59"
+      ],
+      "Story: Clear my browsing data for good / A clear deletes the saved session before the site data, and is reported cleared only when both are gone": [
+        "82fb343434e2",
+        "f6f036049f17",
+        "b05b927ecc84"
+      ]
+    },
+    "spec/browser/screen/index.md": {
+      "@document": [
+        "7445df0de51d"
+      ],
+      "## Story: Open, pick and close tabs": [
+        "7861fc33a9f9"
+      ],
+      "Story: Open, pick and close tabs / The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page": [
+        "0527c43b4a8f",
+        "c6958eb8f698",
+        "2a4bb8a693b3"
+      ],
+      "Story: Open, pick and close tabs / What the simulator tries": [
+        "e3b0c44298fc",
+        "cf6f8da897a7"
+      ],
+      "Story: Open, pick and close tabs / A new tab, normal or private, opens on top while fewer than eight are open": [
+        "20d3703f90b2",
+        "6f55d04a2cd6",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / Picking another open tab shows it and uncovers the page": [
+        "e3b0c44298fc",
+        "5664e20b0478",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / Closing a tab closes its native tab, shows another open tab if it was the one shown, and leaves one new tab when it was the last": [
+        "68d3112db9e6",
+        "8a7cad17597d",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / A tab gets its native tab when it is the one shown and loads a page, and loses it if Android cannot make one": [
+        "e3b0c44298fc",
+        "ee93afb41224",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / A tab a page opens is as private as the page, is shown, and is closed again when eight are open or the tabs are not settled": [
+        "e3b0c44298fc",
+        "caf44c6923d4",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / One layer at a time covers the page, and Back uncovers it": [
+        "18c0a9203ab0",
+        "79502c84aaef",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / Between one and eight tabs are open, and the one shown is among them": [
+        "e3b0c44298fc",
+        "f37d7db849bf",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / Only open tabs are private, and only open tabs have a native tab": [
+        "c399e13b14bd",
+        "2483bbde9148",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / A tab's number is never used again": [
+        "e3b0c44298fc",
+        "429a3129de4f",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / A native tab whose tab stops being open is closed": [
+        "21b45cae0b86",
+        "13e60cdaff4a",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / A page's new tab that cannot stay is closed at once": [
+        "e3b0c44298fc",
+        "c949edc5f62c",
+        "3ce3c2781241"
+      ],
+      "Story: Open, pick and close tabs / Eight tabs can be open, and a private tab beside a normal one": [
+        "e3b0c44298fc",
+        "f1fecd74335d",
+        "3ce3c2781241"
+      ],
+      "## Story: Keep my tabs through a restart": [
+        "66f75d267b80"
+      ],
+      "Story: Keep my tabs through a restart / A launch reads the saved session, and may ask again after a failed read": [
+        "e3b0c44298fc",
+        "14c594945c74",
+        "c53bab309b24"
+      ],
+      "Story: Keep my tabs through a restart / The saved tabs replace an untouched launch tab, or join the open tabs when they all fit": [
+        "9e662c9ef484",
+        "6a7de77b2142",
+        "20669a558e83"
+      ],
+      "Story: Keep my tabs through a restart / A native save that reached the store restores its exact normal tabs even without the screen receiving its answer": [
+        "21f394b59b3e",
+        "ba221c00666d",
+        "552074a75fa9"
+      ],
+      "Story: Keep my tabs through a restart / A restart ends every private tab and every native tab, and starts from one new tab": [
+        "236fad05354f",
+        "bc834c6d9055",
+        "3ce3c2781241"
+      ],
+      "Story: Keep my tabs through a restart / Tabs change only once the saved session has been read or its read has failed": [
+        "e7aaab197ba7",
+        "452f82872d20",
+        "3ce3c2781241"
+      ],
+      "Story: Keep my tabs through a restart / A launch nobody has touched has no private tab, no native tab and no agent": [
+        "e3b0c44298fc",
+        "36bdfee8a778",
+        "3ce3c2781241"
+      ],
+      "Story: Keep my tabs through a restart / Restored tabs wait without a native tab until they are shown": [
+        "e3b0c44298fc",
+        "a9b9304e665d",
+        "3ce3c2781241"
+      ],
+      "## Story: Save the session": [
+        "06a163058381"
+      ],
+      "Story: Save the session / A normal tab whose page changes makes the saved session stale": [
+        "40111f8286c2",
+        "bf43b9b0d1e7",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / A history edit is carried by the same session writer": [
+        "7f7f2636ef95",
+        "812337fc50e9",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / A stale session is written once it has been read, one write at a time, and never while browsing data is being cleared": [
+        "6bd115cfcec0",
+        "2995b4d29582",
+        "3a52cc81bddb"
+      ],
+      "Story: Save the session / A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute": [
+        "e3b0c44298fc",
+        "fcc4ff9e69be",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / A private tab is never in the saved session, nor in a write": [
+        "e3b0c44298fc",
+        "8c433b52a5aa",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / Nothing is written before the saved session has been read, nor while browsing data is being cleared": [
+        "e3b0c44298fc",
+        "375b9aba6418",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / A saved session that has not been read is never written over": [
+        "e3b0c44298fc",
+        "1f3da4dd9bd1",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / One write is in flight at a time": [
+        "e3b0c44298fc",
+        "688858b96911",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / A write after a failure started no sooner than its wait allowed": [
+        "e3b0c44298fc",
+        "33bde37a98ea",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / The saved session holds no more tabs than can be open": [
+        "e3b0c44298fc",
+        "d2892a337027",
+        "3ce3c2781241"
+      ],
+      "Story: Save the session / A session can be saved, and a failed save can be waiting": [
+        "e3b0c44298fc",
+        "54ab914aa80c",
+        "3ce3c2781241"
+      ],
+      "## Story: Clear all browsing data": [
+        "0816fb073010"
+      ],
+      "Story: Clear all browsing data / Clearing is asked for from the Library's history, and confirmed or cancelled": [
+        "c55382bc7d1e",
+        "0f81a4b9a909",
+        "3ce3c2781241"
+      ],
+      "Story: Clear all browsing data / Cleared data takes every normal tab and the saved session with it, and keeps the private tabs": [
+        "ed7015479d08",
+        "da42762a3784",
+        "f88e3184daa4"
+      ],
+      "Story: Clear all browsing data / Clearing waits for the writer, and the saved session is not read while clearing is asked for or under way": [
+        "e3b0c44298fc",
+        "6c884db8e0a2",
+        "3ce3c2781241"
+      ],
+      "Story: Clear all browsing data / Clearing ends": [
+        "e3b0c44298fc",
+        "882c51ff3526",
+        "3ce3c2781241"
+      ],
+      "Story: Clear all browsing data / Private tabs can outlive a clearing": [
+        "e3b0c44298fc",
+        "510cf3d43b54",
+        "3ce3c2781241"
+      ],
+      "## Story: Let the agent open a page": [
+        "83dca5888e96"
+      ],
+      "Story: Let the agent open a page / The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time": [
+        "c4748bdbe588",
+        "dcef03d70367",
+        "3ce3c2781241"
+      ],
+      "Story: Let the agent open a page / A page the owner's whole message asked for opens at once, typed or spoken, and any other page waits for the owner's Open": [
+        "faad0c119b24",
+        "d4bd23128073"
+      ],
+      "Story: Let the agent open a page / The agent gives its tab up when it is done": [
+        "e3b0c44298fc",
+        "2f43f31c073b",
+        "3ce3c2781241"
+      ],
+      "Story: Let the agent open a page / The agent drives only an open normal tab that has a native tab": [
+        "e3b0c44298fc",
+        "d8bac17033f6",
+        "3ce3c2781241"
+      ],
+      "Story: Let the agent open a page / The agent's page never takes the owner's place": [
+        "e3b0c44298fc",
+        "190528371d3b",
+        "3ce3c2781241"
+      ],
+      "Story: Let the agent open a page / The agent can be driving a tab the owner is not on": [
+        "e3b0c44298fc",
+        "fe65797140b7",
+        "3ce3c2781241"
+      ]
+    },
+    "spec/browser/screen/library.md": {
+      "@document": [
+        "e639d919e3c0"
+      ],
+      "## Story: Keep bookmarks": [
+        "90999a19d3de"
+      ],
+      "Story: Keep bookmarks / The library holds its read of the saved lists, the bookmarks and history counted, the one write under way, and what it last told the owner": [
+        "5e3f267ad1de",
+        "04ec02ce942d",
+        "00d3bd09aa51"
+      ],
+      "Story: Keep bookmarks / What the simulator tries": [
+        "e3b0c44298fc",
+        "b1b6cbbe5d51"
+      ],
+      "Story: Keep bookmarks / The library is read when it opens and again on request, never under a write": [
+        "e3b0c44298fc",
+        "392964793e8f",
+        "f5a9be5c1f59"
+      ],
+      "Story: Keep bookmarks / The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged": [
+        "fb71363eb40d",
+        "0d3e93fb0d3f",
+        "d54ab815c7c8"
+      ],
+      "Story: Keep bookmarks / Bookmarking the shown page adds it when it is an HTTPS page without a user name or password and fewer than a hundred are saved, and otherwise says why not": [
+        "1ff2c3194113",
+        "c575b1e29e9e",
+        "bfd75cf1e112"
+      ],
+      "Story: Keep bookmarks / Only an HTTPS page without a user name or password is ever bookmarked": [
+        "e3b0c44298fc",
+        "443911158ef8",
+        "d57b82024ed0"
+      ],
+      "Story: Keep bookmarks / A write that lands changes the lists, and one that fails changes nothing and says so": [
+        "e3b0c44298fc",
+        "5d00d8fe6b95",
+        "bfd75cf1e112"
+      ],
+      "Story: Keep bookmarks / Nothing is written to a list that has not been read, nor while it is being read, and a damaged list is never written": [
+        "62228e92fe38",
+        "a74d0037d05e",
+        "bfd75cf1e112"
+      ],
+      "Story: Keep bookmarks / At most a hundred bookmarks are kept": [
+        "e3b0c44298fc",
+        "a4562400181b",
+        "bfd75cf1e112"
+      ],
+      "Story: Keep bookmarks / A bookmark being added has room, and one being removed is there": [
+        "5ac0cb0e969c",
+        "c92d9e1b131b",
+        "bfd75cf1e112"
+      ],
+      "Story: Keep bookmarks / Only one write runs at a time, and each carries a new number": [
+        "e3b0c44298fc",
+        "94dbe2568aa3",
+        "bfd75cf1e112"
+      ],
+      "Story: Keep bookmarks / The library can be empty, full, damaged or unread": [
+        "ffdc120e5e63",
+        "ed55ed9a02e0",
+        "bfd75cf1e112"
+      ],
+      "## Story: Look back through history": [
+        "5dfc3974fe8d"
+      ],
+      "Story: Look back through history / A page that commits in a normal tab is counted in history, which keeps the newest hundred": [
+        "42432c8c6b89",
+        "4270ab2f458f",
+        "bfd75cf1e112"
+      ],
+      "Story: Look back through history / The Library lists every bookmark and every page of history, one plain list each, with no search and no day headings": [
+        "a56a07de4e0a",
+        "78ce92fd7fed",
+        "bfd75cf1e112"
+      ],
+      "Story: Look back through history / Removing a history row forgets only the visit the owner selected": [
+        "b041e5a66c77",
+        "c473c47aaee1",
+        "d57b82024ed0"
+      ],
+      "Story: Look back through history / Clearing history asks first, and can be cancelled": [
+        "168132f95665",
+        "ba25940e425d",
+        "d57b82024ed0"
+      ],
+      "Story: Look back through history / Clearing all browsing data empties history at once": [
+        "e3b0c44298fc",
+        "66d8f118cb6e",
+        "bfd75cf1e112"
+      ],
+      "Story: Look back through history / Pages visited while history is being cleared stay in it": [
+        "e3b0c44298fc",
+        "e6b3fcffb02f",
+        "bfd75cf1e112"
+      ],
+      "Story: Look back through history / History shrinks only when it is cleared, or read again": [
+        "e3b0c44298fc",
+        "0e51af4f20ad",
+        "bfd75cf1e112"
+      ],
+      "Story: Look back through history / History holds at most a hundred pages, and a clear under way covers no more than it has": [
+        "e3b0c44298fc",
+        "78fe11a5cf5d",
+        "bfd75cf1e112"
+      ],
+      "Story: Look back through history / A page can be visited while history is being cleared": [
+        "e3b0c44298fc",
+        "9c505aef7177",
+        "bfd75cf1e112"
+      ]
+    },
+    "spec/core/review.md": {
+      "@document": [
+        "fcdc0cb0275d"
+      ],
+      "## Story: Confirm what was shown": [
+        "c95e583500ac"
+      ],
+      "Story: Confirm what was shown / A review remembers which revision of the thing it showed": [
+        "e3b0c44298fc",
+        "da0ceabd9c62"
+      ],
+      "Story: Confirm what was shown / The thing under review can change at any time": [
+        "e3b0c44298fc",
+        "145a84b96ca1",
+        "76823673f918"
+      ],
+      "Story: Confirm what was shown / Showing the review shows the thing as it is now": [
+        "e3b0c44298fc",
+        "0150a08d1061",
+        "76823673f918"
+      ],
+      "Story: Confirm what was shown / Only an open review of the thing as it is now can be confirmed, and confirming closes it": [
+        "e3b0c44298fc",
+        "27b476c5d2a6",
+        "76823673f918"
+      ],
+      "Story: Confirm what was shown / A thing that changed after it was shown is not confirmed": [
+        "e3b0c44298fc",
+        "94c25f0f16e1",
+        "a4c87e2f4fbe"
+      ],
+      "Story: Confirm what was shown / A confirmation is spent": [
+        "e3b0c44298fc",
+        "ac8a17cdf592",
+        "f1563ddada13"
+      ]
+    },
+    "spec/browser/screen/reading.md": {
+      "@document": [
+        "14ff1657e795"
+      ],
+      "## Story: Ask the assistant about the page": [
+        "9a27231058d6"
+      ],
+      "Story: Ask the assistant about the page / A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page": [
+        "42a63aed0c39",
+        "94a84855d663"
+      ],
+      "Story: Ask the assistant about the page / The read hands over the text the owner can see, at most 6,000 characters, with the page's address and title, or its address and title alone where this phone cannot read the page": [
+        "12ee8976c6d9",
+        "9737dfc305c6",
+        "5ce552f81371"
+      ],
+      "Story: Ask the assistant about the page / A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late": [
+        "901dc42d6404",
+        "36425422e0fa",
+        "3bb99d5edcdf"
+      ],
+      "Story: Ask the assistant about the page / Only the committed page of a normal tab in front, while Browser is the open screen and the owner lets the assistant see the Browser page, is ever handed over": [
+        "e3b0c44298fc",
+        "f2e579fa4bd0",
+        "3bb99d5edcdf"
+      ],
+      "## Story: Review an excerpt to ask about": [
+        "42bcde9ef5e6"
+      ],
+      "Story: Review an excerpt to ask about / A page reading is idle, reading the page, under review, blocked, unavailable or handed over": [
+        "46aae2638b54",
+        "12144f2fb083",
+        "dc002fa1f822"
+      ],
+      "Story: Review an excerpt to ask about / An explicit reading starts from the current committed HTTPS page": [
+        "5e0235fe2289",
+        "6824fbc8a0ac",
+        "4c95b2b65d9d"
+      ],
+      "Story: Review an excerpt to ask about / The latest reading gives the page's excerpt to review, or finds the page may be sensitive and refuses it, or fails": [
+        "8fa5261afc2b",
+        "26ea56be3cea",
+        "a10b9749e641"
+      ],
+      "Story: Review an excerpt to ask about / An edit shows the changed question or excerpt in the same review": [
+        "e3b0c44298fc",
+        "6b4ad10bf8b0",
+        "0491b7cf00f8"
+      ],
+      "Story: Review an excerpt to ask about / Confirming hands over the reviewed words as shown": [
+        "bddaf75df3c9",
+        "536c14f08b0c",
+        "f669e0f90115"
+      ],
+      "Story: Review an excerpt to ask about / Cancel, Back, the app going to the background and the page loading something else all end the reading, and sending nothing": [
+        "e3b0c44298fc",
+        "1674ac3a6c7c",
+        "0491b7cf00f8"
+      ],
+      "Story: Review an excerpt to ask about / Only an excerpt the owner confirmed, as it was shown, is read aloud, and never one that is empty": [
+        "e3b0c44298fc",
+        "b37e5216afef",
+        "6758a8a9b54e"
+      ],
+      "Story: Review an excerpt to ask about / A blocked or unreadable page holds no excerpt, and a review is open only while reviewing": [
+        "e3b0c44298fc",
+        "a5a8214f1524",
+        "1896e306368e"
+      ],
+      "Story: Review an excerpt to ask about / A page found sensitive does not stop the next page from being read": [
+        "e3b0c44298fc",
+        "d36588fcdb3b",
+        "771035d9c733"
+      ],
+      "## Story: Hear the page read aloud": [
+        "d84a61602597"
+      ],
+      "Story: Hear the page read aloud / A page can be read aloud, blocked, or unavailable": [
+        "4cff701c2e80",
+        "83a45dc3a69b",
+        "1896e306368e"
+      ]
+    },
+    "spec/browser/screen/share.md": {
+      "@document": [
+        "05a187c1b5fd"
+      ],
+      "## Story: Share the page": [
+        "f8c50cbc42d3"
+      ],
+      "Story: Share the page / Sharing holds the share panel's review and number, the last panel that sent, the review for opening the page elsewhere, and what it last told the owner": [
+        "bd0cb89765b0",
+        "c4a86cbf343d",
+        "76823673f918"
+      ],
+      "Story: Share the page / Every load of the page changes what is under review, and the page no longer needs another browser": [
+        "e3b0c44298fc",
+        "7a722d0d6bbe",
+        "cafeac4e1e02"
+      ],
+      "Story: Share the page / The share panel opens over a committed page, one at a time; otherwise the owner is told to load the page first": [
+        "e3b0c44298fc",
+        "fc273504b5f8",
+        "4d07e7f58cf7"
+      ],
+      "Story: Share the page / Choosing where to send the page sends it once, if it is still the page the panel opened on, and closes the panel": [
+        "ab876f58847c",
+        "76af36d49132",
+        "8b7d93e500e8"
+      ],
+      "Story: Share the page / The answer for the current choice says whether it was carried out": [
+        "34b055ac8fd7",
+        "9d05c8fc9d99",
+        "c9fce7346295"
+      ],
+      "Story: Share the page / Closing the panel, or the app going to the background, sends nothing": [
+        "e3b0c44298fc",
+        "5c4472b81c90",
+        "4d07e7f58cf7"
+      ],
+      "Story: Share the page / Each share panel sends at most once, and only the page it opened on": [
+        "e3b0c44298fc",
+        "ad20e813f597",
+        "d5b1ae084f11"
+      ],
+      "Story: Share the page / A page can change under an open panel, and a link can be copied": [
+        "e3b0c44298fc",
+        "e7e93277eb8d",
+        "c9fce7346295"
+      ],
+      "## Story: Open the page in another browser": [
+        "dfbf557858bb"
+      ],
+      "Story: Open the page in another browser / A page that asks for a passkey is told it needs another browser": [
+        "e3b0c44298fc",
+        "dbcde37d4140",
+        "c9fce7346295"
+      ],
+      "Story: Open the page in another browser / A page that could not load or timed out at an HTTPS address may open in another browser; any other failure may not": [
+        "3f758d03f65a",
+        "86ce966ea221",
+        "c9fce7346295"
+      ],
+      "Story: Open the page in another browser / \"Open externally\" is offered for a committed HTTPS page from the phone Browser menu, or beside a normal tab's unreachable HTTPS page": [
+        "def2fce109da",
+        "80b33f543249",
+        "0ff96ea97ac2"
+      ],
+      "Story: Open the page in another browser / The owner can review opening a shown private web frame in another browser": [
+        "b1b1ea59a935",
+        "df48d18bd9cc",
+        "4d07e7f58cf7"
+      ],
+      "Story: Open the page in another browser / The owner confirms the private page as shown, or cancels": [
+        "e3b0c44298fc",
+        "987eb52e7b8f",
+        "8b7d93e500e8"
+      ],
+      "Story: Open the page in another browser / The other browser opens, or the owner is told that none could and the page is still here": [
+        "e3b0c44298fc",
+        "2a5f3f77d248",
+        "c9fce7346295"
+      ],
+      "Story: Open the page in another browser / A private page goes to another browser only once the owner confirmed it": [
+        "e3b0c44298fc",
+        "b70e5d503776",
+        "c9fce7346295"
+      ],
+      "Story: Open the page in another browser / Only an HTTPS page is opened in another browser": [
+        "e3b0c44298fc",
+        "a635d070e7b6",
+        "12a4693ae316"
+      ],
+      "Story: Open the page in another browser / Only an unreachable HTTPS address makes a failed page leave, and only from a normal tab": [
+        "7f571ed22ce5",
+        "341ce9e355c2",
+        "7ad3297ba7bd"
+      ],
+      "Story: Open the page in another browser / The next load of the page ends the offer for a failed page": [
+        "0e26b9ae6cfe",
+        "d27befedd294",
+        "863ee14f6998"
+      ],
+      "Story: Open the page in another browser / Only a failure marks the page as one another browser may reach, and every load clears it": [
+        "e3b0c44298fc",
+        "d269ae0d495c",
+        "c9fce7346295"
+      ],
+      "Story: Open the page in another browser / A confirmed private page can open elsewhere, and there can be no other browser": [
+        "e3b0c44298fc",
+        "f693dec9e1a2",
+        "c9fce7346295"
+      ],
+      "Story: Open the page in another browser / A page that failed to load can open in another browser": [
+        "e3b0c44298fc",
+        "584f89c8ceb1",
+        "c9fce7346295"
+      ]
+    },
+    "spec/browser/screen/site.md": {
+      "@document": [
+        "504494cc5049"
+      ],
+      "## Story: Clear a site's data": [
+        "c0c50a37c3fb"
+      ],
+      "Story: Clear a site's data / Clearing a site's data needs a loaded site, and runs one at a time": [
+        "b802c6ca9f89",
+        "330a44145f00"
+      ],
+      "Story: Clear a site's data / Cleared data remembers the site that was cleared; a clearing that fails changes nothing": [
+        "e3b0c44298fc",
+        "bfa70a8535b8",
+        "8478ce962de8"
+      ],
+      "Story: Clear a site's data / Clearing all browsing data forgets every remembered site clearing": [
+        "2949f0ba3542",
+        "82b6560cc9ed",
+        "cf5ad08bf2bc"
+      ],
+      "Story: Clear a site's data / A clearing runs for the ticket it issued, and a site can be cleared": [
+        "e3b0c44298fc",
+        "a575ca708432",
+        "8478ce962de8"
       ]
     },
     "spec/browser/websiteGoal.md": {
@@ -4875,85 +5858,6 @@
         "e3b0c44298fc",
         "5e34dc0b5d47",
         "190e8be8d739"
-      ]
-    },
-    "spec/core/read.md": {
-      "@document": [
-        "f0c9bb34bd12"
-      ],
-      "## Story: Read from outside": [
-        "3693de774757"
-      ],
-      "Story: Read from outside / A read is idle, loading, loaded or failed, under the ticket of its last asking": [
-        "e3b0c44298fc",
-        "39f6665cf835"
-      ],
-      "Story: Read from outside / Asking again takes the next ticket, whatever came before": [
-        "e3b0c44298fc",
-        "d8d1c295033f",
-        "1971873b704a"
-      ],
-      "Story: Read from outside / Only the newest ticket's answer is taken, once": [
-        "e3b0c44298fc",
-        "97b8047d35bb",
-        "1971873b704a"
-      ],
-      "Story: Read from outside / An answer to an older asking is refused": [
-        "e3b0c44298fc",
-        "66ce1952a8ae",
-        "4b3d57c567cd"
-      ],
-      "Story: Read from outside / An answer is not taken twice": [
-        "e3b0c44298fc",
-        "7965c93464f3",
-        "167779918350"
-      ],
-      "Story: Read from outside / A read left behind returns to idle under its ticket, and one retired while loading fails": [
-        "e3b0c44298fc",
-        "ceca4f6fc39e",
-        "1971873b704a"
-      ],
-      "Story: Read from outside / A dropped or retired read refuses later answers and keeps its ticket": [
-        "e3b0c44298fc",
-        "2b46e593c2d7",
-        "2cb95cb6f0b0"
-      ]
-    },
-    "spec/core/review.md": {
-      "@document": [
-        "fcdc0cb0275d"
-      ],
-      "## Story: Confirm what was shown": [
-        "c95e583500ac"
-      ],
-      "Story: Confirm what was shown / A review remembers which revision of the thing it showed": [
-        "e3b0c44298fc",
-        "da0ceabd9c62"
-      ],
-      "Story: Confirm what was shown / The thing under review can change at any time": [
-        "e3b0c44298fc",
-        "145a84b96ca1",
-        "76823673f918"
-      ],
-      "Story: Confirm what was shown / Showing the review shows the thing as it is now": [
-        "e3b0c44298fc",
-        "0150a08d1061",
-        "76823673f918"
-      ],
-      "Story: Confirm what was shown / Only an open review of the thing as it is now can be confirmed, and confirming closes it": [
-        "e3b0c44298fc",
-        "27b476c5d2a6",
-        "76823673f918"
-      ],
-      "Story: Confirm what was shown / A thing that changed after it was shown is not confirmed": [
-        "e3b0c44298fc",
-        "94c25f0f16e1",
-        "a4c87e2f4fbe"
-      ],
-      "Story: Confirm what was shown / A confirmation is spent": [
-        "e3b0c44298fc",
-        "ac8a17cdf592",
-        "f1563ddada13"
       ]
     },
     "spec/core/attempt.md": {
@@ -6731,7 +7635,7 @@
         "457962e04869"
       ],
       "Story: Serve the deployment from a Worker / Public Eliza Cloud serves each chat model through its configured provider": [
-        "7ca1ed9c1eae",
+        "4002e6be0bb7",
         "452c87e2b004"
       ],
       "Story: Serve the deployment from a Worker / A Worker serves only after the server's own start checks pass and its bindings agree with its profile": [
@@ -8003,7 +8907,7 @@
         "e66cd2479073"
       ],
       "Story: Connect Google mail and calendar / Google sign-in and read access require separate permission": [
-        "e7d58b6f29fb",
+        "9a96d0c9f7ce",
         "bb505d6b8d9f"
       ],
       "Story: Connect Google mail and calendar / An approved connection grants the owner only the selected reads": [
@@ -8324,7 +9228,7 @@
         "2a1d56d732ae"
       ],
       "Story: Read my mail through the grant I chose / Triage scores each inbox message by fixed signal weights, and a message likely needing a reply outranks all automated mail": [
-        "3fe338aa3d7b",
+        "b5c860287921",
         "72782a412092"
       ],
       "Story: Read my mail through the grant I chose / A message row hints at attachments from the outer MIME part": [
@@ -9501,7 +10405,7 @@
     },
     "spec/core/catalog.md": {
       "@document": [
-        "a13474f92c2c"
+        "5b3bd36a4d6d"
       ],
       "## Story: Discover and register first-party capabilities": [
         "a785c14a5a5b"
@@ -9890,7 +10794,7 @@
         "dbfbc6f4b17f"
       ],
       "Story: Replace an imported Eliza contract from a reviewed consumer trace / A recorded owner heading resolves to the one current spec that holds it or to a named successor": [
-        "fa3499d907b6",
+        "3737969a5f6d",
         "6acfa0c1267a",
         "479dbd3b1a90"
       ]
@@ -10331,7 +11235,7 @@
     },
     "spec/core/index.md": {
       "@document": [
-        "839269aeb134"
+        "9e95ea4cf69d"
       ],
       "## Legacy model ownership": [
         "7b14a888a676"
@@ -15821,7 +16725,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "7c87579118e6"
+        "4675797f8090"
       ]
     },
     "spec/knowledge/index.md": {
@@ -15843,7 +16747,7 @@
     },
     "spec/localInference/index.md": {
       "@document": [
-        "c77f99681cf2"
+        "5ac722492dbd"
       ]
     },
     "spec/localInference/models.md": {
@@ -15896,6 +16800,619 @@
         "e3b0c44298fc",
         "6614ccac4000",
         "095815886587"
+      ]
+    },
+    "spec/localInference/screen/dictation.md": {
+      "@document": [
+        "037fd770a5ea"
+      ],
+      "## Story: Dictate instead of typing": [
+        "8a2aeb056e9c"
+      ],
+      "Story: Dictate instead of typing / The recorder has a stage, the field it was opened from, the ticket of its last request, a kept clip, a failure, and whether its transcript has words": [
+        "8a00298e117f",
+        "fe1c0d25c36e"
+      ],
+      "Story: Dictate instead of typing / The recorder opens ready from the field the owner is writing in": [
+        "e3b0c44298fc",
+        "76f9a39d4495",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / The assistant names recognition preparation and can start only after its recognition check succeeds": [
+        "378bb6433f95",
+        "8864b2848c9a",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / Recording starts from ready, and only the answer to that start opens it": [
+        "e3b0c44298fc",
+        "fa3770aa64d7",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / A refused or missing microphone returns the recorder to ready, and nothing was recorded": [
+        "e3b0c44298fc",
+        "b1e21154379a",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / Stopping keeps the clip and transcribes it": [
+        "e3b0c44298fc",
+        "e5ce21040196",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / A transcript with words is shown for review; no speech, an unavailable agent or a failed recognition keeps the clip": [
+        "e3b0c44298fc",
+        "06bfd73aebfc",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / A kept clip can be transcribed again, or discarded to record again": [
+        "e3b0c44298fc",
+        "f3a28a953907",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / The transcript is the owner's to edit": [
+        "e3b0c44298fc",
+        "422955e568e5",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / After an unsuccessful recognition, the owner may type the transcript in the assistant": [
+        "4e4ad2ba46fa",
+        "746154776db0",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / Using the transcript fills the field the recorder was opened from, and sends nothing": [
+        "dd14f4be3143",
+        "4ac8f00f5df4",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / Closing the recorder abandons what it was doing, and a late answer to it is refused": [
+        "e3b0c44298fc",
+        "89dff8ec3ee8",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / The clip is kept from the stop until it is used, discarded or closed": [
+        "e3b0c44298fc",
+        "e3033d4bee06",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / Only a transcript under review has words": [
+        "e3b0c44298fc",
+        "f02baf626812",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / A microphone failure ends dictation quietly and a failed transcription keeps its clip": [
+        "b7619f6444f3",
+        "9c0fc2c27eff",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / The field is kept while the recorder is open": [
+        "e3b0c44298fc",
+        "699252c6b36a",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / Text reaches a field only when the owner uses a transcript with words": [
+        "e3b0c44298fc",
+        "3138d613b451",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / Tickets only grow, so an answer to an earlier request is never taken for a later one": [
+        "e3b0c44298fc",
+        "6b7f5b84a3a2",
+        "5d0212b6a3c7"
+      ],
+      "Story: Dictate instead of typing / A transcript can be under review, a clip can wait after a failed transcription, a denied microphone can send the owner to settings, and a messaging bar can be filled": [
+        "e3b0c44298fc",
+        "cf258979342d",
+        "a806cff98e90"
+      ]
+    },
+    "spec/localInference/speechRoute.md": {
+      "@document": [
+        "0e187b6c6165"
+      ],
+      "## Story: Hear a reply on the admitted speech route": [
+        "56b2baeb83b3"
+      ],
+      "Story: Hear a reply on the admitted speech route / The owner's speech key speaks first, then a usable hosted account, then this device": [
+        "23114902a525",
+        "a119cfe85f7b"
+      ],
+      "Story: Hear a reply on the admitted speech route / A turn is heard only on the route admitted when it began": [
+        "72170a19eaea",
+        "c4661a3af049",
+        "d7091e8cc5df"
+      ],
+      "Story: Hear a reply on the admitted speech route / A network route that fails before audio hands its turn to this device once and holds its key off the network": [
+        "e80c19445dcc",
+        "4084b641c132",
+        "3bee939fea94"
+      ],
+      "Story: Hear a reply on the admitted speech route / Once audio started, or when the person cancels, the turn ends on its route and holds nothing": [
+        "eb8581e5c8b3",
+        "045497dcb8f1",
+        "3bee939fea94"
+      ],
+      "Story: Hear a reply on the admitted speech route / A hold belongs to the key that failed, lapses at its time, and lifts when the device cannot speak": [
+        "a8c3cc38b024",
+        "6666dc0ada70",
+        "d7091e8cc5df"
+      ],
+      "Story: Hear a reply on the admitted speech route / A reply can be spoken on each route, fall back to the device under a hold, and be cancelled without one": [
+        "e3b0c44298fc",
+        "f8e0b18f9316",
+        "3bee939fea94"
+      ]
+    },
+    "spec/localInference/screen/route.md": {
+      "@document": [
+        "d002520b5e2d"
+      ],
+      "## Story: Choose where speech is processed": [
+        "cf1edb106b39"
+      ],
+      "Story: Choose where speech is processed / The route knows the owner's account or key, whether Cloud has limited it, the owner's answer to the disclosure, and a hold after a failure": [
+        "995ce7f31009",
+        "1a84a98915f5"
+      ],
+      "Story: Choose where speech is processed / The owner's own key with a voice is used first, then Cloud when signed in and not limited, otherwise this phone": [
+        "6f8b07ba90c0",
+        "19b40e4bc36a",
+        "147a2ff74273"
+      ],
+      "Story: Choose where speech is processed / Speech leaves the phone only after the owner has agreed to the disclosure for that account": [
+        "717c51c036db",
+        "f8ccffbd921c",
+        "1edfcf03e4b6"
+      ],
+      "Story: Choose where speech is processed / Settings names where speech goes as the owner set it up: this phone, the cloud or the owner's own key, leaving out a hold after a failure": [
+        "b4823164bb95",
+        "13cc583e3f92",
+        "4bde168549ca"
+      ],
+      "## Story: Keep talking when the network fails": [
+        "90ab81b1c134"
+      ],
+      "Story: Keep talking when the network fails / A failure of the network service holds speech on the phone: a minute after a brief failure, ten minutes after the account was refused, and the server's wait after a rate limit, never more than an hour": [
+        "de3e729c3253",
+        "3dbdc33aa969",
+        "26aab854d34d"
+      ],
+      "Story: Keep talking when the network fails / While the hold lasts speech stays on the phone, and it lapses on its own": [
+        "e3b0c44298fc",
+        "3d03775bae6d",
+        "188c3d2ce676"
+      ],
+      "Story: Keep talking when the network fails / A hold belongs to the account or key it was placed for": [
+        "e3b0c44298fc",
+        "f2eea2cc019a",
+        "4bde168549ca"
+      ],
+      "Story: Keep talking when the network fails / When the phone's own speech is unavailable, nothing is held, since the network is all there is": [
+        "e3b0c44298fc",
+        "81ebb34af5f0",
+        "1edfcf03e4b6"
+      ]
+    },
+    "spec/os/voice/liveCapture.md": {
+      "@document": [
+        "52852c2cbd44"
+      ],
+      "## Story: Talk to my agent on the device without the renderer hearing my audio": [
+        "1aa56fc82647"
+      ],
+      "Story: Talk to my agent on the device without the renderer hearing my audio / Only a speech segment and its short pre-roll leave the capture, and nothing is stored": [
+        "81e42bcea5ee",
+        "ce218952770e"
+      ],
+      "Story: Talk to my agent on the device without the renderer hearing my audio / A routed capture sends its segments only to the owner's agent, in order and bounded, and a stop cuts them off": [
+        "0f799218230e",
+        "434d9562b88b"
+      ],
+      "Story: Talk to my agent on the device without the renderer hearing my audio / An availability probe keeps at most one idle detector, which the next capture takes": [
+        "704f1e96a414",
+        "7234cabef555"
+      ]
+    },
+    "spec/localInference/screen/index.md": {
+      "@document": [
+        "e06c815576b8"
+      ],
+      "## Story: Hold a spoken conversation": [
+        "adc280727892"
+      ],
+      "Story: Hold a spoken conversation / Voice holds the conversation's phase, its session and turn, the microphone, what was heard, the reply being spoken, and the recorder, permission and route it shares": [
+        "04ef37c355d4",
+        "3f10030933f9",
+        "c1a1008634f6"
+      ],
+      "Story: Hold a spoken conversation / What voice asks the phone and the voice service to do": [
+        "689b00daf79c",
+        "44b63d57865d",
+        "77eba3429e52"
+      ],
+      "Story: Hold a spoken conversation / On-device Talk audio stays in the current owner's native capture and resident recognizer": [
+        "f2bdf53b202d",
+        "6377df61e2e4",
+        "8e7b1d9b885a"
+      ],
+      "Story: Hold a spoken conversation / The speech pipeline warms on startup, foreground return and account readiness without opening the microphone": [
+        "30778eb938f5",
+        "d326ec7ff6f6",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / Starting asks for the microphone the first time, opens it once it is allowed, and holds the speech engine while talking": [
+        "b93996b74545",
+        "c55f068f5c67",
+        "e6a671d19181"
+      ],
+      "Story: Hold a spoken conversation / Talk started from the bar or the pill stays there with speech on the phone; with Cloud speech or while typing it brings up the sheet": [
+        "e6bb47dee3bc",
+        "38f5202a21b6"
+      ],
+      "Story: Hold a spoken conversation / Before audio first leaves the phone, the owner is shown what is sent and where, and decides": [
+        "9a9aedfa1828",
+        "8925805f9c93",
+        "32177094bfb7"
+      ],
+      "Story: Hold a spoken conversation / Android's answer to the prompt opens the microphone, or ends the start quietly when it was denied": [
+        "31372e00fcae",
+        "e1a38ae4865c",
+        "5cbf7e2368e2"
+      ],
+      "Story: Hold a spoken conversation / The prompt hiding the app does not end a start that waits on it": [
+        "6d7107182fcb",
+        "9197ce35f8ba",
+        "e56cceafd20b"
+      ],
+      "Story: Hold a spoken conversation / The microphone opens for the current session only, and a microphone that cannot open fails the conversation": [
+        "e3b0c44298fc",
+        "54b25e12e8d6",
+        "e56cceafd20b"
+      ],
+      "Story: Hold a spoken conversation / What the owner says is shown as it is heard": [
+        "a74ca0b9ff8c",
+        "d1f52ee6dbfc",
+        "41ae15c1f013"
+      ],
+      "Story: Hold a spoken conversation / When the owner finishes speaking, the microphone closes, and only then is the turn sent, once and automatically": [
+        "d06116fe848f",
+        "27b7593db90f",
+        "3a3a9dfd4bde"
+      ],
+      "Story: Hold a spoken conversation / What the owner said shows at once as their message, with the agent's working dots and then its reply under it, until the conversation records it": [
+        "ecbb0a0b62b9",
+        "641df6f72b87",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / A microphone that cannot be closed sends nothing, and shuts the conversation down": [
+        "e3b0c44298fc",
+        "fb4788a594a7",
+        "e56cceafd20b"
+      ],
+      "Story: Hold a spoken conversation / The agent's reply is spoken a sentence at a time, sentences streamed before the reply is complete included, and only for the current turn": [
+        "610b87a5d593",
+        "b101c08c301d",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / A spoken reply says a written date, clock time, range and percentage in words": [
+        "7e23cc79d7fc",
+        "a75e4e9887a5"
+      ],
+      "Story: Hold a spoken conversation / When the whole reply has been heard, the agent listens for the next turn": [
+        "b0c3e0246156",
+        "5bd724b61709",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / A reply that needs the owner's review in chat keeps voice listening with the microphone open": [
+        "f8a8d20380f9",
+        "035c2c11f951",
+        "a6d2ebe74b7a"
+      ],
+      "Story: Hold a spoken conversation / A turn Cloud refuses because the account is out of funds ends voice quietly, as Stop does": [
+        "e92c615b51be",
+        "ed4d62baa3cd",
+        "e56cceafd20b"
+      ],
+      "Story: Hold a spoken conversation / The conversation can be answered aloud, keep listening while review is pending, and listen again": [
+        "e3b0c44298fc",
+        "2123558e21ff",
+        "41ae15c1f013"
+      ],
+      "Story: Hold a spoken conversation / The microphone is off while the agent transcribes, thinks or is stopping": [
+        "e3b0c44298fc",
+        "d1606f5a184f",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / Only the conversation's own start waits on Android's prompt": [
+        "e3b0c44298fc",
+        "322ceb252a81",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / A quiet or stopping conversation holds nothing: no disclosure, no speech, no engine hold, no review notice and no claim, and a quiet one no microphone": [
+        "e3b0c44298fc",
+        "8fadfeb27a4f",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / Talk keeps what it sends in the selected assistant conversation": [
+        "c981650066b4",
+        "36129c722b9b",
+        "02a4e8ce83e0"
+      ],
+      "Story: Hold a spoken conversation / A heard turn waits for the send in hand, is sent once after it, and is given up quietly only after 30 s": [
+        "537c106cbdef",
+        "14cdf6676a4c",
+        "0e33e3c1a1a0"
+      ],
+      "Story: Hold a spoken conversation / What was heard but not sent is never counted as sent": [
+        "8fc2838260f9",
+        "62f60153e8ee",
+        "41ae15c1f013"
+      ],
+      "Story: Hold a spoken conversation / The agent is speaking exactly while sentences of the current turn are queued": [
+        "6b34d8056718",
+        "d0e460fd50b6",
+        "41ae15c1f013"
+      ],
+      "## Story: Mute, interrupt and stop": [
+        "cff23da44171"
+      ],
+      "Story: Mute, interrupt and stop / Mute turns the microphone off, and unmuting opens it again only where the agent listens": [
+        "a8bcf71a3949",
+        "bb630a5c947d",
+        "02a4e8ce83e0"
+      ],
+      "Story: Mute, interrupt and stop / Speaker mute is offered after the current speech bridge confirms gain control": [
+        "f448be10743b",
+        "44b8a09ad847",
+        "02a4e8ce83e0"
+      ],
+      "Story: Mute, interrupt and stop / The owner speaking over the agent interrupts it and starts the next turn, but the agent's own voice never does": [
+        "7affc8d12aec",
+        "0053b10d5bb4",
+        "a6d2ebe74b7a"
+      ],
+      "Story: Mute, interrupt and stop / Interrupt stops the agent speaking and listens for the next turn": [
+        "e3b0c44298fc",
+        "86a9cf09c36c",
+        "a6d2ebe74b7a"
+      ],
+      "Story: Mute, interrupt and stop / Stop shuts the conversation down, and a stop asked for the keyboard then hands it over": [
+        "6ec3b2564d57",
+        "445acf00a2fb",
+        "183b8dbe2d30"
+      ],
+      "Story: Mute, interrupt and stop / A stop that could not be confirmed keeps voice closed until the microphone and speech are confirmed off": [
+        "c9cd8bb0669e",
+        "b09cd24cfe45",
+        "02a4e8ce83e0"
+      ],
+      "Story: Mute, interrupt and stop / A failed conversation ends quietly: why it failed is kept only until voice returns to idle, and nothing is shown": [
+        "6c7083923337",
+        "94d4cc4467c4",
+        "cbed5435c619"
+      ],
+      "## Story: Pause for a phone call": [
+        "86e8318a5aff"
+      ],
+      "Story: Pause for a phone call / A phone call ends Talk quietly, and only the owner starts it again": [
+        "ca116badb9bd",
+        "773623ddaf8e",
+        "e56cceafd20b"
+      ],
+      "## Story: Keep talking when speech fails": [
+        "22fe46193b87"
+      ],
+      "Story: Keep talking when speech fails / A network failure before the agent has spoken moves the conversation to the phone at once, and the failed turn is not sent again": [
+        "390056147cc7",
+        "f55c4c8b3a21",
+        "f62089c7ebe1"
+      ],
+      "Story: Keep talking when speech fails / A brief refusal is retried quietly after the server's wait, at most twice; a long wait or a third refusal ends voice calmly": [
+        "97407b1c371b",
+        "152b9c3b8f7b",
+        "32177094bfb7"
+      ],
+      "## Story: Go where the conversation takes me": [
+        "0bf16d5137af"
+      ],
+      "Story: Go where the conversation takes me / An active voice conversation may ask the shell to open Home or any admitted screen": [
+        "9f43fa09b8f0",
+        "1144ee2b0655",
+        "72dd93ae6356"
+      ],
+      "Story: Go where the conversation takes me / An exact spoken Files request may follow its own leased navigation once": [
+        "cc1cbe285f73",
+        "a5adb4eca0b1",
+        "02a4e8ce83e0"
+      ],
+      "Story: Go where the conversation takes me / A navigation claim is released when the shell does not open its destination": [
+        "e3b0c44298fc",
+        "9feb7cfcea3c",
+        "02a4e8ce83e0"
+      ],
+      "Story: Go where the conversation takes me / Voice keeps talking after a navigation only when it is the one the conversation asked for; any other ends it": [
+        "39fa96f77f8a",
+        "b2631c16e2f0",
+        "e56cceafd20b"
+      ],
+      "## Story: Choose where my speech goes": [
+        "fa3c3f901a75"
+      ],
+      "Story: Choose where my speech goes / Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation": [
+        "26fb87517958",
+        "b21a8bfd2550",
+        "e56cceafd20b"
+      ],
+      "Story: Choose where my speech goes / Cloud's plan and rate limits are recorded on the route": [
+        "e3b0c44298fc",
+        "9382b8eeba04",
+        "77eba3429e52"
+      ],
+      "Story: Choose where my speech goes / The owner can agree to network speech, or withdraw, in Settings while no conversation runs": [
+        "e3b0c44298fc",
+        "447bd809cb87",
+        "02a4e8ce83e0"
+      ],
+      "Story: Choose where my speech goes / Audio leaves the phone only on a route the owner agreed to": [
+        "e3b0c44298fc",
+        "b0a42df09ea5",
+        "02a4e8ce83e0"
+      ],
+      "Story: Choose where my speech goes / A page served by the development server talks through that server's own Cloud speech relay, and a page that names none offers no Talk": [
+        "9aa940f624a6",
+        "6ce890e657d5"
+      ],
+      "Story: Choose where my speech goes / After a restart only the account and the owner's answer to the disclosure remain": [
+        "9b813bf4388f",
+        "3b99bda494e8",
+        "02a4e8ce83e0"
+      ],
+      "## Story: Dictate into a field": [
+        "49145a3cae1d"
+      ],
+      "Story: Dictate into a field / The recorder opens only while no conversation is running, and a conversation starts only while the recorder is closed": [
+        "05d8b2524a97",
+        "da9e5705bebe",
+        "f4df89950e0e"
+      ],
+      "Story: Dictate into a field / Only the current assistant recorder takes the answer to its recognition check": [
+        "e3b0c44298fc",
+        "b0389bab6e31",
+        "1ecd87cb5293"
+      ],
+      "Story: Dictate into a field / Recording asks for the microphone the first time, like a conversation": [
+        "e3b0c44298fc",
+        "0771c6fbb65e",
+        "4efb8c541c68"
+      ],
+      "Story: Dictate into a field / A clip is transcribed on the route speech takes now": [
+        "3e83939ef9c8",
+        "07cdea47f088",
+        "04746bec5bca"
+      ],
+      "Story: Dictate into a field / The assistant can review typed words for the clip that recognition could not transcribe": [
+        "e3b0c44298fc",
+        "031facd35cee",
+        "224eca7e2931"
+      ],
+      "Story: Dictate into a field / Using the transcript fills the field dictation started in, and dictation never sends": [
+        "206ffe891327",
+        "1ca5af4b9020",
+        "152c47015c1a"
+      ],
+      "Story: Dictate into a field / Closing the recorder abandons any recording or transcription it was waiting for": [
+        "7039258e6b37",
+        "399f4a4d9250",
+        "768ca6d88acb"
+      ],
+      "Story: Dictate into a field / The recorder Voice holds keeps the recorder's own rules": [
+        "e3b0c44298fc",
+        "919c4bed861f",
+        "6242f423ad33"
+      ]
+    },
+    "spec/localInference/screen/listener.md": {
+      "@document": [
+        "043717eead06"
+      ],
+      "## Story: See and control the listener": [
+        "b3bfdb5fb2c6"
+      ],
+      "Story: See and control the listener / The screen keeps whether this is a listener image, its read of the listener's status and the last report, an action in flight, a lost indicator, and a stop it could not confirm": [
+        "8aa5040749f3",
+        "9d94c7467f55",
+        "1971873b704a"
+      ],
+      "Story: See and control the listener / The screen shows the listener as unavailable, unknown, off, listening, waiting, paused, stopped for a lost indicator, or \"The microphone may be on\"": [
+        "c7cc30674ac5",
+        "c2ef5034d299",
+        "5634c6e42ed9"
+      ],
+      "Story: See and control the listener / Only a listener image has a listener": [
+        "e3b0c44298fc",
+        "922005454910",
+        "5634c6e42ed9"
+      ],
+      "Story: See and control the listener / The screen reads the status when Privacy is opened or returns to the foreground, never during a stop, and shows only the newest answer": [
+        "11e83819dacc",
+        "6077241f8ffb",
+        "ef746454d278"
+      ],
+      "Story: See and control the listener / The screen can pause the listener or turn it off, and never turns it on": [
+        "d428df2f3173",
+        "a2517fc9fb80",
+        "ef746454d278"
+      ],
+      "Story: See and control the listener / A pause or turn-off that is not confirmed by the listener shows \"The microphone may be on\" until a later one is": [
+        "605c2eb9e51a",
+        "bc53dcfc10bc",
+        "c380ed0e3a01"
+      ],
+      "Story: See and control the listener / A lost microphone indicator stays shown until the owner acknowledges it": [
+        "e3b0c44298fc",
+        "2e4ca11c1148",
+        "c380ed0e3a01"
+      ],
+      "Story: See and control the listener / The listener can be shown listening, paused, or stopped for a lost indicator": [
+        "e3b0c44298fc",
+        "1c7e82a12ba2",
+        "c380ed0e3a01"
+      ]
+    },
+    "spec/localInference/screen/output.md": {
+      "@document": [
+        "b76bc7fe6993"
+      ],
+      "## Story: Listen to a message, a note or a page": [
+        "6dd9fe612630"
+      ],
+      "Story: Listen to a message, a note or a page / The speaker holds what it is reading, the ticket of that reading, its stage, whether earlier audio is still being stopped, and how the last reading ended": [
+        "1d805982b9f2",
+        "6f580d75389d",
+        "e8b5374b6ee3"
+      ],
+      "Story: Listen to a message, a note or a page / Choosing something to read replaces the reading before it; choosing what is being read stops it": [
+        "26bf7be41a59",
+        "6cabb68cec85",
+        "a60c7db3484f"
+      ],
+      "Story: Listen to a message, a note or a page / A reading waiting behind earlier audio is prepared once that audio is confirmed stopped; if it cannot be confirmed, reading aloud closes until the app restarts": [
+        "7f9e2d879775",
+        "2e5f86c5dd36",
+        "fff9ea23fd1e"
+      ],
+      "Story: Listen to a message, a note or a page / Only the current reading's audio plays, and it ends once, as its own answer says": [
+        "e9b7681d83ad",
+        "8ef3a26355d5",
+        "fff9ea23fd1e"
+      ],
+      "Story: Listen to a message, a note or a page / Stopping, or losing what is read (another conversation, another screen, a hidden page, a closed chat), stops the reading": [
+        "19982eddc280",
+        "6f00b2439465",
+        "fff9ea23fd1e"
+      ],
+      "Story: Listen to a message, a note or a page / One reader is heard at a time: nothing is prepared or played while earlier audio is still stopping": [
+        "e3b0c44298fc",
+        "b06e1460f042",
+        "fff9ea23fd1e"
+      ],
+      "Story: Listen to a message, a note or a page / A reading ends once, and only a reading that played can have finished": [
+        "bb45589d6e0e",
+        "4b8bfc7dd5b9",
+        "fff9ea23fd1e"
+      ],
+      "Story: Listen to a message, a note or a page / Each step asks for at most one thing, and a reading is prepared only for its own ticket while nothing else is heard": [
+        "e3b0c44298fc",
+        "c795ea93f88b",
+        "fff9ea23fd1e"
+      ],
+      "Story: Listen to a message, a note or a page / Once reading aloud has closed it reads nothing more": [
+        "e3b0c44298fc",
+        "1e5703cd4703",
+        "fff9ea23fd1e"
+      ],
+      "Story: Listen to a message, a note or a page / A reading can wait behind the one it replaced, play, finish, be stopped by choosing it again, and reading aloud can close": [
+        "e3b0c44298fc",
+        "8b3c42cc9b1c",
+        "fff9ea23fd1e"
       ]
     },
     "spec/localInference/speechOutput.md": {
@@ -15961,43 +17478,6 @@
         "e3b0c44298fc",
         "6731f0691189",
         "f8f2a19e3ba2"
-      ]
-    },
-    "spec/localInference/speechRoute.md": {
-      "@document": [
-        "0e187b6c6165"
-      ],
-      "## Story: Hear a reply on the admitted speech route": [
-        "56b2baeb83b3"
-      ],
-      "Story: Hear a reply on the admitted speech route / The owner's speech key speaks first, then a usable hosted account, then this device": [
-        "23114902a525",
-        "a119cfe85f7b"
-      ],
-      "Story: Hear a reply on the admitted speech route / A turn is heard only on the route admitted when it began": [
-        "72170a19eaea",
-        "c4661a3af049",
-        "d7091e8cc5df"
-      ],
-      "Story: Hear a reply on the admitted speech route / A network route that fails before audio hands its turn to this device once and holds its key off the network": [
-        "e80c19445dcc",
-        "4084b641c132",
-        "3bee939fea94"
-      ],
-      "Story: Hear a reply on the admitted speech route / Once audio started, or when the person cancels, the turn ends on its route and holds nothing": [
-        "eb8581e5c8b3",
-        "045497dcb8f1",
-        "3bee939fea94"
-      ],
-      "Story: Hear a reply on the admitted speech route / A hold belongs to the key that failed, lapses at its time, and lifts when the device cannot speak": [
-        "a8c3cc38b024",
-        "6666dc0ada70",
-        "d7091e8cc5df"
-      ],
-      "Story: Hear a reply on the admitted speech route / A reply can be spoken on each route, fall back to the device under a hold, and be cancelled without one": [
-        "e3b0c44298fc",
-        "f8e0b18f9316",
-        "3bee939fea94"
       ]
     },
     "spec/localInference/textAndEmbeddings.md": {
@@ -17171,12 +18651,12 @@
       ],
       "Story: Navigate / The screen can show the arrival": [
         "e3b0c44298fc",
-        "c9ea6e55b14b",
+        "c685c4076ceb",
         "e9897a8bdbc6"
       ],
       "Story: Navigate / Guidance can wait for a reroute": [
         "e3b0c44298fc",
-        "32343573b59f",
+        "0d7dfe57c324",
         "e9897a8bdbc6"
       ],
       "## Story: Keep guiding away from Maps": [
@@ -17194,12 +18674,12 @@
       ],
       "Story: Keep guiding away from Maps / The notification of this journey opens Maps on its guidance, or stops it": [
         "d5957e5bc3f8",
-        "dbee283f5d32",
+        "60db57f97955",
         "122a4ff0b14f"
       ],
       "Story: Keep guiding away from Maps / The owner is told why guidance ended when it was not by their own End": [
         "e313c41d6bbf",
-        "f7310f96e109",
+        "2da7b50d5791",
         "e9897a8bdbc6"
       ],
       "Story: Keep guiding away from Maps / Guidance speaks the newest instruction with Maps on screen, once, and the instruction owed on coming back": [
@@ -17209,7 +18689,7 @@
       ],
       "Story: Keep guiding away from Maps / Guidance can go on with Maps away": [
         "e3b0c44298fc",
-        "6c75a7d32c41",
+        "ee422198162e",
         "e9897a8bdbc6"
       ],
       "## Story: Connect through my cloud account": [
@@ -17242,7 +18722,7 @@
       ],
       "Story: Connect through my cloud account / The map can be broken while guiding": [
         "e3b0c44298fc",
-        "0f2071be9ca3",
+        "1a32463dcd77",
         "e9897a8bdbc6"
       ],
       "## Story: Use my location": [
@@ -17256,7 +18736,7 @@
       "Story: Use my location / Continuing past the disclosure asks Android, once, and then locates": [
         "c8904c6f0a5c",
         "fbd9de7a238b",
-        "81fdfa53d39e"
+        "88a78c1f2815"
       ],
       "Story: Use my location / \"Use my location\" locates once when allowed, asks when it may, and otherwise opens Settings": [
         "9d73fd83c6aa",
@@ -17315,8 +18795,8 @@
         "e9897a8bdbc6"
       ],
       "Story: Let the agent help with Maps / While Maps is in front the agent is told what it shows, a place, a route or a search, by a handle that names it on this phone only": [
-        "11c808539d2a",
-        "f491602d89f1",
+        "424f467586c7",
+        "cd34b61f3ded",
         "e9897a8bdbc6"
       ],
       "Story: Let the agent help with Maps / The agent may propose a route to a place from coordinates, another place or the phone, which is put to the owner when it arrives": [
@@ -17653,6 +19133,46 @@
         "99403b679ed3"
       ]
     },
+    "spec/nativePhotoGraph/index.md": {
+      "@document": [
+        "1ef915a50228"
+      ],
+      "## Story: Index device screenshots once with incremental deduplication": [
+        "9b3c47985d08"
+      ],
+      "Story: Index device screenshots once with incremental deduplication / Scanning requires granted photo access and skips assets already indexed": [
+        "9c470e87c78c",
+        "cbdc7fee1edc"
+      ],
+      "## Story: Monitor saved places within Apple CoreLocation geofence limits": [
+        "83e5452714a7"
+      ],
+      "Story: Monitor saved places within Apple CoreLocation geofence limits / Monitored geofence regions never exceed the platform limit of 20": [
+        "57984052a2c3",
+        "e2a8d2a75535",
+        "c5b125950319"
+      ]
+    },
+    "spec/nativeSafariExtension/index.md": {
+      "@document": [
+        "254d2bae60b0"
+      ],
+      "## Story: Capture allowed Safari pages while never reading blocked domains": [
+        "460f15d7f2cd"
+      ],
+      "Story: Capture allowed Safari pages while never reading blocked domains / Blocked domains are never permitted or captured": [
+        "e6a2fe8d7658",
+        "41e1fbaf13af"
+      ],
+      "## Story: Propose Safari actions that execute only after owner approval": [
+        "2ed12d254c47"
+      ],
+      "Story: Propose Safari actions that execute only after owner approval / A Safari action starts pending on an allowed domain and executes only after owner approval": [
+        "a807d6cc9e10",
+        "4984e63e4ceb",
+        "046cc0c984bd"
+      ]
+    },
     "spec/nativeSettings/index.md": {
       "@document": [
         "ff69c22f2457"
@@ -17749,7 +19269,7 @@
         "131b99180168"
       ],
       "Story: Set my availability using the dates in my own message / A stated weekday or day of the month is read on the member's own calendar": [
-        "1939e693e943",
+        "d8853198d7c9",
         "3bf2f86c035b"
       ],
       "Story: Set my availability using the dates in my own message / Only the authenticated turn may request a state write or relay": [
@@ -18457,34 +19977,34 @@
         "4fc1fcb7fc77"
       ],
       "Story: Start the agent after checking its payload / A start begins a new launch only from Stopped or Failed, and a start asked during a stop runs after the exit": [
-        "37ce8e1ad26c",
-        "32cbec56c23c",
+        "3ab55837ed55",
+        "adbc9925bc1e",
         "61315af00491"
       ],
       "Story: Start the agent after checking its payload / A child is spawned only after the stale child is reaped, a key is held and every check passed": [
         "8baf046d0da1",
         "969eed0411c9",
-        "596b12cde62c"
+        "9d5c4c9d9351"
       ],
       "Story: Start the agent after checking its payload / The agent runs only once it answers ready for this launch, and a launch that never does is restarted after the health delay": [
         "75720008cf08",
         "974674c859f6",
-        "f5db6f3dc1d4"
+        "c80d66da2cb3"
       ],
       "Story: Start the agent after checking its payload / A stop before the spawn spawns nothing, and a stop of a live child waits for its exit": [
         "8bcd68d212de",
         "2455119c7d57",
-        "cdc02f70e969"
+        "9a88348f4b60"
       ],
       "Story: Start the agent after checking its payload / The service restarted by Android keeps the epoch, the key and the hold, and leaves its old child to be reaped": [
         "47e3afb59d49",
-        "7e70875e01bb",
-        "3fa744e5fbc2"
+        "a95b2256cb5f",
+        "a24184eb2bde"
       ],
       "Story: Start the agent after checking its payload / The status names a failure exactly when the service failed, and the notification is up in every state but Stopped": [
         "0cbc70110e09",
         "a3508d784efb",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: See a failed agent even when I silence its status": [
         "1211af43c45a"
@@ -18492,7 +20012,7 @@
       "Story: See a failed agent even when I silence its status / A failed agent's notice is on the alerts channel with the failure words, and a starting, running or stopping agent's on the status channel": [
         "b9d7d8a369f5",
         "18ac217c0c1b",
-        "8fd14f9fc3bb"
+        "c0912cc92a99"
       ],
       "## Story: Restart a crashed or unhealthy agent until it stays up": [
         "01fd71dcc2af"
@@ -18500,17 +20020,17 @@
       "Story: Restart a crashed or unhealthy agent until it stays up / Any exit after readiness is a crash, and every crash is restarted after the health delay": [
         "9c6c9e2d2a79",
         "2526d059956c",
-        "d25ae73ac00d"
+        "42f5aa684f1d"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / An unhealthy verdict kills the child and counts as a crash": [
         "dbb861188ac3",
         "ef2aea100e0a",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "Story: Restart a crashed or unhealthy agent until it stays up / Five minutes of running reset the restart delay": [
         "48c657874d82",
-        "3f9a23a9d72f",
-        "3fa744e5fbc2"
+        "10420017323e",
+        "a24184eb2bde"
       ],
       "## Story: Start the agent when I sign in and stop it when I sign out": [
         "49bdb1edf991"
@@ -18518,17 +20038,17 @@
       "Story: Start the agent when I sign in and stop it when I sign out / Sign-out or an expired key fails the agent as Credential, and a key that arrives then starts it": [
         "7f572cc70377",
         "2b19228c905d",
-        "93eb622a6b93"
+        "458fb89984dc"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / Another account's key restarts the agent on that account's directory": [
         "149f1896cd19",
         "39e2cdb59efe",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "Story: Start the agent when I sign in and stop it when I sign out / A replaced mail broker restarts a starting or running agent, and leaves a stopping agent's exit to decide what follows": [
         "58cecbc0ca57",
         "0f8fd2ceea4f",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Hand a new device key of the same account to the running agent": [
         "f3e2020ac530"
@@ -18536,7 +20056,7 @@
       "Story: Hand a new device key of the same account to the running agent / A newer key of the same account is pushed to a running agent and never changes the phase": [
         "ca5000948043",
         "1cb3eb0ef75b",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Recover my agent's records after a storage failure": [
         "5f27f0e07784"
@@ -18544,7 +20064,7 @@
       "Story: Recover my agent's records after a storage failure / Only the exact review token of this failure moves the data aside, and then the agent may start": [
         "4834d81ccf58",
         "d36ffe705740",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ],
       "## Story: Hold the agent for an app update": [
         "b18155a084a5"
@@ -18552,7 +20072,7 @@
       "Story: Hold the agent for an app update / A hold is taken only with no child, blocks every start and is released only for its target or an ended attempt": [
         "2954654df470",
         "14612832341a",
-        "3fa744e5fbc2"
+        "a24184eb2bde"
       ]
     },
     "spec/os/android/deletionWindow.md": {
@@ -19766,7 +21286,7 @@
         "abf6486d969b"
       ],
       "Story: Keep secrets typed only in an unlocked page / Outside the vault page, an app learns only whether any password is saved": [
-        "c657335191a5",
+        "19fc2be8d677",
         "9563023ec9f6"
       ],
       "Story: Keep secrets typed only in an unlocked page / A typed password lives only in an open form of an unlocked page": [
@@ -20481,46 +22001,6 @@
         "f7386b5d3975"
       ]
     },
-    "spec/os/browser/address.md": {
-      "@document": [
-        "eb4ed9ac2f87"
-      ],
-      "## Story: Classify what I typed": [
-        "3502332a998c"
-      ],
-      "Story: Classify what I typed / Typed text is an address to open, words to search for, or a refusal with its reason": [
-        "01a9851a2f96",
-        "5b2ac45430b1"
-      ],
-      "Story: Classify what I typed / Blank text and text with a control character or backslash are refused before anything else": [
-        "e3b0c44298fc",
-        "3bd296d4f712",
-        "e829d147055a"
-      ],
-      "Story: Classify what I typed / Only an HTTP or HTTPS address that parsed without credentials is ever opened": [
-        "086921334939",
-        "9a2d62a749b9",
-        "e829d147055a"
-      ],
-      "Story: Classify what I typed / An address typed without a scheme opens with the caller's default protocol": [
-        "9a09c03c05fb",
-        "67f8c729cba9",
-        "e829d147055a"
-      ],
-      "Story: Classify what I typed / A search never carries an at sign to the search provider": [
-        "6c06e8b245ee",
-        "88e02bc10e07",
-        "e829d147055a"
-      ],
-      "## Story: Share only plain web addresses": [
-        "3702fdc55753"
-      ],
-      "Story: Share only plain web addresses / A web address is HTTP or HTTPS with a valid host, no credentials, clean text and at most 8,192 units": [
-        "284b242d843e",
-        "6090388b574d",
-        "e829d147055a"
-      ]
-    },
     "spec/os/browser/chromium.md": {
       "@document": [
         "4bf7ad9571bc"
@@ -20636,12 +22116,12 @@
       "Story: Run a website task step only on the page it was planned for / The current page is reported only when it is selected and at a secure web address": [
         "d23f3b330fd0",
         "a2e9672127ad",
-        "4becfd2ea37c"
+        "06739c5d157f"
       ]
     },
     "spec/os/browser/protection.md": {
       "@document": [
-        "c76d223cf878"
+        "c77eb084bcb3"
       ],
       "## Story: Block known-bad sites without blocking unknown ones": [
         "328afa60fe20"
@@ -20657,7 +22137,7 @@
       "Story: Block known-bad sites without blocking unknown ones / A temporary exception is granted only to the warning page of a tab, for one plain web address of at most 800 units": [
         "c4e306197f13",
         "7e27a66fcdba",
-        "4becfd2ea37c"
+        "06739c5d157f"
       ],
       "Story: Block known-bad sites without blocking unknown ones / At most one exception exists, and it ends when its page commits, its tab closes, its minute passes or the navigation fails": [
         "e3b0c44298fc",
@@ -20669,24 +22149,24 @@
         "36e2fe4ae017"
       ],
       "## Story: Check a site against the lists this device has loaded": [
-        "90d8b61d97f9"
+        "644ce58070f3"
       ],
       "Story: Check a site against the lists this device has loaded / A check uses one to eight distinct reviewed lists in their configured order": [
         "e3b0c44298fc",
         "1de009f5762a"
       ],
       "Story: Check a site against the lists this device has loaded / A failed refresh keeps the loaded list, and no refresh of a list starts within a minute of its last one ending": [
-        "907a6092ba17",
+        "42d9701e7b5c",
         "724f245f7f1a"
       ],
       "Story: Check a site against the lists this device has loaded / The warning shows the oldest known publication date when a loaded list was published more than seven days ago": [
         "1a9073a2868d",
         "8645533d24d4"
       ],
-      "Story: Check a site against the lists this device has loaded / A hit in any loaded list blocks, a loaded list without a hit is no known threat, and with no list loaded the site is unscanned, never clean": [
-        "1e94347daa38",
-        "21c2b509cbf0",
-        "4becfd2ea37c"
+      "Story: Check a site against the lists this device has loaded / A hit in any loaded list blocks, a list dated within seven days without a hit is no known threat, and with no such list the site is unscanned, never clean": [
+        "7f2002799e52",
+        "4e85a8b33906",
+        "26c3f9fb26cd"
       ],
       "Story: Check a site against the lists this device has loaded / A host resembles a reference site by whole labels, folded confusables, or one edit to a label of five or more letters": [
         "fc4450cb8d6e",
@@ -20698,8 +22178,8 @@
         "09e7993d8b36"
       ],
       "Story: Check a site against the lists this device has loaded / A page shows look-alike advice always, unscanned advice only as the build chose, and a mark only for the same finding and a bound owner": [
-        "96891db7972e",
-        "f0d17a6e9bab",
+        "214cc138472e",
+        "2024d278385b",
         "f1f7476e7535"
       ]
     },
@@ -20743,7 +22223,7 @@
       "Story: Hear once when a page closed by itself, and what it shows / A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model": [
         "90366d4957dc",
         "dcfed21b6dea",
-        "8251be5be797"
+        "d46825015c16"
       ],
       "## Story: Make room for the keyboard": [
         "46de1da8a77a"
@@ -20764,22 +22244,22 @@
       "Story: Drive a page only as the app asks / A command changes only the one surface its realm names, and a refused one changes nothing": [
         "9dc939742922",
         "88316f141585",
-        "eae2d7aeaac1"
+        "246767d4d4a0"
       ],
       "Story: Drive a page only as the app asks / A lifecycle change keeps a history observation only on a ready page and a waiting dialog only on a shown, running page": [
         "9683e23977d5",
         "3d919ed6f65a",
-        "b099f7b1b3a6"
+        "5cf3c235f3ca"
       ],
       "Story: Drive a page only as the app asks / Reading needs the shown, loaded page, and a paused page is never driven or observed": [
         "b9d23a2c7955",
         "42b405f47669",
-        "414a764f45f9"
+        "151d857a6e6f"
       ],
       "Story: Drive a page only as the app asks / A history step goes only to the entry the host just observed, and an open dialog keeps its reference": [
         "bfe360b80314",
         "8f74acd539f6",
-        "414a764f45f9"
+        "151d857a6e6f"
       ],
       "## Story: Keep a guarded page on the sites the app approved": [
         "5b091bb4433e"
@@ -20787,7 +22267,7 @@
       "Story: Keep a guarded page on the sites the app approved / A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing": [
         "3fe9463871b3",
         "8800cb840083",
-        "bf2dfef94e6c"
+        "0f1ccde95ca3"
       ]
     },
     "spec/os/browser/surface/dock.md": {
@@ -20800,17 +22280,17 @@
       "Story: Open a website in the owned browser beside my app / Opening dispatches the owned browser at a panel width that fits, and refuses with a code the app can fall back from": [
         "d6bd010bebff",
         "2aab8f55cd94",
-        "4becfd2ea37c"
+        "06739c5d157f"
       ],
       "Story: Open a website in the owned browser beside my app / A dispatched opening is not a split until the host reports the activity embedded": [
         "07c98a24a2d0",
         "b36de5ce775c",
-        "ca7a0af211d3"
+        "2039eb94a416"
       ],
       "Story: Open a website in the owned browser beside my app / The dock state is none, docked, collapsed, badge or full screen, read from the split and the helper window": [
         "609216ad8af2",
         "ebc9f039fdfd",
-        "ca7a0af211d3"
+        "2039eb94a416"
       ],
       "## Story: Hide the app behind a return badge and come back": [
         "35ec767c6de9"
@@ -20818,22 +22298,22 @@
       "Story: Hide the app behind a return badge and come back / The return badge and the full-screen helper are shown only while the app holds the draw-over permission": [
         "4b09c403f87f",
         "0205820399d7",
-        "5c4680428102"
+        "7ad0976ea775"
       ],
       "Story: Hide the app behind a return badge and come back / Tapping the badge brings the helper back full screen and reports browserHelperReturned once": [
         "b301a499f961",
         "63165557825d",
-        "5c4680428102"
+        "7ad0976ea775"
       ],
       "Story: Hide the app behind a return badge and come back / Hiding with the entry, restoring from it and the visibility toggle change only the helper's visibility, never the split or the website": [
         "f77c3b0e6eed",
         "2b92508a017a",
-        "ca7a0af211d3"
+        "2039eb94a416"
       ],
       "Story: Hide the app behind a return badge and come back / Each helper event fires once for the change it reports": [
         "ef1ef4d0c088",
         "dd49fbe38c71",
-        "ca7a0af211d3"
+        "2039eb94a416"
       ]
     },
     "spec/os/browser/surface/pageRequests.md": {
@@ -20856,12 +22336,12 @@
       "Story: Answer what a page asks, once, only while it is mine / A page start ends everything its page asked and reports each withdrawn permission before the start": [
         "ff5aef4fe3fe",
         "01cdb49da2c3",
-        "f20495a15811"
+        "822801a74af0"
       ],
       "Story: Answer what a page asks, once, only while it is mine / Hiding ends what only the shown page may ask, pausing ends its dialogs, and closing ends everything": [
         "3363e2d18170",
         "4323ac62dbf4",
-        "931d64484da9"
+        "dea13063e02e"
       ],
       "## Story: Let a site have the device, my files or a download only as I choose": [
         "823d6cca4c56"
@@ -20930,67 +22410,6 @@
         "48f0015fd702"
       ]
     },
-    "spec/os/browser/tabHost/storage.md": {
-      "@document": [
-        "908e938647cc"
-      ],
-      "## Story: Keep my normal tabs and history across restarts": [
-        "3bde65b8438b"
-      ],
-      "Story: Keep my normal tabs and history across restarts / An address is saved only when it is a web address of at most 4,096 units, and bookmarked only over HTTPS": [
-        "e3b0c44298fc",
-        "d6bb32debc68",
-        "4becfd2ea37c"
-      ],
-      "Story: Keep my normal tabs and history across restarts / A saved session keeps the first valid row of each tab and address": [
-        "2751343d38e9",
-        "97894d472e04",
-        "a8283ee43556"
-      ],
-      "Story: Keep my normal tabs and history across restarts / A visit time is kept only for a kept history address, as a positive whole number of milliseconds": [
-        "0e47f7a7154c",
-        "88ae2d806544"
-      ],
-      "Story: Keep my normal tabs and history across restarts / A snapshot offers the codec at most eight normal tabs whose address is known": [
-        "9a37445e9418",
-        "446093b4c47c",
-        "a999fbad520d"
-      ],
-      "Story: Keep my normal tabs and history across restarts / Only the bridge session that first used the store may use it": [
-        "e12ee683dd62",
-        "6e2dba2ce5d1",
-        "a999fbad520d"
-      ],
-      "## Story: Restore my tabs only when nothing is open": [
-        "4d8e9cdc5a2a"
-      ],
-      "Story: Restore my tabs only when nothing is open / Saved tabs replace only an untouched single new tab, and otherwise only history is merged": [
-        "47520eb35c04",
-        "58e019c71c97",
-        "80dafb6fa436"
-      ],
-      "## Story: Keep my bookmarks whole": [
-        "6a04662c741b"
-      ],
-      "Story: Keep my bookmarks whole / A bookmark list is read whole, and a damaged record is never replaced": [
-        "ff86778f42d2",
-        "3efbf38eb067",
-        "80dafb6fa436"
-      ],
-      "Story: Keep my bookmarks whole / A bookmark change moves its address to the front or removes it, keeps at most 100, and is kept only when its commit succeeded": [
-        "5f11282318a5",
-        "62bc18f9927c",
-        "737a24a652b0"
-      ],
-      "## Story: Clear my browsing data for good": [
-        "b1b312d43b59"
-      ],
-      "Story: Clear my browsing data for good / A clear deletes the saved session before the site data, and is reported cleared only when both are gone": [
-        "82fb343434e2",
-        "f6f036049f17",
-        "80dafb6fa436"
-      ]
-    },
     "spec/os/browser/tabHost/document.md": {
       "@document": [
         "1651b29f66f7"
@@ -21001,32 +22420,32 @@
       "Story: Keep my tab's page and privacy stable / Only a later event from this live tab replaces its document": [
         "e48890e70ed9",
         "a4e6c0b14dbe",
-        "a999fbad520d"
+        "461423b9688f"
       ],
       "Story: Keep my tab's page and privacy stable / A tab reserves an identity only in the session the host bound": [
         "1689c97d3b50",
         "6cf778170a30",
-        "f77774194c11"
+        "17d45f1f1835"
       ],
       "Story: Keep my tab's page and privacy stable / A private tab stays private for as long as it is held": [
         "d444c18836d7",
         "396effec6b3d",
-        "f77774194c11"
+        "17d45f1f1835"
       ],
       "Story: Keep my tab's page and privacy stable / Every new address moves the document revision forward, and it never moves back": [
         "69307dc8bfba",
         "5ce17751b773",
-        "f77774194c11"
+        "17d45f1f1835"
       ],
       "Story: Keep my tab's page and privacy stable / A captured page is current only for the selected foreground tab, its navigation and its revision": [
         "f90308411d31",
         "11d4b03f676e",
-        "f77774194c11"
+        "17d45f1f1835"
       ],
       "Story: Keep my tab's page and privacy stable / Only a bound normal tab whose address storage admits contributes to the saved session": [
         "e3b0c44298fc",
         "75817fc5fc68",
-        "4a8fb1a77856"
+        "f8fe78271bb1"
       ],
       "## Story: Open new tabs and other apps only when I tap": [
         "3d9cfdf4d438"
@@ -21034,12 +22453,12 @@
       "Story: Open new tabs and other apps only when I tap / A pop-up opens only from a tap on the selected settled tab, in its opener's privacy": [
         "781c6784de7c",
         "9c3c6807f4c6",
-        "f77774194c11"
+        "17d45f1f1835"
       ],
       "Story: Open new tabs and other apps only when I tap / Another app opens only for a link I tapped on the selected tab, with a fixed review action": [
         "36bc43be6514",
         "b5c0ec140d0c",
-        "f77774194c11"
+        "17d45f1f1835"
       ]
     },
     "spec/os/browser/tabHost/reading.md": {
@@ -21052,12 +22471,12 @@
       "Story: Read only the page I am looking at / Only an announcement from the shown HTTPS main-frame document makes the page readable": [
         "c7554d894bf7",
         "59728fdb0878",
-        "4becfd2ea37c"
+        "06739c5d157f"
       ],
       "Story: Read only the page I am looking at / A reading is in progress only while its document stays ready in the isolated world": [
         "5f917e76b73d",
         "5587d451ce16",
-        "4b55b383412e"
+        "3e3a37033b44"
       ],
       "## Story: Let the agent read a page only once I approve": [
         "3407b0c3612c"
@@ -21065,22 +22484,22 @@
       "Story: Let the agent read a page only once I approve / A reading is admitted only for a ready, non-sensitive page and a valid speech binding": [
         "2615553bdec6",
         "0416d6bb3fc2",
-        "7a1419305deb"
+        "fb5d67f144c1"
       ],
       "Story: Let the agent read a page only once I approve / Only a nonblank excerpt of at most 5,000 units from the current lease reaches the person": [
         "9c198c789d68",
         "c0c63c4ab2c3",
-        "e6dcd593cbb9"
+        "7b8154d385db"
       ],
       "Story: Let the agent read a page only once I approve / Ask releases its excerpt to the editor and speech spends one bound token once": [
         "ae41dbda3818",
         "8d31eced424a",
-        "e6dcd593cbb9"
+        "7b8154d385db"
       ],
       "Story: Let the agent read a page only once I approve / Stop, the lease deadline or a page no longer current ends the reading": [
         "c2d51049545d",
         "7938e68911f2",
-        "7a1419305deb"
+        "fb5d67f144c1"
       ],
       "## Story: Know before I ask whether this device can read a page privately": [
         "a45d49c13adc"
@@ -21088,7 +22507,7 @@
       "Story: Know before I ask whether this device can read a page privately / One native support query is shared and only a definite answer is remembered": [
         "8ecab976eacf",
         "48fd1b35d592",
-        "7a1419305deb"
+        "fb5d67f144c1"
       ],
       "## Story: Ask about a page even when it cannot be read privately": [
         "64297f65c56c"
@@ -21096,7 +22515,7 @@
       "Story: Ask about a page even when it cannot be read privately / A sensitive page refuses Ask and an unavailable isolated world opens an empty review": [
         "63ae9ce7b23a",
         "d9f37b99f8b4",
-        "f4896e30299b"
+        "0abd085cc913"
       ]
     },
     "spec/os/build/androidHost.md": {
@@ -23055,26 +24474,6 @@
         "e0418ecc44eb"
       ]
     },
-    "spec/os/voice/liveCapture.md": {
-      "@document": [
-        "52852c2cbd44"
-      ],
-      "## Story: Talk to my agent on the device without the renderer hearing my audio": [
-        "1aa56fc82647"
-      ],
-      "Story: Talk to my agent on the device without the renderer hearing my audio / Only a speech segment and its short pre-roll leave the capture, and nothing is stored": [
-        "81e42bcea5ee",
-        "ce218952770e"
-      ],
-      "Story: Talk to my agent on the device without the renderer hearing my audio / A routed capture sends its segments only to the owner's agent, in order and bounded, and a stop cuts them off": [
-        "0f799218230e",
-        "434d9562b88b"
-      ],
-      "Story: Talk to my agent on the device without the renderer hearing my audio / An availability probe keeps at most one idle detector, which the next capture takes": [
-        "704f1e96a414",
-        "7234cabef555"
-      ]
-    },
     "spec/pdf/index.md": {
       "@document": [
         "165574a5aaf5"
@@ -23575,7 +24974,7 @@
         "795411c47934"
       ],
       "## Story: Be told when someone needs me on Slack": [
-        "1e5ddc1dd094"
+        "c8df6604931a"
       ],
       "Story: Be told when someone needs me on Slack / A new message raises a notice for a direct message, a mention or a reply in the owner's thread": [
         "eb45259a65b0",
@@ -24175,20 +25574,20 @@
       ],
       "Story: Preview an exact wallet operation before executing it / A review binds the complete immutable wallet operation": [
         "b4e8ed4f3222",
-        "0647c6c768d9"
+        "6b39ff604258"
       ],
       "Story: Preview an exact wallet operation before executing it / An approval and fresh quote belong to the same operation": [
         "0841b1e277e4",
         "0ba3f5feedea",
-        "57f2e6c1216b"
+        "65761d034762"
       ],
       "## Story: Recover the real outcome of an on-chain operation": [
         "3da8deeab4f2"
       ],
       "Story: Recover the real outcome of an on-chain operation / A submitted operation retains one durable binding through reconciliation": [
         "006812aa812b",
-        "769532c6ab64",
-        "171f0e50f15c"
+        "991a01ed8dcf",
+        "e46f2a6df666"
       ],
       "## Story: Enforce exact spend limits when making a payment": [
         "4f3c017d84ae"
@@ -24200,7 +25599,7 @@
       "Story: Enforce exact spend limits when making a payment / The payment must fit each budget before it spends": [
         "1d3a87b179e9",
         "19b8d00e4b3f",
-        "eb27ceb83898"
+        "090cde3b928f"
       ],
       "## Story: Inspect wallet holdings and venue quotes before making changes": [
         "a25ac43f0679"
@@ -24212,7 +25611,7 @@
       "Story: Inspect wallet holdings and venue quotes before making changes / A route quote answers the current amount and destination": [
         "7ae93bcfd812",
         "ed2ed784a2e9",
-        "171f0e50f15c"
+        "e46f2a6df666"
       ]
     },
     "spec/wallet/requests.md": {
@@ -24225,17 +25624,17 @@
       "Story: Let the agent ask, and decide myself / A request waits with the exact terms it was asked with": [
         "6630e3c37ae2",
         "6dcfb066bedb",
-        "57f2e6c1216b"
+        "65761d034762"
       ],
       "Story: Let the agent ask, and decide myself / A request can be reviewed only on the chain recorded when it was asked": [
         "7b3d56193e28",
         "76da458b679e",
-        "af531e397225"
+        "e0d5a08770e3"
       ],
       "Story: Let the agent ask, and decide myself / Only the owner's decision takes a request off the desk": [
         "8f2142f61e56",
         "468670c52d56",
-        "af531e397225"
+        "e0d5a08770e3"
       ]
     },
     "spec/webSearch/edge.md": {
@@ -24548,7 +25947,7 @@
     },
     "spec/workflow/index.md": {
       "@document": [
-        "4fb2b2767c7d"
+        "edb9fa17d873"
       ],
       "## Story: Recover one reviewed run across an interrupted reply": [
         "c7cfacd4f801"
@@ -24641,6 +26040,1366 @@
         "c8b5a10078b6",
         "60acd17b982e",
         "cd2a62a549b2"
+      ]
+    },
+    "spec/workflow/screen/approvals.md": {
+      "@document": [
+        "ac2f995a2a1b"
+      ],
+      "## Story: Answer a run's approval on the phone": [
+        "8329e817232c"
+      ],
+      "Story: Answer a run's approval on the phone / Approvals holds the owner, the asking waiting with its number and deadline, the decision, its review, whether a notice is wanted, the sheet, and the check a tap starts": [
+        "e3b0c44298fc",
+        "d4dfe94b2f5a",
+        "ebe50e87edeb"
+      ],
+      "Story: Answer a run's approval on the phone / The notice wanted is dropped whenever its approval stops waiting": [
+        "e3b0c44298fc",
+        "e50147149ff3",
+        "648011f925c2"
+      ],
+      "Story: Answer a run's approval on the phone / A running run may ask for one approval at a time, each asking with a higher number and a deadline, and a notice is wanted for it": [
+        "faa7ee601017",
+        "2f4723f11984",
+        "5e3647bf1bd7"
+      ],
+      "Story: Answer a run's approval on the phone / The approval is shown on the run's sheet while it waits, and only there can the owner answer it": [
+        "e3b0c44298fc",
+        "b7b8923bd830",
+        "f0a27cc5e825"
+      ],
+      "Story: Answer a run's approval on the phone / The owner's answer is recorded and sent once, for the asking shown, before its deadline": [
+        "e3b0c44298fc",
+        "432955420990",
+        "2a7e6e8fa24b"
+      ],
+      "Story: Answer a run's approval on the phone / The agent's answer shows what it took: approved, denied, or not applied because the asking moved on": [
+        "e3b0c44298fc",
+        "4e185c72e773",
+        "ca3182b3dacd"
+      ],
+      "Story: Answer a run's approval on the phone / An approval stops waiting when its run ends or its deadline passes, and its notice goes with it": [
+        "e3b0c44298fc",
+        "91ce0e5b4c91",
+        "f0a27cc5e825"
+      ],
+      "Story: Answer a run's approval on the phone / A notice is wanted only while its approval waits, and only the owner's approvals are held": [
+        "9282945747ae",
+        "96ffeb0d898c",
+        "648011f925c2"
+      ],
+      "Story: Answer a run's approval on the phone / An answer is sent only from a confirmed review of the asking shown, once per asking unless the agent's record says it never arrived": [
+        "e3b0c44298fc",
+        "00295b6429e8",
+        "c3e3b7efb5f5"
+      ],
+      "Story: Answer a run's approval on the phone / An approval is shown approved or denied only when the agent said so": [
+        "e3b0c44298fc",
+        "7a11a36e5f40",
+        "648011f925c2"
+      ],
+      "Story: Answer a run's approval on the phone / An approval can be approved, denied, not applied, ended with its run, or expire": [
+        "e3b0c44298fc",
+        "4bfa81fdb521",
+        "648011f925c2"
+      ],
+      "## Story: Open the run a notice names": [
+        "03aab39cf2a3"
+      ],
+      "Story: Open the run a notice names / A tap reads the approval it names again from the agent, whatever the phone believed": [
+        "49e2995d37d8",
+        "595ec3727781",
+        "7212d060c0b9"
+      ],
+      "Story: Open the run a notice names / The approval opens only if it still waits, for this owner, under the number tapped, before its deadline; otherwise the owner is told it is gone, another agent's, past its deadline, or could not be checked": [
+        "e3b0c44298fc",
+        "b6a190b4564b",
+        "fd023f257514"
+      ],
+      "Story: Open the run a notice names / A decision whose answer was lost is settled by reading the approval again": [
+        "e3b0c44298fc",
+        "907467993dc7",
+        "7212d060c0b9"
+      ],
+      "Story: Open the run a notice names / The sheet opens from a tap only when the agent says the approval still waits for this owner": [
+        "e3b0c44298fc",
+        "a91f83ed7624",
+        "648011f925c2"
+      ],
+      "Story: Open the run a notice names / A tap can open its approval, find it gone, another agent's or past its deadline, or fail to check; a lost decision can be settled": [
+        "e3b0c44298fc",
+        "053f8389efb0",
+        "648011f925c2"
+      ],
+      "## Story: Keep approvals to their owner and through a restart": [
+        "e5586d6b666d"
+      ],
+      "Story: Keep approvals to their owner and through a restart / A restart closes the sheet and the check; a decision awaiting its answer becomes unsettled": [
+        "e3b0c44298fc",
+        "2429a317332d",
+        "686a893709c6"
+      ],
+      "Story: Keep approvals to their owner and through a restart / When another owner signs in, the previous owner's approval and its notice are gone": [
+        "e3b0c44298fc",
+        "88c2cd31eb13",
+        "b3573a7bdead"
+      ],
+      "Story: Keep approvals to their owner and through a restart / A decision can be left unsettled by a restart": [
+        "e3b0c44298fc",
+        "96b3c343a190",
+        "648011f925c2"
+      ],
+      "## Story: Confirm exactly what this workflow does on my phone": [
+        "aaa2d9d5b93e"
+      ],
+      "Story: Confirm exactly what this workflow does on my phone / The run shows one exact device offer until it changes or expires": [
+        "d7f08f88f004",
+        "a3b67321c6a3",
+        "648011f925c2"
+      ]
+    },
+    "spec/workflow/screen/request.md": {
+      "@document": [
+        "7a89e09da4b8"
+      ],
+      "## Story: Ask the agent once": [
+        "2fa9befc181a"
+      ],
+      "Story: Ask the agent once / A request is an attempt, whether its answer is still awaited, whether it is offered to be sent again, whether it was, and the reading of the agent's record of it": [
+        "e3b0c44298fc",
+        "a91d26d93040",
+        "8b40feb9f894"
+      ],
+      "Story: Ask the agent once / A request is kept from the moment it is recorded until its outcome is known": [
+        "4fa7b67867d2",
+        "aaf473770416",
+        "a099c33f9237"
+      ],
+      "Story: Ask the agent once / A new request takes the next number and is recorded before anything is sent": [
+        "e3b0c44298fc",
+        "00d7ada3ad84",
+        "f92843eec340"
+      ],
+      "Story: Ask the agent once / Only a recorded request is sent, and its answer is then awaited": [
+        "e3b0c44298fc",
+        "9f2df8cf65cf",
+        "76026b6819a7"
+      ],
+      "Story: Ask the agent once / The answer to the request still awaited settles it, except a refusal of a request sent twice": [
+        "ddeb7b0f825d",
+        "a42092c2cd3b",
+        "94f07e7e540a"
+      ],
+      "Story: Ask the agent once / A request whose answer never arrived stays kept": [
+        "faf5b98d6260",
+        "d2c32782ec8e",
+        "4b9b71936975"
+      ],
+      "Story: Ask the agent once / A request with no answer is checked by reading the agent's record of it, one reading at a time, and only the newest reading counts": [
+        "e3b0c44298fc",
+        "8238250f0a9f",
+        "e4ef22acc7bb"
+      ],
+      "Story: Ask the agent once / The agent's record settles a request with no answer: applied, never to apply, or free to send again": [
+        "10771df3ba18",
+        "6c37fee1980a",
+        "d04bb178a40a"
+      ],
+      "Story: Ask the agent once / A request offered again is sent again under its own number": [
+        "e3b0c44298fc",
+        "36ec3190fce5",
+        "3bb8ef9c0a0c"
+      ],
+      "Story: Ask the agent once / The owner can let go of a request only once its record was checked, and it is then never sent again": [
+        "2ce1ffd8ad8d",
+        "3b5dc66f3d75",
+        "d3fb5f32656f"
+      ],
+      "Story: Ask the agent once / A request of an owner who signed out is let go: never sent if it was not yet, unknown if it was": [
+        "e3b0c44298fc",
+        "9f175c3cdcdc",
+        "d3fb5f32656f"
+      ],
+      "Story: Ask the agent once / A request awaits an answer only once sent, and is offered again only once the agent said it had not applied it": [
+        "6e18c836fb33",
+        "e463d11517c4",
+        "d3fb5f32656f"
+      ],
+      "Story: Ask the agent once / Only one request is kept at a time": [
+        "e3b0c44298fc",
+        "e6e92f63886c",
+        "d3fb5f32656f"
+      ],
+      "Story: Ask the agent once / An answer is taken once": [
+        "e3b0c44298fc",
+        "6375484ea044",
+        "d3fb5f32656f"
+      ],
+      "Story: Ask the agent once / A request with no answer is neither dropped nor sent again unasked, and cannot be let go before its record was checked": [
+        "e3b0c44298fc",
+        "c57560460a17",
+        "3380397eaefa"
+      ],
+      "Story: Ask the agent once / The agent's record frees the owner or offers the same request again": [
+        "e3b0c44298fc",
+        "93bef59cc560",
+        "d3fb5f32656f"
+      ],
+      "Story: Ask the agent once / A request sent again keeps its number, and a refusal of it settles nothing": [
+        "e3b0c44298fc",
+        "97eaa76c16eb",
+        "d3fb5f32656f"
+      ],
+      "Story: Ask the agent once / A request let go or abandoned is never sent again": [
+        "e3b0c44298fc",
+        "83ecd14d8eb1",
+        "b8fb6e001c35"
+      ],
+      "Story: Ask the agent once / Every step keeps a request sound": [
+        "e3b0c44298fc",
+        "191b05686aff",
+        "5e688353e0a3"
+      ]
+    },
+    "spec/workflow/screen/schedule.md": {
+      "@document": [
+        "9c5710383dea"
+      ],
+      "## Story: Say when it runs": [
+        "615d19fabc66"
+      ],
+      "Story: Say when it runs / A schedule is a preset, its days from Sunday as 0 to Saturday as 6, an hour, a minute and a time zone": [
+        "e3b0c44298fc",
+        "d5ec7bcc70d2"
+      ],
+      "Story: Say when it runs / Picking a preset sets its days, and a custom schedule starts on Monday": [
+        "e3b0c44298fc",
+        "7a9ef8757d21",
+        "483e4b62773a"
+      ],
+      "Story: Say when it runs / Days are chosen only for a custom schedule, and at least one stays chosen": [
+        "e3b0c44298fc",
+        "57294858fcf2",
+        "483e4b62773a"
+      ],
+      "Story: Say when it runs / The hour is 0 to 23 and the minute 0 to 59, and a manual schedule has no time": [
+        "e3b0c44298fc",
+        "8d4ba5a9f368",
+        "483e4b62773a"
+      ],
+      "Story: Say when it runs / The zone changes only when the owner picks another, never with the phone, and a note says when the phone is elsewhere": [
+        "e3b0c44298fc",
+        "9d3384c0a7df",
+        "483e4b62773a"
+      ],
+      "Story: Say when it runs / A schedule is one the agent can be asked for": [
+        "e3b0c44298fc",
+        "3f4e29567673",
+        "483e4b62773a"
+      ],
+      "Story: Say when it runs / Every change the owner makes keeps a schedule one the agent can be asked for": [
+        "e3b0c44298fc",
+        "041e7afec929",
+        "b16d4ee0f1c6"
+      ],
+      "Story: Say when it runs / The zone shown is never the phone's unless the owner chose it": [
+        "e3b0c44298fc",
+        "e6e839b145fb",
+        "674fc7f2d836"
+      ]
+    },
+    "spec/workflow/screen/automations.md": {
+      "@document": [
+        "9d443ba5728e"
+      ],
+      "## Story: See my automations": [
+        "8ee0db89c8fd"
+      ],
+      "Story: See my automations / The panel holds the owner, the list as last read, the row in focus, the editor, what was reviewed, one change and its recovery": [
+        "cdc846554579",
+        "0e3325bdfae5",
+        "6142bc41e766"
+      ],
+      "Story: See my automations / Changing the focused row closes its editor and actions when no change is kept": [
+        "e3b0c44298fc",
+        "42462e202cdc",
+        "e6ab42cc7256"
+      ],
+      "Story: See my automations / The list is read for the owner signed in, once at a time, and only its newest answer is taken": [
+        "e3b0c44298fc",
+        "5fde9252c752",
+        "5d0768dc1af9"
+      ],
+      "Story: See my automations / A row that changed under an open review voids it, and a complete list settles a change whose answer is lost when it shows what was asked": [
+        "d6bc8541af9a",
+        "304dd34d8b68",
+        "e6ab42cc7256"
+      ],
+      "Story: See my automations / A change is settled by the list only when the list is complete, the answer lost, and the list shows it": [
+        "e3b0c44298fc",
+        "395efde5f1da",
+        "1e64ffe2c2e4"
+      ],
+      "Story: See my automations / The list can be empty, failed, read only in part, and rows can have issues": [
+        "e3b0c44298fc",
+        "a0219136b20f",
+        "1e64ffe2c2e4"
+      ],
+      "## Story: Act on an automation": [
+        "082defc36234"
+      ],
+      "Story: Act on an automation / Nothing is changed until the whole list was read, nor while another change is kept": [
+        "e3b0c44298fc",
+        "aa7707a75e15",
+        "1e64ffe2c2e4"
+      ],
+      "Story: Act on an automation / A row that ended (done, dismissed, skipped, expired or failed) offers only Reopen; a scheduled row offers every other control": [
+        "e3b0c44298fc",
+        "a641e0643873",
+        "1e64ffe2c2e4"
+      ],
+      "Story: Act on an automation / Snoozing for 1 to 1440 minutes, marking done, dismissing, skipping and reopening take one tap": [
+        "e3b0c44298fc",
+        "efb50baabb57",
+        "a635edc75155"
+      ],
+      "Story: Act on an automation / Turning a prompt on or off, removing an automation, and running it now require confirmation of the row and action shown": [
+        "3a0a175a0e7f",
+        "b6e9a55692b9",
+        "88ab1f0efcaf"
+      ],
+      "Story: Act on an automation / A recorded change is sent once, naming its number, what it does and exactly what was reviewed": [
+        "e3b0c44298fc",
+        "4553a11e9f4f",
+        "1e64ffe2c2e4"
+      ],
+      "Story: Act on an automation / The agent's answer settles the change and the list is read again; a run now answers whether it was dispatched, deferred, raced by another run, skipped or failed to dispatch": [
+        "061abdccff0c",
+        "66f766f4d5d9",
+        "1e64ffe2c2e4"
+      ],
+      "Story: Act on an automation / A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked": [
+        "2d42c793ddc8",
+        "d1e21cb0f73d",
+        "bc2495ec72f2"
+      ],
+      "Story: Act on an automation / One change is kept at a time, kept honestly, and a row holds only what the list said": [
+        "886f49188095",
+        "65eedda094ec",
+        "590cf4e0c56d"
+      ],
+      "Story: Act on an automation / Only the owner's tap records the change shown, with confirmation for prompt power, removing, running, creating and editing": [
+        "e3b0c44298fc",
+        "7199b0e29e6a",
+        "e8dc6d24b28e"
+      ],
+      "Story: Act on an automation / The agent is asked only for the change recorded, with what was reviewed, once when sent and once per resend the owner asked for": [
+        "e3b0c44298fc",
+        "039943dfbf6b",
+        "3f56d8763dc3"
+      ],
+      "Story: Act on an automation / A removal can be settled by the list, an ended row reopened, a snooze asked, a run raced by another, and a lost run let go": [
+        "e3b0c44298fc",
+        "8870949c3c52",
+        "1e64ffe2c2e4"
+      ],
+      "## Story: Create or edit an automation on a schedule": [
+        "7e94ace7a632"
+      ],
+      "Story: Create or edit an automation on a schedule / The editor opens on a free panel, empty for a new automation or with the row's own text and time for an edit": [
+        "7e9335fa4a1b",
+        "04b51127abe1",
+        "c7d9882950c1"
+      ],
+      "Story: Create or edit an automation on a schedule / The text has 1 to 2000 characters, a workflow automation names the workflow it runs, and the schedule is set as any schedule is": [
+        "fbaa52940a96",
+        "489923017eb4",
+        "16dba2341b6f"
+      ],
+      "Story: Create or edit an automation on a schedule / What is asked is always one the agent can be asked for": [
+        "584c3463398e",
+        "a4198c05d0fb",
+        "3f56d8763dc3"
+      ],
+      "Story: Create or edit an automation on a schedule / Creating or editing is reviewed with its text, and a workflow automation with its workflow, then confirmed": [
+        "c919b15c5ea9",
+        "3f14d6993b7f",
+        "2496ed290d54"
+      ],
+      "Story: Create or edit an automation on a schedule / A custom schedule can be created, a workflow automation edited, and a schedule's zone differ from the phone's": [
+        "e3b0c44298fc",
+        "c6f33764e636",
+        "b6e4f78804e2"
+      ],
+      "## Story: Keep automations through a restart and to their owner": [
+        "98771110df09"
+      ],
+      "Story: Keep automations through a restart and to their owner / A restart forgets the screen, keeps the change, and offers to recover one whose answer was lost": [
+        "e3b0c44298fc",
+        "bb4cdd30865f",
+        "2496ed290d54"
+      ],
+      "Story: Keep automations through a restart and to their owner / When another owner signs in, the previous owner's list is gone and their change let go": [
+        "e3b0c44298fc",
+        "1c9098e29a8d",
+        "4cdf82fb6567"
+      ],
+      "Story: Keep automations through a restart and to their owner / A kept change is let go only by the agent's answer, its record, a complete list, the owner, or its owner signing out": [
+        "e3b0c44298fc",
+        "10dee38383df",
+        "1e64ffe2c2e4"
+      ],
+      "Story: Keep automations through a restart and to their owner / A change can be recovered after a restart": [
+        "e3b0c44298fc",
+        "b519250f7259",
+        "1e64ffe2c2e4"
+      ]
+    },
+    "spec/workflow/screen/steps.md": {
+      "@document": [
+        "b96a1f286f2a"
+      ],
+      "## Story: Describe a step": [
+        "a0c51c46523d"
+      ],
+      "Story: Describe a step / A step has a kind and an operation, a number, the earlier step it reads, a text, a count of chosen items, and a calendar span": [
+        "d48705944963",
+        "a96afdca1a2a"
+      ],
+      "Story: Describe a step / The agent offers notifications and reading aloud, reminders, and a range from the run day, each only where this phone can carry it": [
+        "e3b0c44298fc",
+        "20335446a357",
+        "fbe34bfd4060"
+      ],
+      "Story: Describe a step / A read step reads nothing earlier; every other step reads one earlier step": [
+        "e3b0c44298fc",
+        "03c9255067f3",
+        "fbe34bfd4060"
+      ],
+      "Story: Describe a step / Each operation keeps its own limits": [
+        "aa6d3315cb6e",
+        "26fc6da70195",
+        "fbe34bfd4060"
+      ],
+      "Story: Describe a step / A step is well formed when it reads what it may, keeps its limits, and spans the run day only where offered": [
+        "e3b0c44298fc",
+        "24ea381c6cba",
+        "ecc9ec6e0888"
+      ],
+      "Story: Describe a step / A workflow starts with a read and has at most 32 steps, each reading what it may within its limits": [
+        "1cdf3e8cfb9d",
+        "a16aba78844f",
+        "6138500dd28d"
+      ],
+      "Story: Describe a step / A step needs what the agent offers, and a step that is not a read always reads an earlier step": [
+        "e3b0c44298fc",
+        "8515d727a77e",
+        "6138500dd28d"
+      ]
+    },
+    "spec/workflow/screen/builder.md": {
+      "@document": [
+        "c5ae4655b686"
+      ],
+      "## Story: Write a workflow step by step": [
+        "312086a9c56e"
+      ],
+      "Story: Write a workflow step by step / The builder holds the owner, the workflow being written and its version, the agent's offer, the draft, its name, steps and schedule, the phone's list to choose from, the review and the save": [
+        "e3b0c44298fc",
+        "b2041bd5e84b",
+        "052452e95ef3"
+      ],
+      "Story: Write a workflow step by step / A new workflow is opened with an empty slot or the owner's kept draft, and a saved one only while no run of it is unfinished": [
+        "ad15847787a3",
+        "fb5e2154d8e2",
+        "6347ead06e1b"
+      ],
+      "Story: Write a workflow step by step / The draft changes only while the builder is open on the agent's offer, and never while its save is kept or its copy on the phone is in conflict": [
+        "48e5d1c66e41",
+        "e203987a857a",
+        "030da4879223"
+      ],
+      "Story: Write a workflow step by step / A draft name may be empty while editing; a saved workflow is named in 1 to 80 characters": [
+        "e3b0c44298fc",
+        "57f44dc983a2",
+        "05f60d6525b2"
+      ],
+      "Story: Write a workflow step by step / A step is added at the end: a read first, an operation the agent offers, reading a step already there, within its limits, and choosing only from the phone's list": [
+        "e3b0c44298fc",
+        "6f98e9daade4",
+        "542ac772cc16"
+      ],
+      "Story: Write a workflow step by step / A step is removed from the end, so no step loses what it reads": [
+        "e3b0c44298fc",
+        "82de26d9980d",
+        "05f60d6525b2"
+      ],
+      "Story: Write a workflow step by step / The phone's notes are listed to choose from, and its calendars only with calendar access, which is asked for once and afterwards changed in Settings": [
+        "e3b0c44298fc",
+        "f4eadfe75fa6",
+        "d35c955b5471"
+      ],
+      "Story: Write a workflow step by step / The draft always has at most 32 steps, a read first, each reading an earlier one within its limits, and a name of at most 80 characters": [
+        "e3b0c44298fc",
+        "d71559393bcc",
+        "6347ead06e1b"
+      ],
+      "Story: Write a workflow step by step / A workflow can be written, calendars can be refused and sent to Settings, and notes chosen": [
+        "e3b0c44298fc",
+        "a71ce5678709",
+        "1c0d2a580428"
+      ],
+      "## Story: Choose when a workflow runs": [
+        "494a914febd2"
+      ],
+      "Story: Choose when a workflow runs / A workflow runs by hand unless the owner sets a schedule the agent offers": [
+        "b2240c4e7582",
+        "c67c46ef4def",
+        "0a7b97c28a63"
+      ],
+      "Story: Choose when a workflow runs / A workflow can be set to run on the days chosen": [
+        "e3b0c44298fc",
+        "fce5dbb0b51e",
+        "aca25e43eb2a"
+      ],
+      "## Story: Use a draft the agent wrote": [
+        "b1299dc25950"
+      ],
+      "Story: Use a draft the agent wrote / A drafted workflow replaces the steps only if the draft has not changed since it was asked for, and only with steps the agent offers": [
+        "e3b0c44298fc",
+        "0707269725d2",
+        "542ac772cc16"
+      ],
+      "Story: Use a draft the agent wrote / A drafted workflow is only used whole, on the draft it was asked for": [
+        "e3b0c44298fc",
+        "954bfaecc780",
+        "aca25e43eb2a"
+      ],
+      "Story: Use a draft the agent wrote / A drafted workflow can be used": [
+        "e3b0c44298fc",
+        "192cb444d62b",
+        "aca25e43eb2a"
+      ],
+      "## Story: Keep the draft on the phone": [
+        "ef4296edb4ed"
+      ],
+      "Story: Keep the draft on the phone / The draft is kept on the phone after each change, one write at a time, and only the newest write's answer counts": [
+        "0a2331d8ed42",
+        "5cf31f6ea82d",
+        "3ff92b204425"
+      ],
+      "Story: Keep the draft on the phone / When another window saved the draft meanwhile, the owner keeps theirs or takes the saved one": [
+        "e3b0c44298fc",
+        "006a8be4a361",
+        "6c6a632080d5"
+      ],
+      "Story: Keep the draft on the phone / Discarding takes two taps, and clears the name, the steps, the schedule and which workflow the draft was for": [
+        "0cae127df31b",
+        "4d47cfbce84b",
+        "05f60d6525b2"
+      ],
+      "Story: Keep the draft on the phone / Each write names its own number, and a write that failed can be told apart from a conflict": [
+        "e3b0c44298fc",
+        "997f4a07a850",
+        "aca25e43eb2a"
+      ],
+      "Story: Keep the draft on the phone / A write can fail and be tried again, and a draft can conflict with another window's": [
+        "e3b0c44298fc",
+        "b661b5044d34",
+        "aca25e43eb2a"
+      ],
+      "## Story: Save a workflow on the agent once": [
+        "607ba817e297"
+      ],
+      "Story: Save a workflow on the agent once / Saving is reviewed on a named draft kept on the phone, with steps all offered, while no run of it is unfinished": [
+        "e3b0c44298fc",
+        "4cdabd821016",
+        "542ac772cc16"
+      ],
+      "Story: Save a workflow on the agent once / Confirming records the save of what was shown, on the version read, and sends it once": [
+        "e3b0c44298fc",
+        "269ba26cb6f2",
+        "fa9885940cf0"
+      ],
+      "Story: Save a workflow on the agent once / The agent's answer settles the save: saved clears the draft, refused (a newer version, or an operation no longer offered) unlocks it": [
+        "e3b0c44298fc",
+        "0ebe4575c8f2",
+        "b6773c20fa13"
+      ],
+      "Story: Save a workflow on the agent once / A save with no answer stays kept, and is settled by the agent's record of it, or let go once checked": [
+        "d9e1b2a2b23e",
+        "8642a074450f",
+        "50c5f785c712"
+      ],
+      "Story: Save a workflow on the agent once / A save offered again is confirmed again and sent under its own number": [
+        "e3b0c44298fc",
+        "1e7979a9b928",
+        "aab266e60b91"
+      ],
+      "Story: Save a workflow on the agent once / The draft is never edited while its save is kept, and a save is kept honestly": [
+        "4b0aa3bbe198",
+        "e688925d6c85",
+        "91d0224f86f1"
+      ],
+      "Story: Save a workflow on the agent once / Each save is applied at most once: a draft is cleared once per save the agent applied": [
+        "e3b0c44298fc",
+        "a8c5f0f3b34f",
+        "aca25e43eb2a"
+      ],
+      "Story: Save a workflow on the agent once / The agent is asked to save only a confirmed review, of the draft as it was shown and the version read, once when first confirmed and once per confirmed resend": [
+        "e3b0c44298fc",
+        "a0a8ca7f6aa2",
+        "fa9885940cf0"
+      ],
+      "Story: Save a workflow on the agent once / A save can be applied, lost and found, offered again, or refused, and a saved workflow can be edited": [
+        "e3b0c44298fc",
+        "244a9f2703bc",
+        "aca25e43eb2a"
+      ],
+      "## Story: Keep the builder to its owner and through a restart": [
+        "39e06aed35d6"
+      ],
+      "Story: Keep the builder to its owner and through a restart / A restart closes the builder and keeps the draft and its save": [
+        "8257c4ae514a",
+        "a6f4ebd1ca9d",
+        "ec82029102fc"
+      ],
+      "Story: Keep the builder to its owner and through a restart / When another owner signs in, the builder shows that owner's own slot, and a save of the previous owner is let go": [
+        "3cb1fe45e778",
+        "3cfa234d3917",
+        "eeaa00d695d5"
+      ],
+      "Story: Keep the builder to its owner and through a restart / A kept save is let go only when the agent answered, its record was read, the owner let it go, or its owner signed out": [
+        "e3b0c44298fc",
+        "c53960478f5a",
+        "aca25e43eb2a"
+      ],
+      "Story: Keep the builder to its owner and through a restart / The draft's steps change only by the owner's own edits, a draft the owner used, a saved copy the owner took, the workflow loaded, or a save applied": [
+        "e3b0c44298fc",
+        "e288c837413d",
+        "aca25e43eb2a"
+      ],
+      "## Story: Keep the workflow draft I was writing before this version": [
+        "bd0e39e94083"
+      ],
+      "Story: Keep the workflow draft I was writing before this version / The previous version's draft comes in once, only while none is kept, and its slot clears only after the kept draft reads back": [
+        "41fb75b91a20",
+        "4828cfb9b60a"
+      ]
+    },
+    "spec/workflow/screen/clock.md": {
+      "@document": [
+        "e8a995a58945"
+      ],
+      "## Story: Describe an alarm for Clock": [
+        "3732df0d93e4"
+      ],
+      "Story: Describe an alarm for Clock / The page holds whether Clock is there, the last handoff read, what to ask of Clock, the review of it, the handoff and its receipt": [
+        "104861658e95",
+        "16da4a65383e",
+        "ebe50e87edeb"
+      ],
+      "Story: Describe an alarm for Clock / Opening the page reads the last handoff and whether this phone carries repeat days, where there is a Clock to hand over to": [
+        "95ff45be3cee",
+        "3898bc94ceb9",
+        "c6b0d6cea0be"
+      ],
+      "Story: Describe an alarm for Clock / Only the newest read is taken: it shows the last handoff and what Clock answered, and once a phone is known to carry repeat days it stays known": [
+        "e3b0c44298fc",
+        "75eac81bb5ea",
+        "3da85afcb3e6"
+      ],
+      "Story: Describe an alarm for Clock / What to ask of Clock is chosen on the open page, and never while a handoff is in flight": [
+        "37f0e9b55648",
+        "ff0982cadaa7",
+        "fde690574e48"
+      ],
+      "Story: Describe an alarm for Clock / An alarm's time is an hour from 0 to 23 and a minute from 0 to 59": [
+        "e3b0c44298fc",
+        "f8d15387a344",
+        "8ad8c23cefbb"
+      ],
+      "Story: Describe an alarm for Clock / An alarm's label has at most 200 characters": [
+        "e3b0c44298fc",
+        "7c9a42437fd6",
+        "8ad8c23cefbb"
+      ],
+      "Story: Describe an alarm for Clock / A snooze asks for 1 to 60 minutes": [
+        "e3b0c44298fc",
+        "c8672b2a9de1",
+        "8ad8c23cefbb"
+      ],
+      "Story: Describe an alarm for Clock / Repeat days are offered only on a phone that carries them to Clock": [
+        "aef1e72ceb4f",
+        "ff70d787df16",
+        "8ad8c23cefbb"
+      ],
+      "Story: Describe an alarm for Clock / The alarm described is always one Clock can be asked for": [
+        "e3b0c44298fc",
+        "f0f910b8f2b8",
+        "7c7331b1c926"
+      ],
+      "Story: Describe an alarm for Clock / A repeating alarm can be described, and the page can open where there is no Clock": [
+        "e3b0c44298fc",
+        "e6f750afda4c",
+        "7c7331b1c926"
+      ],
+      "## Story: Review, then hand over to Clock": [
+        "3cb13fe7a2b8"
+      ],
+      "Story: Review, then hand over to Clock / Review shows the request as it is, once the last handoff has been read": [
+        "e3b0c44298fc",
+        "baa7d66508f5",
+        "8ad8c23cefbb"
+      ],
+      "Story: Review, then hand over to Clock / Confirm records one handoff of what was shown, before Clock is opened": [
+        "e3b0c44298fc",
+        "08b8eabdb397",
+        "a3825dfc3216"
+      ],
+      "Story: Review, then hand over to Clock / Clock is opened once the handoff is kept, with exactly what was reviewed, and a handoff that could not be kept is not sent": [
+        "e3b0c44298fc",
+        "c71d1e7e82f0",
+        "92f2dacba0c4"
+      ],
+      "Story: Review, then hand over to Clock / A review ends when the device app is hidden or the page is closed, and a handoff not yet sent is withdrawn": [
+        "84e0f17f8ec9",
+        "76991e88dc2b",
+        "e07031ccc336"
+      ],
+      "Story: Review, then hand over to Clock / Leaving Workflows closes the page and forgets what was described": [
+        "e3b0c44298fc",
+        "64ab79febc95",
+        "fcd82bc6647e"
+      ],
+      "Story: Review, then hand over to Clock / A review is shown only on the open page of a phone with Clock, while no handoff is in flight, and a handoff waits to be sent only while its review's page is open": [
+        "e3b0c44298fc",
+        "947324c36259",
+        "f5a328326522"
+      ],
+      "Story: Review, then hand over to Clock / Each handoff comes from one confirmed review of the request as it was shown": [
+        "e3b0c44298fc",
+        "733cb6a31148",
+        "307532a70852"
+      ],
+      "Story: Review, then hand over to Clock / Clock is opened at most once per handoff, only for a handoff recorded first, and with what was reviewed": [
+        "e3b0c44298fc",
+        "80e9be1a8780",
+        "7c7331b1c926"
+      ],
+      "Story: Review, then hand over to Clock / Nothing about the request changes while its handoff is in flight": [
+        "e3b0c44298fc",
+        "86c3d37a17af",
+        "f5a328326522"
+      ],
+      "Story: Review, then hand over to Clock / A request that changed has no open review": [
+        "e3b0c44298fc",
+        "c8d218d1d14f",
+        "78d738b373b7"
+      ],
+      "Story: Review, then hand over to Clock / A handoff in flight ends": [
+        "ab37b8b7e92b",
+        "6f1243f25c8d",
+        "f5a328326522"
+      ],
+      "Story: Review, then hand over to Clock / Every kind of handoff can be handed over": [
+        "e3b0c44298fc",
+        "83875320ef7c",
+        "7c7331b1c926"
+      ],
+      "## Story: Know what happened": [
+        "63c4f899b625"
+      ],
+      "Story: Know what happened / Clock's answer to the handoff still open ends it: opened, refused, or unknown": [
+        "2992dd2082a1",
+        "aadc80ea4c23",
+        "37249ccb47b5"
+      ],
+      "Story: Know what happened / A restart forgets the page, withdraws a handoff not yet sent, and leaves one that was being opened unknown": [
+        "e3b0c44298fc",
+        "58c2eb2c8457",
+        "fe71bcaec79c"
+      ],
+      "Story: Know what happened / The receipt says only what Clock answered: that it opened, that it did not, or nothing": [
+        "e3b0c44298fc",
+        "4901082b84f9",
+        "7c7331b1c926"
+      ],
+      "Story: Know what happened / A handoff that ended is never sent again": [
+        "e3b0c44298fc",
+        "543e4a5aaf72",
+        "37249ccb47b5"
+      ],
+      "Story: Know what happened / Clock can open, refuse, or leave a handoff unknown; a handoff can be withdrawn or not kept; the last handoff is shown after a restart; the history can fail to be read": [
+        "e3b0c44298fc",
+        "8ac93014990d",
+        "7c7331b1c926"
+      ]
+    },
+    "spec/workflow/screen/generate.md": {
+      "@document": [
+        "9ad86b8b8509"
+      ],
+      "## Story: Have the agent draft a workflow": [
+        "c9ef5e49e669"
+      ],
+      "Story: Have the agent draft a workflow / Generate holds the description, the generation and its ticket, the steps drafted, the draft's edit count when it was asked for, and how the last generation ended": [
+        "e3b0c44298fc",
+        "4c0ba3d16e0c",
+        "e6067cdcd74d"
+      ],
+      "Story: Have the agent draft a workflow / Describing opens a prompt on a draft the owner can change, when the agent drafts on this phone": [
+        "e3b0c44298fc",
+        "65e849840ac8",
+        "f1bdd3459dde"
+      ],
+      "Story: Have the agent draft a workflow / A description of 1 to 2000 characters is sent only when it asks for a workflow the agent can build; one it cannot is refused before asking": [
+        "e3b0c44298fc",
+        "200a19d67677",
+        "ca4618e29846"
+      ],
+      "Story: Have the agent draft a workflow / Only the newest generation is taken, and a draft that is on, brings a schedule, uses what is not offered, was made for another revision of the agent's steps, or is ill formed is refused": [
+        "e3b0c44298fc",
+        "758ab8cee104",
+        "c33d4122de44"
+      ],
+      "Story: Have the agent draft a workflow / Cancelling stops waiting for the agent, and discarding drops what it drafted and keeps the prompt open": [
+        "9ea1f3d5539c",
+        "af1aa2f4ccf7",
+        "ea9c88b10c84"
+      ],
+      "Story: Have the agent draft a workflow / The steps drafted are used only on the draft they were asked for": [
+        "0f644748da79",
+        "161ccff3fc2c",
+        "f1bdd3459dde"
+      ],
+      "Story: Have the agent draft a workflow / Steps drafted are always well shaped, and are held only while the prompt is open": [
+        "e3b0c44298fc",
+        "14cb578fc1b0",
+        "3f3073e8f17a"
+      ],
+      "Story: Have the agent draft a workflow / No draft is held while a generation is in flight": [
+        "9aca3f7dfada",
+        "cb247b886b7a",
+        "f1bdd3459dde"
+      ],
+      "Story: Have the agent draft a workflow / Nothing is asked of the agent but a description that may be built, and a draft is taken only from the newest asking": [
+        "e3b0c44298fc",
+        "93ce0b50d208",
+        "f1bdd3459dde"
+      ],
+      "Story: Have the agent draft a workflow / A draft can be used, discarded, cancelled, refused as unbuildable or unusable, or fail to arrive": [
+        "e3b0c44298fc",
+        "a87b5c1ee724",
+        "f1bdd3459dde"
+      ],
+      "## Story: Close the prompt": [
+        "59dfd0c52e61"
+      ],
+      "Story: Close the prompt / Closing, a restart or another owner signing in closes the prompt and refuses any late draft": [
+        "e3b0c44298fc",
+        "3a582f2e5cba",
+        "ac6685af021c"
+      ]
+    },
+    "spec/workflow/screen/index.md": {
+      "@document": [
+        "c72e6412b026"
+      ],
+      "## Story: Open a workflow": [
+        "2658dd3d33da"
+      ],
+      "Story: Open a workflow / Workflows holds the owner, the open workflow as last read, the name being edited, the review, and one change to it": [
+        "e3b0c44298fc",
+        "37f769588d05",
+        "84cdf3a45edb"
+      ],
+      "Story: Open a workflow / Selecting another workflow closes the previous review, and a kept change remains bound to the workflow it names": [
+        "e3b0c44298fc",
+        "d796332414c1",
+        "5bf5bd245d32"
+      ],
+      "Story: Open a workflow / Opening a workflow, or refreshing it, reads it from the agent for the owner signed in, and closes any review": [
+        "e3b0c44298fc",
+        "f5772adb3119",
+        "59f06d520af0"
+      ],
+      "Story: Open a workflow / What the agent answers replaces what the device believed, and a workflow's version never goes back": [
+        "a17a6188cf06",
+        "3fbef94d6341",
+        "7d4e0373e2ea"
+      ],
+      "Story: Open a workflow / Closing the workflow closes its review and its name editor, and keeps a change that is still unsettled": [
+        "e3b0c44298fc",
+        "5d7a1204e542",
+        "59f06d520af0"
+      ],
+      "Story: Open a workflow / A removed workflow is never on and has no schedule": [
+        "e3b0c44298fc",
+        "a72d3d79bb48",
+        "f74040b53ebc"
+      ],
+      "Story: Open a workflow / A workflow can be read, and its reading can fail": [
+        "e3b0c44298fc",
+        "4797cc601704",
+        "f74040b53ebc"
+      ],
+      "## Story: Change a workflow": [
+        "4f605543d93c"
+      ],
+      "Story: Change a workflow / A change is proposed on the workflow as last read, and only while no other change is kept": [
+        "c28cb15d647f",
+        "4fccf2e31c67",
+        "f74040b53ebc"
+      ],
+      "Story: Change a workflow / A new name is typed in its editor, 1 to 80 characters, and every edit voids the review of it": [
+        "e3b0c44298fc",
+        "088f03747309",
+        "5bf5bd245d32"
+      ],
+      "Story: Change a workflow / Turning a schedule on, renaming, removing and restoring are reviewed first": [
+        "0261817e30dd",
+        "bd5e0b0f384a",
+        "ffa618c309e7"
+      ],
+      "Story: Change a workflow / Confirming records the change shown, against the version shown, if it still fits": [
+        "92427d60c09c",
+        "d690e2630cab",
+        "04aa8ec76828"
+      ],
+      "Story: Change a workflow / Turning a workflow off, or one with no schedule on, takes one tap": [
+        "e3b0c44298fc",
+        "bd2614f5e0c3",
+        "bdb56b449508"
+      ],
+      "Story: Change a workflow / A recorded change is sent to the agent once, naming its number, what it does, the version it was made on and the name reviewed": [
+        "e3b0c44298fc",
+        "dda7060b09cd",
+        "f74040b53ebc"
+      ],
+      "Story: Change a workflow / The agent's answer settles the change, and the open workflow is read again": [
+        "e3b0c44298fc",
+        "1686f5d59db9",
+        "59f06d520af0"
+      ],
+      "Story: Change a workflow / A change with no answer stays kept, nothing else can be changed meanwhile, and it is settled by the agent's record of it": [
+        "628779daa167",
+        "431e9a1a2aef",
+        "017277961f42"
+      ],
+      "Story: Change a workflow / A change offered again is reviewed again before the same request is sent, or let go once its record was read": [
+        "e3b0c44298fc",
+        "ba2ed570f6f1",
+        "975c0cda8a52"
+      ],
+      "Story: Change a workflow / A change is kept honestly, names a version that was read, and is offered again only for the version it names": [
+        "e3b0c44298fc",
+        "397b768bd98a",
+        "30a9770e4bbe"
+      ],
+      "Story: Change a workflow / A review is shown only on the open workflow, once it has been read": [
+        "2d5e708de588",
+        "dbbd2e49b19a",
+        "f74040b53ebc"
+      ],
+      "Story: Change a workflow / An open workflow belongs to the signed-in owner": [
+        "6675eab33665",
+        "8d9a7016ac11",
+        "f74040b53ebc"
+      ],
+      "Story: Change a workflow / Only the owner's tap records a change, and all but a plain on or off only after a confirmed review of what it names": [
+        "e3b0c44298fc",
+        "38eb9fc6b6cb",
+        "2c12aecbc32b"
+      ],
+      "Story: Change a workflow / The agent is asked only for the recorded change, once when it is first sent and once per confirmed resend": [
+        "b7ebe3928c11",
+        "8f5d0acd438d",
+        "7bac9ee0d845"
+      ],
+      "Story: Change a workflow / A kept change is let go only when the agent answered, its record was read, the workflow moved on, the owner let it go, or its owner signed out": [
+        "3f71e216a5ef",
+        "cecec5a03628",
+        "f74040b53ebc"
+      ],
+      "Story: Change a workflow / A kept change never comes to name another change, another version or another name": [
+        "e3b0c44298fc",
+        "7fd5d603e236",
+        "f74040b53ebc"
+      ],
+      "Story: Change a workflow / A schedule can be turned on, a workflow turned off, renamed, removed after an interrupted run, and restored": [
+        "e3b0c44298fc",
+        "bf6c0bb68cee",
+        "f74040b53ebc"
+      ],
+      "Story: Change a workflow / A change can be refused, wait for the agent's record after a restart, be offered again and applied, or be let go": [
+        "e3b0c44298fc",
+        "6ec528bb27f1",
+        "f74040b53ebc"
+      ],
+      "## Story: Keep a workflow to its owner and through a restart": [
+        "b09fd4f19e64"
+      ],
+      "Story: Keep a workflow to its owner and through a restart / A restart forgets what was on screen and keeps the change": [
+        "e3b0c44298fc",
+        "e62c2421912c",
+        "59f06d520af0"
+      ],
+      "Story: Keep a workflow to its owner and through a restart / When another owner signs in, the previous owner's workflow is closed and their change let go": [
+        "e3b0c44298fc",
+        "31a9251e102c",
+        "c92b4308f0ed"
+      ]
+    },
+    "spec/workflow/screen/list.md": {
+      "@document": [
+        "cd86487c8d66"
+      ],
+      "## Story: Find a workflow": [
+        "b5afa9118936"
+      ],
+      "Story: Find a workflow / The list holds the owner, the reading of the rows, how many there are, and the filters applied and being picked": [
+        "e3b0c44298fc",
+        "69fe36f700c8",
+        "1971873b704a"
+      ],
+      "Story: Find a workflow / The list is read from the agent for the owner signed in, one reading at a time": [
+        "e3b0c44298fc",
+        "1ebf1f50f1a1",
+        "ce3c66f5a4cd"
+      ],
+      "Story: Find a workflow / From the list the owner can open a row, Add to Workflows, or the digests; Back returns to the same filters": [
+        "c430fc1d9ee1",
+        "f84547349240",
+        "f76943faa537"
+      ],
+      "Story: Find a workflow / A digest notice opens the exact saved result and Back keeps the digest history in view": [
+        "f2aa37356629",
+        "f38054cd35d5",
+        "f76943faa537"
+      ],
+      "Story: Find a workflow / A row says it waits for the owner whenever one of its runs waits for an approval, whether or not notifications are on; a removed row says its history is kept": [
+        "e3b0c44298fc",
+        "d5e1808c06d3",
+        "f76943faa537"
+      ],
+      "Story: Find a workflow / A row is shown when it is of the chosen kind and of the chosen standing, and a removed row only under Removed": [
+        "e3b0c44298fc",
+        "71b85699fc1e",
+        "f76943faa537"
+      ],
+      "Story: Find a workflow / Each row is under exactly one kind, and under exactly one of on, off and removed": [
+        "e3b0c44298fc",
+        "b0ecec978abb",
+        "f41c2aff9499"
+      ],
+      "Story: Find a workflow / Filter choices are made on a sheet and take effect together, on Done": [
+        "c2f0bda4b0a0",
+        "cb8a31439218",
+        "f76943faa537"
+      ],
+      "Story: Find a workflow / The owner changes the filters only by Done; a restart or another owner signing in clears them": [
+        "e3b0c44298fc",
+        "808a98dfd209",
+        "f76943faa537"
+      ],
+      "Story: Find a workflow / A closed filter sheet holds no choice that was not applied, and the list is read only for someone signed in": [
+        "e3b0c44298fc",
+        "2f983ff72549",
+        "f76943faa537"
+      ],
+      "Story: Find a workflow / The list can be empty, fail, show only removed routines, and be filtered": [
+        "e3b0c44298fc",
+        "b861f40f3c8e",
+        "f76943faa537"
+      ],
+      "## Story: Keep the list to its owner": [
+        "edba4b49312c"
+      ],
+      "Story: Keep the list to its owner / A restart or another owner signing in forgets the rows and the filters, and a late reading is refused": [
+        "e3b0c44298fc",
+        "54d8706f8329",
+        "f76943faa537"
+      ],
+      "Story: Keep the list to its owner / The rows of another owner are never shown": [
+        "e3b0c44298fc",
+        "f9c14ba2c210",
+        "f76943faa537"
+      ]
+    },
+    "spec/workflow/screen/runs.md": {
+      "@document": [
+        "6562182e83f6"
+      ],
+      "## Story: See how a workflow ran": [
+        "b124466d3c39"
+      ],
+      "Story: See how a workflow ran / Runs holds the owner signed in, the latest run and its reading, the Run now and its review, and the stop": [
+        "e3b0c44298fc",
+        "c8fec30c9215",
+        "84cdf3a45edb"
+      ],
+      "Story: See how a workflow ran / Opening a different workflow selects its own runs; a kept Run now still names the workflow reviewed": [
+        "e3b0c44298fc",
+        "1eb788511254",
+        "856e3f514b86"
+      ],
+      "Story: See how a workflow ran / A run has ended once it is done, failed, stopped, missed, skipped or interrupted, and only an interrupted run's outcome is unknown": [
+        "e3b0c44298fc",
+        "133ec2227733",
+        "f0f4be402f7b"
+      ],
+      "Story: See how a workflow ran / A run is unfinished while it runs, or while a Run now of it is kept": [
+        "436c15f78a6d",
+        "900e4fc4c6a0",
+        "205a05a7d73e"
+      ],
+      "Story: See how a workflow ran / What the agent reports of a run is taken only forward, and only of the owner signed in": [
+        "ffb031df76d5",
+        "36fe74072934",
+        "205a05a7d73e"
+      ],
+      "Story: See how a workflow ran / The agent never runs two runs of a workflow at once, and a report that says so is refused": [
+        "e3b0c44298fc",
+        "4d70829c293f",
+        "205a05a7d73e"
+      ],
+      "Story: See how a workflow ran / The latest run is read from the agent for the owner signed in, and only the newest reading is taken": [
+        "e3b0c44298fc",
+        "cf39f1697565",
+        "8334495a8189"
+      ],
+      "Story: See how a workflow ran / A run the agent starts or ends on its own is reported to the phone, and a report for another owner is refused": [
+        "e3b0c44298fc",
+        "9b6be518df56",
+        "8334495a8189"
+      ],
+      "Story: See how a workflow ran / A run that ended never runs again, and a missed run is never replayed": [
+        "28900b3990a6",
+        "1586c96e9740",
+        "205a05a7d73e"
+      ],
+      "Story: See how a workflow ran / The run shown only moves forward while the same owner is signed in": [
+        "e3b0c44298fc",
+        "7737d1bffc08",
+        "f0f4be402f7b"
+      ],
+      "Story: See how a workflow ran / The run shown always belongs to the owner signed in": [
+        "e3b0c44298fc",
+        "ff0ccfe7e135",
+        "f0f4be402f7b"
+      ],
+      "Story: See how a workflow ran / Runs can be done, failed, missed, skipped or interrupted, and the latest reading can fail": [
+        "e3b0c44298fc",
+        "04afa055bd0b",
+        "205a05a7d73e"
+      ],
+      "## Story: Run a workflow now": [
+        "196a23f27021"
+      ],
+      "Story: Run a workflow now / Run now is reviewed on the workflow's version, for a workflow not removed, when no run is going and no other Run now is kept": [
+        "f435663a101a",
+        "59d27b4e8a2c",
+        "c6f785218971"
+      ],
+      "Story: Run a workflow now / Confirming records the Run now for the version reviewed and the owner signed in, if the workflow is still at it": [
+        "989394b60347",
+        "1f50042c4d3b",
+        "e7e128f22a12"
+      ],
+      "Story: Run a workflow now / A recorded Run now is sent once, naming its number, the version reviewed and its owner": [
+        "e3b0c44298fc",
+        "a84d42fafdec",
+        "205a05a7d73e"
+      ],
+      "Story: Run a workflow now / The agent accepts a Run now only for the version it names, and the run it starts is shown, even when it already ended": [
+        "aeb95ec9b23d",
+        "96809d870fc8",
+        "8334495a8189"
+      ],
+      "Story: Run a workflow now / A Run now with no answer stays kept, and is settled by the agent's record of it": [
+        "588cb8575a31",
+        "912599510f32",
+        "bbe8ecdc9956"
+      ],
+      "Story: Run a workflow now / A Run now offered again is reviewed again before the same request is sent, or let go once checked": [
+        "e3b0c44298fc",
+        "22abd22fc70e",
+        "cafe78544b2d"
+      ],
+      "Story: Run a workflow now / Only a confirmed review asks for a run, of the version it showed": [
+        "e3b0c44298fc",
+        "2c881e8c3154",
+        "bf06f26d9afa"
+      ],
+      "Story: Run a workflow now / The run a Run now started is of the version reviewed, and a kept Run now names that version and its owner still": [
+        "05a54113b543",
+        "e1de9b22c7d3",
+        "c793f34cdef1"
+      ],
+      "Story: Run a workflow now / Run now is never sent while a run is going, and names the request it belongs to": [
+        "e3b0c44298fc",
+        "5bca4cfa85dc",
+        "e7e128f22a12"
+      ],
+      "Story: Run a workflow now / A missed run can be run now, a quick run answered after it ended, a Run now offered again and run, or refused": [
+        "e3b0c44298fc",
+        "a4f7eea9aaa0",
+        "205a05a7d73e"
+      ],
+      "Story: Run a workflow now / An interrupted run claims nothing, and Run again asks for a new run": [
+        "e3b0c44298fc",
+        "826126a326a1",
+        "205a05a7d73e"
+      ],
+      "## Story: Stop a run": [
+        "813c16e83cfe"
+      ],
+      "Story: Stop a run / A run that is going can be stopped while no stop is awaiting its answer and none was taken": [
+        "77181d315395",
+        "83227508b16c",
+        "205a05a7d73e"
+      ],
+      "Story: Stop a run / The agent's answer to a stop says whether it took it; a stop refused or lost can be asked again": [
+        "e3b0c44298fc",
+        "724ba3cbab57",
+        "f0f4be402f7b"
+      ],
+      "Story: Stop a run / A stop never sticks: while the run is going, Stop is offered unless a stop awaits its answer or was taken": [
+        "e3b0c44298fc",
+        "9e3d7e14ed39",
+        "f0f4be402f7b"
+      ],
+      "Story: Stop a run / Each stop names the run it stops and is sent once": [
+        "e3b0c44298fc",
+        "2c7d933fbb47",
+        "205a05a7d73e"
+      ],
+      "Story: Stop a run / A run can be stopped, and a stop can be refused and asked again": [
+        "e3b0c44298fc",
+        "b78f4583d63e",
+        "4bbdd1521735"
+      ],
+      "## Story: Keep runs to their owner and through a restart": [
+        "7a0e1a914f73"
+      ],
+      "Story: Keep runs to their owner and through a restart / A restart forgets the screen and keeps the run and the Run now; a stop awaiting its answer is unknown": [
+        "e3b0c44298fc",
+        "6ee3b53bb224",
+        "856e3f514b86"
+      ],
+      "Story: Keep runs to their owner and through a restart / When another owner signs in, the previous owner's running run is asked to stop once, their Run now is let go, and nothing of theirs stays shown": [
+        "e3b0c44298fc",
+        "4fceb429068a",
+        "2e89dea0076a"
+      ],
+      "Story: Keep runs to their owner and through a restart / A kept Run now is let go only when the agent answered, its record was read, the owner let it go, or its owner signed out": [
+        "e3b0c44298fc",
+        "0745ef3e4d39",
+        "f0f4be402f7b"
+      ],
+      "Story: Keep runs to their owner and through a restart / An owner change asks to stop only a run that is going and not already stopping": [
+        "e3b0c44298fc",
+        "3fd529238a4d",
+        "4bbdd1521735"
+      ],
+      "Story: Keep runs to their owner and through a restart / A Run now can wait for the agent's record after a restart, and a run can be stopped because its owner signed out": [
+        "e3b0c44298fc",
+        "42160a1606b8",
+        "f0f4be402f7b"
+      ]
+    },
+    "spec/workflow/screen/sheet.md": {
+      "@document": [
+        "4c0e8cf6582d"
+      ],
+      "## Story: See a workflow's history": [
+        "ab543f920a1b"
+      ],
+      "Story: See a workflow's history / Sheet holds the owner, the history read with the runs shown and whether more remain, the run open with its output, the speech, and the workflow's version": [
+        "e3b0c44298fc",
+        "af14a65f28be",
+        "f0f4be402f7b"
+      ],
+      "Story: See a workflow's history / The history is read for the owner signed in, one page of at most 20 runs at a time, from the start or after the runs shown": [
+        "a79e66657c94",
+        "092f5aac6a3f",
+        "103ae147b537"
+      ],
+      "Story: See a workflow's history / Each page adds to the runs shown, and more are offered only after a full page": [
+        "67d169790cd8",
+        "6b38df9ea6a9",
+        "103ae147b537"
+      ],
+      "Story: See a workflow's history / The history can be empty, fail, run to a second page, or be read for a removed workflow": [
+        "e3b0c44298fc",
+        "7e6475d40c7e",
+        "103ae147b537"
+      ],
+      "## Story: Read a run's sheet": [
+        "b1faa4558242"
+      ],
+      "Story: Read a run's sheet / Opening a run reads its output, and notes the workflow's newest version": [
+        "e3b0c44298fc",
+        "2ab534e4595c",
+        "56dc60678e81"
+      ],
+      "Story: Read a run's sheet / The run's status and the workflow's version are followed while the run is open": [
+        "28fbbf031ed4",
+        "84ef70eebbda",
+        "103ae147b537"
+      ],
+      "Story: Read a run's sheet / The sheet notes when the workflow has a newer version than the run, so Run again would run the newer one": [
+        "e3b0c44298fc",
+        "97ed426b677d",
+        "103ae147b537"
+      ],
+      "Story: Read a run's sheet / An ended run's output is read aloud when there is some, until it ends or the owner stops it": [
+        "e3b0c44298fc",
+        "45d78e47fe6a",
+        "56dc60678e81"
+      ],
+      "Story: Read a run's sheet / Asking the assistant about a run hands the run to the assistant": [
+        "e3b0c44298fc",
+        "535c1c728632",
+        "103ae147b537"
+      ],
+      "Story: Read a run's sheet / Closing the run stops its speech": [
+        "e3b0c44298fc",
+        "8e51e282925e",
+        "103ae147b537"
+      ],
+      "Story: Read a run's sheet / Speech is heard only for the open run's output, once it ended, and never without some to read": [
+        "07df354e159e",
+        "4988d0d973a2",
+        "56dc60678e81"
+      ],
+      "Story: Read a run's sheet / Each speech is asked once and silenced only while it is heard": [
+        "e3b0c44298fc",
+        "cd94485725fe",
+        "103ae147b537"
+      ],
+      "Story: Read a run's sheet / Output can be long and cut short, empty, or fail to load, and a run can be read aloud to its end": [
+        "e3b0c44298fc",
+        "a98bb7bb5e8d",
+        "56dc60678e81"
+      ],
+      "## Story: Keep the sheet to its owner": [
+        "0c12d46ede92"
+      ],
+      "Story: Keep the sheet to its owner / A restart or another owner signing in closes the run and silences it, and forgets the history shown": [
+        "e3b0c44298fc",
+        "873968fa8908",
+        "103ae147b537"
+      ],
+      "## Story: Open a finished workflow from its notification": [
+        "4cd1b2de99b3"
+      ],
+      "Story: Open a finished workflow from its notification / A finished run opened from its notification belongs to the signed-in owner and reads its output afresh": [
+        "c66436168326",
+        "e654ebb89380",
+        "103ae147b537"
       ]
     },
     "spec/workflow/sourcePublication.md": {

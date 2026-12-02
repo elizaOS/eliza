@@ -1,0 +1,4 @@
+module CElizaVoice {
+    header "eliza_voice.h"
+    export *
+}

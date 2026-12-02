@@ -23,7 +23,7 @@ export interface FakeUser {
   name: string;
   real_name?: string | null;
   deleted?: boolean;
-  profile?: { real_name?: string | null; display_name?: string | null };
+  profile?: { real_name?: string | null; display_name?: string | null; image_72?: string | null };
 }
 
 export interface FakeChannelInput {
@@ -60,6 +60,7 @@ export interface FakeSlack {
   readonly calls: string[];
   consent(challenge: string, redirectUri: string): string;
   addUser(user: FakeUser): void;
+  addStranger(user: FakeUser): void;
   addChannel(channel: FakeChannelInput): void;
   post(user: string, channel: string, text: string, thread?: string): string;
   postRaw(channel: string, message: Omit<FakeMessage, "ts"> & { ts?: string }): string;
@@ -82,8 +83,8 @@ const owner = "UOWNER";
 function initialUsers(): FakeUser[] {
   return [
     { id: owner, name: "ana", real_name: "Ana Owner" },
-    { id: "UBOB", name: "bob", real_name: "Bob Stone" },
-    { id: "UCAT", name: "cat", real_name: "Cat Reyes" },
+    { id: "UBOB", name: "bob", real_name: "Bob Stone", profile: { real_name: "Bob Stone", image_72: "https://avatars.slack-edge.com/bob_72.png" } },
+    { id: "UCAT", name: "cat", real_name: "Cat Reyes", profile: { real_name: "Cat Reyes", image_72: "http://avatars.example/cat_72.png" } },
   ];
 }
 
@@ -129,6 +130,7 @@ async function fieldsOf(request: IncomingMessage): Promise<Record<string, string
 export async function startFakeSlack(): Promise<FakeSlack> {
   const state = channels();
   const slackUsers = initialUsers();
+  const strangers: FakeUser[] = [];
   const grants = new Map<string, Grant>();
   const codes = new Map<string, { challenge: string; redirectUri: string }>();
   const revoked = new Set<string>();
@@ -295,6 +297,10 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           return answer({ query: fields.query, messages: { total: matches.length, pagination: { total_count: matches.length, page: 1, per_page: 20, page_count: 1 }, matches } });
         }
         case "users.list": return answer({ members: slackUsers, response_metadata: { next_cursor: "" } });
+        case "users.info": {
+          const person = [...slackUsers, ...strangers].find((candidate) => candidate.id === fields.user);
+          return person === undefined ? reply(response, { ok: false, error: "user_not_found" }) : answer({ user: person });
+        }
         default: return reply(response, { ok: false, error: "unknown_method" }, 404);
       }
     })();
@@ -313,6 +319,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       return code;
     },
     addUser: (user) => { slackUsers.push(user); },
+    addStranger: (user) => { strangers.push(user); },
     addChannel: (channel) => { state.push({ ...channel, lastRead: channel.lastRead ?? {}, messages: channel.messages ?? [] }); },
     post: (user, channel, text, thread) => {
       const target = find(channel);

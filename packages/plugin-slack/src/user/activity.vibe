@@ -1,11 +1,11 @@
-// spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"; spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"
+// spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"; spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"
 import type { NotificationInput } from "@elizaos/core"
 import { slackConversationDeepLink, type SlackActivityPage, type SlackActivityView } from "@elizaos/plugin-slack-client"
 import { slackConversationShade, slackNoticeOf, type SlackConversationEvent, type SlackNoticeKind } from "../../gen/slack__activity.effect.vibe"
 import { decodeSlackText } from "../text.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackJson, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
-import { OptString, slackIsSystem, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
+import { OptString, slackIsSystem, slackMemberMention, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
 
 const Mailbox = Schema.Struct({
   cursor: Schema.Int,
@@ -36,6 +36,21 @@ const noticeLength = 200
 
 export function slackNoticeBody(text: string): string {
   return text.slice(0, noticeLength)
+}
+
+effect function slackNamed(workspaces: SlackWorkspaces, accountId: string, text: string): string!! {
+  const names = new Map<string, string>()
+  let named = ""
+  let from = 0
+  for (const match of text.matchAll(slackMemberMention)) {
+    named += text.slice(from, match.index)
+    from = match.index + match[0].length
+    const [, member = "", label] = match
+    if (!names.has(member) && decodeSlackText(named).length < noticeLength) names.set(member, try workspaces.userName(accountId, member))
+    const name = names.get(member)
+    named += `@${name !== undefined && name !== member ? name : label?.trim() || "member"}`
+  }
+  return named + text.slice(from)
 }
 
 export interface SlackActivity {
@@ -124,7 +139,7 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       const where = conversation.kind === "direct" ? "" : ` in ${conversation.kind === "group" ? group?.title ?? conversation.name : `#${conversation.name}`}`
       try ports.notify({
         title: notice === "SlackThreadNotice" ? `${sender} replied in a thread${where}` : `${sender}${where}`,
-        body: slackNoticeBody(decodeSlackText(message.text ?? "")), category: "message", priority: notice === "SlackDirectNotice" ? "high" : "normal", source: "slack",
+        body: slackNoticeBody(decodeSlackText(try slackNamed(ports.workspaces, accountId, message.text ?? ""))), category: "message", priority: notice === "SlackDirectNotice" ? "high" : "normal", source: "slack",
         groupKey: slackConversationNotices(accountId, message.channel), deepLink: slackConversationDeepLink(accountId, message.channel, threadReply ? message.thread_ts : undefined),
         data: { accountId, channel: message.channel, ts: message.ts, ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }) },
       })

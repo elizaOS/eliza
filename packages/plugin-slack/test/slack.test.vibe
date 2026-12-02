@@ -339,7 +339,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.deepEqual(heard().map((notice) => [notice.title, notice.body, notice.priority]), [["Bob Stone", "lunch?", "high"]])
       assert.deepEqual((await run(agent.accounts())).accounts.map((account) => account.accountId), ["T1"])
       slack.refuseMailbox(false)
-      slack.post("UBOB", "CGENERAL", "<@UOWNER> please review the deck")
+      slack.addStranger({ id: "UZOE", name: "zoe", real_name: "Zoe Partner", profile: { real_name: "Zoe Partner", image_72: "https://avatars.slack-edge.com/zoe_72.png" } })
+      slack.failNext("users.info", ["user_not_visible"])
+      slack.post("UBOB", "CGENERAL", "<@UOWNER> please review the deck with <@UHIDDEN|Hidden>, <@UZOE>, <@UNOBODY|Nobody> and <@UGONE>")
       slack.post("UCAT", "CGENERAL", "a reply you took part in", "1700000200.000000")
       slack.post("UBOB", "CDESIGN", "nothing for you here")
     })
@@ -348,9 +350,25 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     try promise(async () => {
       assert.deepEqual(heard().map((notice) => [notice.title, notice.body]), [
         ["Bob Stone", "lunch?"],
-        ["Bob Stone in #general", "<@UOWNER> please review the deck"],
+        ["Bob Stone in #general", "@Ana Owner please review the deck with @Hidden, @Zoe Partner, @Nobody and @member"],
         ["Cat Reyes replied in a thread in #general", "a reply you took part in"],
       ])
+      const lookups = () => slack.calls.filter((method) => method === "users.info").length
+      const asked = lookups()
+      const found = await Promise.all(["UBOB", "UCAT", "UZOE", "UHIDDEN", "UNOBODY", "UGONE"].map((member) => run(agent.users("T1", member))))
+      assert.deepEqual({ found, lookups: lookups() - asked }, {
+        found: [
+          [{ id: "UBOB", name: "bob", realName: "Bob Stone", image: "https://avatars.slack-edge.com/bob_72.png" }],
+          [{ id: "UCAT", name: "cat", realName: "Cat Reyes" }],
+          [{ id: "UZOE", name: "zoe", realName: "Zoe Partner", image: "https://avatars.slack-edge.com/zoe_72.png" }],
+          [],
+          [],
+          [],
+        ],
+        lookups: 0,
+      })
+      slack.failNext("users.info", ["internal_error"])
+      assert.deepEqual(await run(agent.users("T1", "UNSEEN")), [])
       const activity = await run(agent.activity(0))
       assert.ok(activity.events.some((event) => event.kind === "message" && event.notice === "direct"))
       assert.ok((await run(agent.activity(999_999_999_999_999))).events.some((event) => event.kind === "message" && event.notice === "direct"))
@@ -532,6 +550,11 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       slack.failNext("users.list", ["internal_error"])
       const unresolved = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "Bob Stone", limit: 10 })
       assert.deepEqual([unresolved?.success, unresolved?.data?.refusal], [false, "unresolved-conversation"])
+
+      slack.failNext("users.list", ["internal_error"])
+      assert.deepEqual(await run(agent.users("T1", "UDAVE")), [{ id: "UDAVE", name: "dave.former", realName: "Dave Former", deactivated: true }])
+      const toFormer = await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { person: "UDAVE", text: "are you still there?" })
+      assert.deepEqual([toFormer?.success, toFormer?.data?.refusal], [false, "unknown-person"])
 
       const all = await run(agent.conversations("T1", "all", ""))
       const titles = Object.fromEntries(all.conversations.map((conversation) => [conversation.id, conversation.title]))

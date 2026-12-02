@@ -25,6 +25,7 @@
   "files": [
     "dist",
     "android",
+    "ios",
     "aosp",
     "browser",
     "native",
@@ -43,6 +44,7 @@
     "./browser/protection/*": "./browser/protection/*",
     "./browser/chromium/component/*": "./browser/chromium/component/*",
     "./android/*": "./android/*",
+    "./ios/*": "./ios/*",
     "./aosp/*": "./aosp/*"
   },
   "publishConfig": {
@@ -56,6 +58,7 @@
       "./browser/protection/*": "./browser/protection/*",
       "./browser/chromium/component/*": "./browser/chromium/component/*",
       "./android/*": "./android/*",
+      "./ios/*": "./ios/*",
       "./aosp/*": "./aosp/*"
     }
   },

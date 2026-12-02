@@ -50,12 +50,14 @@ it.effect(`A range starts in next week when the member says next week, and an en
 
 it.effect(`A day of the month that falls today keeps today, a passed one moves to its next month, and a range starting on it starts today (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, effect () => {
   const wednesday = "2026-10-14"
-  const texts = ["I'm in Lisbon until the 14th", "I'm in Lisbon until 14th", "I'm in Lisbon until the 14", "I'm in Lisbon until the 13th", "I'm in Lisbon until the 31st", "I'm in Lisbon from the 14th until the 20th", "I'm in Lisbon until 2026-10-20", "I'm in Lisbon until 14", "I'm in Lisbon until next week"]
+  const texts = ["I'm in Lisbon until the 14th", "I'm in Lisbon until 14th", "I'm in Lisbon until the 14", "I'm in Lisbon until the 13th", "I'm in Lisbon until the 31st", "I'm in Lisbon from the 14th until the 20th", "I'm in Lisbon until 2026-10-20", "I'm in Lisbon until 14", "I'm in Lisbon until next week", "I'm in Lisbon until the 14th of next month", "I'm in Lisbon until the 20th of November", "I'm away from the 14th of next month until the 20th of next month"]
   try equal(texts.map((text) => stated(text, wednesday)), [
     ["I'm in Lisbon until the 14th", null, "2026-10-14"], ["I'm in Lisbon until 14th", null, "2026-10-14"], ["I'm in Lisbon until the 14", null, "2026-10-14"],
     ["I'm in Lisbon until the 13th", null, "2026-11-13"], ["I'm in Lisbon until the 31st", null, "2026-10-31"],
     ["I'm in Lisbon from the 14th until the 20th", "2026-10-14", "2026-10-20"], ["I'm in Lisbon until 2026-10-20", null, "2026-10-20"],
     ["I'm in Lisbon until 14", null, null], ["I'm in Lisbon until next week", null, null],
+    ["I'm in Lisbon until the 14th of next month", null, "2026-11-14"], ["I'm in Lisbon until the 20th of November", null, "2026-11-20"],
+    ["I'm away from the 14th of next month until the 20th of next month", "2026-11-14", "2026-11-20"],
   ])
   const text = "I'm in Lisbon from the 14th until the 20th"
   const units = Array.from(text, (unit) => unit.charCodeAt(0))
