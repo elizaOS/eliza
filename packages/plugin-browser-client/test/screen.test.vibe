@@ -41,6 +41,7 @@ module native {
     historyMoves?: { readonly back: string; readonly forward: string }
     holdFindReply?: boolean
     presentedId?: string | null
+    refuseNextHide?: boolean
   }
 
   /** @throws {never} */
@@ -123,7 +124,14 @@ module native {
         }
         return echo(options)
       },
-      async present(options: { id: string | null }) { native.presentedId = options.id; note("present", options) },
+      async present(options: { id: string | null }) {
+        note("present", options)
+        if (options.id === null && native.refuseNextHide) {
+          native.refuseNextHide = false
+          throw new Error("Native hide refused")
+        }
+        native.presentedId = options.id
+      },
       async close(options: { id: string }) { note("close", options); normalTabs.delete(options.id) },
       async find(options: { session: string; id: string; ticket?: number }) {
         note("find", options)
@@ -939,9 +947,27 @@ it.live(`Copy the page's link, open it in another browser, and clear its site's 
     const hidden = () => calls(device, "present").slice(beforeRelease).filter((request) => typeof request === "object" && request !== null && "id" in request && request.id === null).length
     try checked([calls(device, "openExternalBrowser").map((request) => (request as { url: string }).url), device.presentedId, hidden()], [["https://example.com/"], id, 0])
 
-    device.restage({ ...resized, clear: false })
+    const coveredStage = { ...resized, clear: false }
+    device.restage(coveredStage)
     try eventually(() => device.presentedId === null)
+    let invalidated = try Deferred.make<void>()
+    device.beforeUnderlay = effect () => { try Deferred.succeed(invalidated, undefined) }
+    for (const y of [place.y + 2, place.y + 3]) {
+      device.restage({ ...coveredStage, place: { ...place, y } })
+      try Deferred.await(invalidated)
+      invalidated = try Deferred.make<void>()
+    }
+    device.beforeUnderlay = undefined
     try checked(hidden(), 1)
+    device.restage(resized)
+    try eventually(() => device.presentedId === id)
+
+    device.refuseNextHide = true
+    device.restage(coveredStage)
+    try eventually(() => !device.refuseNextHide)
+    device.restage({ ...coveredStage, place: { ...place, y: place.y + 2 } })
+    try eventually(() => device.presentedId === null)
+    try checked(hidden(), 3)
     device.restage(resized)
     try eventually(() => device.presentedId === id)
 

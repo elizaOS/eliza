@@ -560,11 +560,13 @@ effect function opening(): void!!(BrowserScreenHost | BrowserPages | Tabs.Machin
 }
 
 // spec/browser/screen/address.md, "The find bar opens over a shown page"
-effect function drawPage(id: string, place: PagePlace, stage: PageStage, below: boolean): boolean!!(BrowserScreenHost | BrowserTabHost) {
+effect function drawPage(id: string, place: PagePlace, stage: PageStage, below: boolean): boolean!!(BrowserScreenHost | BrowserTabHost | BrowserPages) {
   const host = try BrowserTabHost
   if (Option.isNone(host.plugin)) return false
   const screen = try BrowserScreenHost
   if (below) try screen.underlay(place)
+  const { presentation } = try BrowserPages
+  presentation.hideAcknowledged = false
   const drew = try Effect.uninterruptible(contained(hosted("present", (plugin, session) => plugin.present(below
     ? { session, id, ...place, layer: "below-host", hostRects: stage.raised ? [{ ...place, cornerRadius: 0 }] : stage.over }
     : { session, id, ...place }))))
@@ -595,8 +597,10 @@ effect function present(): void!!(BrowserScreenHost | BrowserTabHost | BrowserPa
     return
   }
   try (try BrowserScreenHost).underlay(undefined)
-  if ((try shownPane()) === undefined)
-    try Effect.uninterruptible(contained(hosted("present", (plugin, session) => plugin.present({ session, id: null }))))
+  const { presentation } = try BrowserPages
+  if (!presentation.hideAcknowledged && (try shownPane()) === undefined) uninterruptible {
+    presentation.hideAcknowledged = try contained(hosted("present", (plugin, session) => plugin.present({ session, id: null })))
+  }
 }
 
 // spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/address.md, "The find bar opens over a shown page"
@@ -611,13 +615,13 @@ effect function drawing(): void!!(BrowserScreenHost | BrowserTabHost | BrowserPa
     |> Stream.changes(%)
     |> Stream.switchMap(%, (tab) => Stream.unwrap(Effect.map(pages.of(tab), (page) => Stream.map(page.changes, (state) => state.finding))))
   try Stream.runForEach(Stream.zipLatestAll(screen.inFrontChanges, shown, stages, tabs.changes, finding),
-    () => Semaphore.withPermit(pages.presentation, present()))
+    () => Semaphore.withPermit(pages.presentation.permit, present()))
 }
 
 // spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"
 export effect function presentForAction(id: string): boolean!!(BrowserScreenHost | BrowserTabHost | BrowserPages | Tabs.Machine) {
   const { presentation } = try BrowserPages
-  return try Semaphore.withPermit(presentation, effect {
+  return try Semaphore.withPermit(presentation.permit, effect {
     const tabs = try Tabs.Machine
     const screen = try BrowserScreenHost
     const host = try BrowserTabHost
