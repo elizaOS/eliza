@@ -68,11 +68,7 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const written = yearFirst !== null ? { year: Number(yearFirst[1]), month: Number(yearFirst[2]), day: Number(yearFirst[3]) }
     : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) } : undefined
   if (written !== undefined && (written.month < 1 || written.month > 12 || written.day < 1 || written.day > daysInMonth(written.year, written.month))) return "invalid"
-  // A due date the caller never stated a year for has no anchor: the legacy
-  // Date.parse fallback defaults year-less dates to 2001, silently scheduling
-  // the reminder a quarter century in the past.
-  const statesYear = written !== undefined || /\d{4}/.test(raw)
-  if (!statesYear) return "invalid"
+  if (written === undefined && !/\d{4}/.test(raw)) return "invalid"
   const instant = Date.parse(raw)
   const dueDate = Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
   const civil = dueDate === undefined ? undefined : parseCivilDate(dueDate)
