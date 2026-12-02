@@ -1,4 +1,4 @@
-// spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
+// spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
 import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
 import { inferenceFundingEnd, accountServiceLane, laneOf, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
@@ -335,7 +335,28 @@ export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInfe
 
 const clefScopes = { account: decisionAccountLimit.name, organization: decisionOrganizationLimit.name, continuation: decisionContinuationLimit(0).name }
 
-export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil"> & { readonly waitUntil: (start: () => Promise<void>) => void }): Promise<ObservedInferenceDecision> {
+type ReadOnlyGrant = Omit<ReadGrant, "waitUntil"> & { readonly waitUntil: (start: () => Promise<void>) => void }
+
+const revalidations = new Map<string, Promise<boolean>>()
+
+function revalidate(input: ReadOnlyGrant, key: string, digest: string, observed: string): Promise<boolean> {
+  const running = revalidations.get(key)
+  if (running !== undefined) return running
+  if (refreshing.has(key) || refreshing.size >= maxConcurrentRefreshes) return Promise.resolve(false)
+  refreshing.add(key)
+  const work = refreshGrant(input, key, digest, observed).then(() => true, () => false).finally(() => {
+    refreshing.delete(key)
+    revalidations.delete(key)
+  })
+  revalidations.set(key, work)
+  return work
+}
+
+export function readOnlyInferenceGrant(input: ReadOnlyGrant): Promise<ObservedInferenceDecision> {
+  return observedDecision(input, false)
+}
+
+async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Promise<ObservedInferenceDecision> {
   const credential = input.credential ?? inferenceCredential(input.authorization)
   const ingress = input.rate?.ingress
   if (credential === undefined && ingress === undefined) return unknownCredential()
@@ -383,21 +404,23 @@ export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil">
   const credentialExpired = grant !== undefined && !cachedCredentialLive(grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt, now)
   const usable = grant !== undefined && course !== "WaitForRefresh" && !credentialExpired
   const counters: string[] = []
-  if (ingress && ingress.limit > 0 && limited !== 1) counters.push(ingressKey)
-  if (deviceCap > 0 && (limited === 0 || limited === 3)) counters.push(deviceKey)
+  if (ingress && ingress.limit > 0 && limited !== 1 && !revalidated) counters.push(ingressKey)
+  if (deviceCap > 0 && (limited === 0 || limited === 3) && !revalidated) counters.push(deviceKey)
   if (rate !== undefined && usable && (!input.rate?.complimentaryComputeRoute || grant.complimentaryCompute !== true) && limited === 0) counters.push(planPrefix + grant.caller.organizationId)
   if (counters.length > 0) input.waitUntil(async () => { await input.cache.command(["EVAL", countObservedRates, counters.length, ...counters, minute]) })
   if (limited === 1 || limited === 2 || (limited === 3 && usable)) return denial(limitedUntil(end))
   if (credential === undefined) return unknownCredential()
-  if (input.forceRefresh || course !== "UseCurrent") input.waitUntil(async () => {
+  const observed = typeof raw === "string" ? raw : ""
+  const returning = !revalidated && observedForRequest && grant !== undefined && !credentialExpired && course === "WaitForRefresh" && observed !== ""
+  if (!returning && (input.forceRefresh || course !== "UseCurrent")) input.waitUntil(async () => {
     if (refreshing.has(key)) return
     const hasCapacity = refreshing.size < maxConcurrentRefreshes
-    const observed = typeof raw === "string" ? raw : ""
     if (!hasCapacity && observed === "") return
     if (hasCapacity) refreshing.add(key)
     try { await refreshGrant(input, key, digest, observed, hasCapacity) } finally { if (hasCapacity) refreshing.delete(key) }
   })
   if (ownsDecision && credentialExpired) return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
+  if (returning && await revalidate(input, key, digest, observed)) return observedDecision({ ...input, forceRefresh: false, now: Date.now() }, true)
   if (entry === undefined || course === "WaitForRefresh") return warming(now)
   const decision = entry.decision
   return decision.kind === "denied" ? decision : { kind: "allowed", grant: { ...decision.grant, checkedAt }, ...views }
