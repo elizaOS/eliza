@@ -13,7 +13,7 @@ Working code is a draft. Step back and turn it into the clean, canonical, produc
 ## 1. Research intent and codebase patterns
 
 - **Elevate user intent.** Re-read the user's request, any supplied prototype or reference, and touched `spec/**/*.md` stories. Where the user underspecified behavior, structure, or interaction, choose the thoughtful, high-craft version they would want ([principle-experience-first](../principle-experience-first/SKILL.md)).
-- **Study existing patterns.** Inspect sibling specs, VibeLang services, `@repo/ui` components, `tokens.json`, and `packages/cli` commands—plus established conventions for the domain—so the feature fits the repository like native code.
+- **Study existing patterns.** Inspect sibling specs, VibeLang services, `@repo/ui` components, `tokens.json`, and package scripts—plus established conventions for the domain—so the feature fits the repository like native code.
 - **Challenge the shape from first principles.** Ask: *if we built this from day one knowing what we know now, would it look like this?* ([principle-redesign-from-first-principles](../principle-redesign-from-first-principles/SKILL.md)). Reshape into the cleaner design instead of polishing a bolted-on compromise.
 
 ## 2. Make the code canonical and unified
@@ -21,7 +21,7 @@ Working code is a draft. Step back and turn it into the clean, canonical, produc
 Align every layer with [AGENTS.md, "The stack"](../../../AGENTS.md#the-stack):
 
 - **Right layer.** Move pure domain rules and derived calculations out of `src/` into Quint `pure def` and rules in `spec/**/*.md` (or proved `//@` TypeScript contracts via [prove](../prove/SKILL.md) only when Quint cannot express them). Keep `src/` thin: VibeLang `.vibe` on Effect 4 for services and I/O ([shell](../shell/SKILL.md)), and React `.tsx` over `useMachine` / `useMachineSelector`.
-- **Reuse and boundaries.** Replace ad-hoc one-offs with existing workspace services, `@repo/ui` primitives, `tokens.json` utilities, and typed `packages/cli` subcommands (`--json`). Honor root barrel exports (`"."` in `exports`; no subpath code imports).
+- **Reuse and boundaries.** Replace ad-hoc one-offs with existing workspace services, `@repo/ui` primitives, `tokens.json` utilities, and typed package scripts (`--json`). Honor root barrel exports (`"."` in `exports`; no subpath code imports).
 - **Stronger domain types.** Apply [principle-model-the-domain](../principle-model-the-domain/SKILL.md) and [typescript-best-practices](../typescript-best-practices/SKILL.md): discriminated unions (`kind`) and exhaustive matches over boolean or optional-field bags, branded primitives at boundaries, types derived from schemas or `gen/`, and no unjustified `as` casts.
 - **Code hygiene.** Enforce [AGENTS.md, "Writing code"](../../../AGENTS.md#writing-code): strip non-directive code comments, `useEffect`/`setTimeout` workarounds, `console` calls, and needless `try` blocks or defensive guards for impossible internal states.
 
