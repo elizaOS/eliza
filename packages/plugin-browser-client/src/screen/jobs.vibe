@@ -1,5 +1,5 @@
 // spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/address.md, "Story: Watch a page load"
-import { addressFacts, browserNavigationId, browsingSnapshot, restoreBrowsing, restoreNativeBrowsing, savedBrowserUrl, validBrowserTabId, type AddressFacts, type BrowserPageGuard, type BrowserTabState, type NativeBrowsingRestore } from "@elizaos/os-bridges"
+import { addressFacts, browserNavigationId, browserTabId, browserTabNumber, browsingSnapshot, restoreBrowsing, restoreNativeBrowsing, savedBrowserUrl, validBrowserTabId, type AddressFacts, type BrowserPageGuard, type BrowserTabState, type NativeBrowsingRestore } from "@elizaos/os-bridges"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import type { Browser, Effect as TabsOut, EraseResult, Event as TabsEvent } from "../../gen/browser__screen.effect.vibe"
 import type { Kind } from "../../gen/browser__screen__shared.ts"
@@ -9,7 +9,7 @@ import * as Share from "../../gen/browser__screen__share.effect.vibe"
 import type { Event as ShareEvent } from "../../gen/browser__screen__share.effect.vibe"
 import * as Site from "../../gen/browser__screen__site.effect.vibe"
 import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, type PagePlace, type PageStage, type TabHostFailed, type ViewIntentDetail, hosted } from "./host.vibe"
-import { type BrowserDue, type BrowserJob, answer, browserTabId, browserTabNumber, claimNativePopup, contained, hostedTabId, hostedTabNumber, newNativePopup, releaseNativePopup, run, secure } from "./job.vibe"
+import { type BrowserDue, type BrowserJob, answer, claimNativePopup, contained, hostedTabId, hostedTabNumber, newNativePopup, releaseNativePopup, run, secure } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
 
 export type { BrowserDue, BrowserJob }

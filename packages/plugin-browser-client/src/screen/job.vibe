@@ -2,8 +2,6 @@
 import { browserTabId, browserTabNumber } from "@elizaos/os-bridges"
 import type { BrowserTabHost } from "./host.vibe"
 
-export { browserTabId, browserTabNumber }
-
 const popupTabs = new WeakMap<BrowserTabHost.Shape, Map<number, string>>()
 
 export const hostedTabId = (host: BrowserTabHost.Shape, tab: number): string => popupTabs.get(host)?.get(tab) ?? browserTabId(tab)
