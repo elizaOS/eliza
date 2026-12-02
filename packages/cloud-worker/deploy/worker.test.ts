@@ -540,12 +540,13 @@ vitestTest('concurrent public issuers retain lost work and reconcile each paid a
     const checkedAt = Date.now()
     const expiresAt = checkedAt + 60_000
     const pending: Array<() => Promise<void>> = []
-    const take = (region: number, owner: string) => {
-      const grant: ObservedInferenceGrant = { caller: { kind: "deviceKey", userId: owner, organizationId: owner, grantKey: owner, credentialScope: "test", expiresAt },
-        checkedAt, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
-        clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0 }
-      return issuers[region].take(grant, { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => pending.push(start))
-    }
+    const grantFor = (owner: string): ObservedInferenceGrant => ({
+      caller: { kind: "deviceKey", userId: owner, organizationId: owner, grantKey: owner, credentialScope: "test", expiresAt },
+      checkedAt, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
+      clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0,
+    })
+    const take = (region: number, owner: string) =>
+      issuers[region].take(grantFor(owner), { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => pending.push(start))
     const drain = async () => { while (pending.length) await Promise.all(pending.splice(0).map((start) => start())) }
     const total = async () => {
       const rows = await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => tx.query("SELECT reserved::integer AS amount FROM public_inference_capacity WHERE scope='stage'"))))
@@ -576,12 +577,8 @@ vitestTest('concurrent public issuers retain lost work and reconcile each paid a
     })
     if (!failing) throw new Error("Failing public issuer was not installed")
     const failedPending: Array<() => Promise<void>> = []
-    expect(failing.take(
-      { caller: { kind: "deviceKey", userId: "carol", organizationId: "carol", grantKey: "carol", credentialScope: "test", expiresAt },
-        checkedAt, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
-        clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0 },
-      { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => failedPending.push(start),
-    )).toHaveProperty("_tag", "Refused")
+    expect(failing.take(grantFor("carol"), { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => failedPending.push(start)))
+      .toHaveProperty("_tag", "Refused")
     await Promise.all(failedPending.splice(0).map((start) => start()))
     expect(failedRuns).toBe(1)
   } finally {
