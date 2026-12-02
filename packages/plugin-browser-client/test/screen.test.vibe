@@ -1,10 +1,11 @@
 // spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Clear all browsing data"; spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/library.md, "Story: Look back through history"; spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/site.md, "Story: Clear a site's data"
 import { assert, it } from "@effect/vitest"
+import { normalizeBrowsing } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   BrowserLibrary, BrowserPages, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
-  offerNativeHandoff, offerShare, openAgentPage, openFindFromMenu, pageInFront, reviewPage, siteShown, submitTyped, tellPage, toggleDesktopSite,
+  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, reviewPage, siteShown, submitTyped, tellPage, toggleDesktopSite, webTabHost,
   type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
 
@@ -21,6 +22,8 @@ module native {
     failSaves: number
     questions: string[]
     emit: (event: string, raw: unknown) => void
+    beforeRead?: () => Promise<void>
+    beforeCreate?: () => Promise<void>
   }
 
   /** @throws {never} */
@@ -47,6 +50,7 @@ module native {
     return {
       async create(options: { session: string; id: string; private?: boolean }) {
         note("create", options)
+        await native.beforeCreate?.()
         return state(options.session, options.id, { private: options.private === true })
       },
       async navigate(options: { session: string; id: string; url: string }) {
@@ -72,7 +76,7 @@ module native {
         native.bookmarks = options.saved ? [...native.bookmarks.filter((url) => url !== options.url), options.url] : native.bookmarks.filter((url) => url !== options.url)
         return { urls: [...native.bookmarks] }
       },
-      async browsingState() { note("browsingState", undefined); return native.saved },
+      async browsingState() { note("browsingState", undefined); await native.beforeRead?.(); return native.saved },
       async saveBrowsingState(options: { session: string; history: string[]; tabs: { id: string; url: string; title: string }[]; cur: string }) {
         note("saveBrowsingState", options)
         if (native.failSaves > 0) {
@@ -130,7 +134,7 @@ function deviceOf(): Device {
   }
 }
 
-function hostOf(device: Device) {
+function hostOf(device: Device, mode: "native" | "web") {
   const screen = Layer.effect(BrowserScreenHost, effect {
     const stages = try Queue.unbounded<PageStage>()
     const intents = try Queue.unbounded<ViewIntentDetail>()
@@ -172,16 +176,16 @@ function hostOf(device: Device) {
     owner: () => succeed(undefined),
   })
   const web = Layer.succeed(BrowserWebStore, {
-    readBrowsing: () => Effect.fail(new WebBrowsingStoreFailed({ operation: "read", cause: "no web store on a device" })),
-    saveBrowsing: () => Effect.fail(new WebBrowsingStoreFailed({ operation: "write", cause: "no web store on a device" })),
+    readBrowsing: () => mode === "web" ? sync(() => device.saved) : Effect.fail(new WebBrowsingStoreFailed({ operation: "read", cause: "no web store on a device" })),
+    saveBrowsing: (saved) => mode === "web" ? sync(() => { device.saved = normalizeBrowsing(saved) }) : Effect.fail(new WebBrowsingStoreFailed({ operation: "write", cause: "no web store on a device" })),
     readBookmarks: () => Effect.fail(new WebBrowsingStoreFailed({ operation: "read bookmarks", cause: "no web store on a device" })),
     writeBookmark: () => Effect.fail(new WebBrowsingStoreFailed({ operation: "write bookmark", cause: "no web store on a device" })),
   })
-  return Layer.mergeAll(screen, reading, web, deviceTabHost(fakeTabHost(device)))
+  return Layer.mergeAll(screen, reading, web, mode === "web" ? webTabHost : deviceTabHost(fakeTabHost(device)))
 }
 
-function running(device: Device) {
-  return Layer.provideMerge(browserScreenRunning({ tabsKey: "browser/tabs" }), hostOf(device))
+function running(device: Device, mode: "native" | "web" = "native") {
+  return Layer.provideMerge(browserScreenRunning({ tabsKey: "browser/tabs" }), hostOf(device, mode))
 }
 
 effect function until(test: (state: BrowserTabs.Browser) => boolean, wait: Duration.Input = "5 seconds"): BrowserTabs.Browser!!BrowserTabs.Machine {
@@ -207,6 +211,18 @@ effect function shown(tab: number, address: string): void!!(BrowserPages | Brows
   try reached((try (try BrowserPages).of(tab)).changes, (page) => page.phase === "Shown")
 }
 
+effect function framedPage(tab: number, url: string) {
+  const web = (try BrowserTabHost).web
+  if (web === undefined) return try Effect.die("The web runner did not provide frames")
+  const id = browserTabId(tab)
+  const frame = () => web.snapshot().frames.find(({ request }) => request.id === id && request.url === url)
+  try eventually(() => frame() !== undefined)
+  const asked = frame()
+  if (asked === undefined) return try Effect.die("The frame request disappeared before it was shown")
+  try sync(() => web.loaded(id, asked.request.load))
+  return try reached((try (try BrowserPages).of(tab)).changes, ({ phase }) => phase === "Shown")
+}
+
 effect function covered(layer: BrowserTabs.Layer): void!!BrowserTabs.Machine {
   try Effect.orDie((try BrowserTabs.Machine).send({ type: "cover", layer }))
 }
@@ -223,9 +239,26 @@ const presented = (device: Device) => {
 it.live(`Go where I typed, keep my tabs through a restart, and let the agent open the page I approved (spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "What was typed is classified by the device's address rule, assuming HTTPS where no scheme is typed"; spec/browser/screen/address.md, "Text that is too long to be an address is refused, never searched nor opened"; spec/browser/screen/address.md, "A query with a colon in it is still a query"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time")`, effect () => {
   const device = deviceOf()
   device.failSaves = 1
+  const restoring = try Deferred.make<void>()
+  device.beforeRead = () => runPromise(Deferred.await(restoring))
   provide KeyValueStore.layerMemory {
   provide running(device) {
+    const busy = try until((s) => s.restore.status === "Loading")
+    const approved = try Ref.make(true)
+    const observed = try Deferred.make<void>()
+    const current = effect {
+      const valid = try Ref.get(approved)
+      if (valid) try Deferred.succeed(observed, undefined)
+      return valid
+    }
+    try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://review.example.invalid/" } as never, atOnce: false, current }), true)
+    const pending = try forkChild(approve)
+    try Deferred.await(observed)
+    try Ref.set(approved, false)
+    try Deferred.succeed(restoring, undefined)
+    try checked(try join pending, false)
     const launched = try until((s) => s.hydrated)
+    try checked([launched.open, launched.agent, calls(device, "create"), navigated(device), device.lowered], [busy.open, 0, [], [], []])
     const first = launched.selected
     try checked(try submitTyped(first, "example.com"), true)
     try eventually(() => saves(device) >= 1)
@@ -267,12 +300,61 @@ it.live(`Go where I typed, keep my tabs through a restart, and let the agent ope
     try checked([afterAgent.selected, afterAgent.agent, afterAgent.privates.includes(agentTab), device.lowered], [agentTab, 0, false, ["assistant lowered"]])
     try eventually(() => device.saved.tabs.length === 3 && device.saved.cur === `tab${agentTab}`)
   }
+  const beforeRestart = navigated(device).length
   provide running(device) {
     const restored = try until((s) => s.hydrated && s.open.length > 1)
     try checked([restored.privates, restored.native, restored.open.length, device.saved.cur], [[], [], 3, `tab${restored.selected}`])
+    const page = try reached((try (try BrowserPages).of(restored.selected)).changes, ({ phase }) => phase === "Shown")
+    try checked([page.secure, navigated(device).slice(beforeRestart)], [true, ["https://example.org/"]])
   }
+  }
+
+  const delayedDevice = deviceOf()
+  const creating = try Deferred.make<void>()
+  delayedDevice.beforeCreate = () => runPromise(Deferred.await(creating))
+  const stillApproved = try Ref.make(true)
+  provide Layer.provide(running(delayedDevice), KeyValueStore.layerMemory) {
+    try until((s) => s.hydrated)
+    const requested = try forkChild(openApproved("https://retired.example.invalid/", () => runPromise(Ref.get(stillApproved))))
+    try eventually(() => calls(delayedDevice, "create").length > 0)
+    try Ref.set(stillApproved, false)
+    try Deferred.succeed(creating, undefined)
+    try join requested
+    const tab = (try (try BrowserTabs.Machine).get()).selected
+    const ended = try reached((try (try BrowserPages).of(tab)).changes, (p) => p.phase === "Failed" || p.phase === "Shown")
+    try checked([ended.phase, navigated(delayedDevice)], ["Failed", []])
   }
 }, 30_000)
+
+it.live(`Adopt a web Browser session, load the selected page and keep the next page on reopen (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Only a page that committed in a normal tab becomes history")`, effect () => {
+  const device = deviceOf()
+  const first = "https://example.com/saved"
+  const selected = "https://example.org/saved"
+  const next = "https://example.org/next"
+  device.saved = {
+    history: [selected, first],
+    tabs: [{ id: "earlier-one", url: first, title: "First" }, { id: "earlier-two", url: selected, title: "Second" }],
+    cur: "earlier-two",
+  }
+  provide KeyValueStore.layerMemory {
+    provide running(device, "web") {
+      const restored = try until((s) => s.hydrated && s.open.length === 2)
+      const initial = try framedPage(restored.selected, selected)
+      try checked([restored.privates, initial.secure], [[], false])
+      try checked(try submitTyped(restored.selected, next), true)
+      const changed = try framedPage(restored.selected, next)
+      const selectedId = browserTabId(restored.selected)
+      try eventually(() => device.saved.cur === selectedId && device.saved.history[0] === next)
+      try checked([changed.secure, device.saved.tabs.map(({ url }) => url), device.saved.history[0]], [false, [first, next], next])
+    }
+    const savedSelection = device.saved.cur
+    provide running(device, "web") {
+      const reopened = try until((s) => s.hydrated && s.open.length === 2)
+      const page = try framedPage(reopened.selected, next)
+      try checked([reopened.privates, page.secure, browserTabId(reopened.selected), device.asked], [[], false, savedSelection, []])
+    }
+  }
+}, 20_000)
 
 it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page")`, effect () => {
   const device = deviceOf()
@@ -417,4 +499,50 @@ it.live(`Open the device's links and other apps' searches in a normal tab, and h
     try eventually(() => navigated(device).includes("https://example.org/"))
     try checked([(try Reviewing).get(), device.lowered], [undefined, ["assistant lowered"]])
   }
+
+  const duringRestore = deviceOf()
+  const restoring = try Deferred.make<void>()
+  duringRestore.beforeRead = () => runPromise(Deferred.await(restoring))
+  const asked = "https://policy.example.invalid/"
+  const duringRead = effect {
+    provide Layer.provide(running(duringRestore), KeyValueStore.layerMemory) {
+      const busy = try until((s) => s.restore.status === "Loading")
+      const observed = try Deferred.make<void>()
+      const current = effect { try Deferred.succeed(observed, undefined); return true }
+      const opening = try forkChild(openAgentPage({ operation: { type: "browser_navigate", url: asked } as never, atOnce: true, current }))
+      try Deferred.await(observed)
+      duringRestore.asksFirst = true
+      try Deferred.succeed(restoring, undefined)
+      try join opening
+      const card = (try Reviewing).get()?.operation.url
+      const tabs = try BrowserTabs.Machine
+      const after = try tabs.get()
+      const pageUnchanged = after.selected === busy.selected && after.open.length === busy.open.length
+      if (!pageUnchanged) try eventually(() => navigated(duringRestore).includes(asked))
+      const beforeApproval = [...navigated(duringRestore)]
+      const approved = try approve
+      if (approved) try eventually(() => navigated(duringRestore).includes(asked))
+      return [pageUnchanged, card, beforeApproval, approved, navigated(duringRestore)] as const
+    }
+  }
+
+  const duringCreate = deviceOf()
+  const creating = try Deferred.make<void>()
+  duringCreate.beforeCreate = () => runPromise(Deferred.await(creating))
+  const replacement = "https://review-later.example.invalid/"
+  const duringOpen = effect {
+    provide Layer.provide(running(duringCreate), KeyValueStore.layerMemory) {
+      try until((s) => s.hydrated)
+      const opening = try forkChild(openAgentPage({ operation: { type: "browser_navigate", url: asked } as never, atOnce: true, current: succeed(true) }))
+      try eventually(() => calls(duringCreate, "create").length > 0)
+      duringCreate.asksFirst = true
+      try openAgentPage({ operation: { type: "browser_navigate", url: replacement } as never, atOnce: false, current: succeed(true) })
+      try Deferred.succeed(creating, undefined)
+      try join opening
+      const tab = (try (try BrowserTabs.Machine).get()).selected
+      const ended = try reached((try (try BrowserPages).of(tab)).changes, (page) => page.phase === "Failed" || page.phase === "Shown")
+      return [ended.phase, navigated(duringCreate), (try Reviewing).get()?.operation.url] as const
+    }
+  }
+  try checked([try duringRead, try duringOpen], [[true, asked, [], true, [asked]], ["Failed", [], replacement]])
 }, 30_000)

@@ -17,18 +17,22 @@ export interface AskedPage extends AgentPage {
 
 export service Reviewing {
   get(): AskedPage | undefined
-  set(page: AskedPage | undefined): void
+  set(page: AskedPage | undefined): () => boolean
   subscribe(listener: () => void): () => void
 }
 
 export const reviewing: Layer.Layer<Reviewing> = Layer.sync(Reviewing, () => {
   let held: AskedPage | undefined
+  let latest = {}
   const listeners = new Set<() => void>()
   return {
     get: () => held,
     set(page: AskedPage | undefined) {
+      const turn = {}
+      latest = turn
       held = page
       for (const listener of [...listeners]) listener()
+      return () => latest === turn
     },
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -44,18 +48,22 @@ export function agentMayOpen(url: string): boolean {
   return URL.parse(url)?.protocol === "https:" && !facts.userInfo && Page.verdict(facts) === "Open"
 }
 
-effect function opened(url: string, current: boolean): boolean!!(Tabs.Machine | BrowserPages | BrowserScreenHost) {
-  if (!current || !agentMayOpen(url)) return false
+effect function opened(url: string, current: boolean!!, bringUp = false): boolean!!(Tabs.Machine | BrowserPages | BrowserScreenHost) {
+  if (!agentMayOpen(url) || !(try current)) return false
   const facts = factsOf(url)
   const screen = try BrowserScreenHost
+  if (bringUp && !(try screen.inFront()) && !(try screen.showBrowser(true))) return false
   const tabs = try Tabs.Machine
   const steady = try race(Stream.runHead(Stream.filter(tabs.changes, Tabs.steady)), Effect.as(sleep(steadyWait), Option.none()))
-  if (Option.isNone(steady) || !(try screen.inFront())) return false
+  if (Option.isNone(steady) || !(try screen.inFront()) || !(try current)) return false
   const before = try tabs.get()
-  if (!Tabs.canAgentOpen(before, true, facts.userInfo) || !(try tellTabs({ type: "agentOpen", secure: true, userInfo: facts.userInfo }))) return false
-  const tab = before.issued + 1
-  if (!Page.canSubmit(try pageOf(tab), facts)) return false
-  try (try BrowserPages).aim(tab, facts.href)
+  if (!Tabs.canAgentOpen(before, true, facts.userInfo)) return false
+  const accepted = tabs.send({ type: "agentOpen", secure: true, userInfo: facts.userInfo }) catch () => undefined
+  if (accepted === undefined) return false
+  const tab = accepted.state.agent
+  const page = try pageOf(tab)
+  if (!Page.canSubmit(page, facts)) return false
+  try (try BrowserPages).aim(tab, facts.href, { load: page.load + 1, current })
   if (!(try tellPage(tab, { type: "submit", facts }))) return false
   if (!(try tellTabs({ type: "agentDone" }))) return false
   if (!(try tellTabs({ type: "pick", tab }))) return false
@@ -63,17 +71,24 @@ effect function opened(url: string, current: boolean): boolean!!(Tabs.Machine | 
   return true
 }
 
-export const agentOpensAtOnce: boolean!!BrowserScreenHost = effect {
-  return Tabs.opensWithoutCard(true, try (try BrowserScreenHost).asksBeforeActing())
-}
+const allowsDirectOpen = (screen: BrowserScreenHost.Shape): boolean!! => Effect.map(screen.asksBeforeActing(), (asksFirst) => Tabs.opensWithoutCard(true, asksFirst))
+
+export const agentOpensAtOnce: boolean!!BrowserScreenHost = effect { return try allowsDirectOpen(try BrowserScreenHost) }
 
 export effect function openAgentPage(page: AskedPage): boolean!!(Reviewing | Tabs.Machine | BrowserPages | BrowserScreenHost) {
   const card = try Reviewing
+  const screen = try BrowserScreenHost
   const held = agentMayOpen(page.operation.url)
-  const atOnce = page.atOnce && (try agentOpensAtOnce)
-  card.set(held && !atOnce ? page : undefined)
+  const atOnce = page.atOnce && (try allowsDirectOpen(screen))
+  const ownsCard = card.set(held && !atOnce ? page : undefined)
   if (!held || !atOnce) return held
-  return try opened(page.operation.url, try page.current)
+  const direct = effect {
+    if (!(try page.current)) return false
+    if (try allowsDirectOpen(screen)) return true
+    if (ownsCard()) card.set(page)
+    return false
+  }
+  return (try opened(page.operation.url, direct)) || card.get() === page
 }
 
 export const approve: boolean!!(Reviewing | Tabs.Machine | BrowserPages | BrowserScreenHost) = effect {
@@ -81,14 +96,11 @@ export const approve: boolean!!(Reviewing | Tabs.Machine | BrowserPages | Browse
   const held = card.get()
   card.set(undefined)
   if (held === undefined) return false
-  return try opened(held.operation.url, try held.current)
+  return try opened(held.operation.url, held.current)
 }
 
 export effect function openApproved(url: string, current: () => Promise<boolean>): boolean!!(Tabs.Machine | BrowserPages | BrowserScreenHost) {
-  if (!(try promise(current))) return false
-  const screen = try BrowserScreenHost
-  if (!(try screen.inFront()) && !(try screen.showBrowser(true))) return false
-  return try opened(url, true)
+  return try opened(url, Effect.orElseSucceed(tryPromise(current), () => false), true)
 }
 
 export const decline: void!!Reviewing = effect {
