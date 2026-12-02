@@ -16,7 +16,12 @@ export const checkinKind = "personal-assistant.checkin"
 import { civilDate, dayStart, hhmm, longDate, minuteOf, nextDate } from "./time.vibe"
 
 const recentWindow = 86_400_000
-const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+const monthNumbers: Readonly<Record<string, number>> = {
+  january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3, april: 4, apr: 4, may: 5,
+  june: 6, jun: 6, july: 7, jul: 7, august: 8, aug: 8, september: 9, sep: 9, sept: 9,
+  october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12,
+}
+const monthNames = Object.keys(monthNumbers).sort((a, b) => b.length - a.length).join("|")
 
 function judgeSummary(text: string | undefined, reportDate: string): RenderResult {
   if (text === undefined) return "NoModel"
@@ -27,8 +32,12 @@ function judgeSummary(text: string | undefined, reportDate: string): RenderResul
   for (const iso of summary.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/gu)) {
     if (`${iso[1]}-${iso[2]}-${iso[3]}` !== reportDate) return "WrongDaySummary"
   }
-  for (const named of summary.toLowerCase().matchAll(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:st|nd|rd|th)?\b/gu)) {
-    if (months.indexOf(named[1]) + 1 !== month || Number(named[2]) !== day) return "WrongDaySummary"
+  const lower = summary.toLowerCase()
+  for (const named of lower.matchAll(new RegExp(`\\b(${monthNames})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
+    if (monthNumbers[named[1]] !== month || Number(named[2]) !== day || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
+  }
+  for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})\\.?(?:\\s+(\\d{4}))?\\b`, "gu"))) {
+    if (Number(named[1]) !== day || monthNumbers[named[2]] !== month || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
   }
   return year === undefined ? "WrongDaySummary" : "ValidSummary"
 }
