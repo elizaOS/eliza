@@ -82,11 +82,11 @@ ${members(RUNNER, runner, ["synchronized boolean stop(", "private void failure("
 
 function heldVerification(): Assembly {
   const runner = read(RUNNER);
-  const start = runner.indexOf("\n            UpdateChannel.Candidate candidate");
+  const start = runner.indexOf("\n            if (current.phase == UpdateJournal.Phase.UNKNOWN");
   const end = start < 0 ? -1 : runner.indexOf("\n            if (current.phase != UpdateJournal.Phase.VERIFIED", start);
   if (end < 0) throw new Error(`${RUNNER} no longer has the verification and restart dispatch the held replay exercises`);
   const dispatch = shaped(RUNNER, runner.slice(start + 1, end + 1), [
-    "UpdateCache.reclaim(directory, current);",
+    /^ {12}if \(current\.phase == UpdateJournal\.Phase\.UNKNOWN[\s\S]*?\n {12}\}\n {12}UpdateCache\.reclaim\(directory, current\);\n {12}UpdateChannel channel = channel\(\);\n {12}UpdateChannel\.Candidate candidate;\n {12}try \{\n {16}candidate = channel\.discover\(\);[\s\S]*?current\.cancelUnapplied\(\);[\s\S]*?\n {12}\}\n {12}UpdateCache\.reclaim\(directory, current\);\n {12}if \(candidate == null\) \{/,
     /PackageVerifier\.verify\([\s\S]*if \(current\.phase == UpdateJournal\.Phase\.REBOOT_READY\) \{\s+rebootIfAllowed\(run, store, channel, candidate\); return;/,
   ]);
   const verifier = shaped(production("PackageVerifier"), read(production("PackageVerifier")), [TRUST_STORE]);
@@ -104,13 +104,16 @@ final class UpdateRunner {
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Run active;
+    private UpdateChannel offered;
     UpdateRunner(Context context) { this.context = context; }
     static void status(Context context, String message) { context.status = message; }
+    private UpdateChannel channel() { return offered; }
     private boolean installAllowed() { return context.eligible; }
     private OwnerResolution.Device resolutionDevice() throws IOException { throw new AssertionError("Owner decisions are outside the held replay"); }
     private static boolean usable(OwnerResolutionStore.Pending pending, UpdateJournal current, OwnerResolution.Device device) { throw new AssertionError("Owner decisions are outside the held replay"); }
     private boolean signed(OwnerResolution challenge, byte[] signature) throws GeneralSecurityException { throw new AssertionError("Owner decisions are outside the held replay"); }
-    void replay(JournalStore store, UpdateChannel channel) {
+    void replay(JournalStore store, UpdateChannel offered) {
+        this.offered = offered;
         Run run = active = new Run(context);
         File directory = context.getFilesDir();
         OwnerResolutionStore owner = new OwnerResolutionStore(directory);

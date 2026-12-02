@@ -276,8 +276,8 @@ function restart(conditions: DeviceConditions, offer: Offer, engine: EngineStatu
 
 const heldPayload = (status: string) => ({ phase: javaPhase(heldJournal.phase), status })
 
-const heldEffects = (engineBinds: number, reboots: number, schedules: number, offerReads: number, reclaimed = true) =>
-  ({ engineBinds, reboots, schedules, offerReads, reclaimed })
+const heldEffects = (engineBinds: number, reboots: number, schedules: number, offerReads: number) =>
+  ({ engineBinds, reboots, schedules, offerReads, reclaimed: true })
 
 const expectedHeld = [
   { case: "missing", ...heldPayload(STATE_RETAINED), ...heldEffects(0, 0, 0, 1) },
@@ -290,7 +290,7 @@ const expectedHeld = [
   { case: "ready", ...restart(idlePhone, heldOffer, "EngineNeedsReboot"), ...heldEffects(1, 1, 0, 2) },
   { case: "initial-absent", ...restart(idlePhone, { tag: "NoOffer" }, "EngineIdle"), ...heldEffects(0, 0, 0, 1) },
   { case: "initial-different", ...restart(idlePhone, otherOffer, "EngineIdle"), ...heldEffects(0, 0, 0, 1) },
-  { case: "initial-unavailable", ...restart(idlePhone, { tag: "OfferUnavailable" }, "EngineIdle"), ...heldEffects(0, 0, 0, 1, false) },
+  { case: "initial-unavailable", ...restart(idlePhone, { tag: "OfferUnavailable" }, "EngineIdle"), ...heldEffects(0, 0, 0, 1) },
   { case: "recheck-absent", ...restart(idlePhone, { tag: "NoOffer" }, "EngineIdle"), ...heldEffects(0, 0, 1, 2) },
   { case: "recheck-unavailable", ...restart(idlePhone, { tag: "OfferUnavailable" }, "EngineIdle"), ...heldEffects(0, 0, 0, 2) },
 ]
