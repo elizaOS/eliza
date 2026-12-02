@@ -62,16 +62,19 @@ module node {
           return reply
         }
         if ((message.type === "capture_page" || message.type === "bs_check_page") && message.url !== undefined) messages.push(message.url)
-        if (message.type === "get_pending_actions") finished.resolve()
+        if (message.type === "claim_action") finished.resolve()
         return { ok: true, actions: [] }
       } } },
       location,
+      crypto: { randomUUID: () => "synthetic-document" },
       window: {
         addEventListener(_type: string, listener: () => void) { onHide = listener },
         removeEventListener() { onHide = undefined },
         getSelection() { selectionReads++; return "Synthetic selection" },
       },
       document: {
+        visibilityState: "visible",
+        hasFocus: () => true,
         title: "Synthetic page",
         get body() { bodyReads++; return { innerText: "Synthetic page body" } },
         createElement: () => ({ style: {}, attachShadow: () => ({
@@ -160,8 +163,88 @@ module node {
       typeof context === "object" && context !== null && "snapshot" in context,
     ])
   }
+
+  type ActionCase = "dispatch" | "no-element" | "navigate-away" | "hide" | "uncertain" | "wrong-destination" | "foreign-form"
+
+  async function runAction(content: string, background: string, scenario: ActionCase) {
+    type Message = { readonly type: string; readonly outcome?: string }
+    type Sender = { readonly tab: { readonly id: number }; readonly url: string; readonly frameId: number }
+    type Listener = (message: Message, sender: Sender, reply: (value: unknown) => void) => unknown
+    const location = { href: url, hostname: domain, assign() { effects++ } }
+    const done = Promise.withResolvers<void>()
+    const receipts: string[] = []
+    let listener: Listener | undefined
+    let onHide: (() => void) | undefined
+    let claims = 0
+    let effects = 0
+    runInNewContext(background, {
+      browser: {
+        runtime: {
+          onMessage: { addListener(value: Listener) { listener = value } },
+          async sendNativeMessage(_application: string, message: Message) {
+            if (message.type === "get_status") return status(false)
+            if (message.type === "finish_action") {
+              if (message.outcome !== undefined) receipts.push(message.outcome)
+              if (message.outcome !== "dispatched") done.resolve()
+              return { ok: true }
+            }
+            if (message.type !== "claim_action") return { ok: false }
+            if (++claims > 1) { done.resolve(); return { ok: true } }
+            if (scenario === "navigate-away") location.href = "https://page.test/next"
+            if (scenario === "hide") onHide?.()
+            return {
+              ok: true,
+              action: {
+                id: "inert-action", claim: "inert-claim",
+                kind: scenario === "wrong-destination" ? "navigate" : scenario === "foreign-form" ? "submit" : "click",
+                selector: "#inert", url: "https://destination.test/next", destinationHost: "page.test",
+              },
+            }
+          },
+        },
+        tabs: { async query() { return [{ id: 7, url: location.href }] } },
+      },
+    })
+    runInNewContext(content, {
+      browser: { runtime: {
+        onMessage: { addListener() {} },
+        sendMessage(message: Message) {
+          const response = Promise.withResolvers<unknown>()
+          listener?.(message, { tab: { id: 7 }, url: location.href, frameId: 0 }, response.resolve)
+          return response.promise
+        },
+      } },
+      location,
+      URL,
+      crypto: { randomUUID: () => "synthetic-document" },
+      window: {
+        addEventListener(_type: string, callback: () => void) { onHide = callback },
+        removeEventListener() { onHide = undefined },
+      },
+      document: {
+        visibilityState: "visible", hasFocus: () => true,
+        querySelector() {
+          if (scenario === "no-element") return null
+          if (scenario === "foreign-form") return { isConnected: true, action: "https://destination.test/form", requestSubmit() { effects++ } }
+          return { isConnected: true, click() {
+            effects++
+            if (scenario === "uncertain") throw new Error("Synthetic effect boundary terminated")
+          } }
+        },
+      },
+    })
+    await done.promise
+    return { effects, receipts, claims }
+  }
+
+  export async function actionDispatches(testUrl: string) {
+    const content = readFileSync(new URL("../extension/content.js", testUrl), "utf8")
+    const background = readFileSync(new URL("../extension/background.js", testUrl), "utf8")
+    const scenarios: ActionCase[] = ["dispatch", "no-element", "navigate-away", "hide", "uncertain", "wrong-destination", "foreign-form"]
+    return Promise.all(scenarios.map((scenario) => runAction(content, background, scenario)))
+  }
 }
-import { explicitReads, passiveReads } from node
+import { actionDispatches, explicitReads, passiveReads } from node
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
@@ -274,6 +357,15 @@ it.effect('Privacy-blocked domains are never captured or allowed even when also 
 
 it.effect('Proposed Safari actions refuse blocked or unlisted domains and always queue unapproved for owner review (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval")', effect () => {
   const { port, queued } = createFakeSafariPort()
+  try equal(try tryPromise(() => actionDispatches(import.meta.url)), [
+    { effects: 1, receipts: ["dispatched"], claims: 2 },
+    { effects: 0, receipts: ["refused"], claims: 1 },
+    { effects: 0, receipts: ["refused"], claims: 1 },
+    { effects: 0, receipts: ["refused"], claims: 1 },
+    { effects: 1, receipts: ["unknown"], claims: 1 },
+    { effects: 0, receipts: ["refused"], claims: 1 },
+    { effects: 0, receipts: ["refused"], claims: 1 },
+  ])
 
   const blockedOutcome = proposeSafariAction({
     kind: "click",

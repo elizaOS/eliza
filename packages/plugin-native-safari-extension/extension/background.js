@@ -8,6 +8,37 @@ async function sendNative(payload) {
   }
 }
 
+async function actionMessage(message, sender) {
+  const tab = sender.tab?.id;
+  if (!Number.isSafeInteger(tab) || tab < 0 || sender.frameId !== 0 ||
+      typeof message.url !== "string" || typeof message.document !== "string") return { ok: false };
+
+  const scope = { url: message.url, document: message.document, tab };
+  if (message.type === "finish_action") {
+    return sendNative({
+      type: "finish_action", ...scope, id: message.id, claim: message.claim, outcome: message.outcome
+    });
+  }
+  if (sender.url !== scope.url) return { ok: false };
+
+  async function inFront() {
+    try {
+      const [active] = await ext.tabs.query({ active: true, lastFocusedWindow: true });
+      return active?.id === tab && active.url === scope.url;
+    } catch {
+      return false;
+    }
+  }
+
+  if (!(await inFront())) return { ok: false };
+  const reply = await sendNative({ type: "claim_action", ...scope });
+  if (reply?.ok !== true || !reply.action || await inFront()) return reply;
+
+  const { id, claim } = reply.action;
+  await sendNative({ type: "finish_action", ...scope, id, claim, outcome: "refused" });
+  return { ok: false };
+}
+
 ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     if (!message || typeof message !== "object") {
@@ -31,6 +62,11 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } catch {
       }
       sendResponse({ ok: false, error: "This page is unavailable to Eliza." });
+      return;
+    }
+
+    if (message.type === "claim_action" || message.type === "finish_action") {
+      sendResponse(await actionMessage(message, sender));
       return;
     }
 

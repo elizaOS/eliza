@@ -7,7 +7,10 @@ public final class SafariCopilotViewModel: ObservableObject {
     @Published public var pages: [MemoryRecord] = []
     @Published public var activeTab: SafariPageSnapshot?
     @Published public var policy = SafariBridgeStore.loadPolicy()
-    @Published public var pendingActions = SafariBridgeStore.loadPendingActions()
+    @Published private(set) var actions: [SafariActionEntry] = []
+    @Published private(set) var actionIssue: String?
+
+    public var pendingActions: [SafariActionRequest] { actions.compactMap(\.request) }
     @Published public var searchText = ""
     @Published public var newDomainInput = ""
     @Published public var liveCheckResult: MemoryAnswer?
@@ -27,7 +30,12 @@ public final class SafariCopilotViewModel: ObservableObject {
     public func reloadAsync() async {
         policy = SafariBridgeStore.loadPolicy()
         activeTab = SafariBridgeStore.loadActiveTab()
-        pendingActions = SafariBridgeStore.loadPendingActions()
+        do {
+            actions = try SafariBridgeStore.actionEntries().filter { $0.phase != .dismissed }
+        } catch {
+            actions = []
+            actionIssue = "Safari approvals are unavailable."
+        }
         let fetched: [MemoryRecord]
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             fetched = (try? await MemoryGraphDatabase.shared.list(sources: [.safariPage], limit: 500)) ?? []
@@ -82,13 +90,23 @@ public final class SafariCopilotViewModel: ObservableObject {
     }
 
     public func approveAction(_ action: SafariActionRequest) {
-        SafariBridgeStore.approveAction(id: action.id)
-        reload()
+        do {
+            try SafariBridgeStore.approveAction(action)
+            actionIssue = nil
+            reload()
+        } catch {
+            actionIssue = "The reviewed action could not be approved."
+        }
     }
 
     public func dismissAction(_ action: SafariActionRequest) {
-        SafariBridgeStore.completeAction(id: action.id)
-        reload()
+        do {
+            try SafariBridgeStore.dismissAction(action)
+            actionIssue = nil
+            reload()
+        } catch {
+            actionIssue = "The reviewed action could not be dismissed."
+        }
     }
 }
 
@@ -199,35 +217,49 @@ public struct SafariCopilotDashboardView: View {
                     )
                 }
 
-                if !vm.pendingActions.isEmpty {
+                if !vm.actions.isEmpty || vm.actionIssue != nil {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Owner Action Approvals")
                             .font(.headline)
-                        ForEach(vm.pendingActions) { action in
+                        if let issue = vm.actionIssue { Text(issue) }
+                        ForEach(vm.actions) { entry in
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(action.kind.rawValue.uppercased()) on \(action.targetDomain)")
+                                    Text("\(entry.kind.rawValue.uppercased()) on \(entry.domain)")
                                         .font(.caption.weight(.bold))
-                                    Text(action.reason)
-                                        .font(.subheadline)
+                                    if let action = entry.request {
+                                        Text(action.reason)
+                                        if let url = action.url { Text(url) }
+                                        if let selector = action.selector { Text(selector) }
+                                        if let value = action.value { Text(value) }
+                                    }
                                 }
                                 Spacer()
-                                if action.approvedByOwner {
-                                    Text("Queued")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.green)
-                                } else {
+                                switch entry.phase {
+                                case .pending(let action):
                                     Button("Approve") { vm.approveAction(action) }
                                         .buttonStyle(.borderedProminent)
                                         .tint(Color.accentColor)
                                         .controlSize(.small)
+                                case .approved:
+                                    Text("Queued")
+                                case .claimed, .settled(_, .unknown):
+                                    Text("Outcome unknown")
+                                case .settled(_, .dispatched):
+                                    Text("Dispatched")
+                                case .settled(_, .refused):
+                                    Text("Refused")
+                                case .dismissed:
+                                    EmptyView()
                                 }
-                                Button(role: .destructive) {
-                                    vm.dismissAction(action)
-                                } label: {
-                                    Image(systemName: "xmark")
+                                if let action = entry.request {
+                                    Button(role: .destructive) {
+                                        vm.dismissAction(action)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                    }
+                                    .controlSize(.small)
                                 }
-                                .controlSize(.small)
                             }
                             .padding(12)
                             .background(ElizaTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

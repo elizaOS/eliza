@@ -98,12 +98,7 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Missing required Safari action fields")
             return
         }
-        let policy = SafariBridgeStore.loadPolicy()
-        let targetDomain = policy.normalizedDomain(domain)
-        guard !targetDomain.isEmpty, policy.isAllowed(targetDomain) else {
-            call.reject("Safari actions may only target an allowed, non-blocked domain")
-            return
-        }
+        let targetDomain = SafariAllowlistPolicy().normalizedDomain(domain)
         let action = SafariActionRequest(
             id: call.getString("id") ?? UUID().uuidString,
             kind: kind,
@@ -114,8 +109,12 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
             reason: reason,
             approvedByOwner: false
         )
-        SafariBridgeStore.enqueueAction(action)
-        call.resolve(["ok": true, "id": action.id])
+        do {
+            try SafariBridgeStore.enqueueAction(action)
+            call.resolve(["ok": true, "id": action.id])
+        } catch {
+            call.reject("Safari action could not be queued")
+        }
     }
 
     @objc func analyzeActiveTab(_ call: CAPPluginCall) {
