@@ -81,9 +81,23 @@ export const inboxComposeAction: Action = {
     const answer = emailDraftAnswer(message, options) ?? { success: false, text: "Open Inbox on the phone to write this email.", data: { handoff: "none" } }
     if (!answer.success) return answer
     switch (await runPromise(gmailSeen(runtime))) {
-      case "Readable": return answer
-      case "Unconnected": return { ...answer, text: draftWaits }
-      case "Unknown": return { ...answer, text: (answer.text ?? "").replace(draftOpened, draftHanded) }
+      case "Readable": return handedOver(answer, message, answer.text ?? draftOpened, opening)
+      case "Unconnected": return handedOver(answer, message, draftWaits, unconnected)
+      case "Unknown": return handedOver(answer, message, (answer.text ?? "").replace(draftOpened, draftHanded), opening)
     }
   },
+}
+
+const opening = "Opening a new email in Inbox."
+const unconnected = "Gmail isn't connected on this phone, so no draft opened. Connect Gmail in Inbox first."
+
+function handedOver(answer: ActionResult, message: Memory, text: string, owner: string): ActionResult {
+  const request = String(message.id)
+  return {
+    ...answer, text, userFacingText: owner, verifiedUserFacing: true,
+    effectReceipts: [{
+      receiptId: `${request}:inbox-compose`, operation: inboxComposeActionName, resource: { kind: "inbox.draft", id: request }, artifacts: [],
+      idempotency: { key: request, replayed: false }, observedAt: new Date().toISOString(), outcome: "preview",
+    }],
+  }
 }

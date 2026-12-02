@@ -21,7 +21,7 @@ const View = Schema.Struct({
   path: Schema.String.check(Schema.isMaxLength(256), Schema.isPattern(/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+$/)),
   aliases: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z](?:[a-z0-9 _-]{0,30}[a-z0-9])?$/))).check(Schema.isMinLength(1), Schema.isMaxLength(4))),
 })
-const Views = Schema.Array(View).check(Schema.isMaxLength(32), Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384))
+const Views = Schema.Array(View).check(Schema.isMaxLength(48), Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384))
 
 const Examples = Schema.Array(Schema.Struct({
   name: Nonblank,

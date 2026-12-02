@@ -179,7 +179,7 @@ const notHere = refused("DEVICE_OPERATION_RECORD_SOURCE", "Phone Calendar record
 const notSelected = refused("DEVICE_CALENDAR_TARGET_NOT_SELECTED", "The proposed event or calendar is not the one selected on the phone. Copy the selected target exactly. No device proposal was created.",
   "Select it on your phone, then ask again.")
 const unnamed = refused("CALENDAR_NAMED_NOT_REQUESTED", "The event name is not in the owner's words. Use the name exactly as the owner said it. No device proposal was created.",
-  "Which event do you mean?")
+  "I couldn't tell which event you mean from what you said, so nothing was changed. Tell me its title or its time.")
 const noZone = refused("CALENDAR_ZONE_UNAVAILABLE", "The phone did not report its time zone this turn. No device proposal was created.",
   "I couldn't read your phone's time zone. Try again with the phone unlocked.")
 const otherZone = refused("CALENDAR_OTHER_ZONE_NAMED", "The times are not on the phone's clock: send them as instants on the phone's zone this turn, with that zone. A phone Calendar review places times only on the phone's clock. No device proposal was created.",
@@ -191,7 +191,7 @@ const unsaidStart = refused("CALENDAR_CLOCK_UNSAID", "The owner's words give ano
 const pastStart = refused("CALENDAR_CREATE_PAST_START", "That start has already passed on the phone's clock. No event was created.",
   "That time has already passed. Which day should I put it on? No event was created.")
 const unpointed = refused("CALENDAR_EVENT_NOT_POINTED_AT", "The owner's words do not say which event: give its title as the owner said it, or the day and start time the owner said. No device proposal was created.",
-  "Which event do you mean? Tell me its title or its time.")
+  "I couldn't tell which event you mean, so nothing was changed. Tell me its title or its time.")
 const unchanged = refused("CALENDAR_CHANGE_NOT_STATED", "The change holds nothing the owner asked for: give the new time, day, length, title, place or notes from the owner's words. No device proposal was created.",
   "What should I change about that event?")
 const unsaidClock = refused("CALENDAR_CLOCK_UNSAID", "The owner's words give another clock time than the one sent. Send the times as the owner said them, on the phone clock. No device proposal was created.",
