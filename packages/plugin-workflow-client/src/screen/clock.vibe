@@ -1,0 +1,145 @@
+// spec/workflow/screen/clock.md, "Story: Describe an alarm for Clock"; spec/workflow/screen/clock.md, "Story: Review, then hand over to Clock"; spec/workflow/screen/clock.md, "Story: Know what happened"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Model from "../../gen/workflow__screen__clock.effect.vibe"
+import type { Effect as Out, Event, Handoff, Receipt } from "../../gen/workflow__screen__clock.effect.vibe"
+import { WorkflowsScreenHost } from "./host.vibe"
+import { type WorkflowsJob, answerJob } from "./jobs.vibe"
+import { localTimeZone } from "./routes.vibe"
+import { shelf } from "./shelf.vibe"
+
+export type ClockHandoffRequest = { readonly reviewed: true } & (
+  | { readonly action: "set"; readonly hour: number; readonly minute: number; readonly label: string; readonly days?: readonly number[]; readonly timeZone: string }
+  | { readonly action: "show" }
+  | { readonly action: "dismiss" }
+  | { readonly action: "snooze"; readonly minutes: number })
+
+export type ClockAnswer = "opened" | "failed" | "unavailable" | "denied" | "unknown"
+
+export service WorkflowsClockApp {
+  open(request: ClockHandoffRequest): ClockAnswer!!
+}
+
+export service AlarmLabel {
+  read(): string!!
+  set(text: string): void!!
+  zone(): string!!
+  reviewed(zone: string): void!!
+  snapshot(this: void): string
+  subscribe(this: void, listener: () => void): () => void
+}
+
+export const alarmLabel = Layer.sync(AlarmLabel, () => {
+  const kept = shelf("")
+  let selectedZone = ""
+  return {
+    read: () => sync(() => kept.snapshot()),
+    set: (text: string) => sync(() => { kept.set(text) }),
+    zone: () => succeed(selectedZone),
+    reviewed: (zone: string) => sync(() => { selectedZone = zone }),
+    snapshot: kept.snapshot,
+    subscribe: kept.subscribe,
+  }
+})
+
+const outcomes: Readonly<Record<ClockAnswer, Receipt>> = { opened: "ClockOpened", failed: "ClockFailed", unavailable: "ClockUnavailable", denied: "ClockDenied", unknown: "Unclear" }
+
+schema StoredHandoff {
+  readonly id: Schema.Int
+  readonly kind: "SetAlarm" | "ShowAlarms" | "Snooze" | "Dismiss"
+  readonly receipt: "Unclear" | "ClockOpened" | "ClockFailed" | "ClockUnavailable" | "ClockDenied"
+}
+const Stored = Schema.fromJsonString(StoredHandoff)
+const clockKey = (prefix: string) => `${prefix}/clock`
+
+function request(kind: Handoff, hour: number, minute: number, label: string, snooze: number, days: readonly number[], timeZone: string): ClockHandoffRequest {
+  switch (kind) {
+    case "SetAlarm": return { reviewed: true, action: "set", hour, minute, label, timeZone, ...(days.length === 0 ? {} : { days: [...days] }) }
+    case "ShowAlarms": return { reviewed: true, action: "show" }
+    case "Dismiss": return { reviewed: true, action: "dismiss" }
+    case "Snooze": return { reviewed: true, action: "snooze", minutes: snooze }
+  }
+}
+
+export type ClockNeeds = WorkflowsScreenHost | WorkflowsClockApp | AlarmLabel | KeyValueStore.KeyValueStore
+
+effect function history(ticket: number): Event!!ClockNeeds {
+  const failed: Event = { type: "historyRead", ticket, ok: false, repeats: false, lastKind: "SetAlarm", lastReceipt: "NoReceipt" }
+  const store = try KeyValueStore.KeyValueStore
+  const key = clockKey((try WorkflowsScreenHost).keyPrefix)
+  return effect {
+    const raw = try store.get(key)
+    const found = raw === undefined ? undefined : try Schema.decodeUnknownEffect(Stored)(raw)
+    return { ...failed, ok: true, repeats: true, lastKind: found?.kind ?? "SetAlarm", lastReceipt: found?.receipt ?? "NoReceipt" }
+  } catch () => failed
+}
+
+effect function record(id: number, kind: Handoff): Event!!ClockNeeds {
+  const store = try KeyValueStore.KeyValueStore
+  const key = clockKey((try WorkflowsScreenHost).keyPrefix)
+  const kept = effect {
+    try store.set(key, JSON.stringify({ id, kind, receipt: "Unclear" }))
+    return true
+  } catch () => false
+  return { type: "handoffKept", id, ok: kept }
+}
+
+effect function open(id: number, kind: Handoff, hour: number, minute: number, length: number, snooze: number, days: readonly number[]): Event!!ClockNeeds {
+  const host = try WorkflowsScreenHost
+  const label = try AlarmLabel
+  const text = try label.read()
+  const inZone = try label.zone()
+  const store = try KeyValueStore.KeyValueStore
+  const visible = try host.showing()
+  const receipt: Receipt = !visible || (kind === "SetAlarm" && (text.length !== length || inZone === "")) ? "ClockFailed"
+    : outcomes[try (try WorkflowsClockApp).open(request(kind, hour, minute, text, snooze, days, inZone))]
+  try ignore(store.set(clockKey(host.keyPrefix), JSON.stringify({ id, kind, receipt })))
+  return { type: "clockAnswered", id, answer: receipt }
+}
+
+export function clockJob(fx: Out): WorkflowsJob<Event, ClockNeeds> {
+  return match (fx) {
+    when { tag: "ReadHistory", let ticket }: answerJob("Clock history", history(ticket),
+      { type: "historyRead", ticket, ok: false, repeats: false, lastKind: "SetAlarm", lastReceipt: "NoReceipt" });
+    when { tag: "KeepHandoff", let id, let kind }: answerJob("Clock handoff receipt", record(id, kind), { type: "handoffKept", id, ok: false });
+    when { tag: "OpenClock", let id, let kind, let hour, let minute, let label, let snooze, let days }: answerJob("open Clock",
+      open(id, kind, hour, minute, label, snooze, days), { type: "clockAnswered", id, answer: "Unclear" });
+  }
+}
+
+export effect function setAlarmLabel(text: string): void!!(Model.Machine | AlarmLabel) {
+  const machine = try Model.Machine
+  if (!Model.canSetLabel(try machine.get(), text.length)) return
+  try (try AlarmLabel).set(text)
+  try ignore(machine.send({ type: "setLabel", chars: text.length }))
+}
+
+export effect function reviewAlarm(): void!!(Model.Machine | AlarmLabel) {
+  const machine = try Model.Machine
+  if (!Model.canPrepare(try machine.get())) return
+  try (try AlarmLabel).reviewed(localTimeZone())
+  try ignore(machine.send({ type: "prepare" }))
+}
+
+export effect function backClock(): boolean!!Model.Machine {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  if (!state.open) return false
+  if (Model.canCancelReview(state)) try ignore(machine.send({ type: "cancelReview" }))
+  else try ignore(machine.send({ type: "closeClock" }))
+  return true
+}
+
+export effect function clockLeft(): void!!(Model.Machine | AlarmLabel) {
+  const machine = try Model.Machine
+  const before = try machine.get()
+  try ignore(machine.send({ type: "leave" }))
+  if (before.handoff.outcome !== "Sent") try (try AlarmLabel).set("")
+}
+
+export function alarmLabelSettledOf(state: Model.Clock): boolean {
+  return !state.open && state.label === 0 && state.handoff.outcome !== "Sent"
+}
+
+export effect function forgetAlarmLabel(settled: boolean): void!!AlarmLabel {
+  if (settled) try (try AlarmLabel).set("")
+}

@@ -1,0 +1,179 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/list.md, "Story: Keep the list to its owner"
+import * as List from "../../gen/workflow__screen__list.effect.vibe"
+import type { Event, StatusFilter } from "../../gen/workflow__screen__list.effect.vibe"
+import { type RemoteWorkflow, workflowClient } from "../client/workflow-client.vibe"
+import { WorkflowsScreenHost } from "./host.vibe"
+import { type Prompt, type ScheduledTask, readPrompts, readSchedules } from "./routes.vibe"
+import { shelf } from "./shelf.vibe"
+import { cronWords, onceWords } from "./when.vibe"
+
+type Routine = { readonly kind: "Routine"; readonly record: RemoteWorkflow }
+type PromptRow = { readonly kind: "Prompt"; readonly record: Prompt }
+type TaskRow = { readonly kind: "Reminder" | "Schedule"; readonly record: ScheduledTask }
+type RowContent = Routine | PromptRow | TaskRow
+
+export type UnnumberedRow = RowContent & { readonly id: string; readonly title: string; readonly summary: string; readonly line: string; readonly on: boolean; readonly removed: boolean }
+export type WorkflowRow = UnnumberedRow & { readonly number: number }
+
+export type RowSource = "Workflows" | "Removed workflows" | "Prompts" | "Scheduled tasks"
+
+export interface RowsSnapshot {
+  readonly owner: number
+  readonly rows: ReadonlyArray<WorkflowRow>
+  readonly problems: ReadonlyArray<RowSource>
+}
+
+const blank: RowsSnapshot = { owner: 0, rows: [], problems: [] }
+
+export service WorkflowRows {
+  view(owner: number): RowsSnapshot!!
+  snapshot(this: void): RowsSnapshot
+  subscribe(this: void, listener: () => void): () => void
+  owner(key: string, verified: string): number!!
+  sameOwner(key: string, number: number): boolean!!
+  sameVerifiedOwner(verified: string, number: number): boolean!!
+  row(owner: number, number: number): (WorkflowRow | undefined)!!
+  store(owner: number, rows: readonly UnnumberedRow[], problems: readonly RowSource[]): void!!
+  clear(): void!!
+}
+
+export const workflowRows = Layer.sync(WorkflowRows, () => {
+  const kept = shelf(blank)
+  let currentOwner = ""
+  let currentVerified = ""
+  let owner = 0
+  let nextRow = 0
+  const numbers = new Map<string, number>()
+  return {
+    view: (wanted: number) => sync(() => {
+      const shown = kept.snapshot()
+      return shown.owner === wanted ? shown : blank
+    }),
+    snapshot: kept.snapshot,
+    subscribe: kept.subscribe,
+    owner: (key: string, verified: string) => sync(() => {
+      if (currentOwner !== key || currentVerified !== verified) {
+        currentOwner = key
+        currentVerified = verified
+        kept.set(blank)
+        numbers.clear()
+        owner += 1
+      }
+      return owner
+    }),
+    sameOwner: (key: string, number: number) => succeed(key === currentOwner && number === owner),
+    sameVerifiedOwner: (verified: string, number: number) => succeed(verified === currentVerified && number === owner),
+    row: (wanted: number, number: number) => sync(() => {
+      const shown = kept.snapshot()
+      return shown.owner === wanted ? shown.rows.find((row) => row.number === number) : undefined
+    }),
+    store: (wanted: number, received: readonly UnnumberedRow[], problems: readonly RowSource[]) => sync(() => {
+      if (wanted !== owner) return
+      const numbered = received.map((row) => {
+        const key = `${row.kind}:${row.id}`
+        const number = numbers.get(key) ?? ++nextRow
+        numbers.set(key, number)
+        return { ...row, number }
+      })
+      kept.set({ owner, rows: numbered, problems })
+    }),
+    clear: () => sync(() => { currentOwner = ""; currentVerified = ""; kept.set(blank); numbers.clear() }),
+  }
+})
+
+function routineRow(record: RemoteWorkflow): UnnumberedRow {
+  return { kind: "Routine", record, id: record.id, title: record.name, summary: record.description, line: record.removed ? "Workflow" : "automation", on: record.active, removed: record.removed }
+}
+
+function promptWhen(record: Prompt, now: number): string {
+  switch (record.triggerType) {
+    case "cron": return cronWords(record.cronExpression, record.timezone, now)
+    case "once": return onceWords(record.scheduledAtIso)
+    case "event": return `On ${record.eventKind}`
+  }
+}
+
+function promptRow(record: Prompt, now: number): UnnumberedRow {
+  return { kind: "Prompt", record, id: record.id, title: record.displayName, summary: record.instructions, line: promptWhen(record, now), on: record.enabled, removed: false }
+}
+
+function taskWhen(record: ScheduledTask, now: number): string {
+  const { trigger } = record
+  if (trigger.kind === "once") return onceWords(trigger.atIso)
+  if (trigger.kind === "cron") return cronWords(trigger.expression ?? "", trigger.tz === undefined || trigger.tz === "owner_local" ? "" : trigger.tz, now)
+  return "Manual"
+}
+
+function taskRow(record: ScheduledTask, now: number): UnnumberedRow {
+  const kind = record.kind === "personal-assistant.reminder" ? "Reminder" : "Schedule"
+  const on = record.trigger.kind !== "manual" && ["scheduled", "fired", "acknowledged"].includes(record.state.status)
+  return { kind, record, id: record.taskId, title: record.promptInstructions.trim() || "Scheduled task", summary: "", line: taskWhen(record, now), on, removed: false }
+}
+
+export function shownUnder(snapshot: RowsSnapshot, standing: StatusFilter): RowsSnapshot {
+  return standing === "Removed" ? snapshot : { ...snapshot, problems: snapshot.problems.filter((source) => source !== "Removed workflows") }
+}
+
+export effect function readWorkflowList(ticket: number, owner: number): Event!!(WorkflowsScreenHost | WorkflowRows | List.Machine) {
+  const failed: Event = { type: "listRead", ticket, ok: false, count: 0, complete: false }
+  const host = try WorkflowsScreenHost
+  const workflow = workflowClient(host.request)
+  const kept = try WorkflowRows
+  const expected = try List.Machine
+  const before = try host.owner()
+  if (!(try kept.sameOwner(before, owner))) return failed
+  const received = try all({
+    workflows: Effect.orElseSucceed(workflow.list(), () => undefined),
+    removed: Effect.orElseSucceed(workflow.removedWorkflows(), () => undefined),
+    prompts: Effect.orElseSucceed(readPrompts(), () => undefined),
+    schedules: Effect.orElseSucceed(readSchedules(), () => undefined),
+  }, { concurrency: "unbounded" })
+  const after = try host.owner()
+  if (after !== before) {
+    const current = try expected.get()
+    if (current.owner !== owner || !List.canListRead(current, ticket, 0)) return failed
+    try kept.clear()
+    return { type: "ownerChanged", owner: 0 }
+  }
+  const state = try expected.get()
+  if (state.owner !== owner || !List.canListRead(state, ticket, 0)) return failed
+  const problems: RowSource[] = []
+  if (received.workflows === undefined) problems.push("Workflows")
+  if (received.removed === undefined) problems.push("Removed workflows")
+  if (received.prompts === undefined) problems.push("Prompts")
+  if (received.schedules === undefined) problems.push("Scheduled tasks")
+  if (problems.length === 4) return failed
+  const now = try Clock.currentTimeMillis
+  const found = [
+    ...(received.workflows ?? []).filter((record) => !record.removed).map(routineRow),
+    ...(received.removed ?? []).map(routineRow),
+    ...(received.prompts ?? []).map((record) => promptRow(record, now)),
+    ...(received.schedules ?? []).map((record) => taskRow(record, now)),
+  ]
+  try kept.store(owner, found, problems)
+  return { type: "listRead", ticket, ok: true, count: found.length, complete: problems.length === 0 }
+}
+
+export effect function refreshWorkflowList(): void!!(WorkflowsScreenHost | WorkflowRows | List.Machine) {
+  const host = try WorkflowsScreenHost
+  const key = try host.owner()
+  const rows = try WorkflowRows
+  const list = try List.Machine
+  const current = try list.get()
+  const owner = key === "" ? 0 : try rows.owner(key, try host.verifiedOwner(key))
+  if (key === "") try rows.clear()
+  if (owner !== current.owner) try ignore(list.send({ type: "ownerChanged", owner }))
+  try ignore(list.send({ type: "readList" }))
+}
+
+export effect function backWorkflowList(): boolean!!List.Machine {
+  const machine = try List.Machine
+  const current = try machine.get()
+  if (List.canDismissFilters(current)) {
+    try ignore(machine.send({ type: "dismissFilters" }))
+    return true
+  }
+  if (!List.canClosePlace(current)) return false
+  try ignore(machine.send({ type: "closePlace" }))
+  return true
+}

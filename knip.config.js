@@ -216,6 +216,9 @@ export default {
     "packages/plugin-inbox-client": {
       "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
+    "packages/plugin-workflow-client": {
+      "entry": ["gen/workflow__screen{,__list,__runs,__approvals,__sheet,__builder,__generate,__automations,__clock}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
     "packages/plugin-telegram-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },

@@ -1,0 +1,195 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { WORKFLOW_ENGINE, workflowHttpError } from "../src/index.vibe"
+import {
+  type WorkflowDefinitions, type WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
+  WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, workflowDefinitions,
+  workflowHistory, workflowJob, workflowRows, workflowRunRefs,
+} from "../src/screen/index.vibe"
+
+const workflowId = "wf-1"
+const versionId = "version-1"
+const startedAt = "2026-12-01T08:00:00.000Z"
+
+interface Agent {
+  active: boolean
+  readonly runs: Record<string, unknown>[]
+  readonly submissions: Map<string, Record<string, unknown>>
+  readonly asked: string[]
+  loseNextRunReply: boolean
+}
+
+function definitionOf(agent: Agent) {
+  return { id: workflowId, name: "Morning brief", description: "Read my day", active: agent.active, versionId, steps: [] }
+}
+
+function runOf(id: string) {
+  return { id, workflowId, workflowVersionId: versionId, status: "running", startedAt, finished: false, events: [] }
+}
+
+effect function answered(agent: Agent, path: string, body: unknown): unknown!!(never) {
+  agent.asked.push(body === undefined ? `GET ${path}` : `POST ${path}`)
+  const base = `/api/workflow/workflows/${workflowId}`
+  if (path === "/api/workflow/status") {
+    return { engine: WORKFLOW_ENGINE, status: "ready", manualSubmissionProtocol: 1, approvalReceiptProtocol: 1, metadataMutationProtocol: 1,
+      lifecycleMutationProtocol: 1, typedAuthoringProtocol: 1, typedScheduleProtocol: 1 }
+  }
+  if (path === "/api/workflow/workflows") return { workflows: [definitionOf(agent)] }
+  if (path === "/api/workflow/removed-workflows") return { workflows: [] }
+  if (path === base) return definitionOf(agent)
+  if (path === `${base}/activate`) {
+    agent.active = true
+    return definitionOf(agent)
+  }
+  if (path === `${base}/executions`) return { executions: agent.runs }
+  if (path === `${base}/run`) {
+    const asked = body as { readonly submissionId: string; readonly expectedVersionId: string }
+    const run = runOf(`run-${agent.runs.length + 1}`)
+    agent.runs.unshift(run)
+    agent.submissions.set(asked.submissionId, run)
+    return { submissionId: asked.submissionId, execution: run }
+  }
+  const submission = path.startsWith(`${base}/submissions/`) ? path.slice(`${base}/submissions/`.length) : undefined
+  if (submission !== undefined) return { submissionId: submission, execution: agent.submissions.get(submission) ?? null }
+  return undefined
+}
+
+function agentHost(agent: Agent) {
+  return Layer.succeed(WorkflowsScreenHost, {
+    owner: () => succeed("owner-a"),
+    verifiedOwner: () => succeed(""),
+    request: effect (path: string, body: unknown) => {
+      const reply = try answered(agent, path, body)
+      if (reply === undefined) throw workflowHttpError(404, { error: "not_found" })
+      if (path.endsWith("/run") && agent.loseNextRunReply) {
+        agent.loseNextRunReply = false
+        throw workflowHttpError(0, {})
+      }
+      return reply
+    },
+    call: effect (request: HttpClientRequest.HttpClientRequest) => {
+      agent.asked.push(`${request.method} ${request.url}`)
+      if (request.url.startsWith("/api/triggers")) return { triggers: [] }
+      if (request.url.startsWith("/api/scheduled-tasks")) return { tasks: [] }
+      throw workflowHttpError(404, { error: "not_found" })
+    },
+    keyPrefix: "device/workflows",
+    attemptKey: (id: number) => succeed(`attempt-${id}`),
+    refresh: () => Effect.void,
+    showing: () => succeed(true),
+    uncovered: () => succeed(true),
+    tappedRun: () => succeed(undefined),
+  })
+}
+
+type Services = WorkflowsScreenHost | WorkflowRows | WorkflowDefinitions | WorkflowRunRefs | WorkflowHistory | WorkflowsVoice | WorkflowsAssistant | KeyValueStore.KeyValueStore
+type Machines = WorkflowsList.Machine | WorkflowsScreen.Machine | WorkflowsRuns.Machine | WorkflowsSheet.Machine
+type Needs = Services | Machines
+
+interface Steps<S, Ev, Moved, Refused, Undecoded> {
+  readonly changes: Stream.Stream<S>
+  get(): S!!
+  send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused
+  receive(input: unknown): Moved!Undecoded
+}
+
+const carrying: Layer.Layer<Machines, never, Services> = Layer.effectContext(effect {
+  const around = try Effect.context<Services>()
+  let everything: Context.Context<Needs> | undefined
+  const within = <A>(work: A!!Needs): A!! => Effect.suspend(() => everything === undefined ? Effect.die("not running") : Effect.provideContext(work, everything))
+
+  function reacting<S, Ev, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Refused, Undecoded>(
+    inner: Steps<S, Ev, Moved, Refused, Undecoded>, jobOf: (fx: Fx) => WorkflowsJob<Ev, Needs>,
+  ): Steps<S, Ev, Moved, Refused, Undecoded> {
+    effect function carried(moved: Moved): void!! {
+      for (const fx of moved.out) {
+        const job = jobOf(fx)
+        if (job.kind === "run") try within(job.work)
+        else try ignore(send(try within(job.answered)))
+      }
+    }
+    effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
+      const moved = try inner.send(event, isCurrent)
+      try carried(moved)
+      return moved
+    }
+    effect function receive(input: unknown): Moved!Undecoded {
+      const moved = try inner.receive(input)
+      try carried(moved)
+      return moved
+    }
+    return { changes: inner.changes, get: () => inner.get(), send, receive }
+  }
+
+  const list = reacting(try WorkflowsList.machineOver(() => succeed(listState), (next) => sync(() => { listState = next })), listJob)
+  const screen = reacting(try WorkflowsScreen.machineOver(() => succeed(screenState), (next) => sync(() => { screenState = next })), workflowJob)
+  const runs = reacting(try WorkflowsRuns.machineOver(() => succeed(runsState), (next) => sync(() => { runsState = next })), runsJob)
+  const sheet = reacting(try WorkflowsSheet.machineOver(() => succeed(sheetState), (next) => sync(() => { sheetState = next })), sheetJob)
+  const machines = Context.add(Context.add(Context.add(Context.make(WorkflowsList.Machine, list), WorkflowsScreen.Machine, screen), WorkflowsRuns.Machine, runs), WorkflowsSheet.Machine, sheet)
+  everything = Context.merge(around, machines)
+  return machines
+})
+
+let listState = WorkflowsList.initial
+let screenState = WorkflowsScreen.initial
+let runsState = WorkflowsRuns.initial
+let sheetState = WorkflowsSheet.initial
+
+function listJob(fx: WorkflowsList.Effect): WorkflowsJob<WorkflowsList.Event, Needs> {
+  return { kind: "answer", key: "list", answered: readWorkflowList(fx.ticket, fx.owner), lost: { type: "listRead", ticket: fx.ticket, ok: false, count: 0, complete: false } }
+}
+
+effect function journey(agent: Agent): void!unknown!Needs {
+  const list = try WorkflowsList.Machine
+  const screen = try WorkflowsScreen.Machine
+  const runs = try WorkflowsRuns.Machine
+  const store = try KeyValueStore.KeyValueStore
+
+  try refreshWorkflowList()
+  const listed = try (try WorkflowRows).view(1)
+  const row = listed.rows[0]
+  assert.deepStrictEqual({ owner: (try list.get()).owner, status: (try list.get()).list.status, rows: listed.rows.map(({ kind, title, on, removed }) => ({ kind, title, on, removed })) },
+    { owner: 1, status: "Loaded", rows: [{ kind: "Routine", title: "Morning brief", on: false, removed: false }] })
+  if (row === undefined) return
+
+  try list.send({ type: "openRow", row: row.number })
+  try followListedWorkflow(1, row.number)
+  try followListedRuns(1, row.number)
+  const opened = try screen.get()
+  assert.deepStrictEqual({ status: opened.detail.status, version: opened.version, active: opened.active, latest: (try runs.get()).latest.status },
+    { status: "Loaded", version: 1, active: false, latest: "NoRun" })
+
+  try screen.send({ type: "flip", wanted: "TurnOn" })
+  try screen.send({ type: "sendChange" })
+  const turnedOn = try screen.get()
+  assert.deepStrictEqual({ agent: agent.active, active: turnedOn.active, outcome: turnedOn.change.attempt.outcome, kept: try store.get(`device/workflows/change/owner-a/${workflowId}`) },
+    { agent: true, active: true, outcome: "Confirmed", kept: undefined })
+
+  agent.loseNextRunReply = true
+  try runs.send({ type: "reviewRun", version: 1, removed: false })
+  try runs.send({ type: "confirmRun", version: 1, removed: false })
+  try runs.send({ type: "sendRun" })
+  const lost = try runs.get()
+  const retained = try store.get(`device/workflows/run/owner-a/${workflowId}`)
+  assert.deepStrictEqual({ outcome: lost.request.attempt.outcome, live: lost.request.live, runsOnAgent: agent.runs.length, retained: retained !== undefined },
+    { outcome: "Sent", live: false, runsOnAgent: 1, retained: true })
+
+  try runs.send({ type: "checkRun" })
+  const settled = try runs.get()
+  assert.deepStrictEqual({ outcome: settled.request.attempt.outcome, latest: settled.latest.status, runsOnAgent: agent.runs.length, posts: agent.asked.filter((line) => line.endsWith("/run")).length,
+    retained: try store.get(`device/workflows/run/owner-a/${workflowId}`) },
+    { outcome: "Confirmed", latest: "Running", runsOnAgent: 1, posts: 1, retained: undefined })
+}
+
+it.effect('Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent\'s answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent\'s record settles a request with no answer: applied, never to apply, or free to send again")', effect () => {
+  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false }
+  const device = Layer.mergeAll(
+    Layer.succeed(WorkflowsVoice, { read: () => succeed(false), silence: () => Effect.void }),
+    Layer.succeed(WorkflowsAssistant, { attach: () => succeed(false), tell: () => Effect.void }),
+  )
+  const services = Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, workflowRunRefs, workflowHistory, device, KeyValueStore.layerMemory)
+  provide Layer.provideMerge(carrying, services) {
+    try journey(agent)
+  }
+})

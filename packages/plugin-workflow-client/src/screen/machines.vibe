@@ -1,0 +1,42 @@
+// spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/request.md, "Story: Ask the agent once"; spec/workflow/screen/runs.md, "Story: See how a workflow ran"; spec/workflow/screen/approvals.md, "Story: Answer a run's approval on the phone"; spec/workflow/screen/sheet.md, "Story: See a workflow's history"; spec/workflow/screen/steps.md, "Story: Describe a step"; spec/workflow/screen/schedule.md, "Story: Say when it runs"; spec/workflow/screen/builder.md, "Story: Write a workflow step by step"; spec/workflow/screen/generate.md, "Story: Have the agent draft a workflow"; spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/clock.md, "Story: Describe an alarm for Clock"
+export * as WorkflowsScreen from "../../gen/workflow__screen.effect.vibe"
+export * as WorkflowsList from "../../gen/workflow__screen__list.effect.vibe"
+export * as WorkflowsRequest from "../../gen/workflow__screen__request.effect.vibe"
+export * as WorkflowsRuns from "../../gen/workflow__screen__runs.effect.vibe"
+export * as WorkflowsApprovals from "../../gen/workflow__screen__approvals.effect.vibe"
+export * as WorkflowsSheet from "../../gen/workflow__screen__sheet.effect.vibe"
+export * as WorkflowsSteps from "../../gen/workflow__screen__steps.effect.vibe"
+export * as WorkflowsSchedule from "../../gen/workflow__screen__schedule.effect.vibe"
+export * as WorkflowsBuilder from "../../gen/workflow__screen__builder.effect.vibe"
+export * as WorkflowsGenerate from "../../gen/workflow__screen__generate.effect.vibe"
+export * as WorkflowsAutomations from "../../gen/workflow__screen__automations.effect.vibe"
+export * as WorkflowsClock from "../../gen/workflow__screen__clock.effect.vibe"
+
+module renderer {
+  export async function loadWorkflowsScreenHooks() {
+    const [screen, list, runs, approvals, sheet, builder, generate, automations, clock] = await Promise.all([
+      import("../../gen/workflow__screen.react.ts"),
+      import("../../gen/workflow__screen__list.react.ts"),
+      import("../../gen/workflow__screen__runs.react.ts"),
+      import("../../gen/workflow__screen__approvals.react.ts"),
+      import("../../gen/workflow__screen__sheet.react.ts"),
+      import("../../gen/workflow__screen__builder.react.ts"),
+      import("../../gen/workflow__screen__generate.react.ts"),
+      import("../../gen/workflow__screen__automations.react.ts"),
+      import("../../gen/workflow__screen__clock.react.ts"),
+    ])
+    return {
+      useWorkflowsScreen: screen.useMachine,
+      useWorkflowsList: list.useMachine,
+      useWorkflowsRuns: runs.useMachine,
+      useWorkflowsApprovals: approvals.useMachine,
+      useWorkflowsSheet: sheet.useMachine,
+      useWorkflowsBuilder: builder.useMachine,
+      useWorkflowsGenerate: generate.useMachine,
+      useWorkflowsAutomations: automations.useMachine,
+      useWorkflowsClock: clock.useMachine,
+    }
+  }
+}
+import { loadWorkflowsScreenHooks } from renderer
+export { loadWorkflowsScreenHooks }
