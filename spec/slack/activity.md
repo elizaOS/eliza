@@ -81,7 +81,9 @@ pure def lawSlackChannelsAndDirectSplitEveryConversation(listing: SlackListing):
 
 > As the owner, I want a notice when someone writes to me directly,
 > mentions me, or replies in a thread I took part in, but not for what I
-> wrote, what I muted or what I am already looking at.
+> wrote, what I muted or what I am already looking at, and a notice
+> that names the people a message mentions rather than showing their
+> member IDs.
 
 ### A new message raises a notice for a direct message, a mention or a reply in the owner's thread
 

@@ -45,7 +45,7 @@ export interface TickReport {
 export effect function followupTick() {
   const now = try (try Facts).now()
   const index = try followupIndex()
-  const queue = (try Approvals).list() catch () => undefined
+  const queue = (try Approvals).observeFollowups(index.followups.map((record) => record.approvalId)) catch () => undefined
   const byId = new Map((queue ?? []).map((view) => [view.id, view]))
   let nextId = index.nextId
   const records: FollowupRecord[] = [...index.followups]
@@ -58,7 +58,7 @@ export effect function followupTick() {
     tickPhase: "Reconciling", retired: 0,
     followups: records.map((record): Followup => ({
       ...fresh, followupId: record.followupId, seenResolved: record.seenResolved, completed: record.completed, prompt: record.prompt, sent: record.sent,
-      approval: queue === undefined ? (record.seenResolved ? "ApprovalResolved" : "ApprovalPending") : approvalOf(byId.get(record.approvalId)),
+      approval: record.seenResolved ? "ApprovalResolved" : queue === undefined ? "ApprovalPending" : approvalOf(byId.get(record.approvalId)),
     })),
   }
   let fired = queue === undefined ? (canReconcileFails(state) ? reconcileFails(state) : state) : (canReconcileTick(state) ? reconcileTick(state) : state)

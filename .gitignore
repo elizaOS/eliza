@@ -40,3 +40,5 @@ test-results/
 test/__traces__/
 .DS_Store
 /packages/os/android/browser-surface/resources/control-channel.js
+/packages/plugin-native-*/.build/
+/packages/plugin-native-*/.swiftpm/

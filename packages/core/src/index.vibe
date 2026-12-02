@@ -1131,16 +1131,11 @@ export {
   type SettingReader,
 } from "./utils/environment.vibe"
 export {
-  applyBackgroundInferenceBudget,
-  type BackgroundInferenceBudget,
   getInferencePriorityGate,
   InferenceBackgroundWaitTimeoutError,
   InferencePriorityGate,
   type InferencePriorityGateOptions,
   type InferencePriorityGateSnapshot,
-  type InferenceRamClass,
-  inferenceRamClassFromEnv,
-  resolveBackgroundInferenceBudget,
   type RunExclusiveOptions,
 } from "./utils/inference-priority-gate.vibe"
 export {

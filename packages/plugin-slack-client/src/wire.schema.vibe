@@ -24,7 +24,7 @@ export const SlackMessageWire = Schema.Struct({
   reactions: Schema.Array(SlackReactionWire), edited: Schema.Boolean, own: Schema.Boolean,
 })
 export const SlackMessagesWire = Schema.Struct({ messages: Schema.Array(SlackMessageWire), nextCursor: Schema.optionalKey(Text) })
-export const SlackUserWire = Schema.Struct({ id: Text, name: Text, realName: Text })
+export const SlackUserWire = Schema.Struct({ id: Text, name: Text, realName: Text, image: Schema.optionalKey(Text), deactivated: Schema.optionalKey(Schema.Boolean) })
 export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire) })
 export const SlackSearchWire = Schema.Struct({
   matches: Schema.Array(Schema.Struct({ channel: Text, channelName: Text, ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: Text })),

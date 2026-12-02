@@ -7,7 +7,7 @@ import { alertAt, clockHandoffProposed, newReminderStated, phoneReminderProposed
 import { localDueGrounded, phoneZoneGrounded, reminderShownZone } from "../gen/assistant__timezone.effect.vibe"
 import { clockCapability, clockHandoffDispatch, clockRepeatCapability, describeClockHandoff, normalizeClockTimeZone } from "./clock.vibe"
 import { ownerRemindersAction } from "./reminders.vibe"
-import { recordTimeText, wallText, zonedInstant } from "./time.vibe"
+import { phoneWallTime, recordTimeText, wallText } from "./time.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
 type ReminderTarget = Op<"reminder_read_selected">["target"]
@@ -193,9 +193,6 @@ function phoneZoneOf(turn: DeviceTurn): string | undefined {
   return observed === undefined || observed.sensitive ? undefined : normalizeClockTimeZone(observed.timeZone)
 }
 
-const wallRepeats = (instant: number, zone: string) =>
-  [1_800_000, 3_600_000].some((shift) => wallText(instant - shift, zone) === wallText(instant, zone) || wallText(instant + shift, zone) === wallText(instant, zone))
-
 type Due = { readonly dueAt: number; readonly recurrence: CreateSchedule["recurrence"]; readonly relative: boolean }
 
 function statedDue(turn: DeviceTurn, recurrence: CreateSchedule["recurrence"], proposedLead: number): Due | Grounding | undefined {
@@ -204,12 +201,12 @@ function statedDue(turn: DeviceTurn, recurrence: CreateSchedule["recurrence"], p
   const stated = parseStatedClockTimes(turn.ownerText)
   if (stated.kind === "one" && stated.end === undefined && day !== undefined) {
     const date = `${day.year}-${pad(day.month)}-${pad(day.day)}`, time = `${pad(stated.start.hour)}:${pad(stated.start.minute)}`
-    const instant = zone === undefined ? undefined : zonedInstant(date, time, zone)
-    if (!localDueGrounded(zone !== undefined, instant !== undefined, zone !== undefined && instant !== undefined && wallRepeats(instant, zone)) || zone === undefined || instant === undefined) {
+    const wall = zone === undefined ? undefined : phoneWallTime(date, time, zone)
+    if (!localDueGrounded(zone !== undefined, wall !== undefined, wall?.kind === "Repeated") || zone === undefined || wall?.kind !== "Unique") {
       return zone === undefined ? noZone : skipped
     }
     const lead = reminderLead(false, proposedLead)
-    return { dueAt: instant, recurrence: recurrence === null ? null : { ...recurrence, zone, date, time, leadMinutes: lead }, relative: false }
+    return { dueAt: wall.instant, recurrence: recurrence === null ? null : { ...recurrence, zone, date, time, leadMinutes: lead }, relative: false }
   }
   const after = relativeAfter(turn.ownerText)
   if (after === undefined) return undefined

@@ -1,9 +1,11 @@
 // spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminders.md, "Story: Take back the reminder I just saved"; spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"; spec/assistant/replies.md, "Story: Hear what this turn proves about my request"; spec/assistant/goals.md, "Story: Keep my goals and check in on them when I asked"; spec/assistant/goals.md, "Story: Save the goal I asked for, once"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/routines.md, "Story: Create, change and delete a routine from my own client"; spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/checkin.md, "Story: Summarize my day only from a real answer"; spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered"; spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up"; spec/assistant/evaluatorRunner.md, "Story: Apply output in priority order under the original custody"; spec/assistant/evaluatorProgress.md, "Story: Resume validated output without redoing its inference"; spec/assistant/evaluatorEvidencePages.md, "Story: Request an earlier complete page without applying the current response"; spec/assistant/checkin.md, "Story: Mention only calendar events that changed recently"; spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/reminders.md, "Story: Hear and rename the reminders I keep"; spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"; spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/goals.md, "Story: Review how my goals are going"; spec/assistant/reminders.md, "Story: Answer the question a reminder I asked for drew"; spec/assistant/reminders.md, "Story: Answer or put off a reminder I keep"; spec/assistant/names.md, "Story: Name what I keep without repeating its whole title"
 import { assert, it } from "@effect/vitest"
-import { negotiatedOwnerTurn, type DeviceTurn, activityLabel } from "@elizaos/agent-host"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Deferred, Fiber } from "effect"
+import { negotiatedOwnerTurn, type DeviceTurn, activityLabel, parseLaunch, scheduledTasksServiceType, startAgent, type ScheduledTasksApi } from "@elizaos/agent-host"
 import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
-import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type Service, type UUID } from "@elizaos/core"
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
@@ -17,7 +19,7 @@ import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, 
 import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
@@ -62,6 +64,53 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
     ])
   }
 })
+
+it.effect(`Count a relative reminder from the request, and if it already passed ask for a new time (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const stateDirectory = try files.makeTempDirectoryScoped({ prefix: "assistant-reminder-request-" })
+    const launch = try parseLaunch(JSON.stringify({
+      schema: 1, character: { name: "Eliza", system: "Help the owner set reminders." },
+      policy: { actions: { allowed: [ownerRemindersAction.name] }, plugins: { load: ["@elizaos/agent/scheduled-tasks", personalAssistantPlugin.name] } },
+      model: { backend: "none" }, embeddings: "none", timeZone: "America/New_York", callerRole: "owner",
+    }), JSON.stringify({ version: 1, token: "test-owner-token".repeat(3), epoch: 1 }))
+    const assistant = { ...personalAssistantPlugin, actions: personalAssistantPlugin.actions.map((action) => ({ ...action })) }
+    const { runtime } = try acquireRelease(
+      startAgent({ ...launch, stateDirectory, binding: { kind: "http", port: 0 }, bundled: new Map([[assistant.name, assistant]]) }),
+      (agent) => Effect.promise(() => agent.stop()),
+    )
+    runtime.registerModel(ModelType.TEXT_SMALL, async () => check({}), "reminder-request-test")
+    const owner = try Effect.try(() => stringToUuid(`device-owner:${runtime.agentId}`))
+    const worldId = try Effect.try(() => stringToUuid(`device:${runtime.agentId}`))
+    const roomId = try Effect.try(() => stringToUuid("reminder-request-room"))
+    try tryPromise(() => runtime.ensureConnection({
+      entityId: owner, roomId, roomName: "Reminders", worldId, userName: "Owner",
+      name: "Owner", source: "device", type: ChannelType.DM, channelId: roomId,
+    }))
+    const ask = async (name: string, createdAt: number) => {
+      const input = { ...heard(name, asked(name).text), id: stringToUuid(name), entityId: owner, agentId: runtime.agentId, roomId, worldId, createdAt }
+      const id = await runtime.createMessageMemory(input)
+      const [message] = await runtime.getMemoriesByIds([id], "messages")
+      if (message === undefined) throw new Error("The owner message was not saved")
+      await attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: owner })
+      return executePlannedToolCall(runtime, { message, userRoles: ["OWNER"], activeContexts: ["general"] }, { name: ownerRemindersAction.name, params: { op: "create", plan } })
+    }
+    const requestedAt = Date.now() - 5 * 60_000
+    const saved = try tryPromise(() => ask("reminder-request-recent", requestedAt))
+    assert.strictEqual(saved.success, true, saved.text)
+    const expired = try tryPromise(() => ask("reminder-request-expired", requestedAt - 20 * 60_000))
+    const tasks = runtime.getService<ScheduledTasksApi>(scheduledTasksServiceType)
+    const rows = try tryPromise(() => tasks?.list({ ownerVisibleOnly: true }) ?? Promise.resolve([]))
+    try equal({
+      success: saved.success, remaining: saved.text?.includes("in 15 minutes"),
+      expired: [expired.success, expired.data?.outcome],
+      triggers: rows.filter((row) => row.kind === reminderKind).map((row) => row.trigger),
+    }, {
+      success: true, remaining: true, expired: [false, "REMINDER_TIME_PASSED"],
+      triggers: [{ kind: "once", atIso: new Date(requestedAt + 20 * 60_000).toISOString() }],
+    })
+  }
+}, 30_000)
 
 it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish dates that have passed, and save a real leap day (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "Story: Move the reminder I just saved")`, effect () => {
   const seen = ports()
@@ -246,6 +295,25 @@ it.effect('The model\'s retract on a later message takes back only the reminder 
     try createReminder({ ...asked("r9"), plan: { ...plan, title: "Call Sam" }, roomId })
     try equal({ spanish: [spanish.success, spanish.text], live: rowsOf(seen, reminderKind).map((row) => row.status) }, {
       spanish: [true, 'Okay — I removed "Stretch". Nothing is saved for it now.'], live: ["Dismissed", "Scheduled", "Dismissed", "Scheduled"],
+    })
+    seen.answers.push(check({}), check({}))
+    try createReminder({ ...asked("r10"), roomId })
+    try createReminder({ ...asked("r11"), roomId })
+    const [older, recent] = rowsOf(seen, reminderKind).slice(-2)
+    const otherRoom = outcome(try retractRecentSave({ ...said("r12a", "never mind"), roomId: "room-other" as UUID }, "Call the dentist"))
+    const ambiguous = try retractRecentSave(said("r12", "actually don't save Call the dentist"), "Call the dentist")
+    const live = rowsOf(seen, reminderKind).slice(-2).map((row) => row.status)
+    const corrected = try retractRecentSave(said("r13", "actually don't save the newer one"), recent.taskId)
+    try equal({
+      otherRoom,
+      ambiguous: [outcome(ambiguous), ambiguous.effectReceipts?.[0]?.outcome, ambiguous.text?.includes("Which one did you mean"), ambiguous.data?.candidates],
+      live,
+      corrected: [corrected.success, corrected.effectReceipts?.[0]?.outcome, seen.tasks.get(older.taskId)?.status, seen.tasks.get(recent.taskId)?.status],
+    }, {
+      otherRoom: [false, "not_found"],
+      ambiguous: [[false, "ambiguous"], "noop", true, [older.taskId, recent.taskId]],
+      live: ["Scheduled", "Scheduled"],
+      corrected: [true, "applied", "Scheduled", "Dismissed"],
     })
   }
 })
@@ -1234,6 +1302,68 @@ it.effect('Follow-ups wait for open approvals, stop once answered, and retire on
   }
 })
 
+module node {
+  export async function rejectApproval(port: number, token: string, { id, revision }: { id: string; revision: string }) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/approvals/${id}/resolve`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ decision: "reject", revision }),
+    })
+    return { status: response.status, answer: await response.text() }
+  }
+}
+import { rejectApproval } from node
+
+it.effect(`Keep reconciling older follow-ups when the owner approval page fills (spec/assistant/followups.md, "Each tick reconciles every follow-up against its approval before any is delivered"; spec/assistant/followups.md, "Every resolved approval's follow-up is retired")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const stateDirectory = try files.makeTempDirectoryScoped({ prefix: "assistant-approval-followups-" })
+    const token = "test-followup-owner-token".repeat(3)
+    const assistant = { ...personalAssistantPlugin, actions: personalAssistantPlugin.actions.map((action) => ({ ...action })) }
+    const launch = try parseLaunch(JSON.stringify({
+      schema: 1, character: { name: "Eliza", system: "Help the owner track open approvals." },
+      policy: { actions: { allowed: [ownerRemindersAction.name] }, plugins: { load: ["@elizaos/agent/scheduled-tasks", "@elizaos/agent/approvals", assistant.name] } },
+      model: { backend: "none" }, embeddings: "none", timeZone: "UTC", callerRole: "owner",
+    }), JSON.stringify({ version: 1, token, epoch: 1 }))
+    const agent = try acquireRelease(
+      startAgent({ ...launch, stateDirectory, binding: { kind: "http", port: 0 }, bundled: new Map([[assistant.name, assistant]]) }),
+      (running) => Effect.promise(() => running.stop()),
+    )
+    const { binding, runtime } = agent
+    if (binding.kind !== "http") return try Effect.die("Expected the local owner HTTP binding")
+    type Pending = { id: string; action: string; reason: string; expiresAt: string; subjectUserId: string; requestedBy: string; payload: Record<string, unknown> }
+    const queue = try tryPromise(async () => {
+      await runtime.getServiceLoadPromise("owner_approvals")
+      const service = runtime.getService<Service & { request(row: Pending): Promise<{ id: string; revision: string }> }>("owner_approvals")
+      if (service === null) throw new Error("The owner approval queue did not start")
+      return service
+    })
+    const owner = try Effect.try(() => stringToUuid(`device-owner:${runtime.agentId}`))
+    const request = (id: string) => queue.request({ id, action: "schedule_event", reason: id, expiresAt: "2099-01-01T00:00:00.000Z", subjectUserId: owner, requestedBy: "test", payload: {} })
+    const decline = effect (record: { id: string; revision: string }) => {
+      const { status, answer } = try tryPromise(() => rejectApproval(binding.port, token, record))
+      assert.equal(status, 200, answer)
+    }
+    const first = try tryPromise(() => request("first"))
+    const second = try tryPromise(() => request("second"))
+    const pending = try tryPromise(() => request("pending"))
+    const tick = () => onAgent(runtime, followupTick())
+    try tryPromise(tick)
+    try decline(first)
+    try decline(second)
+    const before = try tryPromise(tick)
+    assert.equal(before.retired.length, 1)
+    const held = before.held.find((id) => id === first.id || id === second.id)
+    assert.isDefined(held)
+
+    for (let index = 0; index < 201; index += 1) try tryPromise(() => request(`newer-${index}`))
+    const full = try tryPromise(tick)
+    assert.deepEqual({ retired: full.retired, held: full.held.includes(pending.id) }, { retired: [held], held: false })
+    try decline(pending)
+    const older = try tryPromise(tick)
+    assert.deepEqual(older.retired, [pending.id])
+  }
+}, 45_000)
+
 it.effect('The daily dossier fires once per owner day, only after the owner\'s own foreground or unlock signal (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
   const seen = ports()
   seen.answers.push("Your day: nothing scheduled.", "Your day: still nothing.")
@@ -1403,8 +1533,20 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
   const dottedMeridiem = reminderTurn("Remind me at 9 a.m. tomorrow to renew my passport, I leave 3 days from tomorrow", listed, {}, Date.UTC(2030, 0, 7, 12))
   const tomorrowAtNine = create({ at: Date.UTC(2030, 0, 8, 8), recurrence: null, dueAt: Date.UTC(2030, 0, 8, 8), alertMinutes: 0 }, "Renew passport")
   try equal<unknown>([try groundedReminder(create(guessed, "Renew passport"), laterSentence), try groundedReminder(create(guessed, "Renew passport"), dottedMeridiem)], [tomorrowAtNine, tomorrowAtNine])
-  try equal<unknown>([try renew("Remind me on 2030-10-27 at 2:30am to renew my passport"), try renew("Remind me on 2030-01-05 at 9am to renew my passport", { timeZone: undefined })],
-    ["REMINDER_LOCAL_TIME_AMBIGUOUS", "REMINDER_ZONE_UNAVAILABLE"])
+  const troll = { timeZone: "Antarctica/Troll" }
+  const repeated = "Remind me on 2030-10-27 at 1:30am to renew my passport"
+  const unique = "Remind me on 2030-10-27 at 3:30am to renew my passport"
+  const trollDue = Date.UTC(2030, 9, 27, 3, 30)
+  try equal<unknown>([
+    try renew("Remind me on 2030-10-27 at 2:30am to renew my passport"),
+    try renew(repeated, troll),
+    try renew("Remind me on 2030-03-31 at 1:30am to renew my passport", troll),
+    try renew(unique, troll),
+    try renew("Remind me on 2030-01-05 at 9am to renew my passport", { timeZone: undefined }),
+    try renew(unique, { ...troll, sensitive: true }),
+  ], ["REMINDER_LOCAL_TIME_AMBIGUOUS", "REMINDER_LOCAL_TIME_AMBIGUOUS", "REMINDER_LOCAL_TIME_AMBIGUOUS",
+    create({ at: trollDue - 600_000, recurrence: null, dueAt: trollDue, alertMinutes: 10 }, "Renew passport"),
+    "REMINDER_ZONE_UNAVAILABLE", "REMINDER_RECORD_SOURCE_MISMATCH"])
 
   const cancel = { type: "reminder_cancel", target: reminderTarget }
   const snooze = { type: "reminder_snooze", target: reminderTarget }
@@ -1438,4 +1580,61 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
   try TestClock.setTime(Date.UTC(2030, 0, 6))
   try equal<unknown>([try renew("Remind me on 2030-01-05 at 9am to renew my passport"), try renew("Remind me on 2030-01-06 at 1:05am to renew my passport")],
     ["REMINDER_TIME_PASSED", "REMINDER_TIME_PASSED"])
+  try TestClock.setTime(Date.UTC(2030, 9, 27, 0, 30))
+  try equal<unknown>(try renew(repeated, troll), "REMINDER_LOCAL_TIME_AMBIGUOUS")
+  try TestClock.setTime(trollDue + 1)
+  try equal<unknown>(try renew(unique, troll), "REMINDER_TIME_PASSED")
+})
+
+it.effect('A routine occurrence whose delivery never left is not shown, cannot be answered, and is the one the retry delivers (spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/agent/schedule/scheduledTasks.md, "A delivery that cannot happen now is retried at most three times, then the occurrence fails")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const made = try createRoutine({ idempotencyKey: "retry:stretch", title: "Stretch", times: ["07:00"] })
+    const [row] = rowsOf(seen, routineKind)
+    seen.presentFailures.push("NothingSent")
+    const first = try deliverRoutine(row)
+    const afterFail = try listRoutines()
+    const answeredEarly = try changeRoutine({ op: "complete", target: "Stretch" }, "r1")
+    const second = try deliverRoutine(row)
+    const afterRetry = try listRoutines()
+    try equal([made.created, first.kind, seen.presented.length, afterFail[0]?.occurrence, answeredEarly.success, second.kind, afterRetry[0]?.occurrence], [true, "retry", 1, "OccurrencePending", false, "delivered", "OccurrenceVisible"])
+    const completed = try changeRoutine({ op: "complete", target: "Stretch" }, "r1")
+    const repeated = try changeRoutine({ op: "complete", target: "Stretch" }, "r1")
+    try equal([completed.success, repeated.success, (try listRoutines())[0]?.done.length], [true, false, 1])
+  }
+  const outcomes: unknown[] = []
+  for (const trouble of ["unknown", "index", "occurrence"] as const) {
+    const observed = ports()
+    provide portsLayer(observed) {
+      const created = try createRoutine({ idempotencyKey: "observe:stretch", title: "Stretch", times: ["07:00"] })
+      const [row] = rowsOf(observed, routineKind)
+      if (trouble === "unknown") observed.presentFailures.push("AcceptanceUnknown")
+      if (trouble === "index") observed.writeFailures.push("routines")
+      if (trouble === "occurrence") observed.writeFailures.push(`routine:${created.routine?.id}`)
+      const attempt = try Effect.exit(deliverRoutine(row))
+      const [visible] = try listRoutines()
+      const answer = try changeRoutine({ op: "complete", target: "Stretch" }, "r1")
+      outcomes.push([attempt._tag === "Success" ? attempt.value.kind : "failed", observed.presented.length, visible?.occurrence, answer.success])
+    }
+  }
+  const held = ports()
+  provide portsLayer(held) {
+    const made = try createRoutine({ idempotencyKey: "pause:stretch", title: "Stretch", times: ["07:00"] })
+    const [row] = rowsOf(held, routineKind)
+    const reached = try Deferred.make<void>()
+    const release = try Deferred.make<void>()
+    held.presentGates.push({ reached, release })
+    const delivery = try Effect.forkChild(deliverRoutine(row))
+    try Deferred.await(reached)
+    const paused = try updateRoutine(made.routine?.id ?? "", { status: "paused" })
+    try Deferred.succeed(release, undefined)
+    const answer = try Fiber.join(delivery)
+    outcomes.push([answer.kind, held.presented.length, (try listRoutines())[0]?.occurrence, paused?.status])
+  }
+  try equal(outcomes, [
+    ["delivered", 0, "OccurrencePending", false],
+    ["delivered", 1, "OccurrencePending", false],
+    ["delivered", 1, "OccurrencePending", false],
+    ["delivered", 1, "OccurrencePending", "paused"],
+  ])
 })

@@ -93,7 +93,7 @@ export interface ApprovalView {
 }
 
 export service Approvals {
-  list(): (readonly ApprovalView[])!ApprovalsUnavailable
+  observeFollowups(trackedIds: readonly string[]): (readonly ApprovalView[])!ApprovalsUnavailable
 }
 
 export type { CalendarEventFacts }
@@ -241,11 +241,16 @@ function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
   }
 }
 
-export effect function presentOnce(presented: Presented) {
+export effect function presentWithReceipt(presented: Presented) {
   const shown = (try Presenter).present(presented) catch (failed) => failed
-  return shown instanceof DeliveryFailed && sentAgain(shown.ending)
+  const answer = shown instanceof DeliveryFailed && sentAgain(shown.ending)
     ? { kind: "retry", afterMs: 60_000, reason: shown.reason } satisfies DeliveryAnswer
     : { kind: "delivered" } satisfies DeliveryAnswer
+  return { confirmed: !(shown instanceof DeliveryFailed), answer }
+}
+
+export effect function presentOnce(presented: Presented) {
+  return (try presentWithReceipt(presented)).answer
 }
 
 module node {
@@ -272,17 +277,17 @@ function runtimeFacts(runtime: IAgentRuntime): Facts.Shape {
 const ownerApprovalsServiceType = "owner_approvals"
 
 interface OwnerApprovals extends Service {
-  list(query: { readonly phases: { readonly tag: "AllPhases" }; readonly limit: number }): Promise<readonly ApprovalView[]>
+  observeFollowups(trackedIds: readonly string[]): Promise<readonly ApprovalView[]>
 }
 
-const isOwnerApprovals = (service: Service | null): service is OwnerApprovals => service !== null && typeof Reflect.get(service, "list") === "function"
+const isOwnerApprovals = (service: Service | null): service is OwnerApprovals => service !== null && typeof Reflect.get(service, "observeFollowups") === "function"
 
 function runtimeApprovals(runtime: IAgentRuntime): Approvals.Shape {
   return {
-    effect list() {
+    effect observeFollowups(trackedIds) {
       const queue = runtime.getService<Service>(ownerApprovalsServiceType)
       if (!isOwnerApprovals(queue)) throw new ApprovalsUnavailable({ reason: "The agent has no owner approval queue" })
-      return try tryPromise({ try: () => queue.list({ phases: { tag: "AllPhases" }, limit: 200 }), catch: (cause) => new ApprovalsUnavailable({ reason: String(cause) }) })
+      return try tryPromise({ try: () => queue.observeFollowups(trackedIds), catch: (cause) => new ApprovalsUnavailable({ reason: String(cause) }) })
     },
   }
 }
