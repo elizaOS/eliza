@@ -232,8 +232,12 @@ export default {
     "packages/plugin-network": {
       "ignoreDependencies": ["@mockoon/cli"]
     },
+    "packages/plugin-native-photo-graph": {
+      "ignoreDependencies": ["@elizaos/os"]
+    },
     "packages/plugin-native-safari-extension": {
-      "entry": ["extension/{background,content,popup}.js"]
+      "entry": ["extension/{background,content,popup}.js"],
+      "ignoreDependencies": ["@elizaos/os"]
     },
     "packages/plugin-notes-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
