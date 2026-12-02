@@ -514,12 +514,26 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
     }
   }
 
+  const excess = deviceOf()
+  const members = Array.from({ length: 8 }, (_, index) => index + 1)
+  excess.saved = {
+    history: [second], tabs: [...members, 9].map((tab) => ({ id: browserTabId(tab), url: second, title: "Second" })), cur: "tab1",
+    normalTabsV1: { members, chosen: 1, issued: 9 },
+  }
+  const excessRead = try effect {
+    provide Layer.provideMerge(running(excess), KeyValueStore.layerMemory) {
+      const refused = try until((s) => s.restore.status === "Failed" || s.hydrated)
+      return [refused.restore.status, refused.hydrated, (try (try BrowserPages).history()).map(({ url }) => url)]
+    }
+  }
+
   const late = deviceOf()
   const current = "https://example.net/current"
-  late.saved = {
+  const saved = {
     history: [second], tabs: [{ id: "tab8", url: second, title: "Second" }], cur: "tab8",
     normalTabsV1: { members: [8, 9], chosen: 8, issued: 10 },
   }
+  late.saved = { ...saved, tabs: [{ id: "tab10", url: second, title: "Unlisted" }] }
   late.failReads = 1
   const reading = Promise.withResolvers<void>()
   provide Layer.provideMerge(running(late), KeyValueStore.layerMemory) {
@@ -530,6 +544,11 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
     try eventually(() => calls(late, "browsingState").length === 2)
     try checked(saves(late), 0)
     try sync(() => reading.resolve())
+    const refused = try until((s) => s.restore.status === "Failed" || s.hydrated)
+    try checked([excessRead, refused.restore.status, refused.hydrated, (try (try BrowserPages).history()).map(({ url }) => url)],
+      [["Failed", false, []], "Failed", false, [current]])
+    late.saved = saved
+    try Effect.orDie((try BrowserTabs.Machine).send({ type: "askRestore" }))
     const resumed = try until((s) => s.hydrated)
     const history = try (try BrowserPages).history()
     try checked([resumed.open, resumed.selected, resumed.issued, navigated(late), history.map(({ url }) => url)],
