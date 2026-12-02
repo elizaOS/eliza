@@ -30,6 +30,7 @@ module native {
     pageContextAck?: Promise<void>
     pageContextUrl?: string
     emit: (event: string, raw: unknown) => void
+    readdress: (id: string, url: string) => void
     beforeRead?: () => Promise<void>
     beforeCreate?: () => Promise<void>
     beforeNavigate?: (report: (previous: Omit<BrowserTabState, "sequence">) => void) => void
@@ -37,6 +38,7 @@ module native {
     beforeTerminal?: (address: string) => Promise<void> | undefined
     beforeNavigateReply?: (address: string) => Promise<void> | undefined
     beforeStop?: () => Promise<void>
+    historyMoves?: { readonly back: string; readonly forward: string }
     holdFindReply?: boolean
   }
 
@@ -61,6 +63,11 @@ module native {
       const sequence = (sequences.get(id) ?? 0) + 1
       sequences.set(id, sequence)
       return { session, id, sequence, ...fields }
+    }
+    native.readdress = (id, url) => {
+      if (boundSession !== undefined) emit("stateChanged", state(boundSession, id, {
+        navigation: navigations.get(id), url, loading: false, committed: true, sameDocument: true,
+      }))
     }
     const note = (method: string, options: unknown) => { native.asked.push({ method, options }) }
     const echo = (options: { session: string; id: string }) => ({ session: options.session, id: options.id, sequence: 0 })
@@ -94,6 +101,16 @@ module native {
       },
       async command(options: { session: string; id: string; command: string; navigation?: string }) {
         note("command", options)
+        if ((options.command === "back" || options.command === "forward") && native.historyMoves !== undefined) {
+          const url = native.historyMoves[options.command]
+          const nav = String(++navigation)
+          navigations.set(options.id, nav)
+          const incoming = state(options.session, options.id, { navigation: nav, url, loading: true })
+          void Promise.resolve().then(() => emit("stateChanged", state(options.session, options.id, {
+            navigation: nav, url, loading: false, committed: true, title: "Example",
+          })))
+          return incoming
+        }
         if (options.command === "stop") {
           await native.beforeStop?.()
           const active = navigations.get(options.id)
@@ -205,7 +222,7 @@ interface Device extends Native {
 
 function deviceOf(): Device {
   return {
-    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], bookmarkReadFailures: [], failReads: 0, failSaves: 0, questions: [], emit: () => undefined,
+    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], bookmarkReadFailures: [], failReads: 0, failSaves: 0, questions: [], emit: () => undefined, readdress: () => undefined,
     said: [], lowered: [], copied: [], underlays: [], drafts: [], searched: [],
     stage: { clear: true, raised: false, place, over: chrome }, asksFirst: false, restage: () => undefined, intend: () => undefined,
   }
@@ -497,12 +514,26 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
     }
   }
 
+  const excess = deviceOf()
+  const members = Array.from({ length: 8 }, (_, index) => index + 1)
+  excess.saved = {
+    history: [second], tabs: [...members, 9].map((tab) => ({ id: browserTabId(tab), url: second, title: "Second" })), cur: "tab1",
+    normalTabsV1: { members, chosen: 1, issued: 9 },
+  }
+  const excessRead = try effect {
+    provide Layer.provideMerge(running(excess), KeyValueStore.layerMemory) {
+      const refused = try until((s) => s.restore.status === "Failed" || s.hydrated)
+      return [refused.restore.status, refused.hydrated, (try (try BrowserPages).history()).map(({ url }) => url)]
+    }
+  }
+
   const late = deviceOf()
   const current = "https://example.net/current"
-  late.saved = {
+  const saved = {
     history: [second], tabs: [{ id: "tab8", url: second, title: "Second" }], cur: "tab8",
     normalTabsV1: { members: [8, 9], chosen: 8, issued: 10 },
   }
+  late.saved = { ...saved, tabs: [{ id: "tab10", url: second, title: "Unlisted" }] }
   late.failReads = 1
   const reading = Promise.withResolvers<void>()
   provide Layer.provideMerge(running(late), KeyValueStore.layerMemory) {
@@ -513,6 +544,11 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
     try eventually(() => calls(late, "browsingState").length === 2)
     try checked(saves(late), 0)
     try sync(() => reading.resolve())
+    const refused = try until((s) => s.restore.status === "Failed" || s.hydrated)
+    try checked([excessRead, refused.restore.status, refused.hydrated, (try (try BrowserPages).history()).map(({ url }) => url)],
+      [["Failed", false, []], "Failed", false, [current]])
+    late.saved = saved
+    try Effect.orDie((try BrowserTabs.Machine).send({ type: "askRestore" }))
     const resumed = try until((s) => s.hydrated)
     const history = try (try BrowserPages).history()
     try checked([resumed.open, resumed.selected, resumed.issued, navigated(late), history.map(({ url }) => url)],
@@ -602,7 +638,7 @@ it.live(`Open a native pop-up under its opener and close one that cannot fit (sp
   }
 }, 30_000)
 
-it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/address.md, "Only the answer to the latest search counts"; spec/browser/screen/address.md, "Next and previous move between the matches there are"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
+it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "A page that replaces its own address at its own origin, without loading another document, is still the same load"; spec/browser/screen/index.md, "A normal tab whose page changes makes the saved session stale"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"; spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/address.md, "Only the answer to the latest search counts"; spec/browser/screen/address.md, "Next and previous move between the matches there are"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
   const device = deviceOf()
   provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
     const first = (try until((s) => s.hydrated)).selected
@@ -612,6 +648,14 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
     try checked(presented(device), { id, ...place })
     const front = try pageInFront(true, true)
     try checked([front?.page.url, front !== undefined && "text" in front.page ? front.page.text : undefined, try pageInFront(true, false)], ["https://example.com/", "Page words", undefined])
+    const host = try BrowserTabHost
+    const previousPage = host.session.pageBinding(id)
+    const sameLoad = (try pageOf(first)).load
+    const fragment = "https://example.com/#details"
+    try sync(() => device.readdress(id, fragment))
+    try eventually(() => host.session.pageBinding(id)?.url === fragment)
+    try eventually(() => device.saved.tabs.some((tab) => tab.id === id && tab.url === fragment))
+    try checked([(try pageOf(first)).load, host.session.current(previousPage, id), device.saved.history], [sameLoad, false, ["https://example.com/"]])
 
     try covered("Menu")
     try eventually(() => presented(device)?.id === null)
@@ -666,7 +710,6 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
     try eventually(() => calls(device, "pageContext").length === 2)
     const next = "https://example.net/next"
     try shown(first, next)
-    const host = try BrowserTabHost
     try eventually(() => host.session.pageBinding(id)?.url === next && host.presented() === id)
     try sync(() => swapping.resolve())
     const replacedReply = try Fiber.join(replaced)
@@ -727,6 +770,23 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
     try eventually(() => calls(device, "stopped").length === 1)
     try checked([calls(device, "stopRefused").length, (try pageOf(first)).phase], [1, "Stopped"])
     try sync(() => pendingTerminal.resolve())
+
+    const historyAddress = "https://example.test/history"
+    const historyFragment = historyAddress + "#details"
+    try shown(first, historyAddress)
+    try eventually(() => device.saved.history.includes(historyAddress))
+    try sync(() => device.readdress(id, historyFragment))
+    try eventually(() => host.session.pageBinding(id)?.url === historyFragment)
+    device.historyMoves = { back: historyAddress, forward: historyFragment }
+    const starting = (try pageOf(first)).load
+    try checked(try tellPage(first, { type: "goBack" }), true)
+    const back = try reached(findPage.changes, (page) => page.phase === "Shown" && page.load > starting)
+    try checked([back.load, host.session.pageBinding(id)?.url], [starting + 1, historyAddress])
+    try checked(try tellPage(first, { type: "goForward" }), true)
+    const forward = try reached(findPage.changes, (page) => page.phase === "Shown" && page.load > back.load)
+    try eventually(() => device.saved.history.includes(historyFragment))
+    try checked([forward.load, host.session.pageBinding(id)?.url, device.saved.history.filter((url) => url === historyAddress || url === historyFragment)],
+      [starting + 2, historyFragment, [historyFragment, historyAddress]])
   }
 }, 30_000)
 

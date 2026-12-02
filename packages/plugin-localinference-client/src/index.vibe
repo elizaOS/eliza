@@ -1,3 +1,4 @@
-// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"; spec/localInference/speechOutput.md, "Story: Speak a reply without cutting off what is playing"
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"; spec/localInference/speechOutput.md, "Story: Speak a reply without cutting off what is playing"; spec/localInference/screen/index.md, "Story: Hold a spoken conversation"
 export * from "./speech-route.vibe"
 export * from "./speech-output.vibe"
+export * from "./screen/index.vibe"

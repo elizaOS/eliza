@@ -20,6 +20,7 @@ export interface BrowserTabState {
   readonly private?: boolean;
   readonly surfaceResumed?: boolean;
   readonly externalOnly?: boolean;
+  readonly sameDocument?: boolean;
 }
 
 export interface BrowserTabOpened {
@@ -140,6 +141,7 @@ export interface BrowserTabStateChange {
   readonly info: BrowserTabInfo;
   readonly revisionChanged: boolean;
   readonly documentChanged: boolean;
+  readonly readdressed: boolean;
   readonly committedPage: boolean;
   readonly surfaceResumed: boolean;
 }

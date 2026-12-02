@@ -136,10 +136,16 @@ it.effect("Only this session's later events replace a tab's document, and every 
   const reloaded = { revisionChanged: loading?.revisionChanged, documentChanged: loading?.documentChanged, committedPage: loading?.committedPage, revision: tabs.revision("t1") - revision }
   tabs.applyState(committed({ url: "https://example.test/b" }))
   const moved = tabs.revision("t1") - revision
+  const wrongOrigin = tabs.applyState(committed({ url: "https://different.test/b", sameDocument: true }))
+  const wrongNavigation = tabs.applyState(committed({ url: "https://example.test/b#switch", navigation: "3", sameDocument: true }))
+  const beforeFragment = tabs.pageBinding("t1")
+  const fragment = tabs.applyState(committed({ url: "https://example.test/b#section", sameDocument: true }))
+  const readdressed = { url: fragment?.info.url, documentChanged: fragment?.documentChanged, accepted: fragment?.readdressed,
+    stillCurrent: tabs.current(beforeFragment, "t1"), revision: tabs.revision("t1") - revision }
   const begun = (tabs.beginNavigation("t1", "https://example.test/c") ?? 0) - revision
   const pending = { loading: tabs.info("t1")?.loading, committed: tabs.info("t1")?.committed }
   try Effect.try(() => assert.deepStrictEqual(
-    { foreign, unknown, accepted, replayed, malformed, kept, retitled, reloaded, moved, begun, pending },
+    { foreign, unknown, accepted, replayed, malformed, kept, retitled, reloaded, moved, wrongOrigin, wrongNavigation, readdressed, begun, pending },
     {
       foreign: undefined,
       unknown: undefined,
@@ -150,7 +156,10 @@ it.effect("Only this session's later events replace a tab's document, and every 
       retitled: false,
       reloaded: { revisionChanged: true, documentChanged: true, committedPage: false, revision: 1 },
       moved: 2,
-      begun: 3,
+      wrongOrigin: undefined,
+      wrongNavigation: undefined,
+      readdressed: { url: "https://example.test/b#section", documentChanged: false, accepted: true, stillCurrent: false, revision: 3 },
+      begun: 4,
       pending: { loading: true, committed: false },
     },
   ))

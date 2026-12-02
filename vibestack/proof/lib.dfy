@@ -6,8 +6,9 @@
 // How proof files use it: .agents/skills/prove/SKILL.md, "Proof files".
 //
 // Dafny makes the module's import visible as ProofLib.Seq; proof files may not
-// use it (vibestack/prove.ts refuses any ProofLib.<name> this file does not declare),
-// since the standard library holds axioms.
+// use it (vibestack/prove.ts refuses any ProofLib.<name> this file does not declare):
+// they name Std.Collections.Seq, which the tools add as Dafny's standard library
+// declares it (STD_SEQ in vibestack/prove.ts).
 module ProofLib {
   import Std.Collections.Seq
 
