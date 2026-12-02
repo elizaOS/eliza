@@ -109,7 +109,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "POST", path: `${telegramAccountRoot}/send`, maxBodyBytes: 16_384,
       handler: (input) => answer(effect {
         const body = try bodyOf(SendBody, input, "send")
-        return try account.send(body.chat, body.text, body.key, body.replyTo ?? 0)
+        return try account.send(body.chat, body.text, `telegram-direct:${body.key}`, body.replyTo ?? 0)
       }),
     },
     {

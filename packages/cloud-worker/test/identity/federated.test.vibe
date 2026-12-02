@@ -53,6 +53,7 @@ describe("WP1 Identity: Google sign-in", () => {
     const { cloud, google } = try googleCloud()
     const plain = try tryPromise(() => visit(`${cloud.url}${authorizePath({ code_challenge_method: "plain" })}`))
     const foreignReturn = try tryPromise(() => visit(`${cloud.url}${authorizePath({ redirect_uri: `${web}/apps/other/sign-in` })}`))
+    const protoEnvironment = try cloud.call(authorizePath({ environment: "toString" }))
     const { authorized, callbackPath } = try throughGoogle(cloud)
     const googleUrl = new URL(authorized.location)
     const returned = try tryPromise(() => visit(`${cloud.url}${callbackPath}`))
@@ -67,7 +68,7 @@ describe("WP1 Identity: Google sign-in", () => {
     const sent = google.tokenRequests[0]
     try check(() => assert.deepStrictEqual(
       {
-        refused: [plain.status, foreignReturn.status],
+        refused: [plain.status, foreignReturn.status, refusal(protoEnvironment)],
         toGoogle: [authorized.status, googleUrl.pathname, googleUrl.searchParams.get("code_challenge_method"), googleUrl.searchParams.get("client_id"), googleUrl.searchParams.get("redirect_uri")],
         back: [returned.status, returned.location.startsWith(`${signInReturn}#`), back.get("state"), code.length > 0],
         tokenRequest: [google.tokenRequests.length, sent?.get("client_id"), (sent?.get("code_verifier") ?? "").length >= 43 && sent?.get("code_verifier") !== verifier],
@@ -77,7 +78,7 @@ describe("WP1 Identity: Google sign-in", () => {
         me: [me.status, (me.body as { data: { email: string } }).data.email]
       },
       {
-        refused: [400, 400],
+        refused: [400, 400, "400 invalid_request"],
         toGoogle: [302, "/google/accounts", "S256", "google-web-client", "https://api.staging.example.com/api/v1/auth/google/callback"],
         back: [302, true, "app-state-1", true],
         tokenRequest: [1, "google-web-client", true],

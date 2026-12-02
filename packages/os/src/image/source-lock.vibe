@@ -6,11 +6,11 @@ module node {
   import { createHash } from "node:crypto"
   import { existsSync } from "node:fs"
   import { lstat, readlink, readdir, realpath } from "node:fs/promises"
-  import { basename, dirname, isAbsolute, join, relative } from "node:path"
+  import { basename, dirname, join } from "node:path"
   import { fileURLToPath } from "node:url"
   import { promisify } from "node:util"
   import { Schema } from "effect"
-  import { artifactJson, hashArtifact, observeCommittedEntry, readArtifact, type CommittedEntry } from "./artifact.vibe"
+  import { artifactJson, hashArtifact, checkoutPath, requireInside, observeCommittedEntry, readArtifact, type CommittedEntry } from "./artifact.vibe"
   import { trackedEntryAdmitted } from "../../gen/os__build__sourceIntegrity.effect.vibe"
   import type * as S from "../../gen/os__image__sourceLock.effect.vibe"
 
@@ -72,12 +72,8 @@ module node {
   export interface SourceObservation { readonly lock: S.SourceLock; readonly facts: S.SourceFacts; readonly patches: S.PatchEnvelope[]; readonly reference: SourceProfileRef; readonly projectCount: number; readonly releaseQualified: false }
 
   function pathWithin(root: string, file: string): string {
-    if (!file || file.includes("\\") || file.includes("\0") || isAbsolute(file) || file.split("/").some((part) => !part || part === "." || part === "..")) throw new Error(`Source path must be explicit: ${file}`)
-    return join(root, file)
-  }
-  function inside(root: string, file: string): void {
-    const name = relative(root, file)
-    if (isAbsolute(name) || name === ".." || name.startsWith("../") || name.startsWith("..\\")) throw new Error(`Source input escapes its named root: ${file}`)
+    if (file.includes("\\")) throw new Error(`Source path must be explicit: ${file}`)
+    return checkoutPath(root, file)
   }
   function unique(values: readonly string[], label: string): void { if (new Set(values).size !== values.length) throw new Error(`Duplicate ${label}`) }
   async function git(root: string, args: readonly string[], signal: AbortSignal): Promise<Uint8Array> {
@@ -99,7 +95,7 @@ module node {
       const oid = found?.[3]
       const mode = found?.[1]
       if (path === undefined || oid === undefined || (mode === "160000") !== (found?.[2] === "commit")) throw new Error("The platform tree has an unsupported committed entry")
-      pathWithin(root, path)
+      checkoutPath(root, path)
       return { path, oid, mode: mode === "100644" ? "RegularEntry" : mode === "100755" ? "ExecutableEntry" : mode === "120000" ? "LinkEntry" : "SubmoduleEntry" }
     })
     unique(entries.map((entry) => entry.path), "committed source path")
@@ -114,7 +110,7 @@ module node {
       const path = fields[index + 1]
       const row = /^:(000000|100644|100755|120000|160000) (000000|100644|100755|120000|160000) ([a-f0-9]{40}) ([a-f0-9]{40}) ([AMDTUXB])$/.exec(fields[index] ?? "")
       if (path === undefined || row === null) throw new Error("The platform index contains an unsupported change")
-      pathWithin(root, path)
+      checkoutPath(root, path)
       const before = row[1]
       const after = row[2]
       const oid = row[4]
@@ -143,7 +139,7 @@ module node {
     const known = new Set(entries.map((entry) => entry.path))
     for (const path of [...extra].sort()) {
       if (known.has(path)) continue
-      pathWithin(root, path)
+      checkoutPath(root, path)
       const observed = await observeCommittedEntry(root, { path, mode: "RegularEntry" }, Number.MAX_SAFE_INTEGER)
       if (observed.kind === "MissingFile") changes.push({ tag: "DeletedFile", project, path })
       else if (observed.kind !== "RegularFile" || !trackedEntryAdmitted("RegularEntry", observed.kind, true, observed.execBits)) changes.push({ tag: "ChangedKind", project, path })
@@ -169,7 +165,7 @@ module node {
     if (profile.sourceInventory !== undefined) {
       const parent = await realpath(dirname(reference.file))
       const file = pathWithin(parent, profile.sourceInventory.path)
-      inside(parent, await realpath(file))
+      requireInside(parent, await realpath(file))
       const source = await readArtifact(file, 16 * 1024 * 1024)
       if (source.sha256 !== profile.sourceInventory.sha256) throw new Error("The source inventory differs from the profile pin")
       inventory = decodeInventory(artifactJson(source.bytes))
@@ -221,16 +217,16 @@ module node {
   export async function selectedLock(reference: SourceProfileRef): Promise<S.SourceLock> { return (await expected(decodeRef(structuredClone(reference)))).lock }
 
   async function observedFile(root: string, path: string): Promise<{ path: string; digest: string; size: number; link?: string }> {
-    const absolute = pathWithin(root, path)
+    const absolute = checkoutPath(root, path)
     const info = await lstat(absolute)
     if (info.isSymbolicLink()) {
       const target = await readlink(absolute)
-      inside(root, await realpath(absolute))
+      requireInside(root, await realpath(absolute))
       const after = await lstat(absolute)
       if (!after.isSymbolicLink() || info.ino !== after.ino || info.mtimeMs !== after.mtimeMs || info.ctimeMs !== after.ctimeMs || target !== await readlink(absolute)) throw new Error(`Source link changed while reading: ${path}`)
       return { path, digest: digest(new TextEncoder().encode(target)), size: new TextEncoder().encode(target).length, link: target }
     }
-    inside(root, await realpath(dirname(absolute)))
+    requireInside(root, await realpath(dirname(absolute)))
     const bytes = await hashArtifact(absolute, Number.MAX_SAFE_INTEGER)
     return { path, digest: bytes.sha256, size: bytes.size }
   }
@@ -243,9 +239,9 @@ module node {
     while (pending.length) {
       const parent = pending.pop()
       if (parent === undefined) break
-      for (const entry of await readdir(pathWithin(root, parent), { withFileTypes: true })) {
+      for (const entry of await readdir(checkoutPath(root, parent), { withFileTypes: true })) {
         const file = parent + "/" + entry.name
-        pathWithin(root, file)
+        checkoutPath(root, file)
         if (entry.isDirectory()) pending.push(file)
         else if (entry.isFile() || entry.isSymbolicLink()) found.push(file)
         else throw new Error(`Source inventory contains a special file: ${file}`)
@@ -306,7 +302,7 @@ module node {
     for (const reference of input.patches ?? []) patches.push(await patch(reference))
     for (const project of ordered) {
       const directory = await realpath(pathWithin(root, project))
-      inside(root, directory)
+      requireInside(root, directory)
       const revision = await head(directory, signal)
       facts.projects.push({ path: project, revision })
       facts.indexVisible = await indexVisible(directory, signal) && facts.indexVisible
@@ -344,8 +340,8 @@ module node {
       facts.archiveBytes = factory.size
       const boardPath = pathWithin(root, input.boardConfiguration)
       const vendorPath = pathWithin(root, input.vendorManifest)
-      inside(root, await realpath(boardPath))
-      inside(root, await realpath(vendorPath))
+      requireInside(root, await realpath(boardPath))
+      requireInside(root, await realpath(vendorPath))
       const board = utf8.decode((await readArtifact(boardPath, 2 * 1024 * 1024)).bytes)
       const vendor = utf8.decode((await readArtifact(vendorPath, 4 * 1024 * 1024)).bytes)
       facts.boardApi = boardApiFrom(boardPath, board)

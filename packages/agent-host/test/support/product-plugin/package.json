@@ -5,5 +5,11 @@
   "type": "module",
   "exports": {
     ".": "./index.ts"
+  },
+  "dependencies": {
+    "hosted-fixture": "file:../hosted-fixture"
+  },
+  "optionalDependencies": {
+    "encoding": "^0.1.0"
   }
 }

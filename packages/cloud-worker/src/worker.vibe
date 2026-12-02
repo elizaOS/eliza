@@ -66,7 +66,8 @@ function workerWithRoutes<E extends CloudBindings>({ mode, graceGoogle }: { read
         }
         if (cached && ownsComputePath(request.method, path)) return afterResponse((sent) => serveFromTable(request, env, providerFetch, execution, "compute", sent))
         if (cached && path === CLEF_DECISIONS_PATH) {
-          return afterResponse((sent) => workerOnlyRequest(request, env, ports, undefined, async () => cachedClefRequest(request, env, await runPromise(computeRuntime(env, keepWorking(execution), sent)))))
+          const retain = keepWorking(execution)
+          return afterResponse((sent) => workerOnlyRequest(request, env, ports, undefined, async () => cachedClefRequest(request, env, await runPromise(computeRuntime(env, retain, sent)), retain)))
         }
       }
       const answer = answerOf(request.method, path, ownsWorkerOnly(path, ports), google !== undefined)

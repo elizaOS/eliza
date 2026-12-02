@@ -103,6 +103,7 @@ export interface RunRow {
   readonly waitDigest?: string
   readonly signals?: readonly { readonly name: string; readonly payload: unknown; readonly receivedAt: string; readonly receivedBy: string }[]
   readonly budget?: RunBudget
+  readonly providerUsageOverage?: { readonly modelCall: number; readonly promptTokens: number; readonly completionTokens: number; readonly estimatedCostMicros: number }
   readonly compactedSteps?: number
 }
 export interface EarlierImportReceipt {

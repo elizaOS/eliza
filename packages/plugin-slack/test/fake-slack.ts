@@ -41,12 +41,14 @@ export interface FakeSlack {
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
   failNext(method: string, errors: readonly string[]): void;
+  refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
-  holdNextRevocation(): { readonly started: Promise<void>; finish(): void };
+  holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
   revoked(token: string): boolean;
   expireAccess(): void;
   revokeAll(): void;
   refuseMailbox(refusing: boolean): void;
+  readElsewhere(channel: string, ts: string): void;
   close(): void;
 }
 
@@ -101,12 +103,13 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const grants = new Map<string, Grant>();
   const codes = new Map<string, { challenge: string; redirectUri: string }>();
   const revoked = new Set<string>();
-  let pendingRevocation: { readonly started: () => void; readonly finished: Promise<void> } | undefined;
+  const heldReplies = new Map<string, { readonly channel?: string; readonly started: () => void; readonly finished: Promise<void> }>();
   const expired = new Set<string>();
   const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
   const lose = new Set<string>();
   const limit = new Set<string>();
   const failing = new Map<string, string[]>();
+  const refusedIn = new Map<string, string>();
   let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
   let mailboxRefusing = false;
@@ -120,6 +123,13 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     grants.set(grant.access, grant);
     grants.set(grant.refresh, grant);
     return grant;
+  };
+  const waitForReply = async (method: string, channel?: string) => {
+    const held = heldReplies.get(method);
+    if (held === undefined || (held.channel !== undefined && held.channel !== channel)) return;
+    heldReplies.delete(method);
+    held.started();
+    await held.finished;
   };
   const lifetime = () => grantSeconds === undefined ? {} : { expires_in: grantSeconds };
   const find = (id: string) => state.find((channel) => channel.id === id);
@@ -157,6 +167,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
         codes.delete(fields.code ?? "");
         const verified = asked !== undefined && createHash("sha256").update(fields.code_verifier ?? "").digest("base64url") === asked.challenge && asked.redirectUri === fields.redirect_uri;
         if (!verified || fields.client_secret !== undefined) return reply(response, { ok: false, error: "invalid_code" });
+        await waitForReply(method);
         const grant = mint(owner);
         return reply(response, { ok: true, app_id: "A1", team: { id: "T1", name: "Acme" }, authed_user: { id: owner, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, ...lifetime() } });
       }
@@ -164,6 +175,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       const grant = grants.get(bearer);
       if (url.pathname === "/api/slack/events/read") {
         if (mailboxRefusing || grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: "invalid_auth" }, 401);
+        await waitForReply(method);
         const events = mailbox.splice(0, 5).map((event) => ({ event }));
         return reply(response, { cursor: minted + events.length, events });
       }
@@ -171,6 +183,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
       const failure = failing.get(method)?.shift();
       if (failure !== undefined) return reply(response, { ok: false, error: failure });
+      const refusal = refusedIn.get(`${method} ${fields.channel}`);
+      if (refusal !== undefined) return reply(response, { ok: false, error: refusal });
       const user = grant.user;
       const channel = find(fields.channel ?? "");
       const member = channel !== undefined && channel.members.includes(user);
@@ -182,12 +196,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       switch (method) {
         case "auth.test": return answer({ team_id: "T1", user_id: user, team: "Acme", user: "ana" });
         case "auth.revoke": {
-          const held = pendingRevocation;
-          pendingRevocation = undefined;
-          if (held !== undefined) {
-            held.started();
-            await held.finished;
-          }
+          await waitForReply(method);
           revoked.add(bearer);
           return answer({ revoked: true });
         }
@@ -198,6 +207,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           const oldest = fields.oldest ?? "0";
           const top = channel.messages.filter((message) => (message.thread_ts === undefined || message.thread_ts === message.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(b.ts, a.ts));
           const size = Number(fields.limit ?? "100");
+          await waitForReply(method, fields.channel);
           return answer({ messages: top.slice(0, size), has_more: top.length > size });
         }
         case "conversations.replies": {
@@ -270,17 +280,26 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
+    refuseIn: (method, channel, error) => {
+      if (error === undefined) refusedIn.delete(`${method} ${channel}`);
+      else refusedIn.set(`${method} ${channel}`, error);
+    },
     expireGrantsIn: (seconds) => { grantSeconds = seconds; },
-    holdNextRevocation: () => {
+    holdNextReplyOf: (method, channel) => {
       const started = Promise.withResolvers<void>();
       const finished = Promise.withResolvers<void>();
-      pendingRevocation = { started: started.resolve, finished: finished.promise };
+      heldReplies.set(method, { ...(channel === undefined ? {} : { channel }), started: started.resolve, finished: finished.promise });
       return { started: started.promise, finish: () => finished.resolve() };
     },
     revoked: (token) => revoked.has(token),
     expireAccess: () => { for (const [token, grant] of grants) if (token === grant.access) expired.add(token); },
     revokeAll: () => { for (const token of grants.keys()) revoked.add(token); },
     refuseMailbox: (refusing) => { mailboxRefusing = refusing; },
+    readElsewhere: (channel, ts) => {
+      const target = find(channel);
+      if (target === undefined) throw new Error(`no channel ${channel}`);
+      target.lastRead[owner] = ts;
+    },
     close: () => { server.close(); },
   };
 }

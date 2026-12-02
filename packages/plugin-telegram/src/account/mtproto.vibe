@@ -14,7 +14,7 @@ module mtproto {
   import { TelegramClient } from "@mtcute/core/client.js"
   import { BaseCryptoProvider, LogManager, type IAesCtr, type ICryptoProvider, type IEncryptionScheme } from "@mtcute/core/utils.js"
   import type { ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
-  import { troubleOf, type CatchUp, type DialogQuery, type IncomingUpdate, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./api.vibe"
+  import { troubleOf, type CatchUp, type DialogQuery, type IncomingUpdate, type ObserveSendReceipt, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./api.vibe"
 
   class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
     randomFill(buf: Uint8Array): void { randomFillSync(buf) }
@@ -61,7 +61,6 @@ module mtproto {
 
   const rpcTimeout = 30_000
   const scanLimit = 200
-  const clockSlack = 60
   const keptPeerLimit = 5000
 
   const loginRequests = new Set<string>(["auth.sendCode", "auth.resendCode", "auth.signIn", "auth.checkPassword", "account.getPassword", "auth.exportLoginToken", "auth.importLoginToken"])
@@ -214,6 +213,10 @@ module mtproto {
     return peer.type === "user" ? peer.displayName : peer.title
   }
 
+  function chatTitleOf(peer: Peer): string {
+    return peer.type === "user" && peer.isSelf ? "Saved Messages" : titleOf(peer)
+  }
+
   function messageOf(raw: tl.RawMessage | tl.RawMessageService, names?: ReadonlyMap<string, string>): TelegramMessage {
     const from = raw.fromId ?? raw.peerId
     const reply = raw.replyTo?._ === "messageReplyHeader" ? raw.replyTo.replyToMsgId : undefined
@@ -234,7 +237,7 @@ module mtproto {
     const last = item.lastMessage
     const kind = kindOf(item.peer)
     return {
-      chat: keyOf(item.raw.peer), title: titleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}),
+      chat: keyOf(item.raw.peer), title: chatTitleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}),
       unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.raw.pinned === true, archived: item.isArchived,
       muteUntil: item.raw.notifySettings.muteUntil ?? defaults[kind], canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
       ...(last === null ? {} : { lastMessage: messageOf(last.raw) }),
@@ -277,6 +280,35 @@ module mtproto {
   interface ClientCache {
     folders?: Promise<readonly tl.TypeDialogFilter[]>
     defaults?: Promise<MuteDefaults>
+    stopSendReceipt?: () => void
+  }
+
+  function watchSendReceipt(client: TelegramClient, kept: ClientCache, randomId: Long, signal: AbortSignal, observe: ObserveSendReceipt): () => void {
+    kept.stopSendReceipt?.()
+    let reported = false
+    const inspect = (update: tl.TypeUpdate) => {
+      if (reported || update._ !== "updateMessageID" || !update.randomId.eq(randomId) || !Number.isSafeInteger(update.id) || update.id <= 0) return
+      reported = true
+      observe(update.id)
+    }
+    const raw = ({ update }: { update: tl.TypeUpdate }) => inspect(update)
+    const pushed = (updates: tl.TypeUpdates) => {
+      if (updates._ === "updateShort") inspect(updates.update)
+      if (updates._ === "updates" || updates._ === "updatesCombined") updates.updates.forEach(inspect)
+    }
+    const stop = () => {
+      client.onRawUpdate.remove(raw)
+      client.onServerUpdate.remove(pushed)
+      signal.removeEventListener("abort", stop)
+      if (kept.stopSendReceipt === stop) kept.stopSendReceipt = undefined
+    }
+    if (!signal.aborted) {
+      client.onRawUpdate.add(raw)
+      client.onServerUpdate.add(pushed)
+      signal.addEventListener("abort", stop, { once: true })
+      kept.stopSendReceipt = stop
+    }
+    return stop
   }
 
   function cached<A>(read: () => Promise<A>, keep: (value: Promise<A> | undefined) => void): Promise<A> {
@@ -403,18 +435,22 @@ module mtproto {
         const chats = [...new Map(page.map((m) => [keyOf(m.raw.peerId), m.chat])).entries()]
         return {
           messages: page.map((m) => messageOf(m.raw)),
-          chats: chats.map(([key, peer]) => ({ chat: key, title: titleOf(peer), kind: kindOf(peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
+          chats: chats.map(([key, peer]) => ({ chat: key, title: chatTitleOf(peer), kind: kindOf(peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
           cursor: page.length === size && page.next !== undefined && last !== undefined ? cursorOf(last.raw.peerId, last.id, rate) : "",
         }
       },
-      async send(chat, text, key, replyTo, signal) {
+      async send(chat, text, key, replyTo, signal, observeReceipt) {
+        const client = signed()
         const randomId = Long.fromBytesBE([...createHash("sha256").update(key).digest().subarray(0, 8)])
-        return messageOf((await signed().sendText(peerOf(chat), text, { ...(replyTo > 0 ? { replyTo } : {}), randomId, abortSignal: signal })).raw)
-      },
-      async findSent(chat, text, after) {
-        const page = await signed().getHistory(peerOf(chat), { limit: 20 })
-        const found = page.find((m) => m.raw.out === true && m.raw._ === "message" && m.raw.message === text && m.raw.date >= after - clockSlack)
-        return found === undefined ? undefined : messageOf(found.raw)
+        const stop = observeReceipt === undefined ? undefined : watchSendReceipt(client, cacheOf(client), randomId, signal, observeReceipt)
+        try {
+          return messageOf((await client.sendText(peerOf(chat), text, { ...(replyTo > 0 ? { replyTo } : {}), randomId, abortSignal: signal })).raw)
+        } catch (error) {
+          if (tl.RpcError.is(error) && (error.code >= 500 || error.code === -503 || error.text === "RANDOM_ID_DUPLICATE")) throw new MtTimeoutError()
+          throw error
+        } finally {
+          stop?.()
+        }
       },
       async edit(chat, message, text) {
         return messageOf((await signed().editMessage({ chatId: peerOf(chat), message, text })).raw)
@@ -578,6 +614,7 @@ module mtproto {
 
     async function retire(client: TelegramClient | undefined, keep: boolean) {
       if (client === undefined) return
+      caches.get(client)?.stopSendReceipt?.()
       const kept = keeping.get(client)
       if (kept !== undefined) kept.on = keep
       await client.destroy()

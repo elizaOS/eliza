@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import type { ScheduledTaskView, VerbRequest } from "@elizaos/agent-host"
 import type { IAgentRuntime, Memory } from "@elizaos/core"
-import { readReminders, writeReminder, type ReminderItem, type ReminderWrite, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
+import { readReminders, writeReminder, ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderWrite, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
@@ -44,14 +44,14 @@ type Row = ScheduledTaskView
 
 interface Scheduler {
   readonly tasks: Map<string, Row>
-  readonly down: { create: boolean }
+  readonly down: { create: boolean; dismiss: string }
   readonly port: ReminderTasks
 }
 
 function scheduler(): Scheduler {
   const tasks = new Map<string, Row>()
   const keys = new Map<string, string>()
-  const down = { create: false }
+  const down = { create: false, dismiss: "" }
   const statusAfter = { Complete: "Completed", Dismiss: "Dismissed", Reopen: "Scheduled", SnoozeUntil: "Scheduled" } as const
   const answer = (taskId: string, request: VerbRequest) => {
     const row = tasks.get(taskId)
@@ -91,7 +91,10 @@ function scheduler(): Scheduler {
       },
       get: async (taskId) => tasks.get(taskId),
       list: async () => [...tasks.values()],
-      applyVerb: async (taskId, request) => answer(taskId, request),
+      applyVerb: async (taskId, request) => {
+        if (taskId === down.dismiss && request.kind === "verb" && request.verb.tag === "Dismiss") throw new Error("the scheduler is busy")
+        return answer(taskId, request)
+      },
     },
   }
 }
@@ -102,9 +105,9 @@ interface Phone {
   readonly call: (method: string, path: string, body?: unknown) => Promise<{ readonly status: number; readonly body: Record<string, unknown> }>
 }
 
-function phoneOver(dir: string, port: ReminderTasks, earlierDocument?: string): Phone {
+function phoneOver(dir: string, port: ReminderTasks, earlierDocument?: string, timeZone = zone): Phone {
   const clock = { ms: start }
-  const book = remindersBook({ store: remindersStore({ stateDirectory: dir, now: () => clock.ms, ...(earlierDocument === undefined ? {} : { earlierDocument }) }), tasks: () => port, timeZone: zone })
+  const book = remindersBook({ store: remindersStore({ stateDirectory: dir, now: () => clock.ms, ...(earlierDocument === undefined ? {} : { earlierDocument }) }), tasks: () => port, timeZone })
   const routes = remindersRoutes(book)
   const call = async (method: string, path: string, body?: unknown) => {
     const [pathname = "", search = ""] = path.split("?")
@@ -205,9 +208,70 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     tasks: 2,
     saved: ["Buy milk", "Water the plants"],
   }))
+  const cascade = try tryPromise(async () => {
+    const cascadeList = await phone.call("POST", "/api/reminders/lists", { name: "Work" })
+    const cascadeId = (cascadeList.body.list as { readonly id: string }).id
+    const first = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Send the draft", listId: cascadeId, dueDate: "2026-12-02", dueMinute: 9 * 60, alertMinutes: 0 }))
+    const second = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Call the editor", listId: cascadeId, dueDate: "2026-12-02", dueMinute: 10 * 60, alertMinutes: 0 }))
+    scheduled.down.dismiss = second.agentTaskId ?? ""
+    scheduled.down.create = true
+    const refused = await phone.call("DELETE", "/api/reminders/lists/" + cascadeId + "?mode=cascade")
+    scheduled.down.create = false
+    const restored = await phoneOver(dir, scheduled.port).call("GET", "/api/reminders")
+    const snapshot = restored.body as unknown as RemindersSnapshot
+    const recovered = snapshot.items.find((entry) => entry.id === first.id)
+    return {
+      refused: refused.status,
+      listKept: snapshot.lists.some((entry) => entry.id === cascadeId),
+      first: {
+        listKept: recovered?.listId === cascadeId, title: recovered?.title, newTask: recovered?.agentTaskId !== first.agentTaskId,
+        oldTaskStatus: scheduled.tasks.get(first.agentTaskId ?? "")?.status,
+        newTaskStatus: scheduled.tasks.get(recovered?.agentTaskId ?? "")?.status,
+        trigger: scheduled.tasks.get(recovered?.agentTaskId ?? "")?.trigger,
+      },
+      second: {
+        taskKept: snapshot.items.find((entry) => entry.id === second.id)?.agentTaskId === second.agentTaskId,
+        status: scheduled.tasks.get(second.agentTaskId ?? "")?.status,
+      },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(cascade, {
+    refused: 409, listKept: true,
+    first: { listKept: true, title: "Send the draft", newTask: true, oldTaskStatus: "Dismissed", newTaskStatus: "Scheduled", trigger: { kind: "once", atIso: "2026-12-02T14:00:00.000Z" } },
+    second: { taskKept: true, status: "Scheduled" },
+  }))
 })
 
-it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without one, and the summary names what is due (spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\"; spec/reminders/lists.md, \"A smart view holds the open reminders it names, and Completed holds only the completed ones\")", () => effect {
+it.effect("A reminder keeps one task when its due time moves from a skipped hour to a repeated hour (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port, undefined, "Europe/Berlin")
+  phone.clock.ms = Date.parse("2026-03-28T12:00:00.000Z")
+  const seen = try tryPromise(async () => {
+    const created = await phone.call("POST", "/api/reminders/items", { title: "Water the plants", dueDate: "2026-03-29", dueMinute: 150, alertMinutes: 0 })
+    const item = itemOf(created)
+    const before = scheduled.tasks.get(item.agentTaskId ?? "")?.trigger
+    const moved = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { dueDate: "2026-10-25", expectedRevision: item.revision })
+    const reopened = phoneOver(dir, scheduled.port, undefined, "Europe/Berlin")
+    reopened.clock.ms = phone.clock.ms
+    const reread = await runPromise(Effect.provideService(readReminders(), HttpClient.HttpClient, agentClient(reopened)))
+    const saved = reread.items.find((entry) => entry.id === item.id)
+    return {
+      created: { status: created.status, task: item.agentTaskId, trigger: before },
+      moved: { status: moved.status, trigger: scheduled.tasks.get(item.agentTaskId ?? "")?.trigger },
+      saved: { dueDate: saved?.dueDate, dueMinute: saved?.dueMinute, task: saved?.agentTaskId },
+      tasks: scheduled.tasks.size,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen, {
+    created: { status: 201, task: "task-1", trigger: { kind: "once", atIso: "2026-03-29T01:30:00.000Z" } },
+    moved: { status: 200, trigger: { kind: "once", atIso: "2026-10-25T01:30:00.000Z" } },
+    saved: { dueDate: "2026-10-25", dueMinute: 150, task: "task-1" },
+    tasks: 1,
+  }))
+})
+
+it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without one, and the summary names what is due (spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\"; spec/reminders/lists.md, \"A smart view holds the open reminders it names, and Completed holds only the completed ones\"; spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
   const dir = scratch()
   const scheduled = scheduler()
   const phone = phoneOver(dir, scheduled.port)
@@ -221,12 +285,14 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
     const deleted = await run({ op: "delete", title: "Read a book" })
     const item = (made.data as { readonly item: ReminderItem }).item
     const summary = await provider.get(runtime, message(item.id), { values: {}, data: {}, text: "" })
+    const inherited = await run({ op: "create", title: "Pick a day", due: "constructor" })
     return {
       made: { success: made.success, receipts: made.effectReceipts?.map((receipt) => receipt.operation), task: scheduled.tasks.get(item.agentTaskId ?? "")?.trigger },
       undated: (undated.data as { readonly item: ReminderItem }).item.agentTaskId,
       listed: { success: listed.success, receipts: listed.effectReceipts, titles: ((listed.data as { readonly items: readonly ReminderItem[] }).items).map((entry) => entry.title) },
       deleted: { success: deleted.success, receipts: deleted.effectReceipts?.map((receipt) => receipt.operation) },
       summary: { values: summary.values, selected: summary.text?.includes(`Selected reminder: [${item.id}] Call the dentist due 2026-11-30 8:00 AM (${zone}; overdue)`) },
+      inherited: { success: inherited.success, receipts: inherited.effectReceipts },
     }
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
@@ -235,6 +301,7 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
     listed: { success: true, receipts: undefined, titles: ["Call the dentist"] },
     deleted: { success: true, receipts: ["reminders.delete"] },
     summary: { values: { openCount: 1, overdueCount: 1, dueTodayCount: 0, flaggedCount: 0, listCount: 1 }, selected: true },
+    inherited: { success: false, receipts: undefined },
   }))
 })
 
@@ -367,5 +434,125 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
     afterDismiss: ["Take vitamins", "Water plants"],
     rent: "scheduled_task_not_made", unscheduled: { success: false, text: true },
     backfilled: { rent: { kind: "once", atIso: "2026-12-05T14:00:00.000Z" }, flights: { kind: "once", atIso: "2026-12-04T15:00:00.000Z" } },
+  }))
+})
+
+it.effect("An invalid written due time leaves reminders and their scheduled tasks untouched (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const dueDate = "2026-12-04"
+  const items = "/api/reminders/items"
+  const results = try tryPromise(async () => {
+    const create = (title: string, dueTime: string) => run({ op: "create", title, dueDate, dueTime })
+    await create("Midnight check", "12:30am")
+    await create("Noon check", "12:15pm")
+    await create("Evening check", "23:45")
+    const listed = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items)
+    const prior = listed.find((item) => item.title === "Midnight check")
+    if (prior === undefined) throw new Error("Missing midnight reminder")
+    const valid = listed.map((item) => [item.title, item.dueMinute, scheduled.tasks.get(item.agentTaskId ?? "")?.trigger])
+    const before = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const zeroAm = await create("Zero am", "0am")
+    const thirteenAm = await create("Thirteen am", "13am")
+    const thirteenPm = await create("Thirteen pm", "13pm")
+    const routeCreate = await phone.call("POST", items, { title: "Invalid clock", dueDate, time: "24:01", alertMinutes: 0 })
+    const routeEdit = await phone.call("PATCH", `${items}/${prior.id}`, { title: "Changed from the phone", dueDate, dueTime: "13pm", expectedRevision: prior.revision })
+    const chatEdit = await run({ op: "update", id: prior.id, newTitle: "Changed from chat", dueDate, dueTime: "00pm" })
+    const after = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const dateOnly = await run({ op: "create", title: "Date only", dueDate })
+    const dateOnlyRows = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items)
+    const dateOnlyItem = dateOnlyRows.find((item) => item.title === "Date only")
+    const dateOnlyTask = scheduled.tasks.get(dateOnlyItem?.agentTaskId ?? "")?.trigger
+    const cleared = await phone.call("PATCH", `${items}/${prior.id}`, { dueMinute: null, expectedRevision: prior.revision })
+    const clearItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(cleared.body.item))
+    return {
+      valid,
+      chat: [zeroAm?.success, thirteenAm?.success, thirteenPm?.success, chatEdit?.success],
+      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error]],
+      kept: JSON.stringify(after) === JSON.stringify(before),
+      dateOnly: [dateOnly?.success, dateOnlyItem?.dueMinute, dateOnlyTask],
+      cleared: [cleared.status, clearItem?.dueMinute, clearItem?.agentTaskId === prior.agentTaskId, scheduled.tasks.get(prior.agentTaskId ?? "")?.trigger],
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    valid: [
+      ["Midnight check", 30, { kind: "once", atIso: "2026-12-04T05:30:00.000Z" }],
+      ["Noon check", 12 * 60 + 15, { kind: "once", atIso: "2026-12-04T17:15:00.000Z" }],
+      ["Evening check", 23 * 60 + 45, { kind: "once", atIso: "2026-12-05T04:45:00.000Z" }],
+    ],
+    chat: [false, false, false, false],
+    api: [[400, "invalid_reminder_due_time"], [400, "invalid_reminder_due_time"]],
+    kept: true,
+    dateOnly: [true, null, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
+    cleared: [200, null, true, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
+  }))
+})
+
+it.effect("An impossible civil due date is refused instead of rolling into the next month (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () =>
+  effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const dueTime = "9am"
+  const impossible = "2026-02-30"
+  const items = "/api/reminders/items"
+  const results = try tryPromise(async () => {
+    await run({ op: "create", title: "Leap day", dueDate: "2028-02-29", dueTime })
+    const leap = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items).find((item) => item.title === "Leap day")
+    if (leap === undefined) throw new Error("Missing leap day reminder")
+    const beforeInvalid = JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const routeEdit = await phone.call("PATCH", `${items}/${leap.id}`, { title: "Changed from the phone", dueDate: impossible, dueTime, expectedRevision: leap.revision })
+    const chatEdit = await run({ op: "update", id: leap.id, newTitle: "Changed from chat", dueDate: impossible, dueTime })
+    const routeCreate = await phone.call("POST", items, { title: "Invalid calendar", dueDate: impossible, time: dueTime, alertMinutes: 0 })
+    const february30 = await run({ op: "create", title: "Thirty", dueDate: impossible, dueTime })
+    const february29 = await run({ op: "create", title: "Not a leap year", dueDate: "2026-02-29", dueTime })
+    const april31 = await run({ op: "create", title: "Thirty-one", dueDate: "2026-04-31", dueTime })
+    const loose = await run({ op: "create", title: "Loose rollover", dueDate: "2026-2-30", dueTime })
+    const expanded = await run({ op: "create", title: "Expanded rollover", dueDate: "+002026-02-30T09:00:00Z", dueTime })
+    const numericRoute = await phone.call("POST", items, { title: "Slash rollover", due: "02/30/2026", time: dueTime, alertMinutes: 0 })
+    const february30Name = await run({ op: "create", title: "Thirty, named", dueDate: "Feb 30, 2026", dueTime })
+    const february29Name = await run({ op: "create", title: "Not a leap year, named", dueDate: "Feb 29, 2026", dueTime })
+    const april31Name = await run({ op: "create", title: "Thirty-one, named", dueDate: "April 31, 2026", dueTime })
+    const dayFirstName = await run({ op: "create", title: "Thirty, day first", dueDate: "30 Feb 2026", dueTime })
+    const overNamed = await run({ op: "create", title: "Above month", dueDate: "Feb 32, 2026", dueTime })
+    const zeroNamed = await run({ op: "create", title: "Zero day", dueDate: "May 0, 2026", dueTime })
+    const unreadable = await run({ op: "create", title: "Unreadable", dueDate: "not-a-date", dueTime })
+    const routeCreateName = await phone.call("POST", items, { title: "Invalid calendar, named", dueDate: "Feb 30, 2026", time: dueTime, alertMinutes: 0 })
+    const routeEditName = await phone.call("PATCH", `${items}/${leap.id}`, { title: "Changed from the phone", dueDate: "February 31, 2026", dueTime, expectedRevision: leap.revision })
+    const routeCreateUnreadable = await phone.call("POST", items, { title: "Unreadable route", dueDate: "not-a-date", time: dueTime, alertMinutes: 0 })
+    const routeEditUnreadable = await phone.call("PATCH", `${items}/${leap.id}`, { title: "Changed from the phone", dueDate: "not-a-date", dueTime, expectedRevision: leap.revision })
+    const invalidKept = beforeInvalid === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const completed = await phone.call("POST", `${items}/${leap.id}/complete`, {})
+    const before = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const routeReopen = await phone.call("POST", `${items}/${leap.id}/reopen`, { dueDate: impossible, dueTime, expectedRevision: itemOf(completed).revision })
+    const after = [savedDocument(dir), [...scheduled.tasks.values()]]
+    const rolled = await run({ op: "create", title: "Rolled", dueDate: "2026-03-02", dueTime })
+    const february28Name = await run({ op: "create", title: "Last valid February day", dueDate: "Feb 28, 2026", dueTime })
+    const leapName = await run({ op: "create", title: "Leap day, named", dueDate: "Feb 29, 2028", dueTime })
+    const reopened = await phone.call("POST", `${items}/${leap.id}/reopen`, { dueDate: "2028-02-29", dueTime, expectedRevision: itemOf(completed).revision })
+    const reopenedItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reopened.body.item))
+    const early = await phone.call("POST", items, { title: "Crosses into supported civil year", dueDate: "1969-12-31T23:30:00-07:00", dueTime, alertMinutes: 0 })
+    const offset = await phone.call("POST", items, { title: "Offset day", dueDate: "2026-12-05t00:30:00+0200", dueTime, alertMinutes: 0 })
+    const legacy = await phone.call("POST", items, { title: "Legacy day", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
+    const due = (reply: Awaited<ReturnType<typeof phone.call>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reply.body.item))?.dueDate
+    return {
+      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success, february30Name?.success, february29Name?.success, april31Name?.success, dayFirstName?.success, overNamed?.success, zeroNamed?.success, unreadable?.success],
+      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error], [numericRoute.status, numericRoute.body.error], [routeCreateName.status, routeCreateName.body.error], [routeEditName.status, routeEditName.body.error], [routeCreateUnreadable.status, routeCreateUnreadable.body.error], [routeEditUnreadable.status, routeEditUnreadable.body.error]],
+      kept: [invalidKept, JSON.stringify(after) === JSON.stringify(before)],
+      valid: [rolled?.success, february28Name?.success, leapName?.success, reopened.status, reopenedItem?.dueDate ?? null, reopenedItem?.dueMinute ?? null],
+      instants: [[early.status, due(early)], [offset.status, due(offset)], [legacy.status, due(legacy)]],
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    chat: [false, false, false, false, false, false, false, false, false, false, false, false, false],
+    api: [[400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"]],
+    kept: [true, true],
+    valid: [true, true, true, 200, "2028-02-29", 9 * 60],
+    instants: [[201, "1970-01-01"], [201, "2026-12-04"], [201, "2026-12-04"]],
   }))
 })

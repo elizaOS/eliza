@@ -31,7 +31,6 @@ export default {
     "packages/cloud/src/client/relay-frames.ts": ["exports"],
     "packages/plugin-assistant/src/host.vibe": ["exports"],
     "packages/plugin-clock/src/adopt.vibe": ["exports"],
-    "packages/agent-host/test/support/product-plugin/entry.ts": ["unlisted"],
     "packages/plugin-agent-orchestrator/src/index.vibe": ["duplicates"],
     "packages/plugin-anthropic/src/index.vibe": ["duplicates"],
     "packages/plugin-coding-tools/src/index.vibe": ["duplicates"],
@@ -201,20 +200,30 @@ export default {
         "@effect/platform-node-shared"
       ]
     },
+    "packages/agent-host/test/support/product-plugin": {
+      "entry": ["entry.ts"]
+    },
+    "packages/agent-host/test/support/hosted-fixture": {},
     "packages/plugin-assistant": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
+    "packages/plugin-browser-client": {
+      "entry": ["gen/browser__screen{,__address,__library,__reading,__share}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
     "packages/plugin-calendar-client": {
-      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+      "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-inbox-client": {
-      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+      "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-workflow-client": {
+      "entry": ["gen/workflow__screen{,__list,__runs,__approvals,__sheet,__builder,__generate,__automations,__clock}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-telegram-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-maps-client": {
-      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+      "entry": ["gen/maps__screen{,__credits}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-network": {
       "ignoreDependencies": ["@mockoon/cli"]
@@ -248,6 +257,7 @@ export default {
     },
     "packages/os-bridges": {
       "entry": [
+        "gen/os__launcherUpdate{,__page}.react.ts",
         "test/**/*.test.{ts,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"
       ],

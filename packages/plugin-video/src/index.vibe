@@ -5,13 +5,14 @@ import { Machine, mediaReadAllowed, compactVideoDateValid, machine, requestedDow
 
 module node {
   import { execFile } from "node:child_process"
-  import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+  import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
 
   const run = promisify(execFile)
+  const convertedAudioMaxBytes = 24 * 1024 * 1024
 
   /** @throws {never} */
   export function approvedVideoSource(raw: string): URL | undefined {
@@ -31,15 +32,16 @@ module node {
     return Uint8Array.from((await fetchRemoteMedia({ url, maxBytes: limit, signal })).buffer)
   }
 
-  export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
+  export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array | undefined> {
     const directory = await mkdtemp(join(tmpdir(), "eliza-video-"))
     try {
       const source = join(directory, "source")
       const output = join(directory, "transcription.wav")
       await writeFile(source, bytes)
-      await run("ffmpeg", ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", "25165824", output], {
+      await run("ffmpeg", ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(convertedAudioMaxBytes + 1), output], {
         maxBuffer: 1048576, signal, timeout: 120000,
       })
+      if ((await stat(output)).size > convertedAudioMaxBytes) return undefined
       return Uint8Array.from(await readFile(output))
     } finally {
       await rm(directory, { recursive: true, force: true })
@@ -66,6 +68,8 @@ const videoMetadata = Schema.Struct({
 const autoCaptions = Schema.Struct({
   events: Schema.Array(Schema.Struct({ segs: Schema.optionalKey(Schema.Array(Schema.Struct({ utf8: Schema.optionalKey(Schema.String) }))) })),
 })
+schema OfferedFormats { formats: readonly Schema.Unknown[] }
+schema AudioFormat { url: string; protocol: "https"; vcodec: "none"; acodec: string }
 
 function captionUrl(offered: readonly { readonly url: string; readonly ext?: string }[], type?: string): string {
   return offered.find((entry) => entry.url !== "" && entry.ext === type)?.url ?? ""
@@ -81,19 +85,36 @@ export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCapt
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
 }
 
-function youtubePage(url: URL): boolean {
+function supportedVideoPage(url: URL): boolean {
   return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
 }
 
-export effect function probeVideo(source: string) {
-  const url = approvedVideoSource(source)
-  if (url === undefined || !youtubePage(url)) throw new VideoFailure({ reason: "Select a supported HTTPS video site." })
+function directAudio(raw: unknown): URL | undefined {
+  const offered = Schema.decodeUnknownOption(OfferedFormats)(raw)
+  if (Option.isNone(offered)) return undefined
+  for (const candidate of offered.value.formats.toReversed()) {
+    const format = Schema.decodeUnknownOption(AudioFormat)(candidate)
+    if (Option.isSome(format) && format.value.acodec !== "none" && format.value.acodec !== "") {
+      const url = approvedVideoSource(format.value.url)
+      if (url !== undefined) return url
+    }
+  }
+  return undefined
+}
+
+effect function inspectVideoPage(url: URL) {
   const raw = try tryPromise({ try: (signal) => inspect(url, signal), catch: (cause) => new VideoFailure({ reason: "Video site metadata could not be read.", cause }) })
   const info = try Schema.decodeUnknownEffect(videoMetadata)(raw)
   const date = info.upload_date
   const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
     ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : undefined
-  return { ...info, uploaded }
+  return { metadata: { ...info, uploaded }, audio: directAudio(raw) }
+}
+
+export effect function probeVideo(source: string) {
+  const url = approvedVideoSource(source)
+  if (url === undefined || !supportedVideoPage(url)) throw new VideoFailure({ reason: "Select a supported HTTPS video site." })
+  return (try inspectVideoPage(url)).metadata
 }
 
 effect function readVideo(source: string, kind: VideoInputKind) {
@@ -101,7 +122,7 @@ effect function readVideo(source: string, kind: VideoInputKind) {
   if (url === undefined) throw new VideoFailure({ reason: "A media source must be an HTTPS URL." })
   const bytes = try tryPromise({
     try: (signal) => remoteMedia(url.href, requestedDownloadLimit(kind), signal),
-    catch: (cause) => new VideoFailure({ reason: "Video media could not be downloaded.", cause }),
+    catch: (cause) => new VideoFailure({ reason: "Video media could not be downloaded.", ...(kind === "VideoPage" ? {} : { cause }) }),
   })
   if (!mediaReadAllowed({ sourceRef: url.href, kind, sourceAllowed: true }, bytes.byteLength)) throw new VideoFailure({ reason: "Video media exceeds its byte budget." })
   return bytes
@@ -120,6 +141,18 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
   return text.split(/\r?\n/).filter((line) => line.trim() !== "" && !/^\d+$/.test(line.trim()) && !line.includes("-->") && line.trim() !== "WEBVTT").join(" ")
 }
 
+effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {
+  const audio = try tryPromise({
+    try: (signal) => audioFromVideo(bytes, signal),
+    catch: (cause) => new VideoFailure({ reason: "The media audio could not be converted.", cause }),
+  })
+  if (audio === undefined) throw new VideoFailure({ reason: "The converted audio exceeds its byte budget." })
+  return try tryPromise({
+    try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio, audioUrl: "", mimeType: "audio/wav", signal }),
+    catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),
+  })
+}
+
 export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
   const url = approvedVideoSource(source)
   if (url === undefined) throw new VideoFailure({ reason: "A video URL must use HTTPS." })
@@ -127,20 +160,15 @@ export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
     const run = try Machine
     try run.send({ type: "beginVideo", sourceRef: url.href, job: "BuildTranscript", formatName: "text", sourceAllowed: true })
     let text: string
-    if (youtubePage(url)) {
-      const metadata = try probeVideo(url.href)
+    if (supportedVideoPage(url)) {
+      const { metadata, audio } = try inspectVideoPage(url)
       text = (extractCaption(metadata)) catch () => ""
-      if (text === "") throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
+      if (text === "") {
+        if (audio === undefined) throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
+        text = try transcribeMedia(runtime, try readVideo(audio.href, "VideoPage"))
+      }
     } else {
-      const video = try readVideo(source, "DirectVideo")
-      const audio = try tryPromise({
-        try: (signal) => audioFromVideo(video, signal),
-        catch: (cause) => new VideoFailure({ reason: "The media audio could not be converted.", cause }),
-      })
-      text = try tryPromise({
-        try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio: audio, audioUrl: "", mimeType: "audio/wav", signal }),
-        catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),
-      })
+      text = try transcribeMedia(runtime, try readVideo(source, "DirectVideo"))
     }
     if (text.trim() === "") throw new VideoFailure({ reason: "The video returned no transcription." })
     try run.send({ type: "publishVideo", sourceRef: url.href, job: "BuildTranscript", formatName: "text", artifactRef: "transcript", verified: true })
@@ -150,7 +178,7 @@ export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
 
 export class VideoService extends Service {
   static override serviceType = ServiceType.VIDEO
-  override capabilityDescription = "Read video metadata and extract captions or transcribe direct video audio."
+  override capabilityDescription = "Read video metadata and extract captions or transcribe video audio."
 
   static override start(runtime: IAgentRuntime): Promise<VideoService> {
     return Promise.resolve(new VideoService(runtime))

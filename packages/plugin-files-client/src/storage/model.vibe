@@ -11,20 +11,7 @@ export type StorageEntry = {
   readonly modified: number
   readonly children?: number
 }
-export type TrashEntry = {
-  readonly id: string
-  readonly name: string
-  readonly origin: string
-  readonly directory: boolean
-  readonly mimeType: string
-  readonly size: number
-  readonly deletedAt: number
-  readonly unreadable?: undefined
-} | {
-  readonly id: string
-  readonly name: string
-  readonly unreadable: true
-}
+export type { TrashEntry } from "@elizaos/os-bridges"
 export type StorageVolume = {
   readonly id: string
   readonly name: string

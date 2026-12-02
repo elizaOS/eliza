@@ -3,7 +3,7 @@ import { alignedStart, eventBlocks, nextSearchStart, quarterHour, slotOffered } 
 import type { TimeWindow } from "../../gen/calendar__availability.effect.vibe"
 import { addDaysToLocalDate, buildUtcDateFromLocalParts, getZonedDateParts, startOfCivilDay, type LocalDate, type CalendarEvent } from "@elizaos/plugin-calendar-client"
 
-const dayMs = 86_400_000
+export const dayMs = 86_400_000
 
 export function hourOfDay(instant: number, timeZone: string, hour: number): number | undefined {
   const day = getZonedDateParts(new Date(instant), timeZone)
@@ -26,11 +26,7 @@ function civilDate(instant: string): LocalDate | undefined {
   return Number.isFinite(at.getTime()) ? { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate() } : undefined
 }
 
-function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefined {
-  const start = Date.parse(event.startAt)
-  const end = Date.parse(event.endAt)
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
-  if (!event.isAllDay) return { begin: start, finish: end }
+export function allDayDates(event: CalendarEvent, start: number, end: number): { readonly first: LocalDate; readonly until: LocalDate } | undefined {
   const sourceZone = event.timezone
   const localStart = sourceZone === null ? undefined : getZonedDateParts(new Date(start), sourceZone)
   const localEnd = sourceZone === null ? undefined : getZonedDateParts(new Date(end), sourceZone)
@@ -39,10 +35,20 @@ function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefine
   const first = localMidnights ? localStart : civilDate(event.startAt)
   const last = localMidnights ? localEnd : civilDate(event.endAt)
   if (first === undefined || last === undefined) return undefined
-  const begin = startOfCivilDay(first, timeZone)
-  const exclusiveEnd = end <= start ? addDaysToLocalDate(first, 1)
+  const until = end <= start ? addDaysToLocalDate(first, 1)
     : localMidnights || end % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
-  const finish = startOfCivilDay(exclusiveEnd, timeZone)
+  return { first, until }
+}
+
+function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefined {
+  const start = Date.parse(event.startAt)
+  const end = Date.parse(event.endAt)
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
+  if (!event.isAllDay) return { begin: start, finish: end }
+  const dates = allDayDates(event, start, end)
+  if (dates === undefined) return undefined
+  const begin = startOfCivilDay(dates.first, timeZone)
+  const finish = startOfCivilDay(dates.until, timeZone)
   return begin === undefined || finish === undefined ? undefined : { begin, finish }
 }
 

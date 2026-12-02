@@ -1,0 +1,62 @@
+// spec/os/update/updater.md, "An owner decision can recover a withdrawn applied candidate or finish a superseded one"
+
+export error AppliedCandidateChallengeRefused { reason: string }
+
+interface CandidateIdentity {
+  readonly product: string
+  readonly device: string
+  readonly deviceId: string
+  readonly boot: string
+  readonly sourceFingerprint: string
+  readonly targetFingerprint: string
+  readonly appliedSha256: string
+  readonly appliedTimestamp: number
+  readonly expiresAt: number
+}
+
+export type AppliedCandidateChallenge = CandidateIdentity & (
+  { readonly action: "finish-superseded"; readonly successor: { readonly fingerprint: string; readonly sha256: string; readonly timestamp: number } }
+  | { readonly action: "recover-withdrawn"; readonly successor?: never })
+
+const name = /^[A-Za-z0-9._-]{1,128}$/
+const fingerprint = /^[A-Za-z0-9._/+:-]{1,512}$/
+const digest = /^[0-9a-f]{64}$/
+const integer = /^(0|[1-9][0-9]{0,15})$/
+const validSeconds = 3600
+const clockSkewSeconds = 300
+
+export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSeconds: number): AppliedCandidateChallenge!AppliedCandidateChallengeRefused {
+  if (bytes.length === 0 || bytes.length > 2048 || bytes.some((byte) => byte !== 10 && (byte < 32 || byte > 126))) {
+    throw new AppliedCandidateChallengeRefused({ reason: "The applied-candidate request is not a bounded ASCII transcript" })
+  }
+  const fields = new TextDecoder().decode(bytes).split("\n")
+  const [domain, action, product = "", device = "", deviceId = "", boot = "", sourceFingerprint = "", targetFingerprint = "",
+    appliedSha256 = "", appliedRaw = "", engine, offeredFingerprint = "", offeredDigest = "", offeredRaw = "",
+    nonce = "", expiresRaw = "", end] = fields
+  const appliedTimestamp = Number(appliedRaw)
+  const expiresAt = Number(expiresRaw)
+  if (fields.length !== 17 || end !== "" || domain !== "eliza-os-applied-candidate-resolution/v1"
+      || (action !== "finish-superseded" && action !== "recover-withdrawn") || !name.test(product) || !name.test(device)
+      || !/^[0-9a-f]{16}$/.test(deviceId) || !/^boot-[1-9][0-9]{0,9}$/.test(boot)
+      || !fingerprint.test(sourceFingerprint) || !fingerprint.test(targetFingerprint) || sourceFingerprint === targetFingerprint
+      || !digest.test(appliedSha256) || !digest.test(nonce) || engine !== "UPDATED_NEED_REBOOT"
+      || !integer.test(appliedRaw) || !Number.isSafeInteger(appliedTimestamp)
+      || !integer.test(expiresRaw) || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(nowSeconds)
+      || nowSeconds <= 0 || expiresAt < nowSeconds || expiresAt - nowSeconds > validSeconds + clockSkewSeconds) {
+    throw new AppliedCandidateChallengeRefused({ reason: "The applied-candidate request is malformed or expired" })
+  }
+  const identity: CandidateIdentity = { product, device, deviceId, boot, sourceFingerprint, targetFingerprint, appliedSha256, appliedTimestamp, expiresAt }
+  if (action === "recover-withdrawn") {
+    if (offeredFingerprint !== "-" || offeredDigest !== "-" || offeredRaw !== "0") {
+      throw new AppliedCandidateChallengeRefused({ reason: "A withdrawal request may not name a successor" })
+    }
+    return { ...identity, action }
+  }
+  const timestamp = Number(offeredRaw)
+  if (!fingerprint.test(offeredFingerprint) || offeredFingerprint === targetFingerprint || offeredFingerprint === sourceFingerprint
+      || !digest.test(offeredDigest) || offeredDigest === appliedSha256 || !integer.test(offeredRaw)
+      || !Number.isSafeInteger(timestamp) || timestamp <= appliedTimestamp) {
+    throw new AppliedCandidateChallengeRefused({ reason: "A finish request must name a distinct and strictly newer successor" })
+  }
+  return { ...identity, action, successor: { fingerprint: offeredFingerprint, sha256: offeredDigest, timestamp } }
+}

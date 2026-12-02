@@ -1,0 +1,78 @@
+// spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"
+import type { Effect as FilesEffect } from "../../gen/files__screen.effect.vibe"
+import type { Place } from "../../gen/files__screen__change.effect.vibe"
+import type { Where } from "../../gen/files__screen__search.effect.vibe"
+import type { Item } from "../../gen/files__screen__shared.effect.vibe"
+
+export type FilesTold = Pick<Extract<FilesEffect, { tag: "Tell" }>, "ok" | "items" | "complete">
+
+export type FilesReceipt = Pick<Extract<FilesEffect, { tag: "Receipt" }>, "ran" | "outcome"> & { readonly done?: number }
+
+export interface ReviewedTarget {
+  readonly path: string
+  readonly token: string
+  readonly item: Item
+}
+
+export interface ReviewedParent {
+  readonly path: string
+  readonly place: Place
+  readonly token?: string
+}
+
+export interface FileReview {
+  readonly targets: ReadonlyArray<ReviewedTarget>
+  readonly where?: Where
+  readonly parent?: ReviewedParent
+}
+
+export interface ReviewedBatch {
+  readonly targets: ReadonlyArray<ReviewedTarget>
+  readonly where: Where
+  readonly current: () => Promise<boolean>
+  readonly parent?: ReviewedParent
+}
+
+export service FilesAnswers {
+  next(): number!!
+  bind(ticket: number, reviewed: ReviewedBatch): void!!
+  reviewed(ticket: number): (ReviewedBatch | undefined)!!
+  clear(ticket: number): void!!
+  expect(request: number): Deferred.Deferred<FilesTold>!!
+  dropTold(request: number): void!!
+  tell(request: number, told: FilesTold): void!!
+  expectReceipt(ticket: number): Deferred.Deferred<FilesReceipt>!!
+  dropReceipt(ticket: number): void!!
+  receipt(ticket: number, receipt: FilesReceipt): void!!
+}
+
+function waitingFor<A>() {
+  const waiting = new Map<number, Deferred.Deferred<A>>()
+  return {
+    expect: (key: number) => sync(() => {
+      const made = Deferred.makeUnsafe<A>()
+      waiting.set(key, made)
+      return made
+    }),
+    drop: (key: number) => sync(() => { waiting.delete(key) }),
+    settle: (key: number, value: A) => sync(() => {
+      const found = waiting.get(key)
+      waiting.delete(key)
+      if (found !== undefined) Deferred.doneUnsafe(found, Effect.succeed(value))
+    }),
+  }
+}
+
+export const filesAnswers = Layer.sync(FilesAnswers, () => {
+  const told = waitingFor<FilesTold>()
+  const receipts = waitingFor<FilesReceipt>()
+  let id = 0
+  const reviews = new Map<number, ReviewedBatch>()
+  return {
+    next: () => sync(() => ++id), expect: told.expect, dropTold: told.drop, tell: told.settle,
+    expectReceipt: receipts.expect, dropReceipt: receipts.drop, receipt: receipts.settle,
+    bind: (ticket, reviewed) => sync(() => { reviews.set(ticket, reviewed) }),
+    reviewed: (ticket) => sync(() => reviews.get(ticket)),
+    clear: (ticket) => sync(() => { reviews.delete(ticket) }),
+  }
+})

@@ -130,7 +130,7 @@ module cachedJourney {
   import { openRelay } from "../support/relay-socket.ts"
   import { deploymentLayer, parseProfile } from "@elizaos/cloud"
   import { windowLength } from "../../gen/cloud__services__speechRelay.effect.vibe"
-  import { realtimeSpeechPerDay, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+  import { realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
   import { operate } from "../../src/operator/admin.vibe"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
@@ -138,6 +138,8 @@ module cachedJourney {
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
+  import { requirePublicInferenceCapacity } from "../../src/services/public-inference-capacity.vibe"
+  import { ProviderSockets } from "../../src/providers/speech.vibe"
   import { requestDigest } from "../../src/shared/dispatch-once.vibe"
   import { renderHoldKey } from "../../src/shared/metering.vibe"
   import { minute, windowEndOf } from "../../src/shared/rate-limit.vibe"
@@ -154,7 +156,8 @@ module cachedJourney {
   import { workerBindings } from "../support/worker.ts"
   import assert from "node:assert/strict"
 
-  export async function useCachedServices(readOnly: boolean) {
+  export async function useCachedServices(scenario: "durable" | "readOnly" | "speechRecovery") {
+    const readOnly = scenario === "readOnly"
     const resources = new AsyncDisposableStack()
     const work = new Set<Promise<unknown>>()
     const lifetime = { waitUntil(task: Promise<unknown>) { work.add(task) } }
@@ -166,9 +169,9 @@ module cachedJourney {
       }
     }
     try {
-      let beforeCommand: ((name: string) => void | Promise<void>) | undefined
+      let beforeCommand: ((name: string, args: ReadonlyArray<string | number>) => void | Promise<void>) | undefined
       let afterReceipt: ((args: ReadonlyArray<string | number>, result: unknown) => void | Promise<void>) | undefined
-      const cache = await serveInferenceCache((name) => beforeCommand?.(name), (args, result) => afterReceipt?.(args, result))
+      const cache = await serveInferenceCache((name, args) => beforeCommand?.(name, args), (args, result) => afterReceipt?.(args, result))
       resources.defer(() => cache.close())
       let nextProviderReply: ((reply: FakeAnswer) => FakeAnswer) | undefined
       const network = await startFakeServer((reply) => nextProviderReply?.(reply) ?? reply)
@@ -199,8 +202,10 @@ module cachedJourney {
         GOOGLE_CLIENT_ID: "fixture-client", GOOGLE_CONNECT_TOKEN_KEY: "11".repeat(32),
       }
       const clefModels: string[] = []
+      let inspectClef: (() => Promise<void>) | undefined
       const AI = { async run(id: string) {
         clefModels.push(id)
+        await inspectClef?.()
         return { model: "clef-flash", answers: { ask: { type: "noul", noul: 1 } } }
       } }
       const offline = { ...env, AI, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" }
@@ -269,11 +274,12 @@ module cachedJourney {
       }
       const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
       const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
-      const openSpeechRelay = async (sessionId: string) => {
-        const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
-        const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
+      const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue(), ended?: () => void) => {
+        const runtime = await Effect.runPromise(computeRuntime(bindings, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
+        const response = respond(relayRoutes, { compute: runtime })
+        const serving = HttpServer.serve(ended === undefined ? response : Effect.ensuring(response, Effect.sync(ended))).pipe(
           Layer.provideMerge(listening(0, "127.0.0.1")),
-          Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
+          Layer.provide(Layer.mergeAll(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL }), Layer.succeed(ProviderSockets, providers)))
         )
         const scope = await Effect.runPromise(Scope.make())
         resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
@@ -282,22 +288,178 @@ module cachedJourney {
         assert.ok("port" in address)
         return openRelay("http://127.0.0.1:" + address.port, sessionId)
       }
-      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string, afterReady?: () => Promise<void>) => {
+      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string, afterReady?: () => Promise<void>, expectTranscript = true) => {
         socket.send({ t: "hello", token, errorReasons: true, extend: true })
         const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
         assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+        const connected = Schema.is(Schema.Struct({ kind: Schema.Literal("text"),
+          frame: Schema.Struct({ t: Schema.Literal("stt"), event: Schema.Struct({ type: Schema.Literal("connected") }) }) }))
+        if (!ready.some(connected)) assert.ok((await socket.until(connected)).some(connected))
         if (afterReady) await afterReady()
         if (readOnly) await Effect.runPromise(Effect.sleep(10_100))
+        const beforeAudio = speech.sttPcmBytes
         socket.send(new Uint8Array(3_200))
-        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
-        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
-        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        if (expectTranscript) {
+          const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
+          const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
+          assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        } else await vi.waitFor(() => assert.equal(speech.sttPcmBytes - beforeAudio, 3_200))
         socket.send({ t: "prepare", id: "greeting" })
         socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
         socket.send({ t: "finish", id: "greeting" })
         const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
         assert.ok(spoken.some((frame) => frame.kind === "binary" && frame.bytes.byteLength > 3_200))
         assert.ok(spoken.some((frame) => frame.kind === "text" && frame.frame.t === "complete"))
+      }
+      if (scenario === "speechRecovery") {
+        const serving = { ...env, PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
+          globalMicros: 50_000, accountMicros: 50_000, providers: { cartesia: 50_000 },
+          maximumPerCallMicros: { cartesia: { "realtime-window": 400 } },
+        }) }
+        requirePublicInferenceCapacity(serving)
+        const runtime = await Effect.runPromise(computeRuntime(serving, keepWorking(lifetime)))
+        const { cache } = runtime
+        const credential = inferenceCredential(bearer.authorization)
+        assert.ok(credential)
+        for (const [scope, keys] of [["funding:", 3], ["speech:day:owner:", 2]] as const) {
+          await runtime.lookup(credential, true)
+          await drain()
+          const standing = await runtime.lookup(credential, false)
+          assert.ok(standing.kind === "allowed" && standing.grant.fundingLeaseId && standing.grant.speechDayOwnerId)
+          let ledgerUnavailable = false
+          beforeCommand = (name, args) => {
+            const key = args[3]
+            if (name === "EVAL" && args[2] === keys && typeof key === "string" && key.startsWith(cache.prefix + scope)) {
+              ledgerUnavailable = true
+              throw new Error("fixture lost a ledger during background revalidation")
+            }
+          }
+          try {
+            await runtime.lookup(credential, true)
+            await drain()
+          } finally {
+            beforeCommand = undefined
+          }
+          assert.ok(ledgerUnavailable)
+          assert.deepEqual(await runtime.lookup(credential, false), standing)
+        }
+        const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
+        const open = async (nearRenewal = false, ended?: () => void) => {
+          const response = await call("voice/speech/session", json({ consent: true }), serving)
+          assert.equal(response.status, 200, await response.clone().text())
+          const { sessionId, token } = decodeTicket(await response.json())
+          if (nearRenewal) {
+            const socket = cache.prefix + "speech:socket:" + sessionId
+            const ticket = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(
+              await cache.command(["HGET", socket, "ticket"]))
+            assert.equal(typeof ticket.expiresAt, "number")
+            assert.equal(typeof ticket.mintedAt, "number")
+            const expiresAt = Date.now() + 15_000
+            const mintedDuration = Number(ticket.expiresAt) - Number(ticket.mintedAt)
+            await cache.command(["HSET", socket, "expires", expiresAt, "ticket", JSON.stringify({ ...ticket, expiresAt, mintedAt: expiresAt - mintedDuration })])
+          }
+          return { sessionId, token, relay: await openSpeechRelay(sessionId, serving, undefined, ended) }
+        }
+        const cold = await open()
+        try {
+          cold.relay.send({ t: "hello", token: cold.token, errorReasons: true })
+          assert.equal((await cold.relay.until((frame) => frame.kind === "close")).at(-1)?.kind, "close")
+          assert.equal(speech.connections.length, 0)
+        } finally { cold.relay.close() }
+        await drain()
+        const supplier = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ publicPermitId: Schema.NonEmptyString })))
+        const live = Schema.decodeUnknownSync(Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({
+          publicPermitId: Schema.NonEmptyString,
+        }))]))
+        const uncommitted = await open()
+        const uncommittedSocket = cache.prefix + "speech:socket:" + uncommitted.sessionId
+        let unusedPermit: string | undefined
+        let fence: string | undefined
+        beforeCommand = (name, args) => {
+          const keyCount = args[2]
+          if (name !== "EVAL" || args[3] !== uncommittedSocket || keyCount !== 10) return
+          const terms = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ attemptId: Schema.NonEmptyString })))(args[keyCount + 3])
+          unusedPermit = supplier(args[keyCount + 4]).publicPermitId
+          fence = "aborted-window:" + terms.attemptId
+          throw new Error("fixture refused the open before Redis accepted it")
+        }
+        try {
+          uncommitted.relay.send({ t: "hello", token: uncommitted.token, errorReasons: true })
+          await uncommitted.relay.until((frame) => frame.kind === "close")
+          assert.ok(unusedPermit && fence)
+          assert.equal(await cache.command(["HGET", uncommittedSocket, fence]), "1")
+          assert.deepEqual(await cache.command(["KEYS", cache.prefix + "usage:call:*" + uncommitted.sessionId + "*"]), [])
+          assert.equal(speech.connections.length, 0)
+        } finally {
+          beforeCommand = undefined
+          uncommitted.relay.close()
+        }
+        for (const scenario of ["initialReply", "disconnect", "renewalReply"] as const) {
+          const window = scenario === "renewalReply" ? 2 : 1
+          const closed = Promise.withResolvers<void>()
+          const reply = Promise.withResolvers<void>()
+          const dispatched = Promise.withResolvers<void>()
+          const { sessionId, token, relay } = await open(window === 2, scenario === "disconnect" ? closed.resolve : undefined)
+          const socket = cache.prefix + "speech:socket:" + sessionId
+          const expectedConnections: number = speech.connections.length + (window === 1 ? 0 : 2)
+          let committed: { readonly holds: string[]; readonly permit: string } | undefined
+          afterReceipt = async (args, result) => {
+            const acknowledged = window === 1 ? result === "fresh" : args[2] === 4 && result === 1
+            if (args[0] !== "EVAL" || args[3] !== socket || !acknowledged) return
+            const holds = args.filter((item): item is string => typeof item === "string" &&
+              item.startsWith(cache.prefix + "usage:call:") && item.includes(sessionId))
+            assert.equal(holds.length, 2)
+            const receipts = await Promise.all(holds.map((hold) => cache.command(["HMGET", hold, "state", "receipt"]).then(live)))
+            assert.equal(receipts[0][1].publicPermitId, receipts[1][1].publicPermitId)
+            committed = { holds, permit: receipts[0][1].publicPermitId }
+            if (scenario === "disconnect") {
+              dispatched.resolve()
+              await reply.promise
+              return
+            }
+            throw new Error("fixture dropped the Redis reply after committing both speech directions")
+          }
+          try {
+            if (window === 1) relay.send({ t: "hello", token, errorReasons: true })
+            else await speakOnRelay(relay, token, undefined, false)
+            const sent = [speech.sttPcmBytes, speech.ttsMessages.length]
+            if (scenario === "disconnect") {
+              await Effect.runPromise(Effect.timeout(Effect.promise(() => dispatched.promise), "1800 millis"))
+              relay.close()
+              await Effect.runPromise(Effect.timeout(Effect.promise(() => closed.promise), "1800 millis"))
+              assert.equal(await cache.command(["HGET", socket, "status"]), "retired")
+              assert.ok(committed)
+              const states = await Promise.all(committed.holds.map((hold) => cache.command(["HGET", hold, "state"])))
+              assert.deepEqual(states, ["free", "free"], "Closing the live relay settles both directions while the Redis reply is held")
+            } else {
+              const frames = await relay.until((frame) => frame.kind === "close")
+              assert.ok(committed, JSON.stringify(frames))
+              if (scenario === "initialReply") assert.equal(committed.permit, unusedPermit, "The next attempt reuses the unused permit")
+            }
+            assert.deepEqual([speech.connections.length, speech.sttPcmBytes, speech.ttsMessages.length], [expectedConnections, ...sent])
+          } finally {
+            reply.resolve()
+            afterReceipt = undefined
+            relay.close()
+          }
+          assert.ok(committed)
+          await drain()
+          const keys = committed.holds.map((hold) => hold.slice((cache.prefix + "usage:call:").length))
+          for (const key of keys) await cache.command(["ZADD", cache.prefix + "usage:due", "XX", Date.now(), key])
+          await worker.scheduled({ scheduledTime: Date.now() }, serving)
+          const usage = await database.db.query(
+            "SELECT p.captured::integer, p.cost_upper::integer, u.outcome, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key=ANY($1::text[]) WHERE p.id=$2",
+            [keys, committed.permit])
+          const zero = { captured: 0, cost_upper: 0, outcome: "known", charged: 0 }
+          assert.deepEqual(usage.rows, [zero, zero])
+          if (window === 2) {
+            const prior = await database.db.query("SELECT COUNT(*)::integer AS directions, SUM(charged)::integer AS charged FROM usage_records WHERE hold_key LIKE $1",
+              ["%/" + sessionId + "/%-1"])
+            assert.equal(prior.rows[0]?.directions, 2)
+            assert.ok(Number(prior.rows[0]?.charged) > 0)
+          }
+        }
+        return
       }
       const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
       if (readOnly) {
@@ -432,6 +594,7 @@ module cachedJourney {
         }, { timeout: 45_000, interval: 1_000 })
 
         const runtime = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime), Promise.resolve()))
+        assert.equal(runtime.readOnly?.capacity, undefined)
         const credential = inferenceCredential(bearer.authorization)
         assert.ok(credential)
         const decision = await runtime.lookup(credential)
@@ -441,12 +604,35 @@ module cachedJourney {
         const upload = new Request(api, { method: "POST", body: recordingForm({}) })
         const bytes = new Uint8Array(await upload.arrayBuffer())
         await drain()
-        for (const deadline of ["credential", "funding"]) {
-          const expiresAt = Date.now() + 2_000
+        const requestStarted = Date.now()
+        const requestClock = vi.spyOn(Date, "now").mockReturnValue(requestStarted)
+        const previousCalls = calls()
+        let publishedDuringRead = false
+        beforeCommand = async (name) => {
+          if (name !== "EVAL_RO" || publishedDuringRead) return
+          publishedDuringRead = true
+          const checkedAt = requestStarted + 1
+          requestClock.mockReturnValue(checkedAt)
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt, decision }), "PX", 60_000])
+        }
+        try {
+          const response = await call("chat/completions", json(prompt))
+          await response.text()
+          assert.deepEqual([publishedDuringRead, response.status, calls() - previousCalls], [true, 503, 0])
+        } finally {
+          beforeCommand = undefined
+          requestClock.mockRestore()
+          await drain()
+        }
+        // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
+        for (const deadline of ["credential", "funding", "observation"]) {
+          const observedNow = Date.now()
+          const expiresAt = observedNow + 2_000
+          const checkedAt = deadline === "observation" ? expiresAt - 60_000 : observedNow
           const caller = deadline === "credential" ? { ...grant.caller, accessExpiresAt: expiresAt } : grant.caller
-          const expires = { ...decision, grant: { ...grant, caller, expiresAt } }
-          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: Date.now(), decision: expires }), "PX", 60_000])
-          await withBlockedWrites(1, 0, async () => {
+          const expires = { ...decision, grant: { ...grant, caller, expiresAt: deadline === "observation" ? grant.expiresAt : expiresAt } }
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt, decision: expires }), "PX", 60_000])
+          await withBlockedWrites(deadline === "observation" ? 2 : 1, 0, async () => {
             const reading = Promise.withResolvers<void>()
             const release = Promise.withResolvers<void>()
             const body = new ReadableStream<Uint8Array>({ async pull(control) {
@@ -456,17 +642,51 @@ module cachedJourney {
               control.close()
             } }, { highWaterMark: 0 })
             const init = { method: "POST", headers: { ...bearer, "content-type": upload.headers.get("content-type") ?? "" }, body, duplex: "half" }
-            const response = call("voice/stt", init)
+            const clock = vi.spyOn(Date, "now").mockReturnValue(expiresAt - 1)
             try {
+              const response = call("voice/stt", init)
               assert.equal(await Promise.race([reading.promise.then(() => true), response.then(() => false)]), true)
-              await Effect.runPromise(Effect.sleep(Math.max(0, expiresAt - Date.now() + 1)))
+              clock.mockReturnValue(expiresAt)
+              release.resolve()
+              const refused = await response
+              assert.equal(refused.status, deadline === "credential" ? 401 : 503)
+              assert.match(await refused.text(), deadline === "credential" ? /credential_expired/ : /service_unavailable/)
+              if (deadline === "observation") {
+                const stale = await grace.fetch(new Request(api + "/api/v1/chat/completions", json(prompt)), offline, lifetime)
+                assert.equal(stale.status, 503)
+                assert.ok(stale.headers.get("retry-after"))
+                await stale.text()
+              }
             } finally {
               release.resolve()
+              clock.mockRestore()
             }
-            const refused = await response
-            assert.equal(refused.status, deadline === "credential" ? 401 : 503)
-            assert.match(await refused.text(), deadline === "credential" ? /credential_expired/ : /service_unavailable/)
           })
+        }
+        await runtime.lookup(credential, true)
+        await drain()
+        const liveTicket = await mintSpeechTicket(bearer.authorization)
+        const liveSocket = await openSpeechRelay(liveTicket.sessionId)
+        const liveSince = Date.now() - 1_000
+        await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: liveSince, decision }), "PX", 60_000])
+        const liveClock = vi.spyOn(Date, "now")
+        try {
+          liveSocket.send({ t: "hello", token: liveTicket.token, errorReasons: true })
+          const opened = await liveSocket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
+          const connected = Schema.is(Schema.Struct({ kind: Schema.Literal("text"),
+            frame: Schema.Struct({ t: Schema.Literal("stt"), event: Schema.Struct({ type: Schema.Literal("connected") }) }) }))
+          if (!opened.some(connected)) await liveSocket.until(connected)
+          liveClock.mockReturnValue(liveSince + 60_000)
+          liveSocket.send(new Uint8Array(3_200))
+          const ended = await liveSocket.until((frame) => frame.kind === "close")
+          assert.deepEqual(ended, [
+            { kind: "text", frame: { t: "error", code: "unauthorized" } },
+            { kind: "close", code: 4401 }
+          ])
+        } finally {
+          liveClock.mockRestore()
+          liveSocket.close()
+          await drain()
         }
         const unfunded = await Effect.runPromise(signInWithProof(database.db, {
           provider: "email", subject: "unfunded@example.test", email: "unfunded@example.test"
@@ -645,14 +865,32 @@ module cachedJourney {
       const heard = await call("voice/stt", { method:"POST", headers:bearer, body:recordingForm({}) })
       assert.equal(heard.status, 200, await heard.clone().text())
       assert.match(await heard.text(), new RegExp(spokenTranscript))
-      const decide = () => call("decisions", {
+      const decide = (bindings = offline) => call("decisions", {
         method: "POST", headers: { origin: web, cookie: "__Host-eliza-session=" + session.access, "content-type": "application/json" },
         body: JSON.stringify({ kind: "mode", action: "Send an email" })
-      })
+      }, bindings)
+      const clefQueue = ledger.prefix + "clef:pending"
+      const clefKey = (id: string) => ledger.prefix + "clef:attempt:" + id
+      const clefPending = async () => Schema.decodeUnknownSync(Schema.Array(Schema.String))(
+        await ledger.command(["ZRANGEBYSCORE", clefQueue, "-inf", "+inf"])
+      )
+      const clefOutcome = (key: string) => ledger.command(["HMGET", key, "state", "units"])
+      let knownClef = ""
+      let openedClef: unknown
+      inspectClef = async () => {
+        const ids = await clefPending()
+        if (ids.length !== 1 || ids[0] === undefined) return
+        knownClef = clefKey(ids[0])
+        openedClef = [await ledger.command(["HMGET", knownClef, "state", "userId", "organizationId", "scope"]), await ledger.command(["PTTL", knownClef])]
+      }
       const decision = await decide()
+      inspectClef = undefined
       assert.equal(decision.status, 200, await decision.clone().text())
       assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
       assert.deepEqual(clefModels, ["@cf/cloudflare/clef-flash"])
+      assert.deepEqual(openedClef, [["dispatched", session.account.id, org, "organization-day"], -1])
+      assert.deepEqual(await clefOutcome(knownClef), ["DecisionResponded", "1"])
+      assert.deepEqual(await clefPending(), [])
       await decision.text()
       assert.deepEqual(llm.bodies.map((body) => body.model), [upstreamModel, upstreamModel])
       assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [8, 1])
@@ -661,7 +899,14 @@ module cachedJourney {
       assert.ok(credential?.kind === "session")
       const grantKey = ledger.grantsPrefix + ":credential:session:" + credential.digest
       const grantObservation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))
-      const { checkedAt } = grantObservation(await ledger.command(["GET", grantKey]))
+      const checked = async () => grantObservation(await ledger.command(["GET", grantKey])).checkedAt
+      let checkedAt = await checked()
+      if (realtimeSpeechResetsAt(checkedAt) - checkedAt <= 1) {
+        const runtime = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime)))
+        await runtime.lookup(credential, true)
+        await drain()
+        checkedAt = await checked()
+      }
       const lateHolds = new Set<string>()
       const receiptPrefix = ":usage:call:"
       const lateHoldMarked = (args: ReadonlyArray<string | number>, result: unknown) => {
@@ -671,8 +916,8 @@ module cachedJourney {
         lateHolds.add(args[3].slice(start + receiptPrefix.length))
         return true
       }
-      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response | void>, observedAt = checkedAt) => {
-        const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 59_999)
+      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response | void>, observedAt = checkedAt, admittedAt = observedAt + 59_999) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(admittedAt)
         let crossed = false
         afterReceipt = (args, result) => {
           if (!matches(args, result)) return
@@ -700,8 +945,21 @@ module cachedJourney {
         assert.equal(freeRepeat.status, 409, await freeRepeat.text())
       }
       await expiresDuring(lateHoldMarked, () => call("voice/stt", { method: "POST", headers: bearer, body: recordingForm({}) }))
-      await expiresDuring((args, result) => args[0] === "EVAL" && result === "organization-day", decide)
+      let cutoffClef = ""
+      const clefAccountQuota = () => ledger.command(["GET", ledger.prefix + "clef:account:" + session.account.id])
+      const countedBeforeCutoff = Number(await clefAccountQuota())
+      const clefAdmission = (args: ReadonlyArray<string | number>, outcome: unknown) =>
+        args[0] === "EVAL" && outcome === "organization-day" ? args.find((arg): arg is string => typeof arg === "string" && arg.startsWith(clefKey(""))) : undefined
+      await expiresDuring((args, outcome) => {
+        cutoffClef = clefAdmission(args, outcome) ?? cutoffClef
+        return cutoffClef !== ""
+      }, decide)
+      assert.deepEqual(await clefOutcome(cutoffClef), ["DecisionUnsent", "0"])
+      assert.equal(Number(await clefAccountQuota()), countedBeforeCutoff + 1)
+      assert.deepEqual(await clefPending(), [])
       const windowHolds: string[] = []
+      const realtimeAdmittedAt = Math.min(checkedAt + 59_999, realtimeSpeechResetsAt(checkedAt) - 1)
+      assert.ok(realtimeAdmittedAt > checkedAt)
       await expiresDuring((args, result) => args[0] === "EVAL" && args[2] === 9 && result === "fresh" && windowHolds.length === 2 &&
         windowHolds.every((hold) => args.includes(ledger.prefix + "usage:call:" + hold)), async () => {
         const minted = await call("voice/speech/session", json({ consent: true }))
@@ -720,10 +978,9 @@ module cachedJourney {
           assert.deepEqual(frames, [{ kind: "text", frame: { t: "error", code: "unavailable" } }, { kind: "close", code: 1008 }])
           assert.equal(speech.connections.length, before)
         } finally { socket.close() }
-      })
+      }, checkedAt, realtimeAdmittedAt)
       for (const hold of windowHolds) lateHolds.add(hold)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 8, 1, 1])
-      await drain()
       const sweepAt = async (now: number) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(now)
         try { await cachedGraceCloudWorker().scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
@@ -751,6 +1008,62 @@ module cachedJourney {
         { service: "inference", charged: 0, outcome: "known" },
         ...Array.from({ length: 5 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
       ])
+      const refreshClefObservation = async () => {
+        await drain()
+        await durableRuntime.lookup(credential, true)
+        await drain()
+      }
+      await refreshClefObservation()
+      let ambiguousClef = ""
+      inspectClef = async () => {
+        const [id] = await clefPending()
+        if (id !== undefined) ambiguousClef = clefKey(id)
+        throw new Error("locally simulated provider disconnect")
+      }
+      const ambiguousDecision = await decide()
+      inspectClef = undefined
+      const ambiguousBody = await ambiguousDecision.text()
+      assert.equal(ambiguousDecision.status, 503, ambiguousBody)
+      assert.match(ambiguousBody, /provider_error/)
+      assert.equal(clefModels.length, 2)
+      assert.ok(ambiguousClef)
+      assert.deepEqual(await clefOutcome(ambiguousClef), ["DecisionUnknown", "1"])
+      const loseClefAcknowledgement = async (terminalAvailable: boolean) => {
+        await refreshClefObservation()
+        let key = ""
+        afterReceipt = (args, outcome) => {
+          const opened = clefAdmission(args, outcome)
+          if (opened === undefined) return
+          key = opened
+          if (!terminalAvailable) beforeCommand = (command) => { if (command === "EVAL") throw new Error("locally unavailable Redis write") }
+          throw new Error("locally lost Redis admission response")
+        }
+        try {
+          const refusedDecision = await decide()
+          const refusedBody = await refusedDecision.text()
+          assert.equal(refusedDecision.status, 503, refusedBody)
+          assert.match(refusedBody, /provider_error/)
+          assert.equal(clefModels.length, 2)
+          assert.ok(key)
+          return key
+        } finally {
+          afterReceipt = undefined
+          beforeCommand = undefined
+        }
+      }
+      const unsentClef = await loseClefAcknowledgement(true)
+      assert.deepEqual(await clefOutcome(unsentClef), ["DecisionUnsent", "0"])
+      const orphanedClef = await loseClefAcknowledgement(false)
+      assert.deepEqual(await clefOutcome(orphanedClef), ["dispatched", null])
+      assert.equal(await ledger.command(["PTTL", orphanedClef]), -1)
+      const recoverAt = Number(await ledger.command(["HGET", orphanedClef, "recoverAt"]))
+      assert.ok(Number.isSafeInteger(recoverAt) && recoverAt > Date.now())
+      await cachedCloudWorker().scheduled({ scheduledTime: recoverAt - 1 }, offline)
+      assert.deepEqual(await clefOutcome(orphanedClef), ["dispatched", null])
+      await cachedCloudWorker().scheduled({ scheduledTime: recoverAt }, offline)
+      assert.deepEqual(await clefOutcome(orphanedClef), ["DecisionUnknown", "1"])
+      assert.deepEqual(await clefPending(), [])
+      assert.equal(clefModels.length, 2)
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
         method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
         body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
@@ -899,6 +1212,267 @@ module cachedJourney {
       await warm(next.access)
       const afterRevocation = await targetCall(next.access, "chat/completions", question)
       assert.equal(afterRevocation.status, 402, await afterRevocation.text())
+
+      const exposure = JSON.stringify({
+        globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cloudflare: 50_000, cartesia: 50_000 },
+        maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cloudflare: { clef: 300 },
+          cartesia: { "realtime-window": 400, "synthesis/model-1/voice-1": 300, "transcription/pcm": 400 } },
+        batchMicrosPerSecond: 400,
+      })
+      const publicOnline = { ...env, AI, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
+      const publicOffline = { ...offline, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
+      requirePublicInferenceCapacity(publicOnline)
+      requirePublicInferenceCapacity(publicOffline)
+      const publicKey = "00000000-0000-4000-8000-000000000198"
+      const expiredPublicKey = "00000000-0000-4000-8000-000000000199"
+      const lostPublicKey = "00000000-0000-4000-8000-000000000197"
+      const publicRequest = (key: string) => ({ ...json(prompt), headers: { ...bearer, "content-type": "application/json", "idempotency-key": key } })
+      const publicInit = publicRequest(publicKey)
+      const beforePublic = llm.bodies.length
+      const warming = await call("chat/completions", publicInit, publicOnline)
+      assert.equal(warming.status, 503, await warming.text())
+      await drain()
+      const grantRuntime = await Effect.runPromise(computeRuntime(publicOnline, keepWorking(lifetime)))
+      const publicReceipts = await grantRuntime.cache.command(["KEYS", grantRuntime.cache.prefix + "usage:call:*" + publicKey + "*"])
+      assert.deepEqual([publicReceipts, llm.bodies.length], [[], beforePublic])
+      const publicDispatch = Schema.Struct({ publicPermitId: Schema.NonEmptyString, publicPermitStartsBefore: Schema.Number })
+      const dispatchShape = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(publicDispatch)])
+      const permits = new Map<string, typeof publicDispatch.Type>()
+      const supplierClock = vi.spyOn(Date, "now")
+      let lostReceiptKey: string | undefined
+      afterReceipt = async (args, result) => {
+        const key = args[3]
+        if (args[0] !== "EVAL" || result !== "fresh" || typeof key !== "string") return
+        const id = [publicKey, expiredPublicKey, lostPublicKey].find((requestId) => key.includes(requestId))
+        if (id === undefined) return
+        const stored = await grantRuntime.cache.command(["HMGET", key, "state", "receipt"])
+        const [, receipt] = Schema.decodeUnknownSync(dispatchShape)(stored)
+        permits.set(id, receipt)
+        if (id === expiredPublicKey) supplierClock.mockReturnValue(receipt.publicPermitStartsBefore)
+        if (id === lostPublicKey) {
+          lostReceiptKey = key
+          throw new Error("fixture dropped the public batch admission acknowledgement")
+        }
+      }
+      try {
+        nextProviderReply = (reply) => {
+          assert.ok(permits.has(publicKey))
+          return reply
+        }
+        const publicAnswer = await call("chat/completions", publicInit, publicOffline)
+        assert.equal(publicAnswer.status, 200, await publicAnswer.text())
+        const duplicate = await call("chat/completions", publicInit, publicOffline)
+        assert.equal(duplicate.status, 409, await duplicate.text())
+        const lost = await call("chat/completions", publicRequest(lostPublicKey), publicOffline)
+        assert.equal(lost.status, 503, await lost.text())
+        assert.ok(lostReceiptKey)
+        assert.deepEqual(await grantRuntime.cache.command(["HMGET", lostReceiptKey, "state", "settlement"]),
+          ["free", JSON.stringify({ kind: "known", actual: 0 })])
+        const retried = await call("chat/completions", publicRequest(lostPublicKey), publicOffline)
+        assert.equal(retried.status, 409, await retried.text())
+        assert.equal(llm.bodies.length, beforePublic + 1)
+        const expired = await call("chat/completions", publicRequest(expiredPublicKey), publicOffline)
+        assert.equal(expired.status, 503, await expired.text())
+        assert.ok(permits.has(expiredPublicKey))
+        assert.equal(llm.bodies.length, beforePublic + 1)
+      } finally {
+        supplierClock.mockRestore()
+        afterReceipt = undefined
+        nextProviderReply = undefined
+      }
+      const expiredPermit = permits.get(expiredPublicKey)
+      assert.ok(expiredPermit)
+      await sweepAt(expiredPermit.publicPermitStartsBefore)
+      const captured = await database.db.query(
+        "SELECT p.captured::integer, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2",
+        ["%" + publicKey + "%", permits.get(publicKey)?.publicPermitId]
+      )
+      assert.deepEqual(captured.rows.map((row) => [row.captured === row.charged, Number(row.captured) > 0]), [[true, true]])
+      for (const requestId of [expiredPublicKey, lostPublicKey]) {
+        const unsent = await database.db.query(
+          "SELECT p.cost_upper::integer, p.captured::integer, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2",
+          ["%" + requestId + "%", permits.get(requestId)?.publicPermitId]
+        )
+        assert.deepEqual(unsent.rows, [{ cost_upper: 0, captured: 0, charged: 0 }])
+      }
+
+      const priorClefCalls = clefModels.length
+      const warmingClef = await decide(publicOnline)
+      assert.equal(warmingClef.status, 503, await warmingClef.text())
+      await drain()
+      assert.deepEqual([await clefPending(), clefModels.length], [[], priorClefCalls])
+      let publicClefReceipt: string | undefined
+      inspectClef = async () => {
+        const id = (await clefPending())[0]
+        assert.ok(id)
+        publicClefReceipt = clefKey(id)
+        const [state, supplier, startsBefore] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema.NonEmptyString, Schema.NumberFromString]))(
+          await ledger.command(["HMGET", publicClefReceipt, "state", "supplierId", "supplierStartsBefore"])
+        )
+        assert.equal(state, "dispatched")
+        assert.ok(supplier && startsBefore > Date.now())
+      }
+      try {
+        const answered = await decide(publicOffline)
+        assert.equal(answered.status, 200, await answered.text())
+        assert.ok(publicClefReceipt)
+        assert.deepEqual([await clefOutcome(publicClefReceipt), clefModels.length], [["DecisionResponded", "1"], priorClefCalls + 1])
+      } finally {
+        inspectClef = undefined
+      }
+
+      const publicCredential = inferenceCredential(bearer.authorization)
+      assert.ok(publicCredential)
+      await grantRuntime.lookup(publicCredential, true)
+      await drain()
+      const decodePublicTicket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
+      const publicSpeechTicket = async () => {
+        const response = await call("voice/speech/session", json({ consent: true }), publicOnline)
+        assert.equal(response.status, 200, await response.clone().text())
+        return decodePublicTicket(await response.json())
+      }
+      const beforeRealtime = speech.connections.length
+      const unissued = await publicSpeechTicket()
+      const unissuedRelay = await openSpeechRelay(unissued.sessionId, publicOnline)
+      try {
+        unissuedRelay.send({ t: "hello", token: unissued.token, errorReasons: true })
+        const frames = await unissuedRelay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
+        assert.deepEqual([frames.at(-1)?.kind, speech.connections.length], ["close", beforeRealtime])
+      } finally { unissuedRelay.close() }
+      await drain()
+
+      const issued = await publicSpeechTicket()
+      const issuedRelay = await openSpeechRelay(issued.sessionId, publicOffline)
+      const livePair = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({
+        publicPermitId: Schema.NonEmptyString, publicPermitStartsBefore: Schema.Number,
+      }))])
+      const readPair = async (sessionId: string, before: number, args: ReadonlyArray<string | number>, result: unknown) => {
+        const { cache } = grantRuntime
+        const socket = cache.prefix + "speech:socket:" + sessionId
+        if (args[0] !== "EVAL" || result !== "fresh" || args[3] !== socket) return
+        const holds = args.filter((key): key is string => typeof key === "string" && key.startsWith(cache.prefix + "usage:call:") && key.includes(sessionId))
+        assert.equal(holds.length, 2)
+        assert.equal(speech.connections.length, before)
+        const receipts = await Promise.all(holds.map((key) => cache.command(["HMGET", key, "state", "receipt"]).then(Schema.decodeUnknownSync(livePair))))
+        const permit = receipts[0][1]
+        assert.deepEqual(receipts[1][1], permit)
+        const binding = await cache.command(["GET", cache.prefix + "usage:permit:" + permit.publicPermitId])
+        assert.deepEqual(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+          socket: Schema.String, window: Schema.Int, transcribe: Schema.String, synthesize: Schema.String,
+        })))(binding), { socket, window: 1, transcribe: holds[0], synthesize: holds[1] })
+        return permit
+      }
+      let speechPermit: string | undefined
+      afterReceipt = async (args, result) => { speechPermit = (await readPair(issued.sessionId, beforeRealtime, args, result))?.publicPermitId ?? speechPermit }
+      try {
+        await speakOnRelay(issuedRelay, issued.token, async () => {
+          assert.ok(speechPermit)
+          assert.equal(speech.connections.length, beforeRealtime + 2)
+        }, false)
+        issuedRelay.send({ t: "stop" })
+        await issuedRelay.until((frame) => frame.kind === "close")
+      } finally {
+        afterReceipt = undefined
+        issuedRelay.close()
+      }
+      await drain()
+      await worker.scheduled({ scheduledTime: Date.now() }, publicOnline)
+      const realtimeCapture = await database.db.query(
+        "SELECT p.captured::integer, p.cost_upper::integer, COUNT(*)::integer AS directions, SUM(u.charged)::integer AS charged FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2 GROUP BY p.id",
+        ["%" + issued.sessionId + "%", speechPermit]
+      )
+      assert.deepEqual(realtimeCapture.rows.map((row) => [row.directions, row.captured === row.charged, Number(row.captured) > 0, row.cost_upper]), [[2, true, true, 400]])
+
+      await grantRuntime.lookup(publicCredential, true)
+      const split = await publicSpeechTicket()
+      const beforeSplit = speech.connections.length
+      const splitHold = (direction: "Transcribe" | "Synthesize") => grantRuntime.cache.prefix + "usage:call:" + renderHoldKey({ organizationId: org }, {
+        service: "MeteredSpeech", caller: org, requestId: split.sessionId, part: { tag: "SpeechWindow", direction, window: 1 },
+      })
+      const dialClock = vi.spyOn(Date, "now")
+      let splitPermit: typeof livePair.Type[1] | undefined
+      const provider = ProviderSockets.defaultValue()
+      const splitRelay = await openSpeechRelay(split.sessionId, publicOffline, {
+        open: (url, headers, beforeStart) => provider.open(url, headers, url.endsWith("/tts/websocket")
+          ? Effect.andThen(Effect.promise(() => vi.waitFor(() => {
+            assert.equal(speech.connections.length, beforeSplit + 1)
+            assert.ok(splitPermit)
+            dialClock.mockReturnValue(splitPermit.publicPermitStartsBefore)
+          })), beforeStart) : beforeStart),
+      })
+      let droppedClose = false
+      afterReceipt = async (args, result) => {
+        splitPermit = await readPair(split.sessionId, beforeSplit, args, result) ?? splitPermit
+        if (!droppedClose && args[0] === "EVAL" && args[2] === 3 && args[3] === splitHold("Transcribe") && args[6] === "chargeable" && result === 1) {
+          droppedClose = true
+          throw new Error("fixture dropped the transcription close reply")
+        }
+      }
+      try {
+        splitRelay.send({ t: "hello", token: split.token, errorReasons: true })
+        const frames = await splitRelay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
+        assert.deepEqual([frames.at(-1)?.kind, speech.connections.length], ["close", beforeSplit + 1])
+        await vi.waitFor(async () => {
+          assert.equal(droppedClose, true)
+          assert.deepEqual(await grantRuntime.cache.command(["HMGET", splitHold("Synthesize"), "state", "settlement"]),
+            ["free", JSON.stringify({ kind: "known", actual: 0 })])
+        })
+      } finally {
+        afterReceipt = undefined
+        dialClock.mockRestore()
+        splitRelay.close()
+      }
+      await drain()
+      assert.ok(splitPermit)
+      await sweepAt(splitPermit.publicPermitStartsBefore)
+      await sweepAt(splitPermit.publicPermitStartsBefore + 5_000)
+      const splitUsage = await database.db.query(
+        "SELECT p.cost_upper::integer, u.outcome, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2 ORDER BY u.outcome",
+        ["%" + split.sessionId + "%", splitPermit.publicPermitId]
+      )
+      assert.deepEqual(splitUsage.rows.map((row) => [row.cost_upper, row.outcome, Number(row.charged) === 0]), [[400, "known", true], [400, "unknown", false]])
+
+      await grantRuntime.lookup(publicCredential, true)
+      await drain()
+      const synthesizePublic = () => keyedSpeech("public-cached-read-aloud")
+      const transcribePublic = () => ({ method: "POST", headers: bearer, body: recordingForm({}) })
+      const batchRoutes = [["voice/tts", synthesizePublic], ["voice/stt", transcribePublic]] as const
+      const batchCalls = () => speech.synthesized.length + speech.transcribed.length
+      const previousBatch = batchCalls()
+      for (const [route, init] of batchRoutes) {
+        const warmingBatch = await call(route, init(), publicOnline)
+        assert.equal(warmingBatch.status, 503, await warmingBatch.text())
+        await drain()
+      }
+      assert.equal(batchCalls(), previousBatch)
+      const batchReceipts = new Map<string, string>()
+      afterReceipt = async (args, result) => {
+        const key = args[3]
+        if (args[0] !== "EVAL" || result !== "fresh" || typeof key !== "string" || !key.includes("/speech/")) return
+        const raw = await ledger.command(["HMGET", key, "state", "receipt"])
+        const [, receipt] = Schema.decodeUnknownSync(dispatchShape)(raw)
+        batchReceipts.set(key, receipt.publicPermitId)
+      }
+      try {
+        nextProviderReply = (reply) => {
+          assert.equal(batchReceipts.size, batchCalls() - previousBatch)
+          return reply
+        }
+        await hearAudio(await call("voice/tts", synthesizePublic(), publicOffline))
+        await hearAudio(await call("voice/tts", synthesizePublic(), publicOffline))
+        const transcription = await call("voice/stt", transcribePublic(), publicOffline)
+        assert.equal(transcription.status, 200, await transcription.clone().text())
+        assert.match(await transcription.text(), new RegExp(spokenTranscript))
+      } finally {
+        afterReceipt = undefined
+        nextProviderReply = undefined
+      }
+      assert.deepEqual([batchCalls() - previousBatch, batchReceipts.size, new Set(batchReceipts.values()).size], [3, 3, 3])
+      await worker.scheduled({ scheduledTime: Date.now() }, publicOnline)
+      const batchUsage = await database.db.query("SELECT charged::integer, sponsored_cost::integer FROM usage_records WHERE hold_key=ANY($1::text[])",
+        [[...batchReceipts.keys()].map((key) => key.slice((ledger.prefix + "usage:call:").length))])
+      assert.equal(batchUsage.rows.filter((row) => row.charged === 0 && Number(row.sponsored_cost) > 0).length, 1)
+      assert.equal(batchUsage.rows.filter((row) => Number(row.charged) > 0).length, 2)
     } finally {
       await drain()
       await resources.disposeAsync()
@@ -907,6 +1481,8 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices(false)), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model")', () => tryPromise(() => useCachedServices("durable")), 300_000)
 
-it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)
+it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices("readOnly")), 180_000)
+
+it.live('Realtime sends with a lost Redis reply leave no customer debit (spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices("speechRecovery")), 100_000)

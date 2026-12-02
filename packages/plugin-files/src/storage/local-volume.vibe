@@ -50,6 +50,25 @@ function renameRefused(outcome: ReturnType<typeof renameOutcome>): VolumeRefused
   return refused(outcome === "Collision" ? "exists" : outcome === "RenameMissing" ? "missing" : outcome === "RenameInvalid" ? "invalid" : "failed", "The file was not renamed")
 }
 
+effect function walk(children: (folder: string) => { readonly entries: readonly StorageEntry[]; readonly known: boolean }!!, from: string, keep: (entry: StorageEntry) => boolean) {
+  const found: StorageEntry[] = []
+  const queue = [from]
+  let known = true
+  let visited = 0
+  while (queue.length > 0) {
+    const folder = queue.shift() ?? ""
+    const listed = try children(folder)
+    known &&= listed.known
+    for (const child of listed.entries) {
+      visited++
+      if (keep(child)) found.push(child)
+      if (child.directory) queue.push(child.path)
+    }
+    if (visited >= WALK_LIMIT) return { found, known, partial: true }
+  }
+  return { found, known, partial: false }
+}
+
 export function localVolume(root: string, name = "Internal storage") {
   return Layer.effect(FilesVolume, effect {
     const fs = try FileSystem.FileSystem
@@ -87,25 +106,6 @@ export function localVolume(root: string, name = "Internal storage") {
       return { entries, known }
     }
 
-    effect function walk(from: string, keep: (entry: StorageEntry) => boolean) {
-      const found: StorageEntry[] = []
-      const queue = [from]
-      let known = true
-      let visited = 0
-      while (queue.length > 0) {
-        const folder = queue.shift() ?? ""
-        const listed = try children(folder)
-        known &&= listed.known
-        for (const child of listed.entries) {
-          visited++
-          if (keep(child)) found.push(child)
-          if (child.directory) queue.push(child.path)
-        }
-        if (visited >= WALK_LIMIT) return { found, known, partial: true }
-      }
-      return { found, known, partial: false }
-    }
-
     effect function folderPath(value: string): string!VolumeRefused {
       const folder = validPath(value, true)
       if (folder === undefined || folder.split("/")[0] === TRASH || (try escaped(folder))) throw refused("invalid", "Invalid folder")
@@ -128,7 +128,7 @@ export function localVolume(root: string, name = "Internal storage") {
     }
 
     effect function placed(dest: string, source: string, directory: boolean): string!VolumeRefused {
-      const taken = (try children(dest)).entries.map((child) => child.name)
+      const taken = try mapError(fs.readDirectory(at(dest)), () => refused("failed", "The folder could not be read"))
       const free = freeName(baseName(source), taken, directory)
       if (free === undefined) throw refused("exists", "No free name")
       return joinPath(dest, free)
@@ -203,12 +203,12 @@ export function localVolume(root: string, name = "Internal storage") {
           const { entries, known } = try children(DOWNLOAD_FOLDER)
           return { ...downloadsListing("DownloadFolderListed", entries, { metadataKnown: known, partial: false }), count: entries.length }
         }
-        const { found, known, partial } = try walk("", (child) => inCategory(category, child))
+        const { found, known, partial } = try walk(children, "", (child) => inCategory(category, child))
         return { ...listing(found, { metadataKnown: known, partial, failed: false }), count: found.length }
       },
       effect query(filter) {
         const from = try folderPath(filter.folder ?? "")
-        const { found, known, partial } = try walk(from, (child) => filterMatches(filter, child))
+        const { found, known, partial } = try walk(children, from, (child) => filterMatches(filter, child))
         return listing(found, { metadataKnown: known, partial, failed: false })
       },
       effect reviewedIdentities(selected) {

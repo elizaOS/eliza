@@ -1,0 +1,183 @@
+// spec/browser/screen/index.md, "The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page"; spec/core/read.md, "Only the newest ticket's answer is taken, once"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "A restart ends every private tab and every native tab, and starts from one new tab"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Tabs from "../../gen/browser__screen.effect.vibe"
+import * as Page from "../../gen/browser__screen__address.effect.vibe"
+import * as Library from "../../gen/browser__screen__library.effect.vibe"
+import * as Reader from "../../gen/browser__screen__reading.effect.vibe"
+import * as Share from "../../gen/browser__screen__share.effect.vibe"
+import * as Site from "../../gen/browser__screen__site.effect.vibe"
+import { type Reviewing, reviewing } from "./agent.vibe"
+import { type BrowserReadingHost, type BrowserScreenHost, type BrowserTabHost, type BrowserWebStore } from "./host.vibe"
+import { pageJob, tabsFollowers, tabsJob, tabsTimers } from "./jobs.vibe"
+import { type BrowserDue, type BrowserJob } from "./job.vibe"
+import { type LibraryRows, libraryFollowers, libraryJob, libraryRows } from "./library.vibe"
+import { BrowserPages, browserPages, type PageMachine } from "./pages.vibe"
+import { type PageReading, pageReading, readerFollowers, readerJob } from "./reading.vibe"
+import { type SharePages, shareFollowers, shareJob, sharePages } from "./share.vibe"
+import { type SiteRows, siteJob, siteRows } from "./site.vibe"
+
+export type BrowserScreenServices = BrowserTabHost | BrowserScreenHost | BrowserReadingHost | BrowserWebStore | KeyValueStore.KeyValueStore
+export type BrowserScreenMachines = Tabs.Machine | Library.Machine | Site.Machine | Reader.Machine | Share.Machine
+export type BrowserScreenProvides = BrowserScreenMachines | BrowserPages | LibraryRows | SiteRows | SharePages | PageReading | Reviewing
+type Running = BrowserScreenServices | BrowserScreenProvides
+
+interface Steps<S, Ev, Moved, Refused, Undecoded> {
+  readonly changes: Stream.Stream<S>
+  get(): S!!
+  send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused
+  receive(input: unknown): Moved!Undecoded
+}
+
+interface Reacting<S, Ev, Fx> {
+  readonly scope: string
+  readonly jobOf: (fx: Fx) => BrowserJob<Ev, Running>
+  readonly timersOf: (state: S) => ReadonlyArray<BrowserDue<Ev>>
+  readonly nowOf: (millis: number) => number
+}
+
+function stamped<Ev>(event: Ev, now: number): Ev {
+  return typeof event === "object" && event !== null && "now" in event && event.now === 0 ? { ...event, now } : event
+}
+
+const inMillis = (millis: number): number => millis
+const inSeconds = (millis: number): number => Math.ceil(millis / 1000)
+
+export interface BrowserScreenOptions {
+  readonly tabsKey: string
+}
+
+export function browserScreenRunning({ tabsKey }: BrowserScreenOptions): Layer.Layer<BrowserScreenProvides, never, BrowserScreenServices> {
+  return Layer.effectContext(effect {
+    const around = try Effect.context<BrowserScreenServices>()
+    const running = try FiberMap.make<string>()
+    let read = try Clock.currentTimeMillis
+    let latest = read
+    effect function steadyMillis(): number!! {
+      const wall = try Clock.currentTimeMillis
+      latest += Math.max(0, wall - read)
+      read = wall
+      return latest
+    }
+    let everything: Context.Context<Running> | undefined
+    const within = <A>(work: A!!Running): A!! => Effect.suspend(() => everything === undefined ? Effect.die("the Browser is not running yet") : Effect.provideContext(work, everything))
+
+    effect function reacting<S, Ev, Fx, Moved extends { readonly state: S; readonly out: ReadonlyArray<Fx> }, Refused, Undecoded>(
+      inner: Steps<S, Ev, Moved, Refused, Undecoded>, { scope, jobOf, timersOf, nowOf }: Reacting<S, Ev, Fx>,
+    ): Steps<S, Ev, Moved, Refused, Undecoded>!! {
+      const turn = try Semaphore.make(1)
+      const armed = new Map<string, string>()
+
+      effect function taken(event: Ev): boolean!! {
+        return effect { try send(event); return true } catch () => false
+      }
+      effect function carried(job: BrowserJob<Ev, Running>): void!!Running {
+        try match (job) {
+          when { kind: "answer", let answered, let lost }: effect {
+            const ended = try exit(answered)
+            if (Exit.isFailure(ended) && Cause.hasInterruptsOnly(ended.cause)) return
+            if (Exit.isFailure(ended) || !(try taken(ended.value))) try taken(lost)
+          };
+          when { kind: "run", let work }: work;
+          when { kind: "stop" }: Effect.void;
+        }
+      }
+      effect function started(moved: Moved): void!! {
+        for (const fx of moved.out) {
+          const job = jobOf(fx)
+          if (job.kind === "stop") try FiberMap.remove(running, `${scope} ${job.key}`)
+          else try FiberMap.run(running, `${scope} ${job.key}`, within(carried(job)), { startImmediately: false })
+        }
+        try arm(moved.state)
+      }
+      effect function arm(state: S): void!! {
+        const due = timersOf(state)
+        const wanted = new Set(due.map(({ key }) => `${scope} timer ${key}`))
+        for (const name of [...armed.keys()]) {
+          if (wanted.has(name)) continue
+          armed.delete(name)
+          try FiberMap.remove(running, name)
+        }
+        for (const { key, at, event } of due) {
+          const name = `${scope} timer ${key}`
+          const signature = JSON.stringify([at, event])
+          if (armed.get(name) === signature) continue
+          armed.set(name, signature)
+          const waited = effect {
+            for (let left = at - (try steadyMillis()); left > 0; left = at - (try steadyMillis())) try Effect.sleep(left)
+            armed.delete(name)
+            try taken(event)
+          }
+          try FiberMap.run(running, name, waited, { startImmediately: false })
+        }
+      }
+      effect function send(event: Ev, isCurrent?: (state: S) => boolean): Moved!Refused {
+        return try Semaphore.withPermit(turn, effect {
+          uninterruptible {
+            const moved = try inner.send(stamped(event, nowOf(try steadyMillis())), isCurrent)
+            try started(moved)
+            return moved
+          }
+        })
+      }
+      effect function receive(input: unknown): Moved!Undecoded {
+        return try Semaphore.withPermit(turn, effect {
+          uninterruptible {
+            const moved = try inner.receive(stamped(input, nowOf(try steadyMillis())))
+            try started(moved)
+            return moved
+          }
+        })
+      }
+      try arm(try inner.get())
+      return { changes: inner.changes, get: () => inner.get(), send, receive }
+    }
+
+    effect function inMemory<S>(start: S): { readonly load: () => S!!; readonly keep: (next: S) => void!! }!! {
+      const ref = try Ref.make(start)
+      return { load: () => Ref.get(ref), keep: (next: S) => Ref.set(ref, next) }
+    }
+
+    const store = try KeyValueStore.KeyValueStore
+    const savedTabs = Option.getOrUndefined(try Effect.option(effect {
+      const found = try store.get(tabsKey)
+      if (found === undefined) return Tabs.initial
+      return try Tabs.decodeState(try Effect.try({ try: () => JSON.parse(found) as unknown, catch: () => new Tabs.NotAState({ input: found }) }))
+    })) ?? Tabs.initial
+    const keptTabs = try Ref.make(savedTabs)
+    const tabs = try reacting(try Tabs.machineOver(() => Ref.get(keptTabs), (next) => effect {
+      try Ref.set(keptTabs, next)
+      try ignore(store.set(tabsKey, JSON.stringify(next)))
+    }), { scope: "tabs", jobOf: tabsJob, timersOf: tabsTimers, nowOf: inSeconds })
+    const libraryKept = try inMemory(Library.initial)
+    const library = try reacting(try Library.machineOver(libraryKept.load, libraryKept.keep), { scope: "library", jobOf: libraryJob, timersOf: () => [], nowOf: inMillis })
+    const siteKept = try inMemory(Site.initial)
+    const site = try reacting(try Site.machineOver(siteKept.load, siteKept.keep), { scope: "site", jobOf: siteJob, timersOf: () => [], nowOf: inMillis })
+    const readerKept = try inMemory(Reader.initial)
+    const reader = try reacting(try Reader.machineOver(readerKept.load, readerKept.keep), { scope: "reading", jobOf: readerJob, timersOf: () => [], nowOf: inMillis })
+    const shareKept = try inMemory(Share.initial)
+    const share = try reacting(try Share.machineOver(shareKept.load, shareKept.keep), { scope: "share", jobOf: shareJob, timersOf: () => [], nowOf: inMillis })
+
+    effect function page(tab: number): PageMachine!! {
+      const kept = try inMemory(Page.initial)
+      const machine = try reacting(try Page.machineOver(kept.load, kept.keep), { scope: `page ${tab}`, jobOf: pageJob(tab), timersOf: () => [], nowOf: inMillis })
+      if ((try tabs.get()).privates.includes(tab)) try ignore(machine.send({ type: "bePrivate" }))
+      return machine
+    }
+    effect function toShare(tab: number, event: Share.Event): boolean!! {
+      if ((try tabs.get()).selected !== tab) return false
+      return effect { try share.send(event); return true } catch () => false
+    }
+    const pages = try browserPages({ page, share: toShare })
+    const provided = Context.make(Tabs.Machine, tabs)
+      |> Context.add(%, Library.Machine, library)
+      |> Context.add(%, Site.Machine, site)
+      |> Context.add(%, Reader.Machine, reader)
+      |> Context.add(%, Share.Machine, share)
+      |> Context.add(%, BrowserPages, pages)
+      |> Context.merge(%, try Layer.build(Layer.mergeAll(libraryRows, siteRows, sharePages, reviewing, Layer.provide(pageReading, Layer.succeedContext(around)))))
+    everything = Context.merge(around, provided)
+    try FiberMap.run(running, "tabs open", within(Effect.asVoid(Effect.ignore(tabs.send({ type: "restart" })))))
+    for (const { name, follow } of [...tabsFollowers, ...libraryFollowers, ...readerFollowers, ...shareFollowers]) try FiberMap.run(running, `browser follower ${name}`, within(follow))
+    return provided
+  })
+}

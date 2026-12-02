@@ -21,7 +21,7 @@ own Clock follow one set of bounds; the label's bounds are the handoff's too,
 and the agent checks them where a label arrives.
 
 ```quint
-import undo as U from "./undo"
+import undo as U from "../core/undo"
 import operations as O from "../agent/deviceActions/operations"
 
 type Phase = Idle | Ringing | Snoozed

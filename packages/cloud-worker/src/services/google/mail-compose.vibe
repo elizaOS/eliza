@@ -229,7 +229,7 @@ effect function replyBinding(context: ComposeContext, messageId: string, subject
 }
 
 effect function localFile(file: { readonly name: string; readonly mimeType: string; readonly dataBase64: string }) {
-  if (!fileName.test(file.name) || file.name.trim() === "" || !(sendable[file.mimeType]?.test(file.name) ?? false)) throw refused("InvalidRequest")
+  if (!fileName.test(file.name) || file.name.trim() === "" || !(Object.hasOwn(sendable, file.mimeType) && sendable[file.mimeType].test(file.name))) throw refused("InvalidRequest")
   const facts = inspectBase64(file.dataBase64)
   if (!facts.canonical || facts.size === 0 || facts.content !== file.mimeType) throw refused("InvalidRequest")
   return { name: file.name, mimeType: file.mimeType, size: facts.size, sha256: facts.sha256, dataBase64: file.dataBase64 } satisfies File

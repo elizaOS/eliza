@@ -1223,8 +1223,8 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const appState = "s".repeat(43)
       const redirectUrl = `${registration.connectReturn}?state=${appState}`
       const requested = { side: "owner", capabilities: ["google.gmail.triage", "google.calendar.read"], redirectUrl }
-      const offered = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.read"), ...scopeFor("google.gmail.triage")]
-      const granted = [offered[0] ?? "", offered[3] ?? ""]
+      const granted = [googleScopeOrigin + "userinfo.email", googleScopeOrigin + "gmail.readonly"]
+      const offered = [granted[0], googleScopeOrigin + "userinfo.profile", calendarEventsScope, calendarListReadScope, granted[1]]
       const issued = (answer: { readonly body: unknown }) => answer.body as { readonly authUrl: string; readonly appReturn?: number }
       const visitLocal = (url: string) => tryPromise(() => visit(url))
       const returnToCloud = (location: string) => {
@@ -3301,6 +3301,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
     const reviewDigest = (prepared.body as OperationAnswer).receipt.reviewDigest
     const again = try operation("", { grantId, requestId, proposal })
     const otherKind = try operation("", { grantId, requestId, proposal: { ...proposal, kind: "archive" } })
+    const protoKind = try operation("", { grantId, requestId: "7f1c2a3b-4d5e-4f60-8a7b-1c2d3e4f5a6c", proposal: { ...proposal, kind: "toString" } })
     const wrongDigest = try operation(`/${requestId}/dispatch`, { grantId, reviewDigest: "0".repeat(64), proposal })
     try check(() => assert.deepStrictEqual(switches.calls, []))
     switches.dropNextReply = true
@@ -3314,6 +3315,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
         prepared: [prepared.status, receiptOf(prepared), (prepared.body as OperationAnswer).review, (prepared.body as OperationAnswer).providerExactlyOnce, (prepared.body as OperationAnswer).version],
         again: [again.status, (again.body as OperationAnswer).receipt.reviewDigest === reviewDigest, receiptOf(again)],
         otherKind: errorOf(otherKind),
+        protoKind: errorOf(protoKind),
         wrongDigest: errorOf(wrongDigest),
         lost: [lost.status, receiptOf(lost)],
         looked: [looked.status, receiptOf(looked), (looked.body as OperationAnswer).receipt.providerResult],
@@ -3325,6 +3327,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
         prepared: [200, ["trash", "prepared", null, false, false], { kind: "trash", messageId: "msg-plan", expectedHistoryId: "1001", from: "ops-ops-trash@example.com" }, false, 1],
         again: [200, true, ["trash", "prepared", null, false, false]],
         otherKind: [409, "idempotency_conflict"],
+        protoKind: [400, "invalid_request"],
         wrongDigest: [409, "stale_revision"],
         lost: [200, ["trash", "outcome-unknown", null, true, false]],
         looked: [200, ["trash", "succeeded", null, true, true], { messageId: "msg-plan", threadId: "thr-plan", labelIds: ["UNREAD", "TRASH"], historyId: "1002" }],
@@ -3646,7 +3649,11 @@ describe("WP8 Managed Google: grant access (spec/cloud/services/google/connectio
     }
   }))
 })
-effect function calendarSetup(email: string) {
+const googleScopeOrigin = "https://www.googleapis.com/auth/"
+const calendarEventsScope = googleScopeOrigin + "calendar.events"
+const calendarListReadScope = googleScopeOrigin + "calendar.calendarlist.readonly"
+
+effect function calendarSetup(email: string, options: { readonly extraScopes?: ReadonlyArray<string>; readonly primaryId?: string; readonly calendarScopes?: ReadonlyArray<string> } = {}) {
   const google = try Effect.try(() => googleFakeState())
   const cloud = try testCloud({ mount: (fakes) => {
     fakes.mount("/google/", mountGoogleToken(google))
@@ -3654,14 +3661,15 @@ effect function calendarSetup(email: string) {
   } })
   const signed = try signedIn(cloud, email)
   const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
-  const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.write")]
+  const scopes = [...scopeFor("google.basic_identity"), ...(options.calendarScopes ?? scopeFor("google.calendar.write")), ...(options.extraScopes ?? ["https://www.googleapis.com/auth/calendar.readonly"])]
+  const primaryId = options.primaryId ?? "own@example.com"
   const refreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-cal", email: "cal@example.com", scopes }))
   const now = try Clock.currentTimeMillis
   try cloud.inside(linkedGrant(cloud, owner, "cal", refreshToken, scopes, now - 1000))
   try Effect.try(() => {
-    seedCalendar(google, { id: "own@example.com", summary: "Own", accessRole: "owner", primary: true, timeZone: "Europe/Berlin" })
+    seedCalendar(google, { id: primaryId, summary: "Own", accessRole: "owner", primary: true, timeZone: "Europe/Berlin" })
     seedCalendar(google, { id: "team@example.com", summary: "Team", accessRole: "reader", timeZone: "UTC" })
-    seedEvent(google, "own@example.com", "standup", { summary: "Standup", start: { dateTime: "2026-12-01T09:00:00Z" }, end: { dateTime: "2026-12-01T09:15:00Z" } })
+    seedEvent(google, primaryId, "standup", { summary: "Standup", start: { dateTime: "2026-12-01T09:00:00Z" }, end: { dateTime: "2026-12-01T09:15:00Z" } })
   })
   return { google, cloud, accountId: signed.user.id, headers: { authorization: `Bearer ${signed.accessToken}` } }
 }
@@ -3675,10 +3683,12 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
   const calendarBase = "/api/v1/eliza/google/calendar"
 
   it.live("Read my calendars, a window of events and one event, refusing a window that is empty or in no time zone (spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\")", () => scoped(effect {
-    const { google, cloud, accountId, headers } = try calendarSetup("calendar-reads@example.com")
+    const { google, cloud, accountId, headers } = try calendarSetup("calendar-reads@example.com", { calendarScopes: [calendarEventsScope] })
     try Effect.try(() => {
       seedCalendar(google, { id: "busy@example.com", summary: "Busy", accessRole: "freeBusyReader", timeZone: "UTC" })
       seedCalendar(google, { id: "plain@example.com", summary: "Plain", timeZone: "UTC" })
+      seedEvent(google, "busy@example.com", "private-busy", { summary: "Private sync", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T11:00:00Z" } })
+      seedEvent(google, "team@example.com", "team-sync", { summary: "Team sync", start: { dateTime: "2026-12-01T13:00:00Z" }, end: { dateTime: "2026-12-01T13:30:00Z" } })
       seedEvent(google, "own@example.com", "standup-moved", {
         summary: "Moved standup", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T10:15:00Z" },
         recurringEventId: "daily-standup", originalStartTime: { dateTime: "2026-12-01T09:00:00Z" },
@@ -3691,6 +3701,8 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     const empty = try cloud.call(`${calendarBase}/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-01T00:00:00Z`, { headers })
     const noZone = try cloud.call(`${calendarBase}/feed?${window}&timeZone=Mars/Olympus`, { headers })
     const busyFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=busy@example.com`, { headers })
+    const busyEvent = try cloud.call(`${calendarBase}/events/private-busy?calendarId=busy@example.com`, { headers })
+    const teamEvent = try cloud.call(`${calendarBase}/events/team-sync?calendarId=team@example.com`, { headers })
     const plainFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=plain@example.com`, { headers })
     const one = try cloud.call(`${calendarBase}/events/standup?expectedAccountId=subject-cal`, { headers })
     const wrongOwner = try cloud.call(`${calendarBase}/feed?${window}&expectedAccountId=subject-other`, { headers })
@@ -3711,7 +3723,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: [feedBody.events[1]?.seriesId, feedBody.events[1]?.metadata.originalStartTime],
         wrongOwner: [wrongOwner, wrongEventOwner].map((reply) => [reply.status, ...calendarRefusal(reply.body)]),
         refused: [reversed.status, empty.status, noZone.status, calendarRefusal(reversed.body)],
-        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), plainFeed.status],
+        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status, teamEvent.status],
         one: [one.status, (one.body as { readonly event: { readonly externalId: string } }).event.externalId],
         missing: [missing.status, calendarRefusal(missing.body)],
         anonymous: anonymous.status
@@ -3727,10 +3739,54 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: ["daily-standup", "2026-12-01T09:00:00Z"],
         wrongOwner: [[403, "access_denied", "google_account_changed", undefined], [403, "access_denied", "google_account_changed", undefined]],
         refused: [400, 400, 400, ["invalid_request", undefined, undefined]],
-        rowAccess: [403, ["access_denied", undefined, undefined], 200],
+        rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200, 200],
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
         anonymous: 401
+      }
+    ))
+  }))
+
+  it.live("List every calendar and read a secondary feed with only the scopes a calendar grant asks for (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\"; spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\"; spec/cloud/services/google/calendar.md, \"Story: Change an event only at the revision I read\")", () => scoped(effect {
+    const { google, cloud, headers } = try calendarSetup("calendar-asked-scopes@example.com", { extraScopes: [] })
+    try Effect.try(() => {
+      seedCalendar(google, { id: "busy@example.com", summary: "Busy", accessRole: "freeBusyReader", timeZone: "UTC" })
+      seedCalendar(google, { id: "plain@example.com", summary: "Plain", timeZone: "UTC" })
+    })
+    const window = "timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z"
+    const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
+    const plainFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=plain@example.com`, { headers })
+    const plainBody = plainFeed.body as { readonly calendarId?: string; readonly events?: ReadonlyArray<unknown> }
+    const event = try Effect.try(() => seedEvent(google, "plain@example.com", "planning", {
+      summary: "Planning", start: { dateTime: "2026-12-01T09:00:00Z" }, end: { dateTime: "2026-12-01T10:00:00Z" }
+    }))
+    const patch = (target: typeof cloud, caller: typeof headers) => target.call(`${calendarBase}/events/planning`, {
+      method: "PATCH", headers: { ...caller, "if-match": event.etag }, json: { calendarId: "plain@example.com", title: "Updated planning" }
+    })
+    const readerUpdate = try patch(cloud, headers)
+    try Effect.try(() => seedCalendar(google, { id: "plain@example.com", summary: "Plain", accessRole: "writer", timeZone: "UTC" }))
+    const writerUpdate = try patch(cloud, headers)
+    const listOnly = try calendarSetup("calendar-list-only@example.com", { calendarScopes: [calendarListReadScope], extraScopes: [] })
+    const listOnlyRead = try listOnly.cloud.call(`${calendarBase}/feed?${window}`, { headers: listOnly.headers })
+    const listOnlyUpdate = try patch(listOnly.cloud, listOnly.headers)
+    const eventsCalled = (calls: typeof google.calls) => calls.filter((call) => call.path.includes("/calendars/"))
+    try check(() => assert.deepStrictEqual(
+      {
+        calendars: [calendars.status, calendars.body],
+        plainFeed: [plainFeed.status, plainBody.calendarId, plainBody.events?.length ?? null],
+        roleUpdate: [readerUpdate.status, calendarRefusal(readerUpdate.body), writerUpdate.status, event.body.summary, eventsCalled(google.calls).filter((call) => call.method === "PATCH").length],
+        listOnly: [listOnlyRead.status, calendarRefusal(listOnlyRead.body), listOnlyUpdate.status, calendarRefusal(listOnlyUpdate.body), eventsCalled(listOnly.google.calls).length]
+      },
+      {
+        calendars: [200, [
+          { calendarId: "own@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Own", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true },
+          { calendarId: "team@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Team", accessRole: "reader", read: true, write: false },
+          { calendarId: "busy@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Busy", accessRole: "freeBusyReader", read: false, write: false },
+          { calendarId: "plain@example.com", accountId: "subject-cal", accountEmail: "cal@example.com", label: "Plain", accessRole: "reader", read: true, write: false }
+        ]],
+        plainFeed: [200, "plain@example.com", 0],
+        roleUpdate: [403, ["access_denied", undefined, "not_accepted"], 200, "Updated planning", 1],
+        listOnly: [403, ["access_denied", "capability_missing", undefined], 403, ["access_denied", "capability_missing", "not_accepted"], 0]
       }
     ))
   }))
@@ -3842,6 +3898,57 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
       patches: 0,
       inserts: 2,
       patch: 400,
+    }))
+  }))
+
+  it.live("Serve primary calendar reads and writes with calendar.events alone without failing on calendarList (spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\"; spec/cloud/services/google/calendar.md, \"Story: Change an event only at the revision I read\")", () => scoped(effect {
+    const { google, cloud, headers } = try calendarSetup("calendar-events-only@example.com", { extraScopes: [], primaryId: "cal@example.com", calendarScopes: [calendarEventsScope] })
+    const window = "timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z"
+    const calendars = try cloud.call(`${calendarBase}/calendars`, { headers })
+    const feedPrimary = try cloud.call(`${calendarBase}/feed?${window}`, { headers })
+    const feedByEmail = try cloud.call(`${calendarBase}/feed?${window}&calendarId=cal@example.com`, { headers })
+    const feedSecondary = try cloud.call(`${calendarBase}/feed?${window}&calendarId=team@example.com`, { headers })
+    const eventSecondary = try cloud.call(`${calendarBase}/events/standup?calendarId=team@example.com`, { headers })
+    const lunch = { title: "Sync", startAt: "2026-12-01T12:00:00Z", endAt: "2026-12-01T12:30:00Z" }
+    const created = try cloud.call(`${calendarBase}/events`, { method: "POST", headers: { ...headers, "idempotency-key": "events-only-create-01" }, json: lunch })
+    const secondaryWrite = try cloud.call(`${calendarBase}/events`, { method: "POST", headers: { ...headers, "idempotency-key": "events-only-team-01" }, json: { ...lunch, calendarId: "team@example.com" } })
+    try check(() => assert.equal(created.status, 201, JSON.stringify(created.body)))
+    const made = (created.body as { readonly event: { readonly externalId: string; readonly etag: string } }).event
+    const updated = try cloud.call(`${calendarBase}/events/${made.externalId}`, { method: "PATCH", headers: { ...headers, "if-match": made.etag }, json: { title: "Long sync" } })
+    const nextEtag = (updated.body as { readonly event: { readonly etag: string; readonly title: string } }).event.etag
+    const deleted = try cloud.call(`${calendarBase}/events/${made.externalId}`, { method: "DELETE", headers: { ...headers, "if-match": nextEtag } })
+    const calendarListCalls = google.calls.filter((call) => call.path.includes("/users/me/calendarList")).length
+
+    const fallback = try calendarSetup("calendar-403-fallback@example.com")
+    try fallback.cloud.call(`${calendarBase}/events/standup`, { headers: fallback.headers })
+    fallback.google.switches.failNext = { status: 403, body: { error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "insufficientPermissions" }] } } }
+    const fallbackCalendars = try fallback.cloud.call(`${calendarBase}/calendars`, { headers: fallback.headers })
+    fallback.google.switches.failNext = { status: 403, body: { error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "insufficientPermissions" }] } } }
+    const fallbackFeed = try fallback.cloud.call(`${calendarBase}/feed?${window}`, { headers: fallback.headers })
+
+    const eventIds = (body: unknown) => (body as { readonly events?: ReadonlyArray<{ readonly externalId: string }> }).events?.map((event) => event.externalId)
+    try check(() => assert.deepStrictEqual({
+      calendars: [calendars.status, calendars.body],
+      feedPrimary: [feedPrimary.status, eventIds(feedPrimary.body)],
+      feedByEmail: [feedByEmail.status, eventIds(feedByEmail.body)],
+      feedSecondary: [feedSecondary.status, calendarRefusal(feedSecondary.body)],
+      eventSecondary: [eventSecondary.status, calendarRefusal(eventSecondary.body)],
+      secondaryWrite: [secondaryWrite.status, calendarRefusal(secondaryWrite.body)],
+      writes: [created.status, updated.status, (updated.body as { readonly event: { readonly title: string } }).event.title, deleted.status],
+      calendarListCalls,
+      fallbackCalendars: [fallbackCalendars.status, fallbackCalendars.body],
+      fallbackFeed: [fallbackFeed.status, eventIds(fallbackFeed.body)]
+    }, {
+      calendars: [200, [{ calendarId: "primary", accountId: "subject-cal", accountEmail: "cal@example.com", label: "cal@example.com", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true }]],
+      feedPrimary: [200, ["standup"]],
+      feedByEmail: [200, ["standup"]],
+      feedSecondary: [403, ["access_denied", undefined, undefined]],
+      eventSecondary: [403, ["access_denied", undefined, undefined]],
+      secondaryWrite: [403, ["access_denied", undefined, "not_accepted"]],
+      writes: [201, 200, "Long sync", 200],
+      calendarListCalls: 0,
+      fallbackCalendars: [200, [{ calendarId: "primary", accountId: "subject-cal", accountEmail: "cal@example.com", label: "cal@example.com", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true }]],
+      fallbackFeed: [200, ["standup"]]
     }))
   }))
 })

@@ -88,6 +88,7 @@ module android {
         outcomes: ids.map((id): FileOutcomeRow => {
           const item = phone.trash.get(id)
           if (item === undefined) return { path: id, status: "missing" }
+          if (item.unreadable === true) return { path: id, status: "failed" }
           phone.trash.delete(id)
           phone.files.set(item.origin, { version: 1, size: item.size })
           return { path: id, status: "restored", to: item.origin }
@@ -174,9 +175,10 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
   phone.malformed = true
   const malformed = try refusal(() => files.storageState())
   const absent = try refusal(() => filesClient(filesPlugin("DeviceFiles"), "DeviceFiles").storageState())
+  const listedRows = listed.items?.map((item) => [item.id === id, item.unreadable === true ? undefined : item.origin])
 
   try Effect.try(() => assert.deepStrictEqual(
-    { state, reviewedTokens: review.reviewed?.map((value) => value.length), moved, inPlace, unacknowledged, docs: docs.entries?.map((entry) => entry.path), trashed: trashed.outcomes?.map((row) => row.status), listed: listed.items?.map((item) => [item.id === id, item.origin]), restored, afterRestore, unconfirmed, keptUnconfirmed: keptUnconfirmed.items?.length, erasuresBeforeConfirm, erased, afterErase, shared, opened, goneOpen, selected, watched, heardWatching, unwatched, heardAfterUnwatch, listeners: phone.listeners.size, malformed, absent },
+    { state, reviewedTokens: review.reviewed?.map((value) => value.length), moved, inPlace, unacknowledged, docs: docs.entries?.map((entry) => entry.path), trashed: trashed.outcomes?.map((row) => row.status), listed: listedRows, restored, afterRestore, unconfirmed, keptUnconfirmed: keptUnconfirmed.items?.length, erasuresBeforeConfirm, erased, afterErase, shared, opened, goneOpen, selected, watched, heardWatching, unwatched, heardAfterUnwatch, listeners: phone.listeners.size, malformed, absent },
     {
       state: { status: "ready", access: "granted", legacy: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 100, total: 200 }] },
       reviewedTokens: [43, 43],

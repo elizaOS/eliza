@@ -92,7 +92,7 @@ export function portsLayer(seen: Ports) {
         return [...seen.approvals]
       },
     }),
-    Layer.succeed(Calendar, { effect events(startAt: number, endAt: number) { return seen.events.filter((event) => event.startAt < endAt && (event.endAt ?? event.startAt) >= startAt) } }),
+    Layer.succeed(Calendar, { effect events({ startAt, endAt }) { return seen.events.filter((event) => event.startAt < endAt && (event.endAt ?? event.startAt) >= startAt) } }),
     Layer.succeed(Facts, {
       effect schedulingZone() { return "" },
       effect runtimeZone() { return "America/New_York" },

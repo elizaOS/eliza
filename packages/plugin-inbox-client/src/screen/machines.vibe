@@ -1,0 +1,37 @@
+// spec/inbox/screen/index.md, "Story: See my mail"; spec/inbox/screen/access.md, "Story: Do only what the grant allows"; spec/inbox/screen/message.md, "Story: Read a message"; spec/inbox/screen/drafts.md, "Story: Write a message"; spec/inbox/screen/letter.md, "Story: Begin a draft"; spec/inbox/screen/shelf.md, "Story: Keep drafts set aside"; spec/inbox/screen/adding.md, "Story: Add files and people to my draft"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"; spec/inbox/screen/sending.md, "Story: Send a draft I reviewed"; spec/inbox/screen/marking.md, "Story: Mark mail read or unread"; spec/inbox/screen/notices.md, "Story: Open my message from a notice"
+export * as InboxScreen from "../../gen/inbox__screen.effect.vibe"
+export * as InboxAccess from "../../gen/inbox__screen__access.effect.vibe"
+export * as InboxMessage from "../../gen/inbox__screen__message.effect.vibe"
+export * as InboxDrafts from "../../gen/inbox__screen__drafts.effect.vibe"
+export * as InboxLetter from "../../gen/inbox__screen__letter.effect.vibe"
+export * as InboxShelf from "../../gen/inbox__screen__shelf.effect.vibe"
+export * as InboxAdding from "../../gen/inbox__screen__adding.effect.vibe"
+export * as InboxSuggestion from "../../gen/inbox__screen__suggestion.effect.vibe"
+export * as InboxOperations from "../../gen/inbox__screen__sending.effect.vibe"
+export * as InboxMarking from "../../gen/inbox__screen__marking.effect.vibe"
+export { reviewStillNamesTheNotice, type NoticeRecheck } from "../../gen/inbox__screen__notices.effect.vibe"
+
+module renderer {
+  export async function loadInboxScreenHooks() {
+    const [screen, message, drafts, adding, suggestion, operations, marking] = await Promise.all([
+      import("../../gen/inbox__screen.react.ts"),
+      import("../../gen/inbox__screen__message.react.ts"),
+      import("../../gen/inbox__screen__drafts.react.ts"),
+      import("../../gen/inbox__screen__adding.react.ts"),
+      import("../../gen/inbox__screen__suggestion.react.ts"),
+      import("../../gen/inbox__screen__sending.react.ts"),
+      import("../../gen/inbox__screen__marking.react.ts"),
+    ])
+    return {
+      useInboxScreen: screen.useMachine,
+      useInboxMessage: message.useMachine,
+      useInboxDrafts: drafts.useMachine,
+      useInboxAdding: adding.useMachine,
+      useInboxSuggestion: suggestion.useMachine,
+      useInboxOperations: operations.useMachine,
+      useInboxMarking: marking.useMachine,
+    }
+  }
+}
+import { loadInboxScreenHooks } from renderer
+export { loadInboxScreenHooks }

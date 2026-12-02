@@ -1938,6 +1938,7 @@ export {
   type LocalInferencePriority,
   MODEL_CANONICAL_CONTEXT,
   MODEL_PROVIDER_ATTEMPTS,
+  MODEL_USAGE_RESULT,
   type ModelAttemptContext,
   type ModelHandler,
   type ModelParamsMap,

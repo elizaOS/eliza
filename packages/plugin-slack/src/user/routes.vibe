@@ -2,11 +2,11 @@
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import {
   SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackSectionName, SlackSendWire,
-  SlackSignInReturnWire, type SlackAccountView,
+  SlackSignInRequestWire, SlackSignInReturnWire, type SlackAccountView,
 } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackUserAccounts } from "./accounts.vibe"
 import type { SlackActivity } from "./activity.vibe"
-import type { SlackDrafts } from "./drafts.vibe"
+import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
 export interface SlackRoutePorts {
@@ -43,6 +43,7 @@ effect function bodyOf<A, I>(input: RouteInput, shape: Schema.Codec<A, I>): A!Sl
 }
 
 const parameter = (input: RouteInput, name: string) => input.parameters.get(name) ?? ""
+const signInRequest = Schema.decodeUnknownEffect(SlackSignInRequestWire, { onExcessProperty: "error" })
 const any = { kind: "any" } as const
 const done = { ok: true } as const
 const countedPerList = 10
@@ -57,7 +58,10 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "GET", path: "/api/slack/accounts", handler: () => answered(effect {
       return { accounts: (try accounts.list()).map(slackAccountView), signIn: accounts.signInAvailable() ? "available" : "unconfigured" }
     }) },
-    { method: "POST", path: "/api/slack/oauth/start", maxBodyBytes: 1024, handler: () => answered(accounts.startSignIn()) },
+    { method: "POST", path: "/api/slack/oauth/start", maxBodyBytes: 1024, handler: (input) => answered(effect {
+      const given = signInRequest(input.body === undefined ? {} : input.body) catch effect () => { throw new SlackBadRequest({ message: "The request body is not what this route takes." }) }
+      return try accounts.startSignIn(given.redirect)
+    }) },
     { method: "POST", path: "/api/slack/oauth/complete", maxBodyBytes: 4096, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackSignInReturnWire)
       return slackAccountView(try accounts.finishSignIn(given.code, given.state))
@@ -72,16 +76,24 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       return try workspaces.conversations(parameter(input, "accountId"), section.value, input.query.get("query") ?? "", input.query.get("cursor"))
     }) },
     { method: "GET", path: `${conversation}/history`, query: [{ key: "cursor", accepts: any }], handler: (input) => answered(effect {
-      try activity.front(parameter(input, "accountId"), parameter(input, "channel"))
-      return try workspaces.history(parameter(input, "accountId"), parameter(input, "channel"), input.query.get("cursor"))
+      const accountId = parameter(input, "accountId")
+      const channel = parameter(input, "channel")
+      const page = try workspaces.history(accountId, channel, input.query.get("cursor"))
+      try activity.front(accountId, channel)
+      return page
     }) },
     { method: "GET", path: `${conversation}/info`, handler: (input) => answered(workspaces.info(parameter(input, "accountId"), parameter(input, "channel"))) },
-    { method: "GET", path: `${conversation}/replies`, query: [{ key: "thread", accepts: any }, { key: "cursor", accepts: any }], handler: (input) => answered(
-      workspaces.replies(parameter(input, "accountId"), parameter(input, "channel"), input.query.get("thread") ?? "", input.query.get("cursor")),
-    ) },
+    { method: "GET", path: `${conversation}/replies`, query: [{ key: "thread", accepts: any }, { key: "cursor", accepts: any }], handler: (input) => answered(effect {
+      const accountId = parameter(input, "accountId")
+      const channel = parameter(input, "channel")
+      const page = try workspaces.replies(accountId, channel, input.query.get("thread") ?? "", input.query.get("cursor"))
+      try activity.front(accountId, channel)
+      return page
+    }) },
     { method: "POST", path: `${conversation}/mark`, maxBodyBytes: 1024, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackMarkWire)
       try workspaces.markRead(parameter(input, "accountId"), parameter(input, "channel"), given.ts)
+      try activity.read(parameter(input, "accountId"), parameter(input, "channel"))
       try activity.record({ kind: "counts", accountId: parameter(input, "accountId"), channel: parameter(input, "channel") })
       return done
     }) },
@@ -105,6 +117,7 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "POST", path: `${account}/messages`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackSendWire)
       if (given.text.trim() === "") throw new SlackBadRequest({ message: "A Slack message needs text." })
+      if (slackMessageTooLong(given.text)) throw new SlackBadRequest({ message: "A Slack message over 40,000 characters cannot be posted." })
       const since = (try Clock.currentTimeMillis) * 1000 - readBackWindow
       const outcome = try workspaces.send(parameter(input, "accountId"), given.channel, given.text, given.threadTs, given.broadcast)
       if (outcome.kind !== "unconfirmed") return outcome

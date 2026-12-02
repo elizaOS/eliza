@@ -1,0 +1,93 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"; spec/files/screen/recent.md, "A file Files moved or the Trash took leaves the list, with the access no viewer holds"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+
+export interface FileSpot {
+  readonly volume: string
+  readonly path: string
+}
+
+type NativeRename = "Refused" | "Unknown" | { readonly path: string }
+type HandleRename = "Renamed" | "Refused" | "Unknown"
+
+export service FileHandles {
+  of(spot: FileSpot): number!!
+  many(spots: ReadonlyArray<FileSpot>): ReadonlyArray<number>!!
+  rename(handle: number, source: FileSpot, requested: NativeRename!!): HandleRename!!
+  spot(handle: number): Option.Option<FileSpot>!!
+  name(handle: number, label: string): void!!
+  label(handle: number): Option.Option<string>!!
+}
+
+const KeptSpots = Schema.fromJsonString(Schema.Array(Schema.Unknown))
+const decodeKept = Schema.decodeUnknownOption(KeptSpots)
+const isSpot = (one: unknown): one is FileSpot =>
+  typeof one === "object" && one !== null && "volume" in one && "path" in one && typeof one.volume === "string" && typeof one.path === "string"
+
+function keptSpots(raw: string | undefined): (FileSpot | null)[] {
+  if (raw === undefined) return []
+  return Option.getOrElse(Option.map(decodeKept(raw), (found) => found.map((spot) => isSpot(spot) ? { volume: spot.volume, path: spot.path } : null)), () => [])
+}
+
+const keyed = (spot: FileSpot): string => JSON.stringify([spot.volume, spot.path])
+
+function handleTable(spots: (FileSpot | null)[]) {
+  const numbers = new Map<string, number>()
+  spots.forEach((spot, at) => { if (spot !== null) numbers.set(keyed(spot), at + 1) })
+  return { spots, numbers }
+}
+
+export function fileHandles(key: string) {
+  return Layer.effect(FileHandles, effect {
+    const store = try KeyValueStore.KeyValueStore
+    let table = handleTable(keptSpots(store.get(key) catch () => undefined))
+    const writes = try Semaphore.make(1)
+    const names = new Map<number, string>()
+    effect function saved(next: ReturnType<typeof handleTable>): boolean!! {
+      return effect { try store.set(key, JSON.stringify(next.spots)); return true } catch () => false
+    }
+    const many = (listing: ReadonlyArray<FileSpot>) => Semaphore.withPermit(writes, Effect.uninterruptible(effect {
+      const known = listing.map((spot) => table.numbers.get(keyed(spot)) ?? 0)
+      if (known.every((id) => id > 0)) return known
+      const next = { spots: [...table.spots], numbers: new Map(table.numbers) }
+      const ids = listing.map((spot) => {
+        const address = keyed(spot)
+        const known = next.numbers.get(address)
+        if (known !== undefined) return known
+        next.spots.push({ volume: spot.volume, path: spot.path })
+        next.numbers.set(address, next.spots.length)
+        return next.spots.length
+      })
+      try saved(next)
+      table = next
+      return ids
+    }))
+    return {
+      of: (spot: FileSpot) => Effect.map(many([spot]), (ids) => ids[0] ?? 0),
+      many,
+      rename: (handle: number, source: FileSpot, requested: NativeRename!!): HandleRename!! => Semaphore.withPermit(writes, Effect.uninterruptible(effect {
+        if (table.numbers.get(keyed(source)) !== handle) return "Refused"
+        const answer = try requested
+        if (typeof answer === "string") return answer
+        if (answer.path === source.path) return "Renamed"
+        const destination = { volume: source.volume, path: answer.path }
+        const address = keyed(destination)
+        const next = handleTable(table.spots.map((spot, at) => at + 1 === handle ? destination : spot !== null && keyed(spot) === address ? null : spot))
+        if (!(try saved(next))) return "Unknown"
+        names.delete(handle)
+        const retired = table.numbers.get(address)
+        if (retired !== undefined) names.delete(retired)
+        table = next
+        return "Renamed"
+      })),
+      spot: (handle: number) => sync(() => Option.fromNullishOr(table.spots[handle - 1])),
+      name: (handle: number, label: string) => sync(() => { names.set(handle, label) }),
+      label: (handle: number) => sync(() => {
+        const named = names.get(handle)
+        if (named !== undefined) return Option.some(named)
+        const spot = table.spots[handle - 1]
+        if (spot == null || spot.path === "") return Option.none<string>()
+        return Option.some(spot.path.slice(spot.path.lastIndexOf("/") + 1))
+      }),
+    }
+  })
+}

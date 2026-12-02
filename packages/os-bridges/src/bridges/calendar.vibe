@@ -49,15 +49,31 @@ export type * from "./definitions/calendar.ts"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
-  import type { AndroidCalendarPlugin } from "./definitions/calendar.ts"
+  import type { AndroidCalendarCreations, AndroidCalendarPlugin } from "./definitions/calendar.ts"
+
+  const registered = new Map<string, AndroidCalendarPlugin & AndroidCalendarCreations>()
+
+  /** @throws {never} */
+  function nativeCalendar(name: string): AndroidCalendarPlugin & AndroidCalendarCreations {
+    const known = registered.get(name)
+    if (known !== undefined) return known
+    const made = registerPlugin<AndroidCalendarPlugin & AndroidCalendarCreations>(name)
+    registered.set(name, made)
+    return made
+  }
 
   /** @throws {never} */
   export function calendarPlugin(name = "ElizaCalendar"): AndroidCalendarPlugin {
-    return registerPlugin<AndroidCalendarPlugin>(name)
+    return nativeCalendar(name)
+  }
+
+  /** @throws {never} */
+  export function calendarCreations(name = "ElizaCalendar"): AndroidCalendarCreations {
+    return nativeCalendar(name)
   }
 }
-import { calendarPlugin } from capacitor
-export { calendarPlugin }
+import { calendarCreations, calendarPlugin } from capacitor
+export { calendarCreations, calendarPlugin }
 
 export const CALENDAR_TITLE_MAX = 500
 export const CALENDAR_BODY_MAX = 16000
@@ -413,10 +429,12 @@ effect function refresh(session: Session) {
   const end = Math.min(Math.max(session.expected.end, begin + 1), begin + maxReadSpanMs)
   const answer = try exit(nativeReply(session.name, "list", Listing, () => session.plugin.list({ begin, end })))
   const listing = Exit.isSuccess(answer) && answer.value.status === "ready" ? answer.value : undefined
-  if (listing !== undefined && !listing.events.some((event) => event.id === session.id)) try keepRow(session, false, { kept: false })
+  const seen = listing !== undefined && listing.events.some((event) => event.id === session.id)
+  const complete = listing !== undefined && (!listing.truncated || seen)
+  if (complete && !seen) try keepRow(session, false, { kept: false })
   const after = try orDie(session.edit.send({
     type: "observeRead",
-    read: { kind: "ExplicitRead", startedAfterSettle: true, succeeded: listing !== undefined },
+    read: { kind: "ExplicitRead", startedAfterSettle: true, succeeded: complete },
   }))
   return after.gate
 }

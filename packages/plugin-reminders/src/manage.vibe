@@ -1,6 +1,7 @@
-// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A smart view holds the open reminders it names, and Completed holds only the completed ones"; spec/reminders/lists.md, "A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A smart view holds the open reminders it names, and Completed holds only the completed ones"; spec/reminders/lists.md, "A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/recurrence.md, "A civil date is a Gregorian year, month and day, and a reminder repeats daily, on weekdays, weekly, monthly, yearly or not at all"
 import type { ActionResult, EffectReceipt } from "@elizaos/core"
 import { carriesReceipt, defaultListId, inView, isOverdue, type ManageOp, type SmartView } from "../gen/reminders__lists.effect.vibe"
+import { daysInMonth } from "../gen/reminders__recurrence.effect.vibe"
 import { ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderList, type ReminderSubtask, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import {
   addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList, isoOf, listColorOf, listIconOf,
@@ -36,30 +37,59 @@ export function flag(params: Params, key: string): boolean | undefined {
   return typeof value === "boolean" ? value : undefined
 }
 
-export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined {
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
+const monthNumbers: Readonly<Record<string, number>> = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 }
+const monthName = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+function namedMonthDay(raw: string): readonly { readonly month: number; readonly day: number }[] {
+  const found: { month: number; day: number }[] = []
+  for (const match of raw.matchAll(new RegExp(`\\b${monthName}\\.?[^A-Za-z0-9]+(\\d{1,2})(?:st|nd|rd|th)?\\b`, "gi"))) {
+    found.push({ month: own(monthNumbers, match[1].toLowerCase()) ?? 0, day: Number(match[2]) })
+  }
+  for (const match of raw.matchAll(new RegExp(`(?<!:)\\b(\\d{1,2})(?:st|nd|rd|th)?[^A-Za-z0-9]+${monthName}\\b`, "gi"))) {
+    found.push({ month: own(monthNumbers, match[2].toLowerCase()) ?? 0, day: Number(match[1]) })
+  }
+  return found
+}
+
+export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined | "invalid" {
   if (params.dueDate === null) return null
   const raw = text(params, "dueDate") ?? text(params, "due")
   if (raw === undefined) return undefined
   const today = civilDateIn(now, timeZone)
   const relative: Readonly<Record<string, string>> = { today, tomorrow: addCivilDays(today, 1), "next week": addCivilDays(today, 7) }
-  const named = relative[raw.toLowerCase()]
+  const named = own(relative, raw.toLowerCase())
   if (named !== undefined) return named
   if (parseCivilDate(raw) !== undefined) return raw
+  const yearFirst = /^([+-]\d{6}|\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/.exec(raw)
+  const monthFirst = yearFirst === null ? /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})(?!\d)/.exec(raw) : null
+  const written = yearFirst !== null ? { year: Number(yearFirst[1]), month: Number(yearFirst[2]), day: Number(yearFirst[3]) }
+    : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) } : undefined
+  if (written !== undefined && (written.month < 1 || written.month > 12 || written.day < 1 || written.day > daysInMonth(written.year, written.month))) return "invalid"
   const instant = Date.parse(raw)
-  return Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
+  const dueDate = Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
+  const civil = dueDate === undefined ? undefined : parseCivilDate(dueDate)
+  if (written !== undefined && dueDate !== undefined && (new Date(instant).getUTCFullYear() < 1 || civil === undefined)) return "invalid"
+  if (namedMonthDay(raw).some(({ month, day }) => day < 1 || day > daysInMonth(civil?.year ?? 2000, month))) return "invalid"
+  return dueDate ?? "invalid"
 }
 
-export function dueMinuteOf(params: Params): number | null | undefined {
+export function dueMinuteOf(params: Params): number | null | undefined | "invalid" {
   if (params.dueMinute === null) return null
   const minute = count(params, "dueMinute")
   if (minute !== undefined) return clamp(minute, 0, 1439)
   const written = text(params, "dueTime") ?? text(params, "time")
-  const match = written === undefined ? null : /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)
-  if (match === null) return undefined
+  if (written === undefined) return undefined
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)
+  if (match === null) return "invalid"
   const meridiem = match[3]?.toLowerCase()
-  const hour = Number(match[1]) % (meridiem === undefined ? 24 : 12) + (meridiem === "pm" ? 12 : 0)
+  const rawHour = Number(match[1])
   const minutes = match[2] === undefined ? 0 : Number(match[2])
-  return Number(match[1]) > 23 || minutes > 59 ? undefined : hour * 60 + minutes
+  if (minutes > 59 || (meridiem === undefined ? rawHour > 23 : rawHour < 1 || rawHour > 12)) return "invalid"
+  const hour = rawHour % (meridiem === undefined ? 24 : 12) + (meridiem === "pm" ? 12 : 0)
+  return hour * 60 + minutes
 }
 
 export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
@@ -116,7 +146,7 @@ export function dueSummary(item: ReminderItem, now: number, timeZone: string): s
 }
 
 function query(snapshot: RemindersSnapshot, params: Params, now: number, timeZone: string): ReminderItem[] {
-  const view = views[(text(params, "view") ?? text(params, "filter") ?? "all").toLowerCase()] ?? "AllView"
+  const view = own(views, (text(params, "view") ?? text(params, "filter") ?? "all").toLowerCase()) ?? "AllView"
   const search = text(params, "query")?.toLowerCase()
   const named = text(params, "listId") ?? text(params, "list") ?? text(params, "listName")
   const list = named === undefined ? undefined : listNamed(snapshot, { listName: named })
@@ -134,7 +164,7 @@ const opNames: Readonly<Record<string, ManageOp>> = {
 export const manageOps = Object.keys(opNames)
 
 function receipted(result: ActionResult, op: string, now: number): ActionResult {
-  const kind = opNames[op]
+  const kind = own(opNames, op)
   const data = paramsOf(result.data)
   const item = paramsOf(data.item)
   const list = paramsOf(data.list)
@@ -154,11 +184,21 @@ function receipted(result: ActionResult, op: string, now: number): ActionResult 
 }
 
 const refused = (message: string, data?: ActionResult["data"]): ActionResult => ({ success: false, text: message, ...(data === undefined ? {} : { data }) })
+const invalidDueTime = "Please give a valid reminder time, such as 9 AM or 21:00."
+const invalidDueDate = "Please give a valid reminder date, such as 2026-12-04."
 
 export effect function deleteListFollowing(book: Book, listId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
   if (removal === "cascade" && listId !== defaultListId) {
+    const dismissed: ReminderItem[] = []
     for (const item of (try book.store.read()).items.filter((entry) => entry.listId === listId)) {
-      if (!(try followTask(book, item, undefined)).followed) return { removed: undefined, followed: false }
+      if (!(try followTask(book, item, undefined)).followed) {
+        for (const earlier of dismissed) {
+          const detached = try patchItem(book, earlier.id, { agentTaskId: null })
+          if (detached !== undefined) try followTask(book, undefined, detached)
+        }
+        return { removed: undefined, followed: false }
+      }
+      if (item.agentTaskId !== null) dismissed.push(item)
     }
   }
   const removed = try book.store.change((document, now) => deleteList(document, now, listId, removal === "cascade" ? "CascadeItems" : "ReassignItems"))
@@ -241,8 +281,12 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       const named = params.listId !== undefined || params.listName !== undefined || params.list !== undefined
       const list = named ? listNamed(try book.store.read(), params) : undefined
       if (named && list === undefined) return refused("Reminder list not found.")
+      const dueMinute = dueMinuteOf(params)
+      if (dueMinute === "invalid") return refused(invalidDueTime)
+      const dueDate = dueDateOf(params, now, zone)
+      if (dueDate === "invalid") return refused(invalidDueDate)
       const updated = try patchItem(book, target.id, {
-        title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate: dueDateOf(params, now, zone), dueMinute: dueMinuteOf(params),
+        title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate, dueMinute,
         alertMinutes: params.alertMinutes === null ? null : count(params, "alertMinutes"), recurrence: recurrenceOf(params.recurrence),
         priority: priorityOf(params.priority), flagged: flag(params, "flagged"), listId: list?.id, subtasks: subtasksOf(params.subtasks),
       })
@@ -256,7 +300,7 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
 effect function manage(book: Book, params: Params): ActionResult!RemindersUnavailable {
   try reconcile(book)
   const op = (text(params, "op") ?? text(params, "action") ?? "list").toLowerCase()
-  if (opNames[op] === undefined) return refused(`Unknown reminders action "${op}".`)
+  if (own(opNames, op) === undefined) return refused(`Unknown reminders action "${op}".`)
   if (op === "create_list" || op === "rename_list" || op === "delete_list") return try listOp(book, op, params)
   const now = try book.store.now()
   if (op === "list" || op === "query") {
@@ -268,10 +312,14 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
   if (op === "create") {
     const title = text(params, "title")
     if (title === undefined) return refused("A reminder needs a title: pass it as title.")
+    const dueMinute = dueMinuteOf(params)
+    if (dueMinute === "invalid") return refused(invalidDueTime)
+    const dueDate = dueDateOf(params, now, book.timeZone)
+    if (dueDate === "invalid") return refused(invalidDueDate)
     const list = listNamed(try book.store.read(), params)
     const created = try book.store.change((document, at) => createItem(document, at, {
-      id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDateOf(params, now, book.timeZone) ?? null,
-      dueMinute: dueMinuteOf(params) ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),
+      id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDate ?? null,
+      dueMinute: dueMinute ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),
       priority: priorityOf(params.priority), flagged: flag(params, "flagged"), subtasks: subtasksOf(params.subtasks) ?? [],
     }))
     const followed = try followTask(book, undefined, created)

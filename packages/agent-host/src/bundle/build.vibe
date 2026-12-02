@@ -186,6 +186,7 @@ module node {
     try {
       const child = spawn(process.execPath, [executable, "smoke", "--state", state], {
         cwd: dirname(executable), stdio: ["ignore", "pipe", "inherit"], timeout: 180_000,
+        env: { PATH: process.env.PATH ?? "", HOME: state, TMPDIR: state },
       })
       let stdout = ""
       child.stdout.setEncoding("utf8").on("data", (data: string) => { stdout += data })

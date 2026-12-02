@@ -9,7 +9,9 @@ returns the row already made. The module serves `GET /api/scheduled-tasks`
 `spec/agent/access/routes.md` refuses any other value), the verbs
 `POST /api/scheduled-tasks/:id/{verb}` for `snooze`, `skip`, `complete`,
 `dismiss`, `escalate`, `acknowledge`, `edit` and `reopen`, each with an
-optional idempotency key, and `POST /api/scheduled-tasks/:id/fire`, which has
+optional idempotency key. `POST /api/scheduled-tasks/:id/{verb}/receipt` reads
+whether the exact keyed verb was recorded without submitting it again.
+`POST /api/scheduled-tasks/:id/fire` has
 no key: a repeated fire is refused by the revision and the due check. A plugin
 calls the same verbs and fire through the module with the revision it read,
 so its write is conditional on the row it saw. The scheduler tick is a core
@@ -167,7 +169,11 @@ A verb may carry an idempotency key. The row keeps one receipt for each keyed
 verb it applied: the key with the verb and its body. The same key with the
 same verb and body is a replay: it changes nothing and answers with the
 committed row. The same key with another verb or body is refused (409). A verb
-without a key applies once against the revision read, with no replay.
+without a key applies once against the revision read, with no replay. A receipt
+read takes the same verb body with its key and answers `{recorded: true}` for
+that pair or `{recorded: false}` for a key the task has never used. A reused
+key with different content is refused and a missing task is not found. The
+read leaves the task unchanged.
 
 ```quint
 type RequestKey = Unkeyed | Keyed({ key: str })

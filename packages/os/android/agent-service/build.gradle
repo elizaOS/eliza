@@ -7,9 +7,13 @@ android {
  if (rootProject.findProject(':capacitor-android') != null) {
   sourceSets { main { java.srcDirs += 'src/capacitor/java' } }
  }
+ if (rootProject.findProject(':eliza-notifications') != null) {
+  sourceSets { main { java.srcDirs += 'src/notices/java' } }
+ }
 }
 dependencies {
  api project(':eliza-runtime-files')
+ if (rootProject.findProject(':eliza-notifications') != null) implementation project(':eliza-notifications')
  if (rootProject.findProject(':capacitor-android') != null) {
   implementation project(':capacitor-android')
   implementation "androidx.activity:activity:${rootProject.ext.has('androidxActivityVersion') ? rootProject.ext.androidxActivityVersion : '1.10.1'}"

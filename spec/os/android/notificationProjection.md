@@ -12,6 +12,16 @@ crawl, the live buffer, and the post receipts of the
 and live notice events through the native caller path of the agent service
 (`AgentService` request and subscription on the native route table,
 [agent channel](../agentService/channel.md)), never through the renderer.
+`NativeNotificationProjection` runs it: while the agent serves, it watches
+the notice stream, crawls the inbox from the journal's cursor, and posts
+and withdraws through the projector. A host with the agent service mounts
+it once for the signed-in account (`AgentNotices.mount`). On sign-out or
+an account change the host retires that mount. Retirement stops accepting
+new work immediately and clears that owner's shade and tap receipts after
+any presentation already in progress. The returned completion can settle
+while an earlier request to the agent is still waiting. The host waits for
+completion before mounting that same owner again. A tap opens only a view
+in core's closed link vocabulary ([native record](../../core/notifications/index.md)).
 
 The machine follows one notification through a baseline or catch-up crawl.
 A page is abstracted to the cursor it answers, the coordinate it closes
@@ -182,6 +192,44 @@ pure def sometimesOpenedWithStaleToken(n: NoticeProjection): bool = n.notice.pha
 pure def sometimesAskTapReleased(n: NoticeProjection): bool = n.notice.phase == NoticePosted and n.notice.tapToken == 0 and n.notice.tokenSerial > 0
 pure val weight_captureNoticeTap = 6
 pure val weight_consumeNoticeTap = 8
+```
+
+### A notice the agent marks read or removes leaves the shade
+
+A live change to a notice never posts. When it says the agent marked the
+notice read or removed it, as when the owner read that conversation
+elsewhere, the device withdraws the notice it posted for it and that
+notice's tap; a change that leaves the notice unread changes nothing. A
+newer notice of the same group replaces the one shown, so a conversation
+keeps one notice. A change made while the device was not watching, such as
+the agent withdrawing an earlier run's notices as it starts, is never sent
+again. After a catch-up crawl stays in the same inbox epoch, the device
+reads the inbox from the start through a fixed sequence. A complete scan
+can withdraw a notice that is read or absent. The same owner connection
+and the same presentation receipt must still be current. An incomplete
+scan or an epoch change gives no withdrawal authority. This scan leaves
+the append cursor in place and never posts.
+
+```quint
+type LiveChange = NewNotice | ChangedUnread | ChangedRead | ChangedRemoved
+type ShadeEffect = ShadeKeeps | ShadeProjects | ShadeWithdraws
+pure val changeValues = Set(NewNotice, ChangedUnread, ChangedRead, ChangedRemoved)
+pure def shadeEffect(change: LiveChange): ShadeEffect = match change {
+  | NewNotice => ShadeProjects
+  | ChangedUnread => ShadeKeeps
+  | ChangedRead => ShadeWithdraws
+  | ChangedRemoved => ShadeWithdraws
+}
+pure def lawAChangeNeverPosts(change: LiveChange): bool = change != NewNotice implies shadeEffect(change) != ShadeProjects
+pure def lawAReadOrRemovedNoticeLeavesTheShade(change: LiveChange): bool =
+  (change == ChangedRead or change == ChangedRemoved) implies shadeEffect(change) == ShadeWithdraws
+pure def reconnectShade(currentOwner: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): ShadeEffect =
+  if (currentOwner and sameEpoch and complete and exactReceipt and not(stillUnread)) ShadeWithdraws else ShadeKeeps
+pure def lawAReconnectNeverPosts(currentOwner: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
+  reconnectShade(currentOwner, sameEpoch, complete, exactReceipt, stillUnread) != ShadeProjects
+pure def lawAReconnectWithdrawsWhatTheInboxNoLongerHoldsUnread(currentOwner: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
+  reconnectShade(currentOwner, sameEpoch, complete, exactReceipt, stillUnread) == ShadeWithdraws iff
+    (currentOwner and sameEpoch and complete and exactReceipt and not(stillUnread))
 ```
 
 ## Story: Keep an approval notice whose publication failed until it provably ended

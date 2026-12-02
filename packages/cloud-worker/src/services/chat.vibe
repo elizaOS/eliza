@@ -45,10 +45,12 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
     : try choosePricedModel(settings, context.inference.grant.prices, body.model, hasImage(body))
   const priced = try quote(body, model, provider.kind === "workers-ai")
   const operation = { provider: provider.id, operation: "chat/" + model.upstreamModel }
-  const route = provider.kind === "workers-ai" ? undefined : context.inference?.readOnly?.capacity?.chatRoute(provider.baseUrl.replace(/\/+$/, ""), operation)
+  const capacity = context.inference?.durableProvider?.capacity ?? context.inference?.readOnly?.capacity
+  const route = provider.kind === "workers-ai" ? undefined : capacity?.chatRoute(provider.baseUrl.replace(/\/+$/, ""), operation)
   if (route instanceof Refused) throw route
   const payload = { ...providerBody(body, model.upstreamModel, priced.wireLimit.tag === "AskFor" ? priced.wireLimit.tokens : undefined), ...route }
-  const ticket = try dispatchInference(context, caller, { service: "MeteredInference", caller: caller.organizationId, requestId: id ?? context.requestId, part: { tag: "WholeRequest" } }, priced.micros, "chat")
+  const ticket = try dispatchInference(context, caller, { service: "MeteredInference", caller: caller.organizationId, requestId: id ?? context.requestId, part: { tag: "WholeRequest" } }, priced.micros, "chat", operation)
+  const reportUsage = (usage: unknown) => (ticket.supplier ?? context.inference?.readOnly?.permit)?.reportTokens(usage)
   let started = false
   const beforeStart = effect {
     try ticket.beforeProviderStart
@@ -63,7 +65,7 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
         throw providerRefusal(failure, try Clock.currentTimeMillis)
       }
       const bodyStream = meteredChatStream({
-        verifiedUsage: (usage) => context.inference?.readOnly?.permit?.reportTokens(usage),
+        verifiedUsage: reportUsage,
         upstream, publicModelId: model.id, quoted: priced.counts, holdKey: ticket.key,
         price: (counts) => callCostFor(model, counts),
         finishHold: ticket.finish,
@@ -76,7 +78,7 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
       try ticket.finish(failureSettlement(failure))
       throw providerRefusal(failure, try Clock.currentTimeMillis)
     }
-    context.inference?.readOnly?.permit?.reportTokens(answer.usage)
+    reportUsage(answer.usage)
     try ticket.finish(completionSettlement(try priceUsage(model, answer.usage)))
     return json({ ...answer.json, model: model.id }, { headers })
   }

@@ -318,10 +318,10 @@ decision carries complimentary approval only for the verified account that
 owns the direct grant. That approval skips the organization plan counter
 on chat and speech routes. The ingress and credential counters still run. An opaque
 credential with no decision yet receives a retry while a background check
-loads its account, funding and prices. In deployments that reserve funds
-before dispatch, authorization expires at the earlier of credential expiry
-and 60 seconds after its authoritative observation. Read-only deployments
-use the verified credential and funding deadlines described below. A revoked credential can remain admissible until that deadline
+loads its account, funding and prices. For every cached deployment,
+authorization expires at the earliest of credential expiry, any earlier
+verified funding deadline, and 60 seconds after its authoritative
+observation. A revoked credential can remain admissible until that deadline
 if refresh is delayed. Admission and each new speech window check the deadline
 at their current time. The provider boundary checks it again after preparation
 and any required dispatch record. At the deadline no new provider work starts.
@@ -376,26 +376,23 @@ pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, check
 
 ### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
 
-The public Eliza, Alpha and Grace inference Workers check a credential, its current permissions,
-observed rate counters and known replay state in a single read-only cache request.
+A deployment that chooses read-only admission, such as a pinned Alpha
+Worker or the Grace Worker, checks the credential, its permissions, observed
+rate counters and known replay state in a single read-only cache request.
 An eligible call dispatches without reserving funds. Concurrent requests can both
 dispatch, and a Worker that terminates before saving the outcome can lose its charge.
 The caller can consume every provider byte while all cache writes and SQL are pending.
 A missing decision asks for a retry while credentials and funding are verified.
-A verified account can return after idle time until its credential, plan or allowance
-expires. A refresh shortens only the observed record to a minute, and a successful
-fenced check replaces it. A cache that cannot accept writes still enforces hard expiry.
+A verified account can return after idle time after a new observation. A
+retained decision is usable only while its verified credential and funding
+are current and its observation is less than 60 seconds old. A successful
+fenced check replaces the observation. A cache that cannot accept writes
+still refuses an expired observation.
 
 ```quint
 pure def readOnlyCacheCourse(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): CacheCourse =
-  if (not(found) or checkedAt > now or now >= validUntil) WaitForRefresh
-  else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
-  else UseCurrent
-pure def readOnlyProviderInputAllowed(prior: ProviderObservation, now: Millis): bool = match prior {
-  | LiveProviderObservation(observed) => readOnlyCacheCourse(true, observed.checkedAt, observed.expiresAt, now) != WaitForRefresh
-  | _ => false
-}
+  if (not(cachedCredentialLive(validUntil, now))) WaitForRefresh else cacheCourse(found, checkedAt, now)
 pure def lawReadOnlyDecisionExpiresAtItsVerifiedDeadline(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): bool =
   (readOnlyCacheCourse(found, checkedAt, validUntil, now) != WaitForRefresh) iff
-    (found and checkedAt <= now and now < validUntil)
+    (found and checkedAt <= now and now - checkedAt < cacheMaxAgeMs and now < validUntil)
 ```

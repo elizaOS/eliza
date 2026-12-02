@@ -1,0 +1,67 @@
+// spec/calendar/screen/writing.md, "A new event today starts at the next full hour; on another day it starts at ten"; spec/calendar/screen/editor.md, "An event ends after it starts"; spec/calendar/screen/writing.md, "An applied create, change or answer is read back; only a read back that finds it as asked says saved"; spec/calendar/screen/writing.md, "An applied deletion is never reported as an event Calendar could not look up"
+import { type Readback, type WriteKind, type WriteSeen, answerReadback, defaultStart, readbackSeen } from "../../gen/calendar__screen__writing.ts"
+import { deviceTimeZone } from "../clock.vibe"
+import type { ShownRow } from "./rows.vibe"
+import { civilDay, utcStart, wallDateTime } from "./time.vibe"
+
+export interface EventForm {
+  readonly title: string
+  readonly place: string
+  readonly notes: string
+  readonly begin: number
+  readonly end: number
+  readonly allDay: boolean
+}
+
+export interface ReadBackEvent {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly location: string
+  readonly startAt: string
+  readonly endAt: string
+  readonly isAllDay: boolean
+  readonly attendees: ReadonlyArray<{ readonly self: boolean; readonly responseStatus: string | null }>
+}
+
+export function newEventForm(day: number, now: number): EventForm {
+  const today = civilDay(now)
+  const first = defaultStart(day - today, new Date(now).getHours())
+  const begin = wallDateTime(today + first.offset, first.hour, 0)
+  return { title: "", place: "", notes: "", begin, end: begin + 3_600_000, allDay: false }
+}
+
+export function eventFormOf(row: ShownRow): EventForm {
+  return { title: row.title, place: row.place, notes: row.notes, begin: row.begin, end: row.end, allDay: row.allDay }
+}
+
+function providerTimes(form: EventForm): { readonly begin: number; readonly end: number; readonly timeZone: string } {
+  const startDay = civilDay(form.begin)
+  const exclusiveEndDay = form.end <= form.begin ? startDay + 1 : Math.max(startDay + 1, civilDay(Math.max(form.begin, form.end - 1)) + 1)
+  return form.allDay ? { begin: utcStart(startDay), end: utcStart(exclusiveEndDay), timeZone: "UTC" } : { begin: form.begin, end: form.end, timeZone: deviceTimeZone() }
+}
+
+export function agentEventFields(form: EventForm): { readonly title: string; readonly description: string; readonly location: string; readonly startAt: string; readonly endAt: string; readonly isAllDay: boolean; readonly timeZone: string } {
+  const { begin, end, timeZone } = providerTimes(form)
+  return {
+    title: form.title.trim(), description: form.notes, location: form.place,
+    startAt: new Date(begin).toISOString(), endAt: new Date(end).toISOString(), isAllDay: form.allDay, timeZone,
+  }
+}
+
+function updatedMatches(event: ReadBackEvent, form: EventForm): boolean {
+  const expected = agentEventFields(form)
+  const same = (read: string, written: string) => expected.isAllDay ? read.slice(0, 10) === written.slice(0, 10) : Date.parse(read) === Date.parse(written)
+  return event.title === expected.title && event.location === expected.location && event.description === expected.description
+    && event.isAllDay === expected.isAllDay && same(event.startAt, expected.startAt) && same(event.endAt, expected.endAt)
+}
+
+export function writeSeen(found: ReadonlyArray<ReadBackEvent> | undefined, row: ShownRow, kind: WriteKind, reply: string, form?: EventForm): WriteSeen {
+  const event = found?.find((candidate) => candidate.id === row.key)
+  const answered = (status: string) => event?.attendees.some((person) => person.self && person.responseStatus === status) ?? false
+  const readback: Readback = found === undefined ? "ReadbackFailed"
+    : kind === "AnswerKind" ? (reply === "declined" && event === undefined ? "ReadbackFound" : answerReadback(event !== undefined, answered(reply)))
+    : kind === "ChangeKind" ? (event !== undefined && (form === undefined || updatedMatches(event, form)) ? "ReadbackFound" : "ReadbackMissing")
+    : event === undefined || (row.cancel === "DeclineInvitation" && answered("declined")) ? "ReadbackMissing" : "ReadbackFound"
+  return readbackSeen(kind, readback)
+}

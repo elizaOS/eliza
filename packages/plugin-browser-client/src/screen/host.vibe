@@ -1,0 +1,183 @@
+// spec/browser/screen/index.md, "The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"; spec/browser/screen/share.md, "Story: Share the page"
+import type { BrowserBookmarkList, BrowserPageGuard, BrowserReadingBinding, BrowserSavedState, BrowserTabHostListener, BrowserTabHostPlugin, BrowserTabPresentation } from "@elizaos/os-bridges"
+import { BrowserTabSession } from "@elizaos/os-bridges"
+import { type FrameEvent, WebFrames } from "./frames.vibe"
+
+export type PagePlace = { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export type HostRect = PagePlace & { readonly cornerRadius: number }
+
+export interface PageStage {
+  readonly clear: boolean
+  readonly raised: boolean
+  readonly place: PagePlace | undefined
+  readonly over: ReadonlyArray<HostRect>
+}
+
+export type DeviceTabHost = BrowserTabHostPlugin & {
+  present(options: BrowserTabPresentation | (Extract<BrowserTabPresentation, { readonly id: string }> & { readonly layer: "below-host"; readonly hostRects: readonly HostRect[] })): Promise<void>
+  pageContext(options: BrowserPageGuard): Promise<unknown>
+  openFailedPage(options: BrowserPageGuard): Promise<void>
+  setDesktopSite(options: { readonly session: string; readonly id: string; readonly enabled: boolean }): Promise<unknown>
+  addListener(event: "showDownloads" | "openWebLink", listener: (raw: unknown) => void): Promise<BrowserTabHostListener>
+}
+
+export error TabHostFailed { method: string; cause: unknown }
+
+export type Told =
+  | { readonly kind: "state"; readonly raw: unknown }
+  | { readonly kind: "opened"; readonly raw: unknown }
+  | { readonly kind: "closed"; readonly raw: unknown }
+  | { readonly kind: "found"; readonly raw: unknown }
+  | { readonly kind: "showDownloads"; readonly raw: unknown }
+  | FrameEvent
+
+export service BrowserTabHost {
+  readonly plugin: Option.Option<DeviceTabHost>
+  readonly session: BrowserTabSession
+  readonly told: Stream.Stream<Told>
+  readonly webLinks: Stream.Stream<string>
+  readonly web?: WebFrames
+  observing(): boolean!!
+  presented(): string | undefined
+}
+
+export effect function hosted<A>(method: string, call: (plugin: DeviceTabHost, session: string) => Promise<A>): A!TabHostFailed!BrowserTabHost {
+  const { plugin, session } = try BrowserTabHost
+  if (Option.isNone(plugin)) throw new TabHostFailed({ method, cause: "no tab host" })
+  return try tryPromise({ try: () => call(plugin.value, session.session), catch: (cause) => new TabHostFailed({ method, cause }) })
+}
+
+const listenerTimeout = 3000
+const readWebLink = Schema.decodeUnknownOption(Schema.Struct({ url: Schema.NonEmptyString }))
+
+export function deviceTabHost(device: DeviceTabHost | undefined): Layer.Layer<BrowserTabHost> {
+  return Layer.effect(BrowserTabHost, effect {
+    const session = new BrowserTabSession()
+    if (device === undefined) return { plugin: Option.none(), session, told: Stream.empty, webLinks: Stream.empty, observing: () => succeed(false), presented: () => undefined }
+    let front: string | undefined
+    const plugin: DeviceTabHost = new Proxy(device, {
+      get: (target, key) => key === "present"
+        ? (options: Parameters<DeviceTabHost["present"]>[0]) => target.present(options).then(() => { front = options.id ?? undefined })
+        : Reflect.get(target, key),
+    })
+    const events = try PubSub.unbounded<Told>()
+    const webLinks = try Queue.unbounded<string>()
+    const ready = try Deferred.make<boolean>()
+    let listening = false
+    const emit = (kind: Exclude<Told["kind"], FrameEvent["kind"]>) => (raw: unknown) => {
+      PubSub.publishUnsafe(events, { kind, raw })
+    }
+    const attach = (subscribe: () => Promise<BrowserTabHostListener>, tracksState: boolean) => effect {
+      const acquire = tryPromise(async (signal: AbortSignal): Promise<BrowserTabHostListener> => {
+        const handle = await subscribe()
+        if (signal.aborted) await Promise.resolve(handle.remove()).catch(() => undefined)
+        return handle
+      })
+      const handle = acquireRelease(
+        Effect.interruptible(Effect.timeout(acquire, listenerTimeout)),
+        (one) => effect {
+          if (tracksState) listening = false
+          try ignore(Effect.interruptible(Effect.timeout(tryPromise(async () => { await one.remove() }), listenerTimeout)))
+        },
+      ) catch () => undefined
+      if (tracksState) {
+        listening = handle !== undefined
+        try Deferred.succeed(ready, listening)
+      }
+    }
+    try Effect.all([
+      attach(() => device.addListener("stateChanged", emit("state")), true),
+      attach(() => device.addListener("tabOpened", emit("opened")), false),
+      attach(() => device.addListener("tabClosed", emit("closed")), false),
+      attach(() => device.addListener("findResult", emit("found")), false),
+      attach(() => device.addListener("showDownloads", emit("showDownloads")), false),
+      attach(() => device.addListener("openWebLink", (raw) => {
+        const link = readWebLink(raw)
+        if (Option.isSome(link)) Queue.offerUnsafe(webLinks, link.value.url)
+      }), false),
+    ], { concurrency: "unbounded" })
+    return {
+      plugin: Option.some(plugin),
+      session,
+      told: Stream.fromPubSub(events),
+      webLinks: Stream.fromQueue(webLinks),
+      observing: () => listening ? succeed(true) : Effect.map(Effect.orElseSucceed(Effect.timeout(Deferred.await(ready), listenerTimeout), () => false), (installed) => installed && listening),
+      presented: () => front,
+    }
+  })
+}
+
+export const webTabHost: Layer.Layer<BrowserTabHost> = Layer.effect(BrowserTabHost, effect {
+  const events = try Queue.unbounded<Told>()
+  const web = try sync(() => new WebFrames((receipt) => { Queue.offerUnsafe(events, receipt) }))
+  return { plugin: Option.none(), session: new BrowserTabSession(), told: Stream.fromQueue(events), webLinks: Stream.empty, web, observing: () => succeed(true), presented: () => undefined }
+})
+
+export type BookmarkEdit = NonNullable<BrowserBookmarkList["entries"]>[number] & {
+  readonly saved: boolean
+  readonly before: readonly string[]
+  readonly limit: number
+}
+
+export error WebBrowsingStoreFailed { operation: string; cause: unknown }
+
+export service BrowserWebStore {
+  readBrowsing(): BrowserSavedState!WebBrowsingStoreFailed
+  saveBrowsing(saved: unknown): void!WebBrowsingStoreFailed
+  readBookmarks(): BrowserBookmarkList!WebBrowsingStoreFailed
+  writeBookmark(edit: BookmarkEdit): BrowserBookmarkList!WebBrowsingStoreFailed
+}
+
+export interface ViewIntentDetail {
+  readonly url?: string
+  readonly query?: string
+}
+
+export service BrowserScreenHost {
+  inFront(): boolean!!
+  readonly inFrontChanges: Stream.Stream<boolean>
+  showing(): boolean!!
+  readonly visible: Stream.Stream<boolean>
+  foreground(): boolean!!
+  showBrowser(byAgent: boolean): boolean!!
+  lowerAssistant(): void!!
+  say(text: string, alarm: boolean): void!!
+  copyText(text: string): boolean!!
+  emailLink(url: string): boolean!!
+  openWindow(url: string): boolean!!
+  stage(): PageStage!!
+  readonly stages: Stream.Stream<PageStage>
+  underlay(below: PagePlace | undefined): void!!
+  asksBeforeActing(): boolean!!
+  showDownloads(): void!!
+  searchAddress(query: string): string
+  readonly viewIntents: Stream.Stream<ViewIntentDetail>
+}
+
+export type ReviewedDraft = (text: string, current: boolean!!) => boolean!!
+
+export interface SpeechOwner {
+  readonly agentId: string
+  readonly identityId: string
+}
+
+export type NativePageSpeech = Extract<BrowserReadingBinding, { execution: "device" }> & { readonly readingToken: string }
+
+export interface PageSpeech {
+  readonly item: number
+  readonly words: string | NativePageSpeech
+  readonly current: () => boolean!!
+  readonly retire: () => void!!
+}
+
+export service BrowserReadingHost {
+  reviewedDraft(): (ReviewedDraft | undefined)!!
+  offerPageSpeech(speech: PageSpeech): boolean!!
+  stopPageSpeech(item: number): void!!
+  canSpeak(): boolean!!
+  owner(): (SpeechOwner | undefined)!!
+}
+
+export function sameSpeechOwner(first: SpeechOwner, second: SpeechOwner | undefined): boolean {
+  return second !== undefined && first.agentId === second.agentId && first.identityId === second.identityId
+}

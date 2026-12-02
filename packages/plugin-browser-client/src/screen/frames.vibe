@@ -1,0 +1,160 @@
+// spec/browser/screen/address.md, "A browser frame can be shown for the latest request, with no secure mark"; spec/browser/screen/address.md, "Another load of the shown browser frame reports that the page is blocked"
+import { isWebAddress } from "@elizaos/os-bridges"
+import type { Way } from "../../gen/browser__screen__address.ts"
+
+export type FrameRequest = {
+  readonly id: string
+  readonly load: number
+  readonly url: string
+  readonly privateTab: boolean
+}
+
+export type FramePlacement = {
+  readonly id: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export type FrameEvent = { readonly kind: "framed" | "frameBlocked"; readonly request: FrameRequest }
+
+type FrameStatus = "Blocked" | "Stopped"
+type FrameSurface = { readonly request: FrameRequest; readonly status?: FrameStatus }
+
+export type FrameView = {
+  readonly frames: readonly FrameSurface[]
+  readonly placement: FramePlacement | null
+}
+
+type WebTab = {
+  readonly privateTab: boolean
+  readonly restoredTitle?: { readonly url: string; readonly title: string }
+  addresses: string[]
+  position: number
+  frame: FrameSurface | null
+}
+
+export type WebMove = Exclude<Way, "Address" | "Query">
+export const emptyFrames: FrameView = { frames: [], placement: null }
+
+export class WebFrames {
+  private readonly tabs = new Map<string, WebTab>()
+  private readonly listeners = new Set<() => void>()
+  private readonly delivered = new WeakSet<FrameRequest>()
+  private placement: FramePlacement | null = null
+  private view: FrameView = emptyFrames
+  private readonly ready: (receipt: FrameEvent) => void
+
+  constructor(ready: (receipt: FrameEvent) => void) {
+    this.ready = ready
+  }
+
+  snapshot = (): FrameView => this.view
+
+  subscribe = (wake: () => void): (() => void) => {
+    this.listeners.add(wake)
+    return () => { this.listeners.delete(wake) }
+  }
+
+  private publish(): void {
+    const frames = Array.from(this.tabs.values()).flatMap((tab) => tab.frame === null ? [] : [tab.frame])
+    this.view = { frames, placement: this.placement }
+    for (const wake of this.listeners) wake()
+  }
+
+  create(id: string, privateTab: boolean): void {
+    if (!this.tabs.has(id)) this.tabs.set(id, { privateTab, addresses: [], position: -1, frame: null })
+  }
+
+  restore(id: string, url: string, title: string): void {
+    if (this.tabs.has(id) || !isWebAddress(url)) return
+    this.tabs.set(id, { privateTab: false, restoredTitle: { url, title }, addresses: [url], position: 0, frame: null })
+  }
+
+  private request(tab: WebTab, id: string, load: number, position: number): boolean {
+    const url = tab.addresses[position]
+    if (url === undefined) return false
+    tab.position = position
+    tab.frame = { request: { id, load, url, privateTab: tab.privateTab } }
+    this.publish()
+    return true
+  }
+
+  navigate(id: string, load: number, url: string): boolean {
+    const tab = this.tabs.get(id)
+    if (tab === undefined || !isWebAddress(url)) return false
+    const destination = new URL(url).href
+    if (tab.frame === null && tab.addresses[tab.position] === destination) return this.request(tab, id, load, tab.position)
+    tab.addresses = [...tab.addresses.slice(0, tab.position + 1), destination]
+    return this.request(tab, id, load, tab.addresses.length - 1)
+  }
+
+  move(id: string, load: number, way: WebMove): boolean {
+    const tab = this.tabs.get(id)
+    if (tab === undefined) return false
+    const offset = way === "Backward" ? -1 : way === "Onward" ? 1 : 0
+    return this.request(tab, id, load, tab.position + offset)
+  }
+
+  address(id: string): string | undefined {
+    const tab = this.tabs.get(id)
+    return tab?.addresses[tab.position]
+  }
+
+  info(id: string): { readonly url: string; readonly title?: string } | undefined {
+    const tab = this.tabs.get(id)
+    const url = tab?.addresses[tab.position]
+    if (url === undefined) return undefined
+    const saved = tab?.restoredTitle
+    return saved?.url === url ? saved : { url }
+  }
+
+  current(id: string, load: number): FrameRequest | undefined {
+    const frame = this.tabs.get(id)?.frame
+    return frame?.request.load === load && frame.status !== "Stopped" ? frame.request : undefined
+  }
+
+  loaded(id: string, load: number): void {
+    const request = this.current(id, load)
+    if (request === undefined || this.tabs.get(id)?.frame?.status === "Blocked") return
+    const kind = this.delivered.has(request) ? "frameBlocked" : "framed"
+    this.delivered.add(request)
+    this.ready({ kind, request })
+  }
+
+  blocked(request: FrameRequest): void {
+    const tab = this.tabs.get(request.id)
+    if (tab?.frame?.request !== request || tab.frame.status !== undefined) return
+    tab.frame = { request, status: "Blocked" }
+    this.publish()
+  }
+
+  stop(id: string, load: number): void {
+    const tab = this.tabs.get(id)
+    if (tab?.frame?.request.load !== load) return
+    tab.frame = { request: tab.frame.request, status: "Stopped" }
+    this.publish()
+  }
+
+  present(placement: FramePlacement | null): void {
+    const previous = this.placement
+    if (previous === placement || (previous !== null && placement !== null
+      && previous.id === placement.id && previous.x === placement.x && previous.y === placement.y
+      && previous.width === placement.width && previous.height === placement.height)) return
+    this.placement = placement
+    this.publish()
+  }
+
+  close(id: string): void {
+    if (!this.tabs.delete(id)) return
+    if (this.placement?.id === id) this.placement = null
+    this.publish()
+  }
+
+  clear(): void {
+    for (const [id, tab] of this.tabs) if (!tab.privateTab) this.tabs.delete(id)
+    if (this.placement !== null && !this.tabs.has(this.placement.id)) this.placement = null
+    this.publish()
+  }
+}
