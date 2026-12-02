@@ -248,7 +248,11 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-local-inference/registry-entry.json",
             "sourceBlob": "a8fe7f4d2cc891e3a8cd2010c560df8094e963b1",
-            "sha256": "c97ec717c9046d4c8831e54d7ed05e20f6be7d9fb6a1437ec2728d1e1780aff9",
+            "sha256": "dc92e2cd921023ca24dfe444c7dc2f33fa43fefc3ace47e00a56763be46bb450",
+            "sourceSha256": "c97ec717c9046d4c8831e54d7ed05e20f6be7d9fb6a1437ec2728d1e1780aff9",
+            "retiredConfigKeys": [
+              "ELIZA_LOCAL_LLAMA"
+            ],
             "kind": "plugin"
           },
           {
