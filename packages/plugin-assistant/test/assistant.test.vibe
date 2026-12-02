@@ -1305,7 +1305,7 @@ it.effect('Follow-ups wait for open approvals, stop once answered, and retire on
 module node {
   export async function rejectApproval(port: number, token: string, { id, revision }: { id: string; revision: string }) {
     const response = await fetch(`http://127.0.0.1:${port}/api/approvals/${id}/resolve`, {
-      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" },
       body: JSON.stringify({ decision: "reject", revision }),
     })
     return { status: response.status, answer: await response.text() }
