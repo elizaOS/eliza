@@ -252,6 +252,9 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.isFalse((await agent.act(telegramListChatsActionName, { limit: 51 })).success)
     const listed = (await agent.act(telegramListChatsActionName, { limit: 10 })).text ?? ""
     assert.deepStrictEqual([/^Bo Chen \[user:2001\][^\n]*; newest message \d{4}-\d\d-\d\dT[^\n ]+ from [^\n:]+$/m.test(listed), listed.includes("54321"), listed.includes("Bring the map")], [true, false, false])
+    const listedGroups = await agent.act(telegramListChatsActionName, { limit: " 5 ", filter: " GROUPS " })
+    assert.isTrue(listedGroups.success)
+    assert.deepStrictEqual(((listedGroups.data as { chats?: { kind: string }[] } | undefined)?.chats ?? []).map((c) => c.kind), ["Supergroup", "GroupChat"])
     assert.include((await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
     assert.notInclude((await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })).text ?? "", "54321")
     assert.include((await agent.act(telegramSearchMessagesActionName, { query: "dessert", limit: 5 })).text ?? "", "Family")

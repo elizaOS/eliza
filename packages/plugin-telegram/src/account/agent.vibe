@@ -171,7 +171,8 @@ function textOf(params: Params, key: string): string {
 
 function limitOf(params: Params): number {
   const value = params.limit
-  const number = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : 0
+  const text = typeof value === "string" ? value.trim() : ""
+  const number = typeof value === "number" ? value : /^\d+$/.test(text) ? Number(text) : 0
   return Number.isSafeInteger(number) ? number : 0
 }
 
@@ -267,7 +268,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
       const params = paramsOf(options)
       const limit = limitOf(params)
       if (!(try agent.read("ListChats", "", limit, ""))) return refused(boundsText, "bounds")
-      const filter = textOf(params, "filter")
+      const filter = textOf(params, "filter").toLowerCase()
       const page = account.chats({ filter: filter === "unread" || filter === "personal" || filter === "groups" || filter === "channels" || filter === "archived" ? filter : "all", folderId: 0, query: "", cursor: "", limit }) catch (failure) => ({ failed: failure.code })
       if ("failed" in page) return unavailable(page.failed)
       return {
