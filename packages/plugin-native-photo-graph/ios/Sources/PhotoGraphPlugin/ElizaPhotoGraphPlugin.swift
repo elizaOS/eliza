@@ -20,6 +20,10 @@ public class ElizaPhotoGraphPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func scanScreenshots(_ call: CAPPluginCall) {
         let screenshotsOnly = call.getBool("screenshotsOnly") ?? true
         let limit = call.getInt("limit") ?? 250
+        guard limit > 0 else {
+            call.reject("Screenshot scan limit must be a positive integer")
+            return
+        }
         Task {
             do {
                 let res = try await ScreenshotScanner.shared.scanLibrary(
