@@ -12,15 +12,20 @@ module edge {
     return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
   }
 
+  /** @throws {never} */
+  export function foldLatinWorkflowName(value: string): string {
+    return spokenName(value.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC"))
+  }
+
   function withoutFiller(value: string): string {
     const bare = value.replace(/(?<![\p{L}\p{N}])(?:the|my|workflows?|automations?)(?![\p{L}\p{N}])/gu, " ").replace(/\s+/g, " ").trim()
     return bare || value
   }
 
   /** @throws {never} */
-  export function nameMatchTier(stored: string, reference: string): "exact" | "bare" | "partial" | undefined {
-    const name = spokenName(stored)
-    const given = spokenName(reference)
+  export function nameMatchTier(stored: string, reference: string, fold: (value: string) => string = spokenName): "exact" | "bare" | "partial" | undefined {
+    const name = fold(stored)
+    const given = fold(reference)
     if (!name || !given) return undefined
     if (name === given) return "exact"
     const query = withoutFiller(given)
@@ -67,7 +72,7 @@ module edge {
     return validZone(observed) ?? validZone(shown) ?? validZone(setting) ?? validZone(system) ?? "UTC"
   }
 }
-import { createdOn, firstValidZone, nameMatchTier, normalizeWorkflowName } from edge
+import { createdOn, firstValidZone, foldLatinWorkflowName, nameMatchTier, normalizeWorkflowName } from edge
 
 export { normalizeWorkflowName }
 
@@ -95,14 +100,13 @@ export effect function ownerWords(message: Memory): string!! {
 }
 
 export function searchWorkflows(workflows: readonly WorkflowView[], query: string): WorkflowView[] {
-  const terms = query
-    .toLowerCase()
+  const terms = foldLatinWorkflowName(query)
     .split(/\s+/)
     .map((term) => term.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
     .filter((term) => term !== "")
   return workflows
     .map((workflow) => {
-      const haystack = `${workflow.name} ${workflow.description}`.toLowerCase()
+      const haystack = foldLatinWorkflowName(`${workflow.name} ${workflow.description}`)
       return { workflow, score: searchScore(terms.map((term) => haystack.includes(term))) }
     })
     .filter(({ score }) => searchKeeps(score))
@@ -148,14 +152,16 @@ export effect function resolveWorkflowReference(
   })) as WorkflowView | undefined
   const all = (try service.list(removed)) as WorkflowView[]
   const source = workflowName ?? workflowId
-  const tiered = source === undefined ? [] : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source) }))
+  const exactTiered = source === undefined ? [] : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source) }))
+  const hasExactTier = exactTiered.some(({ tier }) => tier !== undefined)
+  const tiered = hasExactTier || source === undefined ? exactTiered : all.map((workflow) => ({ workflow, tier: nameMatchTier(workflow.name, source, foldLatinWorkflowName) }))
   const inTier = (wanted: "exact" | "bare" | "partial") => tiered.filter(({ tier }) => tier === wanted).map(({ workflow }) => workflow)
   const exact = inTier("exact")
   const full = exact.length > 0 ? exact : inTier("bare")
   const partial = inTier("partial")
   const chosen = loaded ?? (full.length === 1 ? full[0] : full.length > 1 ? undefined : partial[0])
   const resolution = resolveWorkflow(loaded !== undefined, workflowName !== undefined, source !== undefined,
-    loaded !== undefined && (workflowName === undefined || nameMatchTier(loaded.name, workflowName) !== undefined),
+    loaded !== undefined && (workflowName === undefined || nameMatchTier(loaded.name, workflowName) !== undefined || nameMatchTier(loaded.name, workflowName, foldLatinWorkflowName) !== undefined),
     full.length, partial.length, options.strict)
   if (resolution === "RefResolved" && chosen !== undefined) return try answeredByState(chosen, options.op)
   const kind = removed ? "removed workflow" : "workflow"
