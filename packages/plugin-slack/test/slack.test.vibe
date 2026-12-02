@@ -472,4 +472,172 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       try sleep("20 millis")
     }
   }))
+
+  it.live("resolves group and self DM titles, mentions, bot and deactivated senders, chronological threads, idempotent reactions, and search polish", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "50 millis" })(host.context)
+    const routes = built.plugin.routes ?? []
+    const actions = built.plugin.actions ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = <A>(work: A!SlackAgentFailed) => Effect.runPromise(work)
+
+    try promise(async () => {
+      slack.addUser({ id: "UDAVE", name: "dave.former", real_name: "Dave Former", deleted: true })
+      slack.addUser({ id: "UEMMA", name: "emma.handle", real_name: "Emma Vale", profile: { real_name: "Emma Vale", display_name: "em" } })
+      slack.addChannel({ id: "DSELF", name: "DSELF", kind: "im", members: [slack.owner], peer: slack.owner, lastRead: { [slack.owner]: "1700000100.000000" }, messages: [] })
+      slack.addChannel({
+        id: "DDAVE", name: "DDAVE", kind: "im", members: [slack.owner, "UDAVE"], peer: "UDAVE", lastRead: { [slack.owner]: "1700000100.000000" },
+        messages: [{ ts: "1700000090.000000", user: "UDAVE", text: "handover docs for <@UBOB> in <#CGENERAL>" }],
+      })
+      slack.addChannel({
+        id: "GMPIM1", name: "mpdm-ana--bob--emma.handle--dave.former-1", kind: "mpim", members: [slack.owner, "UBOB", "UEMMA", "UDAVE"],
+        lastRead: { [slack.owner]: "1700000100.000000" }, messages: [],
+      })
+      slack.addChannel({
+        id: "GMPIMSELF", name: "mpdm-ana-1", kind: "mpim", members: [slack.owner],
+        lastRead: { [slack.owner]: "1700000100.000000" }, messages: [],
+      })
+      slack.addUser({ id: "UOTHERBOB", name: "other-bob", real_name: "Bob Stone" })
+      slack.addChannel({
+        id: "DOTHERBOB", name: "DOTHERBOB", kind: "im", members: [slack.owner, "UOTHERBOB"], peer: "UOTHERBOB",
+        messages: [{ ts: "1700000080.000000", user: "UOTHERBOB", text: "another conversation" }],
+      })
+      for (let index = 0; index < 51; index++) {
+        slack.addChannel({ id: `CFOCUS${index}`, name: `focus-sprint-${index}`, kind: "channel", members: [slack.owner] })
+      }
+      slack.addUser({ id: "UFOCUS", name: "focus-peer", real_name: "Focus" })
+      slack.addChannel({
+        id: "DFOCUS", name: "DFOCUS", kind: "im", members: [slack.owner, "UFOCUS"], peer: "UFOCUS",
+        messages: [{ ts: "1700000070.000000", user: "UFOCUS", text: "the exact discussion" }],
+      })
+      slack.postRaw("CGENERAL", { ts: "1700000310.000000", user: "UDAVE", text: "ping <@UBOB>, <@UDAVE>, <@UCAT|Cat>, <@UUNKNOWN>, <!here>, <#CGENERAL>, <#CDESIGN|>" })
+      slack.postRaw("CGENERAL", { ts: "1700000320.000000", bot_id: "BHOOK", subtype: "bot_message", username: "GitHub", text: "", attachments: [{ title: "PR #42", text: "Review <@UBOB>" }] })
+      slack.postRaw("CGENERAL", { ts: "1700000330.000000", bot_id: "BLIN", bot_profile: { name: "Linear" }, text: "", files: [{ title: "roadmap.pdf", name: "roadmap.pdf" }] })
+      slack.postRaw("CGENERAL", { ts: "1700000340.000000", subtype: "tombstone", text: "This message was deleted." })
+      slack.postRaw("CGENERAL", { ts: "1700000350.000000", subtype: "channel_archive", text: "archived the channel" })
+
+      const started = await run(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await run(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+
+      slack.failNext("users.list", ["internal_error"])
+      const callsBeforeFail = slack.calls.filter((method) => method === "users.list").length
+      const failedHistory = await run(agent.history("T1", "CGENERAL"))
+      assert.isAbove(failedHistory.messages.length, 3)
+      assert.equal(slack.calls.filter((method) => method === "users.list").length, callsBeforeFail + 1)
+
+      slack.failNext("users.list", ["internal_error"])
+      const unresolved = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "Bob Stone", limit: 10 })
+      assert.deepEqual([unresolved?.success, unresolved?.data?.refusal], [false, "unresolved-conversation"])
+
+      const all = await run(agent.conversations("T1", "all", ""))
+      const titles = Object.fromEntries(all.conversations.map((conversation) => [conversation.id, conversation.title]))
+      assert.deepEqual(
+        [titles.DSELF, titles.DDAVE, titles.GMPIM1, titles.GMPIMSELF, titles.DBOB, titles.CGENERAL],
+        ["Ana Owner (you)", "Dave Former", "Bob Stone, Emma Vale, Dave Former", "Ana Owner", "Bob Stone", "general"],
+      )
+      const general = all.conversations.find((conversation) => conversation.id === "CGENERAL")
+      assert.equal(general?.unread, 5)
+
+      const picker = await run(agent.users("T1", ""))
+      assert.equal(picker.some((person) => person.id === "UDAVE"), false)
+      assert.equal(picker.some((person) => person.id === "UEMMA"), true)
+
+      const history = await run(agent.history("T1", "CGENERAL"))
+      const byTs = new Map(history.messages.map((message) => [message.ts, message]))
+      assert.deepEqual(
+        [byTs.get("1700000310.000000")?.userName, byTs.get("1700000310.000000")?.text],
+        ["Dave Former", "ping <@UBOB|Bob Stone>, <@UDAVE|Dave Former>, <@UCAT|Cat>, <@UUNKNOWN>, <!here>, <#CGENERAL|general>, <#CDESIGN|design>"],
+      )
+      assert.deepEqual(
+        [byTs.get("1700000320.000000")?.userName, byTs.get("1700000320.000000")?.text],
+        ["GitHub", "PR #42\nReview <@UBOB|Bob Stone>"],
+      )
+      assert.deepEqual(
+        [byTs.get("1700000330.000000")?.userName, byTs.get("1700000330.000000")?.text],
+        ["Linear", "[File: roadmap.pdf]"],
+      )
+
+      const searchCallsBefore = slack.calls.filter((method) => method === "search.messages").length
+      assert.deepEqual(await run(agent.search("T1", "   ")), { matches: [], total: 0 })
+      assert.equal(slack.calls.filter((method) => method === "search.messages").length, searchCallsBefore)
+
+      const foundDm = await run(agent.search("T1", "handover"))
+      assert.deepEqual(
+        foundDm.matches.map((match) => [match.channelName, match.userName, match.text]),
+        [["Dave Former", "Dave Former", "handover docs for <@UBOB|Bob Stone> in <#CGENERAL|general>"]],
+      )
+      const foundBob = await run(agent.search("T1", "are you there"))
+      assert.deepEqual(
+        foundBob.matches.map((match) => [match.channelName, match.userName]),
+        [["Bob Stone", "Bob Stone"]],
+      )
+
+      const threadRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", thread: "1700000200.000000", limit: 10 })
+      const lines = (threadRead?.text ?? "").split("\n").slice(2)
+      assert.deepEqual(
+        lines.map((entry) => entry.split(":")[0]),
+        ["Cat Reyes", "Bob Stone", "Ana Owner"],
+      )
+
+      const dmDraft = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "DBOB", text: "Direct by id" }))?.values?.slackDraft)
+      assert.equal(dmDraft.destination, "Bob Stone")
+      const groupDraft = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "Bob Stone, Emma Vale, Dave Former", text: "Group by title" }))?.values?.slackDraft)
+      assert.deepEqual([groupDraft.channel, groupDraft.destination], ["GMPIM1", "Bob Stone, Emma Vale, Dave Former"])
+
+      await run(agent.react("T1", "CGENERAL", "1700000300.000000", ":+1:", true))
+      await run(agent.react("T1", "CGENERAL", "1700000300.000000", "+1", true))
+      await run(agent.react("T1", "CGENERAL", "1700000300.000000", "+1", false))
+      await run(agent.react("T1", "CGENERAL", "1700000300.000000", "+1", false))
+      assert.equal(await refused(agent.react("T1", "CGENERAL", "9999999999.000000", "+1", true)), "message_not_found")
+
+      assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/messages/edit", { channel: "CGENERAL", ts: "1700000150.000000", text: "   " })).status, 400)
+      assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/messages/edit", { channel: "CGENERAL", ts: "1700000150.000000", text: "x".repeat(40_001) })).status, 400)
+
+      const opened = await run(agent.openDirect("T1", "UCAT"))
+      assert.equal(opened, "DUCAT")
+      const directsAfterOpen = await run(agent.conversations("T1", "direct", ""))
+      assert.ok(directsAfterOpen.conversations.some((conversation) => conversation.id === "DUCAT" && conversation.title === "Cat Reyes"))
+
+      const rooms = await host.connectors.get("T1")?.listRooms?.({ runtime: host.runtime })
+      assert.ok(rooms?.some((room) => room.target.channelId === "DSELF" && room.label === "Ana Owner (you)"))
+      assert.ok(rooms?.some((room) => room.target.channelId === "GMPIM1" && room.label === "Bob Stone, Emma Vale, Dave Former"))
+
+      const focusPage = await run(agent.conversations("T1", "all", "Focus"))
+      assert.deepEqual([focusPage.conversations.some((conversation) => conversation.id === "DFOCUS"), focusPage.nextCursor], [false, "50"])
+      const sameName = { channel: "Bob Stone", limit: 10 }
+      const draftsBefore = (await run(agent.drafts())).length
+      const beforePosting = slack.calls.filter((method) => method === "chat.postMessage").length
+      const ambiguousRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, sameName)
+      const ambiguousSend = await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: sameName.channel, text: "Choose a conversation first" })
+      const exactRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "Focus", limit: 10 })
+      const explicitRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "DOTHERBOB", limit: 10 })
+      const ambiguousDraft = ambiguousSend?.success === true ? decoded(SlackDraftWire, ambiguousSend.values?.slackDraft).channel : undefined
+      assert.deepEqual({
+        ambiguousRead: [ambiguousRead?.success, ambiguousRead?.data?.channel, ambiguousRead?.data?.refusal],
+        ambiguousSend: [ambiguousSend?.success, ambiguousDraft, ambiguousSend?.data?.refusal],
+        draftsAndPosts: [(await run(agent.drafts())).length, slack.calls.filter((method) => method === "chat.postMessage").length],
+        exactRead: [exactRead?.success, exactRead?.data?.channel],
+        explicitRead: [explicitRead?.success, explicitRead?.data?.channel],
+      }, {
+        ambiguousRead: [false, undefined, "several-conversations"],
+        ambiguousSend: [false, undefined, "several-conversations"],
+        draftsAndPosts: [draftsBefore, beforePosting],
+        exactRead: [true, "DFOCUS"],
+        explicitRead: [true, "DOTHERBOB"],
+      })
+
+      await run(agent.front())
+      slack.post("UBOB", "GMPIM1", "group check-in")
+      slack.postRaw("CGENERAL", { bot_id: "BHOOK", subtype: "bot_message", username: "GitHub", text: "<@UOWNER> deployment finished" })
+      await vi.waitFor(() => {
+        const titlesHeard = host.notices.map((notice) => notice.title)
+        assert.ok(titlesHeard.includes("Bob Stone in Bob Stone, Emma Vale, Dave Former"))
+        assert.ok(titlesHeard.includes("GitHub in #general"))
+      })
+    })
+  }))
 })
