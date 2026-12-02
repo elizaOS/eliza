@@ -41,8 +41,13 @@ pure def cleared(s: Site, ticket: int, ok: bool): Site =
 
 ### Clearing all browsing data forgets every remembered site clearing
 
+After a complete clear, an answer for a site clear that was already under
+way cannot restore an old remembered clearing.
+
 ```quint
-pure def wiped(s: Site): Site = { ...s, lastCleared: 0 }
+pure def wiped(s: Site): Site = { ...s, clearing: false, clearedOrigin: 0, lastCleared: 0 }
+
+pure def lawACompleteClearDiscardsPriorSiteAnswers(s: Site): bool = not(canCleared(wiped(s), s.clear))
 ```
 
 ### A clearing runs for the ticket it issued, and a site can be cleared

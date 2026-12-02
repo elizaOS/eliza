@@ -1,13 +1,14 @@
 // spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/address.md, "Story: Watch a page load"
-import { addressFacts, browsingSnapshot, restoreBrowsing, savedBrowserUrl, type AddressFacts, type BrowserPageGuard } from "@elizaos/os-bridges"
+import { addressFacts, browsingSnapshot, restoreBrowsing, savedBrowserUrl, validBrowserTabId, type AddressFacts, type BrowserPageGuard } from "@elizaos/os-bridges"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
-import type { Browser, Effect as TabsOut, Event as TabsEvent } from "../../gen/browser__screen.effect.vibe"
+import type { Browser, Effect as TabsOut, EraseResult, Event as TabsEvent } from "../../gen/browser__screen.effect.vibe"
 import type { Kind } from "../../gen/browser__screen__shared.ts"
 import * as Page from "../../gen/browser__screen__address.effect.vibe"
 import type { Effect as PageOut, Event as PageEvent, Page as PageState, Way } from "../../gen/browser__screen__address.effect.vibe"
 import * as Share from "../../gen/browser__screen__share.effect.vibe"
 import type { Event as ShareEvent } from "../../gen/browser__screen__share.effect.vibe"
 import { validNormalTabs } from "../../gen/os__browser__tabHost__storage.effect.vibe"
+import * as Site from "../../gen/browser__screen__site.effect.vibe"
 import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, type PagePlace, type PageStage, type ViewIntentDetail, hosted } from "./host.vibe"
 import { type BrowserDue, type BrowserJob, answer, browserTabId, browserTabNumber, claimNativePopup, contained, hostedTabId, hostedTabNumber, newNativePopup, releaseNativePopup, run, secure } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
@@ -165,30 +166,56 @@ export effect function persistHistory(ticket: number, stamps: ReadonlySet<number
   return true
 }
 
-// spec/browser/screen/index.md, "Cleared data takes every normal tab and the saved session with it, and keeps the private tabs"
-effect function erased(): TabsEvent!!(BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine) {
+const cannotConfirmClear: EraseResult = { tag: "ClearUnconfirmed" }
+const fullyCleared: EraseResult = { tag: "FullyCleared" }
+const incompleteClear = Schema.decodeUnknownOption(Schema.Struct({
+  code: Schema.Literal("BROWSER_CLEAR_INCOMPLETE"),
+  data: Schema.Struct({ closed: Schema.Array(Schema.String), sessionDeleted: Schema.Boolean }),
+}))
+
+// spec/os/browser/tabHost/storage.md, "A clear deletes the saved session before the site data, and is reported cleared only when both are gone"
+effect function eraseNative(tabs: Browser): EraseResult!!BrowserTabHost {
   return effect {
-    const host = try BrowserTabHost
-    const pages = try BrowserPages
-    const edit = try pages.historyEdit()
-    if (edit !== undefined) try pages.finishHistory(edit, false)
-    const tabs = try (try Tabs.Machine).get()
-    const cleared = tabs.open.filter((tab) => !tabs.privates.includes(tab))
-    if (host.web === undefined) try hosted("clearBrowsingData", (plugin, session) => plugin.clearBrowsingData({ session }))
-    else {
-      try (try BrowserWebStore).saveBrowsing({})
-      try sync(() => host.web?.clear())
-    }
-    for (const tab of cleared) {
-      forgetHostedTab(host, tab)
-      try pages.end(tab)
-    }
-    try pages.wipeHistory()
-    return { type: "erased", ok: true }
-  } catch () => ({ type: "erased", ok: false })
+    try hosted("clearBrowsingData", (plugin, session) => plugin.clearBrowsingData({ session }))
+    return fullyCleared
+  } catch (failure) => {
+    const answered = Option.getOrUndefined(incompleteClear(failure.cause))
+    if (answered === undefined || !answered.data.closed.every(validBrowserTabId)) return cannotConfirmClear
+    return { tag: "PartlyCleared", closed: Tabs.normal(tabs).filter((tab) => answered.data.closed.includes(browserTabId(tab))),
+      sessionDeleted: answered.data.sessionDeleted }
+  }
 }
 
-export type TabsNeeds = BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine
+effect function eraseWeb(): EraseResult!!(BrowserTabHost | BrowserWebStore) {
+  const { web } = try BrowserTabHost
+  return effect {
+    try (try BrowserWebStore).saveBrowsing({})
+    try sync(() => web?.clear())
+    return fullyCleared
+  } catch () => cannotConfirmClear
+}
+
+// spec/browser/screen/index.md, "Cleared data takes every normal tab and the saved session with it, and keeps the private tabs"; spec/browser/screen/site.md, "Clearing all browsing data forgets every remembered site clearing"
+effect function erased(): TabsEvent!!TabsNeeds {
+  const host = try BrowserTabHost
+  const pages = try BrowserPages
+  const edit = try pages.historyEdit()
+  if (edit !== undefined) try pages.finishHistory(edit, false)
+  const tabs = try (try Tabs.Machine).get()
+  const result = host.web === undefined ? (try eraseNative(tabs)) : (try eraseWeb())
+  const closed = Tabs.erasedTabs(tabs, result)
+  host.session.forget(closed.map(browserTabId))
+  for (const tab of closed) try pages.end(tab)
+  const sessionDeleted = Tabs.sessionWasErased(result)
+  if (sessionDeleted) try pages.wipeHistory()
+  if (result.tag === "FullyCleared") try ignore((try Site.Machine).send({ type: "wiped" }))
+  else try (try BrowserScreenHost).say(sessionDeleted
+    ? "Your saved browsing session was removed. Some browsing data could not be cleared."
+    : "Could not confirm that all browsing data was cleared.", true)
+  return { type: "erased", result }
+}
+
+export type TabsNeeds = BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine | Site.Machine | BrowserScreenHost
 
 export function tabsJob(fx: TabsOut): BrowserJob<TabsEvent, TabsNeeds> {
   return match (fx) {
@@ -202,7 +229,7 @@ export function tabsJob(fx: TabsOut): BrowserJob<TabsEvent, TabsNeeds> {
       try (try BrowserPages).end(tab)
     });
     when { tag: "Save", let write }: answer("save", written(write), { type: "saved", ticket: write, ok: false, now: 0 });
-    when { tag: "Erase" }: answer("erase", erased(), { type: "erased", ok: false });
+    when { tag: "Erase" }: answer("erase", erased(), { type: "erased", result: cannotConfirmClear });
   }
 }
 
