@@ -10,7 +10,6 @@ export interface ReputationFeed {
   license?: string;
   licenseUrl?: string;
   threats: readonly string[];
-  mirror?: boolean;
 }
 
 /**
@@ -43,6 +42,5 @@ export function createWebsiteReputation(options: {
   now?: () => number;
   minEntries?: number;
   cacheDir?: string | null;
-  userAgent?: string;
   waitForRefresh?: boolean;
 }): WebsiteReputationCheck;

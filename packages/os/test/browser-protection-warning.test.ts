@@ -10,11 +10,6 @@ import { createWebsiteReputation } from "../browser/protection/reputation.mjs";
 
 const now = Date.parse("2026-11-30T12:00:00Z");
 const day = 24 * 60 * 60 * 1000;
-const published = "2026-10-02T15:30:28Z";
-const sha = "a".repeat(40);
-const primary = "https://phish.co.za/latest/phishing-domains-ACTIVE.txt";
-const commits = "https://github.com/Phishing-Database/Phishing.Database/commits/master/phishing-domains-ACTIVE.txt.atom";
-const mirror = `https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/${sha}/phishing-domains-ACTIVE.txt`;
 const certEndpoint = "https://hole.cert.pl/domains/v2/domains.txt";
 const certPublished = "Tue, 13 Oct 2026 15:30:28 GMT";
 const threatsPublished = "30 Nov 2026 06:00 UTC";
@@ -105,9 +100,6 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     expect(init?.redirect).toBe("error");
     const publication = datedAt === undefined ? "" : `# Last modified: ${datedAt}\n`;
     switch (target) {
-      case primary: return Promise.resolve(new Response(null, { status: 503 }));
-      case commits: return Promise.resolve(new Response(`<feed><entry><id>Grit::Commit/${sha}</id><updated>${published}</updated></entry></feed>`));
-      case mirror: return Promise.resolve(new Response(domains("phish")));
       case threats.url: return Promise.resolve(new Response(`${publication}${domains("threats")}`));
       case certEndpoint: return Promise.resolve(new Response(domains("cert"), {
         headers: { "Content-Type": "text/plain", "Last-Modified": certPublished },
@@ -125,20 +117,13 @@ it('Check a site against the loaded lists, and still block from a saved or stale
   const certBlock = {
     status: "blocked", scope: "domain", source: "CERT Polska", threats: ["SOCIAL_ENGINEERING"],
   };
-  const mirrorBlock = {
-    status: "blocked", scope: "domain", source: "Phishing.Database", threats: ["SOCIAL_ENGINEERING"],
-  };
   try {
-    await expect(reputation("https://0.phish.test/")).resolves.toEqual(mirrorBlock);
     await expect(reputation("https://0.threats.test/")).resolves.toEqual(threatsBlock);
     await expect(reputation("https://0.cert.test/")).resolves.toEqual(certBlock);
     await expect(reputation("https://unlisted.example.test/")).resolves.toEqual({
       status: "no-known-threat", scope: "domain", source: "HaGeZi TIF Mini",
     });
-    expect(requests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, threats.url].toSorted());
-    expect(requests.filter((url) => [primary, commits, mirror].includes(url))).toEqual([primary, commits, mirror]);
-    const savedMirror: unknown = JSON.parse(await readFile(join(cacheDir, "phishing.json"), "utf8"));
-    expect(savedMirror).toMatchObject({ publishedAt: Date.parse(published), downloadedAt: now });
+    expect(requests.toSorted()).toEqual([certEndpoint, threats.url].toSorted());
     const certCache = join(cacheDir, "cert-polska.json");
     const certCacheText = await readFile(certCache, "utf8");
     const savedCert: unknown = JSON.parse(certCacheText);
@@ -147,7 +132,6 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     const offline = createWebsiteReputation({ feeds, cacheDir, now: () => now + refreshAge, fetchImpl: offlineFetch(offlineRequests) });
     await offline.warmup();
     expect(offlineRequests.filter((url) => url === certEndpoint)).toEqual([certEndpoint]);
-    await expect(offline("https://0.phish.test/")).resolves.toEqual(mirrorBlock);
     await expect(offline("https://0.threats.test/")).resolves.toEqual(threatsBlock);
     await expect(offline("https://0.cert.test/")).resolves.toEqual(certBlock);
     await expect(readFile(certCache, "utf8")).resolves.toBe(certCacheText);
@@ -161,14 +145,14 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt - 8 * day, publishedAt: null, ruleCount: 2 })).toMatchObject({ origin: "https://shop.example.test" });
     const browserRequests: string[] = [];
     const mixed = await installedAdvice("mixed", fromFeeds(threatsPublished, browserRequests));
-    expect(browserRequests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, threats.url].toSorted());
-    expect(mixed.saved).toMatchObject({ status: "current", publishedAt: Date.parse(published), ruleCount: 4 });
+    expect(browserRequests.toSorted()).toEqual([certEndpoint, threats.url].toSorted());
+    expect(mixed.saved).toMatchObject({ status: "current", publishedAt: Date.parse(certPublished), ruleCount: 2 });
     expect(mixed.drawn).toBeNull();
     const undated = await installedAdvice("undated", fromFeeds(undefined));
-    expect(undated.saved).toMatchObject({ status: "current", publishedAt: Date.parse(published), ruleCount: 4 });
+    expect(undated.saved).toMatchObject({ status: "current", publishedAt: Date.parse(certPublished), ruleCount: 2 });
     expect(undated.drawn).toBeNull();
     const old = await installedAdvice("old", fromFeeds(certPublished));
-    expect(old.saved).toMatchObject({ status: "current", publishedAt: Date.parse(published), ruleCount: 4 });
+    expect(old.saved).toMatchObject({ status: "current", publishedAt: Date.parse(certPublished), ruleCount: 2 });
     expect(old.drawn).toMatchObject({ origin: "https://shop.example.test" });
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt, publishedAt: loadedAt - day, newestListDate: null, ruleCount: 2 })).toMatchObject({ origin: "https://shop.example.test" });
   } finally {
