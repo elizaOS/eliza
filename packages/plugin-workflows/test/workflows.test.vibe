@@ -7,8 +7,6 @@ import { assertModelOutputComplete, computeNextCronRunAtMs, ContextRegistry, MOD
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
-} from "@elizaos/plugin-workflow-client"
-import {
   DraftWords, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
   appendDraft, builderJob, draftWords, readWorkflowList, renameDraft, workflowDefinitions, workflowRows,
 } from "@elizaos/plugin-workflow-client"
@@ -310,7 +308,6 @@ effect function editReviewedWorkflow(rig: Harness, workflowId: string) {
     try carryBuilder({ type: "ownerChanged", owner: owned })
     try carryBuilder({ type: "openBuilder", workflow: listed.number, version, unfinished: false })
     const opened = try (try DraftWords).view()
-    if (opened.steps.length === 0) try appendDraft("supplied_text", 0, "Replacement note", "", [])
     const name = "Renamed in the phone builder"
     try renameDraft(name)
     try carryBuilder({ type: "keepDraft" })
