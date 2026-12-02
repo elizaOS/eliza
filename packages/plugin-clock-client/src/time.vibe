@@ -16,24 +16,19 @@ module zones {
     return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second) - instant
   }
 
-  function wallInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number {
+  function wallInstants(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number[] {
     const wall = Date.UTC(year, month - 1, day, hour, minute)
-    const wallOffset = offsetAt(wall, timeZone)
-    const first = wall - wallOffset
-    const firstOffset = offsetAt(first, timeZone)
-    if (firstOffset === wallOffset) return first
-    const second = wall - firstOffset
-    if (offsetAt(second, timeZone) === firstOffset) return second
-
-    const offsets = [offsetAt(wall - dayMs, timeZone), wallOffset, offsetAt(wall + dayMs, timeZone)]
+    const offsets = [offsetAt(wall - dayMs, timeZone), offsetAt(wall, timeZone), offsetAt(wall + dayMs, timeZone)]
     const candidates = [...new Set(offsets.map((offset) => wall - offset))].sort((left, right) => left - right)
+    const matches: number[] = []
     let forward: { readonly instant: number; readonly shift: number } | undefined
     for (const candidate of candidates) {
       const shift = candidate + offsetAt(candidate, timeZone) - wall
-      if (shift === 0) return candidate
-      if (shift > 0 && (forward === undefined || shift < forward.shift)) forward = { instant: candidate, shift }
+      if (shift === 0) matches.push(candidate)
+      else if (shift > 0 && (forward === undefined || shift < forward.shift)) forward = { instant: candidate, shift }
     }
-    return forward?.instant ?? first
+    if (matches.length > 0) return matches
+    return forward !== undefined ? [forward.instant] : candidates.slice(0, 1)
   }
 
   /** @throws {never} */
@@ -62,8 +57,9 @@ module zones {
       for (let offset = 0; offset <= 8; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
         if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
-        const at = wallInstant(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)
-        if (at > now) return at
+        for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
+          if (at > now) return at
+        }
       }
     } catch {
       return now + dayMs

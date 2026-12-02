@@ -403,6 +403,28 @@ journey(`An alarm set during the repeated hour can still ring at the upcoming oc
   } finally {
     await agent.stop()
   }
+
+  const berlinFirst = await startAgent(`${dir}/berlin-first`, undefined, Date.UTC(2026, 9, 25, 0, 15), "Europe/Berlin")
+  try {
+    const set = await berlinFirst.act(clockAlarmActionName, { action: "set", hour: 2, minute: 30, label: "First" })
+    assert.isTrue(set.success, set.text)
+    assert.strictEqual((await run(berlinFirst.phone.snapshot())).alarms.items[0]?.fireAt, Date.UTC(2026, 9, 25, 0, 30))
+  } finally {
+    await berlinFirst.stop()
+  }
+
+  const nySecond = await startAgent(`${dir}/ny-second`, undefined, Date.UTC(2026, 10, 1, 5, 45), "America/New_York")
+  try {
+    const set = await nySecond.act(clockAlarmActionName, { action: "set", hour: 1, minute: 30, label: "Second" })
+    assert.isTrue(set.success, set.text)
+    const due = Date.UTC(2026, 10, 1, 6, 30)
+    assert.deepInclude((await run(nySecond.phone.snapshot())).alarms.items[0], { phase: "Idle", fireAt: due })
+    nySecond.at(due)
+    assert.deepInclude((await run(nySecond.phone.snapshot())).alarms.items[0], { phase: "Ringing", fireAt: due })
+    assert.deepStrictEqual(nySecond.posted, ["clock:alarm:1"])
+  } finally {
+    await nySecond.stop()
+  }
 })
 
 journey(`A kept Clock file that cannot be read is set aside, and the agent starts with Clock all the same (${stories.manage})`, async (dir) => {
