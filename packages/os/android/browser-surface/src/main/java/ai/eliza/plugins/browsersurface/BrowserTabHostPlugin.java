@@ -311,7 +311,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if(!startedCallback)t.authAttempts=0;
   if(t.readingWorld!=null&&!startedCallback&&!keepReading)t.readingWorld.invalidate();
   t.navigation++;
-  if(!startedCallback||!t.loading||t.committed)t.loadStartNavigation=t.navigation;
+  if(!startedCallback||!t.loading)t.loadStartNavigation=t.navigation;
   if(fileTab==t)cancelFile();
   clearTimeout(t); t.loading=true; t.committed=false; t.documentStarted=startedCallback; t.error=""; t.httpStatus=0; t.finishedUrl="";
   t.web.setVisibility(View.INVISIBLE); t.message.setText("Loading website…"); t.message.setVisibility(View.VISIBLE);

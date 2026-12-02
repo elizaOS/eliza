@@ -76,7 +76,7 @@ export function newBrowserTabId(): string {
   return `b${newSessionId().replace(/-/g, "")}`
 }
 
-function navigationId(navigation: string | undefined): number {
+export function browserNavigationId(navigation: string | undefined): number {
   return navigation !== undefined && NAVIGATION_ID.test(navigation) && Number.isSafeInteger(Number(navigation)) ? Number(navigation) : 0
 }
 
@@ -186,7 +186,7 @@ export class BrowserTabSession {
         session: this.owns(event) ? BOUND : FOREIGN,
         tab,
         seq: event.sequence,
-        navId: navigationId(event.navigation),
+        navId: browserNavigationId(event.navigation),
         url: webAddress(event.url ?? ""),
         loading: event.loading === true,
         failed: (event.error ?? "") !== "",
@@ -318,7 +318,7 @@ export class BrowserTabSession {
   }
 
   private identity(binding: BrowserPageBinding): PageIdentity {
-    return { session: BOUND, tab: this.numbers.get(binding.id) ?? 0, navId: navigationId(binding.navigation), href: binding.url, revision: binding.revision }
+    return { session: BOUND, tab: this.numbers.get(binding.id) ?? 0, navId: browserNavigationId(binding.navigation), href: binding.url, revision: binding.revision }
   }
 
   private numberOf(selected: string | undefined | null): number {

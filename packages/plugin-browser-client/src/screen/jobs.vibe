@@ -1,5 +1,5 @@
 // spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/address.md, "Story: Watch a page load"
-import { addressFacts, browsingSnapshot, restoreBrowsing, savedBrowserUrl, validBrowserTabId, type AddressFacts, type BrowserPageGuard, type BrowserTabState } from "@elizaos/os-bridges"
+import { addressFacts, browserNavigationId, browsingSnapshot, restoreBrowsing, savedBrowserUrl, validBrowserTabId, type AddressFacts, type BrowserPageGuard, type BrowserTabState } from "@elizaos/os-bridges"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import type { Browser, Effect as TabsOut, EraseResult, Event as TabsEvent } from "../../gen/browser__screen.effect.vibe"
 import type { Kind } from "../../gen/browser__screen__shared.ts"
@@ -75,11 +75,6 @@ function loadsOf(host: BrowserTabHost.Shape): Map<number, NativeLoad> {
   const made = new Map<number, NativeLoad>()
   nativeLoads.set(host, made)
   return made
-}
-
-function navigationNumber(raw: string | undefined): number {
-  const number = Number(raw)
-  return Number.isSafeInteger(number) && number > 0 && String(number) === raw ? number : 0
 }
 
 function newerReceipt(after: NativeReceipt, before: NativeReceipt | undefined): boolean {
@@ -328,14 +323,14 @@ effect function nativeGo(tab: number, load: number, id: string, begin: BrowserTa
   const host = try BrowserTabHost
   if (!Page.canCommitted(try pageOf(tab), load)) return false
   const loads = loadsOf(host)
-  const pending: NativeLoad = { kind: "pending", load, after: navigationNumber(host.session.info(id)?.navigation) }
+  const pending: NativeLoad = { kind: "pending", load, after: browserNavigationId(host.session.info(id)?.navigation) }
   loads.set(tab, pending)
   const raw = try begin
   const page = try pageOf(tab)
   const stopped = stoppedLoad(page, load)
   if (loads.get(tab) !== pending || (!stopped && !Page.canCommitted(page, load))) return false
   const reply = Option.getOrUndefined(nativeIdentity(raw))
-  const navigation = navigationNumber(reply?.navigation)
+  const navigation = browserNavigationId(reply?.navigation)
   if (reply === undefined || !host.session.owns(reply) || reply.id !== id || !Number.isSafeInteger(reply.sequence) || navigation <= pending.after) return false
   loads.set(tab, { kind: "anchored", load, since: navigation })
   if (stopped) {
@@ -515,7 +510,7 @@ effect function observedNativePage(raw: unknown): void!!(BrowserTabHost | Browse
   const tab = hostedTabNumber(host, observed.id)
   if (tab <= 0 || !(try (try Tabs.Machine).get()).open.includes(tab)) return
   const page = try pageOf(tab)
-  const navigation = navigationNumber(observed.navigation)
+  const navigation = browserNavigationId(observed.navigation)
   const loads = loadsOf(host)
   if (page.phase === "Loading") {
     const held = loads.get(tab)
@@ -527,7 +522,7 @@ effect function observedNativePage(raw: unknown): void!!(BrowserTabHost | Browse
     }
     if (navigation < held.since) return
   }
-  if (navigation > 0 && navigation < navigationNumber(host.session.info(observed.id)?.navigation)) return
+  if (navigation > 0 && navigation < browserNavigationId(host.session.info(observed.id)?.navigation)) return
   const change = host.session.applyState(raw)
   if (change === undefined) return
   try (try BrowserPages).notify()
