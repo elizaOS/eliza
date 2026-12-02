@@ -41,7 +41,12 @@ effect function checkout(work: string) {
   const aosp = path.join(work, "aosp")
   const commit = try repoAt(path.join(aosp, ".repo/manifests"), { "default.xml": "<manifest />\n" })
   const project = "build/release"
-  const revision = try repoAt(path.join(aosp, project), { [boardConfiguration.slice(project.length + 1)]: board, "etc/rules": "stable\n" })
+  const trackedPath = path.sep === "/" ? "tests/P_str_escape/str\\\\escape.rscript" : "tests/P_str_escape/str-escape.rscript"
+  const revision = try repoAt(path.join(aosp, project), {
+    [boardConfiguration.slice(project.length + 1)]: board, "etc/rules": "stable\n",
+    [trackedPath]: "reviewed\n", "tests/P_str_escape/str/escape.rscript": "distinct nested entry\n",
+    [path.sep === "/" ? "..\\inside/child" : "inside/child"]: "contained parent\n",
+  })
   const configuration: Readonly<Record<string, string>> = {
     ".repo/manifest.xml": "<manifest><include name=\"default.xml\" /></manifest>\n",
     ".repo/project.list": `${project}\n`,
@@ -64,7 +69,7 @@ effect function checkout(work: string) {
   try writeTree(work, { "aosp.lock.json": JSON.stringify({ schemaVersion: 1, profiles: { physical, virtual } }), [factoryName]: factoryBytes, "sources/fixture.json": inventoryText })
   try writeTree(aosp, { ...configuration, [vendorManifest]: stockVendor })
   const profile = try loadProfile({ name: "physical", lockFile })
-  return { aosp, project, revision, board, lockFile, options: { profile, sourceRoot: aosp, boardConfiguration, vendorManifest, factory } }
+  return { aosp, project, revision, board, lockFile, trackedPath, options: { profile, sourceRoot: aosp, boardConfiguration, vendorManifest, factory } }
 }
 
 it.live('Verify actual release flags against pinned physical and virtual sources without mutating the checkout (spec/os/image/sourceLock.md, "Story: Build only from the source I pinned"; spec/os/image/sourceLock.md, "A physical device matches only with its factory archive and the vendor API level its stock vendor declares"; spec/os/image/sourceLock.md, "A reviewed patch is admitted only when every file has its preimage at the pinned revision and its postimage in the checkout")', effect () => {
@@ -72,9 +77,27 @@ it.live('Verify actual release flags against pinned physical and virtual sources
     const files = try FileSystem.FileSystem
     const path = try Path.Path
     const work = try scratch("image-source")
-    const { aosp, project, revision, board, lockFile, options } = try checkout(work)
+    const { aosp, project, revision, board, lockFile, trackedPath, options } = try checkout(work)
     const observed = try verifySource(options)
     assert.deepStrictEqual([observed.state.verdict, observed.problems, observed.state.read.boardApi, observed.releaseQualified], ["Match", [], 202604, false])
+    const directory = path.join(aosp, project)
+    const changed = { tag: "ChangedFile", file: { project, path: trackedPath, digest: sha256("changed\n") } }
+    try writeTree(directory, { [trackedPath]: "changed\n" })
+    const changedFile = try verifySource(options)
+    assert.deepStrictEqual([changedFile.problems, changedFile.state.read.changes], [["SourceChangeDiffers"], [changed]])
+    try git(directory, ["--literal-pathspecs", "add", "--", trackedPath])
+    try writeTree(directory, { [trackedPath]: "reviewed\n" })
+    const changedIndex = try verifySource(options)
+    assert.deepStrictEqual([changedIndex.problems, changedIndex.state.read.indexChanges], [["SourceChangeDiffers"], [changed]])
+    try git(directory, ["--literal-pathspecs", "restore", "--staged", "--", trackedPath])
+    const trackedParent = path.join(directory, "tests/P_str_escape")
+    const outside = path.join(work, "outside-project")
+    try files.rename(trackedParent, outside)
+    try files.symlink(outside, trackedParent)
+    assert.strictEqual((try exit(verifySource(options)))._tag, "Failure")
+    try files.remove(trackedParent)
+    try files.rename(outside, trackedParent)
+    assert.strictEqual((try exit(verifySource({ ...options, boardConfiguration: "not\\configured.mk" })))._tag, "Failure")
     assert.strictEqual((try exit(verifySource({ ...options, factory: undefined })))._tag, "Failure")
 
     try writeTree(aosp, { [options.boardConfiguration]: board.replace("202604", "202504"), [`${project}/etc/rules`]: "different\n" })
