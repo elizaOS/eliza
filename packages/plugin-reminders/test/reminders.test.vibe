@@ -565,3 +565,37 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     instants: [[201, "1970-01-01"], [201, "2026-12-04"], [201, "2026-12-04"]],
   }))
 })
+
+it.effect("A due date that states no year is refused instead of silently resolving to 2001 (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () =>
+  effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const dueTime = "9am"
+  const items = "/api/reminders/items"
+  const results = try tryPromise(async () => {
+    await run({ op: "create", title: "Anchor", dueDate: "2026-12-02", dueTime })
+    const before = JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const named = await run({ op: "create", title: "No year, named", dueDate: "December 20", dueTime })
+    const dayFirst = await run({ op: "create", title: "No year, day first", dueDate: "20 December", dueTime })
+    const shortName = await run({ op: "create", title: "No year, short name", dueDate: "Dec 20", dueTime })
+    const numeric = await run({ op: "create", title: "No year, numeric", dueDate: "12/20", dueTime })
+    const routeCreate = await phone.call("POST", items, { title: "No year, route", due: "12/20", time: dueTime, alertMinutes: 0 })
+    const kept = before === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const control = await run({ op: "create", title: "Named with year", dueDate: "Dec 20, 2026", dueTime })
+    return {
+      chat: [named?.success, dayFirst?.success, shortName?.success, numeric?.success],
+      api: [routeCreate.status, routeCreate.body.error],
+      kept,
+      control: control?.success,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    chat: [false, false, false, false],
+    api: [400, "invalid_reminder_due_date"],
+    kept: true,
+    control: true,
+  }))
+})
