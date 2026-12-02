@@ -171,8 +171,9 @@ effect function reviewGoals(target: string | undefined, key: string) {
   const recent = record.log.filter((entry) => answeredRecently(entry.at, now)).length
   const quiet = goalStanding(record, goal, now) === "GroupNeedsAttention" && latest?.progress !== "needs_attention" ? " It has gone quiet since then, so it needs a fresh check-in." : ""
   const zone = try ownerClockAt(now)
-  const text = goal.status === "GoalSatisfied" ? `"${record.title}" is marked satisfied and does not need more check-ins.`
-    : goal.status !== "GoalActive" ? `"${record.title}" is ${statusWord(goal.status)}, so it has no check-ins now.`
+  const answered = latest === undefined ? "" : ` Your last check-in, ${wallText(latest.at, zone)}, said it ${latest.progress === "needs_attention" ? "needs attention" : `was ${latest.progress.replace("_", " ")}`}${latest.note === "" ? "" : ` ("${latest.note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.`
+  const text = goal.status === "GoalSatisfied" ? `"${record.title}" is marked satisfied and does not need more check-ins.${answered}`
+    : goal.status !== "GoalActive" ? `"${record.title}" is ${statusWord(goal.status)}, so it has no check-ins now.${answered}`
     : latest === undefined ? (record.cadence === "none"
       ? `"${record.title}" has no check-ins, so there is nothing to review yet. A daily or weekly cadence would check in on it.`
       : `"${record.title}" has no check-in answered yet.`)

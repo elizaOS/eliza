@@ -553,6 +553,13 @@ it.effect(`Review how my goals are going: one goal from its latest answer, or ev
       ],
       unchanged: before,
     })
+    try changeGoal({ op: "update", target: "Run a 10k", status: "paused" }, "w14")
+    const pausedBefore = try listGoals()
+    const pausedReview = try changeGoal({ op: "review", target: "Run a 10k" }, "w15")
+    try equal({ review: [outcomeOf(pausedReview)].map(({ success, text, outcome }) => [success, success ? text : outcome]), unchanged: try listGoals() }, {
+      review: [[true, '"Run a 10k" is paused, so it has no check-ins now. Your last check-in, Sun, Nov 22, 10:00 AM, said it was at risk ("skipped two runs"). 1 check-in was answered in the last 7 days.']],
+      unchanged: pausedBefore,
+    })
   }
 })
 
