@@ -42,7 +42,7 @@ const RoutineRecord = Schema.Struct({
   times: Schema.optionalKey(Schema.Array(Schema.String)),
   days: Schema.optionalKey(Schema.Array(Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]))),
   moreTaskIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  shownTask: Schema.optionalKey(Schema.Struct({ taskId: Schema.NonEmptyString, occurrence: Schema.Number })),
+  shownTask: Schema.optionalKey(Schema.Struct({ taskId: Schema.NonEmptyString, occurrence: Schema.Number, snoozes: Schema.optionalKey(Schema.Int) })),
   done: Schema.optionalKey(Schema.Array(Schema.Number)),
 })
 export type RoutineRecord = typeof RoutineRecord.Type
@@ -187,10 +187,26 @@ effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
   }
   if (state instanceof Rejected) return showing === undefined ? refusal(state.state, "OCCURRENCE_NOT_SHOWN")
     : refusal(state.state, "SNOOZE_UNCONFIRMED", "unknown")
+  let answered = state
+  const lastShown = record.shownTask
+  const restorable = (current: Routines) =>
+    lastShown !== undefined && current.definition === "DefinitionActive" && current.occurrence === "OccurrencePending" && current.shown &&
+    current.occurrences === lastShown.occurrence && current.snoozes === (lastShown.snoozes ?? 0)
+  if (answer.op === "unmute" && lastShown !== undefined && taskIdsOf(record).includes(lastShown.taskId) && restorable(state)) {
+    const presentation = Effect.try({ try: () => createReminderPresentation(record.title, record.title, "Routine"), catch: () => "unpresentable" }) catch () => undefined
+    if (presentation !== undefined) {
+      const shown = stepRoutine(routineId, { type: "showOccurrence" }, restorable) catch () => undefined
+      if (shown !== undefined) {
+        answered = shown
+        const presented = try presentOnce({ taskId: lastShown.taskId, kind: routineKind, roomId: undefined, presentation })
+        if (presented.kind === "delivered") scheduleRoutineNudges(routineId, record.title, shown.occurrences) catch () => undefined
+      }
+    }
+  }
   if (answer.op === "complete" || answer.op === "skip" || answer.op === "snooze") try noteOwnerAnswer()
   const kept = answer.op === "complete" ? { ...record, done: [...(record.done ?? []), try (try Facts).now()].slice(-doneLogLimit) } : record
   if (kept !== record) try keepRoutine(kept)
-  return { refused: false as const, routine: wireRoutine(kept, state) }
+  return { refused: false as const, routine: wireRoutine(kept, answered) }
 }
 
 export effect function followRoutineClock(zone: string, key: string) {
@@ -219,9 +235,16 @@ export effect function deliverRoutine(task: TaskRow) {
   if (state.occurrence === "OccurrenceCompleted" || state.occurrence === "OccurrenceSkipped" || state.occurrence === "OccurrenceExpired") {
     state = try stepRoutine(routineId, { type: "nextOccurrence" })
   }
-  if (state.muted) return { kind: "undeliverable", error: "The routine is muted" } satisfies DeliveryAnswer
-  if (record.shownTask?.taskId !== task.taskId || record.shownTask.occurrence !== state.occurrences) {
-    try keepRoutine({ ...record, shownTask: { taskId: task.taskId, occurrence: state.occurrences } })
+  const lastShown = record.shownTask
+  if (state.muted) {
+    const snoozedDelivery = lastShown?.taskId === task.taskId && lastShown.occurrence === state.occurrences && (lastShown.snoozes ?? 0) < state.snoozes
+    if (state.occurrence === "OccurrencePending" && state.shown && !snoozedDelivery) {
+      try stepRoutine(routineId, { type: "expireOccurrence" }, (current) => current.muted && current.occurrences === state.occurrences)
+    }
+    return { kind: "undeliverable", error: "The routine is muted" } satisfies DeliveryAnswer
+  }
+  if (lastShown?.taskId !== task.taskId || lastShown.occurrence !== state.occurrences || lastShown.snoozes !== state.snoozes) {
+    try keepRoutine({ ...record, shownTask: { taskId: task.taskId, occurrence: state.occurrences, snoozes: state.snoozes } })
   }
   const shown = try stepRoutine(routineId, { type: "showOccurrence" })
   const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: undefined, presentation })
