@@ -18,7 +18,7 @@ module browser {
 }
 import { assert, it } from "@effect/vitest"
 import { FilesVolume } from "../src/storage/volume.vibe"
-import { deletePlan, indexedLibrary, LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
+import { deletePlan, indexedLibrary, LibraryFailed, LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
 import { importLibraryFile, libraryVolume, librarySelections } from "../src/storage/library-volume.vibe"
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
 import { recognizeLocalText, type OcrProgress } from "../src/documents/local-ocr.vibe"
@@ -150,6 +150,60 @@ it.effect('Torn browser trash record (spec/files/reviewedOperations.md, "A trash
       leftBehind: false,
     })
   }, libraryVolume()).pipe(Effect.provide(tab))
+})
+
+it.effect('Reopen Trash after a lost write receipt (spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row")', effect () => {
+  const tab = indexedLibrary(`files-trash-receipt-${Date.now()}`)
+  let receiptLost = false
+  const unavailableAfterMove = Layer.effect(LibraryStore, effect {
+    const store = try LibraryStore
+    return {
+      rows: store.rows,
+      effect commit(plan) {
+        let movesFile = false
+        try store.commit((rows) => {
+          const change = plan(rows)
+          const previous = rows.find((row) => row.name === "invoice.txt")
+          movesFile = typeof change !== "string" && previous !== undefined &&
+            change.put.some((row) => row.id === previous.id && row.parentId !== previous.parentId)
+          return change
+        })
+        if (movesFile && !receiptLost) {
+          receiptLost = true
+          throw new LibraryFailed({ message: "The completed IndexedDB write did not return a receipt." })
+        }
+      },
+    }
+  }).pipe(Layer.provide(tab))
+  effect function trashWithLostReceipt() {
+    provide libraryVolume().pipe(Layer.provideMerge(unavailableAfterMove)) {
+      const volume = try FilesVolume
+      try importLibraryFile("", { name: "invoice.txt", mimeType: "text/plain", bytes: bytes("original") })
+      return try volume.trash({ paths: ["invoice.txt"] })
+    }
+  }
+  const receipt = try trashWithLostReceipt()
+  provide libraryVolume().pipe(Layer.provideMerge(tab)) {
+    const volume = try FilesVolume
+    const entries = try volume.trashList()
+    const restored = try volume.restore(entries.map((entry) => entry.id))
+    const selections = try librarySelections()
+    const file = selections.select("invoice.txt") catch () => undefined
+    assert.deepEqual({
+      receiptLost, receipt,
+      listed: entries.map((entry) => entry.name),
+      restored: restored.map((item) => [item.status, item.to]),
+      original: file === undefined ? undefined : try selections.readText(file.selectionId),
+      remaining: try volume.trashList(),
+    }, {
+      receiptLost: true,
+      receipt: [{ path: "invoice.txt", status: "unknown" }],
+      listed: ["invoice.txt"],
+      restored: [["restored", "invoice.txt"]],
+      original: { kind: "read", text: "original", mimeType: "text/plain", bytes: 8 },
+      remaining: [],
+    })
+  }
 })
 
 it.effect('Let a workflow save and read my browser files without repeating or half-reading anything (spec/files/library.md, "Story: Let a workflow save and read my browser files without repeating or half-reading anything")', effect () => {
