@@ -4,15 +4,15 @@ import {
   type IAgentRuntime, type IDatabaseAdapter, type NotificationService, type TaskWorker,
 } from "@elizaos/core"
 import {
-  canFire, claimOutcome, dueInstant, fireReply, fireable, initial, isReplay, machineOver, ownerFireEnded, verbReply,
+  canFire, claimOutcome, dueInstant, fireReply, fireable, initial, isReplay, keyUsed, machineOver, ownerFireEnded, verbReply,
   type Delivery, type Due, type Event, type FireOutcome, type RequestKey, type ScheduledTask, type Verb,
 } from "../../gen/agent__schedule__scheduledTasks.effect.vibe"
 import {
   createScheduledTask, getScheduledTask, listScheduledTasks, scheduledTaskKeeping,
-  type ScheduledTaskDetails, type StoredTask,
+  type ScheduleStoreUnavailable, type ScheduledTaskDetails, type StoredTask,
 } from "./store.vibe"
 import type {
-  FireResult, ScheduledTaskPort, ScheduledTaskRow, TaskEdit, TaskTrigger, VerbRequest, VerbResult,
+  FireResult, KeyedRequest, ScheduledTaskPort, ScheduledTaskRow, TaskEdit, TaskTrigger, VerbReceipt, VerbRequest, VerbResult,
 } from "./scheduled-task-routes.vibe"
 
 module node {
@@ -119,6 +119,10 @@ function nextDue(trigger: TaskTrigger, after: number): Due {
 function editVerb(edit: TaskEdit): Verb {
   const body = JSON.stringify({ promptInstructions: edit.promptInstructions, trigger: edit.trigger })
   return edit.trigger === undefined ? { tag: "EditInstructions", body } : { tag: "EditTrigger", body }
+}
+
+function verbOf(request: VerbRequest): Verb {
+  return request.kind === "verb" ? request.verb : editVerb(request.edit)
 }
 
 function verbLog(verb: Verb, next: ScheduledTask): Partial<ScheduledTaskDetails> {
@@ -257,7 +261,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     const seen = seenRevision ?? task.revision
     const now = try Clock.currentTimeMillis
     const edit = request.kind === "edit" ? request.edit : undefined
-    const verb = request.kind === "verb" ? request.verb : editVerb(request.edit)
+    const verb = verbOf(request)
     if (edit?.trigger !== undefined && usable(edit.trigger) !== undefined) return { kind: "refused", reason: "Malformed" } satisfies VerbResult
     const following = edit?.trigger !== undefined ? firstDue(edit.trigger, now) : nextDue(row.details.trigger, dueInstant(task.due))
     const reply = verbReply(task, seen, key, verb, now, following)
@@ -303,6 +307,12 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     effect list(filter: { readonly ownerVisibleOnly: boolean }) {
       return (try listScheduledTasks(adapter, filter)).map(view)
     },
+    effect readVerbReceipt(taskId: string, request: VerbRequest, key: KeyedRequest): VerbReceipt!ScheduleStoreUnavailable {
+      const row = try getScheduledTask(adapter, taskId)
+      if (row === undefined) return "not_found"
+      if (isReplay(row.state, key, verbOf(request))) return "recorded"
+      return keyUsed(row.state, key) ? "key_reused" : "absent"
+    },
     applyVerb(taskId: string, request: VerbRequest, key: RequestKey, seenRevision?: number) {
       return locked(taskId, verbRow(taskId, request, key, seenRevision))
     },
@@ -332,6 +342,7 @@ export function scheduledTaskPort(tasks: ScheduledTasks): ScheduledTaskPort {
   return {
     list: (filter) => orDie(tasks.list(filter)),
     get: (taskId) => orDie(tasks.get(taskId)),
+    readVerbReceipt: (taskId, request, key) => orDie(tasks.readVerbReceipt(taskId, request, key)),
     applyVerb: (taskId, request, key) => orDie(tasks.applyVerb(taskId, request, key)),
     fire: (taskId) => orDie(tasks.fire(taskId)),
   }

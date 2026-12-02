@@ -170,7 +170,9 @@ const HeldAutomationChange = Schema.fromJsonString(Schema.Struct({
   existingIds: Schema.optionalKey(Schema.Array(Schema.String)),
   startedAfter: Schema.optionalKey(Schema.Int),
   previousFiredAt: Schema.optionalKey(Schema.String),
+  taskVerb: Schema.optionalKey(Schema.Struct({ idempotencyKey: Schema.NonEmptyString, minutes: Schema.optionalKey(Schema.Int) })),
 }))
+schema TaskVerbReceipt { readonly recorded: boolean }
 
 const automationChangeKey = (prefix: string, owner: string) => `${prefix}/automation-change/${encodeURIComponent(owner)}`
 
@@ -360,8 +362,14 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
     }
     const verb = verbOf[wanted]
     if (verb === undefined) return failed
-    try persistHeld({ id, wanted, targetKind: "Task", targetId: selected.id })
-    const { task } = try agentAsk(post(`${path}/${verb}`, { idempotencyKey: key, ...(wanted === "Snooze" ? { minutes } : {}) }), TaskReply)
+    const prior = previousHeld?.id === id && previousHeld.wanted === wanted && previousHeld.targetKind === "Task" && previousHeld.targetId === selected.id
+      ? previousHeld.taskVerb : undefined
+    const duration = wanted === "Snooze" ? minutes : undefined
+    const taskVerb = state.change.again ? prior : { idempotencyKey: key, ...(duration === undefined ? {} : { minutes: duration }) }
+    if (taskVerb === undefined || taskVerb.minutes !== duration) return { type: "changeUnanswered" } as const
+    try store.set(heldKey, JSON.stringify({ id, wanted, targetKind: "Task", targetId: selected.id, taskVerb }))
+    if ((try host.owner()) !== scope) return { type: "changeUnanswered" } as const
+    const { task } = try agentAsk(post(`${path}/${verb}`, taskVerb), TaskReply)
     return { ...failed, applied: task.taskId === selected.id }
   } catch (error) => error instanceof WorkflowHttpError && declinedStatus(error.status) ? failed : ({ type: "changeUnanswered" } as const)
   if ((try host.owner()) !== scope) return { type: "changeUnanswered" }
@@ -382,7 +390,7 @@ effect function checkAutomationChange(ticket: number, id: number): Event!!Automa
   const heldKey = automationChangeKey(host.keyPrefix, scope)
   const raw = (store.get(heldKey) catch () => undefined)
   const held = raw === undefined ? undefined : (Schema.decodeUnknownEffect(HeldAutomationChange)(raw) catch () => undefined)
-  if (held === undefined || held.id !== id) return failed
+  if (held === undefined || held.id !== id || (try host.owner()) !== scope) return failed
   const found: boolean | undefined = effect {
     if (held.targetKind === "Prompt") {
       if (held.wanted === "Create") {
@@ -418,14 +426,15 @@ effect function checkAutomationChange(ticket: number, id: number): Event!!Automa
       }
       return false
     }
-    const { task } = try agentAsk(HttpClientRequest.get(taskPath(held.targetId)), TaskReply)
-    if (task.taskId !== held.targetId) return false
-    if (held.wanted === "Fire") return task.state.firedAt !== undefined && task.state.firedAt !== held.previousFiredAt
-    const expected: Partial<Record<Change, Status>> = {
-      Complete: "Completed", Dismiss: "Dismissed", Skip: "Skipped", Reopen: "Scheduled", Snooze: "Scheduled",
+    const path = taskPath(held.targetId)
+    if (held.wanted === "Fire") {
+      const { task } = try agentAsk(HttpClientRequest.get(path), TaskReply)
+      return task.taskId === held.targetId && task.state.firedAt !== undefined && task.state.firedAt !== held.previousFiredAt
     }
-    const want = expected[held.wanted]
-    return want !== undefined && taskStatus(task.state.status) === want
+    const verb = verbOf[held.wanted]
+    if (verb === undefined || held.taskVerb === undefined) return undefined
+    const { recorded } = try agentAsk(post(`${path}/${verb}/receipt`, held.taskVerb), TaskVerbReceipt)
+    return recorded
   } catch () => undefined
   const confirmed = try host.owner()
   const live = try machine.get()
