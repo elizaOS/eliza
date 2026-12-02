@@ -6,8 +6,8 @@ import * as Reader from "../../gen/browser__screen__reading.effect.vibe"
 import { type Found, type Front, handed } from "../../gen/browser__screen__reading.effect.vibe"
 import type { FrameRequest } from "./frames.vibe"
 import { BrowserReadingHost, BrowserScreenHost, BrowserTabHost, type NativePageSpeech, type ReviewedDraft, type SpeechOwner, sameSpeechOwner } from "./host.vibe"
-import { browserTabId, pageOf, presentForAction } from "./jobs.vibe"
-import { type BrowserJob, answer, contained, run } from "./job.vibe"
+import { pageOf, presentForAction } from "./jobs.vibe"
+import { hostedTabId, type BrowserJob, answer, contained, run } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
 
 type ReadPage = BrowserPageBinding | FrameRequest
@@ -69,7 +69,7 @@ effect function selected(tab: number): (ReadPage | undefined)!!(BrowserPages | B
   if (panel.phase !== "Shown") return undefined
   const host = try BrowserTabHost
   const web = host.web
-  const id = browserTabId(tab)
+  const id = hostedTabId(host, tab)
   return try sync(() => {
     if (web === undefined) return panel.secure ? host.session.pageBinding(id, { https: true }) : undefined
     return web.snapshot().frames.find(({ request, status }) => request.id === id && request.load === panel.load && status === undefined)?.request

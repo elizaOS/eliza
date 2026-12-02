@@ -461,6 +461,86 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
   }
 }, 20_000)
 
+it.live(`Open a native pop-up under its opener and close one that cannot fit (spec/browser/screen/index.md, "A tab a page opens is as private as the page, is shown, and is closed again when eight are open or the tabs are not settled"; spec/browser/screen/index.md, "A page's new tab that cannot stay is closed at once")`, effect () => {
+  const device = deviceOf()
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    try until((s) => s.hydrated)
+    const tabs = try BrowserTabs.Machine
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
+    const opener = (try tabs.get()).selected
+    try shown(opener, "https://example.test/room")
+    const host = try BrowserTabHost
+    const session = host.session.session
+    const refused = "p5f00c412ac644e9781e46f22de000001"
+    const popup = "p5f00c412ac644e9781e46f22de000002"
+    const privateAddress = "https://example.test/room/details"
+    const closes = (id: string) => calls(device, "close").some((call) => typeof call === "object" && call !== null && "id" in call && call.id === id)
+    for (let open = (try tabs.get()).open.length; open < BrowserTabs.maxTabs; open += 1) {
+      try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))
+    }
+    const spare = (try tabs.get()).selected
+    try Effect.orDie(tabs.send({ type: "pick", tab: opener }))
+    try eventually(() => presented(device)?.id === browserTabId(opener))
+    try sync(() => device.emit("tabOpened", { session, id: refused, opener: browserTabId(opener), private: true }))
+    try eventually(() => closes(refused))
+    try checked([(try tabs.get()).selected, (try tabs.get()).open.length], [opener, BrowserTabs.maxTabs])
+    try Effect.orDie(tabs.send({ type: "closeTab", tab: spare, instead: opener }))
+
+    try sync(() => {
+      device.emit("tabOpened", { session, id: popup, opener: browserTabId(opener), private: true })
+      device.emit("stateChanged", { session, id: popup, sequence: 1, navigation: "77", url: privateAddress, loading: true, private: true })
+      device.emit("stateChanged", { session, id: popup, sequence: 2, navigation: "77", url: privateAddress, loading: false, committed: true, private: true })
+    })
+    try eventually(() => host.session.info(popup)?.committed === true)
+    try checked(host.session.isPrivate(popup), true)
+    const opened = try until((s) => s.selected !== opener)
+    try reached((try (try BrowserPages).of(opened.selected)).changes, (page) => page.phase === "Shown")
+    try eventually(() => presented(device)?.id === popup)
+    try checked([try pageInFront(true, true), calls(device, "pageContext").length], [undefined, 0])
+    try checked([opened.open.length, opened.privates.includes(opened.selected), navigated(device).includes(privateAddress), (try (try BrowserPages).history()).some(({ url }) => url === privateAddress)], [BrowserTabs.maxTabs, true, false, false])
+    try Effect.orDie(tabs.send({ type: "closeTab", tab: opened.selected, instead: opener }))
+    try eventually(() => closes(popup))
+    try checked([(try tabs.get()).selected, (try tabs.get()).open.length], [opener, BrowserTabs.maxTabs - 1])
+    try eventually(() => !host.session.has(popup))
+
+    const normalOpener = (try tabs.get()).open.find((tab) => tab !== opener) ?? 0
+    try Effect.orDie(tabs.send({ type: "pick", tab: normalOpener }))
+    try shown(normalOpener, "https://example.test/lobby")
+    try eventually(() => presented(device)?.id === browserTabId(normalOpener))
+    const stale = "p5f00c412ac644e9781e46f22de000003"
+    const normal = "p5f00c412ac644e9781e46f22de000004"
+    const foreign = "p5f00c412ac644e9781e46f22de000005"
+    const malformed = "p-not-a-native-popup"
+    const normalAddress = "https://example.test/lobby/details"
+    try sync(() => {
+      device.emit("tabOpened", { session, id: stale, opener: browserTabId(opener), private: true })
+      device.emit("tabOpened", { session: "retired-browser-session", id: foreign, opener: browserTabId(normalOpener), private: false })
+      device.emit("tabOpened", { session, id: malformed, opener: browserTabId(normalOpener), private: false })
+    })
+    try eventually(() => closes(stale))
+    try checked([(try tabs.get()).selected, (try tabs.get()).open.length], [normalOpener, BrowserTabs.maxTabs - 1])
+    try sync(() => {
+      const opened = { session, id: normal, opener: browserTabId(normalOpener), private: false }
+      device.emit("tabOpened", opened)
+      device.emit("tabOpened", opened)
+      device.emit("stateChanged", { session, id: normal, sequence: 1, navigation: "78", url: normalAddress, loading: true })
+      device.emit("stateChanged", { session, id: normal, sequence: 2, navigation: "78", url: normalAddress, loading: false, committed: true })
+    })
+    const shownNormal = try until((s) => s.selected !== normalOpener)
+    try reached((try (try BrowserPages).of(shownNormal.selected)).changes, (page) => page.phase === "Shown")
+    try eventually(() => presented(device)?.id === normal)
+    try checked((try pageInFront(true, true))?.page.url, normalAddress)
+    try eventually(() => device.saved.history.includes(normalAddress) && device.saved.tabs.some((row) => row.id === browserTabId(shownNormal.selected) && row.url === normalAddress))
+    try checked([shownNormal.open.length, shownNormal.privates.includes(shownNormal.selected), navigated(device).includes(normalAddress), closes(normal), closes(foreign), closes(malformed),
+      device.saved.history.includes(normalAddress), device.saved.history.includes(privateAddress), device.saved.tabs.some((row) => row.id === normal || row.id === popup)],
+      [BrowserTabs.maxTabs, false, false, false, false, false, true, false, false])
+    try Effect.orDie(tabs.send({ type: "closeTab", tab: shownNormal.selected, instead: normalOpener }))
+    try eventually(() => closes(normal) && !host.session.has(normal))
+    try eventually(() => !device.saved.tabs.some((row) => row.url === normalAddress))
+    try checked(device.saved.history.includes(normalAddress), true)
+  }
+}, 30_000)
+
 it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page")`, effect () => {
   const device = deviceOf()
   provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
