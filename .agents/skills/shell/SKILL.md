@@ -132,7 +132,7 @@ must hold in every state the page reaches goes in `test/bombadil.ts`
 ([SPEC.md, "Exploring the page"](../../../SPEC.md#exploring-the-page)).
 
 `pnpm dev` serves on `localhost` only. Apps include `...vibestackVite()` from
-`vibestack/vite` in `vite.config.ts` (`vibelangHmrGuard` to preserve React Fast
+`vibestack/vite.ts` (the package's `./vite` export) in `vite.config.ts` (`vibelangHmrGuard` to preserve React Fast
 Refresh on `.tsx`/`.ts`/`.json` edits outside `.vibe` imports, `designTokens`
 to rebuild `generated/{tokens,theme}.css` live when `tokens.json` changes, and
 `mobileHmr` for `.local` host/Capacitor CORS defaults, safe-area-padded
