@@ -73,7 +73,7 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const civil = dueDate === undefined ? undefined : parseCivilDate(dueDate)
   if (written !== undefined && dueDate !== undefined && (new Date(instant).getUTCFullYear() < 1 || civil === undefined)) return "invalid"
   if (namedMonthDay(raw).some(({ month, day }) => day < 1 || day > daysInMonth(civil?.year ?? 2000, month))) return "invalid"
-  return dueDate
+  return dueDate ?? "invalid"
 }
 
 export function dueMinuteOf(params: Params): number | null | undefined | "invalid" {
