@@ -64,8 +64,9 @@ public enum SafariBridgeStore {
     }
 
     public static func approveAction(id: String) {
+        let policy = loadPolicy()
         let updated = loadPendingActions().map { item -> SafariActionRequest in
-            guard item.id == id else { return item }
+            guard item.id == id, policy.isAllowed(item.targetDomain) else { return item }
             return SafariActionRequest(
                 id: item.id,
                 kind: item.kind,
@@ -95,7 +96,17 @@ public enum SafariNativeMessageRouter {
         switch type {
         case "get_status":
             let policy = SafariBridgeStore.loadPolicy()
-            let stats = (try? await MemoryGraphDatabase.shared.stats()) ?? MemoryGraphStats()
+            let stats: MemoryGraphStats
+            do {
+                stats = try await MemoryGraphDatabase.shared.stats()
+            } catch {
+                return [
+                    "ok": false,
+                    "error": error.localizedDescription,
+                    "passiveCaptureEnabled": policy.passiveCaptureEnabled,
+                    "overlayPillEnabled": policy.overlayPillEnabled
+                ]
+            }
             return [
                 "ok": true,
                 "engine": OnDeviceIntelligence.activeEngineLabel,
@@ -120,7 +131,12 @@ public enum SafariNativeMessageRouter {
 
         case "search_memory":
             let query = (payload["query"] as? String) ?? ""
-            let results = (try? await MemoryGraphDatabase.shared.search(query: query, limit: 8)) ?? []
+            let results: [MemoryRecord]
+            do {
+                results = try await MemoryGraphDatabase.shared.search(query: query, limit: 8)
+            } catch {
+                return ["ok": false, "error": error.localizedDescription]
+            }
             return [
                 "ok": true,
                 "results": results.map { rec in
@@ -139,8 +155,12 @@ public enum SafariNativeMessageRouter {
 
         case "get_pending_actions":
             let host = (payload["domain"] as? String) ?? ""
+            let policy = SafariBridgeStore.loadPolicy()
             let approved = SafariBridgeStore.loadPendingActions().filter { action in
-                action.approvedByOwner && (host.isEmpty || host.contains(action.targetDomain))
+                action.approvedByOwner
+                    && policy.isAllowed(host)
+                    && policy.isAllowed(action.targetDomain)
+                    && policy.host(host, isWithin: action.targetDomain)
             }
             return [
                 "ok": true,
@@ -176,6 +196,14 @@ public enum SafariNativeMessageRouter {
         if policy.isBlocked(host) {
             return ["ok": false, "skipped": true, "reason": "Domain is on privacy blocklist"]
         }
+        if (payload["passive"] as? Bool) == true {
+            guard policy.passiveCaptureEnabled else {
+                return ["ok": false, "skipped": true, "reason": "Passive capture is turned off"]
+            }
+            guard policy.isAllowed(host) else {
+                return ["ok": false, "skipped": true, "reason": "Domain is not on the passive capture allowlist"]
+            }
+        }
 
         let title = (payload["title"] as? String) ?? host
         let text = (payload["text"] as? String) ?? ""
@@ -195,7 +223,12 @@ public enum SafariNativeMessageRouter {
             urlHint: urlString,
             capturedAt: Date()
         )
-        let existing = try? await MemoryGraphDatabase.shared.findByURL(urlString)
+        let existing: MemoryRecord?
+        do {
+            existing = try await MemoryGraphDatabase.shared.findByURL(urlString)
+        } catch {
+            return ["ok": false, "error": error.localizedDescription]
+        }
         let record = MemoryRecord(
             id: existing?.id ?? "safari:\(urlString.hashValue)",
             source: .safariPage,
@@ -215,7 +248,11 @@ public enum SafariNativeMessageRouter {
             createdAt: existing?.createdAt ?? Date(),
             pinned: existing?.pinned ?? false
         )
-        try? await MemoryGraphDatabase.shared.upsert(record)
+        do {
+            try await MemoryGraphDatabase.shared.upsert(record)
+        } catch {
+            return ["ok": false, "error": error.localizedDescription]
+        }
         return [
             "ok": true,
             "recordId": record.id,
@@ -226,6 +263,9 @@ public enum SafariNativeMessageRouter {
 
     private static func analyzePage(payload: [String: Any], isBSCheck: Bool) async -> [String: Any] {
         let url = (payload["url"] as? String) ?? ""
+        if SafariBridgeStore.loadPolicy().isBlocked(URL(string: url)?.host ?? "") {
+            return ["ok": false, "error": "Domain is on privacy blocklist"]
+        }
         let title = (payload["title"] as? String) ?? "Safari Page"
         let text = (payload["text"] as? String) ?? ""
         let question = isBSCheck ? nil : (payload["question"] as? String)

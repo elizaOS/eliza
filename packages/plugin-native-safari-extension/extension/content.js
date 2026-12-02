@@ -139,7 +139,7 @@
     }
     if (status?.passiveCaptureEnabled !== false) {
       const snap = extractSnapshot();
-      await ext.runtime.sendMessage({ type: "capture_page", ...snap });
+      await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snap });
     }
     const pending = await ext.runtime.sendMessage({
       type: "get_pending_actions",

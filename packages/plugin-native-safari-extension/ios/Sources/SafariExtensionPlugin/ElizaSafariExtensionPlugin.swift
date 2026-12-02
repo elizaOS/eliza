@@ -19,7 +19,13 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
         Task {
             let policy = SafariBridgeStore.loadPolicy()
             let activeTab = SafariBridgeStore.loadActiveTab()
-            let stats = (try? await MemoryGraphDatabase.shared.stats()) ?? MemoryGraphStats()
+            let stats: MemoryGraphStats
+            do {
+                stats = try await MemoryGraphDatabase.shared.stats()
+            } catch {
+                call.reject(error.localizedDescription)
+                return
+            }
             call.resolve([
                 "ok": true,
                 "engine": OnDeviceIntelligence.activeEngineLabel,
@@ -38,11 +44,17 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
         let query = call.getString("query") ?? ""
         let limit = call.getInt("limit") ?? 50
         Task {
-            let records = (try? await MemoryGraphDatabase.shared.search(
-                query: query,
-                sources: [.safariPage],
-                limit: limit
-            )) ?? []
+            let records: [MemoryRecord]
+            do {
+                records = try await MemoryGraphDatabase.shared.search(
+                    query: query,
+                    sources: [.safariPage],
+                    limit: limit
+                )
+            } catch {
+                call.reject(error.localizedDescription)
+                return
+            }
             let iso = ISO8601DateFormatter()
             let pages: [[String: Any]] = records.map { rec in
                 [
@@ -86,15 +98,21 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Missing required Safari action fields")
             return
         }
+        let policy = SafariBridgeStore.loadPolicy()
+        let targetDomain = policy.normalizedDomain(domain)
+        guard !targetDomain.isEmpty, policy.isAllowed(targetDomain) else {
+            call.reject("Safari actions may only target an allowed, non-blocked domain")
+            return
+        }
         let action = SafariActionRequest(
             id: call.getString("id") ?? UUID().uuidString,
             kind: kind,
-            targetDomain: domain,
+            targetDomain: targetDomain,
             selector: call.getString("selector"),
             value: call.getString("value"),
             url: call.getString("url"),
             reason: reason,
-            approvedByOwner: call.getBool("approvedByOwner") ?? false
+            approvedByOwner: false
         )
         SafariBridgeStore.enqueueAction(action)
         call.resolve(["ok": true, "id": action.id])
@@ -111,7 +129,13 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
                 ])
                 return
             }
-            let related = (try? await MemoryGraphDatabase.shared.search(query: tab.title, limit: 5)) ?? []
+            let related: [MemoryRecord]
+            do {
+                related = try await MemoryGraphDatabase.shared.search(query: tab.title, limit: 5)
+            } catch {
+                call.reject(error.localizedDescription)
+                return
+            }
             let answer = await OnDeviceIntelligence.analyzeWebPage(
                 title: tab.title,
                 url: tab.url,

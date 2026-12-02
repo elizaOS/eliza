@@ -48,4 +48,18 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         XCTAssertFalse(policy.isAllowed("secure.chase.com"))
         XCTAssertFalse(policy.isAllowed("accounts.google.com"))
     }
+
+    func testApprovedActionRunsOnlyOnItsTargetDomainOrSubdomain() {
+        let policy = SafariAllowlistPolicy()
+
+        XCTAssertTrue(policy.host("amazon.com", isWithin: "amazon.com"))
+        XCTAssertTrue(policy.host("www.amazon.com", isWithin: "amazon.com"))
+        XCTAssertTrue(policy.host("smile.amazon.com", isWithin: "amazon.com"))
+
+        XCTAssertFalse(policy.host("amazon.com", isWithin: "on.com"))
+        XCTAssertFalse(policy.host("notamazon.com", isWithin: "amazon.com"))
+        XCTAssertFalse(policy.host("amazon.com.evil.example", isWithin: "amazon.com"))
+        XCTAssertFalse(policy.host("", isWithin: "amazon.com"))
+        XCTAssertFalse(policy.host("amazon.com", isWithin: ""))
+    }
 }

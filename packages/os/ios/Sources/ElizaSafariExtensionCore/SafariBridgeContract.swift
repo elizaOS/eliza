@@ -133,4 +133,11 @@ public struct SafariAllowlistPolicy: Codable, Equatable, Sendable {
         if isBlocked(clean) { return false }
         return allowedDomains.contains { clean == $0 || clean.hasSuffix(".\($0)") }
     }
+
+    public func host(_ host: String, isWithin domain: String) -> Bool {
+        let cleanHost = normalizedDomain(host)
+        let cleanDomain = normalizedDomain(domain)
+        guard !cleanHost.isEmpty, !cleanDomain.isEmpty else { return false }
+        return cleanHost == cleanDomain || cleanHost.hasSuffix(".\(cleanDomain)")
+    }
 }
