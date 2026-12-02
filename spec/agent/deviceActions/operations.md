@@ -448,7 +448,8 @@ a Browser search, new tab, tab switch, find or history move, showing the
 Browser's own list of open tabs, taking a photo,
 selecting library photos, placing a reply draft in the open conversation or
 a Messages draft (which never sends), opening the Phone keypad (which never
-dials) and reading the latest SMS sender may skip the separate review, and
+dials), opening Contacts' new-contact form filled in (which saves only on the
+owner's own Save) and reading the latest SMS sender may skip the separate review, and
 only when the host bound the proposal to the owner's own current message with
 no workflow or agenda binding; which of these a family binds to that message is the
 family's ([telephony](./telephony.md)). Every other operation is reviewed on
@@ -462,7 +463,7 @@ pure def directEligible(t: OperationType): bool =
   t == FilesFilter or t == FilesOpen or t == NotesFilter or t == NotesListFilter or t == NotesRecord or t == PhotosFilter or t == PhotosOpen
   or t == CreateNote or t == OpenView or t == BrowserNavigate or t == CameraCapturePhoto or t == PhotoLibrarySelect or t == SmsReplySelected
   or t == BrowserSearch or t == BrowserTabNew or t == BrowserTabSwitch or t == BrowserTabsShow or t == BrowserFind or t == BrowserHistory
-  or t == SmsDraft or t == PhoneKeypad or t == SmsLatestSender
+  or t == SmsDraft or t == PhoneKeypad or t == ContactCreate or t == SmsLatestSender
 pure def mayRunDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
   directEligible(prop.opType) and prop.binding == NoBinding and boundToCurrentMessage
 pure def sendsSharesOrDeletes(t: OperationType): bool =
