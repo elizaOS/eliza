@@ -1,11 +1,12 @@
 // spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { WORKFLOW_ENGINE, workflowHttpError } from "../src/index.vibe"
+import { WORKFLOW_ENGINE, workflowHttpError, type WorkflowApproval, type WorkflowRun } from "../src/index.vibe"
 import {
   type WorkflowDefinitions, type WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
+  WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalsJob, workflowPendingApproval,
 } from "../src/screen/index.vibe"
 
 const workflowId = "wf-1"
@@ -13,6 +14,8 @@ const versionId = "version-1"
 const startedAt = "2026-12-01T08:00:00.000Z"
 
 interface Agent {
+  owner?: string
+  approval?: WorkflowApproval
   active: boolean
   readonly runs: Record<string, unknown>[]
   readonly submissions: Map<string, Record<string, unknown>>
@@ -37,6 +40,10 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
   }
   if (path === "/api/workflow/workflows") return { workflows: [definitionOf(agent)] }
   if (path === "/api/workflow/removed-workflows") return { workflows: [] }
+  const approval = agent.approval
+  if (approval !== undefined && path === `/api/workflow/executions/${approval.runId}/approvals`) {
+    return { runId: approval.runId, workflowId, workflowVersionId: versionId, finished: false, cancellationRequested: false, approvals: [approval] }
+  }
   if (path === base) return definitionOf(agent)
   if (path === `${base}/activate`) {
     agent.active = true
@@ -57,7 +64,7 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
 
 function agentHost(agent: Agent) {
   return Layer.succeed(WorkflowsScreenHost, {
-    owner: () => succeed("owner-a"),
+    owner: () => sync(() => agent.owner ?? "owner-a"),
     verifiedOwner: () => succeed(""),
     request: effect (path: string, body: unknown) => {
       const reply = try answered(agent, path, body)
@@ -191,5 +198,43 @@ it.effect('Find a workflow, turn it on, and run it once when the reply is lost (
   const services = Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, workflowRunRefs, workflowHistory, device, KeyValueStore.layerMemory)
   provide Layer.provideMerge(carrying, services) {
     try journey(agent)
+  }
+})
+
+
+it.effect('Switching owners discards a queued approval notice for the previous owner (spec/workflow/screen/approvals.md, "When another owner signs in, the previous owner\'s approval and its notice are gone")', effect () => {
+  const now = try Clock.currentTimeMillis
+  const expiresAt = now + 60_000
+  const run: WorkflowRun = { id: "approval-run", workflowId, versionId, status: "waiting-approval", startedAt, finished: false, events: [] }
+  const asking: WorkflowApproval = { runId: run.id, workflowId, workflowVersionId: versionId, nodeId: "review", iteration: 0, requestDigest: "a".repeat(64),
+    status: "pending", title: "Review report", summary: "Review the draft", operation: "review", target: "Draft", account: "owner-a", supported: true, expiresAt }
+  const agent: Agent = { active: true, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, owner: "owner-a", approval: asking }
+  const reminders: number[] = []
+  const notifications: number[] = []
+  const device = Layer.succeed(WorkflowApprovalDevice, {
+    remind: (number) => sync(() => { reminders.push(number) }),
+    notify: effect (number, _run, _approval, current) => { if (try current) notifications.push(number) },
+    withdraw: () => Effect.void,
+    decide: () => succeed(false),
+  })
+  provide Layer.mergeAll(agentHost(agent), workflowRows, workflowPendingApproval, WorkflowsApprovals.machine(), WorkflowsSheet.machine(), device) {
+    const rows = try WorkflowRows
+    const model = try WorkflowsApprovals.Machine
+    const kept = try WorkflowPendingApproval
+    const owner = try rows.owner("owner-a", "")
+    try model.send({ type: "ownerChanged", owner })
+    const saved = try kept.set(owner, 1, run, asking)
+    const moved = try model.send({ type: "approvalAsked", runId: 1, digest: saved.number, expires: expiresAt, owner, now, running: true })
+    const wanted = moved.out.find((command) => command.tag === "WantNotice")
+    assert.isDefined(wanted)
+    if (wanted === undefined) return
+    const job = approvalsJob(wanted)
+    if (job.kind !== "run") return assert.fail("Expected an approval notice job")
+    try job.work
+    agent.owner = "owner-b"
+    const next = try rows.owner("owner-b", "")
+    try model.send({ type: "ownerChanged", owner: next })
+    try job.work
+    assert.deepStrictEqual({ reminders, notifications }, { reminders: [saved.number], notifications: [saved.number] })
   }
 })
