@@ -71,8 +71,6 @@ function weekdaySource(name: string): string {
 
 const monthNamePattern = compiled(
   `(${longestFirst(Object.keys(monthMap)).map(wholeWord).join("|")})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "iu")
-// A day-first date never starts as the minutes of a clock time ("3:10 June" is a clock, not June 10),
-// nor as the second half of a clock range ("3:10-11 June").
 const dayFirstMonthPattern = compiled(
   `(?<!${spacedWordChar})(?<!\\d:)(?<!\\d:\\d{2}[-–—])(?<!\\d:\\d[-–—])(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[-–—]\\s*\\d{1,2}(?:st|nd|rd|th)?)?\\s+(?:of\\s+)?(${longestFirst(Object.keys(monthMap)).map(wholeWord).join("|")})\\.?(?:,?\\s+(\\d{4}))?\\b`, "iu")
 const weekdayNamePattern = compiled(
@@ -179,8 +177,6 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
   }
   const named = monthNamePattern.exec(text)
   const dayFirst = dayFirstMonthPattern.exec(text)
-  // The earlier named date wins across month-first and day-first forms, so a later date in an aside
-  // cannot win over the date the owner named first; an invalid earliest date still fails closed.
   if (named !== null && (dayFirst === null || named.index <= dayFirst.index)) {
     const month = monthMap[lookupKey(named[1] ?? "")]
     if (month === undefined) return undefined
@@ -200,7 +196,6 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
     const raw = numeric[4]
     const index = numeric.index ?? 0
     const before = text.slice(0, index)
-    // A numeric pair starting as the minutes of a clock time ("3:10-11" is a clock range, not Oct 11).
     if (/\d:$/.test(before)) continue
     const year = raw === undefined ? leadingYear(before, today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
