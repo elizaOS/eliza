@@ -269,12 +269,13 @@ export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | "U
   return { date, followsName, marksTheEvent: cut !== -1 || eventDayMarker.test(about) }
 }
 
-const clockMentionSource = String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])|\b(noon|midnight)\b|\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*${meridiem})`
-const clockRangeJoin = "(?:-|–|—|until|till|through|to)"
+const wordClockSource = "(?:noon|midday|midnight)"
+const clockMentionSource = String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])|\b(noon|midday|midnight)\b|\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*${meridiem})`
+const clockRangeJoin = "(?:-|–|—|until|till|through|thru|to)"
 const clockRangeEnd = String.raw`(?![\p{L}\p{M}\p{N}:]|\.\d)`
 const clockRange = compiled(
-  String.raw`\b(\d{1,2})(?::(\d{2}))?\s*(?=${meridiemToken}|${clockRangeJoin}\s*\d{1,2}(?::\d{2})?\s*${meridiemToken}${clockRangeEnd})`
-    + String.raw`${meridiem}?\s*${clockRangeJoin}\s*(\d{1,2})(?::(\d{2}))?(?:\s*${meridiem})?${clockRangeEnd}`,
+  String.raw`\b(?:(?<startHour>\d{1,2})(?::(?<startMinute>\d{2}))?\s*(?=${meridiemToken}|${clockRangeJoin}\s*\d{1,2}(?::\d{2})?\s*${meridiemToken}${clockRangeEnd}|${clockRangeJoin}\s*${wordClockSource}${clockRangeEnd})(?:\s*(?<startHalf>${meridiemToken}))?|(?<startWord>${wordClockSource}))`
+    + String.raw`\s*${clockRangeJoin}\s*(?:(?<endHour>\d{1,2})(?::(?<endMinute>\d{2}))?(?:\s*(?<endHalf>${meridiemToken}))?${clockRangeEnd}|\b(?<endWord>${wordClockSource})${clockRangeEnd})`,
   "iu",
 )
 const clockRange24 = compiled(String.raw`\b(?<!\d[/.\-])([01]?\d|2[0-3])(?::([0-5]\d))?\s*${clockRangeJoin}\s*([01]?\d|2[0-3])(?::([0-5]\d))?\b${clockRangeEnd}`, "iu")
@@ -292,19 +293,26 @@ function clockOf(hourText: string | undefined, minuteText: string | undefined, h
   return { hour: (hour % 12) + (half.toLowerCase().startsWith("p") ? 12 : 0), minute }
 }
 
+function wordClockOf(word: string): StatedClockTime {
+  return { hour: word.toLowerCase() === "midnight" ? 0 : 12, minute: 0 }
+}
+
 export function parseStatedClockTimes(value: string): StatedClockTimes {
-  const text = normalized(value)
+  const raw = normalized(value)
+  const betweenAt = raw.search(/\bbetween\b/)
+  const text = betweenAt === -1 ? raw : raw.slice(0, betweenAt) + raw.slice(betweenAt).replace(/\sand\s/, " until ")
   const range = clockRange.exec(text)
   let remainder = text
   let start: StatedClockTime | undefined
   let end: StatedClockTime | undefined
   if (range !== null) {
-    start = clockOf(range[1], range[2], range[3] ?? range[6])
-    end = clockOf(range[4], range[5], range[6] ?? range[3])
+    const side = range.groups ?? {}
+    start = side.startWord !== undefined ? wordClockOf(side.startWord) : clockOf(side.startHour, side.startMinute, side.startHalf ?? side.endHalf)
+    end = side.endWord !== undefined ? wordClockOf(side.endWord) : clockOf(side.endHour, side.endMinute, side.endHalf ?? side.startHalf)
     if (start === undefined || end === undefined) return { kind: "several" }
     if (start.hour * 60 + start.minute > end.hour * 60 + end.minute) {
-      if (range[3] === undefined) start = { ...start, hour: (start.hour + 12) % 24 }
-      if (range[6] === undefined) end = { ...end, hour: (end.hour + 12) % 24 }
+      if (side.startHalf === undefined && side.startWord === undefined) start = { ...start, hour: (start.hour + 12) % 24 }
+      if (side.endHalf === undefined && side.endWord === undefined) end = { ...end, hour: (end.hour + 12) % 24 }
     }
     remainder = `${text.slice(0, range.index)} ${text.slice(range.index + range[0].length)}`
   } else {
@@ -318,7 +326,7 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
   }
   const mentions: StatedClockTime[] = []
   for (const match of remainder.matchAll(compiled(clockMentionSource, "gi"))) {
-    const mention = match[4] !== undefined ? { hour: match[4].toLowerCase() === "noon" ? 12 : 0, minute: 0 }
+    const mention = match[4] !== undefined ? wordClockOf(match[4])
       : match[5] !== undefined ? clockOf(match[5], match[6], undefined) : clockOf(match[1], match[2], match[3])
     if (mention === undefined) return { kind: "several" }
     mentions.push(mention)
