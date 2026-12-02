@@ -1242,7 +1242,7 @@ pure def sometimesArrived(m: Maps): bool = m.trip.guidance == N::Arrived
 pure val eval_witness_sometimesArrived = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("locationFix", 2, N::There)
 )
 ```
@@ -1255,7 +1255,7 @@ pure def sometimesRerouting(m: Maps): bool = m.trip.rerouting
 pure val eval_witness_sometimesRerouting = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("locationFix", 2, N::Strayed)
 )
 ```
@@ -1351,7 +1351,7 @@ pure def stepANotificationOpensOnlyWhatCanShow(before: Maps, via: str, after: Ma
 pure val eval_witness_canOpenNotification = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("serviceReport", 1, true), "leaveMaps",
   ("openNotification", 1, true)
 )
@@ -1388,7 +1388,7 @@ pure def sometimesPausedAway(m: Maps): bool = m.guideNotice == PausedAway and mo
 pure val eval_witness_sometimesPausedAway = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("serviceReport", 1, false), "leaveMaps"
 )
 ```
@@ -1419,7 +1419,7 @@ pure def sometimesGuidingAway(m: Maps): bool = m.trip.guidance == N::Going and m
 pure val eval_witness_sometimesGuidingAway = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", "leaveMaps"
 )
 ```
@@ -1558,7 +1558,7 @@ pure def sometimesBrokenMapWhileGuiding(m: Maps): bool =
 pure val eval_witness_sometimesBrokenMapWhileGuiding = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("reportMap", 2, false)
 )
 ```
