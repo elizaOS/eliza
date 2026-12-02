@@ -34,6 +34,7 @@ the record on the device; the writer carries one copy of it at a time.
 
 ```quint
 import read as R from "../../core/read"
+import storage as S from "../../os/browser/tabHost/storage"
 import shared.* from "./shared"
 
 type Layer = Uncovered | Address | Switcher | Menu | Library | ReadingReview
@@ -276,6 +277,39 @@ pure def restored(s: Browser, ticket: int, ok: bool, shown: int, incoming: Set[i
   else { ...read, hydrated: true, issued: issued, open: s.open.union(fromDisk), stale: true }
 ```
 
+### A native save that reached the store restores its exact normal tabs even without the screen receiving its answer
+
+The native store's validated membership is the source of tabs and their
+selection. It includes normal tabs without addresses, and a closed tab is
+absent from the next committed membership. A record without membership
+uses the screen's last acknowledged tab numbers. A current restore cannot
+replace active tabs or reuse their numbers, and a stale answer still fails.
+
+```quint
+pure val committedValues = Set(
+  { members: Set(), chosen: 0, issued: 1 },
+  { members: Set(1, 2), chosen: 2, issued: 3 })
+
+pure def canRestoreCommitted(s: Browser, ticket: int, committed: S::NormalTabs): bool =
+  R::canAnswer(s.restore, ticket) and S::validNormalTabs(committed)
+    and (s.untouched or s.open.intersect(committed.members).size() == 0)
+
+pure def restoreCommitted(s: Browser, ticket: int, committed: S::NormalTabs): Browser =
+  val fits = s.untouched or s.open.size() + committed.members.size() <= maxTabs
+  val read = { ...s, restore: R::answer(s.restore, fits) }
+  val issued = if (s.issued < committed.issued) committed.issued else s.issued
+  if (not(fits)) read
+  else if (not(s.untouched)) { ...read, hydrated: true, issued: issued, open: s.open.union(committed.members), stale: committed.members.size() > 0 or s.stale }
+  else if (committed.members.size() > 0) { ...read, hydrated: true, issued: issued, open: committed.members, selected: committed.chosen }
+  else if (s.selected <= committed.issued) { ...read, hydrated: true, issued: issued + 1, open: Set(issued + 1), selected: issued + 1 }
+  else { ...read, hydrated: true }
+
+pure def lawANativeCommitRestoresItsExactTabs(s: Browser, ticket: int, committed: S::NormalTabs): bool =
+  val after = restoreCommitted(s, ticket, committed)
+  (canRestoreCommitted(s, ticket, committed) and s.untouched and committed.members.size() > 0) implies
+    (after.open.subseteq(committed.members) and committed.members.subseteq(after.open) and after.selected == committed.chosen)
+```
+
 ### A restart ends every private tab and every native tab, and starts from one new tab
 
 A write that had not landed is lost with the process. Reads and writes keep counting, so an answer to one asked before the restart is refused.
@@ -293,7 +327,7 @@ So nothing the owner does can come before the saved tabs.
 
 ```quint
 pure def stepTabsWaitForTheSavedSession(before: Browser, via: str, after: Browser): bool =
-  (before.restore.status == R::Loading and via != "restored" and via != "restart") implies
+  (before.restore.status == R::Loading and via != "restored" and via != "restoreCommitted" and via != "restart") implies
     (after.open.subseteq(before.open) and before.open.subseteq(after.open) and after.selected == before.selected)
 ```
 
@@ -352,6 +386,9 @@ pure def canSave(s: Browser, now: int): bool =
 pure def save(s: Browser, now: int): Step =
   { state: { ...s, stale: false, writing: true, write: s.write + 1, carried: normal(s), began: now },
     out: List(Save({ write: s.write + 1 })) }
+
+pure def nativeTabsOfWrite(s: Browser, fallback: int): S::NormalTabs =
+  { members: s.carried, chosen: if (s.carried.contains(s.selected)) s.selected else fallback, issued: s.issued }
 ```
 
 ### A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute
