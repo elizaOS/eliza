@@ -1,0 +1,959 @@
+// spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Clear all browsing data"; spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/library.md, "Story: Look back through history"; spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/site.md, "Story: Clear a site's data"
+import { assert, it } from "@effect/vitest"
+import { normalizeBrowsing } from "@elizaos/os-bridges"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import {
+  BrowserLibrary, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
+  WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
+  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
+  webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
+} from "../src/screen/index.vibe"
+
+module native {
+  import type { BrowserSavedState, BrowserTabState } from "@elizaos/os-bridges"
+  import type { DeviceTabHost } from "../src/screen/index.vibe"
+  type Listener = (raw: never) => void
+  export type Asked = { readonly method: string; readonly options: unknown }
+
+  export interface Native {
+    readonly asked: Asked[]
+    saved: BrowserSavedState
+    bookmarks: string[]
+    failReads: number
+    bookmarkReadFailures: string[]
+    failSaves: number
+    saveAck?: Promise<void>
+    legacySession?: boolean
+    clearFailure?: "BeforeSession" | "AfterSession"
+    clearAck?: Promise<void>
+    questions: { text: string; truncated?: boolean }[]
+    pageContextAck?: Promise<void>
+    pageContextUrl?: string
+    emit: (event: string, raw: unknown) => void
+    beforeRead?: () => Promise<void>
+    beforeCreate?: () => Promise<void>
+    beforeNavigate?: (report: (previous: Omit<BrowserTabState, "sequence">) => void) => void
+    replyAfterTerminal?: boolean
+    beforeTerminal?: (address: string) => Promise<void> | undefined
+    beforeNavigateReply?: (address: string) => Promise<void> | undefined
+    beforeStop?: () => Promise<void>
+    holdFindReply?: boolean
+  }
+
+  /** @throws {never} */
+  export function fakeTabHost(native: Native): DeviceTabHost {
+    const listeners = new Map<string, Set<Listener>>()
+    const sequences = new Map<string, number>()
+    const navigations = new Map<string, string>()
+    const normalTabs = new Set<string>()
+    const findTickets = new Map<string, number>()
+    let navigation = 0
+    let boundSession: string | undefined
+    const emit = (event: string, raw: unknown) => {
+      for (const listener of listeners.get(event) ?? []) listener(raw as never)
+    }
+    native.emit = (event, raw) => {
+      if (event === "tabOpened" && typeof raw === "object" && raw !== null && "session" in raw && raw.session === boundSession &&
+        "id" in raw && typeof raw.id === "string" && /^p[0-9a-f]{32}$/.test(raw.id) && "private" in raw && raw.private === false) normalTabs.add(raw.id)
+      emit(event, raw)
+    }
+    const state = (session: string, id: string, fields: Record<string, unknown>) => {
+      const sequence = (sequences.get(id) ?? 0) + 1
+      sequences.set(id, sequence)
+      return { session, id, sequence, ...fields }
+    }
+    const note = (method: string, options: unknown) => { native.asked.push({ method, options }) }
+    const echo = (options: { session: string; id: string }) => ({ session: options.session, id: options.id, sequence: 0 })
+    const found = (options: { session: string; id: string }, index: number) => {
+      const { session, id } = options
+      const result = { session, id, navigation: navigations.get(id), ticket: findTickets.get(id), count: 3, index, done: true }
+      if (!native.holdFindReply) void Promise.resolve().then(() => emit("findResult", result))
+      return echo(options)
+    }
+    return {
+      async create(options: { session: string; id: string; private?: boolean }) {
+        note("create", options)
+        await native.beforeCreate?.()
+        boundSession = options.session
+        if (options.private !== true) normalTabs.add(options.id)
+        return state(options.session, options.id, { private: options.private === true })
+      },
+      async navigate(options: { session: string; id: string; url: string }) {
+        note("navigate", options)
+        native.beforeNavigate?.((previous) => emit("stateChanged", state(previous.session, previous.id, previous)))
+        navigation += 1
+        const nav = String(navigation)
+        navigations.set(options.id, nav)
+        const loading = state(options.session, options.id, { navigation: nav, url: options.url, loading: true })
+        const sent = Promise.resolve().then(() => emit("stateChanged", loading))
+        const ready = native.beforeTerminal === undefined ? sent : sent.then(() => native.beforeTerminal?.(options.url))
+        const terminal = ready.then(() => emit("stateChanged", state(options.session, options.id, { navigation: nav, url: options.url, loading: false, committed: true, title: "Example" })))
+        if (native.replyAfterTerminal) await terminal
+        if (native.beforeNavigateReply !== undefined) await native.beforeNavigateReply(options.url)
+        return loading
+      },
+      async command(options: { session: string; id: string; command: string; navigation?: string }) {
+        note("command", options)
+        if (options.command === "stop") {
+          await native.beforeStop?.()
+          const active = navigations.get(options.id)
+          if (options.navigation !== undefined && options.navigation !== active) {
+            note("stopRefused", options.navigation)
+            throw new Error("Previous navigation")
+          }
+          note("stopped", active)
+        }
+        return echo(options)
+      },
+      async present(options: unknown) { note("present", options) },
+      async close(options: { id: string }) { note("close", options); normalTabs.delete(options.id) },
+      async find(options: { session: string; id: string; ticket?: number }) {
+        note("find", options)
+        if (options.ticket !== undefined) findTickets.set(options.id, options.ticket)
+        return found(options, 1)
+      },
+      async findNext(options: { session: string; id: string; forward?: boolean }) { note("findNext", options); return found(options, options.forward === false ? 1 : 2) },
+      async clearFind(options: { session: string; id: string }) { note("clearFind", options); return echo(options) },
+      async bookmarks() {
+        const failure = native.bookmarkReadFailures.shift()
+        if (failure !== undefined) throw new Error(failure)
+        return { urls: [...native.bookmarks] }
+      },
+      async setBookmark(options: { url: string; saved: boolean }) {
+        note("setBookmark", options)
+        native.bookmarks = options.saved ? [...native.bookmarks.filter((url) => url !== options.url), options.url] : native.bookmarks.filter((url) => url !== options.url)
+        return { urls: [...native.bookmarks] }
+      },
+      async browsingState() {
+        note("browsingState", undefined)
+        if (native.failReads > 0) {
+          native.failReads -= 1
+          throw new Error("Saved Browser session unavailable")
+        }
+        await native.beforeRead?.()
+        return native.saved
+      },
+      async saveBrowsingState(options: { session: string } & BrowserSavedState) {
+        note("saveBrowsingState", options)
+        if (native.failSaves > 0) {
+          native.failSaves -= 1
+          throw new Error("disk full")
+        }
+        const kept = {
+          history: options.history, tabs: options.tabs, cur: options.cur,
+          ...(native.legacySession || options.normalTabsV1 === undefined ? {} : { normalTabsV1: options.normalTabsV1 }),
+        }
+        native.saved = kept
+        if (native.saveAck !== undefined) await native.saveAck
+        return kept
+      },
+      async clearBrowsingData(options: { session: string }) {
+        note("clearBrowsingData", options)
+        const closed = [...normalTabs]
+        normalTabs.clear()
+        for (const id of closed) emit("tabClosed", { session: options.session, id })
+        const sessionDeleted = native.clearFailure !== "BeforeSession"
+        if (sessionDeleted) native.saved = { history: [], tabs: [], cur: "" }
+        if (native.clearAck !== undefined) await native.clearAck
+        if (native.clearFailure !== undefined) throw Object.assign(new Error("Website data could not be cleared."), {
+          code: "BROWSER_CLEAR_INCOMPLETE", data: { closed, sessionDeleted },
+        })
+        return { closed }
+      },
+      async clearSiteData(options: unknown) { note("clearSiteData", options); return {} },
+      async readingSupport() { return { available: true } },
+      async reviewQuestion(options: unknown) { note("reviewQuestion", options); return native.questions.shift() ?? { text: "" } },
+      async reviewReading() { return { readingToken: "token" } },
+      async cancelReading() {},
+      async share(options: { session: string; id: string }) { note("share", options); return echo(options) },
+      async openExternalBrowser(options: unknown) { note("openExternalBrowser", options) },
+      async downloads() {},
+      async loginFillStatus() { return { available: false } },
+      async pageContext(options: { url: string }) {
+        note("pageContext", options)
+        if (native.pageContextAck !== undefined) await native.pageContextAck
+        return { url: native.pageContextUrl ?? options.url, title: "Example", text: "Page words", truncated: false }
+      },
+      async openFailedPage() {},
+      async setDesktopSite(options: unknown) { note("setDesktopSite", options); return {} },
+      async addListener(event: string, listener: Listener) {
+        const set = listeners.get(event) ?? new Set<Listener>()
+        set.add(listener)
+        listeners.set(event, set)
+        return { remove: () => { set.delete(listener) } }
+      },
+    }
+  }
+}
+import { type Native, fakeTabHost } from native
+
+const place: PagePlace = { x: 0, y: 120, width: 400, height: 600 }
+const chrome = [{ x: 0, y: 664, width: 400, height: 56, cornerRadius: 12 }]
+
+interface Device extends Native {
+  readonly said: string[]
+  readonly lowered: string[]
+  readonly copied: string[]
+  readonly underlays: (PagePlace | undefined)[]
+  readonly drafts: string[]
+  readonly searched: string[]
+  stage: PageStage
+  asksFirst: boolean
+  restage: (stage: PageStage) => void
+  intend: (detail: ViewIntentDetail) => void
+}
+
+function deviceOf(): Device {
+  return {
+    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], bookmarkReadFailures: [], failReads: 0, failSaves: 0, questions: [], emit: () => undefined,
+    said: [], lowered: [], copied: [], underlays: [], drafts: [], searched: [],
+    stage: { clear: true, raised: false, place, over: chrome }, asksFirst: false, restage: () => undefined, intend: () => undefined,
+  }
+}
+
+function hostOf(device: Device, mode: "native" | "web") {
+  const screen = Layer.effect(BrowserScreenHost, effect {
+    const stages = try Queue.unbounded<PageStage>()
+    const intents = try Queue.unbounded<ViewIntentDetail>()
+    device.restage = (stage) => {
+      device.stage = stage
+      Queue.offerUnsafe(stages, stage)
+    }
+    device.intend = (detail) => { Queue.offerUnsafe(intents, detail) }
+    return {
+      inFront: () => succeed(true),
+      inFrontChanges: Stream.make(true),
+      showing: () => succeed(true),
+      visible: Stream.never,
+      foreground: () => succeed(true),
+      showBrowser: () => succeed(true),
+      lowerAssistant: () => sync(() => { device.lowered.push("assistant lowered") }),
+      say: (text: string) => sync(() => { device.said.push(text) }),
+      copyText: (text: string) => sync(() => { device.copied.push(text); return true }),
+      emailLink: () => succeed(false),
+      openWindow: () => succeed(false),
+      stage: () => sync(() => device.stage),
+      stages: Stream.fromQueue(stages),
+      underlay: (below: PagePlace | undefined) => sync(() => { device.underlays.push(below) }),
+      asksBeforeActing: () => sync(() => device.asksFirst),
+      showDownloads: () => Effect.void,
+      searchAddress: (query: string) => {
+        device.searched.push(query)
+        return `https://search.example/?q=${encodeURIComponent(query)}`
+      },
+      viewIntents: Stream.fromQueue(intents),
+    }
+  })
+  const reading = Layer.succeed(BrowserReadingHost, {
+    reviewedDraft: () => succeed((text: string, current: boolean!!) => effect {
+      if (!(try current)) return false
+      device.drafts.push(text)
+      return true
+    }),
+    offerPageSpeech: () => succeed(false),
+    stopPageSpeech: () => Effect.void,
+    canSpeak: () => succeed(false),
+    owner: () => succeed(undefined),
+  })
+  const web = Layer.succeed(BrowserWebStore, {
+    readBrowsing: () => mode === "web" ? sync(() => device.saved) : Effect.fail(new WebBrowsingStoreFailed({ operation: "read", cause: "no web store on a device" })),
+    saveBrowsing: (saved) => mode === "web" ? sync(() => { device.saved = normalizeBrowsing(saved) }) : Effect.fail(new WebBrowsingStoreFailed({ operation: "write", cause: "no web store on a device" })),
+    readBookmarks: () => Effect.fail(new WebBrowsingStoreFailed({ operation: "read bookmarks", cause: "no web store on a device" })),
+    writeBookmark: () => Effect.fail(new WebBrowsingStoreFailed({ operation: "write bookmark", cause: "no web store on a device" })),
+  })
+  return Layer.mergeAll(screen, reading, web, mode === "web" ? webTabHost : deviceTabHost(fakeTabHost(device)))
+}
+
+function running(device: Device, mode: "native" | "web" = "native") {
+  return Layer.provideMerge(browserScreenRunning({ tabsKey: "browser/tabs" }), hostOf(device, mode))
+}
+
+effect function until(test: (state: BrowserTabs.Browser) => boolean, wait: Duration.Input = "5 seconds"): BrowserTabs.Browser!!BrowserTabs.Machine {
+  const tabs = try BrowserTabs.Machine
+  return try (Stream.runHead(Stream.filter(tabs.changes, test)) |> Effect.map(%, Option.getOrThrow) |> Effect.timeout(%, wait)
+    |> Effect.catch(%, () => Effect.flatMap(tabs.get(), (state) => Effect.die(new Error(`The Browser never got there from ${JSON.stringify(state)}`)))))
+}
+
+effect function reached<S>(changes: Stream.Stream<S>, test: (state: S) => boolean): S!! {
+  return try (Stream.runHead(Stream.filter(changes, test)) |> Effect.map(%, Option.getOrThrow) |> Effect.timeout(%, "5 seconds") |> Effect.orDie(%))
+}
+
+effect function eventually(test: () => boolean, wait: Duration.Input = "5 seconds"): void!! {
+  try (Effect.sync(test) |> Effect.repeat(%, { until: (done) => done, schedule: Schedule.spaced("10 millis") }) |> Effect.timeout(%, wait) |> Effect.orDie(%))
+}
+
+effect function checked<A>(actual: A, expected: A): void!! {
+  try (Effect.try(() => assert.deepStrictEqual(actual, expected)) |> Effect.orDie(%))
+}
+
+effect function shown(tab: number, address: string): void!!(BrowserPages | BrowserScreenHost) {
+  try checked(try submitTyped(tab, address), true)
+  try reached((try (try BrowserPages).of(tab)).changes, (page) => page.phase === "Shown")
+}
+
+effect function framedPage(tab: number, url: string) {
+  const web = (try BrowserTabHost).web
+  if (web === undefined) return try Effect.die("The web runner did not provide frames")
+  const id = browserTabId(tab)
+  const frame = () => web.snapshot().frames.find(({ request }) => request.id === id && request.url === url)
+  try eventually(() => frame() !== undefined)
+  const asked = frame()
+  if (asked === undefined) return try Effect.die("The frame request disappeared before it was shown")
+  try sync(() => web.loaded(id, asked.request.load))
+  return try reached((try (try BrowserPages).of(tab)).changes, ({ phase }) => phase === "Shown")
+}
+
+effect function covered(layer: BrowserTabs.Layer): void!!BrowserTabs.Machine {
+  try Effect.orDie((try BrowserTabs.Machine).send({ type: "cover", layer }))
+}
+
+const calls = (device: Device, method: string) => device.asked.filter((asked) => asked.method === method).map(({ options }) => options)
+const navigated = (device: Device) => calls(device, "navigate").map((options) => (options as { url: string }).url)
+const saves = (device: Device) => calls(device, "saveBrowsingState").length
+const presented = (device: Device) => {
+  const all = calls(device, "present")
+  const last = all[all.length - 1] as Record<string, unknown> | undefined
+  return last === undefined ? undefined : Object.fromEntries(Object.entries(last).filter(([key]) => key !== "session"))
+}
+
+it.live(`Go where I typed, keep my tabs through a restart, and let the agent open the page I approved (spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "What was typed is classified by the device's address rule, assuming HTTPS where no scheme is typed"; spec/browser/screen/address.md, "Submitting text opens it, searches for it or says why not, and blank text is not submitted"; spec/browser/screen/address.md, "Text that is too long to be an address is refused, never searched nor opened"; spec/browser/screen/address.md, "A query with a colon in it is still a query"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time")`, effect () => {
+  const device = deviceOf()
+  device.legacySession = true
+  device.failSaves = 1
+  const restoring = try Deferred.make<void>()
+  device.beforeRead = () => runPromise(Deferred.await(restoring))
+  provide KeyValueStore.layerMemory {
+  provide running(device) {
+    const busy = try until((s) => s.restore.status === "Loading")
+    const approved = try Ref.make(true)
+    const observed = try Deferred.make<void>()
+    const current = effect {
+      const valid = try Ref.get(approved)
+      if (valid) try Deferred.succeed(observed, undefined)
+      return valid
+    }
+    try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://review.example.invalid/" } as never, atOnce: false, current }), true)
+    const pending = try forkChild(approve)
+    try Deferred.await(observed)
+    try Ref.set(approved, false)
+    try Deferred.succeed(restoring, undefined)
+    try checked(try join pending, false)
+    const launched = try until((s) => s.hydrated)
+    try checked([launched.open, launched.agent, calls(device, "create"), navigated(device), device.lowered], [busy.open, 0, [], [], []])
+    const first = launched.selected
+    try checked(try submitTyped(first, "example.com"), true)
+    try eventually(() => saves(device) >= 1)
+    const failedAt = Date.now()
+    const page = try (try (try BrowserPages).of(first)).get()
+    try eventually(() => saves(device) >= 2)
+    const retriedAfter = Date.now() - failedAt
+    const history = try (try BrowserPages).history()
+    try checked([page.phase, page.secure, navigated(device), history.map(({ url, title }) => [url, title]), retriedAfter >= 1900],
+      ["Shown", true, ["https://example.com/"], [["https://example.com/", "Example"]], true])
+    try checked(device.saved.tabs.map(({ url }) => url), ["https://example.com/"])
+
+    const tabs = try BrowserTabs.Machine
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))
+    const second = (try tabs.get()).selected
+    try checked(try submitTyped(second, "3.14"), true)
+    try eventually(() => navigated(device).length === 2)
+    try reached((try (try BrowserPages).of(second)).changes, (state) => state.phase === "Shown")
+    try checked(try submitTyped(second, "Re:hello"), true)
+    try eventually(() => navigated(device).length === 3)
+    try reached((try (try BrowserPages).of(second)).changes, (state) => state.phase === "Shown")
+    const shownQuery = try pageOf(second)
+    try checked(try submitTyped(second, "x".repeat(8193)), true)
+    const tooLong = try pageOf(second)
+    try checked(tooLong.refusal, { tag: "AddressRefusalShown", reason: "InvalidAddressInput" })
+    try checked([tooLong.phase, tooLong.load], [shownQuery.phase, shownQuery.load])
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
+    const privateTab = (try tabs.get()).selected
+    for (const [input, reason] of [["http://[::1", "InvalidAddressUrl"], ["bob@example.com", "AddressCredentials"], ["demo://example.test/", "UnsupportedProtocol"]]) {
+      try checked(try submitTyped(privateTab, input), true)
+      const refused = try pageOf(privateTab)
+      try checked([refused.refusal, refused.phase, refused.load], [{ tag: "AddressRefusalShown", reason }, "Blank", 0])
+    }
+    const beforeBlank = try pageOf(privateTab)
+    try checked(try submitTyped(privateTab, "  "), false)
+    try checked(try pageOf(privateTab), beforeBlank)
+    try shown(privateTab, "https://example.test/")
+    try checked([(try pageOf(privateTab)).refusal, device.searched, navigated(device).slice(1)],
+      [{ tag: "NoAddressRefusal" }, ["3.14", "Re:hello"], ["https://search.example/?q=3.14", "https://search.example/?q=Re%3Ahello", "https://example.test/"]])
+
+    try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://user:pw@example.org/" } as never, atOnce: false, current: succeed(true) }), false)
+    try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://example.org/" } as never, atOnce: false, current: succeed(true) }), true)
+    try checked((try Reviewing).get()?.operation.url, "https://example.org/")
+    const beforeAgent = try tabs.get()
+    try checked(try approve, true)
+    const agentTab = beforeAgent.issued + 1
+    try eventually(() => navigated(device).includes("https://example.org/"))
+    const afterAgent = try tabs.get()
+    try checked([afterAgent.selected, afterAgent.agent, afterAgent.privates.includes(agentTab), device.lowered], [agentTab, 0, false, ["assistant lowered"]])
+    try eventually(() => device.saved.tabs.length === 3 && device.saved.cur === `tab${agentTab}`)
+  }
+  const beforeRestart = navigated(device).length
+  provide running(device) {
+    const restored = try until((s) => s.hydrated && s.open.length > 1)
+    try checked([restored.privates, restored.native, restored.open.length, device.saved.cur], [[], [], 3, `tab${restored.selected}`])
+    const page = try reached((try (try BrowserPages).of(restored.selected)).changes, ({ phase }) => phase === "Shown")
+    try checked([page.secure, navigated(device).slice(beforeRestart)], [true, ["https://example.org/"]])
+  }
+  }
+
+  const delayedDevice = deviceOf()
+  const creating = try Deferred.make<void>()
+  delayedDevice.beforeCreate = () => runPromise(Deferred.await(creating))
+  const stillApproved = try Ref.make(true)
+  provide Layer.provide(running(delayedDevice), KeyValueStore.layerMemory) {
+    try until((s) => s.hydrated)
+    const requested = try forkChild(openApproved("https://retired.example.invalid/", () => runPromise(Ref.get(stillApproved))))
+    try eventually(() => calls(delayedDevice, "create").length > 0)
+    try Ref.set(stillApproved, false)
+    try Deferred.succeed(creating, undefined)
+    try join requested
+    const tab = (try (try BrowserTabs.Machine).get()).selected
+    const ended = try reached((try (try BrowserPages).of(tab)).changes, (p) => p.phase === "Failed" || p.phase === "Shown")
+    try checked([ended.phase, navigated(delayedDevice)], ["Failed", []])
+  }
+}, 30_000)
+
+it.live(`Adopt a web Browser session, load the selected page and keep the next page on reopen (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Only a page that committed in a normal tab becomes history")`, effect () => {
+  const device = deviceOf()
+  const first = "https://example.com/saved"
+  const selected = "https://example.org/saved"
+  const next = "https://example.org/next"
+  device.saved = {
+    history: [selected, first],
+    tabs: [{ id: "earlier-one", url: first, title: "First" }, { id: "earlier-two", url: selected, title: "Second" }],
+    cur: "earlier-two",
+  }
+  provide KeyValueStore.layerMemory {
+    provide running(device, "web") {
+      const restored = try until((s) => s.hydrated && s.open.length === 2)
+      const initial = try framedPage(restored.selected, selected)
+      try checked([restored.privates, initial.secure], [[], false])
+      try checked(try submitTyped(restored.selected, next), true)
+      const changed = try framedPage(restored.selected, next)
+      const selectedId = browserTabId(restored.selected)
+      try eventually(() => device.saved.cur === selectedId && device.saved.history[0] === next)
+      try checked([changed.secure, device.saved.tabs.map(({ url }) => url), device.saved.history[0]], [false, [first, next], next])
+    }
+    const savedSelection = device.saved.cur
+    provide running(device, "web") {
+      const reopened = try until((s) => s.hydrated && s.open.length === 2)
+      const page = try framedPage(reopened.selected, next)
+      try checked([reopened.privates, page.secure, browserTabId(reopened.selected), device.asked], [[], false, savedSelection, []])
+    }
+  }
+}, 20_000)
+
+it.live(`Restore the exact normal tabs when a native save reached storage before the renderer stopped (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "A native save that reached the store restores its exact normal tabs even without the screen receiving its answer")`, effect () => {
+  const device = deviceOf()
+  const first = "https://example.com/first"
+  const second = "https://example.org/second"
+  const held = Promise.withResolvers<void>()
+  const closing = Promise.withResolvers<void>()
+  provide KeyValueStore.layerMemory {
+    const [originalTab, currentTab, blankTab] = try effect {
+      provide running(device) {
+        const originalTab = (try until((s) => s.hydrated)).selected
+        try shown(originalTab, first)
+        try eventually(() => device.saved.tabs.some((row) => row.url === first))
+        try until((s) => !s.stale && !s.writing && s.kept.includes(originalTab))
+        const prior = device.saved
+        device.failSaves = 1
+        const tabs = try BrowserTabs.Machine
+        const currentTab = (try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))).state.selected
+        try shown(currentTab, second)
+        const blankTab = (try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))).state.selected
+        try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
+        try Effect.orDie(tabs.send({ type: "pick", tab: currentTab }))
+        try until((s) => s.failures === 1 && !s.writing)
+        try checked(device.saved, prior)
+        device.saveAck = held.promise
+        try eventually(() => device.saved.tabs.some((row) => row.url === second))
+        const pending = try tabs.get()
+        try checked([pending.writing, pending.kept.includes(currentTab), device.saved.cur, device.saved.normalTabsV1?.members],
+          [true, false, browserTabId(currentTab), [originalTab, currentTab, blankTab]])
+        return [originalTab, currentTab, blankTab] as const
+      }
+    }
+    try sync(() => { delete device.saveAck; held.resolve() })
+    const beforeRestart = navigated(device).length
+    provide running(device) {
+      const resumed = try until((s) => s.hydrated)
+      try reached((try (try BrowserPages).of(resumed.selected)).changes, ({ phase }) => phase === "Shown")
+      const blank = try (try (try BrowserPages).of(blankTab)).get()
+      try checked([resumed.open, resumed.privates, navigated(device).slice(beforeRestart), blank.phase], [[originalTab, currentTab, blankTab], [], [second], "Blank"])
+      try until((s) => !s.stale && !s.writing)
+      device.saveAck = closing.promise
+      try Effect.orDie((try BrowserTabs.Machine).send({ type: "closeTab", tab: originalTab, instead: currentTab }))
+      try eventually(() => device.saved.tabs.length === 1 && device.saved.tabs[0]?.url === second)
+    }
+    try sync(() => { delete device.saveAck; closing.resolve() })
+    provide running(device) {
+      const resumed = try until((s) => s.hydrated)
+      try checked([resumed.open, resumed.selected, resumed.privates], [[currentTab, blankTab], currentTab, []])
+    }
+  }
+
+  const late = deviceOf()
+  const current = "https://example.net/current"
+  late.saved = {
+    history: [second], tabs: [{ id: "tab8", url: second, title: "Second" }], cur: "tab8",
+    normalTabsV1: { members: [8, 9], chosen: 8, issued: 10 },
+  }
+  late.failReads = 1
+  const reading = Promise.withResolvers<void>()
+  provide Layer.provideMerge(running(late), KeyValueStore.layerMemory) {
+    const active = (try until((s) => s.restore.status === "Failed")).selected
+    try shown(active, current)
+    late.beforeRead = () => reading.promise
+    try Effect.orDie((try BrowserTabs.Machine).send({ type: "askRestore" }))
+    try eventually(() => calls(late, "browsingState").length === 2)
+    try checked(saves(late), 0)
+    try sync(() => reading.resolve())
+    const resumed = try until((s) => s.hydrated)
+    const history = try (try BrowserPages).history()
+    try checked([resumed.open, resumed.selected, resumed.issued, navigated(late), history.map(({ url }) => url)],
+      [[active], active, 10, [current], [current, second]])
+    try eventually(() => late.saved.normalTabsV1?.members.length === 1)
+    try checked([late.saved.normalTabsV1, late.saved.history], [{ members: [active], chosen: active, issued: 10 }, [current, second]])
+  }
+}, 20_000)
+
+it.live(`Open a native pop-up under its opener and close one that cannot fit (spec/browser/screen/index.md, "A tab a page opens is as private as the page, is shown, and is closed again when eight are open or the tabs are not settled"; spec/browser/screen/index.md, "A page's new tab that cannot stay is closed at once")`, effect () => {
+  const device = deviceOf()
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    try until((s) => s.hydrated)
+    const tabs = try BrowserTabs.Machine
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
+    const opener = (try tabs.get()).selected
+    try shown(opener, "https://example.test/room")
+    const host = try BrowserTabHost
+    const session = host.session.session
+    const refused = "p5f00c412ac644e9781e46f22de000001"
+    const popup = "p5f00c412ac644e9781e46f22de000002"
+    const privateAddress = "https://example.test/room/details"
+    const closes = (id: string) => calls(device, "close").some((call) => typeof call === "object" && call !== null && "id" in call && call.id === id)
+    for (let open = (try tabs.get()).open.length; open < BrowserTabs.maxTabs; open += 1) {
+      try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))
+    }
+    const spare = (try tabs.get()).selected
+    try Effect.orDie(tabs.send({ type: "pick", tab: opener }))
+    try eventually(() => presented(device)?.id === browserTabId(opener))
+    try sync(() => device.emit("tabOpened", { session, id: refused, opener: browserTabId(opener), private: true }))
+    try eventually(() => closes(refused))
+    try checked([(try tabs.get()).selected, (try tabs.get()).open.length], [opener, BrowserTabs.maxTabs])
+    try Effect.orDie(tabs.send({ type: "closeTab", tab: spare, instead: opener }))
+
+    try sync(() => {
+      device.emit("tabOpened", { session, id: popup, opener: browserTabId(opener), private: true })
+      device.emit("stateChanged", { session, id: popup, sequence: 1, navigation: "77", url: privateAddress, loading: true, private: true })
+      device.emit("stateChanged", { session, id: popup, sequence: 2, navigation: "77", url: privateAddress, loading: false, committed: true, private: true })
+    })
+    try eventually(() => host.session.info(popup)?.committed === true)
+    try checked(host.session.isPrivate(popup), true)
+    const opened = try until((s) => s.selected !== opener)
+    try reached((try (try BrowserPages).of(opened.selected)).changes, (page) => page.phase === "Shown")
+    try eventually(() => presented(device)?.id === popup)
+    try checked([try pageInFront(true, true), calls(device, "pageContext").length], [undefined, 0])
+    try checked([opened.open.length, opened.privates.includes(opened.selected), navigated(device).includes(privateAddress), (try (try BrowserPages).history()).some(({ url }) => url === privateAddress)], [BrowserTabs.maxTabs, true, false, false])
+    try Effect.orDie(tabs.send({ type: "closeTab", tab: opened.selected, instead: opener }))
+    try eventually(() => closes(popup))
+    try checked([(try tabs.get()).selected, (try tabs.get()).open.length], [opener, BrowserTabs.maxTabs - 1])
+    try eventually(() => !host.session.has(popup))
+
+    const normalOpener = (try tabs.get()).open.find((tab) => tab !== opener) ?? 0
+    try Effect.orDie(tabs.send({ type: "pick", tab: normalOpener }))
+    try shown(normalOpener, "https://example.test/lobby")
+    try eventually(() => presented(device)?.id === browserTabId(normalOpener))
+    const stale = "p5f00c412ac644e9781e46f22de000003"
+    const normal = "p5f00c412ac644e9781e46f22de000004"
+    const foreign = "p5f00c412ac644e9781e46f22de000005"
+    const malformed = "p-not-a-native-popup"
+    const normalAddress = "https://example.test/lobby/details"
+    try sync(() => {
+      device.emit("tabOpened", { session, id: stale, opener: browserTabId(opener), private: true })
+      device.emit("tabOpened", { session: "retired-browser-session", id: foreign, opener: browserTabId(normalOpener), private: false })
+      device.emit("tabOpened", { session, id: malformed, opener: browserTabId(normalOpener), private: false })
+    })
+    try eventually(() => closes(stale))
+    try checked([(try tabs.get()).selected, (try tabs.get()).open.length], [normalOpener, BrowserTabs.maxTabs - 1])
+    try sync(() => {
+      const opened = { session, id: normal, opener: browserTabId(normalOpener), private: false }
+      device.emit("tabOpened", opened)
+      device.emit("tabOpened", opened)
+      device.emit("stateChanged", { session, id: normal, sequence: 1, navigation: "78", url: normalAddress, loading: true })
+      device.emit("stateChanged", { session, id: normal, sequence: 2, navigation: "78", url: normalAddress, loading: false, committed: true })
+    })
+    const shownNormal = try until((s) => s.selected !== normalOpener)
+    try reached((try (try BrowserPages).of(shownNormal.selected)).changes, (page) => page.phase === "Shown")
+    try eventually(() => presented(device)?.id === normal)
+    try checked((try pageInFront(true, true))?.page.url, normalAddress)
+    try eventually(() => device.saved.history.includes(normalAddress) && device.saved.tabs.some((row) => row.id === browserTabId(shownNormal.selected) && row.url === normalAddress))
+    try checked([shownNormal.open.length, shownNormal.privates.includes(shownNormal.selected), navigated(device).includes(normalAddress), closes(normal), closes(foreign), closes(malformed),
+      device.saved.history.includes(normalAddress), device.saved.history.includes(privateAddress), device.saved.tabs.some((row) => row.id === normal || row.id === popup)],
+      [BrowserTabs.maxTabs, false, false, false, false, false, true, false, false])
+    try Effect.orDie(tabs.send({ type: "closeTab", tab: shownNormal.selected, instead: normalOpener }))
+    try eventually(() => closes(normal) && !host.session.has(normal))
+    try eventually(() => !device.saved.tabs.some((row) => row.url === normalAddress))
+    try checked(device.saved.history.includes(normalAddress), true)
+  }
+}, 30_000)
+
+it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/address.md, "Only the answer to the latest search counts"; spec/browser/screen/address.md, "Next and previous move between the matches there are"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
+  const device = deviceOf()
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    const first = (try until((s) => s.hydrated)).selected
+    const id = browserTabId(first)
+    try shown(first, "example.com")
+    try eventually(() => presented(device)?.id === id)
+    try checked(presented(device), { id, ...place })
+    const front = try pageInFront(true, true)
+    try checked([front?.page.url, front !== undefined && "text" in front.page ? front.page.text : undefined, try pageInFront(true, false)], ["https://example.com/", "Page words", undefined])
+
+    try covered("Menu")
+    try eventually(() => presented(device)?.id === null)
+    try checked(try openFindFromMenu(first), true)
+    try eventually(() => presented(device)?.layer === "below-host")
+    try checked([presented(device), device.underlays[device.underlays.length - 1]], [{ id, ...place, layer: "below-host", hostRects: chrome }, place])
+
+    try (try BrowserPages).seek(first, "cats")
+    try checked(try tellPage(first, { type: "typeFind", empty: false }), true)
+    const found = try reached((try (try BrowserPages).of(first)).changes, (page) => page.matches === 3)
+    try checked([found.position, calls(device, "find").map((options) => (options as { query: string }).query)], [1, ["cats"]])
+    const findPage = try (try BrowserPages).of(first)
+    try checked(try tellPage(first, { type: "findNext", forward: true }), true)
+    try reached(findPage.changes, (page) => page.position === 2)
+    try checked(try tellPage(first, { type: "findNext", forward: false }), true)
+    try reached(findPage.changes, (page) => page.position === 1)
+    const findHost = try BrowserTabHost
+    device.holdFindReply = true
+    try (try BrowserPages).seek(first, "dogs")
+    try checked(try tellPage(first, { type: "typeFind", empty: false }), true)
+    try eventually(() => calls(device, "find").length === 2)
+    const currentFind = (try pageOf(first)).find.ticket
+    const findBinding = { session: findHost.session.session, id, navigation: findHost.session.info(id)?.navigation, done: true }
+    try sync(() => {
+      device.emit("findResult", { ...findBinding, ticket: found.find.ticket, count: 3, index: 2 })
+      device.emit("findResult", { ...findBinding, ticket: currentFind, count: 2, index: 1 })
+    })
+    const latest = try reached(findPage.changes, (page) => page.find.status === "Loaded")
+    try checked([latest.matches, latest.position], [2, 1])
+    device.restage({ ...device.stage, raised: true })
+    try eventually(() => JSON.stringify(presented(device)?.hostRects) === JSON.stringify([{ ...place, cornerRadius: 0 }]))
+    try checked(try tellPage(first, { type: "closeFind" }), true)
+    try eventually(() => presented(device)?.layer === undefined && presented(device)?.id === id)
+    try checked(device.underlays[device.underlays.length - 1], undefined)
+
+    const tabs = try BrowserTabs.Machine
+    try Effect.orDie(tabs.send({ type: "askErase" }))
+    try eventually(() => presented(device)?.id === null)
+    try Effect.orDie(tabs.send({ type: "cancelErase" }))
+    try eventually(() => presented(device)?.id === id)
+    device.restage({ ...device.stage, clear: false })
+    try eventually(() => presented(device)?.id === null)
+    device.restage({ ...device.stage, clear: true, raised: false })
+    try eventually(() => presented(device)?.id === id)
+
+    try checked(try toggleDesktopSite(first), true)
+    try checked(calls(device, "setDesktopSite").map((options) => (options as { enabled: boolean }).enabled), [true])
+
+    const swapping = Promise.withResolvers<void>()
+    device.pageContextAck = swapping.promise
+    const replaced = fork pageInFront(true, true)
+    try eventually(() => calls(device, "pageContext").length === 2)
+    const next = "https://example.net/next"
+    try shown(first, next)
+    const host = try BrowserTabHost
+    try eventually(() => host.session.pageBinding(id)?.url === next && host.presented() === id)
+    try sync(() => swapping.resolve())
+    const replacedReply = try Fiber.join(replaced)
+
+    const covering = Promise.withResolvers<void>()
+    device.pageContextAck = covering.promise
+    const hidden = fork pageInFront(true, true)
+    try eventually(() => calls(device, "pageContext").length === 3)
+    try covered("Menu")
+    try eventually(() => host.presented() === undefined)
+    try sync(() => covering.resolve())
+    const hiddenReply = try Fiber.join(hidden)
+
+    try Effect.orDie(tabs.send({ type: "uncover" }))
+    try eventually(() => host.presented() === id)
+    device.pageContextAck = undefined
+    device.pageContextUrl = "https://example.org/other"
+    const mismatchedReply = try pageInFront(true, true)
+    try checked([replacedReply?.page.url, hiddenReply?.page.url, mismatchedReply?.page.url], [undefined, undefined, undefined])
+
+    const previous = Option.getOrThrow(Option.fromUndefinedOr(host.session.pageBinding(id)))
+    device.replyAfterTerminal = true
+    device.beforeNavigate = (report) => report({
+      session: host.session.session, id, navigation: previous.navigation, url: previous.url, loading: false, committed: true,
+    })
+    const nextLoad = (try pageOf(first)).load + 1
+    try checked(try submitTyped(first, "http://next.example.invalid/"), true)
+    const loaded = try reached((try (try BrowserPages).of(first)).changes, (page) => page.phase === "Shown" && page.load >= nextLoad)
+    try checked([loaded.load, loaded.secure, host.session.pageBinding(id)?.url], [nextLoad, false, "http://next.example.invalid/"])
+
+    device.beforeNavigate = undefined
+    device.replyAfterTerminal = false
+    const active = "https://example.test/old-load"
+    const terminal = Promise.withResolvers<void>()
+    const delayedStop = Promise.withResolvers<void>()
+    device.beforeTerminal = (address) => address === active ? terminal.promise : undefined
+    device.beforeStop = () => delayedStop.promise
+    try checked(try submitTyped(first, active), true)
+    try eventually(() => host.session.info(id)?.url === active && host.session.info(id)?.loading === true)
+    try checked(try tellPage(first, { type: "stop" }), true)
+    try eventually(() => calls(device, "command").length === 1)
+    try shown(first, "https://example.test/replacement")
+    try sync(() => delayedStop.resolve())
+    try eventually(() => calls(device, "stopped").length + calls(device, "stopRefused").length === 1)
+    try checked(calls(device, "stopped"), [])
+    try sync(() => terminal.resolve())
+
+    const pendingAddress = "https://example.test/pending-load"
+    const started = Promise.withResolvers<void>()
+    const pendingTerminal = Promise.withResolvers<void>()
+    device.beforeTerminal = (address) => address === pendingAddress ? pendingTerminal.promise : undefined
+    device.beforeNavigateReply = (address) => address === pendingAddress ? started.promise : undefined
+    device.beforeStop = undefined
+    try checked(try submitTyped(first, pendingAddress), true)
+    try eventually(() => navigated(device).includes(pendingAddress))
+    try checked(try tellPage(first, { type: "stop" }), true)
+    try sync(() => started.resolve())
+    try eventually(() => calls(device, "stopped").length === 1)
+    try checked([calls(device, "stopRefused").length, (try pageOf(first)).phase], [1, "Stopped"])
+    try sync(() => pendingTerminal.resolve())
+  }
+}, 30_000)
+
+it.live(`Keep my bookmarks and history through a restart, and clear all browsing data (spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/library.md, "Story: Look back through history"; spec/browser/screen/index.md, "Story: Clear all browsing data"; spec/browser/screen/library.md, "Bookmarking the shown page adds it when it is an HTTPS page without a user name or password and fewer than a hundred are saved, and otherwise says why not"; spec/browser/screen/library.md, "A page that commits in a normal tab is counted in history, which keeps the newest hundred"; spec/browser/screen/library.md, "Clearing all browsing data empties history at once"; spec/browser/screen/index.md, "Cleared data takes every normal tab and the saved session with it, and keeps the private tabs"; spec/os/browser/tabHost/storage.md, "A clear deletes the saved session before the site data, and is reported cleared only when both are gone"; spec/browser/screen/library.md, "The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged")`, effect () => {
+  const device = deviceOf()
+  provide KeyValueStore.layerMemory {
+  provide running(device) {
+    const first = (try until((s) => s.hydrated)).selected
+    try shown(first, "example.com")
+    const library = try BrowserLibrary.Machine
+    try Effect.orDie(library.send({ type: "askRead" }))
+    try reached(library.changes, BrowserLibrary.hydrated)
+    try covered("Menu")
+    const binding = (try BrowserTabHost).session.pageBinding(browserTabId(first), { https: true })
+    try checked(binding === undefined ? false : try markPage(binding, true), true)
+    const marked = try reached(library.changes, (s) => s.job === "Idle" && s.marks === 1)
+    try checked([marked.notice, device.bookmarks, (try (try LibraryRows).bookmarks()).map(({ url }) => url)], ["Quiet", ["https://example.com/"], ["https://example.com/"]])
+    try eventually(() => device.saved.history.includes("https://example.com/"))
+  }
+  provide running(device) {
+    try until((s) => s.hydrated)
+    try checked((try (try BrowserPages).history()).map(({ url }) => url), ["https://example.com/"])
+    const library = try BrowserLibrary.Machine
+    try Effect.orDie(library.send({ type: "askRead" }))
+    const read = try reached(library.changes, BrowserLibrary.hydrated)
+    try checked([read.marks, read.history], [1, 1])
+
+    const failedRead = effect (failure: string) => {
+      device.bookmarkReadFailures.push(failure)
+      const asked = try Effect.orDie(library.send({ type: "askRead" }))
+      return try reached(library.changes, (s) => s.read.ticket === asked.state.read.ticket && s.read.status === "Failed")
+    }
+    const unavailable = try failedRead("Saved bookmarks are temporarily unavailable")
+    const damaged = try failedRead("Damaged bookmark record")
+    const retry = try failedRead("Saved bookmarks are temporarily unavailable")
+    try checked([unavailable.damaged, unavailable.notice, damaged.damaged, damaged.notice, retry.damaged, retry.notice],
+      [false, "Unread", true, "Quiet", true, "Quiet"])
+    try checked([try setMark({ url: "https://example.net/new" }, true), calls(device, "setBookmark").length, device.bookmarks],
+      [false, 1, ["https://example.com/"]])
+    try Effect.orDie(library.send({ type: "askRead" }))
+    try reached(library.changes, BrowserLibrary.hydrated)
+
+    const tabs = try BrowserTabs.Machine
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
+    const privateTab = (try tabs.get()).selected
+    try shown(privateTab, "private.example")
+    try Effect.orDie(tabs.send({ type: "askErase" }))
+    try Effect.orDie(tabs.send({ type: "confirmErase" }))
+    const cleared = try until((s) => s.erasing === "Kept")
+    try reached(library.changes, (s) => s.history === 0)
+    try checked([calls(device, "clearBrowsingData").length, (try (try BrowserPages).history()).length, cleared.privates.includes(privateTab)], [1, 0, true])
+
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))
+    const normal = (try tabs.get()).selected
+    try shown(normal, "example.net")
+    try Effect.orDie(tabs.send({ type: "uncover" }))
+    try eventually(() => presented(device)?.id === browserTabId(normal))
+    const host = try BrowserTabHost
+    const popupId = "p5f00c412ac644e9781e46f22de000006"
+    const popupUrl = "https://example.net/details"
+    const session = host.session.session
+    try sync(() => {
+      device.emit("tabOpened", { session, id: popupId, opener: browserTabId(normal), private: false })
+      device.emit("stateChanged", { session, id: popupId, sequence: 1, navigation: "79", url: popupUrl, loading: false, committed: true })
+    })
+    const popup = (try until((s) => s.selected !== normal)).selected
+    try eventually(() => device.saved.history.includes("https://example.net/") && device.saved.history.includes(popupUrl))
+    try until((s) => !s.stale && !s.writing)
+    const priorSaved = device.saved
+    const clearedNative = Promise.withResolvers<void>()
+    device.clearAck = clearedNative.promise
+    device.clearFailure = "BeforeSession"
+    try Effect.orDie(tabs.send({ type: "askErase" }))
+    try Effect.orDie(tabs.send({ type: "confirmErase" }))
+    try until((s) => s.erasing === "Running" && !s.native.includes(popup))
+    try checked(host.session.has(popupId), false)
+    clearedNative.resolve()
+    const closedOnly = try until((s) => s.erasing === "Kept")
+    try checked([closedOnly.open.includes(normal), closedOnly.open.includes(popup), closedOnly.privates, device.saved],
+      [false, false, [privateTab], priorSaved])
+    delete device.clearAck
+    device.clearFailure = "AfterSession"
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))
+    const nextNormal = (try tabs.get()).selected
+    try shown(nextNormal, "https://example.net/again")
+    try eventually(() => device.saved.history.includes("https://example.net/again"))
+    try until((s) => !s.stale && !s.writing)
+    const notices = device.said.length
+    try Effect.orDie(tabs.send({ type: "askErase" }))
+    try Effect.orDie(tabs.send({ type: "confirmErase" }))
+    const partial = try until((s) => s.erasing === "Kept")
+    try reached(library.changes, (s) => s.history === 0)
+    const pages = try BrowserPages
+    const privatePage = try (try pages.of(privateTab)).get()
+    try checked([device.saved.history, partial.open.includes(nextNormal), partial.open.includes(popup), partial.kept, partial.privates, privatePage.phase,
+      (try pages.history()).length, device.bookmarks, device.said.length - notices],
+      [[], false, false, [], [privateTab], "Shown", 0, ["https://example.com/"], 1])
+  }
+  provide running(device) {
+    const restarted = try until((s) => s.hydrated)
+    try checked([restarted.kept, restarted.open.length, (try (try BrowserPages).history()).length, device.bookmarks],
+      [[], 1, 0, ["https://example.com/"]])
+  }
+  }
+}, 30_000)
+
+it.live(`Copy the page's link, open it in another browser, and clear its site's data (spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/site.md, "Story: Clear a site's data"; spec/browser/screen/site.md, "Clearing all browsing data forgets every remembered site clearing"; spec/browser/screen/share.md, "Choosing where to send the page sends it once, if it is still the page the panel opened on, and closes the panel")`, effect () => {
+  const device = deviceOf()
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    const first = (try until((s) => s.hydrated)).selected
+    const id = browserTabId(first)
+    try shown(first, "example.com")
+    const host = try BrowserTabHost
+    try covered("Menu")
+    try offerShare("Copy", host.session.pageBinding(id))
+    try eventually(() => device.copied.length === 1)
+    try eventually(() => device.said.includes("Link copied"))
+    try checked(device.copied, ["https://example.com/"])
+
+    try covered("Menu")
+    try offerNativeHandoff(host.session.pageBinding(id))
+    const share = try BrowserShare.Machine
+    if (BrowserShare.canConfirmExternally(try share.get())) try confirmExternal()
+    try eventually(() => calls(device, "openExternalBrowser").length === 1)
+    try checked([(calls(device, "openExternalBrowser")[0] as { privateConfirmed: boolean; url: string }).url, presented(device)?.id], ["https://example.com/", id])
+
+    const site = try siteShown()
+    try checked(site?.host, "example.com")
+    try checked(site === undefined ? false : try clearSiteShown(site), true)
+    try eventually(() => device.said.includes("Cleared example.com"))
+    try checked(calls(device, "clearSiteData").length, 1)
+
+    const remembered = try BrowserSite.Machine
+    try reached(remembered.changes, (state) => state.lastCleared > 0)
+    const tabs = try BrowserTabs.Machine
+    try until((s) => !s.stale && !s.writing)
+    try Effect.orDie(tabs.send({ type: "askErase" }))
+    try Effect.orDie(tabs.send({ type: "confirmErase" }))
+    try until((s) => s.erasing === "Kept" && !s.open.includes(first))
+    try checked((try remembered.get()).lastCleared, 0)
+  }
+}, 30_000)
+
+it.live(`Ask about the page I have open: an empty capture is read again, and the question takes the page's words (spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/reading.md, "An explicit reading starts from the current committed HTTPS page"; spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review")`, effect () => {
+  const device = deviceOf()
+  device.questions = [{ text: "" }, { text: "Page words", truncated: true }]
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    const first = (try until((s) => s.hydrated)).selected
+    try shown(first, "example.com")
+    try eventually(() => presented(device)?.id === browserTabId(first))
+    try covered("Menu")
+    try reviewPage(first, "Ask")
+    try eventually(() => calls(device, "reviewQuestion").length === 2)
+    try until((s) => s.layer === "ReadingReview")
+    try reached((try BrowserReader.Machine).changes, (state) => state.phase === "Reviewing")
+    const review = (try PageReading).review.held
+    try checked(review?.purpose === "Ask" && "truncated" in review && review.truncated, true)
+    try confirmQuestion()
+    try eventually(() => device.drafts.length === 1)
+    try checked(device.drafts, ["Summarize this excerpt.\n\nSource: Example\n\nPage words"])
+  }
+}, 30_000)
+
+it.live(`Open the device's links and other apps' searches in a normal tab, and hold even an asked-for agent page while asking first (spec/browser/screen/index.md, "A new tab, normal or private, opens on top while fewer than eight are open"; spec/browser/screen/index.md, "A page the owner's whole message asked for opens at once, typed or spoken, and any other page waits for the owner's Open")`, effect () => {
+  const device = deviceOf()
+  provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
+    try until((s) => s.hydrated)
+    try sync(() => device.emit("openWebLink", { url: "javascript:alert(1)" }))
+    try sync(() => device.emit("openWebLink", { url: "https://example.net/" }))
+    try eventually(() => navigated(device).includes("https://example.net/"))
+    device.intend({ query: "cats" })
+    try eventually(() => navigated(device).includes("https://search.example/?q=cats"))
+    try checked([navigated(device), (try (try BrowserTabs.Machine).get()).open.length], [["https://example.net/", "https://search.example/?q=cats"], 3])
+
+    device.asksFirst = true
+    try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://example.org/" } as never, atOnce: true, current: succeed(true) }), true)
+    try checked([(try Reviewing).get()?.operation.url, navigated(device).includes("https://example.org/"), device.lowered], ["https://example.org/", false, []])
+    try decline
+    device.asksFirst = false
+    try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://example.org/" } as never, atOnce: true, current: succeed(true) }), true)
+    try eventually(() => navigated(device).includes("https://example.org/"))
+    try checked([(try Reviewing).get(), device.lowered], [undefined, ["assistant lowered"]])
+  }
+
+  const duringRestore = deviceOf()
+  const restoring = try Deferred.make<void>()
+  duringRestore.beforeRead = () => runPromise(Deferred.await(restoring))
+  const asked = "https://policy.example.invalid/"
+  const duringRead = effect {
+    provide Layer.provide(running(duringRestore), KeyValueStore.layerMemory) {
+      const busy = try until((s) => s.restore.status === "Loading")
+      const observed = try Deferred.make<void>()
+      const current = effect { try Deferred.succeed(observed, undefined); return true }
+      const opening = try forkChild(openAgentPage({ operation: { type: "browser_navigate", url: asked } as never, atOnce: true, current }))
+      try Deferred.await(observed)
+      duringRestore.asksFirst = true
+      try Deferred.succeed(restoring, undefined)
+      try join opening
+      const card = (try Reviewing).get()?.operation.url
+      const tabs = try BrowserTabs.Machine
+      const after = try tabs.get()
+      const pageUnchanged = after.selected === busy.selected && after.open.length === busy.open.length
+      if (!pageUnchanged) try eventually(() => navigated(duringRestore).includes(asked))
+      const beforeApproval = [...navigated(duringRestore)]
+      const approved = try approve
+      if (approved) try eventually(() => navigated(duringRestore).includes(asked))
+      return [pageUnchanged, card, beforeApproval, approved, navigated(duringRestore)] as const
+    }
+  }
+
+  const duringCreate = deviceOf()
+  const creating = try Deferred.make<void>()
+  duringCreate.beforeCreate = () => runPromise(Deferred.await(creating))
+  const replacement = "https://review-later.example.invalid/"
+  const duringOpen = effect {
+    provide Layer.provide(running(duringCreate), KeyValueStore.layerMemory) {
+      try until((s) => s.hydrated)
+      const opening = try forkChild(openAgentPage({ operation: { type: "browser_navigate", url: asked } as never, atOnce: true, current: succeed(true) }))
+      try eventually(() => calls(duringCreate, "create").length > 0)
+      duringCreate.asksFirst = true
+      try openAgentPage({ operation: { type: "browser_navigate", url: replacement } as never, atOnce: false, current: succeed(true) })
+      try Deferred.succeed(creating, undefined)
+      try join opening
+      const tab = (try (try BrowserTabs.Machine).get()).selected
+      const ended = try reached((try (try BrowserPages).of(tab)).changes, (page) => page.phase === "Failed" || page.phase === "Shown")
+      return [ended.phase, navigated(duringCreate), (try Reviewing).get()?.operation.url] as const
+    }
+  }
+  try checked([try duringRead, try duringOpen], [[true, asked, [], true, [asked]], ["Failed", [], replacement]])
+}, 30_000)

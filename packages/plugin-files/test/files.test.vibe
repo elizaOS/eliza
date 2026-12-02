@@ -130,6 +130,13 @@ it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperatio
         try fs.writeFileString(path.join(outside, "victim.txt"), "secret")
         try fs.symlink(outside, at("escape"))
         try fs.symlink(root, at("loop"))
+        try fs.writeFileString(at("Download/clash.txt"), "new copy")
+        try fs.writeFileString(at("Download/hop.txt"), "moved body")
+        try fs.symlink(path.join(outside, "victim.txt"), at("Archive/clash.txt"))
+        try fs.symlink(path.join(outside, "victim.txt"), at("Archive/hop.txt"))
+        const copiedPastLink = try volume.transfer({ paths: ["Download/clash.txt"], dest: "Archive", copy: true })
+        const movedPastLink = try volume.transfer({ paths: ["Download/hop.txt"], dest: "Archive", copy: false })
+        const pastLink = { copied: copiedPastLink, moved: movedPastLink, texts: [try fs.readFileString(at("Archive/clash (1).txt")), try fs.readFileString(at("Archive/hop (1).txt"))] }
         const throughLinks = {
           list: (try Effect.flip(volume.list("escape"))).status,
           loop: (try Effect.flip(volume.list("loop"))).status,
@@ -149,6 +156,11 @@ it.effect('Act only on the file revision I reviewed (spec/files/reviewedOperatio
           assert.equal(renameTrashRoot.status, "invalid")
           assert.equal(renameTrashInfo.status, "invalid")
           assert.equal(renameSymlink.status, "invalid")
+          assert.deepEqual(pastLink, {
+            copied: [{ path: "Download/clash.txt", status: "copied", to: "Archive/clash (1).txt" }],
+            moved: [{ path: "Download/hop.txt", status: "moved", to: "Archive/hop (1).txt" }],
+            texts: ["new copy", "moved body"],
+          })
           assert.deepEqual(throughLinks, { list: "invalid", loop: "invalid", createFolder: "invalid", transfer: "invalid", trash: "invalid", rename: "invalid", reviewedIdentities: "invalid" })
           assert.deepEqual(outsideNow, { names: ["victim.txt"], victim: "secret" })
           assert.deepEqual({ underLinks: walked.entries.filter((item) => /^(escape|loop)(\/|$)/.test(item.path)), complete: walked.complete }, { underLinks: [], complete: true })
@@ -461,6 +473,10 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       const refusals = try.all [
         Effect.flip(files.read("../secret.txt")),
         Effect.flip(files.read("/etc/passwd")),
+        Effect.flip(files.read("C:secret.txt")),
+        Effect.flip(files.write("C:sub/planted.txt", "x")),
+        Effect.flip(files.list("C:")),
+        Effect.flip(files.list("./C:")),
         Effect.flip(files.read("escape/secret.txt")),
         Effect.flip(files.write("escape/planted.txt", "x")),
         Effect.flip(files.write("", "x")),
@@ -469,7 +485,7 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       const listed = try files.list("")
       try check(() => {
         assert.equal(read, "# Today")
-        assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
+        assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
         assert.deepEqual([...listed].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "escape", type: "directory" }, { name: "notes", type: "directory" }])
       })
       assert.equal(try fs.exists(path.join(outside, "planted.txt")), false)

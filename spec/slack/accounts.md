@@ -27,15 +27,22 @@ a sign-in that is still pending and less than ten minutes old; the agent
 then exchanges the code once and the sign-in stops being pending, so the
 same state returned again is refused. A sign-in older than ten minutes is
 dropped when the next one starts. At most eight sign-ins wait at once.
+The host configures a default callback to offer sign-in. The device may
+use that default or name another callback configured by the host. An
+unknown callback name starts no sign-in.
+Each pending sign-in keeps the callback URI it gave Slack and sends that
+same URI in the exchange, even when sign-ins finish out of order.
 
 ```quint
 type SlackTokenKind = SlackUserToken | SlackBotToken | SlackAppToken
-type SlackAccounts = { waiting: Set[int], startedAt: int -> int, exchanging: Set[int], spent: Set[int], teams: Set[int], userOf: int -> int, credentialOf: int -> int, credentials: int }
-type SlackAccountsEffect = ExchangeSlackCode({ nonce: int }) | RevokeSlackToken({ team: int, credential: int })
+type SlackPendingStart = { at: int, callback: str }
+type SlackAccounts = { waiting: Set[int], startOf: int -> SlackPendingStart, exchanging: Set[int], spent: Set[int], teams: Set[int], userOf: int -> int, credentialOf: int -> int, credentials: int }
+type SlackAccountsEffect = ExchangeSlackCode({ nonce: int, callback: str }) | RevokeSlackToken({ team: int, credential: int })
 type SlackAccountsStep = { state: SlackAccounts, out: List[SlackAccountsEffect] }
 pure val slackSignInSeconds = 600
 pure val slackSignInsWaiting = 8
-pure val initial: SlackAccounts = { waiting: Set(), startedAt: Map(), exchanging: Set(), spent: Set(), teams: Set(), userOf: Map(), credentialOf: Map(), credentials: 0 }
+pure val initial: SlackAccounts = { waiting: Set(), startOf: Map(), exchanging: Set(), spent: Set(), teams: Set(), userOf: Map(), credentialOf: Map(), credentials: 0 }
+pure val callbackValues = Set("", "default", "compact")
 pure val nonceValues = Set(1, 2)
 pure val atValues = Set(0, 1, 700)
 pure val teamValues = Set(1, 2)
@@ -43,15 +50,20 @@ pure val userValues = Set(1, 2)
 pure val credentialValues = Set(1, 2, 3)
 pure val weight_codeReturned = 3
 pure val weight_granted = 3
-pure def slackSignInLive(s: SlackAccounts, nonce: int, at: int): bool = s.waiting.contains(nonce) and s.startedAt.keys().contains(nonce) and s.startedAt.get(nonce) <= at and at < s.startedAt.get(nonce) + slackSignInSeconds
-pure def slackLiveSignIns(s: SlackAccounts, at: int): Set[int] = s.waiting.filter(n => s.startedAt.keys().contains(n) and at < s.startedAt.get(n) + slackSignInSeconds)
-pure def canBeginSignIn(s: SlackAccounts, nonce: int, at: int): bool = nonce > 0 and at >= 0 and not(s.spent.contains(nonce)) and not(s.exchanging.contains(nonce)) and not(s.waiting.contains(nonce)) and slackLiveSignIns(s, at).size() < slackSignInsWaiting
-pure def beginSignIn(s: SlackAccounts, nonce: int, at: int): SlackAccounts = { ...s, waiting: slackLiveSignIns(s, at).union(Set(nonce)), startedAt: s.startedAt.put(nonce, at) }
+pure def slackSignInLive(s: SlackAccounts, nonce: int, at: int): bool = s.waiting.contains(nonce) and s.startOf.keys().contains(nonce) and s.startOf.get(nonce).at <= at and at < s.startOf.get(nonce).at + slackSignInSeconds
+pure def slackLiveSignIns(s: SlackAccounts, at: int): Set[int] = s.waiting.filter(n => s.startOf.keys().contains(n) and at < s.startOf.get(n).at + slackSignInSeconds)
+pure def canBeginSignIn(s: SlackAccounts, nonce: int, at: int, callback: str): bool = nonce > 0 and at >= 0 and callback != "" and not(s.spent.contains(nonce)) and not(s.exchanging.contains(nonce)) and not(s.waiting.contains(nonce)) and slackLiveSignIns(s, at).size() < slackSignInsWaiting
+pure def beginSignIn(s: SlackAccounts, nonce: int, at: int, callback: str): SlackAccounts =
+  { ...s, waiting: slackLiveSignIns(s, at).union(Set(nonce)), startOf: s.startOf.put(nonce, { at: at, callback: callback }) }
 pure def canCodeReturned(s: SlackAccounts, nonce: int, at: int): bool = slackSignInLive(s, nonce, at)
-pure def codeReturned(s: SlackAccounts, nonce: int, at: int): SlackAccountsStep = { state: { ...s, waiting: s.waiting.exclude(Set(nonce)), exchanging: s.exchanging.union(Set(nonce)), spent: s.spent.union(Set(nonce)) }, out: List(ExchangeSlackCode({ nonce: nonce })) }
+pure def codeReturned(s: SlackAccounts, nonce: int, at: int): SlackAccountsStep = {
+  val callback = s.startOf.getOr(nonce, { at: 0, callback: "" }).callback
+  { state: { ...s, waiting: s.waiting.exclude(Set(nonce)), exchanging: s.exchanging.union(Set(nonce)), spent: s.spent.union(Set(nonce)) },
+    out: List(ExchangeSlackCode({ nonce: nonce, callback: callback })) }
+}
 pure def canExchangeFailed(s: SlackAccounts, nonce: int): bool = s.exchanging.contains(nonce)
 pure def exchangeFailed(s: SlackAccounts, nonce: int): SlackAccounts = { ...s, exchanging: s.exchanging.exclude(Set(nonce)) }
-pure def stepSlackExchangesOnlyAPendingSignInOnce(before: SlackAccounts, after: SlackAccounts, out: List[SlackAccountsEffect]): bool = out.every(e => match e { | ExchangeSlackCode(x) => before.waiting.contains(x.nonce) and not(before.spent.contains(x.nonce)) and after.spent.contains(x.nonce) and not(after.waiting.contains(x.nonce)) | RevokeSlackToken(r) => before.teams.contains(r.team) and before.credentialOf.getOr(r.team, 0) == r.credential and not(after.teams.contains(r.team)) })
+pure def stepSlackExchangesOnlyAPendingSignInOnce(before: SlackAccounts, after: SlackAccounts, out: List[SlackAccountsEffect]): bool = out.every(e => match e { | ExchangeSlackCode(x) => before.waiting.contains(x.nonce) and before.startOf.keys().contains(x.nonce) and before.startOf.get(x.nonce).callback == x.callback and not(before.spent.contains(x.nonce)) and after.spent.contains(x.nonce) and not(after.waiting.contains(x.nonce)) | RevokeSlackToken(r) => before.teams.contains(r.team) and before.credentialOf.getOr(r.team, 0) == r.credential and not(after.teams.contains(r.team)) })
 pure def alwaysSlackSpentSignInsStaySpent(s: SlackAccounts): bool = s.exchanging.subseteq(s.spent) and s.waiting.forall(n => not(s.spent.contains(n)))
 pure def sometimesSlackCodeExchanging(s: SlackAccounts): bool = s.exchanging.size() > 0
 ```
@@ -76,7 +88,7 @@ pure def alwaysSlackConnectedWorkspacesHoldACredential(s: SlackAccounts): bool =
 pure def stepSlackConnectsOnlyByAUserGrant(before: SlackAccounts, via: str, after: SlackAccounts): bool = after.teams.subseteq(before.teams) or via == "granted"
 pure def stepSlackCredentialsOnlyGrow(before: SlackAccounts, after: SlackAccounts): bool = after.credentials >= before.credentials
 pure def sometimesSlackTwoWorkspaces(s: SlackAccounts): bool = s.teams.size() >= 2
-pure val eval_witness_sometimesSlackTwoWorkspaces = (("beginSignIn", 1, 0), ("codeReturned", 1, 1), ("granted", 1, 1, 1, SlackUserToken), ("beginSignIn", 2, 1), ("codeReturned", 2, 1), ("granted", 2, 2, 1, SlackUserToken))
+pure val eval_witness_sometimesSlackTwoWorkspaces = (("beginSignIn", 1, 0, "default"), ("beginSignIn", 2, 1, "compact"), ("codeReturned", 2, 1), ("granted", 2, 2, 1, SlackUserToken), ("codeReturned", 1, 1), ("granted", 1, 1, 1, SlackUserToken))
 ```
 
 ### A rotated token replaces the credential it was refreshed from, and nothing else

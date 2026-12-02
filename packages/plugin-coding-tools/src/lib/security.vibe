@@ -889,11 +889,14 @@ function splitShellSegments(command: string): SegmentSplit {
     if (ch === "<" && next === "(") return opaque("process substitution requires confirmation")
     if (ch === ">") {
       if (next === ">") {
+        if (redirectTarget(command, i + 2) !== "/dev/null") return opaque("output redirection appends to a file and requires confirmation")
         buf += ">>"
         i += 1
         continue
       }
       if (next === "&") {
+        const fdTarget = redirectTarget(command, i + 2)
+        if (fdTarget !== "/dev/null" && !/^[0-9]+$/.test(fdTarget) && fdTarget !== "-") return opaque("output redirection writes to a file and requires confirmation")
         buf += ch
         continue
       }

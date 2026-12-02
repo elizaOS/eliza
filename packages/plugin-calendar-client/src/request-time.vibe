@@ -72,7 +72,7 @@ function weekdaySource(name: string): string {
 const monthNamePattern = compiled(
   `(${longestFirst(Object.keys(monthMap)).map(wholeWord).join("|")})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "iu")
 const weekdayNamePattern = compiled(
-  `(?:(?<!${spacedWordChar})(this|next)\\s+)?(${longestFirst(Object.keys(weekdayMap).filter((name) => name.length > 1)).map(weekdaySource).join("|")})`, "iu")
+  `(?:(?<!${spacedWordChar})(this|next|last)\\s+)?(${longestFirst(Object.keys(weekdayMap).filter((name) => name.length > 1)).map(weekdaySource).join("|")})`, "iu")
 const cjkNextWeek = /(?:(?<![\p{L}\p{N}])(?:다음\s*주|담주)(?:\s*의)?|(?<!下)下个?(?:周|星期|礼拜|禮拜)?的?)\s*$/u
 const cjkWeekAfterNext = /(?:(?<![\p{L}\p{N}])(?:다다음\s*주|다담주)(?:\s*의)?|(?<!下)下下个?(?:周|星期|礼拜|禮拜)?的?)\s*$/u
 const cjkUnresolvedWeek = /(?:(?<![\p{L}\p{N}])(?:지난\s*주|지난|저번\s*주|저번|매주|매)(?:\s*의)?|(?:上个?|每个?)(?:周|星期|礼拜|禮拜)?的?)\s*$/u
@@ -86,11 +86,12 @@ function count(token: string): number | undefined {
 }
 
 const span = String.raw`(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|weeks?)`
-const spanAhead = new RegExp(String.raw`\bin ${span}\b(?: from (tomorrow|yesterday)\b)?`)
+const dayAnchor = String.raw`(?<relation>from|after|before) (?<anchor>tomorrow|yesterday)\b`
+const spanAhead = new RegExp(String.raw`\bin ${span}\b(?: ${dayAnchor})?`)
 const spanFromToday = new RegExp(String.raw`\b${span} from (?:now|today)\b`)
 const offsetSpan = String.raw`(?<!\b(?:for|every|each|over|during|next|past) (?:(?:about|around|roughly|approximately) )?)\b${span}`
-const spanBeforeDay = new RegExp(String.raw`${offsetSpan} from\s*$`)
-const spanFromNextDay = new RegExp(String.raw`${offsetSpan} from (tomorrow|yesterday)\b`)
+const spanBeforeAfterWeekday = new RegExp(String.raw`${offsetSpan} (from|after|before)\s*$`)
+const spanWithDayAnchor = new RegExp(String.raw`${offsetSpan} ${dayAnchor}`)
 
 function spanDays(match: RegExpExecArray | null): number | undefined {
   const spanned = match === null ? undefined : count(match[1])
@@ -107,10 +108,12 @@ function relativeDayOffset(text: string): number | undefined {
 function dayOffsetIn(text: string): number | undefined {
   if (/\bday after tomorrow\b/.test(text)) return 2
   if (/\bday before yesterday\b/.test(text)) return -2
-  const statedSpan = spanAhead.exec(text) ?? spanFromToday.exec(text) ?? spanFromNextDay.exec(text)
+  const statedSpan = spanAhead.exec(text) ?? spanFromToday.exec(text) ?? spanWithDayAnchor.exec(text)
+  const anchor = statedSpan?.groups?.anchor
+  const namedDay = /\b(tomorrow|yesterday)\b/.exec(text)
+  if (statedSpan !== null && anchor !== undefined && namedDay !== null && namedDay.index < statedSpan.index) return namedDay[1] === "tomorrow" ? 1 : -1
   const days = spanDays(statedSpan)
-  const anchor = statedSpan?.[3]
-  if (days !== undefined) return days + (anchor === "tomorrow" ? 1 : anchor === "yesterday" ? -1 : 0)
+  if (days !== undefined) return (statedSpan?.groups?.relation === "before" ? -days : days) + (anchor === "tomorrow" ? 1 : anchor === "yesterday" ? -1 : 0)
   if (/\btomorrow\b/.test(text)) return 1
   if (/\byesterday\b/.test(text)) return -1
   if (/\btoday\b/.test(text)) return 0
@@ -142,9 +145,14 @@ function weekdayDate(text: string, today: LocalDate): LocalDate | undefined {
   const current = new Date(Date.UTC(today.year, today.month - 1, today.day, 12)).getUTCDay()
   const monday = (weekday: number) => (weekday + 6) % 7
   const ahead = (target - current + 7) % 7
+  const qualifier = lookupKey(match[1] ?? "")
+  if (qualifier === "last" && /^\s*of\b/i.test(text.slice(match.index + match[0].length))) return undefined
   const delta = weeksAhead > 0 ? 7 * weeksAhead - monday(current) + monday(target)
-    : lookupKey(match[1] ?? "") === "next" ? (ahead === 0 ? 7 : ahead + 7) : ahead
-  return addDaysToLocalDate(today, delta + (spanDays(spanBeforeDay.exec(before)) ?? 0))
+    : qualifier === "next" ? (ahead === 0 ? 7 : ahead + 7)
+    : qualifier === "last" ? (ahead === 0 ? -7 : ahead - 7) : ahead
+  const beforeAfterWeekday = spanBeforeAfterWeekday.exec(before)
+  const signed = beforeAfterWeekday === null ? 0 : (spanDays(beforeAfterWeekday) ?? 0) * (beforeAfterWeekday[3] === "before" ? -1 : 1)
+  return addDaysToLocalDate(today, delta + signed)
 }
 
 const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`

@@ -1,8 +1,8 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
 import { NotificationService, Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
 import { showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
-import { telegramAccountEvent, telegramChatDeepLink, type AccountEvent } from "@elizaos/plugin-telegram-client"
-import { openTelegramAgent, telegramAccountProvider, telegramActions, telegramContext } from "./agent.vibe"
+import { telegramAccountEvent, telegramChatDeepLink, telegramProposalDeepLink, type AccountEvent } from "@elizaos/plugin-telegram-client"
+import { openTelegramAgent, telegramAccountProvider, telegramActions, telegramContext, type ProposalNotices } from "./agent.vibe"
 import type { TelegramUserApi } from "./api.vibe"
 import { personalAccountId, registerTelegramAccountConnector, unregisterTelegramAccountConnector } from "./connector.vibe"
 import { mtcuteTelegram } from "./mtproto.vibe"
@@ -34,11 +34,31 @@ export function configuredTelegramApi(runtime: IAgentRuntime, keptFile: string):
   })
 }
 
-function noticePort(runtime: IAgentRuntime): NoticePort {
-  const service = () => {
-    const found = runtime.getService(NotificationService.serviceType)
-    return found instanceof NotificationService ? found : undefined
+function notificationsOf(runtime: IAgentRuntime): NotificationService | undefined {
+  const found = runtime.getService(NotificationService.serviceType)
+  return found instanceof NotificationService ? found : undefined
+}
+
+const proposalNotices = "telegram:proposal"
+const noticeLength = 200
+const noticeWaits = 60
+
+function proposalNoticePort(runtime: IAgentRuntime): ProposalNotices {
+  return {
+    async show(proposal) {
+      await notificationsOf(runtime)?.notify({
+        title: `Telegram message to ${proposal.title} waits for your review`, body: proposal.text.slice(0, noticeLength), category: "message", source: "telegram",
+        groupKey: proposalNotices, deepLink: telegramProposalDeepLink(proposal.id),
+      })
+    },
+    async withdraw() {
+      await notificationsOf(runtime)?.markReadByGroupKey(proposalNotices)
+    },
   }
+}
+
+function noticePort(runtime: IAgentRuntime): NoticePort {
+  const service = () => notificationsOf(runtime)
   return {
     available: () => service() !== undefined,
     async post(chat, title, body) {
@@ -74,7 +94,7 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
       publish,
       notices: noticePort(runtime),
     })
-    const agent = try openTelegramAgent(account, publish)
+    const agent = try openTelegramAgent(account, publish, proposalNoticePort(runtime))
     const registered = try Ref.make<string | undefined>(undefined)
     try account.onSession(effect (signedIn) => {
       const prior = try Ref.getAndSet(registered, undefined)
@@ -97,6 +117,10 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
         init: async (_config, started) => {
           started.contexts.tryRegister(telegramContext)
           runFork(account.restore())
+          runFork(effect {
+            for (let tries = 0; tries < noticeWaits && notificationsOf(runtime) === undefined; tries++) try sleep("1 second")
+            try agent.withdrawStaleNotice()
+          })
         },
         services: [accountServiceClass(account)],
         actions: [...actions],

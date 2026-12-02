@@ -101,9 +101,9 @@ const STRIP_PATTERN_ENV: readonly RegExp[] = [
 ]
 
 const DANGEROUS_COMMAND_PATTERNS: readonly DangerousPattern[] = [
-  { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+\/(\s*$|\s*;|\s*&|\s*\|)/im, reason: "Recursive deletion of the root filesystem (rm -rf /)." },
+  { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+\/(?=\s|$|[;&|])/im, reason: "Recursive deletion of the root filesystem (rm -rf /)." },
   { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+\/\*/im, reason: "Recursive deletion of all root contents (rm -rf /*)." },
-  { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+~\/?(\s|$|;|&|\|)/im, reason: "Recursive deletion of the entire home directory." },
+  { pattern: /\brm\s+-[^\n;|&]*r[^\n;|&]*\s+(?:~[A-Za-z0-9_.-]*|\$\{?HOME\}?)\/?(\s|$|;|&|\|)/im, reason: "Recursive deletion of the entire home directory." },
   { pattern: /\bRemove-Item\b(?=[^;|&]*-Recurse)(?=[^;|&]*[\s'"][A-Z]:[\\/](?=[^a-zA-Z0-9]|$))/im, reason: "PowerShell recursive deletion of drive root." },
   { pattern: /\bmkfs(?:\.[a-z0-9]+)?\b/i, reason: "Filesystem formatting command (mkfs) is blocked." },
   { pattern: /\bdd\s+if=.*\bof=\/dev\/(?:sd|nvme|disk|hd)/i, reason: "Raw block device overwrite (dd to /dev/*) is blocked." },
@@ -111,8 +111,8 @@ const DANGEROUS_COMMAND_PATTERNS: readonly DangerousPattern[] = [
   { pattern: /\b(?:shutdown|reboot|halt|poweroff)\b/i, reason: "System power-state command is blocked." },
   { pattern: /\bFormat-Volume\b/i, reason: "PowerShell disk formatting (Format-Volume) is blocked." },
   { pattern: /\bClear-Disk\b/i, reason: "PowerShell disk wipe (Clear-Disk) is blocked." },
-  { pattern: /\bcurl\b[^|\n]*\|\s*(?:sh|bash|zsh)\b/i, reason: "Piping remote curl output directly to a shell is blocked." },
-  { pattern: /\bwget\b[^|\n]*\|\s*(?:sh|bash|zsh)\b/i, reason: "Piping remote wget output directly to a shell is blocked." },
+  { pattern: /\bcurl\b[^|\n]*\|\s*(?:sudo\s+)?(?:(?:\/[A-Za-z0-9_.-]+)+\/)?(?:sh|bash|zsh)\b/i, reason: "Piping remote curl output directly to a shell is blocked." },
+  { pattern: /\bwget\b[^|\n]*\|\s*(?:sudo\s+)?(?:(?:\/[A-Za-z0-9_.-]+)+\/)?(?:sh|bash|zsh)\b/i, reason: "Piping remote wget output directly to a shell is blocked." },
 ]
 
 export function isBrowserExecuteAllowed(): boolean {

@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
 import { assert, it } from "@effect/vitest"
-import { actionToTool, type Content, type IAgentRuntime, type Memory, type Service, type State, type UUID } from "@elizaos/core"
+import { actionToTool, type Content, type IAgentRuntime, type Memory, processEnv, type Service, type State, type UUID } from "@elizaos/core"
 import {
   BACKGROUND_SHELL_SERVICE,
   BackgroundShellService,
@@ -32,6 +32,7 @@ import {
   extractCompactFailureDiagnostics,
   fileAction,
   htmlToReadableText,
+  isCodingWebSearchEnabled,
   isForbiddenCommand,
   parseKeylessSearchResponse,
   readAction,
@@ -897,6 +898,39 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
+it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+  const liveEnv = processEnv()
+  const savedSearch = liveEnv.ELIZA_WEB_SEARCH
+  const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
+  const env = try tryPromise(() => createTestRuntime({}))
+  const msg = makeMessage("room-web-kill-switch")
+  try Effect.ensuring(
+    effect {
+      const settings = [
+        ["on", "0", "ELIZA_INLINE_WEB_SEARCH"],
+        [" Off ", "on", "ELIZA_WEB_SEARCH"],
+        ["false", "off", "ELIZA_WEB_SEARCH"],
+        ["on", "on", undefined],
+      ] as const
+      for (const [master, inline, disabledBy] of settings) {
+        liveEnv.ELIZA_WEB_SEARCH = master
+        liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
+        const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
+        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+        assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
+        assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
+      }
+    },
+    Effect.ignore(effect {
+      if (savedSearch === undefined) delete liveEnv.ELIZA_WEB_SEARCH
+      else liveEnv.ELIZA_WEB_SEARCH = savedSearch
+      if (savedInline === undefined) delete liveEnv.ELIZA_INLINE_WEB_SEARCH
+      else liveEnv.ELIZA_INLINE_WEB_SEARCH = savedInline
+      try tryPromise(() => env.stopAll())
+    }),
+  )
+})
+
 it.effect("Shell argument tokenization keeps PowerShell backslashes and honors POSIX escapes (spec/codingTools/shellSession.md, \"Background stdin reaches a command interpreter only through the command policy\")", effect () => {
   const raw = String.raw`echo "snow\\path" "ordinary text"`
   const posix = ["echo", String.raw`snow\path`, "ordinary text"]
@@ -985,6 +1019,12 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     }
     for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main", "git restore --staged --work file.txt", "git worktree remove --for ../wt", "env --split 'rm -rf /'", "env -iu X -S 'git reset --hard'", "env --uns X -S 'git reset --hard'", "env -uLC -S 'git reset --hard'"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
+    }
+    for (const command of ["echo x >> /tmp/evil", "echo x >> ~/.bashrc", "echo x 2>> /tmp/evil", "echo x >& /tmp/evil", "echo x >> log 2>&1"]) {
+      assert.equal(classifyDestructiveCommand(command).destructive, true, command)
+    }
+    for (const command of ["echo x >> /dev/null", "echo x > /dev/null", "echo x 2>&1", "echo x >&2", "echo x >&-"]) {
+      assert.equal(classifyDestructiveCommand(command).destructive, false, command)
     }
     assert.equal(classifyDestructiveCommand("git restore --staged file.txt").destructive, false)
     assert.equal(classifyDestructiveCommand("git restore --sta file.txt").destructive, true)

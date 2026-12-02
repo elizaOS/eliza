@@ -73,8 +73,9 @@ pure def lawDuplicateCannotSpendAgain(authenticated: bool, dispatched: bool): bo
 
 The caller can see each complete data frame while the provider is still
 working. Frames remain whole across upstream chunks, including split UTF-8
-characters. The cloud bounds frame and response size. A finished answer ends
-with one `[DONE]`, preceded by one reported usage chunk if the caller asked
+characters. The cloud bounds each frame's size and the stream's duration; a
+long answer is never cut short by its total size. A finished answer ends with
+one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
 refusal and is charged nothing. A truncated or unreadable stream sends one
 error frame and then `[DONE]`.
@@ -737,6 +738,34 @@ pure def lawOnlyASubscriptionContinuesPastTheDailyLimit(decisionCounters: Decisi
 }
 pure def lawAGrantOrSmallFundingKeepsTheBaseLimit(addedCredits: Micros): bool =
   addedCredits < decisionFundedCredits implies decisionDailyLimit(decisionFundingOf(0, addedCredits)) == decisionOrganizationLimit
+```
+
+### A durable cached Clef decision records the provider attempt before calling the model
+
+The cached Worker that reserves usage writes the attempt identity, owner,
+admission time, credential observation time, quota scope and recovery
+deadline in the same cache mutation that counts the quota. It calls the model only after that mutation answers
+successfully and the current observed credential still permits the call.
+This record carries no request, answer or credit debit. A confirmed unsent
+attempt records zero use, even if quota was already counted. A Worker that
+loses the admission acknowledgement does not call the model and tries to
+settle its exact attempt as unsent. A provider response records one attempt even if the result cannot be used. A failed
+or lost result after the provider may have started records unknown use,
+bounded by one attempt. An unclosed record has no expiry. After two minutes
+it is eligible for the scheduled cache sweep to settle as unknown. A
+settled record remains for one day and cannot be settled twice.
+
+```quint
+type DecisionAttemptOutcome = DecisionUnsent | DecisionResponded | DecisionUnknown
+pure val decisionAttemptRecoveryMs = 120000
+pure val decisionAttemptRetentionMs = millisPerDay
+pure def decisionAttemptOutcome(started: bool, answered: bool): DecisionAttemptOutcome =
+  if (not(started)) DecisionUnsent else if (answered) DecisionResponded else DecisionUnknown
+pure def decisionAttemptUnits(ended: DecisionAttemptOutcome): int = if (ended == DecisionUnsent) 0 else 1
+pure def lawUnsentDecisionUsesZero(started: bool, answered: bool): bool =
+  (decisionAttemptUnits(decisionAttemptOutcome(started, answered)) == 0) iff not(started)
+pure def lawDecisionSilenceAfterStartIsUnknown(started: bool, answered: bool): bool =
+  (decisionAttemptOutcome(started, answered) == DecisionUnknown) iff (started and not(answered))
 ```
 
 ### A choice answer names an offered candidate or no match and authorizes no browser action

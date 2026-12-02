@@ -1,3 +1,4 @@
-// spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"
+// spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"; spec/maps/screen/index.md, "Story: Move between the screen's modes"
 export * from "./cards.vibe"
 export * from "./client/index.vibe"
+export * from "./screen/index.vibe"

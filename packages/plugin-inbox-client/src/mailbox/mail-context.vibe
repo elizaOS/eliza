@@ -1,5 +1,6 @@
 // spec/inbox/handoff.md, "A hand-off binds the exact message revision and the destination, and expires after two minutes"; spec/inbox/handoff.md, "An inserted reply lands whole in the reviewed draft or is blocked"
 import { handoffCurrent, handoffMaxBytes, handoffReviewable, handoffTtlMs, insertAnswer, insertMaximum } from "../../gen/inbox__handoff.effect.vibe"
+import type { MailMessage } from "@elizaos/cloud"
 import { sha256Hex, utf8Length } from "./digest.vibe"
 
 export interface MailContextSource {
@@ -24,6 +25,31 @@ export interface ReviewedMailContext {
   readonly destination: MailContextDestination
   readonly digest: string
   readonly createdAt: number
+}
+
+const maxRecipients = 50
+const maxHeaderLength = 512
+const maxSubjectLength = 1000
+
+function headerLine(value: string, maxLength: number): string {
+  return value.toWellFormed().replace(/[\p{Cc}\u2028\u2029]/gu, " ").slice(0, maxLength).toWellFormed()
+}
+
+function bodyText(value: string): string {
+  return value.toWellFormed().replace(/[\u2028\u2029]/gu, "\n").replace(/[^\P{Cc}\t\n\r]/gu, "")
+}
+
+export function mailContextSource(grant: string, mail: MailMessage): MailContextSource {
+  const { message } = mail
+  return {
+    accountId: grant,
+    messageId: message.id,
+    revision: message.metadata.historyId ?? "",
+    from: headerLine(message.from, maxHeaderLength),
+    to: [...message.to, ...message.cc].slice(0, maxRecipients).map((entry) => headerLine(entry, maxHeaderLength)),
+    subject: headerLine(message.subject, maxSubjectLength),
+    bodyText: bodyText(mail.bodyText),
+  }
 }
 
 export error MailContextRefused { reason: "unselected" | "too-large" | "changed" }

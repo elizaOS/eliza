@@ -4,7 +4,7 @@ import {
   SlackAccountsWire, SlackActivityPageWire, SlackConversationsWire, SlackConversationWire, SlackDraftsWire, SlackDraftWire, SlackFailureWire, SlackMessagesWire, SlackOpenedWire,
   SlackSearchWire, SlackSendOutcomeWire, SlackSignedOutWire, SlackSignInStartWire, SlackUsersWire, SlackAccountWire,
   type SlackAccountView, type SlackAccountsView, type SlackActivityPage, type SlackConversationView, type SlackConversationsPage, type SlackDraftView, type SlackMessagesPage,
-  type SlackSearchPage, type SlackSectionName, type SlackSendOutcome, type SlackSendRequest, type SlackSignInStart, type SlackUserView,
+  type SlackSearchPage, type SlackSectionName, type SlackSendOutcome, type SlackSendRequest, type SlackSignInRequest, type SlackSignInStart, type SlackUserView,
 } from "./wire.schema.vibe"
 
 export error SlackAgentFailed { status: number; code: string; message: string }
@@ -16,7 +16,7 @@ export interface SlackAgentConnection {
 
 export interface SlackAgent {
   accounts(): SlackAccountsView!SlackAgentFailed
-  startSignIn(): SlackSignInStart!SlackAgentFailed
+  startSignIn(request?: SlackSignInRequest): SlackSignInStart!SlackAgentFailed
   finishSignIn(code: string, state: string): SlackAccountView!SlackAgentFailed
   signOut(accountId: string): boolean!SlackAgentFailed
   conversations(accountId: string, section: SlackSectionName, query: string, cursor?: string): SlackConversationsPage!SlackAgentFailed
@@ -76,7 +76,7 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
   const conversation = (accountId: string, channel: string) => `${account(accountId)}/conversations/${piece(channel)}`
   return {
     accounts: () => call("GET", "/api/slack/accounts", SlackAccountsWire),
-    startSignIn: () => call("POST", "/api/slack/oauth/start", SlackSignInStartWire),
+    startSignIn: (request) => call("POST", "/api/slack/oauth/start", SlackSignInStartWire, request),
     finishSignIn: (code, state) => call("POST", "/api/slack/oauth/complete", SlackAccountWire, { code, state }),
     signOut: (accountId) => Effect.map(call("POST", `${account(accountId)}/sign-out`, SlackSignedOutWire), (answer) => answer.revoked),
     conversations: (accountId, section, search, cursor) => call("GET", `${account(accountId)}/conversations${query({ section, query: search, cursor })}`, SlackConversationsWire),
@@ -99,4 +99,12 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
     activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
   }
+}
+
+export function slackConversationDeepLink(accountId: string, channel: string, threadTs?: string): string {
+  return `/slack/conversations/${accountId}/${channel}${threadTs === undefined ? "" : `/${threadTs}`}`
+}
+
+export function slackDraftDeepLink(draftId: string): string {
+  return `/slack/drafts/${draftId}`
 }

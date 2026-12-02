@@ -1,0 +1,30 @@
+{
+  "absent": true,
+  "complete": {
+    "result": {
+      "sourceId": "7",
+      "eventId": "1",
+      "kind": "calendar_read_selected",
+      "fields": {
+        "start": "2026-10-12T01:00:00.000Z",
+        "description": "",
+        "timeZone": "UTC",
+        "location": "",
+        "end": "2026-10-12T02:00:00.000Z",
+        "title": "Probe single"
+      },
+      "version": 1,
+      "revision": "53e382c38c0768b46d7178592934440d92bb07b5dbf79ca16ae0229352f8900a"
+    },
+    "feedComplete": true,
+    "status": "applied"
+  },
+  "partial": true,
+  "target": {
+    "sourceId": "7",
+    "eventId": "1",
+    "sourceRevision": "2439c01059e10b04662422de3f972e36bdf7c008bdc37da3c274ae927c44c59a",
+    "revision": "53e382c38c0768b46d7178592934440d92bb07b5dbf79ca16ae0229352f8900a"
+  },
+  "changed": true
+}

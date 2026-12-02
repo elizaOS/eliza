@@ -1,9 +1,10 @@
 // spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"; spec/calendar/managedFeed.md, "An event's change time is the provider's edit time, never the refresh time"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
 import { cloudServiceType } from "@elizaos/agent-host"
 import { Service, type IAgentRuntime } from "@elizaos/core"
-import { cloudCalendar, type CloudCalendarLink, providerTimestamps, type CalendarEvent } from "@elizaos/plugin-calendar-client"
+import { cloudCalendar, type CloudCalendarLink, providerTimestamps, type CalendarEvent, type LocalDate } from "@elizaos/plugin-calendar-client"
+import { allDayDates, dayMs } from "./free-time.vibe"
 import { calendarHost, type CalendarApprovalRecord, type CalendarApprovalRow, type CalendarApprovals, type CalendarHost, type CalendarLedgerOutcome } from "./host.vibe"
-import type { CalendarAccount, CalendarProviderPort } from "./providers.vibe"
+import { eventInWindow, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
 
 export const calendarServiceType = "calendar"
 export const calendarApprovalExecutorServiceType = "calendar_approval_executor"
@@ -30,9 +31,23 @@ function isCloudLink(value: unknown): value is CloudCalendarLink {
   return typeof value === "object" && value !== null && "request" in value && typeof value.request === "function"
 }
 
+interface CivilDays {
+  readonly first: string
+  readonly until: string
+}
+
+interface CalendarFactsWindow {
+  readonly startAt: number
+  readonly endAt: number
+  readonly civilDays?: CivilDays & { readonly includeInstantOverlap?: true }
+}
+
 export interface CalendarEventFacts {
   readonly title: string
   readonly startAt: number
+  readonly endAt?: number
+  readonly location?: string
+  readonly allDay?: CivilDays
   readonly synced: boolean
   readonly metadataValid: boolean
   readonly providerEditedAt: string | undefined
@@ -40,18 +55,36 @@ export interface CalendarEventFacts {
   readonly copyUpdatedAt: number
 }
 
-function eventFacts(event: CalendarEvent): CalendarEventFacts {
+const dayText = ({ year, month, day }: LocalDate) => `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+
+function eventFacts(event: CalendarEvent, allDay?: CivilDays): CalendarEventFacts {
   const metadata = event.metadata
   const timestamps = typeof metadata === "object" && metadata !== null && !Array.isArray(metadata) ? providerTimestamps(metadata) : undefined
   return {
     title: event.title,
     startAt: Date.parse(event.startAt),
+    endAt: Date.parse(event.endAt),
+    location: event.location,
+    ...(allDay === undefined ? {} : { allDay }),
     synced: event.provider !== "eliza",
     metadataValid: timestamps?.valid ?? false,
     providerEditedAt: timestamps?.editedAt,
     providerCreatedAt: timestamps?.createdAt,
     copyUpdatedAt: Date.parse(event.updatedAt),
   }
+}
+
+function windowFacts(event: CalendarEvent, window: CalendarFactsWindow): CalendarEventFacts | undefined {
+  const asked = window.civilDays
+  if (asked === undefined) return eventFacts(event)
+  const instantMatch = eventInWindow(event, window.startAt, window.endAt)
+  if (!event.isAllDay) return instantMatch ? eventFacts(event) : undefined
+  const keepInstantMatch = asked.includeInstantOverlap === true && instantMatch
+  const days = allDayDates(event, Date.parse(event.startAt), Date.parse(event.endAt))
+  if (days === undefined) return keepInstantMatch ? eventFacts(event) : undefined
+  const first = dayText(days.first)
+  const until = dayText(days.until)
+  return keepInstantMatch || (first < asked.until && until > asked.first) ? eventFacts(event, { first, until }) : undefined
 }
 
 export class CalendarService extends Service {
@@ -75,12 +108,18 @@ export class CalendarService extends Service {
     return this.host
   }
 
-  async eventsBetween(window: { readonly startAt: number; readonly endAt: number }): Promise<readonly CalendarEventFacts[]> {
+  async eventsBetween(window: CalendarFactsWindow): Promise<readonly CalendarEventFacts[]> {
     const host = await this.#readyHost()
-    const found = await runPromise(host.search({ timeMin: window.startAt, timeMax: window.endAt }))
+    const asked = window.civilDays
+    const timeMin = asked === undefined ? window.startAt : Math.min(window.startAt, Date.parse(asked.first) - dayMs)
+    const timeMax = asked === undefined ? window.endAt : Math.max(window.endAt, Date.parse(asked.until) + dayMs)
+    const found = await runPromise(host.search({ timeMin, timeMax }))
     if (found === undefined) return []
     if (!found.complete) throw new Error(`The calendar could not read every listed source: ${found.unavailable.join(", ")}`)
-    return found.events.map(eventFacts)
+    return found.events.flatMap((event) => {
+      const facts = windowFacts(event, window)
+      return facts === undefined ? [] : [facts]
+    })
   }
 
   async register(port: CalendarProviderPort): Promise<void> {

@@ -148,7 +148,8 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   }
   const response = provideService(
     route.handler({ request, synthesis, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inferenceCache: rateCache,
-      inference: compute && grant ? { cache: compute.cache, grant, background: compute.background, ...(compute.readOnly ? { readOnly: { ...compute.readOnly, ...(replay === undefined ? {} : { replay }) } } : {}) } : undefined }),
+      inference: compute && grant ? { cache: compute.cache, grant, background: compute.background, durableProvider: compute.durableProvider,
+        ...(compute.readOnly ? { readOnly: { ...compute.readOnly, ...(replay === undefined ? {} : { replay }) } } : {}) } : undefined }),
     HttpServerRequest.MaxBodySize,
     ByteSize.bytes(limit)
   ) catch effect (failure) => {

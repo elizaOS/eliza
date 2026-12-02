@@ -7,6 +7,7 @@ export const SlackConversationKind = Schema.Literals(["channel", "private", "dir
 
 export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, teamName: Text, userId: Text, userName: Text })
 export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
+export const SlackSignInRequestWire = Schema.Struct({ redirect: Schema.optionalKey(Schema.NonEmptyString) })
 export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
 export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
 export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
@@ -67,6 +68,7 @@ export type SlackSectionName = typeof SlackSectionName.Type
 export type SlackConversationKind = typeof SlackConversationKind.Type
 export type SlackAccountView = typeof SlackAccountWire.Type
 export type SlackAccountsView = typeof SlackAccountsWire.Type
+export type SlackSignInRequest = typeof SlackSignInRequestWire.Type
 export type SlackSignInStart = typeof SlackSignInStartWire.Type
 export type SlackConversationView = typeof SlackConversationWire.Type
 export type SlackConversationsPage = typeof SlackConversationsWire.Type

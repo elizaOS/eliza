@@ -1,5 +1,5 @@
 // spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
-import type { EffectReceipt } from "@elizaos/core"
+import type { AgentRuntime, EffectReceipt } from "@elizaos/core"
 import { agentChangesLimit, agentPlacesLimit, saveCommitted, saveCourse } from "../gen/maps__savedPlaces.effect.vibe"
 import { boundedText, MapsFailure } from "@elizaos/plugin-maps-client"
 import { AgentPlaceRef } from "@elizaos/plugin-maps-client"
@@ -18,8 +18,57 @@ module node {
   export function isoTime(at: number): string {
     return new Date(at).toISOString()
   }
+
+  import { createHash, randomUUID } from "node:crypto"
+  import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises"
+  import { basename, dirname, join } from "node:path"
+
+  /** @throws {never} */
+  export function savesFileOf(root: string, ownerEntityId: string): string {
+    return join(root, `${createHash("sha256").update(ownerEntityId, "utf8").digest("hex")}.json`)
+  }
+
+  /** @throws {Error} */
+  export async function readSavesFile(file: string, confirmEntry: boolean): Promise<string | undefined> {
+    let text: string
+    try {
+      text = await readFile(file, "utf8")
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
+      throw error
+    }
+    if (confirmEntry) await syncDirectory(dirname(file))
+    return text
+  }
+
+  async function syncDirectory(directory: string): Promise<void> {
+    const handle = await open(directory, "r")
+    try { await handle.sync() } finally { await handle.close() }
+  }
+
+  /** @throws {unknown} */
+  export async function replaceSavesFile(root: string, file: string, contents: string): Promise<void> {
+    await mkdir(root, { recursive: true, mode: 0o700 })
+    const mapsDirectory = dirname(root)
+    await syncDirectory(mapsDirectory)
+    await syncDirectory(dirname(mapsDirectory))
+    const left = `${basename(file)}.`
+    for (const entry of await readdir(root)) {
+      if (entry.startsWith(left) && /^[a-f0-9-]{36}\.part$/u.test(entry.slice(left.length))) await rm(join(root, entry), { force: true })
+    }
+    const staged = `${file}.${randomUUID()}.part`
+    try {
+      const handle = await open(staged, "wx", 0o600)
+      try {
+        await handle.writeFile(contents, "utf8")
+        await handle.sync()
+      } finally { await handle.close() }
+      await rename(staged, file)
+      await syncDirectory(root)
+    } finally { await rm(staged, { force: true }).catch(() => undefined) }
+  }
 }
-import { isoTime, mutationId, sha256 } from node
+import { isoTime, mutationId, readSavesFile, replaceSavesFile, savesFileOf, sha256 } from node
 
 export interface StoredSaves {
   readonly revision: number
@@ -54,6 +103,43 @@ export interface SaveOutcome {
 }
 
 const storage = (message: string) => new MapsFailure({ code: "storage", message })
+
+const savesFileLimitBytes = 256 * 1024
+const decodeSavesFile = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), text: Schema.String })))
+
+export function savedPlaceFiles(root: string, runtime: AgentRuntime): AgentSavedPlaceStore {
+  const lock = Semaphore.makeUnsafe(1)
+  const stopping = runtime.getStopSignal()
+  effect function stored(file: string, confirmEntry: boolean): (StoredSaves | undefined)!MapsFailure {
+    const raw = try mapError(tryPromise(() => readSavesFile(file, confirmEntry)), () => storage("Saved places could not be read."))
+    if (raw === undefined) return undefined
+    return try mapError(decodeSavesFile(raw), () => storage("Saved places could not be read. Existing data has not been replaced."))
+  }
+  effect function commit(ownerEntityId: string, expectedRevision: number | undefined, text: string): boolean!MapsFailure {
+    if (stopping.aborted) throw storage("The agent is stopping before this saved-place change.")
+    const file = savesFileOf(root, ownerEntityId)
+    const current = try stored(file, false)
+    if (current?.revision !== expectedRevision) return false
+    if (new TextEncoder().encode(text).byteLength > savesFileLimitBytes) throw storage("Saved-place storage is full for this owner. Saved places and their change history can use up to 256 KiB.")
+    const next = JSON.stringify({ revision: (current?.revision ?? 0) + 1, text })
+    try mapError(tryPromise(() => replaceSavesFile(root, file, next)), () => storage("Saved places could not be written."))
+    return true
+  }
+  return {
+    read: (ownerEntityId) => Semaphore.withPermit(lock)(stored(savesFileOf(root, ownerEntityId), true)),
+    write: (ownerEntityId, expectedRevision, text) => effect {
+      const outcome = try mapError(tryPromise(async () => {
+        let result: Result.Result<boolean, MapsFailure> | undefined
+        await runtime.retainSharedAdapterRetirement(async () => {
+          result = await runPromise(Effect.result(Semaphore.withPermit(lock)(commit(ownerEntityId, expectedRevision, text))))
+        })
+        return result ?? Result.fail(storage("Saved places could not be written."))
+      }), () => storage("Saved places could not be written."))
+      if (Result.isFailure(outcome)) throw outcome.failure
+      return outcome.success
+    },
+  }
+}
 const maxAttempts = 16
 
 function applied(change: Change, saves: Saves): boolean {

@@ -17,18 +17,31 @@ replay journal.
 
 A run starts with a 32-model-call ceiling. The owner can also give it
 run-token, step-token and estimated cost ceilings before its first model
-call. Zero represents an absent ceiling in the run state. Without such
-a ceiling a draft reaches the provider with its full completion capacity.
-It records its estimated prompt tokens, while the provider accounts for
-actual usage. With any owner ceiling a call reserves its estimated prompt
-tokens plus the output it is allowed to request. The smallest remaining
-owner allowance determines that output request. When no output fits,
-the budget refuses the call. Reaching a run ceiling exhausts the budget.
-Reaching the step ceiling leaves room for subsequent steps. Halting a
-budget is permanent.
+call. Zero represents an absent ceiling. With any owner token or cost
+ceiling, a draft reserves its estimated prompt tokens plus completion
+tokens. The smallest remaining ceiling determines the maximum completion
+sent to the provider. A smaller caller limit still applies. When no
+completion fits, the budget refuses the call and exhausts the budget.
+Without an owner token or cost ceiling a draft has its full completion
+capacity, subject to any caller limit; the run records estimated prompt
+tokens.
+
+For a bounded draft, the workflow records that it used a model-call slot
+and is awaiting usage before dispatch. An eligible local refusal can use
+the normal fallback when the adapter proves it sent no generation request.
+Once an attempt may have spent tokens, settlement is for that one attempt.
+A reported prompt and completion count settles the call and determines
+the estimated cost, even if the answer was incomplete. The workflow waits
+for settlement before dispatching another bounded draft, including in a
+batch. Measured use within the remaining ceilings counts against them.
+A larger report is kept separately as provider overage and blocks later
+dispatch. Missing usage blocks the budget, including after recovery of a
+pending reservation that may already have reached the provider. Reaching a
+run ceiling exhausts the budget. An admitted call that reaches only a step
+ceiling leaves the budget open for later steps. Halting is permanent.
 
 ```quint
-type BudgetPhase = BudgetOpen | BudgetExhausted | BudgetHalted
+type BudgetPhase = BudgetOpen | BudgetAwaitingUsage | BudgetUsageUnknown | BudgetUsageOverage | BudgetExhausted | BudgetHalted
 type RunBudget = {
   phase: BudgetPhase,
   maxRunTokens: int,
@@ -48,7 +61,7 @@ pure def costPerTokenFifths(tier: ModelTier): int = if (tier == FastEvalTier) 3 
 pure def estimatedWorkflowCost(tokens: int, tier: ModelTier): int =
   if (tokens <= 0) 0 else (tokens * costPerTokenFifths(tier) + 4) / 5
 pure def withinCeiling(used: int, ceiling: int): bool = ceiling == 0 or used <= ceiling
-pure def reachesCeiling(used: int, ceiling: int): bool = ceiling != 0 and used == ceiling
+pure def reachesCeiling(used: int, ceiling: int): bool = ceiling != 0 and used >= ceiling
 pure def withDraftCeiling(bound: DraftOutput, ceiling: int, used: int): DraftOutput =
   if (ceiling == 0) bound
   else if (used >= ceiling) NoOutputRoom
@@ -76,6 +89,9 @@ pure def lawDraftOutputBoundFitsCeilings(b: RunBudget, promptTokens: int, tier: 
   })
 }
 pure val promptTokensValues = Set(0, 10, 4000, 16000, 20000)
+pure def requiresModelUsage(b: RunBudget): bool =
+  b.maxRunTokens != 0 or b.maxStepTokens != 0 or b.maxCostMicros != 0
+pure def awaitingModelUsage(b: RunBudget): bool = b.phase == BudgetAwaitingUsage
 pure val initial: RunBudget = {
   phase: BudgetOpen,
   maxRunTokens: defaultMaxRunTokens,
@@ -92,20 +108,31 @@ pure def canConfigureBudget(b: RunBudget, maxRunTokens: int, maxStepTokens: int,
 pure def configureBudget(b: RunBudget, maxRunTokens: int, maxStepTokens: int, maxModelCalls: int, maxCostMicros: int): RunBudget = {
   ...b, maxRunTokens: maxRunTokens, maxStepTokens: maxStepTokens, maxModelCalls: maxModelCalls, maxCostMicros: maxCostMicros
 }
-pure def withinBudget(b: RunBudget, tokens: int, costMicros: int): bool =
+pure def withinUsageBudget(b: RunBudget, tokens: int, costMicros: int): bool =
   tokens >= 0 and costMicros >= 0 and withinCeiling(tokens, b.maxStepTokens) and
-    withinCeiling(b.tokensUsed + tokens, b.maxRunTokens) and
-    b.modelCallsUsed + 1 <= b.maxModelCalls and
-    withinCeiling(b.costMicrosUsed + costMicros, b.maxCostMicros)
+    withinCeiling(b.tokensUsed + tokens, b.maxRunTokens) and withinCeiling(b.costMicrosUsed + costMicros, b.maxCostMicros)
+pure def withinBudget(b: RunBudget, tokens: int, costMicros: int): bool =
+  b.modelCallsUsed + 1 <= b.maxModelCalls and withinUsageBudget(b, tokens, costMicros)
 pure def canAdmitModelCall(b: RunBudget, tokens: int, costMicros: int): bool =
   b.phase == BudgetOpen and withinBudget(b, tokens, costMicros)
-pure def admitModelCall(b: RunBudget, tokens: int, costMicros: int): RunBudget = {
+pure def usageRecorded(tokens: int, b: RunBudget, costMicros: int): RunBudget = {
   val nextTokens = b.tokensUsed + tokens
-  val nextCalls = b.modelCallsUsed + 1
   val nextCost = b.costMicrosUsed + costMicros
-  val exhausted = reachesCeiling(nextTokens, b.maxRunTokens) or nextCalls == b.maxModelCalls or reachesCeiling(nextCost, b.maxCostMicros)
-  { ...b, phase: if (exhausted) BudgetExhausted else BudgetOpen, tokensUsed: nextTokens, modelCallsUsed: nextCalls, costMicrosUsed: nextCost }
+  val exhausted = reachesCeiling(nextTokens, b.maxRunTokens) or b.modelCallsUsed == b.maxModelCalls or reachesCeiling(nextCost, b.maxCostMicros)
+  { ...b, phase: if (exhausted) BudgetExhausted else BudgetOpen, tokensUsed: nextTokens, costMicrosUsed: nextCost }
 }
+pure def admitModelCall(b: RunBudget, tokens: int, costMicros: int): RunBudget = {
+  val called = { ...b, modelCallsUsed: b.modelCallsUsed + 1 }
+  if (requiresModelUsage(b)) { ...called, phase: BudgetAwaitingUsage }
+  else usageRecorded(tokens, called, costMicros)
+}
+pure def canSettleModelUsage(b: RunBudget, tokens: int, costMicros: int): bool =
+  awaitingModelUsage(b) and tokens >= 0 and costMicros >= 0
+pure def settleModelUsage(b: RunBudget, tokens: int, costMicros: int): RunBudget =
+  if (withinUsageBudget(b, tokens, costMicros)) usageRecorded(tokens, b, costMicros)
+  else { ...b, phase: BudgetUsageOverage }
+pure def canLoseModelUsage(b: RunBudget): bool = awaitingModelUsage(b)
+pure def loseModelUsage(b: RunBudget): RunBudget = { ...b, phase: BudgetUsageUnknown }
 pure def canRefuseOverBudget(b: RunBudget, tokens: int, costMicros: int): bool =
   b.phase == BudgetOpen and tokens >= 0 and costMicros >= 0 and not(withinBudget(b, tokens, costMicros))
 pure def refuseOverBudget(b: RunBudget, tokens: int, costMicros: int): RunBudget = { ...b, phase: BudgetExhausted }
@@ -123,12 +150,19 @@ pure def alwaysBudgetBounds(b: RunBudget): bool =
     b.tokensUsed >= 0 and withinCeiling(b.tokensUsed, b.maxRunTokens) and
     b.modelCallsUsed >= 0 and b.modelCallsUsed <= b.maxModelCalls and
     b.costMicrosUsed >= 0 and withinCeiling(b.costMicrosUsed, b.maxCostMicros)
+pure def alwaysPendingUsageHasCall(b: RunBudget): bool =
+  awaitingModelUsage(b) implies (requiresModelUsage(b) and b.modelCallsUsed > 0)
 pure def alwaysOpenHasRemainingCapacity(b: RunBudget): bool =
   b.phase == BudgetOpen implies (withinCeiling(b.tokensUsed + 1, b.maxRunTokens) and b.modelCallsUsed < b.maxModelCalls and withinCeiling(b.costMicrosUsed + 1, b.maxCostMicros))
 pure def stepBudgetMonotonic(before: RunBudget, after: RunBudget): bool =
   after.tokensUsed >= before.tokensUsed and after.modelCallsUsed >= before.modelCallsUsed and after.costMicrosUsed >= before.costMicrosUsed
 pure def stepHaltedStaysHalted(before: RunBudget, after: RunBudget): bool =
   before.phase == BudgetHalted implies after.phase == BudgetHalted
+pure def stepUnsettledUsageStaysBlocked(before: RunBudget, after: RunBudget): bool =
+  (before.phase == BudgetUsageUnknown or before.phase == BudgetUsageOverage) implies
+    (after.phase == before.phase or after.phase == BudgetHalted)
+pure def sometimesBudgetUsageUnknown(b: RunBudget): bool = b.phase == BudgetUsageUnknown
+pure def sometimesBudgetUsageOverage(b: RunBudget): bool = b.phase == BudgetUsageOverage
 pure def sometimesModelCallAdmitted(b: RunBudget): bool = b.modelCallsUsed > 0 and b.phase == BudgetOpen
 pure def sometimesBudgetExhausted(b: RunBudget): bool = b.phase == BudgetExhausted
 pure def sometimesBudgetHalted(b: RunBudget): bool = b.phase == BudgetHalted

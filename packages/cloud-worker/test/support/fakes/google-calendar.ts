@@ -5,7 +5,7 @@ import { bearerGrant, switched, unauthenticated, type FakeCalendar, type FakeEve
 const base = "/api/calendar/v3";
 const calendarReadScopes = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
 const calendarWriteScopes = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
-const calendarListScopes = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar"];
+const calendarListScopes = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"];
 const writable: ReadonlyArray<FakeCalendar["accessRole"]> = ["writer", "owner"];
 const writes = (calendar: FakeCalendar): boolean => writable.includes(calendar.accessRole ?? "reader");
 

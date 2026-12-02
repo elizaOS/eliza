@@ -71,6 +71,7 @@ export interface SlackAccountsPorts {
   readonly web: SlackWeb
   readonly file: string
   readonly sealing?: Redacted.Redacted<string>
+  readonly signInRedirects: ReadonlyMap<string, string>
   settings(): SlackOAuthSettings
   changed(change: SlackAccountChange): void!!
 }
@@ -80,7 +81,7 @@ export interface SlackUserAccounts {
   get(accountId: string): SlackAccount!SlackNoAccount
   signInAvailable(): boolean
   eventsUrl(): (string | undefined)!!
-  startSignIn(): { readonly authorizeUrl: string; readonly state: string; readonly expiresAt: number }!SlackSignInFailed
+  startSignIn(redirect?: string): { readonly authorizeUrl: string; readonly state: string; readonly expiresAt: number }!SlackSignInFailed
   finishSignIn(code: string, state: string): SlackAccount!SlackSignInFailed
   signOut(accountId: string): boolean!SlackNoAccount
   withToken<A, E>(accountId: string, work: (account: SlackAccount) => A!(E | SlackFailure)): A!(E | SlackFailure | SlackNoAccount)
@@ -121,7 +122,7 @@ function storedOf(account: SlackAccount): typeof StoredAccount.Type {
 
 function modelOf(stored: Stored): SlackAccounts {
   return {
-    waiting: [], startedAt: {}, exchanging: [], spent: [],
+    waiting: [], startOf: {}, exchanging: [], spent: [],
     teams: stored.accounts.map((account) => account.team),
     userOf: Object.fromEntries(stored.accounts.map((account) => [account.team, account.team])),
     credentialOf: Object.fromEntries(stored.accounts.map((account) => [account.team, account.credential])),
@@ -149,7 +150,7 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
   const stored = try Ref.make<Stored>(parsed?.value ?? { version: 1, teams: 0, accounts: [], muted: [] })
   const start = decodeState(modelOf(try Ref.get(stored))) catch effect () => { throw signInFailed("SLACK_STORE_UNREADABLE", "The Slack accounts disagree with their rules.") }
   const model = try accountsModel(start)
-  const pending = new Map<string, { readonly nonce: number; readonly verifier: string; readonly clientId: string; readonly redirectUri: string; readonly expiresAt: number }>()
+  const pending = new Map<string, { readonly nonce: number; readonly verifier: string; readonly clientId: string; readonly expiresAt: number }>()
   const registration = try Ref.make<typeof Registration.Type | undefined>(undefined)
   const refreshing = Semaphore.makeUnsafe(1)
   let nonces = 0
@@ -236,20 +237,22 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       const origin = settings.brokerUrl === undefined ? undefined : originOf(settings.brokerUrl)
       return origin !== undefined && (try registered())?.notifications === true ? `${origin}/api/slack/events/read` : undefined
     },
-    startSignIn: effect () => {
-      const redirectUri = ports.settings().redirectUri
-      const clientId = ports.settings().clientId ?? (try registered())?.clientId
-      if (redirectUri === undefined || clientId === undefined) throw signInFailed("SLACK_SIGN_IN_UNCONFIGURED", "Slack sign-in is not configured on this agent.")
+    startSignIn: effect (redirect) => {
+      const settings = ports.settings()
+      const clientId = settings.clientId ?? (try registered())?.clientId
+      if (settings.redirectUri === undefined || clientId === undefined) throw signInFailed("SLACK_SIGN_IN_UNCONFIGURED", "Slack sign-in is not configured on this agent.")
+      const redirectUri = redirect === undefined ? settings.redirectUri : ports.signInRedirects.get(redirect)
+      if (redirectUri === undefined) throw signInFailed("SLACK_REDIRECT_UNCONFIGURED", "This Slack sign-in return is not configured on the agent.")
       const at = try Clock.currentTimeMillis
       nonces += 1
       const nonce = nonces
-      model.send({ type: "beginSignIn", nonce, at: Math.floor(at / 1000) }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_BUSY", "Too many Slack sign-ins are waiting. Try again in ten minutes.") }
+      model.send({ type: "beginSignIn", nonce, at: Math.floor(at / 1000), callback: redirectUri }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_BUSY", "Too many Slack sign-ins are waiting. Try again in ten minutes.") }
       const state = try Effect.try({ try: () => randomText(32), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
       const verifier = try Effect.try({ try: () => randomText(48), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
       const challenge = try Effect.try({ try: () => challengeOf(verifier), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
       const expiresAt = at + 600_000
       for (const [kept, asked] of pending) if (asked.expiresAt <= at) pending.delete(kept)
-      pending.set(state, { nonce, verifier, clientId, redirectUri, expiresAt })
+      pending.set(state, { nonce, verifier, clientId, expiresAt })
       const query = new URLSearchParams({ client_id: clientId, user_scope: slackUserScopes, redirect_uri: redirectUri, state, code_challenge: challenge, code_challenge_method: "S256" })
       return { authorizeUrl: `${ports.web.authorize}?${query.toString()}`, state, expiresAt }
     },
@@ -258,12 +261,14 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       if (asked === undefined) throw signInFailed("SLACK_SIGN_IN_UNKNOWN", "This Slack sign-in is unknown or was already used. Start again.")
       pending.delete(state)
       const at = try Clock.currentTimeMillis
-      model.send({ type: "codeReturned", nonce: asked.nonce, at: Math.floor(at / 1000) }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_EXPIRED", "This Slack sign-in took longer than ten minutes. Start again.") }
+      const returned = model.send({ type: "codeReturned", nonce: asked.nonce, at: Math.floor(at / 1000) }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_EXPIRED", "This Slack sign-in took longer than ten minutes. Start again.") }
       const failed = effect (code: string, message: string) => {
         model.send({ type: "exchangeFailed", nonce: asked.nonce }) catch () => undefined
         throw signInFailed(code, message)
       }
-      const answer = oauth({ client_id: asked.clientId, code, code_verifier: asked.verifier, redirect_uri: asked.redirectUri }) catch () => undefined
+      const [exchange] = returned.out
+      if (exchange?.tag !== "ExchangeSlackCode") return try failed("SLACK_SIGN_IN_REFUSED", "This Slack sign-in could not be completed. Start again.")
+      const answer = oauth({ client_id: asked.clientId, code, code_verifier: asked.verifier, redirect_uri: exchange.callback }) catch () => undefined
       if (answer === undefined) return try failed("SLACK_EXCHANGE_FAILED", "Slack did not accept the sign-in. Start again.")
       const grant = Schema.decodeUnknownOption(Exchanged)(answer)
       if (grant._tag === "None") return try failed("SLACK_EXCHANGE_FAILED", "Slack's sign-in answer could not be read.")

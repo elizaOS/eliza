@@ -134,6 +134,48 @@ export type AndroidCalendarInsertHandoff =
   | { status: "opened"; alertsPrefilled: boolean }
   | { status: "unavailable" | "invalid" | "unknown" };
 
+export type AndroidCalendarCreate = AndroidCalendarEditorFields & { calendarId: string; creationId: string; separateCreation: boolean };
+
+export interface AndroidCalendarOptionsCreate {
+  event: Omit<AndroidCalendarHandoffEvent, "attendees" | "alerts"> & { timeZone: string };
+  calendarId: string;
+  creationId: string;
+  separateCreation: boolean;
+}
+
+export type AndroidCalendarCreateReply =
+  | { status: "saved"; creationId?: string; eventId?: string; id?: string; calendarId?: string }
+  | { status: "pending-creation" | "permission-required" | "read-only" | "failed" | "unknown" };
+
+export interface AndroidCalendarCreation {
+  creationId: string;
+  status: string;
+}
+
+export type AndroidCalendarPendingCreations = { status: "ready"; creations: AndroidCalendarCreation[] } | { status: "permission-required" };
+
+export type AndroidCalendarAgentSource = { status: "ready"; sourceId: string; sourceRevision: string } | { status: "permission-required" | "unavailable" };
+
+export interface AndroidCalendarAgentRun {
+  operation: unknown;
+  operationId: string;
+}
+
+export type AndroidCalendarAgentReply =
+  | { status: "applied"; result: unknown; feedComplete?: true }
+  | { status: "queued"; result?: unknown }
+  | { status: "cancelled" | "conflict" | "unknown" | "unavailable" | "busy" | "permission-required" };
+
+export interface AndroidCalendarRangeRead {
+  calendarIds: readonly string[];
+  start: string;
+  end: string;
+  timeZone: string;
+  maximumEvents: number;
+}
+
+export type AndroidCalendarRangeReply = { status: "ready"; events: unknown } | { status: "permission-required" };
+
 export interface AndroidCalendarPlugin {
   checkPermissions(): Promise<{ calendar: AndroidCalendarPermissionState }>;
   requestAccess(): Promise<AndroidCalendarAccess>;
@@ -145,6 +187,32 @@ export interface AndroidCalendarPlugin {
   inspectDeletion(input: AndroidCalendarSelection & { scope?: AndroidCalendarDeletionScope }): Promise<AndroidCalendarDeletionInspection>;
   dispatchDeletion(input: AndroidCalendarDeletionTarget): Promise<AndroidCalendarDeletionReply>;
 }
+
+export interface AndroidCalendarCreations {
+  save(input: AndroidCalendarCreate): Promise<AndroidCalendarCreateReply>;
+  saveOptions(input: AndroidCalendarOptionsCreate): Promise<AndroidCalendarCreateReply>;
+  pendingCreations(): Promise<AndroidCalendarPendingCreations>;
+  acknowledgeCreation(input: { creationId: string; resolution?: "dismissed" }): Promise<{ status: "acknowledged" | "dismissed" | "permission-required" }>;
+  prepareAgentSource(): Promise<AndroidCalendarAgentSource>;
+  executeAgent(input: AndroidCalendarAgentRun): Promise<AndroidCalendarAgentReply>;
+  cancelAgent(input: { operationId: string }): Promise<{ status: "cancelled" }>;
+  requestWorkflowReadAccess(): Promise<{ status: "granted" | "denied" }>;
+  workflowCalendars(): Promise<{ status: "ready"; calendars: unknown } | { status: "permission-required" }>;
+  readWorkflowRange(input: AndroidCalendarRangeRead): Promise<AndroidCalendarRangeReply>;
+}
+
+export const ANDROID_CALENDAR_CREATION_METHODS = Object.keys({
+  save: true,
+  saveOptions: true,
+  pendingCreations: true,
+  acknowledgeCreation: true,
+  prepareAgentSource: true,
+  executeAgent: true,
+  cancelAgent: true,
+  requestWorkflowReadAccess: true,
+  workflowCalendars: true,
+  readWorkflowRange: true,
+} satisfies Record<keyof AndroidCalendarCreations, true>) as ReadonlyArray<keyof AndroidCalendarCreations>;
 
 export const ANDROID_CALENDAR_METHODS = Object.keys({
   checkPermissions: true,

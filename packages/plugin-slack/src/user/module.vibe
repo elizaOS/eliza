@@ -1,17 +1,19 @@
-// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/accounts.md, "Slack's agent actions are offered exactly while a workspace is connected"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/accounts.md, "Slack's agent actions are offered exactly while a workspace is connected"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"
 import { FetchHttpClient, type HttpClient } from "effect/http"
 import { ServiceType, type NotificationService, createUniqueUuid, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type MessageConnectorTarget, type NotificationInput, type Plugin, type SendHandlerOutcome } from "@elizaos/core"
 import { ModuleRefused, showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
-import type { SlackMessageView } from "@elizaos/plugin-slack-client"
+import { slackDraftDeepLink, type SlackMessageView } from "@elizaos/plugin-slack-client"
+import { slackConversationShade, slackDraftShade } from "../../gen/slack__activity.effect.vibe"
 import { slackUserAccounts, type SlackAccount, type SlackAccountChange } from "./accounts.vibe"
-import { slackActivity } from "./activity.vibe"
+import { slackActivity, slackNoticeBody } from "./activity.vibe"
 import { slackAccessProvider, slackActions, slackContext } from "./agent.vibe"
-import { slackDrafts } from "./drafts.vibe"
+import { slackDrafts, slackMessageTooLong } from "./drafts.vibe"
 import { slackUserRoutes } from "./routes.vibe"
 import { slackTsMicros } from "./web.vibe"
 import { slackWorkspaces } from "./workspace.vibe"
 
 export const slackActivityStream = "slack.activity"
+const noticeWaits = 60
 
 export interface SlackModuleOptions {
   readonly api?: string
@@ -19,6 +21,7 @@ export interface SlackModuleOptions {
   readonly every?: Duration.Input
   readonly http?: Layer.Layer<HttpClient.HttpClient>
   readonly services?: Plugin["services"]
+  readonly signInRedirects?: ReadonlyMap<string, string>
 }
 
 function settingOf(runtime: IAgentRuntime, key: string): string | undefined {
@@ -27,12 +30,13 @@ function settingOf(runtime: IAgentRuntime, key: string): string | undefined {
 }
 
 export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory<never> {
+  const signInRedirects = new Map(options.signInRedirects)
   return effect (context) => {
     const runtime = context.runtime
     const web = { api: options.api ?? "https://slack.com/api/", authorize: options.authorize ?? "https://slack.com/oauth/v2/authorize", http: options.http ?? FetchHttpClient.layer }
     let react: (change: SlackAccountChange) => void!! = () => Effect.void
     const accounts = slackUserAccounts({
-      web, file: `${context.stateDirectory}/slack/accounts.json`, ...(context.storageKey === undefined ? {} : { sealing: context.storageKey }),
+      web, signInRedirects, file: `${context.stateDirectory}/slack/accounts.json`, ...(context.storageKey === undefined ? {} : { sealing: context.storageKey }),
       settings: () => ({
         clientId: settingOf(runtime, "SLACK_CLIENT_ID"), registrationUrl: settingOf(runtime, "SLACK_REGISTRATION_URL"), redirectUri: settingOf(runtime, "SLACK_REDIRECT_URI"),
         brokerUrl: settingOf(runtime, "SLACK_OAUTH_BROKER_URL"), eventsUrl: settingOf(runtime, "SLACK_EVENTS_URL"),
@@ -41,12 +45,43 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
     }) catch effect (failure) => { throw new ModuleRefused({ module: "@elizaos/plugin-slack", reason: failure.message }) }
     const workspaces = slackWorkspaces(web, accounts)
     const publish = (stream: string, payload: unknown) => sync(() => context.publishEvent?.(stream, payload))
+    const notices = () => runtime.getService<NotificationService>(ServiceType.NOTIFICATION)
     const notify = (input: NotificationInput) => effect {
-      const service = runtime.getService<NotificationService>(ServiceType.NOTIFICATION)
+      const service = notices()
       if (service !== null) tryPromise(() => service.notify(input)) catch () => undefined
     }
-    const activity = slackActivity({ web, accounts, workspaces, every: options.every ?? "20 seconds", notify, publish: (event) => publish(slackActivityStream, event) })
-    const drafts = slackDrafts(workspaces, (draft) => activity.record({ kind: "draft", accountId: draft.accountId, channel: draft.channel }))
+    const withdraw = (groupKey: string) => effect {
+      const service = notices()
+      if (service !== null) tryPromise(() => service.markReadByGroupKey(groupKey)) catch () => undefined
+    }
+    const activity = slackActivity({ web, accounts, workspaces, every: options.every ?? "20 seconds", notify, withdraw, publish: (event) => publish(slackActivityStream, event) })
+    const draftNotices = (accountId: string) => `slack:${accountId}:drafts`
+    const draftShown = new Map<string, string>()
+    const shadeDrafts = (accountId: string) => effect {
+      const newest = (try drafts.list()).find((draft) => draft.accountId === accountId && draft.phase === "open")
+      const shown = draftShown.get(accountId)
+      const shade = slackDraftShade(newest !== undefined, shown !== undefined, newest !== undefined && newest.id === shown)
+      if (shade === "SlackShadeShows" && newest !== undefined) {
+        draftShown.set(accountId, newest.id)
+        try notify({
+          title: `Slack message to ${newest.destination} waits for your review`, body: slackNoticeBody(newest.text), category: "message", priority: "normal", source: "slack",
+          groupKey: draftNotices(accountId), deepLink: slackDraftDeepLink(newest.id), data: { accountId, draftId: newest.id, revision: newest.revision },
+        })
+      } else if (shade === "SlackShadeWithdraws") {
+        draftShown.delete(accountId)
+        try withdraw(draftNotices(accountId))
+      }
+    }
+    const drafts = slackDrafts(workspaces, (draft) => effect {
+      try activity.record({ kind: "draft", accountId: draft.accountId, channel: draft.channel })
+      try shadeDrafts(draft.accountId)
+    })
+    const withdrawWhere = (wanted: (groupKey: string) => boolean) => effect {
+      const service = notices()
+      if (service === null) return
+      const groups = new Set(service.list({ unreadOnly: true }).flatMap((notice) => notice.groupKey !== undefined && wanted(notice.groupKey) ? [notice.groupKey] : []))
+      for (const groupKey of groups) try withdraw(groupKey)
+    }
 
     const memoryOf = (account: SlackAccount, channel: string, message: Pick<SlackMessageView, "ts" | "user" | "userName" | "text" | "threadTs">): Memory => ({
       id: createUniqueUuid(runtime, `slack:${account.teamId}:${account.userId}:message:${channel}:${message.ts}`),
@@ -67,13 +102,10 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       sendHandler: (_runtime, target, content): Promise<SendHandlerOutcome> => runPromise(effect {
         const text = content.text?.trim() ?? ""
         if (target.channelId === undefined || text === "") return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a conversation and text." }
+        if (slackMessageTooLong(text)) return { kind: "not_delivered", code: "SLACK_MESSAGE_TOO_LONG", message: "Slack messages over 40,000 characters cannot be posted." }
         const shown = workspaces.info(account.accountId, target.channelId) catch () => undefined
         const destination = shown === undefined ? target.channelId : shown.kind === "channel" || shown.kind === "private" ? `#${shown.title}` : shown.title
         const draft = try drafts.create({ accountId: account.accountId, teamName: account.teamName, channel: target.channelId, destination, text, ...(target.threadId === undefined ? {} : { threadTs: target.threadId }) })
-        try notify({
-          title: `Slack message to ${destination} waits for your review`, body: text, category: "message", priority: "normal", source: "slack",
-          groupKey: `slack:${account.accountId}:drafts`, deepLink: `/slack/drafts/${draft.id}`, data: { accountId: account.accountId, draftId: draft.id, revision: draft.revision },
-        })
         return { kind: "not_delivered", code: "SLACK_AWAITING_OWNER_REVIEW", message: `Not posted: the owner reviews Slack draft ${draft.id} before it is sent.` }
       }),
       listRooms: () => runPromise(Effect.map(workspaces.recent(account.accountId, 200), (found) => found.map((conversation): MessageConnectorTarget => ({
@@ -116,6 +148,11 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       }
       Effect.try(() => runtime.unregisterMessageConnector("slack", change.account.accountId)) catch () => undefined
       try activity.stop(change.account.accountId)
+      if (slackConversationShade({ tag: "SlackWorkspaceSignedOut" }) === "SlackShadeWithdraws") {
+        draftShown.delete(change.account.accountId)
+        const workspace = `slack:${change.account.accountId}:`
+        try withdrawWhere((groupKey) => groupKey.startsWith(workspace) && groupKey !== `${workspace}account`)
+      }
       if (change.kind === "ended") try notify({
         title: `Slack signed out of ${change.account.teamName}`, body: "Slack ended this sign-in. Sign in to Slack again on the device to keep reading and sending.",
         category: "system", priority: "normal", source: "slack", groupKey: `slack:${change.account.accountId}:account`, data: { accountId: change.account.accountId, code: change.code },
@@ -123,6 +160,13 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
     }
 
     for (const account of try accounts.list()) try react({ kind: "connected", account })
+    const withdrawStaleDrafts = effect {
+      for (let tries = 0; tries < noticeWaits && notices() === null; tries++) try sleep("1 second")
+      try withdrawWhere((groupKey) => {
+        const workspace = /^slack:([^:]+):drafts$/.exec(groupKey)?.[1]
+        return workspace !== undefined && !draftShown.has(workspace)
+      })
+    }
 
     const ports = { accounts, workspaces, drafts }
     const actions = slackActions(ports)
@@ -133,7 +177,10 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
         name: "@elizaos/plugin-slack",
         description: "The owner's own Slack accounts, one per workspace: conversations, unread counts, activity notices, and sends the owner approves; plus the bot installation",
         contexts: ["slack"],
-        init: async (_config, initialized) => { initialized.contexts.tryRegister(slackContext) },
+        init: async (_config, initialized) => {
+          initialized.contexts.tryRegister(slackContext)
+          runFork(withdrawStaleDrafts)
+        },
         services: options.services ?? [],
         actions,
         providers: [slackAccessProvider(ports)],

@@ -1,0 +1,23 @@
+// spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/site.md, "Story: Clear a site's data"; spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"
+export * as BrowserTabs from "../../gen/browser__screen.effect.vibe"
+export * as BrowserPage from "../../gen/browser__screen__address.effect.vibe"
+export * as BrowserLibrary from "../../gen/browser__screen__library.effect.vibe"
+export * as BrowserSite from "../../gen/browser__screen__site.effect.vibe"
+export * as BrowserShare from "../../gen/browser__screen__share.effect.vibe"
+export * as BrowserReader from "../../gen/browser__screen__reading.effect.vibe"
+export type { Kind as BrowserTabKind } from "../../gen/browser__screen__shared.ts"
+
+module renderer {
+  export async function loadBrowserScreenHooks() {
+    const [tabs, page, library, reader, share] = await Promise.all([
+      import("../../gen/browser__screen.react.ts"),
+      import("../../gen/browser__screen__address.react.ts"),
+      import("../../gen/browser__screen__library.react.ts"),
+      import("../../gen/browser__screen__reading.react.ts"),
+      import("../../gen/browser__screen__share.react.ts"),
+    ])
+    return { useBrowserTabs: tabs.useMachine, useBrowserPage: page.useMachine, useBrowserLibrary: library.useMachine, useBrowserReader: reader.useMachine, useBrowserShare: share.useMachine }
+  }
+}
+import { loadBrowserScreenHooks } from renderer
+export { loadBrowserScreenHooks }

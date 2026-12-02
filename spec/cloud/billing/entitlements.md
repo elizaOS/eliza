@@ -31,7 +31,11 @@ every metered call from its own policy.
 An Active, Dunning, PastDue or Unpaid subscription gives the organization
 its plan, whatever grants it holds. Its plan ends at the period end while
 Active and at the dunning end while Dunning; a lapsed subscription has no
-known end until the provider reports one.
+known end until the provider reports one. `inferenceFundingEnd` returns the
+earliest of credential expiry, any applicable plan deadline, and the next
+future boundary of an open allowance period. An upcoming period contributes
+its start, and an open period already under way contributes its future end.
+A plan end at or before the current time contributes a deadline one minute ahead.
 
 ```quint
 import types.* from "../shared/types"

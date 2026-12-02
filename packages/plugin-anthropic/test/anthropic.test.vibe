@@ -4,6 +4,7 @@ import {
   EventType,
   MAX_WELL_FORMED_VISITS,
   ModelType,
+  MODEL_USAGE_RESULT,
   isAuthError,
   isInsufficientCreditsError,
   isModelProviderFallbackError,
@@ -29,7 +30,58 @@ import {
 
 module node {
   import { once } from "node:events"
+  import { mkdtemp, rm, writeFile } from "node:fs/promises"
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { tmpdir } from "node:os"
+  import { delimiter, join } from "node:path"
+
+  export async function withClaudeFixture(run: () => Promise<void>): Promise<void> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-claude-stream-"))
+    const keys = ["PATH", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
+    const saved = new Map(keys.map((key) => [key, process.env[key]]))
+    try {
+      await writeFile(join(directory, "claude"), String.raw`#!/usr/bin/env node
+const run = async () => {
+  const prompt = process.argv.at(-1)
+  const cap = prompt === "whole completion" ? "37" : "90000"
+  if (process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS !== cap) process.exit(8)
+  const write = (record) => new Promise((resolve) => process.stdout.write(JSON.stringify(record) + "\n", resolve))
+  if (prompt === "whole completion") {
+    await write({ type: "result", subtype: "success", result: "whole reply", stop_reason: "end_turn" })
+    return
+  }
+  const event = (payload) => write({ type: "stream_event", event: payload })
+  const delta = (text) => event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })
+  if (prompt === "oversized event") {
+    await delta("x".repeat(1_048_576))
+    return
+  }
+  if (prompt === "oversized terminal") {
+    await delta("visible reply")
+    await event({ type: "message_stop" })
+    await write({ type: "result", subtype: "success", result: "x".repeat(8 * 1024 * 1024), stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 5 } } })
+    return
+  }
+  const part = ("X" + " ".repeat(128) + "\n").repeat(256)
+  for (let index = 0; index < 96; index += 1) await delta(part)
+  const text = part.repeat(96)
+  await event({ type: "message_stop" })
+  await write({ type: "assistant", message: { content: [{ type: "text", text }] } })
+  await write({ type: "result", subtype: "success", result: text, stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 84000 } } })
+}
+void run()
+`, { mode: 0o755 })
+      for (const key of keys) delete process.env[key]
+      process.env.PATH = directory + delimiter + (saved.get("PATH") ?? "")
+      await run()
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
 
   export interface CapturedRequest {
     readonly method: string
@@ -102,7 +154,7 @@ module node {
     }
   }
 }
-import { startAnthropicServer } from node
+import { startAnthropicServer, withClaudeFixture } from node
 
 const LONE_SURROGATE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/
 
@@ -142,6 +194,30 @@ function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: u
   if (validate) obj.validate = validate
   return obj
 }
+
+it('Return only complete reported Anthropic workflow usage from the same response (spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {
+  let complete = true
+  const server = await startAnthropicServer((_captured, _req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      content: [{ type: "text", text: "Done." }], stop_reason: "end_turn",
+      usage: complete ? { input_tokens: 7, output_tokens: 11, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 } : undefined,
+    }))
+  })
+  try {
+    const runtime = makeRuntime(server.baseUrl)
+    const ordinary = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37 })
+    const counted = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    complete = false
+    const missing = await handleTextLarge(runtime, { prompt: "Read.", maxTokens: 37, [MODEL_USAGE_RESULT]: true }) as unknown as GenerateTextResult
+    assert.deepStrictEqual([ordinary, counted.text, counted.usage, missing.text, missing.usage, server.requests.length], [
+      "Done.", "Done.", { promptTokens: 15, completionTokens: 11, totalTokens: 26, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 },
+      "Done.", undefined, 3,
+    ])
+  } finally {
+    await server.close()
+  }
+})
 
 describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
   it('emits ephemeral cache_control on system block and final tool entry, emits MODEL_USED, and returns cache token usage (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports")', async () => {
@@ -269,6 +345,25 @@ describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index
 })
 
 describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive")', () => {
+  it('Completes a long CLI stream before reading its duplicated text and terminal usage (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
+    await withClaudeFixture(async () => {
+      const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
+      assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", maxTokens: 37 }), "whole reply")
+      const stream = (await handleTextSmall(runtime, { prompt: "long completion", stream: true, maxTokens: 90_000 })) as TextStreamResult
+      const text = await stream.text
+      const usage = await stream.usage
+      assert.isTrue(text === ("X" + " ".repeat(128) + "\n").repeat(256 * 96))
+      assert.deepStrictEqual([await stream.finishReason, usage?.promptTokens, usage?.completionTokens], ["end_turn", 12, 84_000])
+      const oversized = handleTextSmall(runtime, { prompt: "oversized event", stream: true, maxTokens: 90_000 })
+        .then((reply) => (reply as TextStreamResult).text)
+      const refusal = await oversized.then(() => undefined, (error: unknown) => error)
+      assert.instanceOf(refusal, Error)
+      const terminal = await handleTextSmall(runtime, { prompt: "oversized terminal", stream: true, maxTokens: 90_000 }) as TextStreamResult
+      const refused = await Promise.allSettled([terminal.text, terminal.usage, terminal.finishReason])
+      assert.deepEqual(refused.map((part) => part.status), ["rejected", "rejected", "rejected"])
+    })
+  }, 30_000)
+
   it('resolves model tiers, enforces output caps, applies adaptive and CoT thinking, and enforces sampling mutual exclusion (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Temperature and nucleus sampling are mutually exclusive")', async () => {
     const server = await startAnthropicServer((captured, _req, res) => {
       const thinking = captured.json?.thinking as { type?: string; budget_tokens?: number } | undefined
