@@ -235,6 +235,17 @@ pure val eval_witness_sometimesNotesAreChosen = (
   ("listChoices", T::SelectedNotes), ("choicesListed", 1, true),
   ("addStep", T::SelectedNotes, 0, 0, 1, T::FixedDates, 1)
 )
+
+pure val eval_witness_sometimesCalendarsAreLimited = (
+  ("ownerChanged", 1),
+  ("openBuilder", 0, 0, false),
+  ("offerRead", 1, true, true, true, true, true, true, List(), 0, S::daily(0)),
+  "askCalendarAccess",
+  ("calendarAccess", P::Limited),
+  ("listChoices", T::CalendarRange),
+  ("choicesListed", 1, true),
+)
+
 ```
 
 ## Story: Choose when a workflow runs
