@@ -2,6 +2,7 @@
 module node {
   import { processOwnerUid } from "../host/process-owner.vibe"
   import { Effect, Schema, type Redacted } from "effect"
+  import { execFile } from "node:child_process"
   import { once, type EventEmitter } from "node:events"
   import { chmod, lstat, rename, unlink } from "node:fs/promises"
   import { connect, createServer, type Socket } from "node:net"
@@ -374,7 +375,20 @@ module node {
 
   type SocketProbe = "answered" | "refused" | "unproven"
 
-  function probeSocket(path: string): Promise<SocketProbe> {
+  function darwinSocketHeld(boundPath: string): Promise<boolean> {
+    if (process.platform !== "darwin") return Promise.resolve(false)
+    return new Promise((resolve) => {
+      execFile("lsof", ["-F", "p", "--", boundPath], { encoding: "utf8", timeout: 1_000 }, (failure, stdout) => {
+        if (failure === null) {
+          resolve(stdout.trim().length > 0)
+          return
+        }
+        resolve(failure.code === 1 && stdout.trim().length === 0 ? false : true)
+      })
+    })
+  }
+
+  function probeSocket(path: string, boundPath = path): Promise<SocketProbe> {
     return new Promise((resolve) => {
       const probe = connect(path)
       const settle = (outcome: SocketProbe) => {
@@ -382,7 +396,13 @@ module node {
         resolve(outcome)
       }
       probe.once("connect", () => settle("answered"))
-      probe.once("error", (failure: Error) => settle((failure as NodeJS.ErrnoException).code === "ECONNREFUSED" ? "refused" : "unproven"))
+      probe.once("error", (failure: Error) => {
+        if ((failure as NodeJS.ErrnoException).code !== "ECONNREFUSED") {
+          settle("unproven")
+          return
+        }
+        void darwinSocketHeld(boundPath).then((held) => settle(held ? "unproven" : "refused"))
+      })
       AbortSignal.timeout(1_000).addEventListener("abort", () => settle("unproven"), { once: true })
     })
   }
@@ -394,7 +414,7 @@ module node {
     const claim = `${path}.stale-${process.pid}`
     const claimed = await rename(path, claim).then(() => true, () => false)
     if (!claimed) return
-    if (await probeSocket(claim) === "refused") {
+    if (await probeSocket(claim, path) === "refused") {
       await unlink(claim).catch(() => undefined)
     } else {
       await rename(claim, path).catch(() => undefined)
