@@ -20,6 +20,8 @@ module native {
     saved: BrowserSavedState
     bookmarks: string[]
     failSaves: number
+    saveAck?: Promise<void>
+    legacySession?: boolean
     questions: string[]
     emit: (event: string, raw: unknown) => void
   }
@@ -74,14 +76,18 @@ module native {
         return { urls: [...native.bookmarks] }
       },
       async browsingState() { note("browsingState", undefined); return native.saved },
-      async saveBrowsingState(options: { session: string; history: string[]; tabs: { id: string; url: string; title: string }[]; cur: string }) {
+      async saveBrowsingState(options: { session: string } & BrowserSavedState) {
         note("saveBrowsingState", options)
         if (native.failSaves > 0) {
           native.failSaves -= 1
           throw new Error("disk full")
         }
-        const kept = { history: options.history, tabs: options.tabs, cur: options.cur }
+        const kept = {
+          history: options.history, tabs: options.tabs, cur: options.cur,
+          ...(native.legacySession || options.normalTabsV1 === undefined ? {} : { normalTabsV1: options.normalTabsV1 }),
+        }
         native.saved = kept
+        if (native.saveAck !== undefined) await native.saveAck
         return kept
       },
       async clearBrowsingData(options: unknown) { note("clearBrowsingData", options); return { closed: [] } },
@@ -235,6 +241,7 @@ const presented = (device: Device) => {
 
 it.live(`Go where I typed, keep my tabs through a restart, and let the agent open the page I approved (spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "What was typed is classified by the device's address rule, assuming HTTPS where no scheme is typed"; spec/browser/screen/address.md, "Text that is too long to be an address is refused, never searched nor opened"; spec/browser/screen/address.md, "A query with a colon in it is still a query"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time")`, effect () => {
   const device = deviceOf()
+  device.legacySession = true
   device.failSaves = 1
   provide KeyValueStore.layerMemory {
   provide running(device) {
@@ -316,6 +323,57 @@ it.live(`Adopt a web Browser session, load the selected page and keep the next p
       const reopened = try until((s) => s.hydrated && s.open.length === 2)
       const page = try framedPage(reopened.selected, next)
       try checked([reopened.privates, page.secure, browserTabId(reopened.selected), device.asked], [[], false, savedSelection, []])
+    }
+  }
+}, 20_000)
+
+it.live(`Restore the exact normal tabs when a native save reached storage before the renderer stopped (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute")`, effect () => {
+  const device = deviceOf()
+  const first = "https://example.com/first"
+  const second = "https://example.org/second"
+  const held = Promise.withResolvers<void>()
+  const closing = Promise.withResolvers<void>()
+  provide KeyValueStore.layerMemory {
+    const [originalTab, currentTab, blankTab] = try effect {
+      provide running(device) {
+        const originalTab = (try until((s) => s.hydrated)).selected
+        try shown(originalTab, first)
+        try eventually(() => device.saved.tabs.some((row) => row.url === first))
+        try until((s) => !s.stale && !s.writing && s.kept.includes(originalTab))
+        const prior = device.saved
+        device.failSaves = 1
+        const tabs = try BrowserTabs.Machine
+        const currentTab = (try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))).state.selected
+        try shown(currentTab, second)
+        const blankTab = (try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))).state.selected
+        try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
+        try Effect.orDie(tabs.send({ type: "pick", tab: currentTab }))
+        try until((s) => s.failures === 1 && !s.writing)
+        try checked(device.saved, prior)
+        device.saveAck = held.promise
+        try eventually(() => device.saved.tabs.some((row) => row.url === second))
+        const pending = try tabs.get()
+        try checked([pending.writing, pending.kept.includes(currentTab), device.saved.cur, device.saved.normalTabsV1?.members],
+          [true, false, browserTabId(currentTab), [originalTab, currentTab, blankTab]])
+        return [originalTab, currentTab, blankTab] as const
+      }
+    }
+    try sync(() => { delete device.saveAck; held.resolve() })
+    const beforeRestart = navigated(device).length
+    provide running(device) {
+      const resumed = try until((s) => s.hydrated)
+      try reached((try (try BrowserPages).of(resumed.selected)).changes, ({ phase }) => phase === "Shown")
+      const blank = try (try (try BrowserPages).of(blankTab)).get()
+      try checked([resumed.open, resumed.privates, navigated(device).slice(beforeRestart), blank.phase], [[originalTab, currentTab, blankTab], [], [second], "Blank"])
+      try until((s) => !s.stale && !s.writing)
+      device.saveAck = closing.promise
+      try Effect.orDie((try BrowserTabs.Machine).send({ type: "closeTab", tab: originalTab, instead: currentTab }))
+      try eventually(() => device.saved.tabs.length === 1 && device.saved.tabs[0]?.url === second)
+    }
+    try sync(() => { delete device.saveAck; closing.resolve() })
+    provide running(device) {
+      const resumed = try until((s) => s.hydrated)
+      try checked([resumed.open, resumed.selected, resumed.privates], [[currentTab, blankTab], currentTab, []])
     }
   }
 }, 20_000)

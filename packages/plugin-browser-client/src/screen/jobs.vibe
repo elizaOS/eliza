@@ -7,6 +7,7 @@ import * as Page from "../../gen/browser__screen__address.effect.vibe"
 import type { Effect as PageOut, Event as PageEvent, Page as PageState, Way } from "../../gen/browser__screen__address.effect.vibe"
 import * as Share from "../../gen/browser__screen__share.effect.vibe"
 import type { Event as ShareEvent } from "../../gen/browser__screen__share.effect.vibe"
+import { validNormalTabs } from "../../gen/os__browser__tabHost__storage.effect.vibe"
 import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, type PagePlace, type PageStage, type ViewIntentDetail, hosted } from "./host.vibe"
 import { type BrowserDue, type BrowserJob, answer, contained, run, secure } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
@@ -37,6 +38,9 @@ export { messageHref, parseViewIntentDetail }
 export const browserTabId = (tab: number): string => `tab${tab}`
 export const browserTabNumber = (id: string): number => (/^tab(\d+)$/.test(id) ? Number(id.slice(3)) : 0)
 const failedRestore = (ticket: number): TabsEvent => ({ type: "restored", ticket, ok: false, shown: 0, incoming: [] })
+const nativeTabMembership = Schema.decodeUnknownOption(Schema.Struct({
+  members: Schema.mutable(Schema.Array(Schema.Int)), chosen: Schema.Int, issued: Schema.Int,
+}))
 
 export function factsOf(typed: string): AddressFacts {
   return addressFacts(typed, "DefaultHttps")
@@ -95,7 +99,7 @@ effect function made(tab: number, kind: Kind): void!!(BrowserTabHost | Tabs.Mach
   if (!ok) try tellTabs({ type: "nativeLost", tab })
 }
 
-// spec/browser/screen/index.md, "A launch reads the saved session, and may ask again after a failed read"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"
+// spec/browser/screen/index.md, "A launch reads the saved session, and may ask again after a failed read"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "A native save that reached the store restores its exact normal tabs even without the screen receiving its answer"
 effect function restoredFrom(ticket: number): TabsEvent!!(BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine) {
   return effect {
     const host = try BrowserTabHost
@@ -103,17 +107,22 @@ effect function restoredFrom(ticket: number): TabsEvent!!(BrowserTabHost | Brows
     const s = try (try Tabs.Machine).get()
     const pages = try BrowserPages
     const adopting = host.web !== undefined && s.kept.length === 0
+    const hasMembership = host.web === undefined && saved.normalTabsV1 !== undefined
+    const membership = hasMembership ? Option.getOrUndefined(nativeTabMembership(saved.normalTabsV1)) : undefined
+    if (hasMembership && (membership === undefined || !validNormalTabs(membership) || new Set(membership.members).size !== membership.members.length)) return failedRestore(ticket)
     const back = restoreBrowsing(saved, { visits: (try pages.history()).map((row) => row.url) }, s.untouched || host.web !== undefined)
     const rows = back.restored.map((row, index) => ({ ...row, tab: adopting ? s.issued + index + 1 : browserTabNumber(row.id) }))
+    if (membership !== undefined && rows.some(({ id, tab }) => !membership.members.includes(tab) || id !== browserTabId(tab))) return failedRestore(ticket)
     const incoming = adopting ? rows.map((row) => row.tab) : []
     const cur = rows.find((row) => row.id === back.cur)?.tab ?? 0
     const shown = adopting ? cur : s.kept.includes(cur) ? cur : (s.kept[0] ?? 0)
-    if (!Tabs.canRestored(s, ticket, true, shown, incoming)) return failedRestore(ticket)
-    const restored: TabsEvent = { type: "restored", ticket, ok: true, shown, incoming }
-    if (!Tabs.restored(s, ticket, true, shown, incoming).hydrated) return restored
+    const restored: TabsEvent = membership === undefined ? { type: "restored", ticket, ok: true, shown, incoming }
+      : { type: "restoreCommitted", ticket, committed: membership }
+    if (!Tabs.enabled(s, restored)) return failedRestore(ticket)
+    if (!Tabs.step(s, restored).state.hydrated) return restored
     try pages.keepVisits(back.visits, back.visitTimes, new Map(rows.map(({ title, url }) => [url, title])))
     for (const { tab, url, title } of rows) {
-      if (adopting || s.kept.includes(tab)) {
+      if (adopting || (membership?.members ?? s.kept).includes(tab)) {
         try pages.aim(tab, url)
         try sync(() => host.web?.restore(browserTabId(tab), url, title))
       }
@@ -132,12 +141,16 @@ effect function written(write: number): TabsEvent!!(BrowserTabHost | BrowserWebS
     const history = (try pages.history()).filter((row) => !edit?.stamps.has(row.stamp))
     const visits = history.map((row) => row.url)
     const visitTimes = Object.fromEntries(history.flatMap(({ url, at }) => at === undefined ? [] : [[url, at]]))
+    const normalTabsV1 = host.web === undefined ? Tabs.nativeTabsOfWrite(s, s.carried[0] ?? 0) : undefined
+    const tabs = normalTabsV1 === undefined ? s.open.map((tab) => ({ id: browserTabId(tab), priv: s.privates.includes(tab) }))
+      : normalTabsV1.members.map((tab) => ({ id: browserTabId(tab) }))
+    const cur = browserTabId(normalTabsV1?.chosen ?? s.selected)
     const snapshot = browsingSnapshot(
-      { tabs: s.open.map((tab) => ({ id: browserTabId(tab), priv: s.privates.includes(tab) })), visits, visitTimes, cur: browserTabId(s.selected) },
+      { tabs, visits, visitTimes, cur },
       (id) => host.web === undefined ? host.session.info(id) : host.web.info(id),
     )
-    if (host.web === undefined) try hosted("saveBrowsingState", (plugin, session) => plugin.saveBrowsingState({ session, ...snapshot }))
-    else try (try BrowserWebStore).saveBrowsing(snapshot)
+    if (normalTabsV1 === undefined) try (try BrowserWebStore).saveBrowsing(snapshot)
+    else try hosted("saveBrowsingState", (plugin, session) => plugin.saveBrowsingState({ session, ...snapshot, normalTabsV1 }))
   })
   if (edit !== undefined) try pages.finishHistory(edit, result)
   return { type: "saved", ticket: write, ok: result, now: 0 }

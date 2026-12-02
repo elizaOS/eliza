@@ -957,6 +957,15 @@ public abstract class BrowserTabHostPlugin extends Plugin {
    org.json.JSONObject state=new org.json.JSONObject();
    state.put("history",call.getArray("history",new JSArray()));state.put("tabs",call.getArray("tabs",new JSArray()));state.put("cur",call.getString("cur",""));
    JSObject visitTimes=call.getObject("visitTimes");if(visitTimes!=null)state.put("visitTimes",visitTimes);
+   if(call.getData().has("normalTabsV1")){
+    org.json.JSONObject membership=call.getData().getJSONObject("normalTabsV1");
+    org.json.JSONArray members=membership.getJSONArray("members");
+    for(int i=0;i<members.length();i++){
+     Tab tab=tabs.get("tab"+members.getLong(i));
+     if(tab!=null&&tab.priv)throw new IllegalArgumentException("Private Browser tab in saved membership");
+    }
+    state.put("normalTabsV1",membership);
+   }
    call.resolve(JSObject.fromJSONObject(sessionStore.write(state)));
   }catch(Exception unavailable){call.reject("Tabs and history could not be saved.");}
  }); }

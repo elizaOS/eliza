@@ -88,6 +88,7 @@ export interface BrowserSavedState {
   readonly tabs: { id: string; url: string; title: string }[];
   readonly cur: string;
   readonly visitTimes?: Readonly<Record<string, number>>;
+  readonly normalTabsV1?: { readonly members: readonly number[]; readonly chosen: number; readonly issued: number };
 }
 
 export interface BrowserBookmarkList {

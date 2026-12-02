@@ -239,6 +239,40 @@ lemma restored_ensures(s: Browser, ticket: int, ok: bool, shown: int, incoming: 
   }
 }
 
+lemma restoreCommitted_ensures(s: Browser, ticket: int, committed: os__browser__tabHost__storage_NormalTabs)
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysTabsAreBounded(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysEveryNativeTabHasAnOwner(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysTabNumbersAreNeverReused(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysAnUntouchedLaunchIsBare(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysAPrivateTabIsNeverSaved(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysWritesWaitForTheRead(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysAFailedSaveWaits(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysTheSavedSessionFits(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysClearingWaitsForTheWriter(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> alwaysTheAgentDrivesAnOpenNormalTab(restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepANumberNeverGoesBack(s, "restoreCommitted", restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepNoNativeTabIsLeftBehind(s, "restoreCommitted", restoreCommitted(s, ticket, committed), []))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepARefusedPopupIsClosed(s, "restoreCommitted", restoreCommitted(s, ticket, committed), []))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepARestartEndsPrivateTabs(s, "restoreCommitted", restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepTabsWaitForTheSavedSession(s, "restoreCommitted", restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepAnUnreadSessionIsNeverOverwritten(s, "restoreCommitted", restoreCommitted(s, ticket, committed)))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepOneWriteAtATime(s, "restoreCommitted", restoreCommitted(s, ticket, committed), []))
+  ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepTheAgentNeverTakesTheOwnersPlace(s, "restoreCommitted", restoreCommitted(s, ticket, committed), []))
+{
+  if inv(s) && canRestoreCommitted(s, ticket, committed) {
+    var after := restoreCommitted(s, ticket, committed);
+    if !s.untouched && |s.open| + |committed.members| <= maxTabs {
+      Members((set_x: int) => !((set_x in s.open)), committed.members);
+      assert after.issued >= s.issued && after.issued >= committed.issued;
+      forall tab | tab in after.open
+        ensures tab <= after.issued
+      {
+        assert tab in s.open || tab in committed.members;
+      }
+    }
+  }
+}
+
 lemma save_ensures(s: Browser, now: int)
   ensures (inv(s) ==> canSave(s, now) ==> alwaysTabsAreBounded(save(s, now).state))
   ensures (inv(s) ==> canSave(s, now) ==> alwaysEveryNativeTabHasAnOwner(save(s, now).state))

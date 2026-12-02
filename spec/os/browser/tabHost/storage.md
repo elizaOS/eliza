@@ -125,6 +125,26 @@ pure def lawSnapshotOffersAtMostEightNormalTabs(rows: List[SavedTab], row: Saved
     (row.privateTab implies offerCandidate(rows, row) == rows)
 ```
 
+### A native save can carry the exact normal tab membership in the same record
+
+The version-one membership records the normal tab numbers, their selection,
+and the last issued number. A normal tab without an address has a number in
+the membership and no address row. A private tab contributes no member,
+address row, or selection. Decode the membership and its address rows before
+sealing them together. An older record without membership is still readable.
+
+```quint
+type NormalTabs = { members: Set[int], chosen: int, issued: int }
+pure val membershipValues = Set({ members: Set(), chosen: 0, issued: 0 }, { members: Set(2, 3), chosen: 3, issued: 4 })
+pure def validNormalTabs(membership: NormalTabs): bool =
+  membership.issued >= 0 and membership.issued < 9007199254740991 and membership.members.size() <= maxSavedTabs
+    and membership.members.forall(tab => tab > 0 and tab <= membership.issued)
+    and (if (membership.members.size() == 0) membership.chosen == 0 else membership.members.contains(membership.chosen))
+
+pure def lawNormalTabSelectionIsAMember(membership: NormalTabs): bool =
+  validNormalTabs(membership) and membership.chosen != 0 implies membership.members.contains(membership.chosen)
+```
+
 ### Only the bridge session that first used the store may use it
 
 Every call names the native bridge's session; the first call binds it and
