@@ -611,8 +611,11 @@ package imports no other package for it and publishes it with its `gen/`:
   spec declares and for `Event`, typed by the generated type: what the
   parsers accept of a value of that type, to decode, encode or generate one
   without restating it. A state must also satisfy every `always` rule, which
-  only `decodeState` checks. The package's tests run a generated property
-  test of each ([CONTRIBUTING.md](CONTRIBUTING.md#which-test-for-what)).
+  only `decodeState` checks. The tests of the package whose area the spec is
+  run a generated property test of each, its owner's or the root's for a
+  spec of no owner; another package's copy of the adapter, as the root's of
+  an owner's, is not tested again
+  ([CONTRIBUTING.md](CONTRIBUTING.md#which-test-for-what)).
 
 ### Conformance
 

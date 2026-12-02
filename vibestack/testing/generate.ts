@@ -4,7 +4,8 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
+import { loadConfig } from "../config.ts";
+import { areaDirs, dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
 import type * as PropertiesModule from "./properties.ts";
 
 export const VERSION = 1;
@@ -28,9 +29,35 @@ function resolveTestingSpecifier(root: string): string | undefined {
   }
 }
 
-function generationFingerprint(root: string, testingPackage: string | undefined, testingEntry: string): { hash?: string; hasVibe: boolean } {
+/**
+ * The spec tree a package's gen/ is generated from: its own, or else the nearest above it in its workspace or
+ * repository, whose generation mirrors into it the modules of the areas it owns (units.ts, `mirrorGen`).
+ */
+function specTree(dir: string): string | undefined {
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, loadConfig(at).spec.dir))) return at;
+    if (["pnpm-workspace.yaml", ".git"].some((f) => fs.existsSync(path.join(at, f))) || at === path.dirname(at)) return undefined;
+  }
+}
+
+/**
+ * Whether the package in `root` tests the adapter generated from `source`: the package its spec's area belongs to does,
+ * as its owner or a companion (util.ts, `areaDirs`), and the spec tree's root tests those of no owner. A copy in any
+ * other gen/, as the root's of each owner's area, is that package's to test.
+ */
+function ownsAdapter(root: string): (source: string) => boolean {
+  const tree = specTree(root);
+  if (!tree) return () => true;
+  const at = posix(path.relative(tree, root));
+  return (source) => {
+    const dirs = areaDirs(tree, source);
+    return (dirs.length ? dirs : [""]).includes(at);
+  };
+}
+
+function generationFingerprint(root: string, testingPackage: string | undefined, testingEntry: string, adapters: readonly string[]): { hash?: string; hasVibe: boolean } {
   const hash = createHash("sha256").update(JSON.stringify([
-    "gen-tests-v2", VERSION, process.versions.node, testingPackage ?? testingEntry,
+    "gen-tests-v2", VERSION, process.versions.node, testingPackage ?? testingEntry, adapters,
   ]));
   let hasVibe = false;
   let linkFound = false;
@@ -111,10 +138,14 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   const manifestFile = path.join(out, "manifest.json");
   const glob = (pattern: string) => fs.globSync(pattern, { cwd: root }).map(posix).filter((file) => !isFixture(file)).sort();
   const sources = glob("src/**/*.{schema,contract}.{ts,vibe}");
-  // The Schemas a generated Effect adapter exports for its spec's types (gen/vibe.ts), read off the line that lists them.
+  // The Schemas a generated Effect adapter exports for its spec's types (gen/vibe.ts), read off the line that lists them,
+  // of each adapter this package owns, its spec read off the line that names it.
+  const owns = ownsAdapter(root);
   const adapters = glob("gen/*.effect.vibe").flatMap((file) => {
-    const listed = fs.readFileSync(path.join(root, file), "utf8").match(/^export const Schemas = \{ (.+) \}$/m);
-    return listed ? [{ file, schemas: listed[1].split(", ").map((entry) => entry.slice(0, entry.indexOf(":"))) }] : [];
+    const text = fs.readFileSync(path.join(root, file), "utf8");
+    const listed = text.match(/^export const Schemas = \{ (.+) \}$/m);
+    const source = text.match(/^\/\/ GENERATED from (.+?) by vibestack\/spec\.ts\./)?.[1];
+    return listed && (!source || owns(source)) ? [{ file, schemas: listed[1].split(", ").map((entry) => entry.slice(0, entry.indexOf(":"))) }] : [];
   });
   if (!sources.length && !adapters.length) {
     const result: Generated = { written: [], unchanged: [], removed: [], skipped: [] };
@@ -132,7 +163,7 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   }
   const testingPackage = resolveTestingSpecifier(root);
   const testingEntry = path.join(import.meta.dirname, `index${path.extname(import.meta.filename)}`);
-  const { hash: inputHash, hasVibe } = generationFingerprint(root, testingPackage, testingEntry);
+  const { hash: inputHash, hasVibe } = generationFingerprint(root, testingPackage, testingEntry, adapters.map((adapter) => adapter.file));
   const cached = readCachedResult(out, manifestFile, inputHash);
   if (cached) return cached;
 

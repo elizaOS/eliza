@@ -24,6 +24,7 @@ import { exec, run as tool, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
 import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
 import { profile } from "./testing/profile.ts";
+import { generateTests } from "./testing/generate.ts";
 import { installChromium } from "./chromium.ts";
 import { hostedCachedFixture, isolatedInstalls } from "./selftests/install.ts";
 import { PACKED, toolShards } from "./selftests/tools.ts";
@@ -4999,6 +5000,15 @@ assert.deepEqual(outcome, ["Rejected", 1, 2]);`], root);
     delete appBefore["stale.ts"];
     assert.deepEqual([appAfter, rootAfter["app.ts"], Object.keys(plainAfter)], [appBefore, rootBefore["app.ts"], Object.keys(plainBefore)]);
     assert.notEqual(read("apps/plain/gen/plain.ts", tree), plainText);
+  });
+
+  test("a package's generated tests cover the adapters of its own areas: an owner's in its gen/, and the root's those of no owner, never its copies of an owner's", async () => {
+    const lamp = read("vibestack/fixtures/lamp.md");
+    const tree = scratch({ "spec/index.md": lamp, "spec/app/index.md": lamp, "spec/shared/index.md": lamp, "apps/app/package.json": JSON.stringify({ name: "@scratch/app", type: "module" }) });
+    await genAll(tree);
+    mirrorGen(tree, readSpecs(tree));
+    const written = async (dir: string) => (await generateTests(path.join(tree, dir))).written;
+    assert.deepEqual([await written("."), await written("apps/app")], [["gen/index.effect.test.ts", "gen/shared.effect.test.ts"], ["gen/app.effect.test.ts"]]);
   });
 
   test("stored caches decoded frozen states per store and key, invalidates on external changes, and useMachine supports selectors and stable helpers", async () => {
