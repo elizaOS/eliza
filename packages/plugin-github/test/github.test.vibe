@@ -2,19 +2,19 @@
 import { assert, describe, it } from "@effect/vitest"
 import type { ActionResult, IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
-import { githubActionRun } from "../src/index.vibe"
+import { githubAction, githubActionRun } from "../src/index.vibe"
 
 module node {
   import { Effect, Layer } from "effect"
   import { HttpClient, HttpClientResponse } from "effect/http"
 
-  export interface Sent { readonly method: string; readonly url: string; readonly body: string }
+  export interface Sent { readonly method: string; readonly url: string; readonly body: string; readonly authorization: string | undefined }
 
   export function githubApi(answers: Readonly<Record<string, unknown>>, successStatus = 200) {
     const sent: Sent[] = []
     const client = HttpClient.make((request, url) => {
       const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
-      sent.push({ method: request.method, url: url.href, body })
+      sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
       const answer = answers[`${request.method} ${url.pathname}`]
       return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), { status: answer === undefined ? 404 : successStatus })))
     })
@@ -23,9 +23,8 @@ module node {
 }
 import { githubApi } from node
 
-function ownerRuntime(): IAgentRuntime {
+function ownerRuntime(settings: Record<string, string> = { GITHUB_AGENT_PAT: "github-local-agent-token" }): IAgentRuntime {
   const rows = new Map<string, unknown>()
-  const settings: Record<string, string> = { GITHUB_AGENT_PAT: "github-local-agent-token" }
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: (key: string) => settings[key] ?? null,
@@ -51,6 +50,18 @@ describe("List pull requests and triage notifications under the selected account
     try Effect.try(() => assert.deepStrictEqual({ result: outcome(result), sent: api.sent.map(entry => entry.url) }, {
       result: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
       sent: ["https://api.github.com/user", "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1"],
+    }))
+  })
+
+  it.effect("Padded PATs are trimmed before sending Authorization headers, blank PATs fail validate, and as accepts spaces or capitals (spec/github/index.md, \"Pull request listing requires an explicit repository or author, and me uses the selected account's login\")", () => effect {
+    const api = try Effect.try(() => githubApi({ "GET /user": { login: "octo" }, "GET /repos/octo/projects/pulls": [] }))
+    const runtime = ownerRuntime({ GITHUB_USER_PAT: "  github-local-user-token\n" })
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000011", "list PRs as user"), { parameters: { action: "pr_list", repo: "octo/projects", as: " USER " } }, api.layer)
+    const blankValid = try tryPromise(() => githubAction.validate(ownerRuntime({ GITHUB_AGENT_PAT: "   \n" }), turn("00000000-0000-4000-8000-000000000012", "list PRs")))
+    try Effect.try(() => assert.deepStrictEqual({ result: outcome(result), auth: api.sent.map(entry => entry.authorization), blankValid }, {
+      result: { success: true, text: "No matching pull requests." },
+      auth: ["Bearer github-local-user-token", "Bearer github-local-user-token"],
+      blankValid: false,
     }))
   })
 })

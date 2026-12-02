@@ -23,7 +23,7 @@ function readParameters(options: unknown): unknown {
   const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : options
   if (typeof raw !== "object" || raw === null) return raw
   const named: Record<string, unknown> = { ...raw }
-  for (const key of ["action", "state", "review_action"]) {
+  for (const key of ["action", "state", "review_action", "as"]) {
     const value = named[key]
     if (typeof value === "string") named[key] = key === "review_action" ? value.trim().toLowerCase().replaceAll("_", "-") : value.trim().toLowerCase()
   }
@@ -76,6 +76,13 @@ function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "
 
 const failed = (text: string): ActionResult => ({ success: false, text })
 
+function readToken(runtime: IAgentRuntime, setting: string): string | undefined {
+  const raw = runtime.getSetting(setting)
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
 function missingCaseInsensitive(requested: readonly string[], observed: readonly string[]): string[] {
   const missingLower = new Set(githubMissingNames(requested.map(name => name.toLowerCase()), observed.map(name => name.toLowerCase())))
   return requested.filter(name => missingLower.has(name.toLowerCase()))
@@ -87,8 +94,8 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   const account = options.as ?? (options.action === "notification_triage" ? "user" : "agent")
   if (options.accountId !== undefined && options.accountId !== account) return failed("The selected GitHub account is unavailable.")
   const tokenSetting = account === "user" ? "GITHUB_USER_PAT" : "GITHUB_AGENT_PAT"
-  const rawToken = runtime.getSetting(tokenSetting)
-  if (typeof rawToken !== "string" || rawToken.trim() === "") return failed("Connect the selected GitHub account first.")
+  const rawToken = readToken(runtime, tokenSetting)
+  if (rawToken === undefined) return failed("Connect the selected GitHub account first.")
   const token = Redacted.make(rawToken)
   const repo = repoOf(options.repo)
   const op = mutationOf(options)
@@ -122,7 +129,7 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   let decision = try tryPromise(ask)
   if (decision.status === "confirmed" && decision.metadata?.signature !== signature) decision = try tryPromise(ask)
   if (decision.status !== "confirmed" || decision.metadata?.signature !== signature) return { success: decision.status !== "cancelled", text: decision.status === "cancelled" ? "GitHub operation cancelled." : prompt, data: { status: decision.status } } satisfies ActionResult
-  if (runtime.getSetting(tokenSetting) !== rawToken) return failed("The GitHub account changed during confirmation.")
+  if (readToken(runtime, tokenSetting) !== rawToken) return failed("The GitHub account changed during confirmation.")
   const state = try Ref.make(initial)
   const journal = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
   try journal.send({ type: "previewGitHub", proposal }, From.adapter)
@@ -131,7 +138,7 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   if (try tryPromise(() => runtime.getCache(key))) return failed("This GitHub request has already been reserved.")
   if (!(try tryPromise(() => runtime.setCache(key, "dispatching")))) return failed("The GitHub request could not be saved before dispatch.")
   try journal.send({ type: "reserveGitHub", activeEpoch: 1 }, From.adapter)
-  if (runtime.getSetting(tokenSetting) !== rawToken) return failed("The GitHub account changed before dispatch.")
+  if (readToken(runtime, tokenSetting) !== rawToken) return failed("The GitHub account changed before dispatch.")
   try journal.send({ type: "dispatchGitHub", activeEpoch: 1 }, From.adapter)
   const request = requestFor(proposal)
   const observed = try githubRequest(token, request.method, request.path, request.body)
@@ -175,7 +182,7 @@ export const githubAction: Action = {
     { name: "review_action", description: "approve, request-changes, or comment.", schema: { type: "string" } }, { name: "title", description: "New issue title.", schema: { type: "string" } }, { name: "body", description: "Issue, comment, or review body.", schema: { type: "string" } },
     { name: "labels", description: "GitHub label names.", schema: { type: "array", items: { type: "string" } } }, { name: "assignees", description: "GitHub assignee logins.", schema: { type: "array", items: { type: "string" } } }, { name: "as", description: "user or agent GitHub account.", schema: { type: "string" } },
   ],
-  validate: async (runtime) => Boolean(runtime.getSetting("GITHUB_USER_PAT") || runtime.getSetting("GITHUB_AGENT_PAT")),
+  validate: async (runtime) => readToken(runtime, "GITHUB_USER_PAT") !== undefined || readToken(runtime, "GITHUB_AGENT_PAT") !== undefined,
   handler: (runtime, message, _state, options, callback) => runPromise(Effect.catch(Effect.provide(githubActionRun(runtime, message, options, callback), FetchHttpClient.layer), () => succeed(failed("The GitHub request failed or its outcome could not be confirmed.")))),
 }
 
