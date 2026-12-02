@@ -5,6 +5,9 @@
   "type": "module",
   "description": "Bridges the iOS and macOS Safari Web Extension with the local on-device Memory Graph and owner-approved browser actions.",
   "license": "MIT",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
     "typecheck": "vibelang --noEmit -p .",
@@ -13,6 +16,7 @@
   "dependencies": {
     "@capacitor/core": "8.4.0",
     "@elizaos/core": "workspace:*",
+    "@elizaos/os": "workspace:*",
     "@elizaos/os-bridges": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
@@ -35,14 +39,13 @@
   },
   "capacitor": {
     "ios": {
-      "src": "ios",
-      "podName": "ElizaosCapacitorSafariExtension"
+      "src": "ios"
     }
   },
   "files": [
     "dist",
     "extension",
     "ios/Sources",
-    "*.podspec"
+    "Package.swift"
   ]
 }

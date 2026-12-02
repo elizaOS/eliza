@@ -5,6 +5,9 @@
   "type": "module",
   "description": "Indexes iPhone screenshots and photos on-device with Apple Vision OCR, FoundationModels entity extraction, local SQLite FTS5, and CoreLocation geofence pings.",
   "license": "MIT",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
     "typecheck": "vibelang --noEmit -p .",
@@ -13,6 +16,7 @@
   "dependencies": {
     "@capacitor/core": "8.4.0",
     "@elizaos/core": "workspace:*",
+    "@elizaos/os": "workspace:*",
     "@elizaos/os-bridges": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
@@ -35,13 +39,12 @@
   },
   "capacitor": {
     "ios": {
-      "src": "ios",
-      "podName": "ElizaosCapacitorPhotoGraph"
+      "src": "ios"
     }
   },
   "files": [
     "dist",
     "ios/Sources",
-    "*.podspec"
+    "Package.swift"
   ]
 }

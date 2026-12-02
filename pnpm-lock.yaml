@@ -2235,6 +2235,9 @@ importers:
       '@elizaos/core':
         specifier: workspace:*
         version: link:../core
+      '@elizaos/os':
+        specifier: workspace:*
+        version: link:../os
       '@elizaos/os-bridges':
         specifier: workspace:*
         version: link:../os-bridges
@@ -2272,6 +2275,9 @@ importers:
       '@elizaos/core':
         specifier: workspace:*
         version: link:../core
+      '@elizaos/os':
+        specifier: workspace:*
+        version: link:../os
       '@elizaos/os-bridges':
         specifier: workspace:*
         version: link:../os-bridges

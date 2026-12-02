@@ -31,15 +31,15 @@ if [[ ! -f "${LOCK_FILE}" ]]; then
     exit 1
 fi
 
-for tool in cmake ninja xcrun xcodebuild python3 git; do
+for tool in cmake ninja xcrun xcodebuild node git; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "[eliza-llama-apple] ERROR: required tool '${tool}' not found in PATH" >&2
         exit 1
     fi
 done
 
-ENGINE_REPO="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["engine"]["repository"])' "${LOCK_FILE}")"
-ENGINE_COMMIT="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["engine"]["commit"])' "${LOCK_FILE}")"
+ENGINE_REPO="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).engine.repository' "${LOCK_FILE}")"
+ENGINE_COMMIT="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).engine.commit' "${LOCK_FILE}")"
 
 echo "[eliza-llama-apple] Pinned engine: ${ENGINE_REPO} @ ${ENGINE_COMMIT}"
 echo "[eliza-llama-apple] Build root:    ${BUILD_ROOT}"
