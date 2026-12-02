@@ -227,8 +227,12 @@ function eventDateWords(source: string, masked: string, names: readonly string[]
   const possessive = /\btoday['’]s\b/giu
   if (!possessive.test(masked)) return masked
   const titles = [...new Set(names.map((name) => name.trim()).filter((name) => name !== ""))].map(wholeWord)
-  const qualified = compiled(String.raw`\btoday['’]s\s+(?=${titles.join("|")})`, "giu")
-  const positions = new Set(titles.length === 0 ? [] : [...source.matchAll(qualified)].map((match) => match.index))
+  const qualified = compiled(String.raw`\btoday['’]s(?:\s+(?<clock>${clockMentionSource}))??\s+(?=${titles.join("|")})`, "giu")
+  const positions = new Set<number>()
+  for (const match of titles.length === 0 ? [] : source.matchAll(qualified)) {
+    const clock = match.groups?.clock
+    if (clock === undefined || parseStatedClockTimes(clock).kind === "one") positions.add(match.index)
+  }
   return masked.replace(possessive, (cue, at) => positions.has(at) ? cue : `${cue.slice(0, -2)}  `)
 }
 
