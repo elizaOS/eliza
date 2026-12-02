@@ -392,18 +392,18 @@ export function pageJob(tab: number): (fx: PageOut) => BrowserJob<PageEvent, Pag
     });
     when { tag: "Visit", let load }: run(`visit ${tab}`, visited(tab, load));
     when { tag: "Find", let ticket }: run(`find ${tab}`, ignore(effect {
-      const pages = try BrowserPages
-      try pages.findTicket(tab, ticket)
-      const sought = try pages.sought(tab)
-      const id = hostedTabId(try BrowserTabHost, tab)
-      try hosted("find", (plugin, session) => plugin.find({ session, id, query: sought }))
+      const host = try BrowserTabHost
+      const id = hostedTabId(host, tab)
+      const navigation = host.session.info(id)?.navigation
+      if (navigation === undefined) return
+      const query = try (try BrowserPages).sought(tab)
+      try hosted("find", (plugin, session) => plugin.find({ session, id, navigation, ticket, query }))
     }));
     when { tag: "FindNext", let forward }: run(`find next ${tab}`, effect {
       const id = hostedTabId(try BrowserTabHost, tab)
       try ignore(hosted("findNext", (plugin, session) => plugin.findNext({ session, id, forward })))
     });
     when { tag: "ClearFind" }: run(`find ${tab}`, ignore(effect {
-      try (try BrowserPages).findTicket(tab, 0)
       const id = hostedTabId(try BrowserTabHost, tab)
       try hosted("clearFind", (plugin, session) => plugin.clearFind({ session, id }))
     }));
@@ -482,20 +482,13 @@ effect function told(): void!!(BrowserTabHost | BrowserPages | BrowserScreenHost
     }
     if (said.kind === "found") {
       const s = try (try Tabs.Machine).get()
-      const id = hostedTabId(host, s.selected)
-      const raw = said.raw
-      const outcome = host.session.findResult(raw, id)
-      if (outcome === undefined || outcome.cleared || !outcome.done || !Number.isInteger(outcome.count) || !Number.isInteger(outcome.index)) return
-      const navigation = host.session.info(id)?.navigation
-      if (navigation === undefined || typeof raw !== "object" || raw === null || !("navigation" in raw) || raw.navigation !== navigation) return
-      const pages = try BrowserPages
-      const p = try pageOf(s.selected)
-      if (!p.finding) return
-      const activeTicket = try pages.activeFindTicket(s.selected)
-      const { count } = outcome
-      const position = count > 0 ? Math.max(1, outcome.index) : 0
-      if (p.find.status === "Loading" && p.find.ticket === activeTicket) try tellPage(s.selected, { type: "found", ticket: p.find.ticket, count, position })
-      else if (p.find.status === "Loaded" && p.find.ticket === activeTicket) try tellPage(s.selected, { type: "matchSelected", ticket: p.find.ticket, count, position })
+      const outcome = host.session.findResult(said.raw, hostedTabId(host, s.selected))
+      if (outcome === undefined || outcome.cleared || !outcome.done) return
+      const { ticket, count, index } = outcome
+      const position = count > 0 ? Math.max(1, index) : 0
+      const page = try pageOf(s.selected)
+      if (page.find.status === "Loading") try tellPage(s.selected, { type: "found", ticket, count, position })
+      else if (page.find.status === "Loaded") try tellPage(s.selected, { type: "matchSelected", ticket, count, position })
       return
     }
     if (said.kind === "state") try observedNativePage(said.raw)

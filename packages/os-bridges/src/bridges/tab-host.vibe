@@ -66,7 +66,7 @@ schema TabState {
 schema TabOpened { session: string; id: string; opener?: string; private?: boolean }
 schema TabEvent { session: string; id: string }
 schema TabNotice { session: string; id: string; message: string }
-schema FindResult { session: string; id: string; navigation?: string; cleared?: boolean; index?: number; count?: number; done?: boolean }
+schema FindResult { session: string; id: string; navigation?: string; ticket?: number; cleared?: boolean; index?: number; count?: number; done?: boolean }
 
 export function validBrowserTabId(id: unknown): id is string {
   return typeof id === "string" && TAB_ID.test(id)
@@ -247,9 +247,12 @@ export class BrowserTabSession {
     const event = decoded(FindResult, raw)
     if (event === undefined || !this.owns(event) || !findTab || event.id !== findTab) return undefined
     if (event.cleared === true) return { cleared: true }
-    if (event.count === undefined || event.index === undefined || !Number.isFinite(event.count) || !Number.isFinite(event.index)) return undefined
-    const count = Math.max(0, event.count)
-    return { cleared: false, count, index: Math.max(0, Math.min(event.index, count)), done: event.done === true }
+    const { ticket, navigation, count: reported, index } = event
+    if (navigation === undefined || navigation !== this.info(findTab)?.navigation) return undefined
+    if (ticket === undefined || !Number.isSafeInteger(ticket) || ticket <= 0) return undefined
+    if (reported === undefined || index === undefined || !Number.isSafeInteger(reported) || !Number.isSafeInteger(index)) return undefined
+    const count = Math.max(0, reported)
+    return { cleared: false, ticket, count, index: Math.max(0, Math.min(index, count)), done: event.done === true }
   }
 
   forget(ids: Iterable<string>): void {

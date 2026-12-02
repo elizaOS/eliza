@@ -33,8 +33,6 @@ export service BrowserPages {
   navigationAim(tab: number): Option.Option<PageAim>!!
   seek(tab: number, text: string): void!!
   sought(tab: number): string!!
-  findTicket(tab: number, ticket: number): void!!
-  activeFindTicket(tab: number): number!!
   desktop(tab: number): boolean!!
   setDesktop(tab: number, enabled: boolean): void!!
   end(tab: number): void!!
@@ -57,7 +55,7 @@ export interface PageMaking {
 export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Scope.Scope {
   const made = new Map<number, { readonly machine: PageMachine; runtime?: PageRuntime }>()
   const aims = new Map<number, PageAim>()
-  const finds = new Map<number, { text: string; ticket: number }>()
+  const finds = new Map<number, string>()
   const desktops = new Set<number>()
   const listeners = new Set<() => void>()
   let history: readonly HistoryRow[] = []
@@ -103,13 +101,8 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
     },
     aim: (tab: number, address: string, approval?: NavigationApproval) => sync(() => { aims.set(tab, { address, ...(approval === undefined ? {} : { approval }) }) }),
     navigationAim: (tab: number) => sync(() => Option.fromNullishOr(aims.get(tab))),
-    seek: (tab: number, text: string) => sync(() => { finds.set(tab, { text, ticket: finds.get(tab)?.ticket ?? 0 }); notifyListeners() }),
-    sought: (tab: number) => sync(() => finds.get(tab)?.text ?? ""),
-    findTicket: (tab: number, ticket: number) => sync(() => {
-      const current = finds.get(tab)
-      finds.set(tab, { text: current?.text ?? "", ticket })
-    }),
-    activeFindTicket: (tab: number) => sync(() => finds.get(tab)?.ticket ?? 0),
+    seek: (tab: number, text: string) => sync(() => { finds.set(tab, text); notifyListeners() }),
+    sought: (tab: number) => sync(() => finds.get(tab) ?? ""),
     desktop: (tab: number) => sync(() => desktops.has(tab)),
     setDesktop: (tab: number, enabled: boolean) => sync(() => {
       if (enabled) desktops.add(tab)
