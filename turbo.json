@@ -98,6 +98,7 @@
       "passThroughEnv": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "CI",
         "JAVA_HOME",
         "VIBESTACK_QUINT_EVALUATOR"
       ]
@@ -601,6 +602,7 @@
       "passThroughEnv": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "CI",
         "JAVA_HOME"
       ]
     },

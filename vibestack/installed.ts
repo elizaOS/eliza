@@ -160,35 +160,52 @@ export function installedEvaluator(root: string): Evaluator | undefined {
 }
 
 /**
- * The pinned Android build tools and platform the OS tests run against, as selected by
+ * The pinned Android build tools and platform JAR the OS tests run against, as selected by
  * packages/os/test/support/android-tools.ts. The SDK is the first existing candidate among
- * ANDROID_HOME, ANDROID_SDK_ROOT and the usual home directories; the build tools and platform
- * below are the versions those tests pin.
+ * ANDROID_HOME, ANDROID_SDK_ROOT and the usual home directories; these are the files those tests
+ * require of it, and without any of them they skip their Android journeys, or on CI fail them.
  */
-export const ANDROID_BUILD_TOOLS = "36.0.0";
-export const ANDROID_PLATFORM = "android-36";
+const ANDROID_BUILD_TOOLS = "build-tools/36.0.0";
+const ANDROID_JAR = "platforms/android-36/android.jar";
+const ANDROID_EXECUTABLES = ["aapt", "aapt2", "apksigner", "zipalign"].map((tool) => `${ANDROID_BUILD_TOOLS}/${tool}`);
+const ANDROID_REQUIRED = [...ANDROID_EXECUTABLES, ANDROID_JAR];
 
-/** The executable named `name` that the PATH finds first, as the stock apksigner launcher finds java. */
-function pathExecutable(name: string): string | undefined {
+const runnable = (file: string): string | null => {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The executable named `name` that the PATH finds first, as the stock apksigner launcher finds java, or null when none
+ * does. A relative entry before it could choose a different program from a package's working directory, so it throws.
+ */
+function pathExecutable(name: string): string | null {
   const extensions = process.platform === "win32" ? [".exe", ".cmd", ""] : [""];
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    // A relative entry can choose a different program from a package's working directory.
-    if (!path.isAbsolute(dir)) return undefined;
-    for (const extension of extensions) {
-      const file = path.join(dir, name + extension);
-      try {
-        fs.accessSync(file, fs.constants.X_OK);
-        if (fs.statSync(file).isFile()) return file;
-      } catch {
-        // Not an executable on this PATH entry; keep looking.
-      }
-    }
+    if (!path.isAbsolute(dir)) throw new Error(`PATH entry "${dir}" depends on the working directory`);
+    const found = extensions.map((extension) => runnable(path.join(dir, name + extension))).find((file) => file !== null);
+    if (found) return found;
   }
-  return undefined;
+  return null;
+}
+
+/** The Java executables the OS tests run: the configured JDK's, else the PATH's, and the PATH's java that apksigner runs. */
+function javaExecutables(): Record<string, string | null> {
+  const javaHome = process.env.JAVA_HOME;
+  const configured = (name: string) => javaHome ? runnable(path.join(javaHome, "bin", name)) : pathExecutable(name);
+  return {
+    java: configured("java"),
+    javac: configured("javac"),
+    keytool: (javaHome ? runnable(path.join(javaHome, "bin", "keytool")) : null) ?? pathExecutable("keytool"),
+    "apksigner-java": pathExecutable("java"),
+  };
 }
 
 function jdkFor(executable: string): string | undefined {
-  fs.accessSync(executable, fs.constants.X_OK);
   const bin = path.dirname(fs.realpathSync(executable));
   const home = path.dirname(bin);
   return path.basename(bin) === "bin" && fs.statSync(path.join(home, "release"), { throwIfNoEntry: false })?.isFile()
@@ -216,15 +233,16 @@ function androidTreeFiles(root: string, label: string): { file: string; label: s
 }
 
 /**
- * The Android toolchain the OS tests actually ran against, as one digest over the bytes of the
- * pinned build tools and platform of the selected SDK, the configured JDK, the JDK of the java the
- * stock apksigner launcher resolves through PATH, and the selected Java compiler and keytool. The digest
- * covers bytes, not directories, so installing the same toolchain at another path, or restoring a
- * replaced file's bytes, records the same toolchain again, while any changed file records a
- * different one. Nothing is returned when the SDK is absent or incomplete, so a run without the
- * toolchain never records a result a run with it could reuse.
+ * The Android toolchain the OS tests actually run or skip by, as one digest. With the selected SDK complete, it covers
+ * the bytes of its pinned build tools and platform JAR; otherwise it names what the tests found missing, so a run that
+ * skipped its Android journeys is recorded under a toolchain no equipped run shares. Either way it covers the JDKs of
+ * the configured java, javac and keytool and of the java the stock apksigner launcher resolves through PATH, and those
+ * executables. It covers bytes, not directories, so installing the same toolchain at another path, or restoring a
+ * replaced file's bytes, records the same toolchain again, while any changed file records a different one. Each file is
+ * read again only when its stamp changes (`lasting`). Nothing is returned when a selected Java is not inside a JDK, or
+ * the PATH it was found on depends on the working directory, since then what ran cannot be named.
  */
-function readAndroidToolchain(): string | undefined {
+export function androidToolchainIdentity(): string | undefined {
   try {
     const sdk = [
       process.env.ANDROID_HOME,
@@ -232,64 +250,36 @@ function readAndroidToolchain(): string | undefined {
       path.join(os.homedir(), "Library", "Android", "sdk"),
       path.join(os.homedir(), "Android", "Sdk"),
     ].find((candidate) => candidate !== undefined && candidate !== "" && fs.existsSync(candidate));
-    if (!sdk) return undefined;
-    const tools = path.join(sdk, "build-tools", ANDROID_BUILD_TOOLS);
-    const platform = path.join(sdk, "platforms", ANDROID_PLATFORM);
-    const androidJar = path.join(platform, "android.jar");
-    for (const file of [
-      path.join(tools, "aapt"),
-      path.join(tools, "aapt2"),
-      path.join(tools, "apksigner"),
-      path.join(tools, "zipalign"),
-      androidJar,
-    ]) {
-      if (!fs.existsSync(file)) return undefined;
-    }
-    const javaHome = process.env.JAVA_HOME;
-    const pathJava = pathExecutable("java");
-    if (!pathJava) return undefined;
-    const java = javaHome ? path.join(javaHome, "bin", "java") : pathJava;
-    const javac = javaHome ? path.join(javaHome, "bin", "javac") : pathExecutable("javac");
-    const keytool =
-      javaHome && fs.existsSync(path.join(javaHome, "bin", "keytool"))
-        ? path.join(javaHome, "bin", "keytool")
-        : pathExecutable("keytool");
-    if (!javac || !keytool) return undefined;
-    const executables = { java, javac, keytool, "apksigner-java": pathJava };
+    const missing = sdk === undefined ? ["sdk"] : ANDROID_REQUIRED.filter((file) => !fs.existsSync(path.join(sdk, file)));
+    if (missing.length > 0 && process.env.CI === "true") return undefined;
+    if (sdk !== undefined && missing.length === 0 && ANDROID_EXECUTABLES.some((file) => !runnable(path.join(sdk, file)))) return undefined;
+    const executables = javaExecutables();
     const jdks = new Map<string, string>();
     for (const [name, executable] of Object.entries(executables)) {
+      if (executable === null) continue;
       const home = jdkFor(executable);
       if (!home) return undefined;
       if (!jdks.has(home)) jdks.set(home, name);
     }
     const files = [
-      ...androidTreeFiles(tools, "build-tools"),
-      ...androidTreeFiles(platform, "platform"),
+      ...sdk === undefined || missing.length ? [] : [
+        ...androidTreeFiles(path.join(sdk, ANDROID_BUILD_TOOLS), "build-tools"),
+        { file: path.join(sdk, ANDROID_JAR), label: "platform/android.jar" },
+      ],
       ...[...jdks].flatMap(([home, name]) => androidTreeFiles(home, `jdk/${name}`)),
     ];
-    const digests: string[] = [];
+    const digests = missing.map((file) => `missing ${file}`);
     const seen = new Set<string>();
-    const add = (label: string, file: string): boolean => {
-      const real = fs.realpathSync(file);
-      if (seen.has(real)) return true;
-      seen.add(real);
-      const digest = digestFile(file);
-      if (!digest) return false;
-      digests.push(`${label} ${digest}`);
-      return true;
-    };
     for (const { file, label } of files) {
-      if (!add(label, file)) return undefined;
+      const real = fs.realpathSync(file);
+      if (seen.has(real)) continue;
+      seen.add(real);
+      digests.push(`${label} ${executableDigest(file)}`);
     }
     for (const [name, executable] of Object.entries(executables))
-      digests.push(`${name} ${digestFile(executable)}`);
-    return createHash("sha256").update(JSON.stringify(["android-toolchain-v2", ...digests])).digest("hex");
+      digests.push(`${name} ${executable === null ? "none" : executableDigest(executable)}`);
+    return createHash("sha256").update(JSON.stringify(["android-toolchain-v3", ...digests])).digest("hex");
   } catch {
     return undefined;
   }
-}
-
-/** The digest of the Android toolchain the OS tests would run against, if that toolchain is complete. */
-export function androidToolchainIdentity(): string | undefined {
-  return readAndroidToolchain();
 }
