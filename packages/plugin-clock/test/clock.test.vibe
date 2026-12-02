@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type NotificationInput } from "@elizaos/core"
 import type { ModuleContext } from "@elizaos/agent-host"
-import { cities, cityById, clockClient, deviceAlerts, findCity, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
+import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, searchCities, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
 import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
 
 module host {
@@ -416,4 +416,28 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+journey(`World city lookup matches accented spellings such as São Paulo, Zürich, Bogotá, Montréal, and San José (${stories.world})`, async (dir) => {
+  assert.strictEqual(findCity("São Paulo")?.id, 37)
+  assert.strictEqual(findCity("Zürich")?.id, 51)
+  assert.strictEqual(findCity("Bogotá")?.id, 30)
+  assert.strictEqual(findCity("Montréal")?.id, 17)
+  assert.strictEqual(findCity("San José")?.id, 25)
+  assert.strictEqual(findCity("São Paulo, Brazil")?.id, 37)
+  assert.deepStrictEqual(searchCities("São Paulo").map((city) => city.id), [37])
+  assert.include(searchCities("Zürich").map((city) => city.id), 51)
+  assert.strictEqual(cityForZone("America/Sao_Paulo", "São Paulo")?.id, 37)
+
+  const agent = await startAgent(dir)
+  try {
+    const looked = await agent.act(clockWorldActionName, { action: "time_in", city: "São Paulo" })
+    assert.isTrue(looked.success, looked.text)
+    assert.include(looked.text, "Sao Paulo")
+    const pinned = await agent.act(clockWorldActionName, { action: "add_city", city: "Zürich" })
+    assert.isTrue(pinned.success, pinned.text)
+    assert.deepStrictEqual((await run(agent.phone.snapshot())).world.cities, [51])
+  } finally {
+    await agent.stop()
+  }
 })
