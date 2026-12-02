@@ -894,6 +894,10 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Late stretch", "2030-03-07T15:00:00.000Z", "2030-03-07T15:15:00.000Z"],
     [true, "Morning stretch", "2030-03-04T15:00:00.000Z", "2030-03-04T15:15:00.000Z"],
   ])
+  try run("slot-20i", { subaction: "create_event", title: "Huddle", startAt: "2030-03-01T13:00", durationMinutes: 15, repeat: "daily" })
+  const namedToday = try said("slot-20j", "Rename today's huddle, I am back 3 days from tomorrow, just this one", { subaction: "update_event", query: "huddle", recurrenceScope: "instance", title: "Packing" })
+  assert.deepStrictEqual([namedToday.success, at(namedToday.data, "event", "title"), ...span(namedToday)],
+    [true, "Packing", "2030-03-01T21:00:00.000Z", "2030-03-01T21:15:00.000Z"])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }
