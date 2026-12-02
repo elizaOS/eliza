@@ -30,7 +30,6 @@ export service BrowserPages {
   of(tab: number): PageMachine!!
   runtime(tab: number): PageRuntime!!
   aim(tab: number, address: string, approval?: NavigationApproval): void!!
-  aimed(tab: number): Option.Option<string>!!
   navigationAim(tab: number): Option.Option<PageAim>!!
   seek(tab: number, text: string): void!!
   sought(tab: number): string!!
@@ -103,7 +102,6 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
       return one.runtime
     },
     aim: (tab: number, address: string, approval?: NavigationApproval) => sync(() => { aims.set(tab, { address, ...(approval === undefined ? {} : { approval }) }) }),
-    aimed: (tab: number) => sync(() => Option.fromNullishOr(aims.get(tab)?.address)),
     navigationAim: (tab: number) => sync(() => Option.fromNullishOr(aims.get(tab))),
     seek: (tab: number, text: string) => sync(() => { finds.set(tab, { text, ticket: finds.get(tab)?.ticket ?? 0 }); notifyListeners() }),
     sought: (tab: number) => sync(() => finds.get(tab)?.text ?? ""),

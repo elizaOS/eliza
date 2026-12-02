@@ -399,10 +399,10 @@ effect function opening(): void!!(BrowserScreenHost | BrowserPages | Tabs.Machin
     const entered = shown && !wasOpen
     wasOpen = shown
     if (shown && Tabs.canAskRestore(s) && (s.restore.status === "Idle" || entered)) try tellTabs({ type: "askRestore" })
-    const aimed = try (try BrowserPages).aimed(s.selected)
+    const aimed = try (try BrowserPages).navigationAim(s.selected)
     if (shown && Tabs.steady(s) && !s.native.includes(s.selected) && Option.isSome(aimed)) {
       const p = try pageOf(s.selected)
-      const facts = factsOf(aimed.value)
+      const facts = factsOf(aimed.value.address)
       if (p.phase === "Blank" && Page.canSubmit(p, facts)) try tellPage(s.selected, { type: "submit", facts })
     }
   })
