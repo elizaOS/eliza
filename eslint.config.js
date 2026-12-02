@@ -335,6 +335,8 @@ if (import.meta.main) {
       "packages/plugin-mcp",
       "packages/plugin-meetings",
       "packages/plugin-network",
+    ],
+    [
       "packages/plugin-openai",
       "packages/plugin-pdf",
       "packages/plugin-pty",
