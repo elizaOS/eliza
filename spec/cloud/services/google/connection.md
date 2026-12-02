@@ -3,9 +3,8 @@
 The owner's Google grant, held by the cloud. Sources: develop
 `agent-google-connector/shared.ts`, `oauth/{oauth2.ts,token-cache.ts}`,
 `api/v1/oauth/app-oauth-return.ts`. Routes under `/api/v1/eliza/google/`
-(`Session` for `POST connect/initiate {side, capabilities, redirectUrl?, emailBinding?}`
-and `POST disconnect {side, connectionId?}`; `KeyOrSession` for
-`POST connect/native {serverAuthCode}`; `Mail` session or device lease for
+(`KeyOrSession` for `POST connect/initiate {side, capabilities, redirectUrl?, emailBinding?}`,
+`POST disconnect {side, connectionId?}` and `POST connect/native {serverAuthCode}`; `Mail` session or device lease for
 `GET status` and `GET accounts`, every connection's status); Google calls
 `GET /api/v1/oauth/google/callback`. One instance is one connection row; the
 shell seals tokens (purpose `GoogleTokens`), keeps identity, `linkedAt` and

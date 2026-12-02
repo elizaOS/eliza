@@ -209,9 +209,9 @@ pure val serviceRoutes: List[DeviceRoute] = List(
 pure val googleRoutes: List[DeviceRoute] = List(
   route(Get, google(List("status")), Mail),
   route(Get, google(List("accounts")), Mail),
-  route(Post, google(List("connect", "initiate")), Session),
+  route(Post, google(List("connect", "initiate")), KeyOrSession),
   route(Post, google(List("connect", "native")), KeyOrSession),
-  route(Post, google(List("disconnect")), Session),
+  route(Post, google(List("disconnect")), KeyOrSession),
   route(Get, google(List("gmail", "triage")), Mail),
   route(Get, google(List("gmail", "search")), Mail),
   route(Get, google(List("gmail", "read")), Mail),

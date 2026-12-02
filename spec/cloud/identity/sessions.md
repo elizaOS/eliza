@@ -489,9 +489,12 @@ The canonical mobile endpoints use the deployment's existing sealing keyring.
 ### A mail or calendar route admits a session or a device lease, and refuses the device key
 
 The Google status, accounts, and Google mail and calendar content reads use
-MailAccess. Connecting or disconnecting a provider and changing mail or
-calendar require a signed-in browser session. An active account's
-device key there is refused `403 access_denied` with reason `device_key_not_allowed`: the
+MailAccess. Starting a Google connection (`connect/initiate`, `connect/native`)
+and disconnecting one admit the device key or a session, bound to the
+credential's own owner and organization; the key opens only Google's own
+consent, which the owner completes in the browser. Changing mail or calendar
+requires a signed-in browser session. An active account's
+device key on a mail route is refused `403 access_denied` with reason `device_key_not_allowed`: the
 on-device agent holds that key and reads untrusted mail, so it can never read
 or send mail with it. A device lease passes only a MailAccess route; on any
 other route it is refused `403 access_denied`, so inference, speech,
@@ -499,8 +502,7 @@ billing, app sign-in, keys and password backup keep their device-key
 admission. A lease view is live when its family accepts the presented
 generation at the person's epoch, the account is active, and its bound grant
 is not ended and of the person's current device epoch; the key's expiry does
-not end the lease. The native one-tap `connect/native` stays a device-key
-route. On the Grace Google mount (`deployment`), which answers before the
+not end the lease. On the Grace Google mount (`deployment`), which answers before the
 server table, the recorded device key may also disconnect its own owner's
 connection, and never another account's.
 
