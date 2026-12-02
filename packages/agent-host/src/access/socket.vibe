@@ -378,7 +378,7 @@ module node {
   function darwinSocketHeld(boundPath: string): Promise<boolean> {
     if (process.platform !== "darwin") return Promise.resolve(false)
     return new Promise((resolve) => {
-      execFile("lsof", ["-F", "p", "--", boundPath], { encoding: "utf8", timeout: 1_000 }, (failure, stdout) => {
+      execFile("lsof", ["-n", "-P", "-F", "p", "--", boundPath], { encoding: "utf8", timeout: 5_000 }, (failure, stdout) => {
         if (failure === null) {
           resolve(stdout.trim().length > 0)
           return
@@ -391,17 +391,23 @@ module node {
   function probeSocket(path: string, boundPath = path): Promise<SocketProbe> {
     return new Promise((resolve) => {
       const probe = connect(path)
+      let decided = false
       const settle = (outcome: SocketProbe) => {
+        if (decided) return
+        decided = true
         probe.destroy()
         resolve(outcome)
       }
       probe.once("connect", () => settle("answered"))
       probe.once("error", (failure: Error) => {
+        if (decided) return
+        decided = true
+        probe.destroy()
         if ((failure as NodeJS.ErrnoException).code !== "ECONNREFUSED") {
-          settle("unproven")
+          resolve("unproven")
           return
         }
-        void darwinSocketHeld(boundPath).then((held) => settle(held ? "unproven" : "refused"))
+        void darwinSocketHeld(boundPath).then((held) => resolve(held ? "unproven" : "refused"))
       })
       AbortSignal.timeout(1_000).addEventListener("abort", () => settle("unproven"), { once: true })
     })
