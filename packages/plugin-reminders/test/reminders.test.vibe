@@ -450,6 +450,8 @@ it.effect("An invalid written due time leaves reminders and their scheduled task
     await create("Midnight check", "12:30am")
     await create("Noon check", "12:15pm")
     await create("Evening check", "23:45")
+    const lastMinute = await phone.call("POST", items, { title: "Last minute", dueDate, dueMinute: 1439, alertMinutes: 0 })
+    const firstMinute = await phone.call("POST", items, { title: "First minute", dueDate, dueMinute: 0, alertMinutes: 0 })
     const listed = Schema.decodeUnknownSync(Schema.Array(ReminderItemSchema))((await phone.call("GET", "/api/reminders")).body.items)
     const prior = listed.find((item) => item.title === "Midnight check")
     if (prior === undefined) throw new Error("Missing midnight reminder")
@@ -460,6 +462,9 @@ it.effect("An invalid written due time leaves reminders and their scheduled task
     const thirteenPm = await create("Thirteen pm", "13pm")
     const routeCreate = await phone.call("POST", items, { title: "Invalid clock", dueDate, time: "24:01", alertMinutes: 0 })
     const routeEdit = await phone.call("PATCH", `${items}/${prior.id}`, { title: "Changed from the phone", dueDate, dueTime: "13pm", expectedRevision: prior.revision })
+    const routeNumericHigh = await phone.call("POST", items, { title: "Past midnight", dueDate, dueMinute: 1500, alertMinutes: 0 })
+    const routeNumericFraction = await phone.call("POST", items, { title: "Fractional minute", dueDate, dueMinute: 90.5, alertMinutes: 0 })
+    const routeNumericEdit = await phone.call("PATCH", `${items}/${prior.id}`, { title: "Changed from the phone", dueDate, dueMinute: -5, expectedRevision: prior.revision })
     const chatEdit = await run({ op: "update", id: prior.id, newTitle: "Changed from chat", dueDate, dueTime: "00pm" })
     const after = [savedDocument(dir), [...scheduled.tasks.values()]]
     const dateOnly = await run({ op: "create", title: "Date only", dueDate })
@@ -470,8 +475,9 @@ it.effect("An invalid written due time leaves reminders and their scheduled task
     const clearItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(cleared.body.item))
     return {
       valid,
+      numericBoundaryStatus: [firstMinute.status, lastMinute.status],
       chat: [zeroAm?.success, thirteenAm?.success, thirteenPm?.success, chatEdit?.success],
-      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error]],
+      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeNumericHigh.status, routeNumericHigh.body.error], [routeNumericFraction.status, routeNumericFraction.body.error], [routeNumericEdit.status, routeNumericEdit.body.error]],
       kept: JSON.stringify(after) === JSON.stringify(before),
       dateOnly: [dateOnly?.success, dateOnlyItem?.dueMinute, dateOnlyTask],
       cleared: [cleared.status, clearItem?.dueMinute, clearItem?.agentTaskId === prior.agentTaskId, scheduled.tasks.get(prior.agentTaskId ?? "")?.trigger],
@@ -482,9 +488,12 @@ it.effect("An invalid written due time leaves reminders and their scheduled task
       ["Midnight check", 30, { kind: "once", atIso: "2026-12-04T05:30:00.000Z" }],
       ["Noon check", 12 * 60 + 15, { kind: "once", atIso: "2026-12-04T17:15:00.000Z" }],
       ["Evening check", 23 * 60 + 45, { kind: "once", atIso: "2026-12-05T04:45:00.000Z" }],
+      ["Last minute", 1439, { kind: "once", atIso: "2026-12-05T04:59:00.000Z" }],
+      ["First minute", 0, { kind: "once", atIso: "2026-12-04T05:00:00.000Z" }],
     ],
+    numericBoundaryStatus: [201, 201],
     chat: [false, false, false, false],
-    api: [[400, "invalid_reminder_due_time"], [400, "invalid_reminder_due_time"]],
+    api: [[400, "invalid_reminder_due_time"], [400, "invalid_reminder_due_time"], [400, "invalid_reminder_due_time"], [400, "invalid_reminder_due_time"], [400, "invalid_reminder_due_time"]],
     kept: true,
     dateOnly: [true, null, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
     cleared: [200, null, true, { kind: "once", atIso: "2026-12-04T14:00:00.000Z" }],
