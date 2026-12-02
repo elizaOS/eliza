@@ -156,7 +156,9 @@ function installed(root: string): string {
   const modules = path.join(root, "node_modules");
   fs.rmSync(modules, { force: true });
   fs.mkdirSync(modules);
-  for (const entry of fs.readdirSync(nodeModules)) fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
+  for (const entry of fs.readdirSync(nodeModules)) {
+    if (entry !== "vibestack") fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
+  }
   fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
   return root;
 }

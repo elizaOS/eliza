@@ -19,7 +19,7 @@ const compiledOutDir = path.join(scratchDir, "out");
 const declarationsDir = path.join(scratchDir, "declarations");
 const buildTsconfig = path.join(scratchDir, "tsconfig.json");
 
-function findBin(name) {
+function findBin(name: string) {
   const exe = process.platform === "win32" ? `${name}.cmd` : name;
   for (let dir = studioDir; ; dir = path.dirname(dir)) {
     const candidate = path.join(dir, "node_modules", ".bin", exe);
