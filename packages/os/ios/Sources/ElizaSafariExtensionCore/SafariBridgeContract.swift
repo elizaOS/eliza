@@ -134,6 +134,16 @@ public struct SafariAllowlistPolicy: Codable, Equatable, Sendable {
         return allowedDomains.contains { clean == $0 || clean.hasSuffix(".\($0)") }
     }
 
+    func passiveCaptureRefusal(_ host: String) -> String? {
+        if !passiveCaptureEnabled {
+            return "Passive capture is turned off"
+        }
+        if host.isEmpty || !isAllowed(host) {
+            return "Domain is not on the passive capture allowlist"
+        }
+        return nil
+    }
+
     public func host(_ host: String, isWithin domain: String) -> Bool {
         let cleanHost = normalizedDomain(host)
         let cleanDomain = normalizedDomain(domain)
