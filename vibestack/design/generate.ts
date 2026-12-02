@@ -14,6 +14,13 @@ const sizes = (tokens: Tokens) => Object.entries(tokens.text).flatMap(([name, va
   ...value.tracking === undefined ? [] : [`--text-${name}--letter-spacing: ${value.tracking};`],
 ])
 const focus = (tokens: Tokens) => ({ width: "2px", offset: "2px", ...tokens.focus })
+const safe = (tokens: Tokens) => ({
+  top: "max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px))",
+  bottom: "max(env(safe-area-inset-bottom, 0px), var(--native-inset-bottom, 0px))",
+  left: "max(env(safe-area-inset-left, 0px), var(--native-inset-left, 0px))",
+  right: "max(env(safe-area-inset-right, 0px), var(--native-inset-right, 0px))",
+  ...tokens.safe,
+})
 const fixed = (tokens: Tokens, duration: string) => [
   ...vars("font-", tokens.font), ...vars("shadow-", tokens.shadow),
   ...vars(duration, tokens.motion.duration), ...vars("ease-", tokens.motion.ease),
@@ -21,7 +28,7 @@ const fixed = (tokens: Tokens, duration: string) => [
 
 /** Plain custom properties, usable without Tailwind. */
 export const tokensCss = (tokens: Tokens) =>
-  block(":root", [...scheme(tokens, "light"), `--radius: ${tokens.radius};`, ...fixed(tokens, "duration-"), ...vars("gradient-", tokens.gradient)]) +
+  block(":root", [...scheme(tokens, "light"), `--radius: ${tokens.radius};`, ...fixed(tokens, "duration-"), ...vars("gradient-", tokens.gradient), ...vars("safe-", safe(tokens))]) +
   block(".light", scheme(tokens, "light")) +
   block(".dark", scheme(tokens, "dark")) +
   `@media (prefers-color-scheme: dark) {\n${block(":root:not(.light)", scheme(tokens, "dark"), "  ")}}\n`
@@ -36,6 +43,7 @@ export const themeCss = (tokens: Tokens) =>
     ...vars("drop-shadow-", tokens.dropShadow),
     "--radius-sm: calc(var(--radius) - 4px);", "--radius-md: calc(var(--radius) - 2px);",
     "--radius-lg: var(--radius);", "--radius-xl: calc(var(--radius) + 4px);",
+    ...Object.keys(safe(tokens)).map((side) => `--spacing-safe-${side}: var(--safe-${side});`),
   ]) +
   block("@theme", [
     ...fixed(tokens, "transition-duration-"), ...vars("breakpoint-", tokens.breakpoint),

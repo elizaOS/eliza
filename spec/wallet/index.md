@@ -29,7 +29,7 @@ case-sensitive Solana identifiers. Quote and simulation modes cannot sign.
 type WalletActionKind = AssetTransfer | TokenSwap | BridgeTransfer | GovernanceWrite | TokenLaunch | OpenLiquidity | CloseLiquidity | RepositionLiquidity | LendAsset | WithdrawLoan | OpenPerpetual | ClosePerpetual | PredictionTrade | PayForService | RawWalletCall
 type WalletIntentMode = WalletQuote | WalletSimulation | WalletExecution
 type WalletFamily = EvmWallet | SolanaWallet
-type WalletBackend = LocalSigner | CustodianSigner
+type WalletBackend = LocalSigner | RemoteSigner
 type WalletIntent = { intentId: str, commitment: str, account: str, chainId: str, family: WalletFamily, backend: WalletBackend, operation: WalletActionKind, intentMode: WalletIntentMode }
 pure def validWalletIntent(intent: WalletIntent): bool =
   intent.intentId != "" and intent.commitment != "" and intent.account != "" and intent.chainId != ""
@@ -151,7 +151,7 @@ pure def stepWalletTerminalRemains(before: WalletRun, after: WalletRun): bool =
   (before.phase == WalletFinal or before.phase == WalletFailed or before.phase == WalletDeclined) implies after == before
 pure val intentValues = Set(
   { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: EvmWallet, backend: LocalSigner, operation: AssetTransfer, intentMode: WalletExecution },
-  { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: SolanaWallet, backend: CustodianSigner, operation: TokenSwap, intentMode: WalletSimulation })
+  { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: SolanaWallet, backend: RemoteSigner, operation: TokenSwap, intentMode: WalletSimulation })
 pure val intentIdValues = Set("", "op", "other")
 pure val commitmentValues = Set("quote-a", "quote-b")
 pure val operationRefValues = Set("", "send-id", "other")

@@ -160,9 +160,93 @@ function buildParsers(ctx: ParserContext, exact = false) {
   return { parse, lines: () => [...made.values()] };
 }
 
+interface CodecOps {
+  fields: (t: Json) => Json[];
+  resolve: (t: Json) => Json;
+  carriedBy: (t: Json, tag: string) => Json | undefined;
+  tagged: (t: Json) => boolean;
+  keyOf: (t: Json) => Json;
+  needsCanon: (t: Json) => boolean;
+}
+
+function buildValueCodec({ fields, resolve, carriedBy, tagged, keyOf, needsCanon }: CodecOps) {
+  /** A value from a Quint trace (ITF) as the generated TypeScript represents it. */
+  const decode = (t0: Json, v: any): any => {
+    const t = resolve(t0);
+    if (t.kind === "int") {
+      // A trace writes every integer as {"#bigint": "<digits>"}. One beyond 2^53 would be silently rounded by Number.
+      const n = typeof v?.["#bigint"] === "string" ? BigInt(v["#bigint"]) : typeof v === "number" ? v : bigNumberInteger(v) ?? fail(`a trace holds ${JSON.stringify(v)} where an integer belongs`);
+      const num = Number(n);
+      return Number.isSafeInteger(num) ? num + 0
+        : fail(`a simulated trace reached the integer ${n}, which is beyond 2^53 and so cannot be represented exactly in TypeScript; bound it with a guard`);
+    }
+    if (t.kind === "list") return v.map((x: any) => decode(t.elem, x));
+    if (t.kind === "set") return v["#set"].map((x: any) => decode(t.elem, x));
+    if (t.kind === "rec") {
+      const out: Record<string, unknown> = {};
+      for (const f of fields(t)) out[f.fieldName] = decode(f.fieldType, v[f.fieldName]);
+      return out;
+    }
+    if (t.kind === "fun") {
+      const out: Record<string, unknown> = {};
+      const strKey = keyOf(t).kind === "str";
+      for (const [k, x] of v["#map"] as [any, any][]) {
+        const key = decode(t.arg, k);
+        out[strKey ? "$" + key : key] = decode(t.res, x);
+      }
+      return out;
+    }
+    if (tagged(t)) {
+      const carried = carriedBy(t, v.tag);
+      return carried ? { tag: v.tag, ...decode(carried, v.value) } : { tag: v.tag };
+    }
+    return t.kind === "sum" ? v.tag : v;
+  };
+  /** The same value with every set in a fixed order, so that two sets compare equal however they were built. */
+  const canon = (t0: Json, v: any): any => {
+    const t = resolve(t0);
+    if (t.kind === "int") return v + 0; // -0 (from 0 * -1, say) prints as 0 and is the same integer, but would compare unequal
+    if (!needsCanon(t)) return v;
+    if (t.kind === "list") return v.map((x: any) => canon(t.elem, x));
+    if (t.kind === "set") {
+      const elem = resolve(t.elem);
+      if (elem.kind === "int") return (v as number[]).map((x) => x + 0).sort((a, b) => a - b);
+      if (elem.kind === "bool") return (v as boolean[]).slice().sort((a, b) => Number(a) - Number(b));
+      if (elem.kind === "str" || (elem.kind === "sum" && !tagged(elem)))
+        return (v as string[]).slice().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      return v.map((x: any) => { const c = canon(t.elem, x); return { c, k: JSON.stringify(c) }; })
+        .sort((x: { k: string }, y: { k: string }) => (x.k < y.k ? -1 : x.k > y.k ? 1 : 0))
+        .map((x: { c: any }) => x.c);
+    }
+    if (t.kind === "rec") {
+      const out: Record<string, unknown> = {};
+      for (const f of fields(t)) out[f.fieldName] = canon(f.fieldType, v[f.fieldName]);
+      return out;
+    }
+    if (t.kind === "fun") {
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(v)) out[k] = canon(t.res, v[k]);
+      return out;
+    }
+    if (tagged(t)) {
+      const carried = carriedBy(t, v.tag);
+      return carried ? { tag: v.tag, ...canon(carried, v) } : v;
+    }
+    return v;
+  };
+  return { decode, canon };
+}
+
 export function typeWalks(typedefs: Json[], module: string, prefix = "") {
-  const fields = (t: Json): Json[] => t.kind === "rec" && t.fields.fields.some((f: Json) => f.fieldName === "__proto__")
-    ? fail("a record field cannot be called `__proto__`, which JavaScript reads as the object's prototype") : t.fields.fields;
+  const fieldsCache = new WeakMap<object, Json[]>();
+  const fields = (t: Json): Json[] => {
+    let known = fieldsCache.get(t);
+    if (known !== undefined) return known;
+    if (t.kind === "rec" && t.fields.fields.some((f: Json) => f.fieldName === "__proto__"))
+      fail("a record field cannot be called `__proto__`, which JavaScript reads as the object's prototype");
+    fieldsCache.set(t, known = t.fields.fields);
+    return known!;
+  };
   // Quint sometimes names a type from a module imported under a name without that name; `base` finds it.
   const names = new Map<string, Json>();
   const typedef = (n: string): Json => {
@@ -172,7 +256,13 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
     names.set(n, definition);
     return definition;
   };
-  const resolve = (t: Json): Json => (t.kind === "const" ? resolve(typedef(t.name).type) : t);
+  const resolvedCache = new WeakMap<object, Json>();
+  const resolve = (t: Json): Json => {
+    if (t.kind !== "const") return t;
+    let known = resolvedCache.get(t);
+    if (known === undefined) resolvedCache.set(t, known = resolve(typedef(t.name).type));
+    return known;
+  };
   const shapes = new WeakMap<object, string>();
   /** Structural identity, so inferred types can be matched back to their names. */
   const shape = (t0: Json): string => {
@@ -191,18 +281,46 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
     if (t.kind === "fun") return `${shape(t.arg)}=>${shape(t.res)}`;
     return t.kind;
   };
+  const payloadCache = new WeakMap<object, Json | null>();
   /** The record a variant carries, if it carries one. */
   function payload(variant: Json): Json | undefined {
+    const cached = payloadCache.get(variant);
+    if (cached !== undefined) return cached ?? undefined;
     const t = variant.fieldType;
-    if (t.kind === "tup" && !(t.fields.fields ?? []).length) return undefined;
-    const carried = resolve(t).kind === "rec" ? resolve(t) : fail(`variant ${variant.fieldName}: a variant may carry a record, as in ${variant.fieldName}({ amount: int }), and nothing else`);
+    if (t.kind === "tup" && !(t.fields.fields ?? []).length) {
+      payloadCache.set(variant, null);
+      return undefined;
+    }
+    const resolved = resolve(t);
+    const carried = resolved.kind === "rec" ? resolved : fail(`variant ${variant.fieldName}: a variant may carry a record, as in ${variant.fieldName}({ amount: int }), and nothing else`);
     if (fields(carried).some((f) => f.fieldName === "tag")) fail(`variant ${variant.fieldName}: a field cannot be called \`tag\`, which is how the variant itself is recorded`);
+    payloadCache.set(variant, carried);
     return carried;
   }
-  const carriedBy = (t: Json, tag: string) => payload(fields(t).find((f) => f.fieldName === tag)!);
+  const carriedMaps = new WeakMap<object, Map<string, Json | undefined>>();
+  const carriedBy = (t: Json, tag: string) => {
+    let map = carriedMaps.get(t);
+    if (!map) {
+      map = new Map();
+      for (const f of fields(t)) map.set(f.fieldName, payload(f));
+      carriedMaps.set(t, map);
+    }
+    return map.get(tag);
+  };
+  const taggedCache = new WeakMap<object, boolean>();
   /** A sum type is a plain string union unless some variant carries data; then it is a tagged union. */
-  const tagged = (t: Json) => t.kind === "sum" && fields(t).some((f) => payload(f));
-  const isScalar = (t: Json) => ["int", "bool", "str"].includes(resolve(t).kind) || (resolve(t).kind === "sum" && !tagged(resolve(t)));
+  const tagged = (t: Json) => {
+    if (t.kind !== "sum") return false;
+    let known = taggedCache.get(t);
+    if (known === undefined) taggedCache.set(t, known = fields(t).some((f) => payload(f)));
+    return known;
+  };
+  const isScalar = (t: Json) => {
+    const r = resolve(t);
+    return r.kind === "int" || r.kind === "bool" || r.kind === "str" || (r.kind === "sum" && !tagged(r));
+  };
+  let defsByShape: Map<string, Json[]> | undefined;
+  const namedCache = new Map<string, Json | undefined>();
   /**
    * The declared type with this structure, if there is one. TypeScript would accept either of two types with the same
    * fields, but Dafny would not, so a structure that two distinct types share is refused rather than guessed at. The same
@@ -210,39 +328,95 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
    */
   const named = (t: Json, kind?: string): Json | undefined => {
     const want = shape(t);
-    const found = typedefs.filter((d) => (!kind || d.type.kind === kind) && shape(d.type) === want);
+    const cacheKey = `${kind ?? ""}\0${want}`;
+    if (namedCache.has(cacheKey)) return namedCache.get(cacheKey);
+    if (!defsByShape) {
+      defsByShape = new Map();
+      for (const d of typedefs) {
+        const s = shape(d.type);
+        const list = defsByShape.get(s);
+        if (list) list.push(d);
+        else defsByShape.set(s, [d]);
+      }
+    }
+    const bucket = defsByShape.get(want);
+    if (!bucket) { namedCache.set(cacheKey, undefined); return undefined; }
+    const found = kind ? bucket.filter((d) => d.type.kind === kind) : bucket;
     const real = found.filter((d) => d.type.kind !== "const");
     const distinct = [...new Map(real.map((d) => [`${d.module}.${d.base ?? d.name}`, d])).values()];
     if (distinct.length > 1) fail(`types ${distinct.map((d) => d.name).join(" and ")} have the same fields, so a value of either cannot be told apart from the other; give one of them a field of its own`);
-    return distinct[0] ?? found[0];
+    const result = distinct[0] ?? found[0];
+    namedCache.set(cacheKey, result);
+    return result;
   };
   /** A set's element type, refused unless it is a simple value: a set is an array that never holds the same value twice, which is only checkable for those. */
   const setElem = (t: Json): Json => (isScalar(t.elem) ? t.elem : fail("sets of records or lists are not supported; use a list"));
+  const keyCache = new WeakMap<object, Json>();
   /**
    * A map's key type: an integer, a string or a plain variant. In TypeScript a map is an object, which makes every key
    * a string, so a string key is stored with a "$" in front (no key can then be a property every object has, such as
    * "constructor"), and a variant may not be named like one. The proof sees a Dafny `map` from the key type itself.
    */
   const keyOf = (t: Json): Json => {
+    let known = keyCache.get(t);
+    if (known !== undefined) return known;
     const k = resolve(t.arg);
     if (!isScalar(k) || k.kind === "bool") fail("a map's keys must be integers, strings or the variants of a type whose variants carry no data");
     const clash = k.kind === "sum" && fields(k).find((f) => f.fieldName in Object.prototype);
-    return clash ? fail(`variant ${clash.fieldName} cannot be a map's key: every JavaScript object has a property of that name`) : k;
+    if (clash) fail(`variant ${clash.fieldName} cannot be a map's key: every JavaScript object has a property of that name`);
+    keyCache.set(t, known = k);
+    return known;
   };
   /** A key as the generated object stores it. */
   const storedKey = (t: Json, k: string) => (keyOf(t).kind === "str" ? `"$" + ${k}` : k);
+  const holdsSetCache = new WeakMap<object, boolean>();
   /** Whether a value of the type can hold a set: equality would compare it in order in the proof, where a set is a sequence. */
   const holdsSet = (t0: Json): boolean => {
     const t = resolve(t0);
-    return t.kind === "set" || (t.kind === "list" && holdsSet(t.elem)) || (t.kind === "fun" && holdsSet(t.res))
+    let known = holdsSetCache.get(t);
+    if (known !== undefined) return known;
+    known = t.kind === "set" || (t.kind === "list" && holdsSet(t.elem)) || (t.kind === "fun" && holdsSet(t.res))
       || (t.kind === "rec" && fields(t).some((f) => holdsSet(f.fieldType))) || (tagged(t) && fields(t).some((f) => !!payload(f) && holdsSet(payload(f)!)));
+    holdsSetCache.set(t, known);
+    return known;
   };
+  const needsCanonCache = new WeakMap<object, boolean>();
+  const needsCanon = (t0: Json): boolean => {
+    const t = resolve(t0);
+    let known = needsCanonCache.get(t);
+    if (known !== undefined) return known;
+    known = t.kind === "int" || t.kind === "set" || (t.kind === "list" && needsCanon(t.elem)) || (t.kind === "fun" && needsCanon(t.res))
+      || (t.kind === "rec" && fields(t).some((f) => needsCanon(f.fieldType))) || (tagged(t) && fields(t).some((f) => !!payload(f) && needsCanon(payload(f)!)));
+    needsCanonCache.set(t, known);
+    return known;
+  };
+  let ownersByKey: Map<string, Json[]> | undefined;
+  const ownerCache = new Map<string, Json>();
   /** The type a variant belongs to. */
   const ownerOf = (variant: string): Json => {
-    const [base, alias] = variant.split("::").reverse();
-    const owners = typedefs.filter((d) => d.type.kind === "sum" && d.alias === alias && fields(d.type).some((f: Json) => f.fieldName === base));
-    const direct = (d: Json) => d.name.split("::").length === variant.split("::").length;
-    return owners.find((d) => d.module === module) ?? owners.find(direct) ?? owners[0] ?? fail(`unknown variant ${variant}`);
+    const cached = ownerCache.get(variant);
+    if (cached !== undefined) return cached;
+    if (!ownersByKey) {
+      ownersByKey = new Map();
+      for (const d of typedefs) {
+        if (d.type.kind !== "sum") continue;
+        const aliasKey = d.alias ?? "";
+        for (const f of fields(d.type)) {
+          const k = `${aliasKey}\0${f.fieldName}`;
+          const list = ownersByKey.get(k);
+          if (list) list.push(d);
+          else ownersByKey.set(k, [d]);
+        }
+      }
+    }
+    const parts = variant.split("::");
+    const base = parts[parts.length - 1];
+    const alias = parts.length > 1 ? parts[parts.length - 2] : "";
+    const owners = ownersByKey.get(`${alias}\0${base}`) ?? [];
+    const direct = (d: Json) => d.name.split("::").length === parts.length;
+    const found = owners.find((d) => d.module === module) ?? owners.find(direct) ?? owners[0] ?? fail(`unknown variant ${variant}`);
+    ownerCache.set(variant, found);
+    return found;
   };
 
   // --- spellings -------------------------------------------------------------
@@ -285,43 +459,7 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
   const parsers = (exact = false) => buildParsers({ fields, typedef, resolve, payload, tagged, keyOf, typeName, tsType }, exact);
 
   // --- values in a simulated trace -----------------------------------------------
-  /** A value from a Quint trace (ITF) as the generated TypeScript represents it. */
-  const decode = (t0: Json, v: any): any => {
-    const t = resolve(t0);
-    if (t.kind === "int") {
-      // A trace writes every integer as {"#bigint": "<digits>"}. One beyond 2^53 would be silently rounded by Number.
-      const n = typeof v?.["#bigint"] === "string" ? BigInt(v["#bigint"]) : typeof v === "number" ? v : bigNumberInteger(v) ?? fail(`a trace holds ${JSON.stringify(v)} where an integer belongs`);
-      return Number.isSafeInteger(Number(n)) ? Number(n)
-        : fail(`a simulated trace reached the integer ${n}, which is beyond 2^53 and so cannot be represented exactly in TypeScript; bound it with a guard`);
-    }
-    if (t.kind === "list") return v.map((x: any) => decode(t.elem, x));
-    if (t.kind === "set") return v["#set"].map((x: any) => decode(t.elem, x));
-    if (t.kind === "rec") return Object.fromEntries(fields(t).map((f) => [f.fieldName, decode(f.fieldType, v[f.fieldName])]));
-    if (t.kind === "fun") return Object.fromEntries(v["#map"].map(([k, x]: [any, any]) => [keyOf(t).kind === "str" ? "$" + decode(t.arg, k) : decode(t.arg, k), decode(t.res, x)]));
-    if (tagged(t)) {
-      const carried = carriedBy(t, v.tag);
-      return { tag: v.tag, ...(carried ? decode(carried, v.value) : {}) };
-    }
-    return t.kind === "sum" ? v.tag : v;
-  };
-  /** The same value with every set in a fixed order, so that two sets compare equal however they were built. */
-  const canon = (t0: Json, v: any): any => {
-    const t = resolve(t0);
-    if (t.kind === "int") return v + 0; // -0 (from 0 * -1, say) prints as 0 and is the same integer, but would compare unequal
-    if (t.kind === "list") return v.map((x: any) => canon(t.elem, x));
-    if (t.kind === "set") {
-      return v.map((x: any) => { const c = canon(t.elem, x); return { c, k: JSON.stringify(c) }; })
-        .sort((x: { k: string }, y: { k: string }) => (x.k < y.k ? -1 : x.k > y.k ? 1 : 0))
-        .map((x: { c: any }) => x.c);
-    }
-    if (t.kind === "rec") return Object.fromEntries(fields(t).map((f) => [f.fieldName, canon(f.fieldType, v[f.fieldName])]));
-    if (t.kind === "fun") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, canon(t.res, x)]));
-    if (tagged(t)) {
-      const carried = carriedBy(t, v.tag);
-      return carried ? { tag: v.tag, ...canon(carried, v) } : v;
-    }
-    return v;
-  };
+  const { decode, canon } = buildValueCodec({ fields, resolve, carriedBy, tagged, keyOf, needsCanon });
 
   /** The shape needed to compare observations, preserving list order while ignoring the order of sets. */
   const comparison = (t0: Json): ComparisonShape => {

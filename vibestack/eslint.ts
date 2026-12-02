@@ -1349,14 +1349,41 @@ function scopeEntries(entries: readonly FlatConfig[], files: string[], extra: Pa
   })
 }
 
-function createReactEntries(react: any, reactHooks: any): FlatConfig[] {
+function createReactEntries(react: any, reactHooks: any, ignores: string[] = []): FlatConfig[] {
   const reactConfigs = asConfigArray(react?.configs?.["recommended-type-checked"])
   const hooksConfigs = asConfigArray(reactHooks?.configs?.flat?.recommended)
   const combined = [...reactConfigs, ...hooksConfigs]
   const hookRuleNames = Object.keys(reactHooks?.rules ?? {})
   const reactRulesObj = reactConfigs.reduce<Record<string, unknown>>((acc, c) => ({ ...acc, ...(c.rules ?? {}) }), {})
   const deduped = Object.fromEntries(hookRuleNames.filter((rule) => `@eslint-react/${rule}` in reactRulesObj).map((rule) => [`@eslint-react/${rule}`, "off"]))
-  return scopeEntries(combined, ["**/*.tsx"], { rules: deduped })
+  return scopeEntries(combined, ["**/*.tsx"], { ...(ignores.length ? { ignores } : {}), rules: deduped })
+}
+
+const TS_FILES = ["**/*.{ts,tsx,mts,cts}"]
+const TAILWIND_IGNORES = ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"]
+const REFRESH_IGNORES = ["**/test/**", "**/*.meta.tsx", "**/*.stories.tsx"]
+
+function scopeToTsx(patterns: readonly string[]): string[] {
+  const out: string[] = []
+  for (const pattern of patterns) {
+    if (pattern.endsWith("/**")) out.push(`${pattern}/*.tsx`)
+    else if (pattern.endsWith("/**/*")) out.push(`${pattern}.tsx`)
+    else if (/\.\{[^}]*\}$/.test(pattern)) out.push(pattern.replace(/\.\{[^}]*\}$/, ".tsx"))
+    else if (/\.[a-z]+$/i.test(pattern)) { if (pattern.endsWith(".tsx")) out.push(pattern) }
+    else out.push(`${pattern.replace(/\/+$/, "")}/**/*.tsx`)
+  }
+  return [...new Set(out)]
+}
+
+function scopeToCn(patterns: readonly string[]): string[] {
+  const out: string[] = []
+  for (const pattern of patterns) {
+    if (pattern.endsWith("/**")) out.push(`${pattern}/cn.ts`)
+    else if (pattern.endsWith("/**/*")) out.push(`${pattern.slice(0, -1)}cn.ts`)
+    else if (/\/\*\*\/\*\.\{[^}]*\}$/.test(pattern)) out.push(pattern.replace(/\/\*\*\/\*\.\{[^}]*\}$/, "/**/cn.ts"))
+    else if (!/\.[a-z]+$/i.test(pattern)) out.push(`${pattern.replace(/\/+$/, "")}/**/cn.ts`)
+  }
+  return [...new Set(out)]
 }
 
 /**
@@ -1379,44 +1406,52 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     { ignores: [...DEFAULT_IGNORES, ...(options.ignores ?? [])] },
     { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
     ...asConfigArray(jsPlugin?.configs?.recommended),
-    ...asConfigArray(tsPlugin?.configs?.recommendedTypeChecked),
+    ...(tsPlugin?.plugin ? [{ plugins: { "@typescript-eslint": tsPlugin.plugin } }] : []),
+    ...scopeEntries(asConfigArray(tsPlugin?.configs?.recommendedTypeChecked), TS_FILES),
   ]
 
-  const baseRules: Record<string, unknown> = {
+  const generalRules: Record<string, unknown> = {
     "no-restricted-imports": ["error", { patterns: STACK_IMPORT_PATTERNS }],
-    "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
-    "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
-    "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true }],
-    "@typescript-eslint/no-floating-promises": ["error", { allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["test", "describe", "it"] }] }],
-    "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { arguments: false } }],
     "no-regex-spaces": "off",
     "no-warning-comments": ["error", { terms: ["todo", "fixme", "legacy", "deprecated"], location: "anywhere" }],
   }
-  const baseEntry: FlatConfig = {
-    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: root } },
-    rules: baseRules,
-  }
+  const generalEntry: FlatConfig = { rules: generalRules }
   if (plugins.boundaries) {
-    baseEntry.plugins = { boundaries: plugins.boundaries }
-    baseEntry.settings = { "boundaries/elements": [{ type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] }] }
-    baseRules["boundaries/dependencies"] = ["error", {
+    generalEntry.plugins = { boundaries: plugins.boundaries }
+    generalEntry.settings = { "boundaries/elements": [{ type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] }] }
+    generalRules["boundaries/dependencies"] = ["error", {
       default: "disallow",
       policies: [{ from: { element: { type: "package" } }, allow: { to: { element: { type: "package", captured: { name: "{{ from.element.captured.name }}" } } } } }],
     }]
-    baseRules["boundaries/no-unknown-dependencies"] = "error"
+    generalRules["boundaries/no-unknown-dependencies"] = "error"
   }
-  entries.push(baseEntry)
+  entries.push(generalEntry)
 
-  if (tsPlugin?.configs?.disableTypeChecked && untyped.length) {
-    entries.push(...scopeEntries(asConfigArray(tsPlugin.configs.disableTypeChecked), untyped))
-  }
+  entries.push({
+    files: TS_FILES,
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: root } },
+    rules: {
+      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
+      "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true }],
+      "@typescript-eslint/no-floating-promises": ["error", { allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["test", "describe", "it"] }] }],
+      "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { arguments: false } }],
+    },
+  })
+
   entries.push({ ignores: ["**/test/**"], rules: { "max-lines-per-function": ["error", { max: 250, skipBlankLines: true, skipComments: true }] } })
 
   if (vibeParser) {
     const disableTyped = asConfigArray(tsPlugin?.configs?.disableTypeChecked)
     entries.push(...scopeEntries(disableTyped.length ? disableTyped : [{}], ["**/*.{vibe,vibex}"], {
       languageOptions: { parser: vibeParser, parserOptions: { projectService: false } },
-      rules: { "no-undef": "off" },
+      rules: {
+        "no-undef": "off",
+        "no-unused-vars": "off",
+        "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+        "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
+        "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true }],
+      },
     }))
   }
 
@@ -1426,11 +1461,18 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
   })
 
   if (plugins.react && plugins.reactHooks) {
-    entries.push(...createReactEntries(plugins.react, plugins.reactHooks))
+    entries.push(...createReactEntries(plugins.react, plugins.reactHooks, untyped))
+  }
+
+  if (tsPlugin?.configs?.disableTypeChecked && untyped.length) {
+    entries.push(...scopeEntries(asConfigArray(tsPlugin.configs.disableTypeChecked), untyped))
   }
 
   if (plugins.refresh && own.length) {
-    entries.push(...scopeEntries(asConfigArray((plugins.refresh as any)?.configs?.vite), own, { ignores: ["**/test/**"] }))
+    const refreshFiles = scopeToTsx(own)
+    if (refreshFiles.length) {
+      entries.push(...scopeEntries(asConfigArray((plugins.refresh as any)?.configs?.vite), refreshFiles, { ignores: REFRESH_IGNORES }))
+    }
   }
 
   if (design && plugins.tailwind) {
@@ -1438,15 +1480,14 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     if (existsSync(tokensFile)) {
       const tokens = parseTokens(JSON.parse(readFileSync(tokensFile, "utf8")))
       const dsConfigs = designSystem({ tailwind: plugins.tailwind, tokens, entryPoint: join(root, design, "generated/theme.css") })
-      const tsxOnly = tsx
-        .map((pattern) => pattern.replace(/\.\{ts,tsx\}$/, ".tsx"))
-        .filter((pattern) => !pattern.endsWith(".ts"))
+      const tsxOnly = scopeToTsx(tsx)
+      const tailwindFiles = [...new Set([...tsxOnly, ...scopeToCn(tsx)])]
       for (const entry of dsConfigs as unknown as FlatConfig[]) {
         const onlyTsx = Array.isArray(entry.files) && entry.files.length > 0
           && entry.files.every((pattern) => typeof pattern === "string" && pattern.endsWith(".tsx"))
-        const scopedFiles = onlyTsx ? tsxOnly : tsx
+        const scopedFiles = onlyTsx ? tsxOnly : tailwindFiles
         if (scopedFiles.length === 0) continue
-        entries.push(...scopeEntries([entry], scopedFiles, onlyTsx ? {} : { settings: { "better-tailwindcss": { cwd: join(root, design) } } }))
+        entries.push(...scopeEntries([entry], scopedFiles, onlyTsx ? {} : { ignores: TAILWIND_IGNORES, settings: { "better-tailwindcss": { cwd: join(root, design) } } }))
       }
     }
   }

@@ -36,6 +36,9 @@ const ICONS = {
   shield: "M8 2.5l4.5 1.8v3.7c0 2.8-1.9 4.7-4.5 5.5-2.6-.8-4.5-2.7-4.5-5.5V4.3z",
   collapseAll: "M4.5 3.5L8 6.5l3.5-3M4.5 12.5L8 9.5l3.5 3",
   expandAll: "M4.5 6L8 3l3.5 3M4.5 10L8 13l3.5-3",
+  prototype: "M2.5 3h11v10h-11zM2.5 6h11M5 4.5h.01M7.5 4.5h.01M5 8.5h6M5 10.5h3.5",
+  comment: "M3 3.5h10v7.5H7l-3 2.5V11H3z",
+  refresh: "M12.5 8a4.5 4.5 0 11-1.32-3.18L12.5 6M12.5 3.5V6H10",
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -237,7 +240,34 @@ export function CollapsibleSection({
   );
 }
 
-/** Right inspector drawer visibility toggle icon button. */
-export const InspectorToggle = ({ open, onToggle }: { open: boolean; onToggle: () => void }) => (
-  <IconButton name="panelRight" label={open ? "Hide inspector" : "Show inspector"} active={open} align="right" onClick={onToggle} />
-);
+export const InspectorToggle = ({
+  open,
+  onToggle,
+  label,
+  count,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  label?: string;
+  count?: number;
+}) => {
+  const tip = label ?? (open ? "Hide inspector" : "Show inspector");
+  if (count !== undefined && count > 0) {
+    return (
+      <Tooltip label={tip} align="right">
+        <Button
+          variant={open ? "secondary" : "ghost"}
+          size="sm"
+          aria-label={tip}
+          aria-pressed={open || undefined}
+          className={cn("h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground", open && "text-primary")}
+          onClick={onToggle}
+        >
+          <Icon name="panelRight" className="size-3.5" />
+          <span className="tabular-nums">{count}</span>
+        </Button>
+      </Tooltip>
+    );
+  }
+  return <IconButton name="panelRight" label={tip} active={open} align="right" onClick={onToggle} />;
+};

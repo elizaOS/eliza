@@ -906,6 +906,15 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const focusSeries = try run("slot-20n", { subaction: "create_event", title: "Focus call", startAt: "2030-03-01T16:00", durationMinutes: 15, repeat: "daily" })
   const walkSeries = try run("slot-20q", { subaction: "create_event", title: "Walk", startAt: "2030-03-01T15:30", durationMinutes: 15, repeat: "daily" })
   assert.deepStrictEqual([focusSeries.success, walkSeries.success], [true, true])
+  const debrief = try run("slot-20w", { subaction: "create_event", title: "Debrief", startAt: "2030-03-01T15:45", durationMinutes: 15, repeat: "daily" })
+  const catchup = try run("slot-20y", { subaction: "create_event", title: "Catchup", startAt: "2030-03-01T16:45", durationMinutes: 15, repeat: "daily" })
+  const workshop = try run("slot-20-literal-create", { subaction: "create_event", title: "Today's 3-4pm Workshop", startAt: "2030-03-01T22:45", durationMinutes: 15, repeat: "daily" })
+  const rangeHost = try calendarHost({ cache: memoryCache(), agentId: "clock-ranges", approvals: () => undefined })
+  const rangeSaid = (id: string, text: string, parameters: Record<string, unknown>) => runCalendarAction(rangeHost, { ...ask, id, text }, { reviewBeforeCreate: false, statedClock: "none", ...parameters })
+  const audit = try rangeSaid("slot-20aa", "", { subaction: "create_event", title: "Audit", startAt: "2030-03-01T15:00", durationMinutes: 15, repeat: "daily" })
+  const digest = try rangeSaid("slot-20ac", "", { subaction: "create_event", title: "Digest", startAt: "2030-03-01T16:00", durationMinutes: 15, repeat: "daily" })
+  assert.deepStrictEqual([debrief, catchup, workshop, audit, digest].map((row) => [row.success, at(row.data, "code")]),
+    [[true, undefined], [true, undefined], [true, undefined], [true, undefined], [true, undefined]])
   try TestClock.setTime(Date.parse("2030-03-02T07:30:00Z"))
   const rounds = { subaction: "update_event", query: "rounds", recurrenceScope: "instance" }
   const greeting = try said("slot-20l", "Today, please rename the rounds 3 days from tomorrow, just this one", { ...rounds, title: "Planning" })
@@ -934,6 +943,24 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Focus notes", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
     [true, "Focus review", "2030-03-06T00:00:00.000Z", "2030-03-06T00:15:00.000Z"],
   ])
+  const rangeToday = try said("slot-20x", "Rename today's 3-4pm debrief, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "debrief", recurrenceScope: "instance", title: "Debrief notes" })
+  const rangeTodayBoth = try said("slot-20z", "Rename today's 4pm-5pm catchup, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "catchup", recurrenceScope: "instance", title: "Catchup notes" })
+  const literalTitle = try said("slot-20-literal-rename", "Rename the event titled Today's 3-4pm Workshop 3 days from tomorrow, just this one", { subaction: "update_event", query: "workshop", recurrenceScope: "instance", title: "Workshop plan" })
+  assert.deepStrictEqual([literalTitle.success, at(literalTitle.data, "event", "title"), ...span(literalTitle)],
+    [true, "Workshop plan", "2030-03-06T06:45:00.000Z", "2030-03-06T07:00:00.000Z"])
+  assert.deepStrictEqual([rangeToday, rangeTodayBoth].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Debrief notes", "2030-03-01T23:45:00.000Z", "2030-03-02T00:00:00.000Z"],
+    [true, "Catchup notes", "2030-03-02T00:45:00.000Z", "2030-03-02T01:00:00.000Z"],
+  ])
+  const rangeToday24h = try rangeSaid("slot-20ab", "Rename today's 15:00-16:00 audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit notes" })
+  const rangeToday24hBoth = try rangeSaid("slot-20ad", "Rename today's 16:00-17:00 digest, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "digest", recurrenceScope: "instance", title: "Digest notes" })
+  assert.deepStrictEqual([rangeToday24h, rangeToday24hBoth].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Audit notes", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"],
+    [true, "Digest notes", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
+  ])
+  const rangeToday24hSingle = try rangeSaid("slot-20ae", "Rename today's 9:00-10:00 audit, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "audit", recurrenceScope: "instance", title: "Audit plan" })
+  assert.deepStrictEqual([rangeToday24hSingle.success, at(rangeToday24hSingle.data, "event", "title"), ...span(rangeToday24hSingle)],
+    [true, "Audit plan", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }

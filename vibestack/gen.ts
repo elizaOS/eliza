@@ -41,6 +41,8 @@ export interface Model extends Roles {
   decode: (type: Json, itf: any) => any;
   /** The same value with every set in a fixed order, so that two sets compare equal however they were built. */
   canon: (type: Json, value: any) => any;
+  /** Whether a value of the type can hold a set. */
+  holdsSet: (type: Json) => boolean;
   /** The shape of state observations, including which arrays are sets and which variant carries them. */
   shape: ComparisonShape | undefined;
   /** The shape of emitted effects, when transitions return them beside the state. */
@@ -223,10 +225,15 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
   ]);
 
   // --- definitions, by the naming convention ----------------------------------------
+  const sigCache = new WeakMap<object, { params: Param[]; result: Json }>();
   const sig = (d: Json) => {
-    const t = typeOf(d.id);
-    const params: Param[] = d.expr.params.map((p: Json, i: number) => ({ name: bind(p.name), type: t.args[i] }));
-    return { params, result: t.res };
+    let known = sigCache.get(d);
+    if (!known) {
+      const t = typeOf(d.id);
+      const params: Param[] = d.expr.params.map((p: Json, i: number) => ({ name: bind(p.name), type: t.args[i] }));
+      sigCache.set(d, known = { params, result: t.res });
+    }
+    return known;
   };
   const vals = orderedConstants(code);
   const constantIds = new Map<string, number>(vals.map((value) => [value.name, value.id]));
@@ -334,7 +341,7 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
   const refusal = run.refusalHarness ? { harness: run.refusalHarness, guards: new Set(refusals.keys()) } : undefined;
   return {
     name, source, imports, ...roles, fair, within, evals: run.evals, uncompared: run.uncompared, harness: run.text, guardHarness: run.guardHarness, guideNames: guides.map((d) => d.name), witness, refusal,
-    ts, render, proofTypeOfConstant, decode: types.decode, canon: types.canon,
+    ts, render, proofTypeOfConstant, decode: types.decode, canon: types.canon, holdsSet: types.holdsSet,
     shape: roles.stateType ? types.comparison(roles.stateType) : undefined,
     outputShape: roles.output ? types.comparison(roles.output.out) : undefined,
     exports: { types: localTypedefs.map((d) => d.name as string), values: [...localNames], variants: localVariants, visible: typedefs, samples: ownSamples },

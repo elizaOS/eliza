@@ -199,7 +199,7 @@ effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
       if (shown !== undefined) {
         answered = shown
         const presented = try presentOnce({ taskId: lastShown.taskId, kind: routineKind, roomId: undefined, presentation })
-        if (presented.kind === "delivered") scheduleRoutineNudges(routineId, record.title, shown.occurrences) catch () => undefined
+        if (presented.kind === "delivered") scheduleRoutineNudges(routineId, record.title, shown.occurrences, shown.snoozes) catch () => undefined
       }
     }
   }
@@ -249,17 +249,20 @@ export effect function deliverRoutine(task: TaskRow) {
   }
   const shown = try stepRoutine(routineId, { type: "showOccurrence" })
   const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: undefined, presentation })
-  if (answer.kind === "delivered") scheduleRoutineNudges(routineId, title, shown.occurrences) catch () => undefined
+  if (answer.kind === "delivered") scheduleRoutineNudges(routineId, title, shown.occurrences, shown.snoozes) catch () => undefined
   return answer
 }
 
-effect function scheduleRoutineNudges(routineId: string, title: string, occurrence: number) {
+effect function scheduleRoutineNudges(routineId: string, title: string, occurrence: number, snoozes: number) {
   const now = try (try Facts).now()
   const scheduler = try Scheduler
+  const attempt = snoozes === 0
+    ? { key: `${occurrence}`, metadata: { routineId, occurrence } }
+    : { key: `${occurrence}:${snoozes}`, metadata: { routineId, occurrence, snoozes } }
   for (const minutes of try routineNudgeMinutes(routineId)) {
     try scheduler.create({
       kind: routineNudgeKind, ownerVisible: false, promptInstructions: title, trigger: { kind: "once", atIso: new Date(now + minutes * 60_000).toISOString() },
-      metadata: { routineId, occurrence }, idempotencyKey: `routine-nudge:${routineId}:${occurrence}:${minutes}`,
+      metadata: attempt.metadata, idempotencyKey: `routine-nudge:${routineId}:${attempt.key}:${minutes}`,
     })
   }
 }
@@ -267,8 +270,9 @@ effect function scheduleRoutineNudges(routineId: string, title: string, occurren
 export effect function deliverRoutineNudge(task: TaskRow) {
   const { routineId, occurrence } = task.metadata
   if (typeof routineId !== "string" || typeof occurrence !== "number") return { kind: "undeliverable", error: "The nudge names no routine occurrence" } satisfies DeliveryAnswer
+  const snoozes = typeof task.metadata.snoozes === "number" ? task.metadata.snoozes : 0
   const state = try routineState(routineId)
-  const waiting = state.definition === "DefinitionActive" && !state.muted && state.occurrence === "OccurrenceVisible" && state.occurrences === occurrence
+  const waiting = state.definition === "DefinitionActive" && !state.muted && state.occurrence === "OccurrenceVisible" && state.occurrences === occurrence && state.snoozes === snoozes
   if (!waiting) return { kind: "delivered" } satisfies DeliveryAnswer
   const body = `${task.promptInstructions.trim()} is still waiting for you`
   const presentation = Effect.try({ try: () => createReminderPresentation(body, body, "Routine"), catch: () => "unpresentable" }) catch () => undefined

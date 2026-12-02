@@ -49,14 +49,34 @@ const equal = (left: ArrayBuffer, right: ArrayBuffer) => {
   return difference === 0;
 };
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder("utf-8", { fatal: true });
+const tokenDigestCache = new Map<string, Promise<ArrayBuffer>>();
+
+function digestToken(value: string, cacheable = false): Promise<ArrayBuffer> {
+  if (!cacheable) return crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(value));
+  let promise = tokenDigestCache.get(value);
+  if (!promise) {
+    if (tokenDigestCache.size >= 16) {
+      const oldest = tokenDigestCache.keys().next().value;
+      if (oldest !== undefined) tokenDigestCache.delete(oldest);
+    }
+    promise = crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(value));
+    tokenDigestCache.set(value, promise);
+  }
+  return promise;
+}
+
 async function authorize(request: Request, env: CacheEnvironment): Promise<"read" | "write"> {
   if (!TOKEN.test(env.CACHE_READ_TOKEN ?? "") || !TOKEN.test(env.CACHE_WRITE_TOKEN ?? "")
     || env.CACHE_READ_TOKEN === env.CACHE_WRITE_TOKEN) throw new RequestError(503, "Cache credentials are not configured");
   const token = request.headers.get("Authorization")?.match(/^Bearer ([!-~]{32,512})$/)?.[1];
   if (!token) throw new RequestError(401, "Unauthorized");
-  const encoder = new TextEncoder();
-  const digest = (value: string) => crypto.subtle.digest("SHA-256", encoder.encode(value));
-  const [provided, read, write] = await Promise.all([digest(token), digest(env.CACHE_READ_TOKEN), digest(env.CACHE_WRITE_TOKEN)]);
+  const [provided, read, write] = await Promise.all([
+    digestToken(token),
+    digestToken(env.CACHE_READ_TOKEN, true),
+    digestToken(env.CACHE_WRITE_TOKEN, true),
+  ]);
   const mayRead = equal(provided, read), mayWrite = equal(provided, write);
   if (mayWrite) return "write";
   if (mayRead) return "read";
@@ -135,7 +155,7 @@ async function readJson(request: Request): Promise<unknown> {
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  try { return JSON.parse(TEXT_DECODER.decode(bytes)); }
   catch { throw new RequestError(400, "Invalid JSON"); }
 }
 
@@ -154,14 +174,17 @@ async function handle(request: Request, env: CacheEnvironment): Promise<Response
     if (!Array.isArray(hashes) || hashes.length > 100 || hashes.some((hash) => typeof hash !== "string" || !HASH.test(hash)))
       throw new RequestError(400, "Expected at most 100 artifact hashes");
     const result: Record<string, unknown> = {};
-    // Bounded batches keep one reader from issuing a hundred storage operations at once.
-    for (let start = 0; start < hashes.length; start += 10) {
-      await Promise.all(hashes.slice(start, start + 10).map(async (hash: string) => {
+    // Sliding concurrency pool caps in-flight storage operations at 10 without wave-barrier stalls.
+    let next = 0;
+    const worker = async () => {
+      while (next < hashes.length) {
+        const hash = hashes[next++] as string;
         const artifact = await env.CACHE_BUCKET.head(keyOf(hash));
         result[hash] = artifact ? { size: artifact.size, taskDurationMs: Number(artifact.customMetadata?.["x-artifact-duration"] ?? 0),
           ...artifact.customMetadata?.["x-artifact-tag"] !== undefined ? { tag: artifact.customMetadata["x-artifact-tag"] } : {} } : null;
-      }));
-    }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(10, hashes.length) }, worker));
     return json(result);
   }
   const artifact = path.match(/^\/artifacts\/([^/]+)$/)?.[1];

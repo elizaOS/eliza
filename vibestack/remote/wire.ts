@@ -162,12 +162,14 @@ export function lineReader(onLine: (line: string) => void): (chunk: Buffer | str
   let pending = "";
   return (chunk) => {
     pending += typeof chunk === "string" ? chunk : decoder.write(chunk);
-    let newline = pending.indexOf("\n");
+    let offset = 0;
+    let newline = pending.indexOf("\n", offset);
     while (newline >= 0) {
-      const line = pending.slice(0, newline);
-      pending = pending.slice(newline + 1);
+      const line = pending.slice(offset, newline);
+      offset = newline + 1;
       if (line.trim()) onLine(line);
-      newline = pending.indexOf("\n");
+      newline = pending.indexOf("\n", offset);
     }
+    if (offset > 0) pending = pending.slice(offset);
   };
 }

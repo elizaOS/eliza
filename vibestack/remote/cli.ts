@@ -117,6 +117,15 @@ function setup(): number {
   const current = path.join(shareDir(), "current");
   fs.rmSync(current, { force: true });
   fs.symlinkSync(target, current);
+  const versionCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  try {
+    for (const dirEntry of fs.readdirSync(shareDir(), { withFileTypes: true })) {
+      if (dirEntry.name === version || dirEntry.name === "current") continue;
+      const oldPath = path.join(shareDir(), dirEntry.name);
+      const stat = fs.lstatSync(oldPath, { throwIfNoEntry: false });
+      if (stat && stat.mtimeMs < versionCutoff) fs.rmSync(oldPath, { recursive: true, force: true });
+    }
+  } catch { /* best-effort old version pruning */ }
   const entry = fs.existsSync(path.join(current, "cli.ts")) ? "cli.ts" : "cli.js";
   const shim = fs.readFileSync(path.join(source, "shim.sh"), "utf8")
     .replaceAll("__NODE__", process.execPath)

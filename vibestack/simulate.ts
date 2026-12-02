@@ -42,23 +42,55 @@ export interface Step {
   tables?: Record<string, { rows: [unknown[], unknown][]; otherwise: unknown }>;
 }
 
+interface ModelLookup {
+  transitions: Map<string, Model["transitions"][number]>;
+  evals: Map<string, Model["evals"][number]>;
+  refusalEvals: Map<string, Model["evals"][number]>;
+  laws: Map<string, Model["laws"][number]>;
+}
+const modelLookups = new WeakMap<Model, ModelLookup>();
+function lookupFor(model: Model): ModelLookup {
+  let found = modelLookups.get(model);
+  if (!found) {
+    const transitions = new Map(model.transitions.map((t) => [t.name, t]));
+    const evals = new Map<string, Model["evals"][number]>();
+    const refusalEvals = new Map<string, Model["evals"][number]>();
+    for (const v of model.evals) {
+      evals.set(`eval_${v.name}`, v);
+      evals.set(positiveGuardEvaluation(v.name), v);
+      refusalEvals.set(refusalEvaluation(v.name), v);
+    }
+    const laws = new Map(model.laws.map((l) => [l.name, l]));
+    modelLookups.set(model, found = { transitions, evals, refusalEvals, laws });
+  }
+  return found;
+}
+
 /** A simulated trace; with opaque functions, from the step that settled their tables (gen/harness.ts), and empty if none did. */
 function readTrace(itf: string, model: Model, witness: boolean, refusal: boolean): Step[] {
   const states = JSON.parse(itf).states.filter((st: any) => !model.opaques.length || st.settled);
+  const { transitions, evals, refusalEvals, laws } = lookupFor(model);
+  const read = (type: any, raw: any) => {
+    const decoded = model.decode(type, raw);
+    return model.holdsSet(type) ? model.canon(type, decoded) : decoded;
+  };
+  const picked = (st: any, ps: { name: string; type: any }[]) => {
+    const out: Record<string, unknown> = {};
+    const picks = st["mbt::nondetPicks"];
+    for (const p of ps) out[p.name] = read(p.type, picks[p.name].value);
+    return out;
+  };
   return states.map((st: any, i: number): Step => {
-    // Values are decoded by their type, and sets put in a fixed order, so that they compare equal to TypeScript's.
-    const read = (type: any, itf: any) => model.canon(type, model.decode(type, itf));
-    const picked = (ps: { name: string; type: any }[]) => Object.fromEntries(ps.map((p) => [p.name, read(p.type, st["mbt::nondetPicks"][p.name].value)]));
     const action: string = st["mbt::actionTaken"];
     const taken: string = witness && action?.startsWith(witnessAction("")) ? st.last : action;
-    const t = model.transitions.find((t) => t.name === taken);
-    const v = model.evals.find((v) => `eval_${v.name}` === taken || positiveGuardEvaluation(v.name) === taken || (refusal && refusalEvaluation(v.name) === taken));
-    const l = model.laws.find((l) => l.name === taken);
+    const t = transitions.get(taken);
+    const v = evals.get(taken) ?? (refusal ? refusalEvals.get(taken) : undefined);
+    const l = laws.get(taken);
     return {
       // Once any transition takes a sender, every event has one: the harness picks it for those that do not take it too (gen/harness.ts).
-      event: t && { type: t.name, ...picked(model.sender && !t.params.some((p) => p.name === SENDER) ? [...t.params, { name: SENDER, type: model.sender }] : t.params) },
-      evaluated: v && { name: v.name, picks: picked(v.params.filter((p) => p.from === "pick")), result: read(v.result, st.outcome.value) },
-      law: l && { name: l.name, args: picked(l.params) },
+      event: t && { type: t.name, ...picked(st, model.sender && !t.params.some((p) => p.name === SENDER) ? [...t.params, { name: SENDER, type: model.sender }] : t.params) },
+      evaluated: v && { name: v.name, picks: picked(st, v.params.filter((p) => p.from === "pick")), result: read(v.result, st.outcome.value) },
+      law: l && { name: l.name, args: picked(st, l.params) },
       state: model.stateType ? read(model.stateType, st.state) : undefined,
       out: model.output && read(model.output.out, st.emitted),
       refined: model.refines && st.refined,
@@ -125,12 +157,28 @@ async function ordinaryModelInput(spec: Spec, model: Model): Promise<Input | und
  * A harness as Quint parses and typechecks it, once for all its runs: the table of its definitions, and each `val` and
  * action of its run module as the expression a run names it by (simulator.ts). Undefined if Quint refuses the harness.
  */
-const compilations = new WeakMap<Harness, Promise<Record<string, Input> | undefined>>();
-function compiled(harness: Harness): Promise<Record<string, Input> | undefined> {
+interface CompiledParts { get: (name: string) => Input | undefined }
+const compilations = new WeakMap<Harness, Promise<CompiledParts | undefined>>();
+function compiled(harness: Harness): Promise<CompiledParts | undefined> {
   const { memory, model, files, main = `${model.name}.run.qnt` } = harness;
   let parts = compilations.get(harness);
   if (!parts) compilations.set(harness, parts = act(memory, "simulator", ["compile", main, "--main", `${model.name}_run`], `${SIMULATIONS}/${main.replace(/\.run\.qnt$/, "")}.compiled`, files)
-    .then((r) => (r.ok ? Object.fromEntries(Object.entries(r.files).map(([f, text]) => [f, { text, key: digest(text) }])) : undefined)));
+    .then((r): CompiledParts | undefined => {
+      if (!r.ok) return undefined;
+      const cache = new Map<string, Input>();
+      return {
+        get(name: string) {
+          let input = cache.get(name);
+          if (!input && Object.hasOwn(r.files, name)) {
+            const text = r.files[name];
+            const hash = digest(text);
+            input = name === TABLE ? { text, key: hash, sharedKey: hash } : { text, key: hash };
+            cache.set(name, input);
+          }
+          return input;
+        },
+      };
+    }));
   return parts;
 }
 
@@ -150,7 +198,9 @@ export async function simulate(harness: Harness, invariant: string, traces: numb
   const refusal = main === refusalFile(model.name);
   const parts = await compiled(harness);
   const needed = [TABLE, ...["init", step, invariant].map(compiledAs)];
-  const direct = parts && needed.every((f) => Object.hasOwn(parts, f)) ? Object.fromEntries(needed.map((f) => [f, parts[f]])) : undefined;
+  const resolved = parts && needed.map((f) => [f, parts.get(f)] as const);
+  const direct = resolved && resolved.every(([, input]) => input !== undefined)
+    ? Object.fromEntries(resolved as [string, Input][]) : undefined;
   const shards = !split ? 1 : Math.max(1, Math.min(MAX_SHARDS, Math.floor(samples / SHARD_SAMPLES)));
   const found = shards > 1 && traces === 1 ? new AbortController() : undefined;
   const shardMemory: Memory = found ? { ...memory, actionSignal: memory.actionSignal ? AbortSignal.any([memory.actionSignal, found.signal]) : found.signal } : memory;
@@ -299,6 +349,8 @@ function lasso(domain: any, model: Model, trace: Step[]): { broken?: { rule: str
         if (end > from && trace[end].event && ++taken === within) return { broken: { rule, from, loop: end, end, within }, loops: 0 };
   let loops = 0;
   const seenStates = new Map<string, number[]>();
+  const lastRelates = model.leadsTo.map(() => new Int32Array(trace.length).fill(-1));
+  const scannedTo = model.leadsTo.map(() => new Int32Array(trace.length).fill(-1));
   for (let end = 0; end < trace.length; end++) {
     const prior = seenStates.get(keys[end]);
     const candidates = prior ? [...prior, end] : [end];
@@ -307,12 +359,23 @@ function lasso(domain: any, model: Model, trace: Step[]): { broken?: { rule: str
     for (const loop of candidates) {
       if (loop < end) loops++;
       if (!fair(loop, end)) continue;
-      for (const rule of model.leadsTo)
+      for (let r = 0; r < model.leadsTo.length; r++) {
+        const rule = model.leadsTo[r];
+        const last = lastRelates[r];
+        const scanned = scannedTo[r];
         for (let from = 0; from <= end; from++) {
-          let answered = false;
-          for (let j = Math.min(from, loop); j <= end && !answered; j++) answered = relates(rule, from, j);
-          if (!answered) return { broken: { rule, from, loop, end }, loops };
+          const minJ = from < loop ? from : loop;
+          if (last[from] >= minJ) continue;
+          const prevScanned = scanned[from];
+          if (prevScanned < end) {
+            for (let j = end; j > prevScanned; j--) {
+              if (relates(rule, from, j)) { last[from] = j; break; }
+            }
+            scanned[from] = end;
+          }
+          if (last[from] < minJ) return { broken: { rule, from, loop, end }, loops };
         }
+      }
     }
   }
   return { loops };
@@ -426,7 +489,7 @@ export function simulation(memory: Memory, spec: Spec, specs: Spec[], model: Mod
        * the simulation it came from again; false if none breaks one.
        */
       const broke = (runs: Run[]): boolean => {
-        const bad = runs.flatMap((run) => run.traces.flatMap((t) => { const b = firstBreak(domain, model, t, cite); return b ? [{ t: t.slice(0, b.steps), why: b.why, again: run.again }] : []; }))
+        const bad = runs.filter((run) => run.broken).flatMap((run) => run.traces.flatMap((t) => { const b = firstBreak(domain, model, t, cite); return b ? [{ t: t.slice(0, b.steps), why: b.why, again: run.again }] : []; }))
           .sort((x, y) => x.t.length - y.t.length)[0];
         if (!bad) return false;
         const lastEvent = bad.t.findLast((s) => s.event)?.event?.type;

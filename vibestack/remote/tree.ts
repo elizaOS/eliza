@@ -3,6 +3,7 @@
 // applies outputs back; the box applies the laptop's edits and snapshots its
 // outputs. Imports only node:* so the directory can be copied to a box as is.
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Sha } from "./wire.ts";
@@ -56,19 +57,44 @@ const NUL = "\0";
  * the glob semantics exact (git's `**` also matches dot directories).
  * Brace patterns are not expanded.
  */
-export function expandInclude(worktree: string, include: readonly string[], { submodules = false } = {}): string[] {
-  if (include.length === 0) return [];
-  const list = (flags: readonly string[]) => execFileSync("git", ["ls-files", "-z", ...flags, "--", ...include.map((glob) => `:(glob)${glob}`)], {
-    cwd: worktree, encoding: "buffer", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"],
-  }).toString();
-  // Files inside submodules are listed only when asked: a snapshot cannot add them, a digest must read them.
-  const listed = list(["-c", "-o", "-x", "node_modules"]) + (submodules && fs.existsSync(path.join(worktree, ".gitmodules")) ? NUL + list(["--recurse-submodules", "-c"]) : "");
+function filterExpanded(worktree: string, include: readonly string[], listed: string): string[] {
   const found = new Set(listed.split(NUL).filter((file) =>
     file && !file.endsWith("/") && !file.split("/").some((part) => part === "node_modules" || part === ".git")
     && include.some((glob) => path.matchesGlob(file, glob))));
   return [...found].filter((file) => {
     try { return fs.statSync(path.join(worktree, file)).isFile(); } catch { return false; }
   }).sort();
+}
+
+export function expandInclude(worktree: string, include: readonly string[], { submodules = false } = {}): string[] {
+  if (include.length === 0) return [];
+  const patterns = include.map((glob) => `:(glob)${glob}`);
+  const list = (flags: readonly string[]) => execFileSync("git", ["ls-files", "-z", ...flags, "--", ...patterns], {
+    cwd: worktree, encoding: "buffer", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"],
+  }).toString();
+  // Files inside submodules are listed only when asked: a snapshot cannot add them, a digest must read them.
+  const listed = list(["-c", "-o", "-x", "node_modules"]) + (submodules && fs.existsSync(path.join(worktree, ".gitmodules")) ? NUL + list(["--recurse-submodules", "-c"]) : "");
+  return filterExpanded(worktree, include, listed);
+}
+
+export async function expandIncludeAsync(worktree: string, include: readonly string[], { submodules = false } = {}): Promise<string[]> {
+  if (include.length === 0) return [];
+  const patterns = include.map((glob) => `:(glob)${glob}`);
+  const mainList = git(worktree, ["ls-files", "-z", "-c", "-o", "-x", "node_modules", "--", ...patterns]);
+  const subList = submodules && fs.existsSync(path.join(worktree, ".gitmodules"))
+    ? git(worktree, ["ls-files", "-z", "--recurse-submodules", "-c", "--", ...patterns])
+    : Promise.resolve(Buffer.alloc(0));
+  const [mainBuf, subBuf] = await Promise.all([mainList, subList]);
+  const listed = subBuf.byteLength ? `${mainBuf.toString()}${NUL}${subBuf.toString()}` : mainBuf.toString();
+  return filterExpanded(worktree, include, listed);
+}
+
+const lastSnapshots = new Map<string, { head: Sha | null; tree: Sha; commit: Sha }>();
+
+function cloneIndex(src: string, dest: string) {
+  const st = fs.statSync(src);
+  fs.copyFileSync(src, dest, fs.constants.COPYFILE_FICLONE);
+  fs.utimesSync(dest, st.atime, st.mtime);
 }
 
 /**
@@ -82,22 +108,31 @@ export async function snapshot(repo: Repo, options: SnapshotOptions): Promise<Sn
   const scratch = `${repo.indexFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
   const env = { GIT_INDEX_FILE: scratch };
   try {
-    if (fs.existsSync(repo.indexFile)) fs.copyFileSync(repo.indexFile, scratch);
+    if (fs.existsSync(repo.indexFile)) cloneIndex(repo.indexFile, scratch);
     else {
       const own = await text(worktree, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      if (fs.existsSync(own)) fs.copyFileSync(own, scratch);
+      if (fs.existsSync(own)) cloneIndex(own, scratch);
       else if (head) await git(worktree, ["read-tree", head], { env });
     }
-    const untracked = (await git(worktree, ["ls-files", "-z", "-o", "--exclude-standard"], { env })).toString().split(NUL).filter(Boolean);
+    const [untrackedBuf, includedAll] = await Promise.all([
+      git(worktree, ["ls-files", "-z", "-o", "--exclude-standard"], { env }),
+      expandIncludeAsync(worktree, options.include),
+    ]);
+    const untracked = untrackedBuf.toString().split(NUL).filter(Boolean);
     const skipped = untracked.filter((file) => {
       try { return fs.lstatSync(path.join(worktree, file)).size > options.maxFileBytes; } catch { return false; }
     });
+    const skippedSet = new Set(skipped);
     const pathspec = [".", ...skipped.map((file) => `:(exclude,literal)${file}`)];
     await git(worktree, ["-c", "core.untrackedCache=true", "add", "-A", "--", ...pathspec], { env });
-    const included = expandInclude(worktree, options.include).filter((file) => !skipped.includes(file));
+    const included = includedAll.filter((file) => !skippedSet.has(file));
     if (included.length) await git(worktree, ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input: included.join(NUL) });
     const tree = await text(worktree, ["write-tree"], env);
-    const commit = await text(worktree, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "vibestack remote snapshot"], { ...env, ...IDENTITY });
+    const prev = lastSnapshots.get(repo.indexFile);
+    const commit = prev && prev.tree === tree && prev.head === head
+      ? prev.commit
+      : await text(worktree, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "vibestack remote snapshot"], { ...env, ...IDENTITY });
+    lastSnapshots.set(repo.indexFile, { head, tree, commit });
     fs.renameSync(scratch, repo.indexFile);
     return { commit, tree, head, skipped };
   } finally {
@@ -175,25 +210,24 @@ export async function diffTrees(worktree: string, base: Sha, target: Sha): Promi
   return out;
 }
 
+function hashGitBlob(bytes: Buffer, algo: "sha1" | "sha256"): Sha {
+  return createHash(algo).update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex");
+}
+
 /** What is on disk for each path, hashed the way `git add` would. */
-async function onDisk(worktree: string, files: readonly string[]): Promise<Map<string, Entry | null>> {
+function onDisk(worktree: string, files: readonly string[], algo: "sha1" | "sha256"): Map<string, Entry | null> {
   const result = new Map<string, Entry | null>();
-  const regular: string[] = [];
   for (const file of files) {
     const full = path.join(worktree, file);
     let stat: fs.Stats;
     try { stat = fs.lstatSync(full); } catch { result.set(file, null); continue; }
     if (stat.isSymbolicLink()) {
-      const link = fs.readlinkSync(full);
-      result.set(file, { mode: "120000", blob: (await git(worktree, ["hash-object", "--stdin"], { input: link })).toString().trim() });
+      const link = Buffer.from(fs.readlinkSync(full), "utf8");
+      result.set(file, { mode: "120000", blob: hashGitBlob(link, algo) });
     } else if (stat.isFile()) {
-      regular.push(file);
-      result.set(file, { mode: stat.mode & 0o111 ? "100755" : "100644", blob: "" });
+      const bytes = fs.readFileSync(full);
+      result.set(file, { mode: stat.mode & 0o111 ? "100755" : "100644", blob: hashGitBlob(bytes, algo) });
     } else result.set(file, null);
-  }
-  if (regular.length) {
-    const hashes = (await git(worktree, ["hash-object", "--stdin-paths"], { input: regular.join("\n") + "\n" })).toString().trim().split("\n");
-    regular.forEach((file, i) => result.set(file, { ...result.get(file)!, blob: hashes[i]! }));
   }
   return result;
 }
@@ -242,7 +276,8 @@ export async function applyDelta(worktree: string, base: Sha, target: Sha, prior
   const delta = (await diffTrees(worktree, base, target)).filter((d) => !(d.target === null && spare?.(d.path)));
   const unsafe = delta.find((d) => !safePath(d.path));
   if (unsafe) throw new Error(`refusing to write ${JSON.stringify(unsafe.path)}`);
-  const disk = await onDisk(worktree, delta.map((d) => d.path));
+  const algo = target.length === 64 ? "sha256" : "sha1";
+  const disk = onDisk(worktree, delta.map((d) => d.path), algo);
   const steps = planDelta(delta, (file) => disk.get(file) ?? null, priority, ours);
   const needed = steps.flatMap((step) => (step.kind === "write" || (step.kind === "kept" && step.entry) ? [step.entry!.blob] : []));
   const blobs = await readBlobs(worktree, needed);

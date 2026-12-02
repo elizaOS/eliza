@@ -11,10 +11,32 @@ import { short } from "../../util.ts";
 export interface PreviewInfo {
   url: string | null;
   mode: "embedded" | "storybook" | "none";
+  error?: string;
+}
+
+interface PreviewModuleGraph {
+  getModuleById(id: string): unknown;
+  invalidateModule(mod: unknown): void;
+}
+
+interface PreviewHotChannel {
+  send(payload: unknown): void;
 }
 
 interface PreviewServer {
   httpServer?: { address(): { port: number } | string | null } | null;
+  watcher?: {
+    add(paths: string | readonly string[]): void;
+    on(event: string, listener: (file: string) => void): void;
+  };
+  moduleGraph?: PreviewModuleGraph;
+  ws?: PreviewHotChannel;
+  environments?: {
+    client?: {
+      moduleGraph?: PreviewModuleGraph;
+      hot?: PreviewHotChannel;
+    };
+  };
   middlewares: {
     use(
       fn: (
@@ -52,7 +74,6 @@ const VIRTUAL_SB_TEST = "\0virtual:studio-storybook-test";
 const LOCAL_ORIGIN_RE = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/i;
 const LOCAL_HOST_RE = /^(?:localhost|127\.0\.0\.1):\d+$/i;
 const servers = new Map<string, PreviewEntry>();
-let exitHooked = false;
 
 function firstHeader(headers: Record<string, string | string[] | undefined> | undefined, name: string): string | undefined {
   const value = headers?.[name];
@@ -126,14 +147,18 @@ function configuredTokenPaths(root: string): string[] {
   }
 }
 
-function readProjectTokens(root: string) {
+function findProjectTokensFile(root: string): string | undefined {
   const candidates = [
     ...configuredTokenPaths(root),
     path.join(root, "tokens.json"),
     path.join(root, "packages", "design-system", "tokens.json"),
     path.join(root, "template", "packages", "design-system", "tokens.json"),
   ];
-  const tokenFile = candidates.find((file) => fs.existsSync(file));
+  return candidates.find((file) => fs.existsSync(file));
+}
+
+function readProjectTokens(root: string) {
+  const tokenFile = findProjectTokensFile(root);
   if (!tokenFile) return undefined;
   try {
     return parseTokens(JSON.parse(fs.readFileSync(tokenFile, "utf8")));
@@ -433,11 +458,25 @@ function PreviewApp() {
       return;
     }
     const known = new Set([...(spec.children || []), spec.name].filter(Boolean));
+    let raf = 0;
+    let pendingTarget = null;
+    let lastTarget = null;
     const onMove = (ev) => {
-      const hit = fiberComponentName(ev.target, known);
-      if (!hit || !hit.el) { setHoverBox(null); return; }
-      const rect = hit.el.getBoundingClientRect();
-      setHoverBox({ name: hit.name, top: rect.top, left: rect.left, width: rect.width, height: rect.height });
+      if (ev.target === lastTarget) return;
+      lastTarget = ev.target;
+      pendingTarget = ev.target;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const hit = fiberComponentName(pendingTarget, known);
+        if (!hit || !hit.el) { setHoverBox(null); return; }
+        const rect = hit.el.getBoundingClientRect();
+        setHoverBox((prev) =>
+          prev && prev.name === hit.name && prev.top === rect.top && prev.left === rect.left && prev.width === rect.width && prev.height === rect.height
+            ? prev
+            : { name: hit.name, top: rect.top, left: rect.left, width: rect.width, height: rect.height },
+        );
+      });
     };
     const onClick = (ev) => {
       const hit = fiberComponentName(ev.target, known);
@@ -448,6 +487,7 @@ function PreviewApp() {
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("click", onClick, true);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("click", onClick, true);
     };
@@ -487,6 +527,22 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
     name: "studio-embedded-preview",
     enforce: "pre",
     configureServer(server) {
+      const canonical = (p: string) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+      const tokensFile = findProjectTokensFile(root);
+      if (tokensFile && server.watcher) {
+        const resolvedTokens = canonical(tokensFile);
+        server.watcher.add(resolvedTokens);
+        const onTokenChange = (file: string) => {
+          if (canonical(file) !== resolvedTokens) return;
+          const graph = server.environments?.client?.moduleGraph ?? server.moduleGraph;
+          const mod = graph?.getModuleById(themeFile);
+          if (mod) graph?.invalidateModule(mod);
+          const hot = server.environments?.client?.hot ?? server.ws;
+          hot?.send({ type: "full-reload", path: "*" });
+        };
+        server.watcher.on("change", onTokenChange);
+        server.watcher.on("add", onTokenChange);
+      }
       server.middlewares.use((req, res, next) => {
         const addr = server.httpServer?.address();
         const boundPort = addr && typeof addr === "object" ? addr.port : undefined;
@@ -539,9 +595,9 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
       });
     },
     resolveId(id) {
-      if (id === VIRTUAL_ENTRY) return entryId;
-      if (id === VIRTUAL_THEME) return themeFile;
-      if (id === "storybook/test") return VIRTUAL_SB_TEST;
+      if (id === VIRTUAL_ENTRY || id === entryId) return entryId;
+      if (id === VIRTUAL_THEME || id === themeFile) return themeFile;
+      if (id === "storybook/test" || id === VIRTUAL_SB_TEST) return VIRTUAL_SB_TEST;
       return undefined;
     },
     load(id) {
@@ -551,14 +607,6 @@ function previewPlugin(root: string, dirs: string[], useTailwind: boolean, allow
       return undefined;
     },
   };
-}
-
-function hookProcessExit() {
-  if (exitHooked) return;
-  exitHooked = true;
-  process.once("beforeExit", () => {
-    for (const key of [...servers.keys()]) void closePreview(key);
-  });
 }
 
 function reactAliases(root: string, dirs: string[]): Record<string, string> | undefined {
@@ -587,7 +635,7 @@ async function startEmbeddedPreview(root: string, entry: PreviewEntry): Promise<
   const reactPlugin = extractPluginFactory(reactMod);
   if (!createViteServer || !reactPlugin) {
     servers.delete(root);
-    return { url: null, mode: "none" };
+    return { url: null, mode: "none", error: "vite or @vitejs/plugin-react could not be resolved for preview" };
   }
   const tailwindPlugin = extractPluginFactory(tailwindMod);
   const vibelangPlugin = extractPluginFactory(vibelangMod);
@@ -611,7 +659,7 @@ async function startEmbeddedPreview(root: string, entry: PreviewEntry): Promise<
         host: "127.0.0.1",
         port: 0,
         strictPort: false,
-        hmr: false,
+        hmr: { host: "127.0.0.1" },
         fs: { allow },
       },
       optimizeDeps: {
@@ -624,13 +672,13 @@ async function startEmbeddedPreview(root: string, entry: PreviewEntry): Promise<
     if (!addr || typeof addr === "string") {
       await server.close();
       servers.delete(root);
-      return { url: null, mode: "none" };
+      return { url: null, mode: "none", error: "preview server did not bind a TCP port" };
     }
     return { url: `http://127.0.0.1:${addr.port}/`, mode: "embedded" };
-  } catch {
+  } catch (err) {
     if (entry.server) await entry.server.close().catch(() => undefined);
     servers.delete(root);
-    return { url: null, mode: "none" };
+    return { url: null, mode: "none", error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -642,7 +690,6 @@ export function ensurePreview(root: string, components?: ComponentIndex, allowed
     for (const origin of allowedOrigins) existing.allowedOrigins.add(origin);
     return existing.ready;
   }
-  hookProcessExit();
   const entry: PreviewEntry = {
     ready: Promise.resolve({ url: null, mode: "none" }),
     allowedOrigins: new Set(allowedOrigins),

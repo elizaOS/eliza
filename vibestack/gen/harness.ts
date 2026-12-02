@@ -85,7 +85,7 @@ export function harness(
   // and sampled values, so that TypeScript's result can be compared with Quint's. This is the main test of the
   // translation: it covers helpers, guards and rules, not just the states that events lead to.
   const uncompared: string[] = [];
-  const evals: Eval[] = funs.flatMap((d): Eval[] => {
+  const evals: Eval[] = witnesses ? [] : funs.flatMap((d): Eval[] => {
     const { params, result } = sig(d);
     // A step rule's `out` is what the last transition output.
     const emitted = steps.some((r) => r.name === d.name && r.out);
