@@ -29,7 +29,7 @@ interface Assembly {
 }
 
 const read = (file: string) => readFileSync(path.join(PACKAGE, file), "utf8");
-const tool = (name: "java" | "javac" | "keytool") => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", name) : name;
+export const tool = (name: "java" | "javac" | "keytool") => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", name) : name;
 
 function shaped(file: string, source: string, shapes: readonly (string | RegExp)[]): string {
   for (const shape of shapes) {
@@ -274,7 +274,7 @@ function parseScratchOutcome(line: string): ScratchOutcome {
   };
 }
 
-const SCRATCH_SLOT = "pre-apply-payload-scratch-v1";
+export const SCRATCH_SLOT = "pre-apply-payload-scratch-v1";
 export const SCRATCH_KEPT = "keep these bytes";
 const SCRATCH_HELD_PAYLOAD = `${"b".repeat(64)}.payload`;
 const SCRATCH_PROTECTED = ["payload-legacy.partial", SCRATCH_HELD_PAYLOAD, `${"b".repeat(64)}.zip`];
