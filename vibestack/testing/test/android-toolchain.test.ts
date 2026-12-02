@@ -79,6 +79,7 @@ describe("Android toolchain fingerprints", () => {
       const control = testInputs(controlDir);
       expect(control ?? "").toMatch(HEX);
       const story = "Story: Install a verified update once";
+      const cited = `spec/os/update/updater.md, ${JSON.stringify(story)}`;
       const apkPreflight = path.join(root, "packages/os/test/support/android-tools.ts");
       fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@elizaos/os", type: "module", scripts: { test: "vitest run" } }));
       fs.rmSync(path.join(dir, "src"), { recursive: true, force: true });
@@ -89,8 +90,8 @@ import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { androidTools } from ${JSON.stringify(apkPreflight)};
 const selected = androidTools();
-it('Runs the portable suite (spec/os/update/updater.md, "${story}")', () => expect(selected.kind).toBe(process.env.ANDROID_HOME ? "present" : "missing"));
-it.skipIf(selected.kind === "missing")('Runs the Android journey (spec/os/update/updater.md, "${story}")', () => {
+it('Runs the portable suite (${cited})', () => expect(selected.kind).toBe(process.env.ANDROID_HOME ? "present" : "missing"));
+it.skipIf(selected.kind === "missing")('Runs the Android journey (${cited})', () => {
   if (selected.kind === "present") expect(() => execFileSync(selected.apksigner, ["--version"])).not.toThrow();
 });
 `);
