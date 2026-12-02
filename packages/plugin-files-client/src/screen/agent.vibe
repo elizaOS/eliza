@@ -5,12 +5,14 @@ import { type Place, nowhere } from "../../gen/files__screen__change.effect.vibe
 import * as Shown from "../../gen/files__screen__preview.effect.vibe"
 import { type Filter, type Where, everything } from "../../gen/files__screen__search.effect.vibe"
 import type { Item, Kind } from "../../gen/files__screen__shared.effect.vibe"
+import type { Sender } from "vibestack/machine"
 import type { FilesAgentOperation } from "../contract.vibe"
 import { filterTime, parentOf, type FilterKind } from "../storage/model.vibe"
 import { FilesAnswers, type FileReview, type FilesReceipt, type FilesTold, type ReviewedTarget } from "./answers.vibe"
 import { FileHandles, type FileSpot } from "./handles.vibe"
 import { FilesScreenHost, storageCall } from "./host.vibe"
 import { itemChildrenOf, itemKindOf } from "./items.vibe"
+import * as From from "./senders.auth.vibe"
 import { trailOf } from "./storage.vibe"
 
 export type FileActionRefusal = "FILES_NOT_SHOWN" | "FILES_SEARCH_INCOMPLETE" | "FILES_UNSUPPORTED" | "FILES_UNCHANGED"
@@ -38,7 +40,7 @@ const screenKinds: Readonly<Record<FilterKind, Kind>> = {
 
 type Needs = FilesAnswers | Browser.Machine | Shown.Machine | FileHandles | FilesScreenHost
 
-effect function asked(request: number, event: Event, by: Browser.Actor): FilesTold!!(FilesAnswers | Browser.Machine) {
+effect function asked(request: number, event: Event, by: Sender<Browser.Actor>): FilesTold!!(FilesAnswers | Browser.Machine) {
   const answers = try FilesAnswers
   const waiting = try answers.expect(request)
   const sent = try exit((try Browser.Machine).send(event, by))
@@ -82,19 +84,19 @@ export effect function filesShownAt(positions: ReadonlyArray<number>): ReadonlyA
 // spec/files/screen/index.md, "The agent reads a folder for itself, and only its newest reading is told to it; it is told it failed without access or on a protected screen"
 export effect function agentReadFiles(request: number, spot: FileSpot, wanted: Filter, guarded: boolean): FilesTold!!(FilesAnswers | Browser.Machine | FileHandles) {
   const target = try (try FileHandles).of(spot)
-  return try asked(request, { type: "agentLook", request, target, wanted, guarded }, "Agent")
+  return try asked(request, { type: "agentLook", request, target, wanted, guarded }, From.agent)
 }
 
 // spec/files/screen/index.md, "The agent sets the owner's filter on Files on screen, and is told how many it found; otherwise it is told it failed"
 export effect function agentFilterFiles(request: number, wanted: Filter, guarded: boolean): FilesTold!!(FilesAnswers | Browser.Machine) {
-  return try asked(request, { type: "agentFilter", request, wanted, guarded }, "Agent")
+  return try asked(request, { type: "agentFilter", request, wanted, guarded }, From.agent)
 }
 
 // spec/files/screen/index.md, "The agent opens a file the owner is shown, as listed or found now, when no file is open over Files; otherwise it is told it failed"
 export effect function agentOpenFile(request: number, file: Item, guarded: boolean): FilesTold!!(FilesAnswers | Browser.Machine | Shown.Machine) {
   const viewer = try Shown.Machine
   const before = try viewer.get()
-  const accepted = try asked(request, { type: "agentOpen", request, file, previewing: Shown.showing(before), guarded }, "Agent")
+  const accepted = try asked(request, { type: "agentOpen", request, file, previewing: Shown.showing(before), guarded }, From.agent)
   if (!accepted.ok) return accepted
   const result = try shownResult(viewer, file, before.viewers)
   return result?.kind === "applied" ? accepted : nothingShown()
@@ -127,7 +129,7 @@ export effect function approvedFileAction(request: ApprovedFileAction, guarded: 
 effect function admitted(ticket: number, event: Event): FilesReceipt!!(FilesAnswers | Browser.Machine) {
   const answers = try FilesAnswers
   const waiting = try answers.expectReceipt(ticket)
-  const sent = try exit((try Browser.Machine).send(event, "Phone"))
+  const sent = try exit((try Browser.Machine).send(event, From.phone))
   if (Exit.isFailure(sent)) try answers.receipt(ticket, { ran: false, outcome: "Refused" })
   const outcome = try ensuring(Effect.timeoutOption(Deferred.await(waiting), "30 seconds"), answers.dropReceipt(ticket))
   return Option.getOrElse(outcome, () => ({ ran: false, outcome: "Unknown" }))
@@ -247,7 +249,7 @@ effect function openReviewedFile(review: FileReview, request: number, current: (
   const before = try viewer.get()
   const openedTrail = target.item.kind === "Folder" ? [...(try trailOf(target.path))] : []
   const earlier = (try machine.get()).listing.ticket
-  const opened = try asked(request, { type: "openReviewed", request, file: target.item, openedTrail, previewing: Shown.showing(before), guarded: false }, "Phone")
+  const opened = try asked(request, { type: "openReviewed", request, file: target.item, openedTrail, previewing: Shown.showing(before), guarded: false }, From.phone)
   if (!opened.ok) return notShown
   if (target.item.kind === "Folder") {
     const listed = Stream.filter(machine.changes, (s) => s.listing.ticket > earlier && s.listing.status === "Loaded"
@@ -294,7 +296,7 @@ effect function filterFiles(operation: Extract<FilesAgentOperation, { type: "fil
   }
   if (alreadyInFiles && !(try promise(current))) return notShown
   const openedTrail = folder === undefined || folder === "" ? [] : [...(try trailOf(folder))]
-  return filterResult(try asked(request, { type: "agentFilterAt", request, wanted, openedTrail, guarded: false }, "Agent"), report)
+  return filterResult(try asked(request, { type: "agentFilterAt", request, wanted, openedTrail, guarded: false }, From.agent), report)
 }
 
 function receiptResult(receipt: FilesReceipt): FileActionResult | undefined {

@@ -1,0 +1,11 @@
+// spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
+import { type Sender, authenticated } from "vibestack/machine"
+
+/** The owner, through their own confirmation of the exact preview, as `requireConfirmation` settled it for the signature shown. */
+export const owner: Sender<"GitHubOwner"> = authenticated("GitHubOwner")
+/** This plugin, carrying a confirmed request to GitHub and reading the receipt GitHub returned. */
+export const adapter: Sender<"GitHubAdapter"> = authenticated("GitHubAdapter")
+/** The host, for the agent it authenticated, starting and polling that agent's own device flow. */
+export const deviceHost: Sender<"GitHubDeviceHost"> = authenticated("GitHubDeviceHost")
+/** This plugin, reading what GitHub's token endpoint answered for the attempt it made. */
+export const deviceAdapter: Sender<"GitHubDeviceAdapter"> = authenticated("GitHubDeviceAdapter")

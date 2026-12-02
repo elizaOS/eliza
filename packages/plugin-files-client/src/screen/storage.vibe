@@ -11,6 +11,7 @@ import { FilesAnswers, type FilesReceipt, type ReviewedBatch } from "./answers.v
 import { FileHandles, type FileSpot } from "./handles.vibe"
 import { FilesScreenHost, FilesUnreachable, storageCall } from "./host.vibe"
 import { itemChildrenOf, itemKindOf, nameContains } from "./items.vibe"
+import * as From from "./senders.auth.vibe"
 
 export type ScreenJob<Ev, R> =
   | { readonly kind: "answer"; readonly key: string; readonly answered: Ev!!R; readonly lost: Ev }
@@ -519,7 +520,7 @@ effect function handedToTrash(items: ReadonlyArray<number>, approval: number): v
     const shown = (try (try Browser.Machine).get()).items
     try (try FilesTrashing).hand(shown.filter((item) => items.includes(item.id)))
   }
-  const sent = try exit((try Bin.Machine).send({ type: "moveToTrash", items: [...items], approval }, "Phone"))
+  const sent = try exit((try Bin.Machine).send({ type: "moveToTrash", items: [...items], approval }, From.phone))
   if (Exit.isFailure(sent) && approval > 0) try (try FilesAnswers).receipt(approval, { ran: false, outcome: "Refused" })
 }
 

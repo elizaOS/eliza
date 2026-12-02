@@ -1,0 +1,11 @@
+// spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"
+import { type Sender, authenticated } from "vibestack/machine"
+
+/** The owner, through the agent host's local routes, which only the device they own reaches. */
+export const owner: Sender<"Owner"> = authenticated("Owner")
+/** The agent, through its own actions and the account session it holds. */
+export const agent: Sender<"Agent"> = authenticated("Agent")
+/** Telegram, answering what this plugin sent through the owner's signed-in account. */
+export const network: Sender<"Network"> = authenticated("Network")
+/** This plugin's service, holding the poller claim for the bot credential it was configured with. */
+export const host: Sender<"TelegramHost"> = authenticated("TelegramHost")
