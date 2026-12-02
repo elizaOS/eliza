@@ -291,6 +291,10 @@ public final class LifecycleAdapter {
         exactKeys(fields, "type");
         yield policy.step(new AgentPolicy.Stop());
       }
+      case "failUnclassified" -> {
+        exactKeys(fields, "type");
+        yield policy.step(new AgentPolicy.FailUnclassified("an unclassified failure"));
+      }
       case "observeExit" -> {
         exactKeys(fields, "type", "code");
         int code = Math.toIntExact(whole(fields.get("code")));
