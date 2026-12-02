@@ -252,7 +252,7 @@ export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | "U
 
 const clockMentionSource = String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])|\b(noon|midnight)\b|\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*${meridiem})`
 const clockRange = compiled(String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}?\s*(?:-|–|—|until|till|through|to)\s*(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])`, "i")
-const clockRange24 = compiled(String.raw`\b([01]\d|2[0-3]):([0-5]\d)\s*(?:-|–|—|until|till|through|to)\s*([01]\d|2[0-3]):([0-5]\d)\b(?![a-z])`, "i")
+const clockRange24 = compiled(String.raw`\b(\d{1,2}):([0-5]\d)\s*(?:-|–|—|until|till|through|to)\s*(\d{1,2}):([0-5]\d)\b(?![a-z])`, "i")
 
 function clockOf(hourText: string | undefined, minuteText: string | undefined, half: string | undefined): StatedClockTime | undefined {
   if (hourText === undefined) return undefined
