@@ -1,5 +1,5 @@
-// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
-import type { Action, ActionResult, Plugin, Provider, ProviderResult } from "@elizaos/core"
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"; spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs"
+import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Plugin, type Provider, type ProviderResult } from "@elizaos/core"
 import {
   PhotoGraph,
   PhotoGraphRefused,
@@ -51,6 +51,7 @@ export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): P
     position: -4,
     contexts: ["photos", "general", "memory"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     get: () => runPromise(Effect.orElseSucceed(effect {
       const saved = try listSavedPlaces(port)
       const deadlines = try listUpcomingDeadlines(45, port)
@@ -88,6 +89,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
     description: "Search OCR-indexed screenshots and photos in the owner's local on-device SQLite FTS5 memory graph.",
     contexts: ["photos", "general", "memory"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     tags: ["resource:photo-graph", "capability:read"],
     parameters: [
       { name: "query", description: "Keywords to search across OCR text, places, merchants, recipes, and receipts.", required: true, schema: { type: "string", maxLength: 500 } },
@@ -125,6 +127,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
     description: "List geo-tagged restaurants, bakeries, and spots extracted from the owner's screenshots and Safari captures.",
     contexts: ["photos", "general", "memory"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     tags: ["resource:photo-graph", "capability:read"],
     parameters: [
       { name: "geofenceCap", description: "Optional cap (clamped to <= 20) for geofence-eligible spots.", required: false, schema: { type: "integer", minimum: 1, maximum: 20 } },
@@ -158,6 +161,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
     description: "List upcoming return windows, receipts, and flight check-in deadlines extracted from screenshots and web pages.",
     contexts: ["photos", "general", "memory"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     tags: ["resource:photo-graph", "capability:read"],
     parameters: [
       { name: "withinDays", description: "Look-ahead window in days (default 45).", required: false, schema: { type: "integer", minimum: 1, maximum: 365 } },
@@ -190,6 +194,7 @@ export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Ac
     description: "Answer a natural-language question using the owner's local on-device screenshot and Safari memory graph.",
     contexts: ["photos", "general", "memory"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     tags: ["resource:photo-graph", "capability:read"],
     parameters: [
       { name: "question", description: "Natural-language question about saved spots, receipts, recipes, or flights.", required: true, schema: { type: "string", maxLength: 500 } },

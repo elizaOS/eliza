@@ -1,5 +1,5 @@
-// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
-import type { Action, ActionResult, Plugin, Provider, ProviderResult } from "@elizaos/core"
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"; spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs"
+import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Plugin, type Provider, type ProviderResult } from "@elizaos/core"
 import {
   SafariActionRefused,
   SafariExtension,
@@ -48,6 +48,7 @@ export function createSafariMemoryProvider(port: SafariExtensionPlugin = SafariE
     position: -4,
     contexts: ["browser", "general", "memory"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     get: () => runPromise(Effect.orElseSucceed(effect {
       const status = try readSafariStatus(port)
       const recent = try searchSafariMemory("", 5, port)
@@ -86,6 +87,7 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
     description: "Search pages previously captured from mobile Safari in the owner's private on-device SQLite FTS5 memory graph.",
     contexts: ["browser", "general", "memory"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     tags: ["resource:safari-memory", "capability:read"],
     parameters: [
       { name: "query", description: "Search keywords across page titles, domains, prices, and extracted text.", required: true, schema: { type: "string", maxLength: 500 } },
@@ -123,6 +125,7 @@ export function createSafariExtensionActions(port: SafariExtensionPlugin = Safar
     description: "Run an on-device BS/fee check or answer a question about the owner's active Safari tab using local memory context.",
     contexts: ["browser", "general"],
     roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     tags: ["resource:safari-memory", "capability:read"],
     parameters: [
       { name: "question", description: "Optional specific question about the active Safari tab; omit for a BS and hidden-fee check.", required: false, schema: { type: "string", maxLength: 500 } },
