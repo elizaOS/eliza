@@ -79,3 +79,21 @@ it.effect('A website block lowercases its domains and never reads the installed 
     try equal({ phase: block.phase, targets: block.targets, asked }, { phase: "Blocking", targets: ["social.example"], asked: ["apply:social.example"] })
   }
 })
+
+it.effect('A short or one-minute focus block still applies when time advances before native apply (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const durations: number[] = []
+  const seen = device([app("com.Slack")])
+  const basePort = appPort(seen)
+  const port: AppBlockerPlugin = {
+    ...basePort,
+    blockApps: async (options: BlockAppsOptions) => {
+      durations.push(options.durationMinutes ?? -1)
+      return basePort.blockApps(options)
+    },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, createNativeFocusBackend(port, noWebsites)) {
+    try TestClock.adjust("50 millis")
+    const block = try enableFocus({ ownerId: owner("owner-short"), blockKind: "ApplicationBlock", targets: ["com.slack"], deadline: 60_000 })
+    try equal({ phase: block.phase, durations }, { phase: "Blocking", durations: [1] })
+  }
+})

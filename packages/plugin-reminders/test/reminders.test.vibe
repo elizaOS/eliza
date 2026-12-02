@@ -305,6 +305,41 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
   }))
 })
 
+it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only the exact matching subtask (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    const missingList = await run({ op: "create", title: "Buy milk", listName: "Groceries" })
+    const afterMissing = await run({ op: "list" })
+    const created = await run({ op: "create", title: "Shop" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Almond milk" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
+    return {
+      missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
+      afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
+      created: created.success,
+      toggled: { success: toggled.success, subtasks },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    missingList: { success: false, text: "Reminder list not found.", receipts: undefined },
+    afterMissingCount: 0,
+    created: true,
+    toggled: {
+      success: true,
+      subtasks: [
+        { title: "Almond milk", done: false },
+        { title: "Milk", done: true },
+      ],
+    },
+  }))
+})
+
 it.effect("Keep the reminders I saved before this version (spec/reminders/lists.md, \"The earlier document is adopted once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
@@ -585,17 +620,22 @@ it.effect("A due date that states no year is refused instead of silently resolvi
     const routeCreate = await phone.call("POST", items, { title: "No year, route", due: "12/20", time: dueTime, alertMinutes: 0 })
     const kept = before === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
     const control = await run({ op: "create", title: "Named with year", dueDate: "Dec 20, 2026", dueTime })
+    const dayFirstControl = await run({ op: "create", title: "Day first with year", dueDate: "20 December 2026", dueTime })
+    const numericControl = await run({ op: "create", title: "Numeric with year", dueDate: "12/20/2026", dueTime })
+    const yearFirstControl = await run({ op: "create", title: "Year first with year", dueDate: "2026/12/20", dueTime })
+    const routeControl = await phone.call("POST", items, { title: "Route with year", due: "12/20/2026", time: dueTime, alertMinutes: 0 })
+    const due = (reply: Awaited<ReturnType<typeof run>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)((reply?.data as { readonly item?: unknown } | undefined)?.item))?.dueDate ?? null
     return {
       chat: [named?.success, dayFirst?.success, shortName?.success, numeric?.success],
       api: [routeCreate.status, routeCreate.body.error],
       kept,
-      control: control?.success,
+      control: [control?.success, due(control), due(dayFirstControl), due(numericControl), due(yearFirstControl), routeControl.status, itemOf(routeControl).dueDate],
     }
   })
   try Effect.try(() => assert.deepStrictEqual(results, {
     chat: [false, false, false, false],
     api: [400, "invalid_reminder_due_date"],
     kept: true,
-    control: true,
+    control: [true, "2026-12-20", "2026-12-20", "2026-12-20", "2026-12-20", 201, "2026-12-20"],
   }))
 })

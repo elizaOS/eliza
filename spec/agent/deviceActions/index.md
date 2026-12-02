@@ -542,7 +542,13 @@ Files directly keeps every other family's card). A Browser open (`browser_naviga
 grounded as asked carries it too on a request that negotiated
 `browser.open-direct.v1`, the phone that opens an address the owner's whole
 message asked for at once ([Browser](../../browser/control.md)); that
-capability binds no other operation. Any other proposal carries none, so the phone
+capability binds no other operation. Opening the Phone keypad, opening one
+person's Messages conversation, and opening Contacts' new-contact form or
+Calendar's new-event form filled in, are screens the owner finishes
+themselves: the keypad never dials, the conversation sends only on the
+owner's own Send, and a form saves only on the owner's own Save, so one grounded as asked carries the message on any live turn,
+whatever its mode, and the phone opens it at once with no card. Any other
+proposal carries none, so the phone
 never runs it without its card, whatever the operation and the owner's
 [direct-request preference](./execution.md); its origin is still the
 owner's message, so its identity, its read completion and the outcomes a
@@ -570,12 +576,16 @@ type DirectScope = NoDirectRequest | DirectForEveryFamily | DirectForFiles
 pure def directRequestFor(scope: DirectScope, filesFamily: bool): bool =
   scope == DirectForEveryFamily or (scope == DirectForFiles and filesFamily)
 pure def directOpenFor(browserOpen: bool, opensDirectly: bool): bool = browserOpen and opensDirectly
-pure def directRequestOf(scope: DirectScope, filesFamily: bool, browserOpen: bool, opensDirectly: bool): bool =
-  directRequestFor(scope, filesFamily) or directOpenFor(browserOpen, opensDirectly)
+pure def directRequestOf(scope: DirectScope, filesFamily: bool, browserOpen: bool, opensDirectly: bool, ownersForm: bool): bool =
+  directRequestFor(scope, filesFamily) or directOpenFor(browserOpen, opensDirectly) or ownersForm
 pure def lawADirectOpenBindsNoOtherFamily(scope: DirectScope, filesFamily: bool): bool =
-  directRequestOf(scope, filesFamily, false, true) == directRequestFor(scope, filesFamily)
+  directRequestOf(scope, filesFamily, false, true, false) == directRequestFor(scope, filesFamily)
 pure def lawADirectOpenBindsABrowserOpenAsAsked(scope: DirectScope, turnLive: bool): bool =
-  carriesRequestMessage(GroundedAsAsked, directRequestOf(scope, false, true, true), turnLive) == turnLive
+  carriesRequestMessage(GroundedAsAsked, directRequestOf(scope, false, true, true, false), turnLive) == turnLive
+pure def lawAFormTheOwnerFinishesOpensAsAskedInEveryMode(scope: DirectScope, turnLive: bool): bool =
+  carriesRequestMessage(GroundedAsAsked, directRequestOf(scope, false, false, false, true), turnLive) == turnLive
+pure def lawAFormTheOwnerFinishesForReviewKeepsItsCard(scope: DirectScope, turnLive: bool): bool =
+  not(carriesRequestMessage(GroundedForReview, directRequestOf(scope, false, false, false, true), turnLive))
 pure def carriesRequestMessage(grounding: ProposalGrounding, directRequest: bool, turnLive: bool): bool =
   turnLive and (grounding == GroundedOnScreen or (directRequest and grounding == GroundedAsAsked))
 pure def lawAFilesOnlyDirectRequestBindsNoOtherFamily(turnLive: bool): bool =

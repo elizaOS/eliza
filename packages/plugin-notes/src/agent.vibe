@@ -8,7 +8,7 @@ import { notesDeviceFamily } from "./device-proposals.vibe"
 import {
   json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyNote,
 } from "@elizaos/plugin-notes-client"
-import { lookupMatches, notesNamedIn, titleAppearsAsNamedPhrase } from "./lookup.vibe"
+import { lookupMatches, titleAppearsAsNamedPhrase } from "./lookup.vibe"
 import {
   notesCollection, notesServiceClass, notesStateUpdatedEvent, runtimeNotesHost,
   type NotesCollection, type NotesFailure, type NotesOptions,
@@ -417,7 +417,10 @@ function writeActions(notes: NotesCollection): Action[] {
         const current = try notes.snapshot()
         const trash = current.trash ?? []
         const found = "id" in target ? trash.filter((entry) => entry.note.id === target.id)
-          : trash.filter((entry) => notesNamedIn(target.value, [entry.note]).length > 0 || reconstructNoteContent(entry.note).toLowerCase().includes(target.value.trim().toLowerCase()))
+          : lookupMatches(trash.map((entry) => entry.note), "query", target.value).flatMap(({ index }) => {
+            const matched = trash[index]
+            return matched === undefined ? [] : [matched]
+          })
         const entry = found[0]
         if (entry === undefined) return { success: false, text: "No deleted note matches.", data: { code: "NOTES_NOT_FOUND" } }
         if (found.length > 1) return { success: false, text: `Several deleted notes match: ${found.map((row) => json([row.note.id, row.note.title, row.deletedAt])).join(", ")}.`, data: { code: "NOTES_AMBIGUOUS_NOTE", candidateIds: found.map((row) => row.note.id) } }

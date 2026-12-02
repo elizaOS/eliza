@@ -1778,10 +1778,10 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
     }
     if (pending != null) pending.reject("Voice stopped");
     if (own != null) deviceEnded(own, DeviceCause.DEVICE_PAUSED, "cancelled");
+    control.execute(http.connectionPool()::evictAll);
     control.shutdown();
     media.shutdown();
     http.dispatcher().executorService().shutdown();
-    http.connectionPool().evictAll();
     main.post(() -> focus.close());
     super.handleOnDestroy();
   }

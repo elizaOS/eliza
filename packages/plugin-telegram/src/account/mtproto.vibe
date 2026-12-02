@@ -7,13 +7,14 @@ module mtproto {
   import { gunzipSync, gzipSync, inflateSync } from "node:zlib"
   import { connectWs } from "@fuman/net"
   import {
-    Dialog, IntermediatePacketCodec, Long, MemoryAuthKeysRepository, MemoryKeyValueRepository, MemoryPeersRepository, MemoryRefMessagesRepository, MemoryStorageDriver,
+    Dialog, IntermediatePacketCodec, Long, MemoryAuthKeysRepository, MemoryKeyValueRepository, MemoryPeersRepository, MemoryRefMessagesRepository, MemoryStorageDriver, User,
     MtArgumentError, MtPeerNotFoundError, MtTimeoutError, ObfuscatedPacketCodec, networkMiddlewares, tl,
-    type ICorePlatform, type ITelegramStorageProvider, type Peer, type RpcCallMiddleware, type TelegramTransport, type User,
+    type ChatPhoto, type ICorePlatform, type ITelegramStorageProvider, type Peer, type RpcCallMiddleware, type TelegramTransport,
   } from "@mtcute/core"
   import { TelegramClient } from "@mtcute/core/client.js"
   import { BaseCryptoProvider, LogManager, type IAesCtr, type ICryptoProvider, type IEncryptionScheme } from "@mtcute/core/utils.js"
   import type { ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
+  import { telegramPhotoMaxBytes } from "@elizaos/plugin-telegram-client"
   import { troubleOf, type CatchUp, type DialogQuery, type IncomingUpdate, type ObserveSendReceipt, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./api.vibe"
 
   class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
@@ -62,6 +63,8 @@ module mtproto {
   const rpcTimeout = 30_000
   const scanLimit = 200
   const keptPeerLimit = 5000
+  const knownPhotoLimit = 512
+  const photoDownloadBytes = telegramPhotoMaxBytes * 2
 
   const loginRequests = new Set<string>(["auth.sendCode", "auth.resendCode", "auth.signIn", "auth.checkPassword", "account.getPassword", "auth.exportLoginToken", "auth.importLoginToken"])
 
@@ -174,8 +177,9 @@ module mtproto {
     return { provider: { driver, kv, authKeys: new MemoryAuthKeysRepository(driver), peers, refMessages: new MemoryRefMessagesRepository(driver) }, keeping }
   }
 
-  function personOf(user: tl.RawUser): Person {
-    return { id: user.id, firstName: user.firstName ?? "", ...(user.lastName ? { lastName: user.lastName } : {}), ...(user.username ? { username: user.username } : {}), ...(user.phone ? { phone: user.phone } : {}) }
+  function personOf(user: User, kept: ClientCache): Person {
+    const { id, firstName, lastName, username, phone } = user.raw
+    return { id, firstName: firstName ?? "", ...(lastName ? { lastName } : {}), ...(username ? { username } : {}), ...(phone ? { phone } : {}), ...photoMetadata(kept, `user:${id}`, user) }
   }
 
   function peerOf(chat: string): tl.TypePeer {
@@ -233,11 +237,12 @@ module mtproto {
 
   type MuteDefaults = Readonly<Record<ChatKind, number>>
 
-  function chatOf(item: Dialog, defaults: MuteDefaults): TelegramChat {
+  function chatOf(item: Dialog, defaults: MuteDefaults, kept: ClientCache): TelegramChat {
     const last = item.lastMessage
     const kind = kindOf(item.peer)
+    const chat = keyOf(item.raw.peer)
     return {
-      chat: keyOf(item.raw.peer), title: chatTitleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}),
+      chat, title: chatTitleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}), ...photoMetadata(kept, chat, item.peer),
       unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.raw.pinned === true, archived: item.isArchived,
       muteUntil: item.raw.notifySettings.muteUntil ?? defaults[kind], canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
       ...(last === null ? {} : { lastMessage: messageOf(last.raw) }),
@@ -278,9 +283,40 @@ module mtproto {
   const pageSize = (limit: number) => Math.min(100, Math.max(1, limit))
 
   interface ClientCache {
+    readonly photos: Map<string, ChatPhoto>
+    selfPhoto?: { readonly chat: string; readonly photo: ChatPhoto }
     folders?: Promise<readonly tl.TypeDialogFilter[]>
     defaults?: Promise<MuteDefaults>
     stopSendReceipt?: () => void
+  }
+
+  function photoVersion(photo: ChatPhoto): string { return photo.raw.photoId.toString() }
+
+  function photoMetadata(kept: ClientCache, chat: string, peer: Peer): { readonly photoVersion?: string } {
+    kept.photos.delete(chat)
+    const self = peer.type === "user" && peer.isSelf
+    if (self) delete kept.selfPhoto
+    let photo: ChatPhoto | null
+    try {
+      photo = peer.photo
+    } catch (cause) {
+      if (cause instanceof MtArgumentError) return {}
+      throw cause
+    }
+    if (photo === null || photo.raw.photoId.isZero()) return {}
+    if (self) kept.selfPhoto = { chat, photo }
+    else {
+      if (kept.photos.size >= knownPhotoLimit) {
+        const oldest = kept.photos.keys().next()
+        if (!oldest.done) kept.photos.delete(oldest.value)
+      }
+      kept.photos.set(chat, photo)
+    }
+    return { photoVersion: photoVersion(photo) }
+  }
+
+  function knownPhoto(kept: ClientCache, chat: string): ChatPhoto | undefined {
+    return kept.selfPhoto?.chat === chat ? kept.selfPhoto.photo : kept.photos.get(chat)
   }
 
   function watchSendReceipt(client: TelegramClient, kept: ClientCache, randomId: Long, signal: AbortSignal, observe: ObserveSendReceipt): () => void {
@@ -383,7 +419,7 @@ module mtproto {
       }
     }
     return {
-      chats: page.map((item) => chatOf(item, defaults)), folders: foldersOf(filters), found: page.length,
+      chats: page.map((item) => chatOf(item, defaults, cache)), folders: foldersOf(filters), found: page.length,
       unread: page.reduce((sum, item) => sum + item.unreadCount, 0), mentions: page.reduce((sum, item) => sum + item.unreadMentionsCount, 0),
       now: Math.floor(Date.now() / 1000), cursor: next,
     }
@@ -406,8 +442,20 @@ module mtproto {
       },
       async chat(chat) {
         const c = signed()
-        const [[found], defaults] = await Promise.all([c.getPeerDialogs([peerOf(chat)]), defaultsOf(c, cacheOf(c))])
-        return found === null || found === undefined ? undefined : chatOf(found, defaults)
+        const kept = cacheOf(c)
+        const [[found], defaults] = await Promise.all([c.getPeerDialogs([peerOf(chat)]), defaultsOf(c, kept)])
+        return found === null || found === undefined ? undefined : chatOf(found, defaults, kept)
+      },
+      async chatPhoto(chat, revision, signal) {
+        const client = signed()
+        const kept = cacheOf(client)
+        const photo = knownPhoto(kept, chat)
+        if (photo === undefined || photoVersion(photo) !== revision) return undefined
+        const bytes = await client.downloadAsBuffer(photo.small, { limit: photoDownloadBytes, partSize: photoDownloadBytes / 1024, abortSignal: signal, stallTimeout: 5_000 })
+        const current = knownPhoto(kept, chat)
+        if (current === undefined || photoVersion(current) !== revision || bytes.length > telegramPhotoMaxBytes || bytes.length < 5) return undefined
+        if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) return undefined
+        return { mime: "image/jpeg", base64: Buffer.from(bytes).toString("base64") }
       },
       async history(chat, cursorText, limit): Promise<MessagePage> {
         const c = signed()
@@ -435,7 +483,7 @@ module mtproto {
         const chats = [...new Map(page.map((m) => [keyOf(m.raw.peerId), m.chat])).entries()]
         return {
           messages: page.map((m) => messageOf(m.raw)),
-          chats: chats.map(([key, peer]) => ({ chat: key, title: chatTitleOf(peer), kind: kindOf(peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
+          chats: chats.map(([key, peer]) => ({ chat: key, title: chatTitleOf(peer), kind: kindOf(peer), ...photoMetadata(cacheOf(c), key, peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
           cursor: page.length === size && page.next !== undefined && last !== undefined ? cursorOf(last.raw.peerId, last.id, rate) : "",
         }
       },
@@ -492,14 +540,16 @@ module mtproto {
           const peer = found.peer
           if (peer._ !== "peerUser") return undefined
           const user = found.users.find((u): u is tl.RawUser => u._ === "user" && u.id === peer.userId)
-          return user === undefined || user.bot === true ? undefined : { person: personOf(user), chat: `user:${user.id}` }
+          return user === undefined || user.bot === true ? undefined : { person: personOf(new User(user), cacheOf(c)), chat: `user:${user.id}` }
         } catch (cause) {
           if (tl.RpcError.is(cause) && notFound.has(cause.text)) return undefined
           throw cause
         }
       },
       async contacts() {
-        return (await signed().getContacts()).filter((user) => !user.isBot).map((user) => personOf(user.raw))
+        const c = signed()
+        const kept = cacheOf(c)
+        return (await c.getContacts()).filter((user) => !user.isBot).map((user) => personOf(user, kept))
       },
       async catchUp(signal): Promise<CatchUp> {
         const state = await signed().call({ _: "updates.getState" }, { abortSignal: signal })
@@ -575,7 +625,7 @@ module mtproto {
     const cacheOf = (client: TelegramClient) => {
       const found = caches.get(client)
       if (found !== undefined) return found
-      const made: ClientCache = {}
+      const made: ClientCache = { photos: new Map() }
       caches.set(client, made)
       return made
     }
@@ -633,7 +683,7 @@ module mtproto {
       const kept = keeping.get(held.client)
       if (kept !== undefined) kept.on = true
       await retire(prior, false)
-      return { kind: "user", user: personOf(user.raw), session }
+      return { kind: "user", user: personOf(user, cacheOf(held.client)), session }
     }
 
     async function passwordNeeded(client: TelegramClient): Promise<SignInAnswer> {
@@ -714,7 +764,7 @@ module mtproto {
           const prior = active
           active = client
           await retire(prior, false)
-          return { kind: "user", user: personOf(user.raw), session }
+          return { kind: "user", user: personOf(user, cacheOf(client)), session }
         } catch (cause) {
           await retire(client, true)
           throw cause

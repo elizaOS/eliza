@@ -18,8 +18,9 @@ export service FocusBackend {
 export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, website: WebsiteBlockerPlugin = WebsiteBlocker): FocusBackend.Shape {
   return {
     effect apply(block) {
-      const durationMinutes = Math.floor((block.expiry - (try Clock.currentTimeMillis)) / 60_000)
-      if (durationMinutes <= 0) return false
+      const remainingMs = block.expiry - (try Clock.currentTimeMillis)
+      if (remainingMs <= 0) return false
+      const durationMinutes = Math.ceil(remainingMs / 60_000)
       const failure = () => new FocusBackendFailed({ operation: "apply", reason: "device refused focus selection" })
       const result = block.blockKind === "ApplicationBlock"
         ? applyAppBlock({ packageNames: [...block.targets], durationMinutes }, app) catch effect () => { throw failure() }

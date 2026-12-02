@@ -158,7 +158,7 @@ function namesCalendarDate(text: string): boolean {
   return datePatterns.some((pattern) => pattern.test(folded))
 }
 
-function notLaterThanToday(month: number, day: number | undefined, today: LocalDate): boolean {
+export function notLaterThanToday(month: number, day: number | undefined, today: LocalDate): boolean {
   return day === undefined ? month <= today.month : month < today.month || (month === today.month && day <= today.day)
 }
 

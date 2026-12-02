@@ -387,6 +387,8 @@ pure def lawACallOfferingNoFreeChoiceReadsNoWrittenCall(family: ReasoningFamily,
 provider issue, a network failure, or a refused request or consent) are the one failure vocabulary: turns put
 them on the reply and status reports them. `lastCloudFailure` is
 `{kind, at, retryAt?}`; it never holds message text or a credential.
+Each refusal is logged as a warning with its cause, code, status, handler,
+model and the endpoint's host, and never with a credential or the prompt.
 
 ```quint
 pure def failureOf(e: C::CloudError, version: int): AccountFailure = match e {

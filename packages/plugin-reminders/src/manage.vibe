@@ -54,6 +54,26 @@ function namedMonthDay(raw: string): readonly { readonly month: number; readonly
   return found
 }
 
+function dateOnlyOf(raw: string): string | "invalid" | undefined {
+  const written = /^([+-]\d{6}|\d{4})[-./](\d{1,2})[-./](\d{1,2})$/.exec(raw)
+  const monthFirst = written === null ? /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/.exec(raw) : null
+  const named = written === null && monthFirst === null
+    ? new RegExp(`^${monthName}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})$`, "i").exec(raw)
+      ?? new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?\\s+${monthName}\\.?,?\\s+(\\d{4})$`, "i").exec(raw)
+      ?? new RegExp(`^(\\d{4})\\s+${monthName}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?$`, "i").exec(raw)
+    : null
+  const date = written !== null ? { year: Number(written[1]), month: Number(written[2]), day: Number(written[3]) }
+    : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) }
+    : named === null ? undefined
+    : /^\d{4}$/.test(named[1]) ? { year: Number(named[1]), month: own(monthNumbers, named[2].toLowerCase()) ?? 0, day: Number(named[3]) }
+    : /^\d{1,2}$/.test(named[1]) ? { year: Number(named[3]), month: own(monthNumbers, named[2].toLowerCase()) ?? 0, day: Number(named[1]) }
+    : { year: Number(named[3]), month: own(monthNumbers, named[1].toLowerCase()) ?? 0, day: Number(named[2]) }
+  if (date === undefined) return undefined
+  if (date.month < 1 || date.month > 12 || date.day < 1 || date.day > daysInMonth(date.year, date.month)) return "invalid"
+  const text = `${String(date.year).padStart(4, "0")}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`
+  return parseCivilDate(text) === undefined ? "invalid" : text
+}
+
 export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined | "invalid" {
   if (params.dueDate === null) return null
   const raw = text(params, "dueDate") ?? text(params, "due")
@@ -63,6 +83,8 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const named = own(relative, raw.toLowerCase())
   if (named !== undefined) return named
   if (parseCivilDate(raw) !== undefined) return raw
+  const dateOnly = dateOnlyOf(raw)
+  if (dateOnly !== undefined) return dateOnly
   const yearFirst = /^([+-]\d{6}|\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/.exec(raw)
   const monthFirst = yearFirst === null ? /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})(?!\d)/.exec(raw) : null
   const written = yearFirst !== null ? { year: Number(yearFirst[1]), month: Number(yearFirst[2]), day: Number(yearFirst[3]) }
@@ -274,9 +296,11 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       const id = text(params, "subtaskId")
       const title = text(params, "subtaskTitle")?.toLowerCase()
       if (id === undefined && title === undefined) return refused("Please specify a subtask to toggle.")
-      const matches = (sub: ReminderSubtask) => sub.id === id || (title !== undefined && sub.title.toLowerCase().includes(title))
-      if (!target.subtasks.some(matches)) return refused("No matching subtask found.")
-      return done(`Updated subtask on "${target.title}".`, try patchItem(book, target.id, { subtasks: target.subtasks.map((sub) => matches(sub) ? { ...sub, done: !sub.done } : sub) }))
+      const chosen = id !== undefined ? target.subtasks.find((sub) => sub.id === id)
+        : target.subtasks.find((sub) => sub.title.toLowerCase() === title)
+        ?? target.subtasks.find((sub) => sub.title.toLowerCase().includes(title ?? ""))
+      if (chosen === undefined) return refused("No matching subtask found.")
+      return done(`Updated subtask on "${target.title}".`, try patchItem(book, target.id, { subtasks: target.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }
     default: {
       const named = params.listId !== undefined || params.listName !== undefined || params.list !== undefined
@@ -317,7 +341,9 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
     if (dueMinute === "invalid") return refused(invalidDueTime)
     const dueDate = dueDateOf(params, now, book.timeZone)
     if (dueDate === "invalid") return refused(invalidDueDate)
-    const list = listNamed(try book.store.read(), params)
+    const named = text(params, "listId") !== undefined || text(params, "listName") !== undefined || text(params, "list") !== undefined
+    const list = named ? listNamed(try book.store.read(), params) : undefined
+    if (named && list === undefined) return refused("Reminder list not found.")
     const created = try book.store.change((document, at) => createItem(document, at, {
       id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDate ?? null,
       dueMinute: dueMinute ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),

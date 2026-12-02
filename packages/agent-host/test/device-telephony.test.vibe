@@ -19,7 +19,7 @@ module node {
   export const proposeTool = "PROPOSE_DEVICE_ACTION"
   const capabilities = [
     "phone.call.v1", "phone.dial.v1", "phone.keypad.v1", "sms.compose.v1", "sms.compose.v2", "sms.send.v1", "contacts.write.v1", "contacts.write.v2",
-    "contacts.show.v1", "contacts.read.v1", "sms.latest-sender.v2",
+    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2",
   ]
 
   interface Turn {
@@ -129,6 +129,7 @@ module node {
           mentions: description.split("names them by a role or relation").length - 1,
           named: /with a contact target at once for a person the owner names, without first asking who they are/u.test(description),
           skipLookup: /Do not propose contact_show first for a (call or text|call|text)\./u.exec(description)?.[1] ?? null,
+          noNumberHunt: description.includes("Never look for their number with another tool or connector and never say you lack it"),
         }
       }),
       calls: requests().length - before,
@@ -291,6 +292,7 @@ module node {
     const contactNoNumber = await ask("save the number that just texted me as Ana", {
       type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] },
     })
+    const contactBare = await ask("create a contact", { type: "contact_create", contact: {} })
     const contactShow = await ask("find Maya in my contacts", { type: "contact_show", query: "Maya" })
     const contactRead = await ask("use the contact I have open", { type: "contact_read_selected" })
     const simSendToName = await askAgain("text Sam saying I'm late", { type: "sms_send", recipients: ["6505715862"], body: "I'm late", subscriptionId: 1 }, true)
@@ -390,7 +392,7 @@ module node {
       separated: { call: separatedCall, send: separatedSend, contact: separatedContact }, ownerDialForm, invented, noNumber,
       callBack, authoredSurname, inventedSurname, draftedSurname, surnameWithCourtesy, prefixCallback, unnamed, bodyNumber, bodyNumberAsRecipient,
       keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
-      contactUpdate, contactAdd, contactDelete, contactNoNumber, contactShow, contactRead, simSendToName, threadReply,
+      contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
       unbound: { reply: unbound.text, carriesMessage: reviewedCall === undefined ? undefined : reviewedCall.payload.requestMessageId !== undefined },
       asked, delivered, toThem, copyReference: { reply: swapped.reply, toldReference },
@@ -414,12 +416,12 @@ it.live('An admitted contact target tells the planner to propose a named person 
   try Effect.try(() => assert.deepStrictEqual(observed, {
     stable: true,
     guidance: [
-      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text" },
-      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text" },
-      { scopes: ["phone_call"], mentions: 1, named: true, skipLookup: "call" },
-      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: null },
-      { scopes: [], mentions: 0, named: false, skipLookup: null },
-      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: "text" },
+      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text", noNumberHunt: true },
+      { scopes: ["phone_call or sms_compose"], mentions: 1, named: true, skipLookup: "call or text", noNumberHunt: true },
+      { scopes: ["phone_call"], mentions: 1, named: true, skipLookup: "call", noNumberHunt: true },
+      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: null, noNumberHunt: true },
+      { scopes: [], mentions: 0, named: false, skipLookup: null, noNumberHunt: false },
+      { scopes: ["sms_compose"], mentions: 1, named: true, skipLookup: "text", noNumberHunt: true },
     ],
     calls: 2,
     proposal: "pending",
@@ -462,7 +464,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     separated: {
       call: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "4155550161" } } },
       send: { reply: review, operation: { type: "sms_send", recipients: ["+14155550162"], body: "hi", subscriptionId: 1 } },
-      contact: { reply: review, operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
+      contact: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["4155550163"], emailAddresses: [] } } },
     },
     ownerDialForm: { reply: review, operation: { type: "phone_call", target: { kind: "number", number: "+442079460958" } } },
     invented: { reply: numberNotWritten, operation: undefined, heard: true },
@@ -526,7 +528,8 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     contactUpdate: { reply: review, operation: { type: "contact_update", query: "Bob", set: { phoneNumbers: ["4155550177"] } } },
     contactAdd: { reply: review, operation: { type: "contact_update", query: "Sam", add: { phoneNumbers: ["4155550188"] } } },
     contactDelete: { reply: review, operation: { type: "contact_delete", query: "Bob" } },
-    contactNoNumber: { reply: review, operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
+    contactNoNumber: { reply: "Okay.", operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
+    contactBare: { reply: "Okay.", operation: { type: "contact_create", contact: {} } },
     contactShow: { reply: review, operation: { type: "contact_show", query: "Maya" } },
     contactRead: { reply: review, operation: { type: "contact_read_selected" } },
     simSendToName: { reply: noNumberWritten, operation: undefined, heard: true },
@@ -633,7 +636,7 @@ it.effect(`An international call prefix is not counted in a dial number's 15 dig
     },
   }))
 })
-it.effect(`A text keeps the recipient's name when the words to send are inside it (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send")`, effect () => {
+it.effect(`A text keeps the recipient's name when the words to send are inside it, also when the owner asks to open Messages first (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; ${telephony}, "A call or text to someone the owner names by a role is proposed at once, with that word as the contact query")`, effect () => {
   const named = (query: string, body: string) => ({ type: "sms_compose", target: { kind: "contact", query }, body }) as DeviceOperation
   const requests: ReadonlyArray<readonly [string, string, string]> = [
     ["Phil", "hi", "text Phil hi"],
@@ -645,6 +648,7 @@ it.effect(`A text keeps the recipient's name when the words to send are inside i
     ["Noah", "no", "message Noah: no"],
     ["Brooke", "ok", "send a text to Brooke: ok"],
     ["Sam", "hi", "text Sam hi"],
+    ["sam lee", "hello", 'open messages and send a text to sam lee "hello"'],
   ]
   try Effect.try(() => assert.deepStrictEqual(
     requests.map(([query, body, request]): readonly [string, unknown] => [request, groundTelephonyTarget(named(query, body), request, [], false)]),
