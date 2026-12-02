@@ -17,6 +17,7 @@
 //   plugin root duplicate exports          named and default entry points for the same factory
 //   network @mockoon/cli                   spawned in the VibeLang relay test
 //   entry vibestack/remote/box.ts          run over ssh and spawned by path by the remote client and tests, never imported
+//   ignoreDependencies vibestack           imported as vibestack/machine by each package's gen/*.effect.vibe, which .gitignore hides from Knip
 import vibelang from "vibelang/knip"
 
 export default {
@@ -25,6 +26,7 @@ export default {
     "vibestack/examples/**",
     "**/test/fixtures/**"
   ],
+  "ignoreDependencies": ["vibestack"],
   "ignoreExportsUsedInFile": true,
   "ignoreIssues": {
     "vibestack/studio/src/server.vibe": ["exports"],
