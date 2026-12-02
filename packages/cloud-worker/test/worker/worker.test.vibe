@@ -277,7 +277,15 @@ module cachedJourney {
       const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue(), ended?: () => void) => {
         const runtime = await Effect.runPromise(computeRuntime(bindings, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
         const response = respond(relayRoutes, { compute: runtime })
-        const serving = HttpServer.serve(ended === undefined ? response : Effect.ensuring(response, Effect.sync(ended))).pipe(
+        const retained = Effect.flatMap(Effect.sync(() => {
+          const handled = Promise.withResolvers<void>()
+          lifetime.waitUntil(handled.promise)
+          return handled
+        }), (handled) => Effect.ensuring(response, Effect.sync(() => {
+          handled.resolve()
+          ended?.()
+        })))
+        const serving = HttpServer.serve(retained).pipe(
           Layer.provideMerge(listening(0, "127.0.0.1")),
           Layer.provide(Layer.mergeAll(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL }), Layer.succeed(ProviderSockets, providers)))
         )
