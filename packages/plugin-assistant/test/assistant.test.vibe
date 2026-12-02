@@ -63,6 +63,17 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
   }
 })
 
+it.effect('Count "in 20 minutes" from the message that asked, not from when the check finishes (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "A delay moves a waiting reminder to that long after the request, and anything else changes nothing")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({}))
+  provide portsLayer(seen) {
+    const reply = reminderReply(try createReminder({ ...asked("m-late"), askedAt: seen.now - 5 * 60_000 }))
+    try equal({ success: reply.success, triggers: rowsOf(seen, reminderKind).map((row) => row.trigger) }, {
+      success: true, triggers: [{ kind: "once", atIso: new Date(seen.now + 15 * 60_000).toISOString() }],
+    })
+  }
+})
+
 it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish dates that have passed, and save a real leap day (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "Story: Move the reminder I just saved")`, effect () => {
   const seen = ports()
   const roomId = "room-4" as UUID

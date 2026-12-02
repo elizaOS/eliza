@@ -146,6 +146,7 @@ export interface ReminderRequest {
   readonly messageId: string
   readonly text: string
   readonly roomId: UUID | undefined
+  readonly askedAt?: number | undefined
 }
 
 export type ReminderOutcome =
@@ -226,7 +227,7 @@ export effect function createReminder(request: ReminderRequest) {
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
-    const when = dueTrigger(due, now, zone)
+    const when = dueTrigger(due, request.askedAt ?? now, zone)
     if (when.kind === "unreadable" || when.kind === "uneven" || (when.kind === "once" && when.at <= now)) {
       if (request.roomId !== undefined) {
         try writeRecord(keptKey(request.roomId), {
