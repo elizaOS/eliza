@@ -142,7 +142,7 @@ export function approvalsJob(fx: Out): WorkflowsJob<Event, ApprovalsNeeds> {
 
 export function approvalTimers(state: Model.Approvals): ReadonlyArray<{ readonly key: string; readonly at: number; readonly event: Event }> {
   return [
-    ...(state.approval === "Waiting" ? [{ key: "approval expires", at: state.expires, event: { type: "expire", now: state.expires } as Event }] : []),
-    ...(state.device.phase === "DeviceShown" ? [{ key: "device review expires", at: state.device.until, event: { type: "expireDevice", number: state.device.number, now: state.device.until } as Event }] : []),
+    ...(state.approval === "Waiting" ? [{ key: "approval expires", at: state.expires, event: { type: "expire", now: 0 } as Event }] : []),
+    ...(state.device.phase === "DeviceShown" ? [{ key: "device review expires", at: state.device.until, event: { type: "expireDevice", number: state.device.number, now: 0 } as Event }] : []),
   ]
 }
