@@ -19,6 +19,8 @@ module native {
     readonly asked: Asked[]
     saved: BrowserSavedState
     bookmarks: string[]
+    failReads: number
+    readAck?: Promise<void>
     failSaves: number
     saveAck?: Promise<void>
     legacySession?: boolean
@@ -78,7 +80,16 @@ module native {
         native.bookmarks = options.saved ? [...native.bookmarks.filter((url) => url !== options.url), options.url] : native.bookmarks.filter((url) => url !== options.url)
         return { urls: [...native.bookmarks] }
       },
-      async browsingState() { note("browsingState", undefined); await native.beforeRead?.(); return native.saved },
+      async browsingState() {
+        note("browsingState", undefined)
+        if (native.failReads > 0) {
+          native.failReads -= 1
+          throw new Error("Saved Browser session unavailable")
+        }
+        await native.beforeRead?.()
+        if (native.readAck !== undefined) await native.readAck
+        return native.saved
+      },
       async saveBrowsingState(options: { session: string } & BrowserSavedState) {
         note("saveBrowsingState", options)
         if (native.failSaves > 0) {
@@ -135,7 +146,7 @@ interface Device extends Native {
 
 function deviceOf(): Device {
   return {
-    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], failSaves: 0, questions: [], emit: () => undefined,
+    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], failReads: 0, failSaves: 0, questions: [], emit: () => undefined,
     said: [], lowered: [], copied: [], underlays: [], drafts: [], searched: [],
     stage: { clear: true, raised: false, place, over: chrome }, asksFirst: false, restage: () => undefined, intend: () => undefined,
   }
@@ -377,7 +388,7 @@ it.live(`Adopt a web Browser session, load the selected page and keep the next p
   }
 }, 20_000)
 
-it.live(`Restore the exact normal tabs when a native save reached storage before the renderer stopped (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "A native save that reached the store restores its exact normal tabs even without the screen receiving its answer")`, effect () => {
+it.live(`Restore the exact normal tabs when a native save reached storage before the renderer stopped (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "A native save that reached the store restores its exact normal tabs even without the screen receiving its answer")`, effect () => {
   const device = deviceOf()
   const first = "https://example.com/first"
   const second = "https://example.org/second"
@@ -425,6 +436,30 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
       const resumed = try until((s) => s.hydrated)
       try checked([resumed.open, resumed.selected, resumed.privates], [[currentTab, blankTab], currentTab, []])
     }
+  }
+
+  const late = deviceOf()
+  const current = "https://example.net/current"
+  late.saved = {
+    history: [second], tabs: [{ id: "tab8", url: second, title: "Second" }], cur: "tab8",
+    normalTabsV1: { members: [8, 9], chosen: 8, issued: 10 },
+  }
+  late.failReads = 1
+  const reading = Promise.withResolvers<void>()
+  provide Layer.provideMerge(running(late), KeyValueStore.layerMemory) {
+    const active = (try until((s) => s.restore.status === "Failed")).selected
+    try shown(active, current)
+    late.readAck = reading.promise
+    try Effect.orDie((try BrowserTabs.Machine).send({ type: "askRestore" }))
+    try eventually(() => calls(late, "browsingState").length === 2)
+    try checked(saves(late), 0)
+    try sync(() => reading.resolve())
+    const resumed = try until((s) => s.hydrated)
+    const history = try (try BrowserPages).history()
+    try checked([resumed.open, resumed.selected, resumed.issued, navigated(late), history.map(({ url }) => url)],
+      [[active], active, 10, [current], [current, second]])
+    try eventually(() => late.saved.normalTabsV1?.members.length === 1)
+    try checked([late.saved.normalTabsV1, late.saved.history], [{ members: [active], chosen: active, issued: 10 }, [current, second]])
   }
 }, 20_000)
 

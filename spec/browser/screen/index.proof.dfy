@@ -260,16 +260,7 @@ lemma restoreCommitted_ensures(s: Browser, ticket: int, committed: os__browser__
   ensures (inv(s) ==> canRestoreCommitted(s, ticket, committed) ==> stepTheAgentNeverTakesTheOwnersPlace(s, "restoreCommitted", restoreCommitted(s, ticket, committed), []))
 {
   if inv(s) && canRestoreCommitted(s, ticket, committed) {
-    var after := restoreCommitted(s, ticket, committed);
-    if !s.untouched && |s.open| + |committed.members| <= maxTabs {
-      Members((set_x: int) => !((set_x in s.open)), committed.members);
-      assert after.issued >= s.issued && after.issued >= committed.issued;
-      forall tab | tab in after.open
-        ensures tab <= after.issued
-      {
-        assert tab in s.open || tab in committed.members;
-      }
-    }
+    assert s.untouched;
   }
 }
 

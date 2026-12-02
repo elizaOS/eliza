@@ -248,14 +248,16 @@ pure def askRestore(s: Browser): Step =
 
 ### The saved tabs replace an untouched launch tab, or join the open tabs when they all fit
 
-The tab shown after a restore is one of the saved tabs. After a failed
-read the owner browses unsaved; a later read that finds more saved tabs
-than fit beside the open ones leaves the saved session unread.
+An untouched Browser shows the saved selection. After a failed read the
+owner can browse unsaved. On web, a later read joins the saved tabs when
+they fit beside the open ones and keeps the current selection. If they
+do not fit, the saved session stays unread. When the web installation has
+no numbers on record, the restore assigns fresh numbers in saved order.
 
-When a web installation has saved tabs and no tab numbers on record yet,
-the restore assigns fresh numbers in saved order and keeps the saved
-selection. Those tabs count toward the same limit and an already active
-tab keeps its place.
+On Android, a successful late read brings in saved history and leaves
+the open tabs and selection as they are. It completes the current read
+and keeps any pending save. A committed tab number still counts as
+issued, so a future tab does not reuse it.
 
 ```quint
 pure def canRestored(s: Browser, ticket: int, ok: bool, shown: int, incoming: Set[int]): bool =
@@ -275,15 +277,31 @@ pure def restored(s: Browser, ticket: int, ok: bool, shown: int, incoming: Set[i
   else if (fromDisk.size() == 0) { ...read, hydrated: true }
   else if (s.untouched) { ...read, hydrated: true, issued: issued, open: fromDisk, selected: shown }
   else { ...read, hydrated: true, issued: issued, open: s.open.union(fromDisk), stale: true }
+
+pure val knownIssuedValues = Set(0, 3, 11)
+
+pure def canRestoreNativeHistory(s: Browser, ticket: int, knownIssued: int): bool =
+  R::canAnswer(s.restore, ticket) and not(s.untouched) and knownIssued >= 0
+
+pure def restoreNativeHistory(s: Browser, ticket: int, knownIssued: int): Browser =
+  { ...s, restore: R::answer(s.restore, true), hydrated: true,
+    issued: if (s.issued < knownIssued) knownIssued else s.issued }
+
+pure def lawALateNativeReadKeepsTheActiveTabs(s: Browser, ticket: int, knownIssued: int): bool =
+  val read = restoreNativeHistory(s, ticket, knownIssued)
+  canRestoreNativeHistory(s, ticket, knownIssued) implies
+    (read.open.subseteq(s.open) and s.open.subseteq(read.open) and read.selected == s.selected and read.stale == s.stale and
+      read.hydrated and read.issued >= knownIssued)
 ```
 
 ### A native save that reached the store restores its exact normal tabs even without the screen receiving its answer
 
-The native store's validated membership is the source of tabs and their
-selection. It includes normal tabs without addresses, and a closed tab is
-absent from the next committed membership. A record without membership
-uses the screen's last acknowledged tab numbers. A current restore cannot
-replace active tabs or reuse their numbers, and a stale answer still fails.
+On an untouched Android launch, the native store's validated membership
+is the source of tabs and their selection. It includes normal tabs
+without addresses, and a closed tab is absent from the next committed
+membership. A record without membership uses the screen's last
+acknowledged tab numbers. A late native read follows the history rule
+above, and a stale answer still fails.
 
 ```quint
 pure val committedValues = Set(
@@ -291,18 +309,14 @@ pure val committedValues = Set(
   { members: Set(1, 2), chosen: 2, issued: 3 })
 
 pure def canRestoreCommitted(s: Browser, ticket: int, committed: S::NormalTabs): bool =
-  R::canAnswer(s.restore, ticket) and S::validNormalTabs(committed)
-    and (s.untouched or s.open.intersect(committed.members).size() == 0)
+  R::canAnswer(s.restore, ticket) and s.untouched and S::validNormalTabs(committed)
 
 pure def restoreCommitted(s: Browser, ticket: int, committed: S::NormalTabs): Browser =
-  val fits = s.untouched or s.open.size() + committed.members.size() <= maxTabs
-  val read = { ...s, restore: R::answer(s.restore, fits) }
+  val read = { ...s, restore: R::answer(s.restore, true), hydrated: true }
   val issued = if (s.issued < committed.issued) committed.issued else s.issued
-  if (not(fits)) read
-  else if (not(s.untouched)) { ...read, hydrated: true, issued: issued, open: s.open.union(committed.members), stale: committed.members.size() > 0 or s.stale }
-  else if (committed.members.size() > 0) { ...read, hydrated: true, issued: issued, open: committed.members, selected: committed.chosen }
-  else if (s.selected <= committed.issued) { ...read, hydrated: true, issued: issued + 1, open: Set(issued + 1), selected: issued + 1 }
-  else { ...read, hydrated: true }
+  if (committed.members.size() > 0) { ...read, issued: issued, open: committed.members, selected: committed.chosen }
+  else if (s.selected <= committed.issued) { ...read, issued: issued + 1, open: Set(issued + 1), selected: issued + 1 }
+  else read
 
 pure def lawANativeCommitRestoresItsExactTabs(s: Browser, ticket: int, committed: S::NormalTabs): bool =
   val after = restoreCommitted(s, ticket, committed)
