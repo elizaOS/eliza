@@ -201,7 +201,7 @@ jobs:
               if (governing.some(route => route.script !== worker)) throw new Error(`${hostname} has another Worker route`)
             }
             if (staging) {
-              if (!owner && !applicable.some(route => route.target === catchAll && route.prefix !== "http://")) throw new Error(`Missing v4 staging route for ${hostname}`)
+              if (!owner && !applicable.some(route => route.target === catchAll && (route.prefix === "" || route.prefix === "https://"))) throw new Error(`Missing v4 staging route for ${hostname}`)
               const methods = await fetch(`https://${hostname}/api/v1/auth/methods`, { redirect: "error", signal: AbortSignal.timeout(15000) })
               if (!methods.ok || typeof (await methods.json()).email !== "boolean") throw new Error(`${hostname} does not serve v4 sign-in`)
             } else if (!owner) {
