@@ -71,8 +71,9 @@ function weekdaySource(name: string): string {
 
 const monthNamePattern = compiled(
   `(${longestFirst(Object.keys(monthMap)).map(wholeWord).join("|")})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "iu")
+const dayFirstMonthNames = longestFirst(Object.keys(monthMap).filter((name) => name !== "out" && name !== "set")).map(wholeWord).join("|")
 const dayFirstMonthPattern = compiled(
-  `(?<!${spacedWordChar})(?<!\\d:)(?<!\\d:\\d{2}[-–—])(?<!\\d:\\d[-–—])(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[-–—]\\s*\\d{1,2}(?:st|nd|rd|th)?)?\\s+(?:of\\s+)?(${longestFirst(Object.keys(monthMap)).map(wholeWord).join("|")})\\.?(?:,?\\s+(\\d{4}))?\\b`, "iu")
+  `(?<!${spacedWordChar})(?<!\\d:)(?<!\\d:\\d{2}[-–—])(?<!\\d:\\d[-–—])(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[-–—]\\s*\\d{1,2}(?:st|nd|rd|th)?)?\\s+(?:of\\s+)?(${dayFirstMonthNames})\\.?(?:,?\\s+(\\d{4}))?\\b`, "iu")
 const weekdayNamePattern = compiled(
   `(?:(?<!${spacedWordChar})(this|next|last)\\s+)?(${longestFirst(Object.keys(weekdayMap).filter((name) => name.length > 1)).map(weekdaySource).join("|")})`, "iu")
 const cjkNextWeek = /(?:(?<![\p{L}\p{N}])(?:다음\s*주|담주)(?:\s*의)?|(?<!下)下个?(?:周|星期|礼拜|禮拜)?的?)\s*$/u

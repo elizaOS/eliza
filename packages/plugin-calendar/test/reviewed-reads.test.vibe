@@ -346,6 +346,7 @@ it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges fo
     parseExplicitLocalDate("Meet 10 June, then June 20", "UTC", now),
     parseExplicitLocalDate("Meet on 32 June, then June 10", "UTC", now),
     parseExplicitLocalDate("Meet on June 32, then 10 June", "UTC", now),
+    parseExplicitLocalDate("Remind me tomorrow to grade 2 out of the 5 essays", "UTC", now),
     eventDayInWords("Move standup from 3-4 pm to 5 pm", { moving: true, titles: ["Standup"], query: "standup", zone: "UTC", now }),
   ], [
     { year: 2026, month: 6, day: 11 },
@@ -378,6 +379,7 @@ it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges fo
     { year: 2026, month: 6, day: 10 },
     undefined,
     undefined,
+    { year: 2026, month: 6, day: 11 },
     undefined,
   ])
   assert.deepStrictEqual([
