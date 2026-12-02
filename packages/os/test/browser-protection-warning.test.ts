@@ -17,6 +17,8 @@ const commits = "https://github.com/Phishing-Database/Phishing.Database/commits/
 const mirror = `https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/${sha}/phishing-domains-ACTIVE.txt`;
 const certEndpoint = "https://hole.cert.pl/domains/v2/domains.txt";
 const certPublished = "Tue, 13 Oct 2026 15:30:28 GMT";
+const netapiEndpoint = "https://netapi.com/api2/netapi-compromised-domains-short.txt";
+const netapiPublished = "Sun, 29 Nov 2026 01:34:34 GMT";
 const threatsPublished = "30 Nov 2026 06:00 UTC";
 const domains = (zone: string) => Array.from({ length: 1000 }, (_, i) => `${i}.${zone}.test`).join("\n");
 const feedUrl = (input: Parameters<typeof fetch>[0]) => typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -112,6 +114,9 @@ it('Check a site against the loaded lists, and still block from a saved or stale
       case certEndpoint: return Promise.resolve(new Response(domains("cert"), {
         headers: { "Content-Type": "text/plain", "Last-Modified": certPublished },
       }));
+      case netapiEndpoint: return Promise.resolve(new Response(domains("netapi"), {
+        headers: { "Content-Type": "text/plain", "Last-Modified": datedAt === undefined ? netapiPublished : new Date(datedAt).toUTCString() },
+      }));
       default: throw Error("Unexpected feed request");
     }
   };
@@ -128,14 +133,18 @@ it('Check a site against the loaded lists, and still block from a saved or stale
   const mirrorBlock = {
     status: "blocked", scope: "domain", source: "Phishing.Database", threats: ["SOCIAL_ENGINEERING"],
   };
+  const netapiBlock = {
+    status: "blocked", scope: "domain", source: "NetAPI", threats: ["SOCIAL_ENGINEERING"],
+  };
   try {
     await expect(reputation("https://0.phish.test/")).resolves.toEqual(mirrorBlock);
     await expect(reputation("https://0.threats.test/")).resolves.toEqual(threatsBlock);
     await expect(reputation("https://0.cert.test/")).resolves.toEqual(certBlock);
+    await expect(reputation("https://0.netapi.test/")).resolves.toEqual(netapiBlock);
     await expect(reputation("https://unlisted.example.test/")).resolves.toEqual({
-      status: "no-known-threat", scope: "domain", source: "HaGeZi TIF Mini",
+      status: "no-known-threat", scope: "domain", source: "HaGeZi TIF Mini + NetAPI",
     });
-    expect(requests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, threats.url].toSorted());
+    expect(requests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, netapiEndpoint, threats.url].toSorted());
     expect(requests.filter((url) => [primary, commits, mirror].includes(url))).toEqual([primary, commits, mirror]);
     const savedMirror: unknown = JSON.parse(await readFile(join(cacheDir, "phishing.json"), "utf8"));
     expect(savedMirror).toMatchObject({ publishedAt: Date.parse(published), downloadedAt: now });
@@ -143,6 +152,8 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     const certCacheText = await readFile(certCache, "utf8");
     const savedCert: unknown = JSON.parse(certCacheText);
     expect(savedCert).toMatchObject({ url: certEndpoint, publishedAt: Date.parse(certPublished), downloadedAt: now });
+    const savedNetapi: unknown = JSON.parse(await readFile(join(cacheDir, "netapi.json"), "utf8"));
+    expect(savedNetapi).toMatchObject({ url: netapiEndpoint, publishedAt: Date.parse(threatsPublished), downloadedAt: now });
     const offlineRequests: string[] = [];
     const offline = createWebsiteReputation({ feeds, cacheDir, now: () => now + refreshAge, fetchImpl: offlineFetch(offlineRequests) });
     await offline.warmup();
@@ -150,6 +161,7 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     await expect(offline("https://0.phish.test/")).resolves.toEqual(mirrorBlock);
     await expect(offline("https://0.threats.test/")).resolves.toEqual(threatsBlock);
     await expect(offline("https://0.cert.test/")).resolves.toEqual(certBlock);
+    await expect(offline("https://0.netapi.test/")).resolves.toEqual(netapiBlock);
     await expect(readFile(certCache, "utf8")).resolves.toBe(certCacheText);
     const stale = createWebsiteReputation({ feeds, cacheDir, now: () => now + 8 * day, fetchImpl: offlineFetch([]) });
     await stale.warmup();
@@ -161,7 +173,7 @@ it('Check a site against the loaded lists, and still block from a saved or stale
     expect(await pageAdvice({ status: "current", updatedAt: loadedAt - 8 * day, publishedAt: null, ruleCount: 2 })).toMatchObject({ origin: "https://shop.example.test" });
     const browserRequests: string[] = [];
     const mixed = await installedAdvice("mixed", fromFeeds(threatsPublished, browserRequests));
-    expect(browserRequests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, threats.url].toSorted());
+    expect(browserRequests.toSorted()).toEqual([primary, commits, mirror, certEndpoint, netapiEndpoint, threats.url].toSorted());
     expect(mixed.saved).toMatchObject({ status: "current", publishedAt: Date.parse(published), ruleCount: 4 });
     expect(mixed.drawn).toBeNull();
     const undated = await installedAdvice("undated", fromFeeds(undefined));
@@ -178,6 +190,7 @@ it('Check a site against the loaded lists, and still block from a saved or stale
 
 it('Require explicit confirmation before opening a blocked site temporarily (spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones"; spec/os/browser/protection.md, "The warning shows the oldest known publication date when a loaded list was published more than seven days ago")', async () => {
   expect(warningCopy().feeds).toContain("CERT Polska (CERT Polska Warning List terms)");
+  expect(warningCopy().feeds).toContain("NetAPI (CC BY 4.0)");
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();

@@ -113,6 +113,8 @@ export const PHISHING_FEED =
   "https://phish.co.za/latest/phishing-domains-ACTIVE.txt";
 export const THREAT_FEED =
   "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt";
+export const NETAPI_FEED =
+  "https://netapi.com/api2/netapi-compromised-domains-short.txt";
 export const REPUTATION_FEEDS = [
   {
     id: "phishing",
@@ -144,6 +146,16 @@ export const REPUTATION_FEEDS = [
     notice: "cert-polska-warning-list.txt",
     license: "CERT Polska Warning List terms",
     licenseUrl: "https://cert.pl/en/warning-list/",
+    threats: ["SOCIAL_ENGINEERING"],
+  },
+  {
+    id: "netapi",
+    url: NETAPI_FEED,
+    source: "NetAPI",
+    homepage: "https://netapi.com/compromised-urls/",
+    notice: "netapi-compromised-domains.txt",
+    license: "CC BY 4.0",
+    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
     threats: ["SOCIAL_ENGINEERING"],
   },
 ];

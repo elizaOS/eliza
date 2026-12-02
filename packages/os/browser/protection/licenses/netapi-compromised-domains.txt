@@ -1,0 +1,10 @@
+NetAPI Compromised Domains List
+https://netapi.com/compromised-urls/
+
+Phishing and malware domains, updated daily. Published by NetAPI under
+Creative Commons Attribution 4.0 (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+The list may be used, shared, and adapted for any purpose, including
+commercial use, with attribution to NetAPI. It is provided without any
+warranty that it is complete or accurate.
