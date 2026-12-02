@@ -23,12 +23,12 @@ module words {
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
-    if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*") return undefined
+    if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
     if (weekday === "*") return `Every day at ${time}`
     if (weekday === "1-5") return `Every weekday at ${time}`
     if (weekday === "0,6") return `Every weekend at ${time}`
-    if (/^[0-6]$/.test(weekday)) return `Every ${dayNames[Number(weekday)] ?? ""} at ${time}`
+    if (/^[0-7]$/.test(weekday)) return `Every ${dayNames[Number(weekday) % 7] ?? ""} at ${time}`
     return undefined
   }
 
@@ -40,6 +40,7 @@ module words {
       if (!range) return undefined
       const from = Number(range[1])
       const to = range[2] === undefined ? from : Number(range[2])
+      if (from > 7 || to > 7) return undefined
       for (let day = from; day <= to; day++) found.add(day % 7)
     }
     return [...found]
@@ -54,9 +55,11 @@ module words {
 
   /** @throws {never} */
   export function nextClock(expression: string, zone: string, now: number): number | undefined {
-    const [minute = "", hour = "", date = "", month = "", weekday = ""] = expression.trim().split(/\s+/)
+    const parts = expression.trim().split(/\s+/)
+    if (parts.length !== 5) return undefined
+    const [minute = "", hour = "", date = "", month = "", weekday = ""] = parts
     const allowed = days(weekday)
-    if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || month !== "*" || !allowed) return undefined
+    if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || Number(minute) > 59 || Number(hour) > 23 || date !== "*" || month !== "*" || !allowed) return undefined
     try {
       const today = new Date(now + offsetMinutes(now, zone) * 60000)
       const start = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
