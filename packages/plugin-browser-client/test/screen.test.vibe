@@ -10,7 +10,7 @@ import {
 } from "../src/screen/index.vibe"
 
 module native {
-  import type { BrowserSavedState, BrowserTabState } from "@elizaos/os-bridges"
+  import type { BrowserPageGuard, BrowserSavedState, BrowserTabState } from "@elizaos/os-bridges"
   import type { DeviceTabHost } from "../src/screen/index.vibe"
   type Listener = (raw: never) => void
   export type Asked = { readonly method: string; readonly options: unknown }
@@ -40,6 +40,7 @@ module native {
     beforeStop?: () => Promise<void>
     historyMoves?: { readonly back: string; readonly forward: string }
     holdFindReply?: boolean
+    presentedId?: string | null
   }
 
   /** @throws {never} */
@@ -122,7 +123,7 @@ module native {
         }
         return echo(options)
       },
-      async present(options: unknown) { note("present", options) },
+      async present(options: { id: string | null }) { native.presentedId = options.id; note("present", options) },
       async close(options: { id: string }) { note("close", options); normalTabs.delete(options.id) },
       async find(options: { session: string; id: string; ticket?: number }) {
         note("find", options)
@@ -183,7 +184,11 @@ module native {
       async reviewReading() { return { readingToken: "token" } },
       async cancelReading() {},
       async share(options: { session: string; id: string }) { note("share", options); return echo(options) },
-      async openExternalBrowser(options: unknown) { note("openExternalBrowser", options) },
+      async openExternalBrowser(options: BrowserPageGuard) {
+        if (native.presentedId !== options.id || boundSession !== options.session || navigations.get(options.id) !== options.navigation)
+          throw new Error("Current page changed")
+        note("openExternalBrowser", options)
+      },
       async downloads() {},
       async loginFillStatus() { return { available: false } },
       async pageContext(options: { url: string }) {
@@ -216,6 +221,7 @@ interface Device extends Native {
   readonly searched: string[]
   stage: PageStage
   asksFirst: boolean
+  beforeUnderlay?: (below: PagePlace | undefined) => void!!
   restage: (stage: PageStage) => void
   intend: (detail: ViewIntentDetail) => void
 }
@@ -251,7 +257,10 @@ function hostOf(device: Device, mode: "native" | "web") {
       openWindow: () => succeed(false),
       stage: () => sync(() => device.stage),
       stages: Stream.fromQueue(stages),
-      underlay: (below: PagePlace | undefined) => sync(() => { device.underlays.push(below) }),
+      underlay: effect (below: PagePlace | undefined) => {
+        if (device.beforeUnderlay !== undefined) try device.beforeUnderlay(below)
+        device.underlays.push(below)
+      },
       asksBeforeActing: () => sync(() => device.asksFirst),
       showDownloads: () => Effect.void,
       searchAddress: (query: string) => {
@@ -906,12 +915,35 @@ it.live(`Copy the page's link, open it in another browser, and clear its site's 
     try eventually(() => device.said.includes("Link copied"))
     try checked(device.copied, ["https://example.com/"])
 
+    const tabs = try BrowserTabs.Machine
+    const hiding = try Deferred.make<void>()
+    const releaseHide = try Deferred.make<void>()
+    device.beforeUnderlay = effect (below) => {
+      if (below !== undefined || (try tabs.get()).layer !== "Menu") return
+      device.beforeUnderlay = undefined
+      try Deferred.succeed(hiding, undefined)
+      try Deferred.await(releaseHide)
+    }
     try covered("Menu")
+    try Deferred.await(hiding)
     try offerNativeHandoff(host.session.pageBinding(id))
     const share = try BrowserShare.Machine
     if (BrowserShare.canConfirmExternally(try share.get())) try confirmExternal()
-    try eventually(() => calls(device, "openExternalBrowser").length === 1)
-    try checked([(calls(device, "openExternalBrowser")[0] as { privateConfirmed: boolean; url: string }).url, presented(device)?.id], ["https://example.com/", id])
+    try until((s) => s.layer === "Uncovered")
+    const beforeRelease = calls(device, "present").length
+    try Deferred.succeed(releaseHide, undefined)
+    try reached(share.changes, (s) => !s.launching)
+    const resized = { ...device.stage, place: { ...place, y: place.y + 1 } }
+    device.restage(resized)
+    try eventually(() => presented(device)?.y === resized.place.y)
+    const hidden = () => calls(device, "present").slice(beforeRelease).filter((request) => typeof request === "object" && request !== null && "id" in request && request.id === null).length
+    try checked([calls(device, "openExternalBrowser").map((request) => (request as { url: string }).url), device.presentedId, hidden()], [["https://example.com/"], id, 0])
+
+    device.restage({ ...resized, clear: false })
+    try eventually(() => device.presentedId === null)
+    try checked(hidden(), 1)
+    device.restage(resized)
+    try eventually(() => device.presentedId === id)
 
     const site = try siteShown()
     try checked(site?.host, "example.com")
@@ -921,7 +953,6 @@ it.live(`Copy the page's link, open it in another browser, and clear its site's 
 
     const remembered = try BrowserSite.Machine
     try reached(remembered.changes, (state) => state.lastCleared > 0)
-    const tabs = try BrowserTabs.Machine
     try until((s) => !s.stale && !s.writing)
     try Effect.orDie(tabs.send({ type: "askErase" }))
     try Effect.orDie(tabs.send({ type: "confirmErase" }))

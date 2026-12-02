@@ -559,38 +559,44 @@ effect function opening(): void!!(BrowserScreenHost | BrowserPages | Tabs.Machin
   })
 }
 
-let presentations = 0
-
 // spec/browser/screen/address.md, "The find bar opens over a shown page"
 effect function drawPage(id: string, place: PagePlace, stage: PageStage, below: boolean): boolean!!(BrowserScreenHost | BrowserTabHost) {
   const host = try BrowserTabHost
   if (Option.isNone(host.plugin)) return false
   const screen = try BrowserScreenHost
-  presentations += 1
-  const ticket = presentations
   if (below) try screen.underlay(place)
-  const drew = try contained(hosted("present", (plugin, session) => plugin.present(below
+  const drew = try Effect.uninterruptible(contained(hosted("present", (plugin, session) => plugin.present(below
     ? { session, id, ...place, layer: "below-host", hostRects: stage.raised ? [{ ...place, cornerRadius: 0 }] : stage.over }
-    : { session, id, ...place })))
-  if (ticket === presentations && !(below && drew)) try screen.underlay(undefined)
+    : { session, id, ...place }))))
+  if (!(below && drew)) try screen.underlay(undefined)
   return drew
 }
 
-effect function present(tab: number, stage: PageStage, below: boolean): void!!(BrowserScreenHost | BrowserTabHost) {
+type ShownPane = { readonly tab: number; readonly place: PagePlace; readonly stage: PageStage }
+
+effect function shownPane(): (ShownPane | undefined)!!(BrowserScreenHost | Tabs.Machine) {
+  const screen = try BrowserScreenHost
+  const stage = try screen.stage()
+  if (stage.place === undefined || !stage.clear || !(try screen.inFront()) || !(try screen.showing())) return undefined
+  const tabs = try (try Tabs.Machine).get()
+  return Tabs.pageShown(tabs) ? { tab: tabs.selected, place: stage.place, stage } : undefined
+}
+
+effect function present(): void!!(BrowserScreenHost | BrowserTabHost | BrowserPages | Tabs.Machine) {
   const host = try BrowserTabHost
-  const { place } = stage
+  const pane = try shownPane()
   if (host.web !== undefined) {
-    try sync(() => host.web?.present(tab === 0 || place === undefined ? null : { id: browserTabId(tab), ...place }))
+    try sync(() => host.web?.present(pane === undefined ? null : { id: browserTabId(pane.tab), ...pane.place }))
     return
   }
   if (Option.isNone(host.plugin)) return
-  if (tab !== 0 && place !== undefined) {
-    try drawPage(hostedTabId(host, tab), place, stage, below)
+  if (pane !== undefined) {
+    try drawPage(hostedTabId(host, pane.tab), pane.place, pane.stage, (try pageOf(pane.tab)).finding)
     return
   }
-  presentations += 1
   try (try BrowserScreenHost).underlay(undefined)
-  try contained(hosted("present", (plugin, session) => plugin.present({ session, id: null })))
+  if ((try shownPane()) === undefined)
+    try Effect.uninterruptible(contained(hosted("present", (plugin, session) => plugin.present({ session, id: null }))))
 }
 
 // spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/address.md, "The find bar opens over a shown page"
@@ -604,19 +610,26 @@ effect function drawing(): void!!(BrowserScreenHost | BrowserTabHost | BrowserPa
     |> Stream.map(%, (s) => s.selected)
     |> Stream.changes(%)
     |> Stream.switchMap(%, (tab) => Stream.unwrap(Effect.map(pages.of(tab), (page) => Stream.map(page.changes, (state) => state.finding))))
-  try Stream.runForEach(Stream.zipLatestAll(screen.inFrontChanges, shown, stages, tabs.changes, finding), effect ([inFront, showing, stage, s, findOpen]) => {
-    try present(inFront && showing && stage.clear && Tabs.pageShown(s) ? s.selected : 0, stage, findOpen)
-  })
+  try Stream.runForEach(Stream.zipLatestAll(screen.inFrontChanges, shown, stages, tabs.changes, finding),
+    () => Semaphore.withPermit(pages.presentation, present()))
 }
 
 // spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"
 export effect function presentForAction(id: string): boolean!!(BrowserScreenHost | BrowserTabHost | BrowserPages | Tabs.Machine) {
-  const tabs = try (try Tabs.Machine).get()
-  const screen = try BrowserScreenHost
-  const stage = try screen.stage()
-  const { place } = stage
-  if (place === undefined || hostedTabId(try BrowserTabHost, tabs.selected) !== id || !Tabs.pageShown(tabs) || !(try screen.inFront())) return false
-  return try drawPage(id, place, stage, (try pageOf(tabs.selected)).finding)
+  const { presentation } = try BrowserPages
+  return try Semaphore.withPermit(presentation, effect {
+    const tabs = try Tabs.Machine
+    const screen = try BrowserScreenHost
+    const host = try BrowserTabHost
+    const selected = effect {
+      const state = try tabs.get()
+      return Tabs.pageShown(state) && hostedTabId(host, state.selected) === id && (try screen.inFront()) ? state.selected : undefined
+    }
+    const stage = try screen.stage()
+    const tab = try selected
+    if (stage.place === undefined || tab === undefined) return false
+    return (try drawPage(id, stage.place, stage, (try pageOf(tab)).finding)) && (try selected) === tab
+  })
 }
 
 effect function steadyWithin(ms: number): boolean!!Tabs.Machine {

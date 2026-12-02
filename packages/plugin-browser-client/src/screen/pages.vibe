@@ -26,6 +26,7 @@ export type HistoryChange =
 export service BrowserPages {
   readonly subscribe: (listener: () => void) => () => void
   readonly version: () => number
+  readonly presentation: Semaphore.Semaphore
   notify(): void!!
   of(tab: number): PageMachine!!
   runtime(tab: number): PageRuntime!!
@@ -62,6 +63,7 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
   let stamp = 0
   let editing: HistoryEdit | undefined
   let rev = 0
+  const presentation = try Semaphore.make(1)
   const historyQueue = try Queue.unbounded<HistoryChange>()
   function notifyListeners() {
     rev += 1
@@ -90,6 +92,7 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
       return () => { listeners.delete(listener) }
     },
     version: () => rev,
+    presentation,
     notify: () => sync(notifyListeners),
     effect of(tab: number): PageMachine!! {
       return (try held(tab)).machine
