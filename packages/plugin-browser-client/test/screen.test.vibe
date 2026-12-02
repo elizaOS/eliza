@@ -23,7 +23,8 @@ module native {
     failSaves: number
     saveAck?: Promise<void>
     legacySession?: boolean
-    failClearAfterSession: boolean
+    clearFailure?: "BeforeSession" | "AfterSession"
+    clearAck?: Promise<void>
     questions: string[]
     emit: (event: string, raw: unknown) => void
     beforeRead?: () => Promise<void>
@@ -37,10 +38,15 @@ module native {
     const navigations = new Map<string, string>()
     const normalTabs = new Set<string>()
     let navigation = 0
+    let boundSession: string | undefined
     const emit = (event: string, raw: unknown) => {
       for (const listener of listeners.get(event) ?? []) listener(raw as never)
     }
-    native.emit = emit
+    native.emit = (event, raw) => {
+      if (event === "tabOpened" && typeof raw === "object" && raw !== null && "session" in raw && raw.session === boundSession &&
+        "id" in raw && typeof raw.id === "string" && /^p[0-9a-f]{32}$/.test(raw.id) && "private" in raw && raw.private === false) normalTabs.add(raw.id)
+      emit(event, raw)
+    }
     const state = (session: string, id: string, fields: Record<string, unknown>) => {
       const sequence = (sequences.get(id) ?? 0) + 1
       sequences.set(id, sequence)
@@ -56,6 +62,7 @@ module native {
       async create(options: { session: string; id: string; private?: boolean }) {
         note("create", options)
         await native.beforeCreate?.()
+        boundSession = options.session
         if (options.private !== true) normalTabs.add(options.id)
         return state(options.session, options.id, { private: options.private === true })
       },
@@ -110,9 +117,11 @@ module native {
         const closed = [...normalTabs]
         normalTabs.clear()
         for (const id of closed) emit("tabClosed", { session: options.session, id })
-        native.saved = { history: [], tabs: [], cur: "" }
-        if (native.failClearAfterSession) throw Object.assign(new Error("Website data could not be cleared."), {
-          code: "BROWSER_CLEAR_INCOMPLETE", data: { closed, sessionDeleted: true },
+        const sessionDeleted = native.clearFailure !== "BeforeSession"
+        if (sessionDeleted) native.saved = { history: [], tabs: [], cur: "" }
+        if (native.clearAck !== undefined) await native.clearAck
+        if (native.clearFailure !== undefined) throw Object.assign(new Error("Website data could not be cleared."), {
+          code: "BROWSER_CLEAR_INCOMPLETE", data: { closed, sessionDeleted },
         })
         return { closed }
       },
@@ -157,7 +166,7 @@ interface Device extends Native {
 
 function deviceOf(): Device {
   return {
-    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], failReads: 0, failSaves: 0, failClearAfterSession: false, questions: [], emit: () => undefined,
+    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], failReads: 0, failSaves: 0, questions: [], emit: () => undefined,
     said: [], lowered: [], copied: [], underlays: [], drafts: [], searched: [],
     stage: { clear: true, raised: false, place, over: chrome }, asksFirst: false, restage: () => undefined, intend: () => undefined,
   }
@@ -633,19 +642,48 @@ it.live(`Keep my bookmarks and history through a restart, and clear all browsing
     try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))
     const normal = (try tabs.get()).selected
     try shown(normal, "example.net")
-    try eventually(() => device.saved.history.includes("https://example.net/"))
+    try Effect.orDie(tabs.send({ type: "uncover" }))
+    try eventually(() => presented(device)?.id === browserTabId(normal))
+    const host = try BrowserTabHost
+    const popupId = "p5f00c412ac644e9781e46f22de000006"
+    const popupUrl = "https://example.net/details"
+    const session = host.session.session
+    try sync(() => {
+      device.emit("tabOpened", { session, id: popupId, opener: browserTabId(normal), private: false })
+      device.emit("stateChanged", { session, id: popupId, sequence: 1, navigation: "79", url: popupUrl, loading: false, committed: true })
+    })
+    const popup = (try until((s) => s.selected !== normal)).selected
+    try eventually(() => device.saved.history.includes("https://example.net/") && device.saved.history.includes(popupUrl))
+    try until((s) => !s.stale && !s.writing)
+    const priorSaved = device.saved
+    const clearedNative = Promise.withResolvers<void>()
+    device.clearAck = clearedNative.promise
+    device.clearFailure = "BeforeSession"
+    try Effect.orDie(tabs.send({ type: "askErase" }))
+    try Effect.orDie(tabs.send({ type: "confirmErase" }))
+    try until((s) => s.erasing === "Running" && !s.native.includes(popup))
+    try checked(host.session.has(popupId), false)
+    clearedNative.resolve()
+    const closedOnly = try until((s) => s.erasing === "Kept")
+    try checked([closedOnly.open.includes(normal), closedOnly.open.includes(popup), closedOnly.privates, device.saved],
+      [false, false, [privateTab], priorSaved])
+    delete device.clearAck
+    device.clearFailure = "AfterSession"
+    try Effect.orDie(tabs.send({ type: "openTab", kind: "Normal" }))
+    const nextNormal = (try tabs.get()).selected
+    try shown(nextNormal, "https://example.net/again")
+    try eventually(() => device.saved.history.includes("https://example.net/again"))
     try until((s) => !s.stale && !s.writing)
     const notices = device.said.length
-    device.failClearAfterSession = true
     try Effect.orDie(tabs.send({ type: "askErase" }))
     try Effect.orDie(tabs.send({ type: "confirmErase" }))
     const partial = try until((s) => s.erasing === "Kept")
     try reached(library.changes, (s) => s.history === 0)
     const pages = try BrowserPages
     const privatePage = try (try pages.of(privateTab)).get()
-    try checked([device.saved.history, partial.open.includes(normal), partial.kept, partial.privates, privatePage.phase,
+    try checked([device.saved.history, partial.open.includes(nextNormal), partial.open.includes(popup), partial.kept, partial.privates, privatePage.phase,
       (try pages.history()).length, device.bookmarks, device.said.length - notices],
-      [[], false, [], [privateTab], "Shown", 0, ["https://example.com/"], 1])
+      [[], false, false, [], [privateTab], "Shown", 0, ["https://example.com/"], 1])
   }
   provide running(device) {
     const restarted = try until((s) => s.hydrated)
