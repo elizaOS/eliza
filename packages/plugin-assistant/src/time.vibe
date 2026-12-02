@@ -1,9 +1,13 @@
 // spec/assistant/reminders.md, "The written reminder keeps the planned clock"; spec/assistant/scheduledDossiers.md, "Only the owner's own foreground or unlock activity is admitted, once per owner day"; spec/assistant/checkin.md, "A summary is stored only after the model returns text for the reported day"; spec/assistant/reminders.md, "A delay moves a waiting reminder to that long after the request, and anything else changes nothing"; spec/assistant/timezone.md, "A phone reminder or Clock alarm uses the zone the phone reported for this turn"
 module node {
-  function offsetAt(instant: number, zone: string): number {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+  function offsetFormatter(zone: string): Intl.DateTimeFormat {
+    return new Intl.DateTimeFormat("en-US", {
       timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-    }).formatToParts(new Date(instant)).map((part) => [part.type, part.value]))
+    })
+  }
+
+  function offsetAt(instant: number, formatter: Intl.DateTimeFormat): number {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(instant)).map((part) => [part.type, part.value]))
     return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second)) - Math.floor(instant / 1000) * 1000
   }
 
@@ -17,38 +21,50 @@ module node {
     return civilDate(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000, "UTC")
   }
 
-  /** @throws {never} */
-  export function zonedInstant(date: string, time: string, zone: string): number | undefined {
+  function wallMinute(date: string, time: string): number | undefined {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
     const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)
     if (day === null || clock === null) return undefined
     const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]))
-    if (!matchesCalendarDay(wall, day[0])) return undefined
+    return matchesCalendarDay(wall, day[0]) ? wall : undefined
+  }
+
+  /** @throws {never} */
+  export function zonedInstant(date: string, time: string, zone: string): number | undefined {
+    const wall = wallMinute(date, time)
+    if (wall === undefined) return undefined
     try {
-      const guess = wall - offsetAt(wall, zone)
-      const instant = wall - offsetAt(guess, zone)
-      return instant + offsetAt(instant, zone) === wall ? instant : undefined
+      const formatter = offsetFormatter(zone)
+      const guess = wall - offsetAt(wall, formatter)
+      const instant = wall - offsetAt(guess, formatter)
+      return instant + offsetAt(instant, formatter) === wall ? instant : undefined
     } catch {
       return undefined
     }
   }
 
+  type PhoneWallTime = { readonly kind: "Unique"; readonly instant: number } | { readonly kind: "Repeated" }
+
   /** @throws {never} */
-  export function wallTimeRepeats(date: string, time: string, zone: string): boolean {
-    const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
-    const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)
-    if (day === null || clock === null) return false
-    const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]))
-    if (!matchesCalendarDay(wall, day[0])) return false
+  export function phoneWallTime(date: string, time: string, zone: string): PhoneWallTime | undefined {
+    const wall = wallMinute(date, time)
+    if (wall === undefined) return undefined
     try {
-      const instants = new Set<number>()
+      const formatter = offsetFormatter(zone)
+      const offsets = new Set<number>()
+      let selected: number | undefined
       for (let hours = -48; hours <= 48; hours += 1) {
-        const instant = wall - offsetAt(wall + hours * 3_600_000, zone)
-        if (instant + offsetAt(instant, zone) === wall) instants.add(instant)
+        const offset = offsetAt(wall + hours * 3_600_000, formatter)
+        if (offsets.has(offset)) continue
+        offsets.add(offset)
+        const candidate: number = wall - offset
+        if (candidate + offsetAt(candidate, formatter) !== wall) continue
+        if (selected !== undefined) return { kind: "Repeated" }
+        selected = candidate
       }
-      return instants.size > 1
+      return selected === undefined ? undefined : { kind: "Unique", instant: selected }
     } catch {
-      return false
+      return undefined
     }
   }
 
@@ -121,7 +137,7 @@ module node {
   /** @throws {never} */
   export function localMinutes(instant: number, zone: string): number {
     try {
-      return Math.floor((Math.floor(instant / 1000) * 1000 + offsetAt(instant, zone)) / 60_000)
+      return Math.floor((Math.floor(instant / 1000) * 1000 + offsetAt(instant, offsetFormatter(zone))) / 60_000)
     } catch {
       return Math.floor(instant / 60_000)
     }
@@ -137,4 +153,4 @@ export function minuteOf(text: string): number | undefined {
 
 export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
 
-export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, nextDate, offsetInstant, wallText, wallTimeRepeats, zonedInstant } from node
+export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, nextDate, offsetInstant, wallText, phoneWallTime, zonedInstant } from node
