@@ -3,7 +3,7 @@
   "version": "4.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "description": "Browser-safe speech routing and speech output coordination for local inference.",
+  "description": "Browser-safe speech routing and speech output coordination for local inference, and the device's voice screen: talk, dictation, reading aloud and the wake listener.",
   "license": "MIT",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -33,12 +33,23 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@elizaos/os-bridges": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
+  },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "react": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
     "vibestack": "workspace:*",
