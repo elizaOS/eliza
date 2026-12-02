@@ -1,4 +1,5 @@
 // spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/goals.md, "Story: Keep my goals and check in on them when I asked"
+import * as Deferred from "effect/Deferred"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { DeliveryEnd } from "../../gen/assistant__reminderEscalation.effect.vibe"
 import { Approvals, ApprovalsUnavailable, Calendar, DeliveryFailed, Facts, Model, ModelUnavailable, Presenter, Scheduler, SchedulerUnavailable, type ApprovalView, type AssistantTask, type CalendarEventFacts, type Presented, type TaskEdit, type TaskRow, type TaskVerb } from "../../src/host.vibe"
@@ -8,6 +9,8 @@ export interface Ports {
   readonly verbs: Array<{ readonly taskId: string; readonly verb: TaskVerb; readonly key: string }>
   readonly presented: Presented[]
   readonly presentFailures: DeliveryEnd[]
+  readonly presentGates: Array<{ readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>
+  readonly writeFailures: string[]
   readonly answers: Array<string | undefined>
   readonly prompts: string[]
   schedulerFailures: number
@@ -23,7 +26,7 @@ const statusAfter: Readonly<Record<TaskVerb["tag"], string>> = {
 }
 
 export function ports(now = Date.UTC(2026, 10, 22, 15, 0)): Ports {
-  return { tasks: new Map(), verbs: [], presented: [], presentFailures: [], answers: [], prompts: [], schedulerFailures: 0, refusals: 0, listingFails: false, now, approvals: [], events: [] }
+  return { tasks: new Map(), verbs: [], presented: [], presentFailures: [], presentGates: [], writeFailures: [], answers: [], prompts: [], schedulerFailures: 0, refusals: 0, listingFails: false, now, approvals: [], events: [] }
 }
 
 export function portsLayer(seen: Ports) {
@@ -40,8 +43,21 @@ export function portsLayer(seen: Ports) {
     apply(row)
     return { kind: "applied" } as const
   }
+  const storage = Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const store = try KeyValueStore.KeyValueStore
+    return KeyValueStore.makeStringOnly({
+      get: store.get, remove: store.remove, clear: store.clear, size: store.size, keys: store.keys,
+      set: (key, value) => effect {
+        if (seen.writeFailures[0] === key) {
+          seen.writeFailures.shift()
+          throw new KeyValueStore.KeyValueStoreError({ message: "scripted write failure", method: "set", key })
+        }
+        return try store.set(key, value)
+      },
+    })
+  }).pipe(Layer.provide(KeyValueStore.layerMemory))
   return Layer.mergeAll(
-    KeyValueStore.layerMemory,
+    storage,
     Layer.succeed(Scheduler, {
       effect create(task: AssistantTask) {
         if (seen.schedulerFailures > 0) {
@@ -83,6 +99,11 @@ export function portsLayer(seen: Ports) {
       effect present(presented: Presented) {
         const ending = seen.presentFailures.shift()
         if (ending !== undefined) throw new DeliveryFailed({ reason: "scripted outage", ending })
+        const held = seen.presentGates.shift()
+        if (held !== undefined) {
+          try Deferred.succeed(held.reached, undefined)
+          try Deferred.await(held.release)
+        }
         seen.presented.push(presented)
       },
     }),

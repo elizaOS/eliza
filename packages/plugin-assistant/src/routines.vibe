@@ -2,7 +2,7 @@
 import { createReminderPresentation, stringToUuid, type Action, type ActionResult, type IAgentRuntime, type Provider } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
 import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type Routines } from "../gen/assistant__routines.effect.vibe"
-import { Facts, Scheduler, onAgent, parametersOf, presentOnce, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
+import { Facts, Scheduler, onAgent, parametersOf, presentOnce, presentWithReceipt, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { noteOwnerAnswer, routineNudgeMinutes } from "./escalation.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, unchangedReceipt } from "./replies.vibe"
 import { OccurrenceAnswer, RoutineCreate, RoutineRequest, RoutineUpdate } from "./requests.schema.vibe"
@@ -244,18 +244,29 @@ export effect function deliverRoutine(task: TaskRow) {
     }
     return { kind: "undeliverable", error: "The routine is muted" } satisfies DeliveryAnswer
   }
-  const answer = try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: undefined, presentation })
-  if (answer.kind === "delivered") {
-    if (lastShown?.taskId !== task.taskId || lastShown.occurrence !== state.occurrences || lastShown.snoozes !== state.snoozes) {
-      try keepRoutine({ ...record, shownTask: { taskId: task.taskId, occurrence: state.occurrences, snoozes: state.snoozes } })
+  const receipt = try presentWithReceipt({ taskId: task.taskId, kind: task.kind, roomId: undefined, presentation })
+  if (receipt.confirmed) {
+    const recorded = try Effect.exit(recordRoutinePresentation(routineId, task.taskId, state))
+    if (recorded._tag === "Failure") {
+      try annotateLogs(logWarning("a delivered routine occurrence could not be recorded as shown"), { routineId, taskId: task.taskId })
+    } else if (recorded.value !== undefined) {
+      const shown = recorded.value
+      try Effect.exit(scheduleRoutineNudges(routineId, title, shown.occurrences, shown.snoozes))
     }
-    const shown = stepRoutine(routineId, { type: "showOccurrence" }) catch effect (failure) => {
-      try annotateLogs(logWarning("a delivered routine occurrence was not counted shown, so its answer will be refused"), { routineId, failure: failure._tag })
-      return undefined
-    }
-    if (shown !== undefined) scheduleRoutineNudges(routineId, title, shown.occurrences, shown.snoozes) catch () => undefined
   }
-  return answer
+  return receipt.answer
+}
+
+effect function recordRoutinePresentation(routineId: string, taskId: string, occurrence: Routines) {
+  const latest = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
+  const sameOccurrence = (current: Routines) => current.definition === "DefinitionActive" && !current.muted &&
+    current.occurrence === occurrence.occurrence && current.occurrences === occurrence.occurrences && current.snoozes === occurrence.snoozes
+  if (latest === undefined || !taskIdsOf(latest).includes(taskId) || !sameOccurrence(try routineState(routineId))) return undefined
+  const lastShown = latest.shownTask
+  if (lastShown?.taskId !== taskId || lastShown.occurrence !== occurrence.occurrences || lastShown.snoozes !== occurrence.snoozes) {
+    try keepRoutine({ ...latest, shownTask: { taskId, occurrence: occurrence.occurrences, snoozes: occurrence.snoozes } })
+  }
+  return try stepRoutine(routineId, { type: "showOccurrence" }, sameOccurrence)
 }
 
 effect function scheduleRoutineNudges(routineId: string, title: string, occurrence: number, snoozes: number) {
