@@ -930,8 +930,10 @@ const retire = (worker: Worker) => {
   signal(worker.child, "SIGKILL");
 };
 /**
- * Workers that wait for a job once the jobs stop coming, as between the checks of `watch`, each holding Quint's code and
- * heap, some 200 MB: the most recently used of them stay, and any other ends once it has waited `IDLE_GRACE`.
+ * Workers that wait for a job once the jobs stop coming, as while a check's later stages run, each holding Quint's code
+ * and heap, some 200 MB: the most recently used of them stay, and any other ends once it has waited `IDLE_GRACE`. None
+ * outlives the process of its check: `watch` runs each round's check in a process of its own, which a change to the
+ * spec stops, so each round starts its workers again, at some 0.3 s of CPU each.
  */
 const KEPT_IDLE = 2;
 const IDLE_GRACE = 10_000;

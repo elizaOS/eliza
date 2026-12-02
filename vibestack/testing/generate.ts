@@ -111,7 +111,12 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   const manifestFile = path.join(out, "manifest.json");
   const glob = (pattern: string) => fs.globSync(pattern, { cwd: root }).map(posix).filter((file) => !isFixture(file)).sort();
   const sources = glob("src/**/*.{schema,contract}.{ts,vibe}");
-  if (!sources.length) {
+  // The Schemas a generated Effect adapter exports for its spec's types (gen/vibe.ts), read off the line that lists them.
+  const adapters = glob("gen/*.effect.vibe").flatMap((file) => {
+    const listed = fs.readFileSync(path.join(root, file), "utf8").match(/^export const Schemas = \{ (.+) \}$/m);
+    return listed ? [{ file, schemas: listed[1].split(", ").map((entry) => entry.slice(0, entry.indexOf(":"))) }] : [];
+  });
+  if (!sources.length && !adapters.length) {
     const result: Generated = { written: [], unchanged: [], removed: [], skipped: [] };
     if (fs.existsSync(out)) {
       for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {
@@ -212,6 +217,11 @@ export async function generateTests(packageDir: string): Promise<Generated> {
       }
     }
   }
+
+  for (const { file, schemas } of adapters) emit(`${file.replace(/\.vibe$/, "")}.test.ts`, file, fileDigest(path.join(root, file)).slice(0, 16), schemas.length * 2, (from) => [
+    `import { describe } from "vitest";`, importingTesting(from, "{ schemaTests }"), importing(from, "{ Schemas }", path.join(root, file)), "",
+    `describe(${JSON.stringify(file)}, () => {`, ...schemas.map((name) => `  schemaTests(${JSON.stringify(name)}, Schemas[${JSON.stringify(name)}]);`), "});",
+  ]);
 
   if (fs.existsSync(out)) for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {
     if (files.has(file)) continue;

@@ -3,6 +3,7 @@
 import { execFile, spawn } from "node:child_process";
 import path from "node:path";
 import { controlDir, ensureDir, type Worktree } from "./machine.ts";
+import type { StayOn } from "./wire.ts";
 
 export interface SshTarget {
   readonly host: string;
@@ -31,8 +32,10 @@ export interface Provider {
   acquire(want: BoxWant): Promise<Box>;
   /** Called when a connection to a previously acquired box fails. */
   recover(want: BoxWant, failed: Box): Promise<Box>;
-  /** Called at run start; providers that auto-stop extend their timer. */
+  /** Called at run start and while a run lasts; providers that auto-stop extend their timer. */
   keepAlive(box: Box, want: BoxWant): Promise<void>;
+  /** How a box keeps itself on while it has work; null when this provider's boxes never stop. */
+  stayOn(): StayOn | null;
   list(): Promise<BoxStatus[]>;
   stop(name: string): Promise<void>;
   destroy(name: string): Promise<void>;

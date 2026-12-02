@@ -2,6 +2,7 @@
 // The shell around `notify`: one chat message per person. It touches the outside world, so test/notify.test.vibe
 // tests it; no proof. Duplicates are already ruled out by "Nothing is sent twice".
 import { type Note, Machine, Rejected } from "../gen/tracker.effect.vibe"
+import { signedIn } from "./sign-in.auth.vibe"
 
 export interface Message { to: string; handle: string; text: string }
 
@@ -40,7 +41,7 @@ const retries = { times: 2, schedule: Schedule.spaced("1 second") }
 export effect function pass(handles: Record<string, string>): Message[]!Rejected!(Machine | Chat) {
   const tracker = try Machine
   const chat = try Chat
-  const { out } = try tracker.send({ type: "notify" }, "notifier")
+  const { out } = try tracker.send({ type: "notify" }, signedIn("notifier"))
   const undelivered: Message[] = []
   for (const m of messages(out, handles)) {
     const took = (retry(chat.post(m.handle, m.text), retries) |> as(%, true)) catch (e) => match (e) { when Undelivered: false; }

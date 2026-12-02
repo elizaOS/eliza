@@ -10,7 +10,9 @@ import { SENDER } from "./classify.ts";
 export function reactHook(name: string, source: string, text: string): string | undefined {
   const step = text.match(new RegExp(`^export function step\\(current: .+?, event: Event(, ${SENDER}: .+?)?\\): `, "m"));
   if (!step) return undefined;
+  // Asking whether a sender could send an event names the sender; sending it takes one the host's sign-in made.
   const by = step[1] ? `, ${SENDER}: By` : "";
+  const signed = step[1] ? `, ${SENDER}: Signed` : "";
   const passed = step[1] ? `, ${SENDER}` : "";
   return [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
@@ -20,7 +22,7 @@ export function reactHook(name: string, source: string, text: string): string | 
     `import { type Event, type Rejected, Machine, enabled, step } from "./${name}.effect.vibe";`,
     ``,
     `type State = Parameters<typeof enabled>[0];`,
-    ...(step[1] ? [`type By = Parameters<typeof enabled>[2];`] : []),
+    ...(step[1] ? [`type By = Parameters<typeof enabled>[2];`, `type Signed = Parameters<Machine["Service"]["send"]>[1];`] : []),
     `type Sent = ReturnType<typeof step>;`,
     ``,
     `type Snapshot<E> = { readonly state: State | undefined; readonly cause?: Cause.Cause<E> };`,
@@ -31,13 +33,13 @@ export function reactHook(name: string, source: string, text: string): string | 
     `  readonly state: Selected;`,
     `  readonly cause: Cause.Cause<E> | undefined;`,
     `  readonly can: (event: Event${by}) => boolean;`,
-    `  readonly send: (event: Event${by}) => Promise<Exit.Exit<Sent, Rejected | E>>;`,
+    `  readonly send: (event: Event${signed}) => Promise<Exit.Exit<Sent, Rejected | E>>;`,
     `};`,
     `type Store<E> = {`,
     `  readonly get: () => Snapshot<E>;`,
     `  readonly subscribe: (notify: () => void) => () => void;`,
     `  readonly can: (event: Event${by}) => boolean;`,
-    `  readonly send: (event: Event${by}) => Promise<Exit.Exit<Sent, Rejected | E>>;`,
+    `  readonly send: (event: Event${signed}) => Promise<Exit.Exit<Sent, Rejected | E>>;`,
     `};`,
     `const stores = new WeakMap<object, unknown>();`,
     `const activeStops = new Set<() => void>();`,
@@ -94,7 +96,7 @@ export function reactHook(name: string, source: string, text: string): string | 
     `      };`,
     `    },`,
     `    can: (event: Event${by}) => seen.state !== undefined && enabled(seen.state, event${passed}),`,
-    `    send: (event: Event${by}) => runtime.runPromiseExit(Machine.use((machine) => machine.send(event${passed}))),`,
+    `    send: (event: Event${signed}) => runtime.runPromiseExit(Machine.use((machine) => machine.send(event${passed}))),`,
     `  };`,
     `  stores.set(runtime, store);`,
     `  return store;`,

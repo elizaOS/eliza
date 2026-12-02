@@ -1199,7 +1199,7 @@ export const STACK_IMPORT_PATTERNS = [
 ]
 
 const CITATION_RE = 'spec\\/\\S+\\.md, "(?:[^"]|"(?=[^\\s"\';),`])[^"]*")+"'
-const SUPPRESSIBLE_RE = String.raw`(?!code\/|barrel\/|no-console\b)[\w@/-]+`
+const SUPPRESSIBLE_RE = String.raw`(?!code\/|barrel\/|machine\/|no-console\b)[\w@/-]+`
 const CITED_RE = new RegExp(String.raw`^\s*${CITATION_RE}(?:; ${CITATION_RE})*\s*$`)
 const SUPPRESSION_RE = new RegExp(String.raw`^ eslint-disable(?:-next-line|-line)? ${SUPPRESSIBLE_RE}(?:, ${SUPPRESSIBLE_RE})* -- \S`)
 const ALLOWED_INLINE_CONFIGS = [SUPPRESSION_RE, /^ eslint-enable\b/]
@@ -1221,7 +1221,7 @@ function createGuardedParser(parser: EslintParser): EslintParser {
         ANY_INLINE_CONFIG_RE.test(comment.value) && !ALLOWED_INLINE_CONFIGS.some((form) => form.test(comment.value)))
       if (loose) {
         throw Object.assign(
-          new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/* or no-console, and "eslint-enable" (${WRITING_REF}).`),
+          new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/*, machine/* or no-console, and "eslint-enable" (${WRITING_REF}).`),
           { lineNumber: loose.loc.start.line, column: loose.loc.start.column + 1 },
         )
       }
@@ -1308,6 +1308,112 @@ function createCodePlugin(root: string) {
     },
   }
   return { rules: { comments: commentsRule, effects: effectsRule } }
+}
+
+const MACHINE_RUNTIME = "vibestack/machine"
+const MACHINE_REF = 'SPEC.md, "Proofs, receipts and senders"'
+const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender"])
+const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
+const REQUEST_NAMES = /^(?:req|request|body|payload|params|query|headers|form|input)$/i
+const REQUEST_READS = new Set(["json", "formData", "text"])
+
+/**
+ * What only the types cannot hold `vibestack/machine` to. A proof is made by generated code alone, and a sender by a
+ * module named `*.auth.*` alone; neither a proof, a receipt nor a sender is asserted with `as`; and `parseSender`,
+ * which reads the sender a stored log recorded, is never given what a request carried.
+ */
+function createMachinePlugin() {
+  const imported = (node: any, name: string) => node.source?.value === MACHINE_RUNTIME
+    && (node.specifiers ?? []).find((specifier: any) => specifier.type === "ImportSpecifier" && specifier.imported?.name === name)
+  const namespaces = (node: any): string[] => node.source?.value === MACHINE_RUNTIME
+    ? (node.specifiers ?? []).filter((specifier: any) => specifier.type === "ImportNamespaceSpecifier").map((specifier: any) => specifier.local.name as string)
+    : []
+  const within = (node: any, visit: (inner: any) => boolean): boolean => {
+    if (!node || typeof node.type !== "string") return false
+    if (visit(node)) return true
+    return Object.entries(node).some(([key, value]) => key !== "parent" && (Array.isArray(value) ? value.some((item) => within(item, visit)) : within(value, visit)))
+  }
+  const only = (what: string, where: (file: string) => boolean, message: string) => ({
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      if (where(toPosix(context.filename))) return {}
+      const spaces = new Set<string>()
+      return {
+        ImportDeclaration(node: any) {
+          const named = imported(node, what)
+          if (named) context.report({ node: named, message })
+          for (const name of namespaces(node)) spaces.add(name)
+        },
+        ExportNamedDeclaration(node: any) {
+          if (node.source?.value !== MACHINE_RUNTIME) return
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ExportSpecifier" && specifier.local?.name === what) context.report({ node: specifier, message })
+        },
+        ExportAllDeclaration(node: any) {
+          if (node.source?.value === MACHINE_RUNTIME) context.report({ node, message })
+        },
+        VariableDeclarator(node: any) {
+          if (node.init?.type !== "Identifier" || !spaces.has(node.init.name) || node.id?.type !== "ObjectPattern") return
+          for (const prop of node.id.properties ?? []) {
+            const key = prop.type === "Property" ? (prop.computed ? (prop.key?.type === "Literal" ? String(prop.key.value) : undefined) : prop.key?.name) : undefined
+            if (key === what) context.report({ node: prop, message })
+          }
+        },
+        MemberExpression(node: any) {
+          if (node.object?.type === "Identifier" && spaces.has(node.object.name) && memberPropName(node) === what) context.report({ node, message })
+        },
+      }
+    },
+  })
+  const proofsRule = only("prove", (file) => /(?:^|\/)gen\//.test(file), `Only generated code makes a proof: send or apply returns one for the event it accepted (${MACHINE_REF}).`)
+  const sendersRule = only("authenticated", (file) => /\.auth\.[cm]?[jt]sx?$|\.auth\.vibex?$/.test(file), `Only the host's sign-in makes a sender: call authenticated in a module named *.auth.ts or *.auth.vibe (${MACHINE_REF}).`)
+  const castsRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const brands = new Set<string>()
+      const spaces = new Set<string>()
+      const branded = (type: any) => within(type, (inner) =>
+        (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && brands.has(inner.typeName.name))
+        || (inner.type === "TSQualifiedName" && inner.left?.type === "Identifier" && spaces.has(inner.left.name) && BRANDS.has(inner.right?.name)))
+      const refuse = (node: any) => {
+        if (branded(node.typeAnnotation)) context.report({ node, message: `A proof, a receipt or a sender is never asserted with \`as\`: each comes from the one function that makes it (${MACHINE_REF}).` })
+      }
+      return {
+        ImportDeclaration(node: any) {
+          if (node.source?.value !== MACHINE_RUNTIME) return
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && BRANDS.has(specifier.imported?.name)) brands.add(specifier.local.name)
+          for (const name of namespaces(node)) spaces.add(name)
+        },
+        TSAsExpression: refuse,
+        TSTypeAssertion: refuse,
+      }
+    },
+  }
+  const requestsRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const fromRequest = (node: any, depth: number): boolean => within(node, (inner) => {
+        if (inner.type === "CallExpression" && inner.callee?.type === "MemberExpression" && REQUEST_READS.has(memberPropName(inner.callee) ?? "")) return true
+        if (inner.type !== "Identifier") return false
+        const parent = inner.parent
+        if (parent?.type === "MemberExpression" && parent.property === inner && !parent.computed) return false
+        if (parent?.type === "Property" && parent.key === inner && !parent.computed && !parent.shorthand) return false
+        if (REQUEST_NAMES.test(inner.name)) return true
+        if (depth === 0) return false
+        let scope = context.sourceCode.getScope(inner)
+        while (scope && !scope.set.has(inner.name)) scope = scope.upper
+        const definition = scope?.set.get(inner.name)?.defs[0]?.node
+        return definition?.type === "VariableDeclarator" && Boolean(definition.init) && fromRequest(definition.init, depth - 1)
+      })
+      return {
+        CallExpression(node: any) {
+          const callee = node.callee?.type === "Identifier" ? node.callee.name : node.callee?.type === "MemberExpression" ? memberPropName(node.callee) : undefined
+          if (!callee || !SENDER_PARSERS.has(callee) || !node.arguments.some((argument: any) => fromRequest(argument, 2))) return
+          context.report({ node, message: `${callee} reads the sender a stored log recorded, never one a request carried: who sent an event comes from the host's sign-in (${MACHINE_REF}).` })
+        },
+      }
+    },
+  }
+  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule } }
 }
 
 function asConfigArray(value: unknown): FlatConfig[] {
@@ -1502,6 +1608,12 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
       },
     })
   }
+
+  entries.push({
+    files: [...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])],
+    plugins: { machine: createMachinePlugin() },
+    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error" },
+  })
 
   if (own.length) {
     const codePlugin = createCodePlugin(root)
