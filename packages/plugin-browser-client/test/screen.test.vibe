@@ -10,7 +10,7 @@ import {
 } from "../src/screen/index.vibe"
 
 module native {
-  import type { BrowserSavedState } from "@elizaos/os-bridges"
+  import type { BrowserSavedState, BrowserTabState } from "@elizaos/os-bridges"
   import type { DeviceTabHost } from "../src/screen/index.vibe"
   type Listener = (raw: never) => void
   export type Asked = { readonly method: string; readonly options: unknown }
@@ -31,6 +31,8 @@ module native {
     emit: (event: string, raw: unknown) => void
     beforeRead?: () => Promise<void>
     beforeCreate?: () => Promise<void>
+    beforeNavigate?: (report: (previous: Omit<BrowserTabState, "sequence">) => void) => void
+    replyAfterTerminal?: boolean
   }
 
   /** @throws {never} */
@@ -64,13 +66,15 @@ module native {
       },
       async navigate(options: { session: string; id: string; url: string }) {
         note("navigate", options)
+        native.beforeNavigate?.((previous) => emit("stateChanged", state(previous.session, previous.id, previous)))
         navigation += 1
         const nav = String(navigation)
         navigations.set(options.id, nav)
         const loading = state(options.session, options.id, { navigation: nav, url: options.url, loading: true })
-        void Promise.resolve()
+        const terminal = Promise.resolve()
           .then(() => emit("stateChanged", loading))
           .then(() => emit("stateChanged", state(options.session, options.id, { navigation: nav, url: options.url, loading: false, committed: true, title: "Example" })))
+        if (native.replyAfterTerminal) await terminal
         return loading
       },
       async command(options: { session: string; id: string }) { note("command", options); return echo(options) },
@@ -565,7 +569,7 @@ it.live(`Open a native pop-up under its opener and close one that cannot fit (sp
   }
 }, 30_000)
 
-it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
+it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
   const device = deviceOf()
   provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
     const first = (try until((s) => s.hydrated)).selected
@@ -631,6 +635,16 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
     device.pageContextUrl = "https://example.org/other"
     const mismatchedReply = try pageInFront(true, true)
     try checked([replacedReply?.page.url, hiddenReply?.page.url, mismatchedReply?.page.url], [undefined, undefined, undefined])
+
+    const previous = Option.getOrThrow(Option.fromUndefinedOr(host.session.pageBinding(id)))
+    device.replyAfterTerminal = true
+    device.beforeNavigate = (report) => report({
+      session: host.session.session, id, navigation: previous.navigation, url: previous.url, loading: false, committed: true,
+    })
+    const nextLoad = (try pageOf(first)).load + 1
+    try checked(try submitTyped(first, "http://next.example.invalid/"), true)
+    const loaded = try reached((try (try BrowserPages).of(first)).changes, (page) => page.phase === "Shown" && page.load >= nextLoad)
+    try checked([loaded.load, loaded.secure, host.session.pageBinding(id)?.url], [nextLoad, false, "http://next.example.invalid/"])
   }
 }, 30_000)
 
