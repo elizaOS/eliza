@@ -425,10 +425,16 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await arrived(slack.post("UBOB", "DBOB", "still there?"))
       await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "waits while signed out" })
       assert.deepEqual([(await shown()).length, (await draftNotice()).length], [1, 1])
-      slack.failNext("conversations.history", ["token_expired", "token_revoked"])
-      assert.equal(await refused(agent.history("T1", "DBOB")), "token_revoked")
-      assert.deepEqual((await unread()).map((notice) => notice.groupKey), ["slack:T1:account"])
-      assert.deepEqual([(await run(agent.accounts())).accounts, host.notices.at(-1)?.data], [[], { accountId: "T1", code: "token_revoked" }])
+      const parked = slack.holdNextReplyOf("slack/events/read")
+      try {
+        await parked.started
+        slack.failNext("conversations.history", ["token_expired", "token_revoked"])
+        assert.equal(await refused(agent.history("T1", "DBOB")), "token_revoked")
+        assert.deepEqual((await unread()).map((notice) => notice.groupKey), ["slack:T1:account"])
+        assert.deepEqual([(await run(agent.accounts())).accounts, host.notices.at(-1)?.data], [[], { accountId: "T1", code: "token_revoked" }])
+      } finally {
+        parked.finish()
+      }
       await signIn()
 
       const unsent = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "never sent" }))?.values?.slackDraft)
