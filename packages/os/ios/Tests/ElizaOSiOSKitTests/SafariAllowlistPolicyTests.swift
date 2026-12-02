@@ -81,4 +81,29 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         XCTAssertFalse(policy.host("", isWithin: "amazon.com"))
         XCTAssertFalse(policy.host("amazon.com", isWithin: ""))
     }
+
+    func testExtensionPolicyRequiresSharedDirectoryAndHonorsStoredAuthority() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: directory) }
+        let url = directory.appendingPathComponent(SafariExtensionAccess.policyFile)
+
+        XCTAssertNil(SafariExtensionAccess.loadPolicy(in: nil))
+        XCTAssertEqual(SafariExtensionAccess.loadPolicy(in: directory), SafariAllowlistPolicy())
+
+        let policy = SafariAllowlistPolicy(passiveCaptureEnabled: false, blockedDomains: ["blocked.test"])
+        try JSONEncoder().encode(policy).write(to: url, options: .atomic)
+        XCTAssertEqual(SafariExtensionAccess.loadPolicy(in: directory), policy)
+
+        try Data("incomplete".utf8).write(to: url, options: .atomic)
+        XCTAssertNil(SafariExtensionAccess.loadPolicy(in: directory))
+
+        try files.removeItem(at: url)
+        try files.createDirectory(at: url, withIntermediateDirectories: false)
+        XCTAssertNil(SafariExtensionAccess.loadPolicy(in: directory))
+
+        try files.removeItem(at: url)
+        try files.createSymbolicLink(at: url, withDestinationURL: directory.appendingPathComponent("missing"))
+        XCTAssertNil(SafariExtensionAccess.loadPolicy(in: directory))
+    }
 }

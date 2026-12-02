@@ -4,12 +4,11 @@ import SafariServices
 import ElizaMemoryGraphCore
 
 public enum SafariBridgeStore {
-    private static let policyFile = "safari_policy.json"
     private static let activeTabFile = "safari_active_tab.json"
     private static let actionQueueFile = "safari_action_queue.json"
 
     public static func loadPolicy() -> SafariAllowlistPolicy {
-        let url = AppGroupContainer.safariBridgeDirectoryURL.appendingPathComponent(policyFile)
+        let url = AppGroupContainer.safariBridgeDirectoryURL.appendingPathComponent(SafariExtensionAccess.policyFile)
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(SafariAllowlistPolicy.self, from: data) else {
             return SafariAllowlistPolicy()
@@ -18,7 +17,7 @@ public enum SafariBridgeStore {
     }
 
     public static func savePolicy(_ policy: SafariAllowlistPolicy) {
-        let url = AppGroupContainer.safariBridgeDirectoryURL.appendingPathComponent(policyFile)
+        let url = AppGroupContainer.safariBridgeDirectoryURL.appendingPathComponent(SafariExtensionAccess.policyFile)
         if let data = try? JSONEncoder().encode(policy) {
             try? data.write(to: url, options: .atomic)
         }
@@ -91,11 +90,22 @@ public enum SafariBridgeStore {
 
 public enum SafariNativeMessageRouter {
     public static func handle(payload: [String: Any]) async -> [String: Any] {
+        await handle(payload: payload, policy: SafariBridgeStore.loadPolicy())
+    }
+
+    static func handleExtension(payload: [String: Any]) async -> [String: Any] {
+        let bridgeDirectory = AppGroupContainer.entitledRootURL.map { AppGroupContainer.safariBridgeDirectoryURL(in: $0) }
+        guard let policy = SafariExtensionAccess.loadPolicy(in: bridgeDirectory) else {
+            return ["ok": false, "error": "Shared Safari policy is unavailable", "overlayPillEnabled": false]
+        }
+        return await handle(payload: payload, policy: policy)
+    }
+
+    private static func handle(payload: [String: Any], policy: SafariAllowlistPolicy) async -> [String: Any] {
         let type = (payload["type"] as? String) ?? ""
 
         switch type {
         case "get_status":
-            let policy = SafariBridgeStore.loadPolicy()
             if let pageCapture = payload["pageCapture"] {
                 guard let request = pageCapture as? [String: String],
                       let pageDomain = request["domain"],
@@ -141,10 +151,10 @@ public enum SafariNativeMessageRouter {
             ]
 
         case "capture_page":
-            return await capturePage(payload: payload)
+            return await capturePage(payload: payload, policy: policy)
 
         case "ask_page", "bs_check_page":
-            return await analyzePage(payload: payload, isBSCheck: type == "bs_check_page")
+            return await analyzePage(payload: payload, policy: policy, isBSCheck: type == "bs_check_page")
 
         case "search_memory":
             let query = (payload["query"] as? String) ?? ""
@@ -172,7 +182,6 @@ public enum SafariNativeMessageRouter {
 
         case "get_pending_actions":
             let host = (payload["domain"] as? String) ?? ""
-            let policy = SafariBridgeStore.loadPolicy()
             let approved = SafariBridgeStore.loadPendingActions().filter { action in
                 action.approvedByOwner
                     && policy.isAllowed(host)
@@ -205,11 +214,14 @@ public enum SafariNativeMessageRouter {
     }
 
     public static func capturePage(payload: [String: Any]) async -> [String: Any] {
+        await capturePage(payload: payload, policy: SafariBridgeStore.loadPolicy())
+    }
+
+    private static func capturePage(payload: [String: Any], policy: SafariAllowlistPolicy) async -> [String: Any] {
         guard let urlString = payload["url"] as? String, !urlString.isEmpty else {
             return ["ok": false, "error": "Missing url"]
         }
         let host = URL(string: urlString)?.host ?? ""
-        let policy = SafariBridgeStore.loadPolicy()
         let purpose: SafariCapturePurpose = (payload["passive"] as? Bool) == true ? .passive : .manual
         if let refusal = policy.captureRefusal(host, purpose: purpose) {
             return ["ok": false, "skipped": true, "reason": refusal]
@@ -271,10 +283,10 @@ public enum SafariNativeMessageRouter {
         ]
     }
 
-    private static func analyzePage(payload: [String: Any], isBSCheck: Bool) async -> [String: Any] {
+    private static func analyzePage(payload: [String: Any], policy: SafariAllowlistPolicy, isBSCheck: Bool) async -> [String: Any] {
         let url = (payload["url"] as? String) ?? ""
         let host = URL(string: url)?.host ?? ""
-        if let refusal = SafariBridgeStore.loadPolicy().captureRefusal(host, purpose: .manual) {
+        if let refusal = policy.captureRefusal(host, purpose: .manual) {
             return ["ok": false, "error": refusal]
         }
         let title = (payload["title"] as? String) ?? "Safari Page"
@@ -341,7 +353,7 @@ open class ElizaSafariWebExtensionHandlerBase: NSObject, NSExtensionRequestHandl
         let payload = (rawMessage as? [String: Any]) ?? [:]
 
         Task {
-            let reply = await SafariNativeMessageRouter.handle(payload: payload)
+            let reply = await SafariNativeMessageRouter.handleExtension(payload: payload)
             let response = NSExtensionItem()
             if #available(iOS 15.0, *) {
                 response.userInfo = [SFExtensionMessageKey: reply]
