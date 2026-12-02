@@ -959,6 +959,16 @@ it.effect('A check-in stores a summary only when the model wrote one for today (
     const stored = try runCheckin("morning")
     const kept = try checkinReport("2026-11-22", "morning")
     try equal([wrongDay.stored, wrongDay.result, wrongYear.stored, wrongYear.result, wrongShort.stored, wrongShort.result, wrongDayFirst.stored, wrongDayFirst.result, stored.stored, kept?.summary], [false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", true, "Good morning. No open to-dos today, November 22."])
+
+    seen.now = Date.UTC(2026, 10, 23, 5, 30)
+    try stateOwnerZone("America/Los_Angeles")
+    const rightLocal = "Summary for 22 Nov., 2026: nothing new."
+    seen.answers.push(rightLocal, "Summary for Nov. 23, 2026: nothing new.", "Summary for 22 Nov., 2025: nothing new.")
+    const localDay = try runCheckin("night")
+    const utcDay = try runCheckin("night")
+    const commaYear = try runCheckin("night")
+    const localReport = try checkinReport("2026-11-22", "night")
+    try equal([localDay.date, localDay.stored, utcDay.result, commaYear.result, localReport?.summary], ["2026-11-22", true, "WrongDaySummary", "WrongDaySummary", rightLocal])
   }
 })
 
