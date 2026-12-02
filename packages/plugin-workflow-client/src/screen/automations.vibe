@@ -1,0 +1,543 @@
+// spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Act on an automation"; spec/workflow/screen/automations.md, "Story: Create or edit an automation on a schedule"; spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Model from "../../gen/workflow__screen__automations.effect.vibe"
+import type { Change, Effect as Out, Event, Fired, Kind, Status } from "../../gen/workflow__screen__automations.effect.vibe"
+import * as Listing from "../../gen/workflow__screen__list.effect.vibe"
+import { canFile } from "../../gen/workflow__screen__request.effect.vibe"
+import { daily, same, type Preset, type When } from "../../gen/workflow__screen__schedule.effect.vibe"
+import { WorkflowHttpError } from "../client/workflow-client.vibe"
+import { WorkflowsScreenHost } from "./host.vibe"
+import { type WorkflowsJob, answerJob, declinedStatus } from "./jobs.vibe"
+import { type WorkflowRow, WorkflowRows } from "./list.vibe"
+import { type Prompt, type PromptTiming, TaskReply, TriggerReply, agentAsk, localTimeZone, readAgentFailure, readPromptRuns, readPrompts } from "./routes.vibe"
+import { shelf } from "./shelf.vibe"
+
+type EditSource =
+  | { readonly kind: "New" }
+  | { readonly kind: "Existing"; readonly prompt: Prompt; readonly baseline: When }
+
+interface EditorWords {
+  readonly owner: number
+  readonly row: number
+  readonly title: string
+  readonly text: string
+  readonly zone: string
+  readonly source: EditSource
+}
+
+interface ObservedPrompt {
+  readonly owner: number
+  readonly row: number
+  readonly ticket: number
+  readonly prompt: Prompt
+}
+
+interface PromptPowerReview {
+  readonly owner: number
+  readonly row: number
+  readonly id: string
+  readonly revision: number
+  readonly name: string
+  readonly enabled: boolean
+}
+
+export type TaskFailureReason =
+  | "InsufficientCredits"
+  | "CredentialInvalid"
+  | "LimitReached"
+  | "ModelUnavailable"
+  | "InvalidSummary"
+  | "DispatchFailed"
+
+interface ObservedTaskFailure {
+  readonly owner: number
+  readonly row: number
+  readonly ticket: number
+  readonly reason: TaskFailureReason
+}
+
+const empty: EditorWords = { owner: 0, row: 0, title: "", text: "", zone: "UTC", source: { kind: "New" } }
+
+export interface AutomationWordsSnapshot {
+  readonly editor: EditorWords
+  readonly observed?: ObservedPrompt
+  readonly power?: PromptPowerReview
+  readonly taskFailure?: ObservedTaskFailure
+}
+
+export service AutomationWords {
+  view(): EditorWords!!
+  hold(words: EditorWords): void!!
+  current(owner: number, row: number, ticket: number): (Prompt | undefined)!!
+  remember(shown: ObservedPrompt): void!!
+  rememberTaskFailure(failure: ObservedTaskFailure | undefined): void!!
+  powerReview(): (PromptPowerReview | undefined)!!
+  keepPowerReview(review: PromptPowerReview): void!!
+  snapshot(this: void): AutomationWordsSnapshot
+  subscribe(this: void, listener: () => void): () => void
+}
+
+export const automationWords = Layer.sync(AutomationWords, () => {
+  const kept = shelf<AutomationWordsSnapshot>({ editor: empty })
+  return {
+    view: () => sync(() => kept.snapshot().editor),
+    hold: (editor: EditorWords) => sync(() => { kept.update((cur) => ({ ...cur, editor })) }),
+    current: (owner: number, row: number, ticket: number) => sync(() => {
+      const observed = kept.snapshot().observed
+      return observed?.owner === owner && observed.row === row && observed.ticket === ticket ? observed.prompt : undefined
+    }),
+    remember: (observed: ObservedPrompt) => sync(() => { kept.update((cur) => ({ ...cur, observed })) }),
+    rememberTaskFailure: (taskFailure: ObservedTaskFailure | undefined) => sync(() => {
+      kept.update((cur) => taskFailure === undefined ? { editor: cur.editor, ...(cur.observed === undefined ? {} : { observed: cur.observed }), ...(cur.power === undefined ? {} : { power: cur.power }) } : { ...cur, taskFailure })
+    }),
+    powerReview: () => sync(() => kept.snapshot().power),
+    keepPowerReview: (power: PromptPowerReview) => sync(() => { kept.update((cur) => ({ ...cur, power })) }),
+    snapshot: kept.snapshot,
+    subscribe: kept.subscribe,
+  }
+})
+
+function taskFailureReason(log: string | undefined, cloudFailure: string | undefined): TaskFailureReason {
+  if (log !== undefined && log.includes("NoModel")) {
+    switch (cloudFailure) {
+      case "insufficient_credits": return "InsufficientCredits"
+      case "credential_invalid": return "CredentialInvalid"
+      case "limit_reached":
+      case "rate_limited": return "LimitReached"
+      default: return "ModelUnavailable"
+    }
+  }
+  if (log !== undefined && ["BlankSummary", "GenerationRefused", "WrongDaySummary", "cannot be presented"].some((word) => log.includes(word))) {
+    return "InvalidSummary"
+  }
+  return "DispatchFailed"
+}
+schema RemovedReply { readonly ok: true }
+schema TriggerExecution { readonly ok: boolean; readonly result: { readonly status: string } }
+schema TaskFire { readonly fire: { readonly kind: string } }
+
+const sourceKind = (row: WorkflowRow): Kind => row.kind === "Prompt" ? "PromptTask" : row.kind === "Reminder" ? "ReminderTask" : "WorkflowTask"
+const post = (path: string, body: unknown) => HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(path), body)
+const put = (path: string, body: unknown) => HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.put(path), body)
+const promptPath = (id: string) => `/api/triggers/${encodeURIComponent(id)}`
+const taskPath = (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}`
+
+function taskStatus(raw: string): Status {
+  switch (raw) {
+    case "completed": return "Completed"
+    case "dismissed": return "Dismissed"
+    case "skipped": return "Skipped"
+    case "expired": return "Expired"
+    case "failed": return "Failed"
+    default: return "Scheduled"
+  }
+}
+
+function fired(raw: string): Fired {
+  switch (raw) {
+    case "fired": return "Dispatched"
+    case "dispatch_deferred": return "Deferred"
+    case "skipped": return "SkippedRun"
+    case "raced": return "Raced"
+    default: return "DispatchFailed"
+  }
+}
+
+const verbOf: Partial<Record<Change, string>> = {
+  Snooze: "snooze", Complete: "complete", Dismiss: "dismiss", Skip: "skip", Reopen: "reopen",
+}
+
+export function rowOffers(row: WorkflowRow, wanted: Change): boolean {
+  if (row.kind === "Prompt") return ["Enable", "Disable", "Remove", "Fire", "Edit"].includes(wanted)
+  if (row.kind === "Schedule" || row.kind === "Reminder") return wanted === "Fire" || verbOf[wanted] !== undefined
+  return false
+}
+
+const HeldAutomationChange = Schema.fromJsonString(Schema.Struct({
+  id: Schema.Int,
+  wanted: Schema.Literals(["Create", "Edit", "Enable", "Disable", "Remove", "Fire", "Snooze", "Complete", "Dismiss", "Skip", "Reopen"]),
+  targetKind: Schema.Literals(["Prompt", "Task"]),
+  targetId: Schema.String,
+  expectedRevision: Schema.optionalKey(Schema.Int),
+  displayName: Schema.optionalKey(Schema.String),
+  instructions: Schema.optionalKey(Schema.String),
+  timezone: Schema.optionalKey(Schema.String),
+  timing: Schema.optionalKey(Schema.Union([
+    Schema.Struct({ triggerType: Schema.Literal("once"), scheduledAtIso: Schema.NonEmptyString }),
+    Schema.Struct({ triggerType: Schema.Literal("cron"), cronExpression: Schema.NonEmptyString }),
+    Schema.Struct({ triggerType: Schema.Literal("event"), eventKind: Schema.NonEmptyString }),
+  ])),
+  existingIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  startedAfter: Schema.optionalKey(Schema.Int),
+  previousFiredAt: Schema.optionalKey(Schema.String),
+  taskVerb: Schema.optionalKey(Schema.Struct({ idempotencyKey: Schema.NonEmptyString, minutes: Schema.optionalKey(Schema.Int) })),
+}))
+schema TaskVerbReceipt { readonly recorded: boolean }
+
+const automationChangeKey = (prefix: string, owner: string) => `${prefix}/automation-change/${encodeURIComponent(owner)}`
+
+export type AutomationsNeeds = WorkflowsScreenHost | WorkflowRows | Listing.Machine | Model.Machine | AutomationWords | KeyValueStore.KeyValueStore
+
+effect function read(ticket: number, owner: number): Event!!AutomationsNeeds {
+  const failed: Extract<Event, { type: "automationsRead" }> = {
+    type: "automationsRead", ticket, ok: false, complete: false, count: 0, issues: 0,
+    present: false, on: false, status: "Scheduled", issue: false, kind: "PromptTask",
+  }
+  const rows = try WorkflowRows
+  const listing = try Listing.Machine
+  const machine = try Model.Machine
+  const state = try machine.get()
+  const source = try listing.get()
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  if (source.owner !== owner || state.owner !== owner || !(try rows.sameOwner(scope, owner))) return failed
+  const selected = try rows.row(owner, state.row)
+  const count = (try rows.view(owner)).rows.length
+  const base: Extract<Event, { type: "automationsRead" }> = { ...failed, ok: source.list.status === "Loaded", count, complete: source.complete }
+  if (selected === undefined || selected.kind === "Routine") return base
+  const found: { event: Extract<Event, { type: "automationsRead" }>; prompt?: Prompt; taskFailure?: TaskFailureReason } = effect {
+    if (selected.kind === "Prompt") {
+      const { trigger } = try agentAsk(HttpClientRequest.get(promptPath(selected.id)), TriggerReply)
+      return trigger.id === selected.id ? { event: { ...base, present: true, on: trigger.enabled }, prompt: trigger } : { event: failed }
+    }
+    const { task } = try agentAsk(HttpClientRequest.get(taskPath(selected.id)), TaskReply)
+    if (task.taskId !== selected.id || !task.ownerVisible) return { event: failed }
+    const status = taskStatus(task.state.status)
+    const cloudFailure = status === "Failed" && task.state.lastDecisionLog?.includes("NoModel") ? try readAgentFailure() : undefined
+    const failure = status === "Failed" ? taskFailureReason(task.state.lastDecisionLog, cloudFailure) : undefined
+    return {
+      event: { ...base, present: true, on: status === "Scheduled" && task.trigger.kind !== "manual",
+        status, issue: status === "Failed", issues: status === "Failed" ? 1 : 0, kind: sourceKind(selected) },
+      ...(failure === undefined ? {} : { taskFailure: failure }),
+    }
+  } catch (error) => ({ event: error instanceof WorkflowHttpError && error.status === 404 ? base : failed })
+  const confirmed = try host.owner()
+  const live = try machine.get()
+  if (confirmed !== scope || live.row !== state.row || live.owner !== owner ||
+    !Model.canAutomationsRead(live, ticket, count, 0)) return failed
+  const box = try AutomationWords
+  if (found.prompt !== undefined) try box.remember({ owner, row: state.row, ticket, prompt: found.prompt })
+  if (found.taskFailure !== undefined) try box.rememberTaskFailure({ owner, row: state.row, ticket, reason: found.taskFailure })
+  else if (found.event.ok) try box.rememberTaskFailure(undefined)
+  return found.event
+}
+
+function cronDays(token: string): readonly number[] | undefined {
+  const days = new Set<number>()
+  for (const part of token.split(",")) {
+    const match = /^([0-7])(?:-([0-7]))?$/.exec(part)
+    if (match === null) return undefined
+    const from = Number(match[1])
+    const to = Number(match[2] ?? from)
+    if (from > to) return undefined
+    for (let day = from; day <= to; day += 1) days.add(day % 7)
+  }
+  return [...days].sort((a, b) => a - b)
+}
+
+function editableTiming(prompt: Prompt): When | undefined {
+  if (prompt.triggerType !== "cron") return undefined
+  const clock = /^([0-5]?\d)\s+([01]?\d|2[0-3])\s+\*\s+\*\s+(\S+)$/.exec(prompt.cronExpression.trim())
+  if (clock?.[3] === undefined) return undefined
+  const hour = Number(clock[2])
+  const minute = Number(clock[1])
+  const days = clock[3] === "*" ? [] : cronDays(clock[3])
+  if (days === undefined) return undefined
+  const dayList = days.join(",")
+  const preset: Preset = days.length === 0 || days.length === 7 ? "Daily"
+    : dayList === "1,2,3,4,5" ? "Weekdays" : dayList === "0,6" ? "Weekends" : "Custom"
+  return { preset, hour, minute, zone: 0, days: preset === "Daily" ? [] : [...days] }
+}
+
+export function promptEditEvent(prompt: Prompt): Extract<Event, { type: "editRow" }> {
+  const when = editableTiming(prompt)
+  return { type: "editRow", chars: prompt.instructions.length, when: when ?? daily(0), timingEditable: when !== undefined, workflow: 0 }
+}
+
+function originalTiming(prompt: Prompt): PromptTiming {
+  switch (prompt.triggerType) {
+    case "once": return { triggerType: "once", scheduledAtIso: prompt.scheduledAtIso }
+    case "cron": return { triggerType: "cron", cronExpression: prompt.cronExpression }
+    case "event": return { triggerType: "event", eventKind: prompt.eventKind }
+  }
+}
+
+function sameTiming(receipt: Prompt, asked: PromptTiming): boolean {
+  switch (asked.triggerType) {
+    case "once": return receipt.triggerType === "once" && receipt.scheduledAtIso === asked.scheduledAtIso
+    case "cron": return receipt.triggerType === "cron" && receipt.cronExpression === asked.cronExpression
+    case "event": return receipt.triggerType === "event" && receipt.eventKind === asked.eventKind
+  }
+}
+
+function cron(when: When): string {
+  return `${when.minute} ${when.hour} * * ${when.preset === "Daily" ? "*" : [...when.days].sort().join(",")}`
+}
+
+effect function change(id: number, wanted: Change, when: When, minutes: number): Event!!AutomationsNeeds {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  const rows = try WorkflowRows
+  const store = try KeyValueStore.KeyValueStore
+  const selected = try rows.row(state.owner, state.row)
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  const failed: Event = { type: "changeAnswered", id, applied: false, fired: wanted === "Fire" ? "DispatchFailed" : "NotFired" }
+  if (!(try rows.sameOwner(scope, state.owner)) || (selected !== undefined && !rowOffers(selected, wanted))) return failed
+  const key = try host.attemptKey(id)
+  const heldKey = automationChangeKey(host.keyPrefix, scope)
+  const rawHeld = (store.get(heldKey) catch () => undefined)
+  const previousHeld = rawHeld === undefined ? undefined : (Schema.decodeUnknownEffect(HeldAutomationChange)(rawHeld) catch () => undefined)
+  const now = try Clock.currentTimeMillis
+  const persistHeld = (record: typeof HeldAutomationChange.Type) =>
+    ignore(store.set(heldKey, JSON.stringify(record)))
+  const resolved = effect {
+    if (wanted === "Create" || wanted === "Edit") {
+      const draft = try (try AutomationWords).view()
+      if (draft.owner !== state.owner || draft.row !== state.row || draft.title.trim() === "" || draft.text.trim() === "") return failed
+      const source = draft.source
+      const timing: PromptTiming = source.kind === "Existing" && same(when, source.baseline)
+        ? originalTiming(source.prompt) : { triggerType: "cron", cronExpression: cron(when) }
+      const form = { kind: "prompt", displayName: draft.title.trim(), instructions: draft.text.trim(), timezone: draft.zone, ...timing }
+      if (wanted === "Create" && source.kind === "New") {
+        const existingIds = state.change.again && previousHeld?.id === id && previousHeld.existingIds !== undefined
+          ? previousHeld.existingIds
+          : (try rows.view(state.owner)).rows.filter((item) => item.kind === "Prompt").map((item) => item.id)
+        try persistHeld({
+          id, wanted, targetKind: "Prompt", targetId: "", displayName: form.displayName,
+          instructions: form.instructions, timezone: form.timezone, timing, existingIds,
+        })
+        const { trigger } = try agentAsk(post("/api/triggers", { ...form, enabled: false, wakeMode: "inject_now" }), TriggerReply)
+        return { ...failed, applied: !trigger.enabled }
+      }
+      if (wanted !== "Edit" || selected?.kind !== "Prompt" || source.kind !== "Existing" || source.prompt.id !== selected.id) return failed
+      const original = source.prompt
+      try persistHeld({
+        id, wanted, targetKind: "Prompt", targetId: original.id, expectedRevision: original.revision,
+        displayName: form.displayName, instructions: form.instructions, timezone: form.timezone, timing,
+      })
+      const { trigger } = try agentAsk(put(promptPath(original.id), { ...form, expectedRevision: original.revision }), TriggerReply)
+      const applied = trigger.id === original.id && trigger.revision === original.revision + 1 && trigger.enabled === original.enabled &&
+        trigger.displayName === form.displayName && trigger.instructions === form.instructions &&
+        trigger.timezone === form.timezone && sameTiming(trigger, timing)
+      return applied ? { ...failed, applied } : ({ type: "changeUnanswered" } as const)
+    }
+    if (selected === undefined || selected.kind === "Routine") return failed
+    if (selected.kind === "Prompt") {
+      const path = promptPath(selected.id)
+      if (wanted === "Enable" || wanted === "Disable") {
+        const words = try AutomationWords
+        const reviewed = try words.powerReview()
+        const observed = try words.current(state.owner, state.row, state.list.ticket)
+        const enabled = wanted === "Enable"
+        if (reviewed?.owner !== state.owner || reviewed.row !== state.row || reviewed.id !== selected.id || reviewed.enabled !== enabled ||
+          observed?.id !== reviewed.id || observed.revision !== reviewed.revision || observed.enabled === enabled) return failed
+        try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id, expectedRevision: reviewed.revision })
+        const { trigger } = try agentAsk(put(path, { enabled, expectedRevision: reviewed.revision }), TriggerReply)
+        return trigger.id === reviewed.id && trigger.enabled === enabled && trigger.revision === reviewed.revision + 1
+          ? { ...failed, applied: true } : ({ type: "changeUnanswered" } as const)
+      }
+      if (wanted === "Remove") {
+        try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id, expectedRevision: selected.record.revision })
+        try agentAsk(HttpClientRequest.delete(path, { urlParams: { expectedRevision: String(selected.record.revision) } }), RemovedReply)
+        return { ...failed, applied: true }
+      }
+      if (wanted === "Fire") {
+        try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id, startedAfter: now })
+        const run = try agentAsk(post(`${path}/execute`, {}), TriggerExecution)
+        const state: Fired = run.ok && run.result.status === "success" ? "Dispatched" : run.result.status === "skipped" ? "SkippedRun" : "DispatchFailed"
+        return { ...failed, fired: state, applied: state === "Dispatched" }
+      }
+      return failed
+    }
+    const path = taskPath(selected.id)
+    if (wanted === "Fire") {
+      try persistHeld({
+        id, wanted, targetKind: "Task", targetId: selected.id,
+        ...(selected.record.state.firedAt === undefined ? {} : { previousFiredAt: selected.record.state.firedAt }),
+      })
+      const result = try agentAsk(post(`${path}/fire`, {}), TaskFire)
+      const outcome = fired(result.fire.kind)
+      return { ...failed, fired: outcome, applied: outcome === "Dispatched" || outcome === "Deferred" }
+    }
+    const verb = verbOf[wanted]
+    if (verb === undefined) return failed
+    const prior = previousHeld?.id === id && previousHeld.wanted === wanted && previousHeld.targetKind === "Task" && previousHeld.targetId === selected.id
+      ? previousHeld.taskVerb : undefined
+    const duration = wanted === "Snooze" ? minutes : undefined
+    const taskVerb = state.change.again ? prior : { idempotencyKey: key, ...(duration === undefined ? {} : { minutes: duration }) }
+    if (taskVerb === undefined || taskVerb.minutes !== duration) return { type: "changeUnanswered" } as const
+    try store.set(heldKey, JSON.stringify({ id, wanted, targetKind: "Task", targetId: selected.id, taskVerb }))
+    if ((try host.owner()) !== scope) return { type: "changeUnanswered" } as const
+    const { task } = try agentAsk(post(`${path}/${verb}`, taskVerb), TaskReply)
+    return { ...failed, applied: task.taskId === selected.id }
+  } catch (error) => error instanceof WorkflowHttpError && declinedStatus(error.status) ? failed : ({ type: "changeUnanswered" } as const)
+  if ((try host.owner()) !== scope) return { type: "changeUnanswered" }
+  if (resolved.type === "changeAnswered") try ignore(store.remove(heldKey))
+  try host.refresh()
+  return resolved
+}
+
+effect function checkAutomationChange(ticket: number, id: number): Event!!AutomationsNeeds {
+  const failed: Event = { type: "changeChecked", ticket, ok: false, found: false }
+  const machine = try Model.Machine
+  const state = try machine.get()
+  const rows = try WorkflowRows
+  const store = try KeyValueStore.KeyValueStore
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  if (!(try rows.sameOwner(scope, state.owner))) return failed
+  const heldKey = automationChangeKey(host.keyPrefix, scope)
+  const raw = (store.get(heldKey) catch () => undefined)
+  const held = raw === undefined ? undefined : (Schema.decodeUnknownEffect(HeldAutomationChange)(raw) catch () => undefined)
+  if (held === undefined || held.id !== id || (try host.owner()) !== scope) return failed
+  const found: boolean | undefined = effect {
+    if (held.targetKind === "Prompt") {
+      if (held.wanted === "Create") {
+        const prompts = try readPrompts()
+        const prior = new Set(held.existingIds ?? [])
+        return prompts.some((prompt) => !prior.has(prompt.id) &&
+          (held.displayName === undefined || prompt.displayName === held.displayName) &&
+          (held.instructions === undefined || prompt.instructions === held.instructions) &&
+          (held.timezone === undefined || prompt.timezone === held.timezone) &&
+          (held.timing === undefined || sameTiming(prompt, held.timing)))
+      }
+      if (held.wanted === "Fire") {
+        const runs = try readPromptRuns(held.targetId)
+        const after = held.startedAfter ?? 0
+        return runs.some((run) => run.startedAt >= after)
+      }
+      const existing: Prompt | null | undefined = effect {
+        const { trigger } = try agentAsk(HttpClientRequest.get(promptPath(held.targetId)), TriggerReply)
+        return trigger
+      } catch (error) => error instanceof WorkflowHttpError && error.status === 404 ? null : undefined
+      if (existing === undefined) return undefined
+      if (held.wanted === "Remove") return existing === null
+      if (existing === null) return false
+      const revOk = held.expectedRevision === undefined || existing.revision > held.expectedRevision
+      if (held.wanted === "Enable") return revOk && existing.enabled
+      if (held.wanted === "Disable") return revOk && !existing.enabled
+      if (held.wanted === "Edit") {
+        return revOk &&
+          (held.displayName === undefined || existing.displayName === held.displayName) &&
+          (held.instructions === undefined || existing.instructions === held.instructions) &&
+          (held.timezone === undefined || existing.timezone === held.timezone) &&
+          (held.timing === undefined || sameTiming(existing, held.timing))
+      }
+      return false
+    }
+    const path = taskPath(held.targetId)
+    if (held.wanted === "Fire") {
+      const { task } = try agentAsk(HttpClientRequest.get(path), TaskReply)
+      return task.taskId === held.targetId && task.state.firedAt !== undefined && task.state.firedAt !== held.previousFiredAt
+    }
+    const verb = verbOf[held.wanted]
+    if (verb === undefined || held.taskVerb === undefined) return undefined
+    const { recorded } = try agentAsk(post(`${path}/${verb}/receipt`, held.taskVerb), TaskVerbReceipt)
+    return recorded
+  } catch () => undefined
+  const confirmed = try host.owner()
+  const live = try machine.get()
+  if (found === undefined || confirmed !== scope || live.owner !== state.owner || !Model.canChangeChecked(live, ticket)) return failed
+  if (found) {
+    try ignore(store.remove(heldKey))
+    try host.refresh()
+  }
+  return { type: "changeChecked", ticket, ok: true, found }
+}
+
+export function automationsJob(fx: Out): WorkflowsJob<Event, AutomationsNeeds> {
+  return match (fx) {
+    when { tag: "ReadAutomations", let ticket, let owner }: answerJob("workflow automation list", read(ticket, owner), {
+      type: "automationsRead", ticket, ok: false, complete: false, count: 0, issues: 0, present: false, on: false, status: "Scheduled", issue: false, kind: "PromptTask",
+    });
+    when { tag: "AskAgent", let id, change: let wanted, when: let schedule, let minutes }: answerJob("change automation", change(id, wanted, schedule, minutes), { type: "changeUnanswered" });
+    when { tag: "ReadChangeRecord", let ticket, let id }: answerJob("automation receipt",
+      checkAutomationChange(ticket, id), { type: "changeChecked", ticket, ok: false, found: false });
+  }
+}
+
+export effect function reviewPromptPower(owner: number, row: number): void!!(Model.Machine | AutomationWords) {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  if (owner !== state.owner || row !== state.row) return
+  const words = try AutomationWords
+  const prompt = try words.current(owner, row, state.list.ticket)
+  if (prompt === undefined || prompt.enabled !== state.on) return
+  const wanted = prompt.enabled ? "Disable" : "Enable"
+  if (!Model.canReviewChange(state, wanted)) return
+  try words.keepPowerReview({ owner, row, id: prompt.id, revision: prompt.revision, name: prompt.displayName, enabled: !prompt.enabled })
+  try ignore(machine.send({ type: "reviewChange", wanted }))
+}
+
+export effect function editAutomation(owner: number, row: number): void!!(Model.Machine | AutomationWords) {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  if (state.row !== row || state.owner !== owner) return
+  const words = try AutomationWords
+  const prompt = try words.current(owner, row, state.list.ticket)
+  if (row !== 0 && prompt === undefined) return
+  if (prompt === undefined) {
+    const event: Event = { type: "openEditor", kind: "PromptTask", zone: 0 }
+    if (!Model.enabled(state, event)) return
+    try words.hold({ ...empty, owner, zone: localTimeZone() })
+    try ignore(machine.send(event))
+    return
+  }
+  const event = promptEditEvent(prompt)
+  if (!Model.enabled(state, event)) return
+  try words.hold({
+    owner, row, title: prompt.displayName, text: prompt.instructions, zone: prompt.timezone,
+    source: { kind: "Existing", prompt, baseline: event.when },
+  })
+  try ignore(machine.send(event))
+}
+
+export effect function reviewAutomation(title: string, text: string): void!!(Model.Machine | AutomationWords) {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  const box = try AutomationWords
+  const draft = try box.view()
+  if (draft.owner !== state.owner || draft.row !== state.row || title.trim() === "" || text.trim() === "" || !Model.canSetText(state, text.trim().length)) return
+  try box.hold({ ...draft, title: title.trim(), text: text.trim() })
+  try ignore(machine.send({ type: "setText", chars: text.trim().length }))
+  try ignore(machine.send({ type: "reviewCreate" }))
+}
+
+export effect function backAutomations(): boolean!!Model.Machine {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  if (Model.canCancelReview(state)) {
+    try ignore(machine.send({ type: "cancelReview" }))
+    return true
+  }
+  if (!Model.canCloseEditor(state)) return false
+  try ignore(machine.send({ type: "closeEditor" }))
+  return true
+}
+
+export effect function followListedAutomation(owner: number, row: number, status: string): void!!Model.Machine {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  if (state.owner !== owner) try ignore(machine.send({ type: "ownerChanged", owner }))
+  if (state.row !== row) try ignore(machine.send({ type: "focusRow", row }))
+  if (status !== "Loading" && (try machine.get()).row === row) try ignore(machine.send({ type: "readAutomations" }))
+}
+
+export function automationSettledOf(state: Model.Automations): { readonly owner: number; readonly settled: boolean } {
+  return { owner: state.owner, settled: canFile(state.change) }
+}
+
+export effect function forgetSettledAutomation(settled: { readonly owner: number; readonly settled: boolean }): void!!(WorkflowsScreenHost | WorkflowRows | KeyValueStore.KeyValueStore) {
+  if (!settled.settled || settled.owner <= 0) return
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  if (!(try (try WorkflowRows).sameOwner(scope, settled.owner))) return
+  try ignore((try KeyValueStore.KeyValueStore).remove(automationChangeKey(host.keyPrefix, scope)))
+}
+
+export effect function automationResumed(): void!!Model.Machine {
+  const machine = try Model.Machine
+  const state = try machine.get()
+  if (state.owner > 0 && state.row > 0 && Model.canReadAutomations(state)) try ignore(machine.send({ type: "readAutomations" }))
+}

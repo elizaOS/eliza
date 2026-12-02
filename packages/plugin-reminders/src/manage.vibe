@@ -69,18 +69,17 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
     : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) } : undefined
   if (written !== undefined && (written.month < 1 || written.month > 12 || written.day < 1 || written.day > daysInMonth(written.year, written.month))) return "invalid"
   const instant = Date.parse(raw)
-  if (!Number.isFinite(instant)) return undefined
-  const dueDate = civilDateIn(instant, timeZone)
-  if (written !== undefined && (new Date(instant).getUTCFullYear() < 1 || parseCivilDate(dueDate) === undefined)) return "invalid"
-  const parsed = parseCivilDate(dueDate)
-  if (parsed !== undefined && namedMonthDay(raw).some(({ month, day }) => day > daysInMonth(parsed.year, month))) return "invalid"
-  return dueDate
+  const dueDate = Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
+  const civil = dueDate === undefined ? undefined : parseCivilDate(dueDate)
+  if (written !== undefined && dueDate !== undefined && (new Date(instant).getUTCFullYear() < 1 || civil === undefined)) return "invalid"
+  if (namedMonthDay(raw).some(({ month, day }) => day < 1 || day > daysInMonth(civil?.year ?? 2000, month))) return "invalid"
+  return dueDate ?? "invalid"
 }
 
 export function dueMinuteOf(params: Params): number | null | undefined | "invalid" {
   if (params.dueMinute === null) return null
   const minute = count(params, "dueMinute")
-  if (minute !== undefined) return clamp(minute, 0, 1439)
+  if (minute !== undefined) return Number.isInteger(minute) && minute >= 0 && minute <= 1439 ? minute : "invalid"
   const written = text(params, "dueTime") ?? text(params, "time")
   if (written === undefined) return undefined
   const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)

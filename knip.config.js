@@ -209,11 +209,17 @@ export default {
     "packages/plugin-assistant": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
+    "packages/plugin-browser-client": {
+      "entry": ["gen/browser__screen{,__address,__library,__reading,__share}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
     "packages/plugin-calendar-client": {
       "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-inbox-client": {
       "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-workflow-client": {
+      "entry": ["gen/workflow__screen{,__list,__runs,__approvals,__sheet,__builder,__generate,__automations,__clock}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-telegram-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]

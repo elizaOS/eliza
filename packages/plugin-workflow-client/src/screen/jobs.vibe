@@ -1,0 +1,17 @@
+// spec/workflow/screen/index.md, "Story: Open a workflow"; spec/core/read.md, "Only the newest ticket's answer is taken, once"
+
+export type WorkflowsJob<Ev, R> =
+  | { readonly kind: "answer"; readonly key: string; readonly answered: Ev!!R; readonly lost: Ev }
+  | { readonly kind: "run"; readonly key: string; readonly work: void!!R }
+
+export function answerJob<Ev, R>(key: string, answered: Ev!!R, lost: Ev): WorkflowsJob<Ev, R> {
+  return { kind: "answer", key, answered, lost }
+}
+
+export function runJob<Ev, R>(key: string, work: void!!R): WorkflowsJob<Ev, R> {
+  return { kind: "run", key, work }
+}
+
+export function declinedStatus(status: number): boolean {
+  return [400, 401, 403, 404, 409, 422].includes(status)
+}

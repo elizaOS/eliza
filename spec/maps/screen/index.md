@@ -1242,7 +1242,7 @@ pure def sometimesArrived(m: Maps): bool = m.trip.guidance == N::Arrived
 pure val eval_witness_sometimesArrived = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("locationFix", 2, N::There)
 )
 ```
@@ -1255,7 +1255,7 @@ pure def sometimesRerouting(m: Maps): bool = m.trip.rerouting
 pure val eval_witness_sometimesRerouting = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("locationFix", 2, N::Strayed)
 )
 ```
@@ -1351,7 +1351,7 @@ pure def stepANotificationOpensOnlyWhatCanShow(before: Maps, via: str, after: Ma
 pure val eval_witness_canOpenNotification = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("serviceReport", 1, true), "leaveMaps",
   ("openNotification", 1, true)
 )
@@ -1388,7 +1388,7 @@ pure def sometimesPausedAway(m: Maps): bool = m.guideNotice == PausedAway and mo
 pure val eval_witness_sometimesPausedAway = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("serviceReport", 1, false), "leaveMaps"
 )
 ```
@@ -1419,7 +1419,7 @@ pure def sometimesGuidingAway(m: Maps): bool = m.trip.guidance == N::Going and m
 pure val eval_witness_sometimesGuidingAway = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", "leaveMaps"
 )
 ```
@@ -1558,7 +1558,7 @@ pure def sometimesBrokenMapWhileGuiding(m: Maps): bool =
 pure val eval_witness_sometimesBrokenMapWhileGuiding = (
   ("changeAccount", 1),
   ("answerCoverage", 1, true, true, false, { drive: true, transit: true, walk: true, bicycle: true }),
-  ("enterFromEvent", 7, 1), "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
+  ("enterFromEvent", 7, 1), "useMyLocation", "continueDisclosure", ("observeLocation", P::Granted), "openDirections",
   ("planFrom", N::Coordinates, 0, 0), ("answerRoute", 1, true, 2, 1), "startGuidance", ("reportMap", 2, false)
 )
 ```
@@ -1766,11 +1766,13 @@ never a provider's place id, so the agent never sends it to the cloud as
 one, and a request whose only place is the handle goes back to the agent's
 planner to name the place. A route is named by its destination. A route that
 used a phone location or transit gives the agent only a place handle for the
-destination. A search is never readable. Outside Maps, or with the phone
-locked over it, nothing is shown.
+destination, as does a route without an observation matching the current
+ticket and chosen alternative. A search is never readable. Outside Maps,
+or with the phone locked over it, nothing is shown.
 
 ```quint
 type Shown = ShowsNothing | ShowsPlace | ShowsRoute | ShowsSearch
+type ChosenWay = NoWay | ObservedWay({ ticket: int, choice: int, origin: N::Origin, transit: bool })
 
 pure def shown(m: Maps, inFront: bool): Shown =
   if (not(inFront) or m.trip.away) ShowsNothing
@@ -1778,6 +1780,33 @@ pure def shown(m: Maps, inFront: bool): Shown =
   else if (m.place > 0) ShowsPlace
   else if (m.searching) ShowsSearch
   else ShowsNothing
+
+pure def chosenWayShareable(m: Maps, way: ChosenWay): bool = match way {
+  | NoWay => false
+  | ObservedWay(w) => w.ticket == m.trip.route and w.choice == m.chosen and not(w.transit)
+    and (w.origin == N::Coordinates or w.origin == N::SomePlace)
+}
+
+pure def shownForAgent(m: Maps, inFront: bool, way: ChosenWay): Shown = {
+  val display = shown(m, inFront)
+  if (display == ShowsRoute and not(chosenWayShareable(m, way))) ShowsPlace else display
+}
+
+pure val shownMapValues = Set(initial,
+  { ...initial, place: 1, directions: true, trip: { ...initial.trip, route: 1 } })
+pure val wayValues = Set(NoWay,
+  ObservedWay({ ticket: 1, choice: 0, origin: N::Coordinates, transit: false }),
+  ObservedWay({ ticket: 1, choice: 0, origin: N::SomePlace, transit: true }),
+  ObservedWay({ ticket: 1, choice: 0, origin: N::MyLocation, transit: false }),
+  ObservedWay({ ticket: 1, choice: 1, origin: N::SomePlace, transit: false }))
+
+pure def lawARouteHandleNamesTheShareableChosenWay(shownMap: Maps, inFront: bool, way: ChosenWay): bool =
+  shownForAgent(shownMap, inFront, way) == ShowsRoute implies
+    match way {
+      | NoWay => false
+      | ObservedWay(w) => w.ticket == shownMap.trip.route and w.choice == shownMap.chosen and not(w.transit)
+        and (w.origin == N::Coordinates or w.origin == N::SomePlace)
+    }
 
 pure def readable(s: Shown): bool = s == ShowsPlace or s == ShowsRoute
 

@@ -1,0 +1,221 @@
+// spec/workflow/screen/runs.md, "Story: See how a workflow ran"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/runs.md, "Story: Stop a run"; spec/workflow/screen/runs.md, "Story: Keep runs to their owner and through a restart"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Model from "../../gen/workflow__screen__runs.effect.vibe"
+import type { Effect as Out, Event, Status } from "../../gen/workflow__screen__runs.effect.vibe"
+import * as Sheet from "../../gen/workflow__screen__sheet.effect.vibe"
+import { type WorkflowRun, WorkflowAdmissionRejected, WorkflowHttpError, WorkflowResponseInvalid, workflowClient } from "../client/workflow-client.vibe"
+import { WorkflowsScreenHost } from "./host.vibe"
+import { type WorkflowsJob, answerJob, declinedStatus } from "./jobs.vibe"
+import { WorkflowDefinitions } from "./lifecycle.vibe"
+import { WorkflowRows } from "./list.vibe"
+
+export function statusOf(record: WorkflowRun): Status {
+  if (record.reconciliation?.state === "outcome-unknown") return "Interrupted"
+  if (record.occurrence?.status === "missed") return "Missed"
+  if (record.occurrence?.status === "overlap") return "Skipped"
+  if (record.status === "cancelled") return "Stopped"
+  if (record.status === "failed" || record.occurrence?.status === "unavailable") return "Failed"
+  return record.finished ? "Done" : "Running"
+}
+
+interface Anchored {
+  readonly owner: string
+  readonly run: WorkflowRun
+}
+
+export service WorkflowRunRefs {
+  number(owner: string, run: WorkflowRun): number!!
+  read(id: number): (Anchored | undefined)!!
+}
+
+export const workflowRunRefs = Layer.sync(WorkflowRunRefs, () => {
+  const ids = new Map<string, number>()
+  const records = new Map<number, Anchored>()
+  return {
+    number: (owner: string, run: WorkflowRun) => sync(() => {
+      const key = `${owner}/${run.id}`
+      const number = ids.get(key) ?? ids.size + 1
+      ids.set(key, number)
+      records.set(number, { owner, run })
+      return number
+    }),
+    read: (id: number) => succeed(records.get(id)),
+  }
+})
+
+schema RetainedRun {
+  readonly id: Schema.Int
+  readonly submission: Schema.NonEmptyString
+  readonly workflow: Schema.NonEmptyString
+  readonly version: Schema.NonEmptyString
+}
+const Retained = Schema.fromJsonString(RetainedRun)
+
+const retainedKey = (prefix: string, owner: string, workflow: string) => `${prefix}/run/${encodeURIComponent(owner)}/${encodeURIComponent(workflow)}`
+
+export type RunsNeeds = WorkflowsScreenHost | Model.Machine | Sheet.Machine | WorkflowRows | WorkflowDefinitions | WorkflowRunRefs | KeyValueStore.KeyValueStore
+
+effect function retained(store: KeyValueStore.KeyValueStore, key: string) {
+  const raw = store.get(key) catch () => undefined
+  return raw === undefined ? undefined : (Schema.decodeUnknownEffect(Retained)(raw) catch () => undefined)
+}
+
+effect function latest(ticket: number, owner: number): Event!!RunsNeeds {
+  const failed: Event = { type: "latestRead", ticket, ok: false, runId: 0, status: "NoRun", version: 0 }
+  const host = try WorkflowsScreenHost
+  const machine = try Model.Machine
+  const state = try machine.get()
+  const rows = try WorkflowRows
+  const selected = try rows.row(owner, state.workflow)
+  const scope = try host.owner()
+  if (state.owner !== owner || selected?.kind !== "Routine" || !(try rows.sameOwner(scope, owner))) return failed
+  const all = (workflowClient(host.request).executions(selected.id) catch () => undefined)
+  const reaffirmed = try host.owner()
+  const live = try machine.get()
+  if (all === undefined || scope !== reaffirmed || live.workflow !== state.workflow || !Model.canLatestRead(live, ticket, 0, "NoRun", 0)) return failed
+  const refs = try WorkflowRunRefs
+  const known = Model.running(live) ? (try refs.read(live.latest.id))?.run.id : undefined
+  const older = known === undefined ? undefined : all.find((one) => one.id === known)
+  const run = older ?? all.find((one) => statusOf(one) === "Running") ?? all[0]
+  if (run === undefined) return { ...failed, ok: true }
+  const definition = try (try WorkflowDefinitions).read(state.workflow)
+  const version = definition?.workflow.versionId === run.versionId ? definition.version : Math.max(1, (definition?.version ?? 1) - 1)
+  return { type: "latestRead", ticket, ok: true, runId: try refs.number(scope, run), status: statusOf(run), version }
+}
+
+effect function refreshHistory(removed: boolean): void!!Sheet.Machine {
+  try ignore((try Sheet.Machine).send({ type: "readHistory", removed }))
+}
+
+effect function start(id: number, version: number, owner: number): Event!!RunsNeeds {
+  const failed: Event = { type: "runAnswered", id, accepted: false, runId: 0, version, status: "NoRun" }
+  const lost: Event = { type: "runUnanswered" }
+  const host = try WorkflowsScreenHost
+  const state = try (try Model.Machine).get()
+  const exact = try (try WorkflowDefinitions).read(state.workflow)
+  const rows = try WorkflowRows
+  const scope = try host.owner()
+  const workflow = workflowClient(host.request)
+  const store = try KeyValueStore.KeyValueStore
+  if (state.owner !== owner || exact?.version !== version || exact.workflow.removed || !(try rows.sameOwner(scope, owner))) return failed
+  const target = exact.workflow
+  const key = retainedKey(host.keyPrefix, scope, target.id)
+  const previous = (store.get(key) catch () => "")
+  const kept = previous === undefined || previous === "" ? undefined : (Schema.decodeUnknownEffect(Retained)(previous) catch () => undefined)
+  if (state.request.again && (kept === undefined || kept.id !== id || kept.version !== target.versionId || kept.workflow !== target.id)) return lost
+  if (!state.request.again && previous !== undefined && (kept === undefined || kept.id >= id)) return lost
+  let dispatched = state.request.again
+  const hold = effect (submission: string) => {
+    store.set(key, JSON.stringify({ id, submission, workflow: target.id, version: target.versionId }))
+      catch effect () => { throw new WorkflowResponseInvalid({ message: "Could not retain Run now" }) }
+    dispatched = true
+  }
+  const answer = effect {
+    const run = state.request.again && kept !== undefined ? try workflow.resubmit(target.id, target.versionId, kept.submission) : try workflow.run(target.id, target.versionId, hold)
+    return { kind: "accepted", run } as const
+  } catch (failure) => ({
+    kind: !dispatched || failure instanceof WorkflowAdmissionRejected || (failure instanceof WorkflowHttpError && declinedStatus(failure.status))
+      ? "refused" as const : "unknown" as const,
+  })
+  if ((try host.owner()) !== scope) return lost
+  if (answer.kind !== "accepted") {
+    if (answer.kind === "unknown") return lost
+    if (!state.request.again) try ignore(store.remove(key))
+    return failed
+  }
+  try ignore(store.remove(key))
+  try refreshHistory(target.removed)
+  return { type: "runAnswered", id, accepted: true, runId: try (try WorkflowRunRefs).number(scope, answer.run), version, status: statusOf(answer.run) }
+}
+
+effect function check(ticket: number, id: number): Event!!RunsNeeds {
+  const failed: Event = { type: "runChecked", ticket, ok: false, found: false, runId: 0, version: 1, status: "NoRun" }
+  const host = try WorkflowsScreenHost
+  const state = try (try Model.Machine).get()
+  const current = try (try WorkflowDefinitions).read(state.workflow)
+  const rows = try WorkflowRows
+  const scope = try host.owner()
+  if (current === undefined || !(try rows.sameOwner(scope, state.owner))) return failed
+  const store = try KeyValueStore.KeyValueStore
+  const held = try retained(store, retainedKey(host.keyPrefix, scope, current.workflow.id))
+  if (held === undefined || held.id !== id || held.workflow !== current.workflow.id) return failed
+  const workflow = workflowClient(host.request)
+  const answer = (workflow.reconcile(held.workflow, held.version, held.submission) catch () => undefined)
+  const refreshed = (workflow.detail(held.workflow) catch () => undefined)
+  if (answer === undefined || refreshed === undefined || (try host.owner()) !== scope) return failed
+  const version = refreshed.versionId === held.version ? state.named : state.named + 1
+  if (answer === null) return { ...failed, ok: true, version }
+  try ignore(store.remove(retainedKey(host.keyPrefix, scope, current.workflow.id)))
+  try refreshHistory(refreshed.removed)
+  return { type: "runChecked", ticket, ok: true, found: true, runId: try (try WorkflowRunRefs).number(scope, answer), version, status: statusOf(answer) }
+}
+
+effect function stop(id: number, runId: number): Event!!RunsNeeds {
+  const host = try WorkflowsScreenHost
+  const found = try (try WorkflowRunRefs).read(runId)
+  if (found === undefined || (try host.owner()) !== found.owner) return { type: "stopAnswered", id, taken: false }
+  const receipt = (workflowClient(host.request).cancel(found.run.id, found.run.workflowId) catch () => undefined)
+  if (receipt !== undefined) try refreshHistory(false)
+  return { type: "stopAnswered", id, taken: receipt !== undefined }
+}
+
+export function runsJob(fx: Out): WorkflowsJob<Event, RunsNeeds> {
+  return match (fx) {
+    when { tag: "ReadLatest", let ticket, let owner }: answerJob("latest workflow run", latest(ticket, owner), { type: "latestRead", ticket, ok: false, runId: 0, status: "NoRun", version: 0 });
+    when { tag: "StartRun", let id, let version, let owner }: answerJob("start workflow", start(id, version, owner), { type: "runUnanswered" });
+    when { tag: "ReadRunRecord", let ticket, let id }: answerJob("workflow submission receipt", check(ticket, id), { type: "runChecked", ticket, ok: false, found: false, runId: 0, version: 1, status: "NoRun" });
+    when { tag: "StopRun", let id, let runId }: answerJob("stop workflow", stop(id, runId), { type: "stopAnswered", id, taken: false });
+  }
+}
+
+export effect function followListedRuns(owner: number, row: number): void!!(WorkflowRows | Model.Machine) {
+  const machine = try Model.Machine
+  const current = try machine.get()
+  if (current.owner !== owner) try ignore(machine.send({ type: "ownerChanged", owner }))
+  const selected = try (try WorkflowRows).row(owner, row)
+  if (selected?.kind !== "Routine") {
+    try ignore(machine.send({ type: "cancelRun" }))
+    return
+  }
+  if (current.workflow !== row) try ignore(machine.send({ type: "selectRuns", workflow: row }))
+  if ((try machine.get()).workflow === row) try ignore(machine.send({ type: "readLatest" }))
+}
+
+export function sendRunWhenReady(ready: boolean): Event | undefined {
+  return ready ? { type: "sendRun" } : undefined
+}
+
+export effect function backRuns(): boolean!!Model.Machine {
+  const machine = try Model.Machine
+  if (!Model.canCancelRun(try machine.get())) return false
+  try ignore(machine.send({ type: "cancelRun" }))
+  return true
+}
+
+export function endedRunOf(state: Model.Runs): number {
+  return Model.ended(state.latest.status) ? state.latest.id : 0
+}
+
+export effect function runEnded(id: number): void!!Sheet.Machine {
+  if (id > 0) try refreshHistory(false)
+}
+
+export interface SettledRun { readonly owner: number; readonly workflow: number; readonly id: number; readonly free: boolean }
+
+export function settledRunOf(state: Model.Runs): SettledRun {
+  return { owner: state.owner, workflow: state.workflow, id: state.request.attempt.id,
+    free: !state.request.offered && (state.request.attempt.outcome === "Unknown" || state.request.attempt.outcome === "Refused") }
+}
+
+export effect function releaseSettledRun(state: SettledRun): void!!RunsNeeds {
+  const { free, id } = state
+  if (!free || id <= 0) return
+  const host = try WorkflowsScreenHost
+  const exact = try (try WorkflowDefinitions).read(state.workflow)
+  const scope = try host.owner()
+  if (exact === undefined || !(try (try WorkflowRows).sameOwner(scope, state.owner))) return
+  const key = retainedKey(host.keyPrefix, scope, exact.workflow.id)
+  const store = try KeyValueStore.KeyValueStore
+  const kept = try retained(store, key)
+  if (kept?.id === id) try ignore(store.remove(key))
+}

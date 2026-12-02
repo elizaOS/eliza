@@ -2,11 +2,12 @@
 import { assert, it } from "@effect/vitest"
 import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
-  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, restoredSavedPlaces,
+  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
 } from "../src/screen/index.vibe"
 
 const owner = { id: "owner-1", organization_id: "org-1", organization: { id: "org-1", name: "Owner" } }
@@ -578,7 +579,7 @@ it.live('Plans an immediate phone fix exactly once in the agent-selected mode (s
   }
 })
 
-it.live('Opens the Calendar destination after a cold Maps account connects (spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event")', effect () => {
+it.live('Opens the Calendar destination and a conversation map card after a cold Maps account connects (spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone\'s map once Maps is on screen, never over navigation")', effect () => {
   const phone = try phoneOf()
   const { promise, resolve } = Promise.withResolvers<void>()
   const user = "/api/v1/user"
@@ -596,9 +597,24 @@ it.live('Opens the Calendar destination after a cold Maps account connects (spec
     try checked([beforeAccount, opened, state.fromEvent, (try Atlas).spot(state.place)?.name, reads],
       [0, true, 17, "Ferry Building", [user, coverage, geocoding]])
   }
+  const fromChat = try phoneOf()
+  const pendingAccount = Promise.withResolvers<void>()
+  const card = { ...ferryRef, ...ferry, provider: "eliza-cloud" }
+  provide running(fromChat, (path) => path === user ? { ...ok({ success: true, data: owner }), wait: pendingAccount.promise } : undefined) {
+    const opening = fork openedFromChat(card)
+    try eventually(() => asks(fromChat, user) === 1)
+    const beforeAccount = try until((state) => !state.trip.away)
+    const prematurelyOpened = try Effect.timeoutOption(Fiber.join(opening), "100 millis")
+    try sync(() => pendingAccount.resolve())
+    const opened = try Effect.orDie(Effect.timeout(Fiber.join(opening), "3 seconds"))
+    const state = try (try MapsScreen.Machine).get()
+    const spot = (try Atlas).spot(state.place)
+    try checked([beforeAccount.place, Option.isNone(prematurelyOpened), opened, spot?.name, spot?.providerId, asks(fromChat, geocoding)],
+      [0, true, true, "Ferry Building", provider, 0])
+  }
 })
 
-it.live('Skips or retires a Calendar lookup when Maps cannot use its account (spec/maps/screen/connection.md, "Signing in, out or to another account retires the provider and reads the new account\'s coverage"; spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event")', effect () => {
+it.live('Skips or retires a Calendar lookup and leaves coordinate cards usable when Maps cannot use its account (spec/maps/screen/connection.md, "Signing in, out or to another account retires the provider and reads the new account\'s coverage"; spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"; spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone\'s map once Maps is on screen, never over navigation")', effect () => {
   const user = "/api/v1/user"
   const coverage = "/api/v1/maps/capabilities"
   const geocoding = "/api/v1/maps/geocode"
@@ -625,5 +641,20 @@ it.live('Skips or retires a Calendar lookup when Maps cannot use its account (sp
       const state = try (try MapsScreen.Machine).get()
       try checked([result, asks(phone, geocoding), state.fromEvent, state.place], [false, 1, 0, 0])
     }
+  }
+  const offline = try phoneOf()
+  provide running(offline, (path) => path === user ? { status: 200, body: {}, hangs: true } : undefined), TestClock.layer() {
+    const card = { ...ferryRef, ...ferry }
+    const waiting = fork openedFromChat(card)
+    try TestClock.withLive(eventually(() => asks(offline, user) === 1))
+    try TestClock.adjust("15 seconds")
+    const refused = try TestClock.withLive(Effect.orDie(Effect.timeout(Fiber.join(waiting), "3 seconds")))
+    const screen = try MapsScreen.Machine
+    const before = try screen.get()
+    const coordinatesOpened = try openedFromChat({ ...card, provider: "coordinates" })
+    const place = (try screen.get()).place
+    const spot = (try Atlas).spot(place)
+    try checked([refused, before.place, coordinatesOpened, spot?.name, spot?.providerId, offline.asked.map((call) => call.path)],
+      [false, 0, true, "Ferry Building", "coordinates", [user]])
   }
 })

@@ -3,8 +3,9 @@ import { assert, it } from "@effect/vitest"
 import { negotiatedOwnerTurn, type DeviceTurn, activityLabel } from "@elizaos/agent-host"
 import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
-import { canActionRun, ContextRegistry, readReminderPresentation, resolveActionContexts, validateToolArgs, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
-import { composeBrief, recalibrateBrief } from "../src/brief.vibe"
+import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
+import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
 import { ownerActivity, setDossier } from "../src/dossier.vibe"
 import { restoreEarlier } from "../src/evaluators/pages.vibe"
@@ -14,13 +15,14 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
 import { personalAssistantPlugin } from "../src/index.vibe"
+import { civilDate, dayStart, longDate, nextDate } from "../src/time.vibe"
 import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
 
 const check = (answer: object) => JSON.stringify({ requested: true, clock: "utc", destination: null, alert: "alert", important: false, ...answer })
@@ -488,6 +490,13 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
     const answered = try changeGoal({ op: "checkin", target: "Run a 10k", progress: "on_track", note: "ran 5k" }, "g5")
     const [goal] = try listGoals()
     try equal([answered.success, goal?.goal.reviewState, goal?.record.log.map(({ note }) => note)], [true, "OnTrack", ["ran 5k"]])
+    try changeGoal({ op: "create", title: "Meditate", cadence: "daily" }, "g5b")
+    const meditateMorning = rowsOf(seen, goalCheckinKind).find((row) => row.metadata.goalTitle === "Meditate" && row.metadata.slot === 1)
+    if (meditateMorning !== undefined) seen.tasks.set(meditateMorning.taskId, { ...meditateMorning, status: "Dismissed" })
+    try changeGoal({ op: "update", target: "Meditate", status: "paused" }, "g5c")
+    try changeGoal({ op: "update", target: "Meditate", status: "active" }, "g5d")
+    try equal(rowsOf(seen, goalCheckinKind).filter((row) => row.metadata.goalTitle === "Meditate" && row.status === "Scheduled").map((row) => row.metadata.slot), [2])
+    try changeGoal({ op: "delete", target: "Meditate" }, "g5e")
     const saved = [
       try changeGoal({ op: "create", title: "Run a half marathon", cadence: "none" }, "g6"),
       try changeGoal({ op: "create", title: "Run a marathon", cadence: "none" }, "g7"),
@@ -550,6 +559,13 @@ it.effect(`Review how my goals are going: one goal from its latest answer, or ev
         [true, '"Run a 10k" is at risk: your last check-in, Sun, Nov 22, 10:00 AM, said so ("skipped two runs"). 1 check-in was answered in the last 7 days. It has gone quiet since then, so it needs a fresh check-in.'],
       ],
       unchanged: before,
+    })
+    try changeGoal({ op: "update", target: "Run a 10k", status: "paused" }, "w14")
+    const pausedBefore = try listGoals()
+    const pausedReview = try changeGoal({ op: "review", target: "Run a 10k" }, "w15")
+    try equal({ review: [outcomeOf(pausedReview)].map(({ success, text, outcome }) => [success, success ? text : outcome]), unchanged: try listGoals() }, {
+      review: [[true, '"Run a 10k" is paused, so it has no check-ins now. Your last check-in, Sun, Nov 22, 10:00 AM, said it was at risk ("skipped two runs"). 1 check-in was answered in the last 7 days.']],
+      unchanged: pausedBefore,
     })
   }
 })
@@ -791,6 +807,38 @@ function ownerTurnRuntime(): OwnerTurnRuntime {
   return { runtime, prompts, answers }
 }
 
+function briefManagedCalendar(day: string, ownerZone: string, changedAt?: number) {
+  const sourceZone = "Pacific/Kiritimati"
+  const tomorrow = nextDate(day, 1)
+  const ownerMidnight = dayStart(day, ownerZone) ?? Number.NaN
+  const events = [
+    { externalId: "workshop", title: "Workshop", startAt: day, endAt: tomorrow, location: "Community Hall", isAllDay: true },
+    { externalId: "work-fair", title: "Work Fair", startAt: tomorrow, endAt: nextDate(tomorrow, 1), location: "Town Square", isAllDay: true },
+    { externalId: "retreat", title: "Retreat", startAt: nextDate(day, -1), endAt: nextDate(tomorrow, 1), location: "", isAllDay: true },
+    { externalId: "handoff", title: "Previous handoff", startAt: new Date(ownerMidnight - 3_600_000).toISOString(), endAt: new Date(ownerMidnight).toISOString(), location: "", isAllDay: false },
+    ...(changedAt === undefined ? [] : [{ externalId: "updated", title: "Recently revised", startAt: tomorrow, endAt: nextDate(tomorrow, 1), location: "", isAllDay: true }]),
+  ].map((event) => ({ ...event, calendarId: "work", description: "", status: "confirmed", timezone: sourceZone,
+    htmlLink: null, conferenceLink: null, organizer: null, attendees: [],
+    metadata: { transparency: "transparent", ...(event.externalId === "updated" && changedAt !== undefined ? { updated: new Date(changedAt).toISOString() } : {}) } }))
+  return cloudCalendar({ request: async ({ path }) => {
+    const requested = new URL(path, "https://calendar.example.invalid")
+    if (requested.pathname.endsWith("/accounts")) return { kind: "answered", status: 200, body: [{
+      provider: "google", side: "owner", connected: true, connectionId: "test-grant", identity: { email: "owner@example.invalid" }, grantedCapabilities: ["google.calendar.read"],
+    }] }
+    if (requested.pathname.endsWith("/calendars")) return { kind: "answered", status: 200, body: [{
+      calendarId: "work", accountId: "test-owner", accountEmail: "owner@example.invalid", label: "Work", accessRole: "owner", read: true, write: false,
+    }] }
+    if (!requested.pathname.endsWith("/feed")) return { kind: "refused", status: 404, body: {} }
+    const from = Date.parse(requested.searchParams.get("timeMin") ?? "")
+    const until = Date.parse(requested.searchParams.get("timeMax") ?? "")
+    const rows = events.filter((event) => {
+      const at = (value: string) => event.isAllDay ? dayStart(value, sourceZone) ?? Number.NaN : Date.parse(value)
+      return at(event.startAt) < until && at(event.endAt) > from
+    })
+    return { kind: "answered", status: 200, body: { calendarId: "work", events: rows, syncedAt: new Date().toISOString() } }
+  } })
+}
+
 const isoDay = (at: number) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/New_York" })
 
 it.effect('The model reads a trip, a return and the owner\'s own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")', effect () => {
@@ -869,8 +917,16 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       try changeRoutine({ op: "create", title: "Nap", times: ["25:00"] }, "h11"),
       try changeRoutine({ op: "create", title: "Nap" }, "h12"),
     ]
+    const brush = rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth")
+    try deliverRoutine(brush[1])
+    const beforeSnooze = seen.verbs.length
+    seen.refusals = 1
+    const refusedSnooze = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h13")
+    const unchanged = seen.verbs.length === beforeSnooze
+    const snoozed = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h14")
     try equal({
       replies: replies.map((reply) => [reply.success, reply.text]), listed: listed.text,
+      snooze: [refusedSnooze.success, refusedSnooze.text, unchanged, snoozed.success, snoozed.text, seen.verbs.at(-1)?.taskId === brush[1]?.taskId, seen.verbs.at(-1)?.verb],
       timed: timed.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]),
       triggers: rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth").map((row) => row.trigger),
     }, {
@@ -883,6 +939,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
         [true, 'Marked done "Stretch".'], [true, '"Stretch" is now paused.'],
       ],
       listed: '- "Stretch" (paused, afternoon (15:00) every day)',
+      snooze: [false, '"Brush teeth" was not changed.', true, true, 'Snoozed "Brush teeth".', true, { tag: "SnoozeFor", minutes: 10 }],
     })
   }
 })
@@ -892,10 +949,26 @@ it.effect('A check-in stores a summary only when the model wrote one for today (
   provide portsLayer(seen) {
     seen.answers.push("Summary for 2026-11-21: nothing new.")
     const wrongDay = try runCheckin("morning")
+    seen.answers.push("Summary for November 22, 2025: nothing new.")
+    const wrongYear = try runCheckin("morning")
+    seen.answers.push("Summary for Nov 21: nothing new.")
+    const wrongShort = try runCheckin("morning")
+    seen.answers.push("Summary for 21 November 2026: nothing new.")
+    const wrongDayFirst = try runCheckin("morning")
     seen.answers.push("Good morning. No open to-dos today, November 22.")
     const stored = try runCheckin("morning")
     const kept = try checkinReport("2026-11-22", "morning")
-    try equal([wrongDay.stored, wrongDay.result, stored.stored, kept?.summary], [false, "WrongDaySummary", true, "Good morning. No open to-dos today, November 22."])
+    try equal([wrongDay.stored, wrongDay.result, wrongYear.stored, wrongYear.result, wrongShort.stored, wrongShort.result, wrongDayFirst.stored, wrongDayFirst.result, stored.stored, kept?.summary], [false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", true, "Good morning. No open to-dos today, November 22."])
+
+    seen.now = Date.UTC(2026, 10, 23, 5, 30)
+    try stateOwnerZone("America/Los_Angeles")
+    const rightLocal = "Summary for 22 Nov., 2026: nothing new."
+    seen.answers.push(rightLocal, "Summary for Nov. 23, 2026: nothing new.", "Summary for 22 Nov., 2025: nothing new.")
+    const localDay = try runCheckin("night")
+    const utcDay = try runCheckin("night")
+    const commaYear = try runCheckin("night")
+    const localReport = try checkinReport("2026-11-22", "night")
+    try equal([localDay.date, localDay.stored, utcDay.result, commaYear.result, localReport?.summary], ["2026-11-22", true, "WrongDaySummary", "WrongDaySummary", rightLocal])
   }
 })
 
@@ -942,7 +1015,45 @@ it.effect('Check-ins come at the times I chose: the morning one at eight until I
   }
 })
 
-it.effect(`Brief me on my morning, evening or week: the kind and days are the planner's reading of my words, a choice outside the lists counts as none, an unnamed brief follows my clock, a weekly one covers seven days, every source is told or said unchecked, and only the evening one recaps what I finished today (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed")`, effect () => {
+it.effect(`Brief me on my morning, evening or week: the kind and days are the planner's reading of my words, a choice outside the lists counts as none, an unnamed brief follows my clock, a weekly one covers seven days, every source is told or said unchecked, and only the evening one recaps what I finished today (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone")`, effect () => {
+  const { runtime, prompts } = ownerTurnRuntime()
+  const owner = "00000000-0000-4000-8000-000000000001" as UUID
+  const agent = "00000000-0000-4000-8000-000000000002" as UUID
+  const other = "00000000-0000-4000-8000-000000000003" as UUID
+  const privateRoom = "00000000-0000-4000-8000-000000000004" as UUID
+  const sharedRoom = "00000000-0000-4000-8000-000000000005" as UUID
+  const zone = "Pacific/Pago_Pago"
+  const day = nextDate(civilDate(Date.now(), zone), 1)
+  const host = try calendarHost({ cache: runtime, agentId: agent, approvals: () => undefined, managed: briefManagedCalendar(day, zone) })
+  const service = new CalendarService(runtime, host)
+  const startAt = new Date((dayStart(day, zone) ?? Number.NaN) + 12 * 3_600_000).toISOString()
+  const endAt = new Date(Date.parse(startAt) + 3_600_000).toISOString()
+  const created = try runCalendarAction(host, { by: owner, conversation: privateRoom, id: "brief-facts", text: "", ownerZone: zone }, {
+    subaction: "create_event", title: "Checkup", description: "Appointment instructions", location: "Example Clinic", startAt, endAt, timeZone: zone, reviewBeforeCreate: false, statedClock: "none",
+  })
+  assert.strictEqual(created.success, true, created.text)
+  try Effect.sync(() => Object.assign(runtime, {
+    agentId: agent, actions: [briefAction], getService: (name: string) => name === "calendar" ? service : null,
+    getSetting: (key: string) => key === "ELIZA_ADMIN_ENTITY_ID" ? owner : key === "TIMEZONE" ? zone : undefined,
+    getRoom: async (id: UUID) => ({ id, worldId: agent }), getWorld: async () => ({ id: agent, agentId: agent }), getEntityById: async () => null,
+    getParticipantsForRoom: async (room: UUID) => room === privateRoom ? [agent, owner] : [agent, owner, other],
+  }))
+  const dispatch = effect (roomId: UUID, id: UUID) => {
+    const message: Memory = { id, entityId: owner, agentId: agent, roomId, content: { text: "Give me my brief for tomorrow." } }
+    try tryPromise(() => attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: "owner" }))
+    return try tryPromise(() => executePlannedToolCall(runtime, { message, userRoles: ["OWNER"], activeContexts: ["general"] }, { name: "BRIEF", params: { action: "compose_morning", period: "tomorrow" } }))
+  }
+  const toldPrivately = try dispatch(privateRoom, "00000000-0000-4000-8000-000000000006" as UUID)
+  const toldInSharedRoom = try dispatch(sharedRoom, "00000000-0000-4000-8000-000000000007" as UUID)
+  assert.strictEqual(toldPrivately.success, true, toldPrivately.text)
+  const expectedEnd = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endAt))
+  try equal([created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[0]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[0]?.includes("Appointment instructions")], [true, true, false, 1, true, false])
+  const lines = prompts[0]?.split("\n") ?? []
+  try equal([
+    lines.find((line) => line.startsWith("- Workshop")), lines.find((line) => line.startsWith("- Retreat")),
+    lines.some((line) => line.startsWith("- Work Fair") || line.startsWith("- Previous handoff")),
+  ], [`- Workshop, all day ${longDate(day)}, at Community Hall`, `- Retreat, all day ${longDate(nextDate(day, -1))} through ${longDate(nextDate(day, 1))}`, false])
+
   const seen = ports()
   seen.answers.push(check({}))
   const event = (title: string, startAt: number, more: object = {}) => ({ title, startAt, synced: false, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: seen.now, ...more })
@@ -1152,10 +1263,29 @@ it.effect('A check-in mentions a calendar event changed recently by its provider
     { title: "Refreshed only", startAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
     { title: "Moved by the provider", startAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: recent, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
     { title: "Unreadable", startAt: seen.now + 20 * hour, synced: true, metadataValid: false, providerEditedAt: recent, providerCreatedAt: old, copyUpdatedAt: seen.now },
+    { title: "Spanning today", startAt: seen.now - 20 * hour, endAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
+    { title: "Ended yesterday", startAt: seen.now - 14 * hour, endAt: seen.now - 12 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
+    { title: "All day yesterday", startAt: Date.UTC(2026, 10, 21, 10), endAt: Date.UTC(2026, 10, 22, 10), allDay: { first: "2026-11-21", until: "2026-11-22" }, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
   ]
   provide portsLayer(seen) {
     const { facts, partial } = try collectFacts(seen.now, "America/New_York")
-    try equal([facts.includes("Refreshed only"), facts.includes("Moved by the provider (changed recently)"), facts.includes("Unreadable"), partial], [false, true, false, true])
+    try equal([facts.includes("Refreshed only"), facts.includes("Moved by the provider (changed recently)"), facts.includes("Unreadable"), facts.includes("Spanning today"), facts.includes("Ended yesterday"), facts.includes("All day yesterday"), partial], [false, true, false, true, false, false, true])
+
+    const { runtime } = ownerTurnRuntime()
+    const zone = "Pacific/Pago_Pago"
+    const day = civilDate(seen.now, zone)
+    const agent = "00000000-0000-4000-8000-000000000002" as UUID
+    const host = try calendarHost({ cache: runtime, agentId: agent, approvals: () => undefined, managed: briefManagedCalendar(day, zone, seen.now - 2 * hour) })
+    const calendar = new CalendarService(runtime, host)
+    provide Calendar = {
+      effect events(window: Parameters<CalendarService["eventsBetween"]>[0]) {
+        return try tryPromise({ try: () => calendar.eventsBetween(window), catch: () => new CalendarUnavailable({ reason: "calendar fixture read failed" }) })
+      },
+    } {
+      const provider = try collectFacts(seen.now, zone)
+      const calendarLines = provider.facts.split("# Calendar\n")[1]?.split("\n\n")[0]?.split("\n").sort()
+      try equal([calendarLines, provider.partial], [["- Recently revised (changed recently)", "- Retreat", "- Workshop"], false])
+    }
   }
 })
 

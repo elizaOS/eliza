@@ -2,6 +2,8 @@ package ai.eliza.plugins.browsersurface;
 
 import static org.junit.Assert.*;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.webkit.WebBackForwardList;
@@ -13,6 +15,8 @@ import androidx.webkit.JavaScriptExecutionWorld;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewOutcomeReceiver;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,6 +25,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.util.ReflectionHelpers;
 
 /** Verifies BrowserReadingWorld keeps a ready document across same-document history navigation. */
@@ -66,6 +71,11 @@ public final class BrowserReadingWorldTest {
 
   private static BrowserReadingWorld readyWorld(HistoryWebView web, String origin, String docId,
       List<String> scripts, List<Boolean> removed) {
+    return readyWorld(web, origin, docId, scripts, removed, "\"excerpt-body\"");
+  }
+
+  private static BrowserReadingWorld readyWorld(HistoryWebView web, String origin, String docId,
+      List<String> scripts, List<Boolean> removed, String excerpt) {
     BrowserReadingWorld world = new BrowserReadingWorld(web);
     JavaScriptExecutionWorld fakeWorld = new JavaScriptExecutionWorld("eliza-browser-reading-v1", web);
     JavaScriptReplyProxy fakeProxy = new JavaScriptReplyProxy() {
@@ -76,7 +86,7 @@ public final class BrowserReadingWorldTest {
         if (javaScript.contains("document.URL")) {
           receiver.onResult("[\"" + docId + "\",\"" + web.shownUrl + "\"]");
         } else {
-          receiver.onResult("\"excerpt-body\"");
+          receiver.onResult(excerpt);
         }
       }
     };
@@ -129,6 +139,34 @@ public final class BrowserReadingWorldTest {
       assertEquals(Boolean.TRUE, failedAfterStart.get());
     } finally {
       web.destroy();
+    }
+  }
+
+  @Test public void askReleasesTheTruncationFlagOnlyWithTheApprovedExcerpt() throws Exception {
+    try (var activity = Robolectric.buildActivity(Activity.class).setup()) {
+      Activity host = activity.get();
+      HistoryWebView web = new HistoryWebView(host, "https://example.com/article", new HistoryList(List.of(), 0));
+      try {
+        BrowserReviewedReading reading = new BrowserReviewedReading(host, ignored -> fail("Ask never starts speech"), false);
+        for (Object truncated : List.of(true, false, "true")) {
+          JSObject excerpt = new JSObject().put("text", "Garden journal").put("truncated", truncated);
+          BrowserReadingWorld world = readyWorld(web, "https://example.com:443", "doc-1", new ArrayList<>(), new ArrayList<>(), excerpt.toString());
+          AtomicReference<JSObject> received = new AtomicReference<>();
+          PluginCall call = new PluginCall(null, "BrowserTabHost", "test", "reviewQuestion", new JSObject()) {
+            @Override public void resolve(JSObject result) { received.set(result); }
+            @Override public void reject(String text, String code, Exception cause, JSObject data) { fail(text); }
+          };
+          reading.reviewQuestion(call, "tab1", web, world, () -> true);
+          assertNull(received.get());
+          ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+          org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+          assertNotNull(received.get());
+          assertEquals("Garden journal", received.get().getString("text"));
+          assertEquals(Boolean.TRUE.equals(truncated), received.get().opt("truncated"));
+        }
+      } finally {
+        web.destroy();
+      }
     }
   }
 

@@ -216,12 +216,17 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
   const normal = try opened(false)
   const normalPopup = normal.applyOpened({ session: S, id: "p2", opener: "t1" })
   const askedPrivate = normal.applyOpened({ session: S, id: "p3", private: true })?.private
+  normal.applyState(committed())
+  const findReply = { session: S, id: "t1", navigation: "2", ticket: 4 }
   const find = [
-    normal.findResult({ session: S, id: "t1", index: 9, count: 3, done: true }, "t1"),
-    normal.findResult({ session: S, id: "t1", index: 1, count: 1 }, "t2"),
+    normal.findResult({ ...findReply, index: 9, count: 3, done: true }, "t1"),
+    normal.findResult({ ...findReply, index: 1, count: 1 }, "t2"),
     normal.findResult({ session: S, id: "t1", cleared: true }, "t1"),
-    normal.findResult({ session: S, id: "t1", index: -4, count: 1e9 }, "t1"),
-    normal.findResult({ session: "x", id: "t1", index: 0, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, index: -4, count: 1e9 }, "t1"),
+    normal.findResult({ ...findReply, session: "x", index: 0, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, navigation: "1", index: 1, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, ticket: undefined, index: 1, count: 1 }, "t1"),
+    normal.findResult({ ...findReply, ticket: 0.5, index: 1, count: 1 }, "t1"),
   ]
   const notice = normal.notice({ session: S, id: "t1", message: "x".repeat(500) })?.length
   try Effect.try(() => assert.deepStrictEqual(
@@ -235,7 +240,11 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
       foreign: undefined,
       normalPopup: { id: "p2", private: false },
       askedPrivate: true,
-      find: [{ cleared: false, index: 3, count: 3, done: true }, undefined, { cleared: true }, { cleared: false, index: 0, count: 1e9, done: false }, undefined],
+      find: [
+        { cleared: false, ticket: 4, count: 3, index: 3, done: true },
+        undefined, { cleared: true }, { cleared: false, ticket: 4, count: 1e9, index: 0, done: false },
+        undefined, undefined, undefined, undefined,
+      ],
       notice: 500,
       foreignNotice: undefined,
     },

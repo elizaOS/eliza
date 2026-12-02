@@ -7,6 +7,8 @@ import { assertModelOutputComplete, computeNextCronRunAtMs, ContextRegistry, MOD
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
+  DraftWords, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
+  appendDraft, builderJob, draftWords, readWorkflowList, renameDraft, workflowDefinitions, workflowRows,
 } from "@elizaos/plugin-workflow-client"
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
 import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
@@ -259,6 +261,100 @@ effect function saved(rig: Harness, draft: PhoneWorkflowSpec, copy = "") {
   return { catalog, receipt, mutationId, specDigest: validated.specDigest }
 }
 
+effect function carryBuilder(event: WorkflowsBuilder.Event) {
+  const builder = try WorkflowsBuilder.Machine
+  const moved = try builder.send(event)
+  for (const requested of moved.out) {
+    const job = builderJob(requested)
+    if (job.kind === "answer") try ignore(builder.send(try job.answered))
+    else try job.work
+  }
+}
+
+effect function editReviewedWorkflow(rig: Harness, workflowId: string) {
+  const sent: { readonly path: string; readonly expected: unknown; readonly mutation: unknown }[] = []
+  let loseReply = true
+  const host = Layer.succeed(WorkflowsScreenHost, {
+    owner: () => succeed(owner), verifiedOwner: () => succeed(owner),
+    request: effect (path: string, body: unknown) => {
+      const reply = try rig.request(path, body)
+      if ((path.endsWith("/phone-spec") || path.endsWith("/phone/workflows")) && typeof body === "object" && body !== null) {
+        sent.push({ path, expected: "expectedVersionId" in body ? body.expectedVersionId : undefined, mutation: "mutationId" in body ? body.mutationId : undefined })
+        if (loseReply) throw workflowHttpError(0, {})
+      }
+      return reply
+    },
+    call: (request) => succeed(request.url.startsWith("/api/triggers") ? { triggers: [] } : { tasks: [] }),
+    keyPrefix: "builder-recovery", attemptKey: (id: number) => succeed(`builder-${id}`),
+    refresh: () => Effect.void, showing: () => succeed(true), uncovered: () => succeed(true), tappedRun: () => succeed(undefined),
+  })
+  const device = Layer.succeed(WorkflowsDraftDevice, {
+    device: () => succeed(undefined), notes: () => succeed(undefined), calendars: () => succeed(undefined),
+    calendarAccess: () => succeed("Denied"), openSettings: () => Effect.void, earlierDraft: () => succeed(undefined),
+  })
+  provide Layer.mergeAll(host, device, workflowRows, workflowDefinitions, draftWords, WorkflowsList.machine(), WorkflowsBuilder.machine()) {
+    const rows = try WorkflowRows
+    const owned = try rows.owner(owner, owner)
+    const list = try WorkflowsList.Machine
+    try list.send({ type: "ownerChanged", owner: owned })
+    const asked = try list.send({ type: "readList" })
+    for (const request of asked.out) {
+      if (request.tag === "ReadList") try ignore(list.send(try readWorkflowList(request.ticket, request.owner)))
+    }
+    const listed = (try rows.view(owned)).rows.find((row) => row.id === workflowId)
+    if (listed === undefined) return try die(new Error("The saved workflow was not listed"))
+    const original = try rig.client.detail(workflowId)
+    const version = try (try WorkflowDefinitions).store(listed.number, original)
+    try carryBuilder({ type: "ownerChanged", owner: owned })
+    try carryBuilder({ type: "openBuilder", workflow: listed.number, version, unfinished: false })
+    const opened = try (try DraftWords).view()
+    const name = "Renamed in the phone builder"
+    try renameDraft(name)
+    try carryBuilder({ type: "keepDraft" })
+    try carryBuilder({ type: "reviewSave", unfinished: false })
+    try carryBuilder({ type: "confirmSave", unfinished: false })
+    const builder = try WorkflowsBuilder.Machine
+    const lost = try builder.get()
+    const store = try KeyValueStore.KeyValueStore
+    const retainedKey = `builder-recovery/draft/${owner}/submit`
+    const held = (try store.get(retainedKey)) !== undefined
+    const checked = try exit(carryBuilder({ type: "checkSave" }))
+    const settled = try builder.get()
+    const cleared = (try store.get(retainedKey)) === undefined
+    const all = try rig.client.list()
+    const edited = try rig.client.detail(workflowId)
+    const editedSpec = try validatePhoneWorkflowSpec(edited.phoneSpec)
+    const loadedSteps = opened.steps.map((step) => step.id)
+    const mutation = sent[0]?.mutation
+    try check(() => assert.deepStrictEqual({
+      loaded: { name: opened.name, steps: loadedSteps },
+      sent: sent.map(({ path, expected }) => ({ path, expected })), keyed: typeof mutation === "string" && mutation !== "",
+      lost: [lost.save.attempt.outcome, lost.save.live, held], settled: [Exit.isSuccess(checked), settled.save.attempt.outcome, settled.open, cleared],
+      workflows: all.map(({ id, name: title }) => [id, title]), versionChanged: edited.versionId !== original.versionId,
+      edited: { trigger: editedSpec.trigger, steps: editedSpec.steps.map((step) => step.id) },
+    }, {
+      loaded: { name: original.name, steps: ["text", "line"] },
+      sent: [{ path: `/api/workflow/workflows/${workflowId}/phone-spec`, expected: original.versionId }], keyed: true,
+      lost: ["Sent", false, true], settled: [true, "Confirmed", false, true],
+      workflows: [[workflowId, name]], versionChanged: true, edited: { trigger: { kind: "manual" }, steps: ["text", "line"] },
+    }))
+
+    loseReply = false
+    try carryBuilder({ type: "openBuilder", workflow: 0, version: 0, unfinished: false })
+    try appendDraft("supplied_text", 0, "A new manual workflow", "", [])
+    try renameDraft("New manual workflow")
+    try carryBuilder({ type: "keepDraft" })
+    try carryBuilder({ type: "reviewSave", unfinished: false })
+    try carryBuilder({ type: "confirmSave", unfinished: false })
+    const created = (try rig.client.list()).find(({ id }) => id !== workflowId)
+    const createdSpec = try validatePhoneWorkflowSpec(created?.phoneSpec)
+    const after = try builder.get()
+    try check(() => assert.deepStrictEqual({ sent: sent.slice(1).map(({ path, expected }) => [path, expected]), name: createdSpec.name,
+      trigger: createdSpec.trigger, outcome: after.save.attempt.outcome },
+      { sent: [["/api/workflow/phone/workflows", undefined]], name: "New manual workflow", trigger: { kind: "manual" }, outcome: "Confirmed" }))
+  }
+}
+
 it.effect(`Show Workflows while a workflow call runs, without changing which calls of it run (spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results")`, effect () => {
   const runtime = { contexts: try Effect.try(() => new ContextRegistry([workflowsContext])) } as unknown as IAgentRuntime
   const label = try Effect.try(() => activityLabel(runtime, workflowAction))
@@ -282,7 +378,7 @@ it.live('Every workflow request reaches the drafting model, which refuses what t
   }
 })
 
-it.live('Recover one reviewed run across an interrupted reply (spec/workflow/index.md, "Story: Recover one reviewed run across an interrupted reply"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "Story: Review the exact typed workflow that my agent will save"; spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version")', effect () => {
+it.live('Recover one reviewed run across an interrupted reply (spec/workflow/index.md, "Story: Recover one reviewed run across an interrupted reply"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "Story: Review the exact typed workflow that my agent will save"; spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version"; spec/workflow/screen/builder.md, "Story: Save a workflow on the agent once")', effect () => {
   provide KeyValueStore.layerMemory {
     const rig = try harness()
     const { catalog, receipt, mutationId, specDigest } = try saved(rig, greeting)
@@ -345,6 +441,7 @@ it.live('Recover one reviewed run across an interrupted reply (spec/workflow/ind
     try check(() => assert.deepStrictEqual(
       [identity, identity.id === otherOrigin.id, identity.bindingHash === otherOrigin.bindingHash, identity.id === otherVersion.id, decisions],
       [again, true, false, false, ["offer", "withdraw", "stale"]]))
+    try editReviewedWorkflow(rig, receipt.workflowId)
   }
 })
 
@@ -445,8 +542,8 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
   try check(() => assert.deepStrictEqual([
     restoredRevision.removed, restoredRevision.active, restoredSource.sourceDigest, restoredRow?.name, restoredRow?.description,
     restoredRow?.spec.name, restoredRow?.spec.description, restoredRow?.specDigest,
-  ], [false, false, original.sourceDigest, "Renamed generated note", "Current description",
-    "Renamed generated note", "Current description", restoredDigest]))
+  ], [false, false, original.sourceDigest, "Renamed generated note", "v1",
+    "Renamed generated note", "v1", restoredDigest]))
 })
 
 it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")`, effect () => {

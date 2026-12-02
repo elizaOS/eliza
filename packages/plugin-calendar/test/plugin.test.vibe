@@ -905,7 +905,8 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const afterMonday = try said("slot-32", "Rename the stretch 2 days after Monday to Midweek, just this one", { ...occurrence, query: "stretch", title: "Midweek" })
   const afterMondayWeek = try said("slot-33", "Rename the stretch a week after Monday to Weekly stretch, just this one", { ...occurrence, query: "stretch", title: "Weekly stretch" })
   const afterYesterday = try said("slot-34", "Rename the stretch a week after yesterday to Saturday wind-down, just this one", { ...occurrence, query: "stretch", title: "Saturday wind-down" })
-  assert.deepStrictEqual([nextWeek, duration, fromYesterday, inDaysFromTomorrow, namedFirst, afterMonday, afterMondayWeek, afterYesterday].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+  const lastSaturday = try said("slot-35", "Rename last Saturday's gear check to Gear review, just this one", { subaction: "update_event", query: "gear check", title: "Gear review" })
+  assert.deepStrictEqual([nextWeek, duration, fromYesterday, inDaysFromTomorrow, namedFirst, afterMonday, afterMondayWeek, afterYesterday, lastSaturday].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
     [true, "Spring planning", "2030-03-11T15:00:00.000Z", "2030-03-11T15:15:00.000Z"],
     [true, "Trail walk", "2030-03-04T15:00:00.000Z", "2030-03-04T15:15:00.000Z"],
     [true, "Recovery", "2030-03-05T15:00:00.000Z", "2030-03-05T15:15:00.000Z"],
@@ -914,7 +915,16 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Midweek", "2030-03-06T15:00:00.000Z", "2030-03-06T15:15:00.000Z"],
     [true, "Weekly stretch", "2030-03-11T14:00:00.000Z", "2030-03-11T14:15:00.000Z"],
     [true, "Saturday wind-down", "2030-03-09T15:00:00.000Z", "2030-03-09T15:15:00.000Z"],
+    [true, "Gear review", "2030-03-03T00:00:00.000Z", "2030-03-03T00:30:00.000Z"],
   ])
+  try TestClock.setTime(Date.parse("2030-03-10T07:30:00Z"))
+  const sameSaturday = try said("slot-36", "Rename last Saturday's gear review to Gear rechecked, just this one", { subaction: "update_event", query: "gear", title: "Gear rechecked" })
+  assert.deepStrictEqual([sameSaturday.success, at(sameSaturday.data, "event", "title"), ...span(sameSaturday)],
+    [true, "Gear rechecked", "2030-03-03T00:00:00.000Z", "2030-03-03T00:30:00.000Z"])
+  const ordinalLong = try said("slot-37", "Rename the gear appointment on the last Saturday of March to Gear inventory", { subaction: "update_event", query: "gear", title: "Gear inventory" })
+  const ordinalShort = try said("slot-38", "Rename the gear appointment on the last Sat. of March to Gear count", { subaction: "update_event", query: "gear", title: "Gear count" })
+  assert.deepStrictEqual([ordinalLong, ordinalShort].map((result) => [result.success, at(result.data, "requiresInput"), at(result.data, "missing"), result.effectReceipts?.length ?? 0]),
+    [[false, true, ["date"], 0], [false, true, ["date"], 0]])
   try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
 
   const google = googleCalendar()
@@ -1088,6 +1098,14 @@ it.effect(`Keep the calendar events I saved before this version (spec/calendar/r
   assert.deepStrictEqual([held?.complete, held?.events.length, held?.unavailable], [false, 0, ["eliza"]])
   const blocked = try runCalendarAction(review, { by: "owner-entity", conversation: "room:owner", id: "message-2", text: "" }, { subaction: "create_event", title: "New", startAt: "2030-03-05T17:00:00Z", endAt: "2030-03-05T18:00:00Z", reviewBeforeCreate: false, statedClock: "none" })
   assert.deepStrictEqual([blocked.success, broken.has(rowsKey)], [false, false])
+})
+
+it.effect('Calendar facts for a brief keep the event end and place (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then")', effect () => {
+  const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+  const created = try runCalendarAction(host, { by: "owner-entity", conversation: "room:owner", id: "brief-facts", text: "", ownerZone: "UTC" }, { subaction: "create_event", title: "Dentist", location: "Main St", startAt: "2030-03-04T15:00:00Z", endAt: "2030-03-04T16:00:00Z", timeZone: "UTC", reviewBeforeCreate: false, statedClock: "none" })
+  const service = new CalendarService(undefined, host)
+  const facts = try tryPromise(() => service.eventsBetween({ startAt: Date.parse("2030-03-04T00:00:00Z"), endAt: Date.parse("2030-03-05T00:00:00Z") }))
+  assert.deepStrictEqual([created.success, facts.map((fact) => [fact.title, fact.endAt, fact.location])], [true, [["Dentist", Date.parse("2030-03-04T16:00:00Z"), "Main St"]]])
 })
 
 it.effect(`A read with no connected calendar account says that none is connected, beside what the agent's own calendar holds (spec/calendar/actions.md, "A read with no connected calendar account says that none is connected, never only that the calendar is empty")`, effect () => {
