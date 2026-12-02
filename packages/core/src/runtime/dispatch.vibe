@@ -124,7 +124,7 @@ export const DispatchLive: Layer.Layer<Dispatch, never, Host | Lifecycle | Setti
   const { pipelineHooks, extensionsMachine } = try Components
   const callbacks = kernelCallbacks(kernel)
   const embeddings: RuntimeEmbeddings = new RuntimeEmbeddings(runtime, {
-    resolveModelRegistrations: (modelType) => models.resolveModelRegistrations(modelType),
+    resolveModelRegistrations: (modelType, provider) => models.resolveModelRegistrations(modelType, provider),
   })
   const host: RuntimeModelDispatchHost = {
     confidentialInference: () => options.confidentialInference,
@@ -197,7 +197,9 @@ export effect function probeEmbeddingDimension(): void!DispatchFailure!RuntimeKe
     const [first] = error.attempts
     const single = error.attempts.length === 1
     const context = { src: "agent", agentId: runtime.agentId, attempts: error.attempts }
-    if (single && first?.provider === "local" && first.error.includes("no on-device embedding handler is registered")) {
+    if (single && first?.error === "no registered handler yet") {
+      runtime.logger.info(context, "Configured TEXT_EMBEDDING provider has not registered yet; keeping embedding generation disabled until the deferred re-probe pins it")
+    } else if (single && first?.provider === "local" && first.error.includes("no on-device embedding handler is registered")) {
       runtime.logger.info(context, "Local TEXT_EMBEDDING handler will register during deferred plugin boot; keeping embedding generation disabled until the deferred probe")
     } else {
       runtime.logger.error(
