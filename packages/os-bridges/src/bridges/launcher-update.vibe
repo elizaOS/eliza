@@ -122,14 +122,12 @@ export service LauncherPageHost {
   tell(text: string): void!!
 }
 
-/** The launcher's update machine as the app keeps it, eliza's or the app's own under the same rules: this bridge reads its state and sends it events, and takes no proof of what was accepted. */
 export service LauncherUpdateMachine {
   readonly changes: Stream.Stream<Updates>
   get(): Updates!!
   send(event: Event): unknown!LauncherUpdate.Rejected
 }
 
-/** The page's update machine as the app keeps it, eliza's or the app's own under the same rules: this bridge reads its state and sends it events, and takes no proof of what was accepted. */
 export service LauncherPageMachine {
   readonly changes: Stream.Stream<Page>
   get(): Page!!
