@@ -112,7 +112,7 @@ module fake {
 
   const accessHash = (id: number) => Long.fromNumber(id * 7 + 1)
 
-  export function fakeTelegram({ qrReplies = [] }: { qrReplies?: readonly QrReply[] } = {}): FakeTelegram {
+  export function fakeTelegram({ qrReplies = [], savedMessages = false }: { qrReplies?: readonly QrReply[]; savedMessages?: boolean } = {}): FakeTelegram {
     const replies = [...qrReplies]
     const expiry = Promise.withResolvers<void>()
     const people: Person[] = [
@@ -123,6 +123,7 @@ module fake {
       { id: 2999, firstName: "Mom", username: "mom" },
     ]
     const chats: Chat[] = [
+      ...(savedMessages ? [{ key: `user:${ownerId}`, title: "Ana Silva", kind: "DirectMessage" as const, username: "anasilva", archived: false, pinned: false, readInboxMaxId: 99 }] : []),
       { key: "user:2001", title: "Bo Chen", kind: "DirectMessage", username: "bochen", archived: false, pinned: true, readInboxMaxId: 101 },
       { key: "chat:3001", title: "Family", kind: "GroupChat", archived: false, pinned: false, readInboxMaxId: 103 },
       { key: "channel:4001", title: "Builders", kind: "Supergroup", username: "builders", archived: false, pinned: false, readInboxMaxId: 106 },
@@ -137,6 +138,7 @@ module fake {
     const base = 1730000000
     let nextId = 110
     const messages: Stored[] = [
+      ...(savedMessages ? [{ id: 99, chat: `user:${ownerId}`, date: base + 1500, text: "Passport scan and flight notes", out: true, mentioned: false }] : []),
       { id: 101, chat: "user:2001", date: base + 1000, text: "Are we still on for lunch?", out: true, mentioned: false },
       { id: 102, chat: "user:2001", date: base + 1060, text: "Yes, see you at noon!", out: false, mentioned: false, replyTo: 101 },
       { id: 109, chat: "user:2001", date: base + 1100, text: "Bring the map", out: false, mentioned: false },
