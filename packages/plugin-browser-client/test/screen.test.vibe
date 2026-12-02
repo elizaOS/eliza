@@ -33,6 +33,9 @@ module native {
     beforeCreate?: () => Promise<void>
     beforeNavigate?: (report: (previous: Omit<BrowserTabState, "sequence">) => void) => void
     replyAfterTerminal?: boolean
+    beforeTerminal?: (address: string) => Promise<void> | undefined
+    beforeNavigateReply?: (address: string) => Promise<void> | undefined
+    beforeStop?: () => Promise<void>
   }
 
   /** @throws {never} */
@@ -73,11 +76,25 @@ module native {
         const loading = state(options.session, options.id, { navigation: nav, url: options.url, loading: true })
         const terminal = Promise.resolve()
           .then(() => emit("stateChanged", loading))
+          .then(() => native.beforeTerminal?.(options.url))
           .then(() => emit("stateChanged", state(options.session, options.id, { navigation: nav, url: options.url, loading: false, committed: true, title: "Example" })))
         if (native.replyAfterTerminal) await terminal
+        if (native.beforeNavigateReply !== undefined) await native.beforeNavigateReply(options.url)
         return loading
       },
-      async command(options: { session: string; id: string }) { note("command", options); return echo(options) },
+      async command(options: { session: string; id: string; command: string; navigation?: string }) {
+        note("command", options)
+        if (options.command === "stop") {
+          await native.beforeStop?.()
+          const active = navigations.get(options.id)
+          if (options.navigation !== undefined && options.navigation !== active) {
+            note("stopRefused", options.navigation)
+            throw new Error("Previous navigation")
+          }
+          note("stopped", active)
+        }
+        return echo(options)
+      },
       async present(options: unknown) { note("present", options) },
       async close(options: { id: string }) { note("close", options); normalTabs.delete(options.id) },
       async find(options: { session: string; id: string }) { note("find", options); return found(options, 1) },
@@ -569,7 +586,7 @@ it.live(`Open a native pop-up under its opener and close one that cannot fit (sp
   }
 }, 30_000)
 
-it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
+it.live(`Draw the page where the screen marks it, below the host while the find bar is open, and hide it while clearing is asked (spec/browser/screen/address.md, "The find bar opens over a shown page"; spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"; spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late")`, effect () => {
   const device = deviceOf()
   provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
     const first = (try until((s) => s.hydrated)).selected
@@ -645,6 +662,37 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
     try checked(try submitTyped(first, "http://next.example.invalid/"), true)
     const loaded = try reached((try (try BrowserPages).of(first)).changes, (page) => page.phase === "Shown" && page.load >= nextLoad)
     try checked([loaded.load, loaded.secure, host.session.pageBinding(id)?.url], [nextLoad, false, "http://next.example.invalid/"])
+
+    device.beforeNavigate = undefined
+    device.replyAfterTerminal = false
+    const active = "https://example.test/old-load"
+    const terminal = Promise.withResolvers<void>()
+    const delayedStop = Promise.withResolvers<void>()
+    device.beforeTerminal = (address) => address === active ? terminal.promise : undefined
+    device.beforeStop = () => delayedStop.promise
+    try checked(try submitTyped(first, active), true)
+    try eventually(() => host.session.info(id)?.url === active && host.session.info(id)?.loading === true)
+    try checked(try tellPage(first, { type: "stop" }), true)
+    try eventually(() => calls(device, "command").length === 1)
+    try shown(first, "https://example.test/replacement")
+    try sync(() => delayedStop.resolve())
+    try eventually(() => calls(device, "stopped").length + calls(device, "stopRefused").length === 1)
+    try checked(calls(device, "stopped"), [])
+    try sync(() => terminal.resolve())
+
+    const pendingAddress = "https://example.test/pending-load"
+    const started = Promise.withResolvers<void>()
+    const pendingTerminal = Promise.withResolvers<void>()
+    device.beforeTerminal = (address) => address === pendingAddress ? pendingTerminal.promise : undefined
+    device.beforeNavigateReply = (address) => address === pendingAddress ? started.promise : undefined
+    device.beforeStop = undefined
+    try checked(try submitTyped(first, pendingAddress), true)
+    try eventually(() => navigated(device).includes(pendingAddress))
+    try checked(try tellPage(first, { type: "stop" }), true)
+    try sync(() => started.resolve())
+    try eventually(() => calls(device, "stopped").length === 1)
+    try checked([calls(device, "stopRefused").length, (try pageOf(first)).phase], [1, "Stopped"])
+    try sync(() => pendingTerminal.resolve())
   }
 }, 30_000)
 

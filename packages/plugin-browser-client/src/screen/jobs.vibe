@@ -330,15 +330,35 @@ effect function nativeGo(tab: number, load: number, id: string, begin: BrowserTa
   const pending: NativeLoad = { kind: "pending", load, after: navigationNumber(host.session.info(id)?.navigation) }
   loads.set(tab, pending)
   const raw = try begin
-  if (loads.get(tab) !== pending || !Page.canCommitted(try pageOf(tab), load)) return false
+  const page = try pageOf(tab)
+  const stopped = stoppedLoad(page, load)
+  if (loads.get(tab) !== pending || (!stopped && !Page.canCommitted(page, load))) return false
   const reply = Option.getOrUndefined(nativeIdentity(raw))
   const navigation = navigationNumber(reply?.navigation)
   if (reply === undefined || !host.session.owns(reply) || reply.id !== id || !Number.isSafeInteger(reply.sequence) || navigation <= pending.after) return false
   loads.set(tab, { kind: "anchored", load, since: navigation })
+  if (stopped) {
+    try stopNativeLoad(tab, load)
+    return true
+  }
   const first: NativeReceipt = { raw, navigation, sequence: reply.sequence }
   const latest = pending.latest
   try observedNativePage(latest !== undefined && newerReceipt(latest, first) ? latest.raw : first.raw)
   return true
+}
+
+const stoppedLoad = (page: PageState, load: number): boolean => page.phase === "Stopped" && page.load === load + 1
+
+// spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"
+effect function stopNativeLoad(tab: number, load: number): void!!(BrowserTabHost | BrowserPages) {
+  const host = try BrowserTabHost
+  const page = try pageOf(tab)
+  const loads = loadsOf(host)
+  const claim = loads.get(tab)
+  if (!stoppedLoad(page, load) || claim?.kind !== "anchored" || claim.load !== load) return
+  const id = hostedTabId(host, tab)
+  loads.delete(tab)
+  try ignore(hosted("command", (plugin, session) => plugin.command({ session, id, command: "stop", navigation: String(claim.since) })))
 }
 
 export effect function guardOf(tab: number): Option.Option<BrowserPageGuard>!!BrowserTabHost {
@@ -371,7 +391,7 @@ export function pageJob(tab: number): (fx: PageOut) => BrowserJob<PageEvent, Pag
     });
     when { tag: "Halt", let load }: run(`halt ${tab}`, effect {
       const host = try BrowserTabHost
-      if (host.web === undefined) try ignore(hosted("command", (plugin, session) => plugin.command({ session, id: hostedTabId(host, tab), command: "stop" })))
+      if (host.web === undefined) try stopNativeLoad(tab, load)
       else try sync(() => host.web?.stop(browserTabId(tab), load))
     });
     when { tag: "Visit", let load }: run(`visit ${tab}`, visited(tab, load));
