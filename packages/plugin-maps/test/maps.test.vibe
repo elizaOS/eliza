@@ -711,6 +711,8 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const asked = try act("MAPS_PLACE", old, { query: "pharmacy", useCurrentLocation: true })
   const nearBy = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 31 * 60_000 }, "pharmacy near by"), { query: "pharmacy", useCurrentLocation: true })
   const route = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk" })
+  const routeCased = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: " WALK " })
+  const routeUnsupportedCased = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: " TRANSIT " })
   const fromHere = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true })
   const fromHereWithStart = try act("MAPS_ROUTE", recent, { origin: "my current location", destination: "Coit Tower", useCurrentLocation: true })
   const park = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Golden Gate Park", travelMode: "walk" })
@@ -752,6 +754,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     asked: [asked.success, (asked.data as { readonly state: string }).state, recognizedMapsCards(asked.text ?? "")[0]?.card.kind],
     nearBy: [nearBy.success, nearByCard?.kind, nearByCard?.kind === "locate" ? nearByCard.query : undefined],
     route: [route.success, routeText.includes("Alternatives: 1. 20 min"), routeText.includes("Google Maps Platform via Eliza Cloud"), recognizedMapsCards(routeText).map((found) => found.card.kind === "route" ? found.card.warnings : found.card.kind)],
+    routeCased: [routeCased.success, (routeCased.data as { readonly travelMode?: string }).travelMode, routeUnsupportedCased.success, (routeUnsupportedCased.data as { readonly code?: string }).code],
     plain: withoutMapsCards(routeText).includes("MAPSCARD"),
     fromHere: [fromHere.success, locateCard(fromHere)],
     fromHereWithStart: [fromHereWithStart.success, locateCard(fromHereWithStart), searchedFor("my current location")],
@@ -785,6 +788,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     asked: [false, "awaiting-location", "locate"],
     nearBy: [false, "locate", "pharmacy"],
     route: [true, true, true, [["No live traffic."]]],
+    routeCased: [true, "walk", false, "unsupported"],
     plain: false,
     fromHere: [false, ["route-origin", undefined, "Coit Tower", undefined]],
     fromHereWithStart: [false, ["route-origin", undefined, "Coit Tower", undefined], 0],

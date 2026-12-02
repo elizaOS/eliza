@@ -87,7 +87,8 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
 }
 
 function travelModeOf(value: unknown): TravelMode | undefined {
-  return Schema.is(TravelMode)(value) ? value : undefined
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : value
+  return Schema.is(TravelMode)(normalized) ? normalized : undefined
 }
 
 function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
