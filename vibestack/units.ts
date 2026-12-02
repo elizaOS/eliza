@@ -9,8 +9,9 @@ import { fail } from "./gen/types.ts";
 import type { Unit } from "./prove.ts";
 import { modules, originalColumn, type Spec } from "./parse.ts";
 import { defines } from "./review.ts";
-import { act } from "./action.ts";
+import { act, type Ran } from "./action.ts";
 import type { Memory } from "./cache.ts";
+import { escapeRegex } from "./run.ts";
 import { plainText } from "./scan.ts";
 import { areaDirs, codeDirOf, codeDirs, filesUnder, manifest, readSrc, sha, SIMULATIONS, tsApi, writeWhole, type SrcFile } from "./util.ts";
 import { effectAdapter } from "./gen/vibe.ts";
@@ -23,6 +24,7 @@ const ANNOTATIONS = ["backend", "pure", "requires", "ensures", "invariant", "dec
  * watches gen/ hears of what changed alone; what the generation did not write is swept away (`mirrorGen`).
  */
 const generations = new Map<string, Set<string>>();
+const stagedCopies = new Map<string, ReadonlyMap<string, string>>();
 function put(root: string, file: string, text: string, staged?: Map<string, string>): boolean {
   if (staged) {
     staged.set(file, text);
@@ -32,7 +34,7 @@ function put(root: string, file: string, text: string, staged?: Map<string, stri
   let was: string | undefined;
   try { was = fs.readFileSync(file, "utf8"); } catch { was = undefined; }
   if (was === text) return false;
-  fs.writeFileSync(file, text);
+  writeWhole(file, text);
   return true;
 }
 
@@ -51,7 +53,7 @@ function genDir(root: string, staged?: Map<string, string>): string {
  * Write what a generation staged, only the files whose text changed, and return them. gen/traces, the simulations'
  * scratch (simulate.ts), is cleared only when a file changed: then a model may have, and what was simulated of it is stale.
  */
-export function publishGen(root: string, staged: ReadonlyMap<string, string>): string[] {
+export function publishGen(root: string, staged: ReadonlyMap<string, string>, clearTraces = true): string[] {
   const changed = new Map<string, string | undefined>();
   const dir = path.join(root, "gen");
   const existed = fs.existsSync(dir);
@@ -72,7 +74,7 @@ export function publishGen(root: string, staged: ReadonlyMap<string, string>): s
       changed.set(file, saved);
       writeWhole(file, text);
     }
-    if (changed.size) fs.rmSync(path.join(root, SIMULATIONS), { recursive: true, force: true });
+    if (clearTraces && changed.size) fs.rmSync(path.join(root, SIMULATIONS), { recursive: true, force: true });
   } catch (error) {
     for (const [file, previous] of changed) {
       if (previous) fs.renameSync(previous, file);
@@ -84,6 +86,7 @@ export function publishGen(root: string, staged: ReadonlyMap<string, string>): s
   }
   if (undo) fs.rmSync(undo, { recursive: true, force: true });
   generations.set(root, new Set(staged.keys()));
+  stagedCopies.set(root, staged);
   return [...changed.keys()];
 }
 
@@ -176,8 +179,9 @@ function namespace(dir: string, name: unknown): string {
  * stale survives a rename; but for gen/traces, where this check's simulations write what they run (simulate.ts), still
  * running as this does, and which the next check begins by removing.
  */
-export function mirrorGen(root: string, specs: Spec[], scope?: { scratch: string; ownerDirs: string[] }): string[] {
+export function mirrorGen(root: string, specs: Spec[], scope?: { scratch: string; ownerDirs: string[] }, inMemory?: ReadonlyMap<string, string>): string[] {
   const output = scope?.scratch ?? root;
+  const cachedText = inMemory ?? stagedCopies.get(output);
   const wrote: string[] = [];
   const written = generations.get(output) ?? new Set<string>();
   generations.set(output, written);
@@ -193,33 +197,43 @@ export function mirrorGen(root: string, specs: Spec[], scope?: { scratch: string
   };
   const from = path.join(output, "gen");
   sweep(from);
+  const byName = new Map(specs.map((s) => [s.name, s]));
   const rootsByOwner = new Map<string, string[]>();
   for (const dir of scope ? scope.ownerDirs : codeDirs(root).filter(Boolean)) rootsByOwner.set(dir, []);
   if (rootsByOwner.size) for (const spec of specs) for (const dir of areaDirs(root, spec.file)) rootsByOwner.get(`${dir}/`)?.push(spec.name);
+  const fromFiles = fs.existsSync(from) ? fs.readdirSync(from) : [];
   for (const [dir, roots] of rootsByOwner) {
     const needed = new Set<string>();
-    const need = (name: string) => { if (!needed.has(name)) { needed.add(name); specs.find((s) => s.name === name)?.imports.forEach(need); } };
+    const need = (name: string) => { if (!needed.has(name)) { needed.add(name); byName.get(name)?.imports.forEach(need); } };
     for (const name of roots) need(name);
     const to = path.join(root, dir, "gen");
-    const files = fs.existsSync(from) ? fs.readdirSync(from).filter((f) => needed.has(f.match(/^(\w+)\.(?:ts|conformance\.ts)$/)?.[1] ?? "")) : [];
+    const files = fromFiles.filter((f) => needed.has(f.match(/^(\w+)\.(?:ts|conformance\.ts)$/)?.[1] ?? ""));
+    const ownerStaged = new Map<string, string>();
     const copied = new Map<string, string>();
     if (files.length) {
-      fs.mkdirSync(to, { recursive: true });
       for (const f of [...files, "package.json", ...files.some((f) => f.endsWith(".conformance.ts")) ? ["_conformance.ts"] : []]) {
-        const text = fs.readFileSync(path.join(from, f), "utf8");
+        const srcPath = path.join(from, f);
+        const text = cachedText?.get(srcPath) ?? fs.readFileSync(srcPath, "utf8");
         copied.set(f, text);
-        if (put(output, path.join(to, f), text)) wrote.push(path.join(to, f));
+        ownerStaged.set(path.join(to, f), text);
       }
-    }
-    const ownerDir = path.join(root, dir);
-    const info = files.length ? packageFaceInfo(ownerDir) : undefined;
-    for (const spec of specs) {
-      const tsText = copied.get(`${spec.name}.ts`);
-      if (tsText !== undefined) wrote.push(...writeFaces(output, ownerDir, to, spec, tsText, undefined, info));
+      const ownerDir = path.join(root, dir);
+      const info = packageFaceInfo(ownerDir);
+      for (const spec of specs) {
+        const tsText = copied.get(`${spec.name}.ts`);
+        if (tsText !== undefined) writeFaces(output, ownerDir, to, spec, tsText, ownerStaged, info);
+      }
+      if (ownerStaged.size) {
+        fs.mkdirSync(to, { recursive: true });
+        for (const [file, text] of ownerStaged) {
+          if (put(output, file, text)) wrote.push(file);
+        }
+      }
     }
     sweep(to);
   }
   generations.delete(output);
+  stagedCopies.delete(output);
   return wrote;
 }
 
@@ -305,7 +319,7 @@ function projectionOf(output: any, name: string): Typed | undefined {
 }
 
 /** What a remembered typecheck holds, by the code that makes it. */
-const PROJECTION = `model-module-v3 ${sha(projectionOf.toString(), signatureOf.toString())}`;
+const PROJECTION = `model-module-v4 ${sha(projectionOf.toString(), signatureOf.toString())}`;
 
 /**
  * Quint's typed IR of every spec, typechecked without blocking, or remembered: it depends only on the Quint of the
@@ -343,10 +357,12 @@ export function typecheckAll(memory: Memory, specs: Spec[], output = memory.root
         projected = projectionOf(readIr(value.files["ir.json"]), spec.name);
         if (!projected) return undefined;
         const { signature } = projected;
-        return { ...value, files: { ...value.files, "ir.json": JSON.stringify(projected.ir), ...signature ? { signature } : {} } };
+        return { ok: true, status: 0, out: "", stderr: "", files: signature ? { signature } : {}, projectedIr: projected.ir };
       };
       const actionProjection = { version: PROJECTION, encode };
       const ran = await act({ ...memory, actionProjection }, "simulator", ["typecheck", "--out", "ir.json", own], { tempPrefix: "vibestack-typecheck-" }, inputs);
+      const cached = (ran as Ran & { projectedIr?: Typed["ir"] }).projectedIr;
+      if (ran.ok && cached) return { ir: cached, signature: ran.files.signature };
       const said = projected ? undefined : readIr(ran.files["ir.json"]);
       const kept = projected ?? projectionOf(said, spec.name);
       if (!ran.ok || !kept) throw typeErrors(spec, said, ran.out, specs);
@@ -391,12 +407,13 @@ export function proofUnits(root: string, models: Model[], srcFiles: SrcFile[] = 
     return { kept, from: imports.map((d) => (d.moduleSpecifier as TS.StringLiteral).text) };
   };
   const withoutObligations = (text: string) => text.replace(/^\s*\/\/@ ensures .*\n/gm, "");
+  const withoutDocsOf = (text: string, source: string) => text.replace(new RegExp(`^\\/\\*\\* [^\\n]* \\(${escapeRegex(source)}\\) \\*\\/\\n`, "gm"), "");
   const renderings = new Map<string, string>();
-  const rendered = (name: string, prefix: string, docs: boolean) => {
-    const key = `${name}:${prefix}:${docs}`;
+  const rendered = (name: string, prefix: string) => {
+    const key = `${name}:${prefix}`;
     const known = renderings.get(key);
     if (known !== undefined) return known;
-    const text = byName.get(name)!.render(prefix, docs);
+    const text = byName.get(name)!.render(prefix, true);
     renderings.set(key, text);
     return text;
   };
@@ -405,32 +422,38 @@ export function proofUnits(root: string, models: Model[], srcFiles: SrcFile[] = 
     for (const dep of m.imports) if (!seen.includes(dep)) { needs(byName.get(dep)!, seen); seen.push(dep); }
     return seen;
   };
-  const asDependency = (name: string, docs: boolean) => withoutObligations(rendered(name, `${name}_`, docs));
-  /** A module after what it needs, in its own names; `docs` keeps the doc comments, which the cache key leaves out. */
-  const bundle = (m: Model, docs: boolean) => [...needs(m).map((n) => asDependency(n, docs)), m.render("", docs)];
+  const asDependency = (name: string) => withoutObligations(rendered(name, `${name}_`));
+  /** A module after what it needs, in its own names; doc comments are stripped for cache keys via `withoutDocsOf`. */
+  const bundleParts = (m: Model): [string, string][] => [
+    ...needs(m).map((n): [string, string] => [asDependency(n), byName.get(n)!.source]),
+    [rendered(m.name, ""), m.source],
+  ];
   /** The definitions whose `_ensures` lemma a module's own unit proves (gen/typescript.ts). */
   const proving = (m: Model) => [...m.laws.map((l) => l.name), ...(m.stateType ? [...m.transitions.map((t) => t.name), "step", "initialHolds"] : [])];
   /** Modules placed beside a unit, each with the prefix the unit spells it with: their text with their obligations, and those lemmas. */
   const imported = (beside: [string, string][]): Unit["imports"] => ({
-    text: beside.map(([n, prefix]) => rendered(n, prefix, false)).join("\n"),
+    text: beside.map(([n, prefix]) => withoutDocsOf(rendered(n, prefix), byName.get(n)!.source)).join("\n"),
     lemmas: beside.flatMap(([n, prefix]) => proving(byName.get(n)!).map((def) => ({ fn: `${prefix}${def}`, def, from: `${n}.ts` }))),
   });
   const prefixed = (names: string[]) => names.map((n): [string, string] => [n, `${n}_`]);
   /** What a unit takes on trust from its module's opaque functions: their types, and the laws stated with them. */
   const assumptions = (m: Model | undefined) => ({ externs: m?.opaques.map((o) => o.name) ?? [], assumed: m?.opaques.flatMap((o) => o.laws.map((l) => l.name)) ?? [] });
-  const units: Unit[] = models.filter(definesAnything).map((m) => ({
-    unit: `${m.name}.ts`,
-    text: bundle(m, true).join("\n"),
-    meaning: bundle(m, false).join("\n"),
-    src: false,
-    proofFile: proofFileOf(m),
-    imports: imported(prefixed(needs(m))),
-    // Proved against the definitions of what it imports, never against their obligations; but the abstract rules
-    // carry over to a refining spec only as far as the machine it refines proved them (SPEC.md, "Refinement").
-    rests: m.refines ? [`${m.refines.of.module}.ts`] : [],
-    ...assumptions(m),
-    transitions: m.stateType ? m.transitions.map((t) => ({ name: t.name, params: t.params.map((p) => p.name) })) : undefined,
-  }));
+  const units: Unit[] = models.filter(definesAnything).map((m) => {
+    const parts = bundleParts(m);
+    return {
+      unit: `${m.name}.ts`,
+      text: parts.map(([text]) => text).join("\n"),
+      meaning: parts.map(([text, source]) => withoutDocsOf(text, source)).join("\n"),
+      src: false,
+      proofFile: proofFileOf(m),
+      imports: imported(prefixed(needs(m))),
+      // Proved against the definitions of what it imports, never against their obligations; but the abstract rules
+      // carry over to a refining spec only as far as the machine it refines proved them (SPEC.md, "Refinement").
+      rests: m.refines ? [`${m.refines.of.module}.ts`] : [],
+      ...assumptions(m),
+      transitions: m.stateType ? m.transitions.map((t) => ({ name: t.name, params: t.params.map((p) => p.name) })) : undefined,
+    };
+  });
 
   const other = srcFiles.find((u) => !u.ts);
   if (other) throw new Error(`${other.file}: \`//@\` appears in it, but only .ts files under src/ are proved; rename it to .ts or remove the annotations`);
@@ -450,13 +473,13 @@ export function proofUnits(root: string, models: Model[], srcFiles: SrcFile[] = 
     if (new Set(deps).size > 1) throw new Error(`${f}: verified code may import one generated module; put what it needs from the others into that module's spec`);
     // The module it imports sits beside it under its own names, as the code refers to them.
     const d = deps[0];
-    const beside = (docs: boolean) => d ? bundle(byName.get(d)!, docs).map(withoutObligations) : [];
+    const beside = d ? bundleParts(byName.get(d)!).map(([text, source]): [string, string] => [withoutObligations(text), source]) : [];
     units.push({
       requires: used.filter((k) => k === "requires").length,
       unit: f.replaceAll("/", "-"),
-      text: [...beside(true), `// ---- ${f} ----`, kept].join("\n"),
+      text: [...beside.map(([text]) => text), `// ---- ${f} ----`, kept].join("\n"),
       // The hand-written code exactly as it is: only what the tools generated is read without its citations.
-      meaning: [...beside(false), `// ---- ${f} ----`, kept].join("\n"),
+      meaning: [...beside.map(([text, source]) => withoutDocsOf(text, source)), `// ---- ${f} ----`, kept].join("\n"),
       src: true,
       proofFile: f.replace(/\.ts$/, ".proof.dfy"),
       imports: imported(d ? [...prefixed(needs(byName.get(d)!)), [d, ""]] : []),

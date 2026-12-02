@@ -220,11 +220,17 @@ function deduplicateSpines<S, E>(spines: readonly { targetState: string; steps: 
     return { spine, keys, joined: keys.join("\0") };
   });
   keyed.sort((a, b) => b.keys.length - a.keys.length || compareText(a.joined, b.joined));
+  const prefixes = new Set<string>();
   const kept: typeof keyed = [];
   for (const candidate of keyed) {
-    const subsumed = kept.some((existing) => candidate.keys.length <= existing.keys.length
-      && candidate.keys.every((key, index) => existing.keys[index] === key));
-    if (!subsumed) kept.push(candidate);
+    if (prefixes.has(candidate.joined)) continue;
+    kept.push(candidate);
+    let prefix = "";
+    for (let i = 0; i < candidate.keys.length; i++) {
+      prefix = i === 0 ? candidate.keys[0] : `${prefix}\0${candidate.keys[i]}`;
+      prefixes.add(prefix);
+    }
+    if (candidate.keys.length === 0) prefixes.add("");
   }
   return kept.map((entry) => entry.spine).reverse();
 }
@@ -730,11 +736,15 @@ function runner<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E
   const run = async (trace: Trace<E>): Promise<Map<string, S> | string> => {
     await driver.reset();
     const model = new Map<string, S>();
+    const expectedCanonical = new Map<string, string>();
+    const obsShape = view ? "scalar" : found.shape;
+    const initialWant = canonical(view ? view(oracle.initial) : oracle.initial, obsShape);
     for (const key of keys) {
       const raw = await driver.observe(key);
-      const problem = compareObservation(oracle, found, oracle.initial, raw, view);
+      const { problem } = compareObservationWithCanonical(oracle, found, oracle.initial, raw, view, initialWant);
       if (problem) return `initial ${key}: ${problem}`;
       model.set(key, oracle.initial);
+      expectedCanonical.set(key, initialWant);
     }
     for (const [i, [key, sent]] of trace.entries()) {
       const at = `event ${i + 1}, ${key} ${show(sent)}`;
@@ -753,10 +763,18 @@ function runner<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E
         const actual = await driver.observeOutput(key);
         if (canonical(actual, found.outputShape) !== canonical(out, found.outputShape)) return `${at}: emitted effects differ from the spec`;
       }
-      model.set(key, after);
+      if (after !== before) {
+        model.set(key, after);
+        expectedCanonical.delete(key);
+      }
       for (const [k, state] of model) {
         const raw = await driver.observe(k);
-        const { problem, have } = compareObservationWithCanonical(oracle, found, state, raw, view);
+        let want = expectedCanonical.get(k);
+        if (want === undefined) {
+          want = canonical(view ? view(state) : state, obsShape);
+          expectedCanonical.set(k, want);
+        }
+        const { problem, have } = compareObservationWithCanonical(oracle, found, state, raw, view, want);
         if (problem) return `${at}: ${k} ${problem}`;
         seen.add(have!);
       }
@@ -779,25 +797,54 @@ function runner<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E
 
 export type ComparisonShape = "scalar" | { set: ComparisonShape } | { list: ComparisonShape } | { map: ComparisonShape } | { fields: Record<string, ComparisonShape> } | { variants: Record<string, ComparisonShape> };
 
-export function canonical(value: unknown, shape: ComparisonShape): string {
-  const sort = (value: any, shape: ComparisonShape): any => {
-    if (shape !== "scalar" && "variants" in shape) shape = shape.variants[value?.tag] ?? "scalar";
-    if (Array.isArray(value)) {
-      const element = shape !== "scalar" && "set" in shape ? shape.set : shape !== "scalar" && "list" in shape ? shape.list : "scalar";
-      const items = value.map((item) => sort(item, element));
-      if (shape !== "scalar" && "set" in shape) {
-        return items
-          .map((item) => [item, JSON.stringify(item)] as const)
-          .sort((a, b) => compareText(a[1], b[1]))
-          .map(([item]) => item);
-      }
-      return items;
+function serializeCanonical(raw: unknown, shape: ComparisonShape): string | undefined {
+  let value: any = raw;
+  if (value !== null && typeof value === "object" && typeof value.toJSON === "function") {
+    value = value.toJSON();
+  }
+  if (value === null) return "null";
+  const t = typeof value;
+  if (t === "string") return JSON.stringify(value);
+  if (t === "number") return Number.isFinite(value) ? String(value) : "null";
+  if (t === "boolean") return value ? "true" : "false";
+  if (t === "undefined" || t === "function" || t === "symbol") return undefined;
+  if (t === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+  const current: ComparisonShape = shape !== "scalar" && "variants" in shape
+    ? (typeof value.tag === "string" && Object.hasOwn(shape.variants, value.tag) ? shape.variants[value.tag] : "scalar")
+    : shape;
+  if (Array.isArray(value)) {
+    const setElement = current !== "scalar" && "set" in current ? current.set : undefined;
+    const element: ComparisonShape = setElement ?? (current !== "scalar" && "list" in current ? current.list : "scalar");
+    const len = value.length;
+    if (len === 0) return "[]";
+    const items = new Array<string>(len);
+    for (let i = 0; i < len; i++) {
+      items[i] = serializeCanonical(value[i], element) ?? "null";
     }
-    if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key,
-      sort(value[key], shape !== "scalar" && "fields" in shape ? shape.fields[key] ?? "scalar" : shape !== "scalar" && "map" in shape ? shape.map : "scalar")]));
-    return value;
-  };
-  const result = JSON.stringify(sort(value, shape));
+    if (setElement !== undefined && len > 1) items.sort(compareText);
+    return `[${items.join(",")}]`;
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 0) return "{}";
+  if (keys.length > 1) keys.sort();
+  const fields = current !== "scalar" && "fields" in current ? current.fields : undefined;
+  const mapShape = fields === undefined && current !== "scalar" && "map" in current ? current.map : undefined;
+  let out = "{";
+  let first = true;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const childShape = fields ? (Object.hasOwn(fields, key) ? fields[key] : "scalar") : (mapShape ?? "scalar");
+    const serialized = serializeCanonical(value[key], childShape);
+    if (serialized === undefined) continue;
+    if (!first) out += ",";
+    else first = false;
+    out += `${JSON.stringify(key)}:${serialized}`;
+  }
+  return `${out}}`;
+}
+
+export function canonical(value: unknown, shape: ComparisonShape): string {
+  const result = serializeCanonical(value, shape);
   if (result === undefined) throw new Error("an observation must be a JSON value");
   return result;
 }
@@ -824,11 +871,11 @@ export function transition<S, E>(oracle: Oracle<S, E>, found: Found<E>, before: 
   return { event, allowed: oracle.enabled(before, event, by), after, out };
 }
 
-function compareObservationWithCanonical<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, expected: S, raw: unknown, view?: (state: S) => V): { problem?: string; have?: string } {
+function compareObservationWithCanonical<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, expected: S, raw: unknown, view?: (state: S) => V, knownWant?: string): { problem?: string; have?: string } {
   const actual = view ? raw : oracle.parseState(raw);
   if (actual === undefined) return { problem: `reads back as ${show(raw)}, which is not a state the spec allows` };
   const shape = view ? "scalar" : found.shape;
-  const want = canonical(view ? view(expected) : expected, shape);
+  const want = knownWant ?? canonical(view ? view(expected) : expected, shape);
   const have = canonical(actual, shape);
   return want === have ? { have } : { problem: `should be ${want}, but the application has ${have}`, have };
 }

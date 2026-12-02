@@ -37,6 +37,8 @@ export interface Tokens {
    * only when `width` is declared, and `outline-offset-focus` only when `offset` is.
    */
   focus?: { width?: string; offset?: string }
+  /** Safe-area insets: `--safe-top`, `--safe-bottom`, `--safe-left`, `--safe-right` and Tailwind `*-safe-*` spacing tokens. */
+  safe?: { top?: string; bottom?: string; left?: string; right?: string }
   /** Blur radii: `blur-<name>`, `backdrop-blur-<name>`. */
   blur: Named
   /** Keyframe bodies by name, such as `"50%{opacity:0}"`, for `animate` to run. */
@@ -62,6 +64,7 @@ const kinds: [path: string, [RegExp, string]][] = [
   ["text.#.size", length], ["text.#.leading", leading], ["text.#.tracking", tracking],
   ["weight.#", [/^(?:[1-9]\d{0,2}|1000)$/, "a font weight from 1 to 1000"]], ["leading.#", leading], ["tracking.#", tracking],
   ["z.#", [/^-?(?:0|[1-9]\d{0,8})$/, "an integer z-index"]], ["focus.width", length], ["focus.offset", [/^-?\d*\.?\d+(?:rem|px)$/, "a length in rem or px"]],
+  ["safe.top", text], ["safe.bottom", text], ["safe.left", text], ["safe.right", text],
   ["keyframes.*", [/^(?:[^{}]*\{[^{}]*\})+$/, "keyframe stops, such as 50%{opacity:0}"]], ["animate.*", text],
 ]
 const tokenPath = (pattern: string) => new RegExp(`^${pattern.replaceAll(".", "\\.").replace("*", "[a-z][a-z0-9-]*").replace("#", "[a-z0-9][a-z0-9-]*")}$`)

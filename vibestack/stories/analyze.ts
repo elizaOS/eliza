@@ -112,8 +112,9 @@ export const compare = (a: string, b: string) => Number(a > b) - Number(a < b);
 const sibling = (abs: string, name: string, kind: "meta" | "stories") => ["tsx", "ts"].map((ext) => join(dirname(abs), `${name}.${kind}.${ext}`));
 
 /** The files beside a component that change its stories, present or not: metadata, hand-written stories, its model. */
-export function beside(abs: string, names: string[]): string[] {
-  const spec = existsSync(abs) ? modelTag(readFileSync(abs, "utf8")) : undefined;
+export function beside(abs: string, names: string[], sourceText?: string): string[] {
+  const content = sourceText ?? (existsSync(abs) ? readFileSync(abs, "utf8") : undefined);
+  const spec = content ? modelTag(content) : undefined;
   const model = spec && modelFile(abs, spec);
   return [...names.flatMap((name) => [...sibling(abs, name, "meta"), ...sibling(abs, name, "stories")]), ...(model ? [model] : [])];
 }
@@ -256,13 +257,13 @@ export function programs(root: string, configs: Map<string, string | undefined>,
     return modules;
   };
   let last: TS.Program | undefined;
-  return (files: string[], reset: boolean) => {
+  return (files: string[], reset: boolean, readSource?: (file: string) => string | undefined) => {
     links.clear();
     projectModuleCache = new Map();
     moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
     if (reset) imports.clear();
     const metas = [...new Set(files.map(dirname))].flatMap((dir) => readdirSync(dir).filter((name) => /\.meta\.tsx?$/.test(name)).map((name) => join(dir, name)));
-    const models = files.flatMap((file) => beside(file, []).filter((input) => input.endsWith(".ts") && existsSync(input)));
+    const models = files.flatMap((file) => beside(file, [], readSource?.(file)).filter((input) => input.endsWith(".ts") && existsSync(input)));
     last = ts.createProgram({ rootNames: [...new Set([...files, ...metas, ...models])], options, host, oldProgram: reset ? undefined : last });
     return { program: last, imports };
   };

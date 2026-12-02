@@ -1,15 +1,144 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type * as TS from "typescript";
+import { loadConfig } from "../config.ts";
 import { InstallationChanged } from "../installed.ts";
-import { isStd, type Spec } from "../parse.ts";
-import { exec, relativeTo } from "../run.ts";
-import { citations, companions, fileCitations, HAS_CITATION, indent, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageScripts, testInputs, testReceipt, tokenize, tsApi, type Citation, type Remember, type Reported } from "../util.ts";
+import { heading, isStd, type Spec } from "../parse.ts";
+import { escapeRegex, exec, relativeTo } from "../run.ts";
+import { citations, companions, fileCitations, fileDigest, fileDigestIfExists, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageScripts, testInputs, testReceipt, tokenize, tsApi, type Citation, type Remember, type Reported } from "../util.ts";
 import type { TestProfile } from "./profile.ts";
 
 /** The configuration every package shares (vibestack/testing/vitest.ts): `spec init` writes it, and `check` where test/ has nothing to run it. */
 export const VITEST_CONFIG = `import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n`;
+
+export interface TestsOptions {
+  maxWorkers?: number;
+  onCitations?: (citations: readonly Citation[]) => void;
+}
+
+function resolveTsconfigExtends(fromFile: string, specifier: string): string | undefined {
+  if (specifier.includes("${configDir}")) return undefined;
+  const pickFile = (candidate: string) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile() ? candidate : undefined;
+  if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
+    const base = path.resolve(path.dirname(fromFile), specifier);
+    return pickFile(base) ?? pickFile(`${base}.json`) ?? pickFile(path.join(base, "tsconfig.json"));
+  }
+  const req = createRequire(fromFile);
+  for (const candidate of [specifier, `${specifier}.json`, `${specifier}/tsconfig.json`]) {
+    try {
+      const resolved = req.resolve(candidate);
+      if (pickFile(resolved)) return resolved;
+    } catch { /* try next form */ }
+  }
+  return undefined;
+}
+
+function tsconfigChain(root: string): [string, string][] {
+  let cfg: string | undefined;
+  for (let at = path.resolve(root); ; at = path.dirname(at)) {
+    const candidate = path.join(at, "tsconfig.json");
+    if (fs.existsSync(candidate)) { cfg = candidate; break; }
+    if (at === path.dirname(at)) break;
+  }
+  if (!cfg) return [];
+  const fastFiles: string[] = [];
+  const visited = new Set<string>();
+  const walk = (file: string): boolean => {
+    const resolved = path.resolve(file);
+    if (visited.has(resolved)) return true;
+    visited.add(resolved);
+    fastFiles.push(resolved);
+    let parsed: unknown;
+    try { parsed = JSON.parse(fs.readFileSync(resolved, "utf8")); } catch { return false; }
+    if (!parsed || typeof parsed !== "object" || !("extends" in parsed)) return true;
+    const rawExtends = (parsed as { extends?: unknown }).extends;
+    const list = typeof rawExtends === "string" ? [rawExtends]
+      : Array.isArray(rawExtends) && rawExtends.every((item): item is string => typeof item === "string") ? rawExtends
+        : undefined;
+    if (!list) return false;
+    for (const spec of list) {
+      const next = resolveTsconfigExtends(resolved, spec);
+      if (!next || !walk(next)) return false;
+    }
+    return true;
+  };
+  if (walk(cfg)) return fastFiles.map((file) => [file, fileDigestIfExists(file)]);
+  const ts = tsApi();
+  const seen = new Set<string>([path.resolve(cfg)]);
+  ts.getParsedCommandLineOfConfigFile(cfg, {}, {
+    ...ts.sys,
+    readDirectory: () => [],
+    readFile: (file) => { seen.add(path.resolve(file)); return ts.sys.readFile(file); },
+    onUnRecoverableConfigFileDiagnostic() {},
+  });
+  return [...seen].sort().map((file) => [file, fileDigestIfExists(file)]);
+}
+
+const isVitestScript = (script: string) =>
+  /^(?:[A-Za-z_]\w*=\S+\s+)*(?:(?:pnpm\s+exec|npx|pnpx)\s+)?(?:(?:[^\s;&|]*\/)?vitest)(?:\s|$)/.test(script.trim())
+  && !/[;&|]/.test(script)
+  && !/(?:^|\s)--max-?[Ww]orkers(?:=|\s|$)/.test(script);
+
+function specBelongsTo(checking: string, dir: string, specDir: string): (file: string) => boolean {
+  const areaPattern = new RegExp(`^${escapeRegex(specDir)}/[^/]*/`);
+  const owned = new Map<string, boolean>();
+  const target = dir.slice(0, -1);
+  return (file: string) => {
+    const area = file.match(areaPattern)?.[0] ?? "";
+    if (!owned.has(area)) owned.set(area, (owner(checking, file) ?? "") === target);
+    return owned.get(area)!;
+  };
+}
+
+function staticAnalysisKey(checking: string, dir: string, root: string, specs: Spec[], codeFiles: readonly string[], scripts: Record<string, string>): string {
+  const specDir = loadConfig(checking).spec.dir;
+  const hash = createHash("sha256").update(JSON.stringify(["static-tests-v1", dir, specDir, "companions"]));
+  let hasDrivers = false;
+  for (const file of codeFiles) {
+    if (file.startsWith("test/drivers/")) hasDrivers = true;
+    hash.update(`${file}\0${fileDigest(path.join(root, file))}\0`);
+  }
+  if (hasDrivers) {
+    for (const [cfgFile, cfgDigest] of tsconfigChain(root)) {
+      hash.update(`tsconfig:${cfgFile}\0${cfgDigest}\0`);
+    }
+    hash.update(`pkg\0${fileDigestIfExists(path.join(root, "package.json"))}\0`);
+  }
+  const hasSrc = fs.existsSync(path.join(root, "src"));
+  hash.update(`src:${hasSrc ? 1 : 0}\0`);
+  if (hasSrc) {
+    const driverScripts = Object.keys(scripts).filter((k) => k.startsWith("driver:")).sort();
+    hash.update(JSON.stringify(driverScripts));
+  }
+  const belongs = specBelongsTo(checking, dir, specDir);
+  const companionDirs = new Set<string>();
+  for (const s of specs) {
+    const specBelongs = hasSrc && s.stories.length > 0 && !isStd(s.file) && belongs(s.file);
+    const others = specBelongs ? companions(checking, s.file) : [];
+    for (const other of others) companionDirs.add(other);
+    const hasDriverFile = specBelongs && [dir, ...others.map((other) => `${other}/`)].map((at) => fs.existsSync(path.join(checking, at, "test/drivers", `${s.name}.ts`)));
+    const hasTraceFile = specBelongs && [dir, ...others.map((other) => `${other}/`)].map((at) => fs.existsSync(path.join(checking, at, "test/traces", `${s.name}.jsonl`)));
+    hash.update(JSON.stringify([
+      s.file,
+      s.name,
+      specBelongs,
+      others,
+      hasDriverFile,
+      hasTraceFile,
+      s.stories.map((t) => t.title),
+      s.rules.map((r) => heading(r)),
+    ]));
+  }
+  for (const other of [...companionDirs].sort()) {
+    const at = path.join(checking, other);
+    hash.update(`companion\0${other}\0${fileDigestIfExists(path.join(at, "package.json"))}\0`);
+    for (const file of packageCode(at)) if (file.startsWith("test/")) hash.update(`${file}\0${fileDigest(path.join(at, file))}\0`);
+  }
+  return `static-v1:${hash.digest("hex")}`;
+}
 
 /**
  * The tests stage of one of `codeDirs`: the rules its tests are held to, then its own `test` script, run in its
@@ -17,20 +146,41 @@ export const VITEST_CONFIG = `import { project } from "vibestack/testing/vitest"
  * as a test that writes the code does; in a `check` that Turborepo runs, which
  * waits for the package's `test`, the script has just run and is not run again.
  */
-export async function tests(checking: string, dir: string, specs: Spec[], remember: Remember, mode: TestProfile = "normal", fresh = false, autoVitest = true): Promise<Reported<"tests">[]> {
+export async function tests(
+  checking: string,
+  dir: string,
+  specs: Spec[],
+  remember: Remember,
+  mode: TestProfile = "normal",
+  fresh = false,
+  autoVitest = true,
+  options?: TestsOptions,
+): Promise<Reported<"tests">[]> {
   const said: Reported<"tests">[] = [];
   const root = path.join(checking, dir);
   try {
-    const codeEntries = packageCode(root).map((file) => [file, fs.readFileSync(path.join(root, file), "utf8")] as const);
-    const dirCitations = codeEntries.flatMap(([file, text]) => fileCitations(dir + file, text));
-    const dangling = missingCitations(specs, dirCitations);
-    if (dangling.length) said.push([false, "tests", `${dangling.length} citations name no story or rule of the spec`, indent(dangling.join("\n"))]);
-    const oracle = driverImports(root, codeEntries.filter(([file]) => file.startsWith("test/drivers/"))).map((problem) => dir + problem);
-    if (oracle.length) said.push([false, "tests", "a driver imports gen/ as types only: it reaches the application, and the spec is the oracle the traces stage compares it with", indent(oracle.join("\n"))]);
-    said.push(...testRules(checking, dir, specs, codeEntries.filter(([file]) => isTestFile(file)), dirCitations));
+    const scripts = packageScripts(root);
+    const codeFiles = packageCode(root);
+    const specDir = loadConfig(checking).spec.dir;
+    const computeStatic = (): { said: Reported<"tests">[]; citations: Citation[] } => {
+      const staticSaid: Reported<"tests">[] = [];
+      const codeEntries = codeFiles.map((file) => [file, fs.readFileSync(path.join(root, file), "utf8")] as const);
+      const dirCitations = codeEntries.flatMap(([file, text]) => fileCitations(dir + file, text, specDir));
+      const dangling = missingCitations(specs, dirCitations);
+      if (dangling.length) staticSaid.push([false, "tests", `${dangling.length} citations name no story or rule of the spec`, indent(dangling.join("\n"))]);
+      const oracle = driverImports(root, codeEntries.filter(([file]) => file.startsWith("test/drivers/"))).map((problem) => dir + problem);
+      if (oracle.length) staticSaid.push([false, "tests", "a driver imports gen/ as types only: it reaches the application, and the spec is the oracle the traces stage compares it with", indent(oracle.join("\n"))]);
+      staticSaid.push(...testRules(checking, dir, specs, codeEntries.filter(([file]) => isTestFile(file)), dirCitations, specDir));
+      return { said: staticSaid, citations: dirCitations };
+    };
+    const staticKey = staticAnalysisKey(checking, dir, root, specs, codeFiles, scripts);
+    const staticResult = fresh
+      ? computeStatic()
+      : await remember(staticKey, () => Promise.resolve(computeStatic()), () => true);
+    options?.onCitations?.(staticResult.citations);
+    said.push(...staticResult.said);
     // The package's own tests, in whatever runner it chose (AGENTS.md, "Tests"). test/ with nothing to run it gets
     // Vitest, as `spec init` sets it up; the placeholder `npm init` writes is no script.
-    const scripts = packageScripts(root);
     let script = /no test specified/.test(scripts.test ?? "") ? undefined : scripts.test;
     if (!script && autoVitest && fs.existsSync(path.join(root, "test"))) {
       said.push([true, "tests", addVitest(root)]);
@@ -49,8 +199,14 @@ export async function tests(checking: string, dir: string, specs: Spec[], rememb
     }
     const runTests = async (): Promise<Reported<"tests">> => {
       const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-      const nightlyArgs = mode === "nightly" ? [...(manager.name === "npm" ? ["--"] : []), "--mode", "nightly"] : [];
-      const t = await exec(manager.name, ["run", "test", ...nightlyArgs], root, { ...env, SPEC_TESTS: fs.realpathSync(checking) });
+      const extraArgs: string[] = [];
+      if (mode === "nightly") extraArgs.push("--mode", "nightly");
+      if (options?.maxWorkers && options.maxWorkers > 0 && isVitestScript(script)) {
+        extraArgs.push("--maxWorkers", String(options.maxWorkers));
+      }
+      const forwardArgs = extraArgs.length && manager.name === "npm" ? ["--", ...extraArgs] : extraArgs;
+      const t = await exec(manager.name, ["run", "test", ...forwardArgs], root, { ...env, SPEC_TESTS: fs.realpathSync(checking) });
+      invalidateCheckInputs();
       const ok = t.status === 0 && !t.stopped;
       // From the runner's list of failures, Vitest's or Node's, at most 200 lines of it; else the end of what it said.
       const stdout = relativeTo(checking, stripVTControlCharacters(t.stdout)), stderr = relativeTo(checking, stripVTControlCharacters(t.stderr));
@@ -60,7 +216,7 @@ export async function tests(checking: string, dir: string, specs: Spec[], rememb
         : [...lines.slice(first, first + 200), ...lines.length > first + 200 ? [`… ${lines.length - first - 200} more lines`] : []].join("\n");
       return [ok, "tests", ok ? "pass" : "fail", indent((shown + (t.stopped ? `\n${t.stopped}` : "")).trim()), `${manager.name} run test`];
     };
-    said.push(await (fingerprint === undefined ? runTests() : remember(fingerprint, runTests, ([ok]) => ok && testInputs(root, mode) === fingerprint)));
+    said.push(await (fingerprint === undefined ? runTests() : remember(fingerprint, runTests, ([ok]) => ok && testInputs(root, mode, "tests", { fresh: true }) === fingerprint)));
   } catch (e) {
     if (e instanceof InstallationChanged) throw e;
     said.push([false, "tests", (e as Error).message]);
@@ -89,7 +245,36 @@ const reaches = (quoted: string) => {
  * it calls in the same file; it is covered by a citation in it, on the `describe` or layer around it, or in the
  * file's header. Nothing, if the file cannot be read as tokens.
  */
-function readTests(text: string, file?: string): { generated: boolean; tests: { line: number; generatedOnly: boolean; cited: boolean }[] } | undefined {
+const QUOTED_HEADING = '(?:[^"]|"(?=[^\\s"\';),`])[^"]*")+';
+const citationSpanRegexes = new Map<string, RegExp>();
+function citationSpansIn(text: string, specDir: string): [start: number, end: number][] {
+  if (!text.includes(`${specDir}/`)) return [];
+  let pattern = citationSpanRegexes.get(specDir);
+  if (!pattern) {
+    pattern = new RegExp(`(?<![\\w/.-])(${escapeRegex(specDir)}\\/(?:[A-Za-z0-9]+\\/)*[A-Za-z0-9]+\\.md), "(${QUOTED_HEADING})"`, "g");
+    citationSpanRegexes.set(specDir, pattern);
+  }
+  const spans: [number, number][] = [];
+  pattern.lastIndex = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index !== undefined) spans.push([match.index, match.index + match[0].length]);
+  }
+  return spans;
+}
+
+function hasCitationInSpan(spans: readonly [number, number][], start: number, end: number): boolean {
+  if (!spans.length || start >= end) return false;
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid][0] < start) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < spans.length && spans[lo][1] <= end;
+}
+
+function readTests(text: string, file?: string, specDir = "spec"): { generated: boolean; tests: { line: number; generatedOnly: boolean; cited: boolean }[] } | undefined {
   const tokens = tokenize(text, file);
   if (!tokens) return undefined;
   const word = (i: number) => /^[A-Za-z_$][\w$]*$/.test(tokens[i]?.text ?? "");
@@ -163,23 +348,54 @@ function readTests(text: string, file?: string): { generated: boolean; tests: { 
     while (tokens[to + 1]?.text === "(") to = close(to + 1);
     blocks.push({ from: i, to });
   });
-  const ranges = [...statements, ...blocks];
+  const firstBlockAtOrAfter = (from: number) => {
+    let lo = 0;
+    let hi = blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (blocks[mid].from < from) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const enclosingStatement = (b: { from: number; to: number }) => {
+    if (!statements.length) return undefined;
+    let lo = 0;
+    let hi = statements.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (statements[mid].from <= b.from) lo = mid;
+      else hi = mid - 1;
+    }
+    const stmt = statements[lo];
+    return stmt.from <= b.from && b.to <= stmt.to ? stmt : undefined;
+  };
   const innerCache = new Map<object, number>();
   /** Where the code of a statement or test that comes before the first test inside it ends. */
   const inner = (r: { from: number; to: number }) => {
     let end = innerCache.get(r);
     if (end !== undefined) return end;
     end = r.to + 1;
-    for (const b of blocks) if (b !== r && b.from >= r.from && b.to <= r.to && b.from < end) end = b.from;
+    for (let k = firstBlockAtOrAfter(r.from); k < blocks.length && blocks[k].from <= r.to; k++) {
+      const b = blocks[k];
+      if (b !== r && b.to <= r.to) {
+        end = b.from;
+        break;
+      }
+    }
     innerCache.set(r, end);
     return end;
   };
-  const textOf = (from: number, to: number) => text.slice(tokens[from].pos, to < tokens.length ? tokens[to].pos : text.length);
-  const headerCited = HAS_CITATION.test(text.slice(0, header));
+  const citationSpans = citationSpansIn(text, specDir);
+  const spanRange = (from: number, to: number): [number, number] => [tokens[from].pos, to < tokens.length ? tokens[to].pos : text.length];
+  const headerCited = hasCitationInSpan(citationSpans, 0, header);
   const rangeCited = new Map<object, boolean>();
   const isRangeCited = (r: { from: number; to: number }) => {
     let hit = rangeCited.get(r);
-    if (hit === undefined) rangeCited.set(r, hit = HAS_CITATION.test(textOf(r.from, inner(r))));
+    if (hit === undefined) {
+      const [start, end] = spanRange(r.from, inner(r));
+      rangeCited.set(r, hit = hasCitationInSpan(citationSpans, start, end));
+    }
     return hit;
   };
   const outsideNamed = (from: number, to: number) => {
@@ -216,27 +432,41 @@ function readTests(text: string, file?: string): { generated: boolean; tests: { 
     return named;
   };
   const imported = [...bound.values()];
+  const activeBlocks: { from: number; to: number }[] = [];
+  const results = blocks.map((b) => {
+    let writeIdx = 0;
+    for (let k = 0; k < activeBlocks.length; k++) {
+      if (activeBlocks[k].to >= b.from) activeBlocks[writeIdx++] = activeBlocks[k];
+    }
+    activeBlocks.length = writeIdx;
+    const around: { from: number; to: number }[] = [];
+    const stmt = enclosingStatement(b);
+    if (stmt) around.push(stmt);
+    for (const parent of activeBlocks) {
+      if (b.to <= parent.to) around.push(parent);
+    }
+    activeBlocks.push(b);
+    // The names the test reaches, through the helpers of the file it calls.
+    const named = new Set<string>();
+    const seen = new Set<object>();
+    const visit = (from: number, to: number) => collectSpan(from, to, named, (helper) => {
+      if (seen.has(helper)) return;
+      seen.add(helper);
+      for (const item of summarizeHelper(helper)) named.add(item);
+    });
+    visit(b.from, b.to + 1);
+    for (const r of around) visit(r.from, inner(r));
+    const kinds = [...named].map((n) => n === "import()" ? "outside" : bound.get(n));
+    const [bStart, bEnd] = spanRange(b.from, b.to + 1);
+    return {
+      line: lineOf(tokens[b.from].start),
+      generatedOnly: kinds.includes("gen") && !kinds.includes("outside"),
+      cited: headerCited || hasCitationInSpan(citationSpans, bStart, bEnd) || around.some(isRangeCited),
+    };
+  });
   return {
     generated: imported.includes("gen") && !imported.includes("outside") && !outsideNamed(0, tokens.length),
-    tests: blocks.map((b) => {
-      const around = ranges.filter((r) => r !== b && r.from <= b.from && b.to <= r.to);
-      // The names the test reaches, through the helpers of the file it calls.
-      const named = new Set<string>();
-      const seen = new Set<object>();
-      const visit = (from: number, to: number) => collectSpan(from, to, named, (helper) => {
-        if (seen.has(helper)) return;
-        seen.add(helper);
-        for (const item of summarizeHelper(helper)) named.add(item);
-      });
-      visit(b.from, b.to + 1);
-      for (const r of around) visit(r.from, inner(r));
-      const kinds = [...named].map((n) => n === "import()" ? "outside" : bound.get(n));
-      return {
-        line: lineOf(tokens[b.from].start),
-        generatedOnly: kinds.includes("gen") && !kinds.includes("outside"),
-        cited: headerCited || HAS_CITATION.test(textOf(b.from, b.to + 1)) || around.some(isRangeCited),
-      };
-    }),
+    tests: results,
   };
 }
 
@@ -245,13 +475,13 @@ function readTests(text: string, file?: string): { generated: boolean; tests: { 
  * proves, and cites what it serves. Beside them, notes: test files to consolidate, and specs of this package that
  * its src/ may shell but that no test or driver checks.
  */
-function testRules(checking: string, dir: string, specs: Spec[], testEntries: readonly (readonly [string, string])[], dirCitations: readonly Citation[]): Reported<"tests">[] {
+function testRules(checking: string, dir: string, specs: Spec[], testEntries: readonly (readonly [string, string])[], dirCitations: readonly Citation[], specDir: string): Reported<"tests">[] {
   const root = path.join(checking, dir);
   const generatedOnly: string[] = [];
   const uncited: string[] = [];
   const said: Reported<"tests">[] = [];
   for (const [file, text] of testEntries) {
-    const read = readTests(text, file);
+    const read = readTests(text, file, specDir);
     if (read?.generated) generatedOnly.push(`${dir}${file}: imports nothing but gen/ and test libraries`);
     for (const t of read?.tests ?? []) {
       if (t.generatedOnly && !read!.generated) generatedOnly.push(`${dir}${file}:${t.line}`);
@@ -271,16 +501,12 @@ function testRules(checking: string, dir: string, specs: Spec[], testEntries: re
   for (const group of groups.values()) if (group.length > 1) said.push([true, "tests", `note: ${group.join(", ")} run in one runner, in one language; one test file each is the norm, so consolidate them`]);
   if (fs.existsSync(path.join(root, "src"))) {
     const checked = new Set(dirCitations.filter((c) => c.at.startsWith(`${dir}test/`)).map((c) => c.spec));
-    const owned = new Map<string, boolean>();
-    const belongs = (file: string) => {
-      const area = file.match(/^spec\/[^/]*\//)?.[0] ?? "";
-      if (!owned.has(area)) owned.set(area, (owner(checking, file) ?? "") === dir.slice(0, -1));
-      return owned.get(area);
-    };
+    const belongs = specBelongsTo(checking, dir, specDir);
+    const areaPattern = new RegExp(`^${escapeRegex(specDir)}/[^/]*/`);
     // A companion's tests and drivers check its owner's specs as the owner's own do (util.ts, `specCompanionPaths`).
     const byCompanions = new Map<string, Set<string>>();
     const checkedBesides = (file: string) => {
-      const area = file.match(/^spec\/[^/]*\//)?.[0] ?? "";
+      const area = file.match(areaPattern)?.[0] ?? "";
       if (!byCompanions.has(area)) {
         const others = companions(checking, file).map((other) => `${other}/`);
         byCompanions.set(area, new Set(citations(checking, others).filter((c) => others.some((other) => c.at.startsWith(`${other}test/`))).map((c) => c.spec)));

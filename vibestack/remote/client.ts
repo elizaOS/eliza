@@ -59,9 +59,7 @@ function githubToken(origin: string | null): Promise<string | null> {
 interface BoxInstall { agent: string; homeFiles: string }
 
 /** Bootstrap the box (once) and upload this agent and the machine's home files. */
-async function installAgent(box: Box, machine: MachineConfig, force: boolean) {
-  const files = agentFiles();
-  const agent = agentDigest(files);
+async function installAgent(box: Box, machine: MachineConfig, force: boolean, files = agentFiles(), agent = agentDigest(files)) {
   const homeFiles = machine.homeFiles.filter((file) => fs.existsSync(path.join(os.homedir(), file)));
   const homeDigest = digest(homeFiles.map((file) => file + fs.readFileSync(path.join(os.homedir(), file), "utf8")).join("\0"));
   const known = readState<BoxInstall>("box", digest(box.name));
@@ -234,11 +232,21 @@ async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Extrac
     const changed = steps.filter((step) => step.kind === "write" || step.kind === "delete");
     if (changed.length) note(`${changed.length} file${changed.length === 1 ? "" : "s"} updated from the box${changed.length <= 5 ? `: ${changed.map((s) => s.path).join(", ")}` : ""}`);
     if (keptContent.size) {
-      const dir = path.join(worktree.gitDir, "vibestack-remote", "kept", runId);
+      const keptRoot = path.join(worktree.gitDir, "vibestack-remote", "kept");
+      const dir = path.join(keptRoot, runId);
       for (const [file, body] of keptContent) {
         fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
         fs.writeFileSync(path.join(dir, file), body);
       }
+      const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      try {
+        for (const entry of fs.readdirSync(keptRoot)) {
+          if (entry === runId) continue;
+          const full = path.join(keptRoot, entry);
+          const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+          if (stat && stat.mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
+        }
+      } catch { /* best-effort kept pruning */ }
       note(`kept your local edits to ${[...keptContent.keys()].join(", ")}; the box's versions are in ${dir}`);
     }
   } finally {
@@ -249,6 +257,7 @@ async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Extrac
 
 interface Session {
   readonly inv: Invocation;
+  readonly agent: string;
   readonly box: Box;
   readonly needs: Requirements;
   readonly snap: Snapshot;
@@ -273,9 +282,8 @@ interface LinkEnd { readonly code: number; readonly stderr: string; readonly gon
  * box, which outlives a dropped link and stops the run only on `bye` or when
  * this side has been silent for LEASE_MS.
  */
-async function attempt({ inv, box: firstBox, needs, snap, early, token, keepAlive, recover, input }: Session): Promise<Attempt> {
+async function attempt({ inv, agent, box: firstBox, needs, snap, early, token, keepAlive, recover, input }: Session): Promise<Attempt> {
   const { worktree } = inv;
-  const agent = agentDigest(agentFiles());
   const runId = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
   let box = firstBox;
   const origin = inv.worktree.origin ? normalizeOrigin(inv.worktree.origin)?.https ?? null : null;
@@ -349,7 +357,7 @@ async function attempt({ inv, box: firstBox, needs, snap, early, token, keepAliv
   let recovered = false;
 
   const connect = () => new Promise<LinkEnd>((resolve) => {
-    const remote = `d=.vibestack/agent/${agent}; test -f $d/${AGENT_ENTRY} && test -x .vibestack/node/bin/node && exec .vibestack/node/bin/node $d/${AGENT_ENTRY} run ${runId}${welcomed ? "" : " new"} || exit 199`;
+    const remote = `d=.vibestack/agent/${agent}; test -f $d/${AGENT_ENTRY} && test -x .vibestack/node/bin/node && NODE_COMPILE_CACHE="$HOME/.vibestack/node-compile-cache" exec .vibestack/node/bin/node $d/${AGENT_ENTRY} run ${runId}${welcomed ? "" : " new"} || exit 199`;
     const ssh = spawn("ssh", [...sshOptions(box.ssh), destination(box.ssh), remote], { stdio: ["pipe", "pipe", "pipe"] });
     ssh.stdin.on("error", () => undefined);
     link = ssh;
@@ -430,6 +438,7 @@ async function attempt({ inv, box: firstBox, needs, snap, early, token, keepAliv
   // is the floor (fseventsd drops events on a loaded Mac); fs.watch only speeds it up.
   let watcher: fs.FSWatcher | null = null;
   let poller: NodeJS.Timeout | null = null;
+  let watchDebounce: NodeJS.Timeout | null = null;
   if (needs.watch) {
     let busy = false;
     let interval = 2000;
@@ -454,7 +463,10 @@ async function attempt({ inv, box: firstBox, needs, snap, early, token, keepAliv
     schedule();
     try {
       watcher = fs.watch(worktree.path, { recursive: true }, (_event, file) => {
-        if (!/(?:^|\/)(?:\.git|node_modules|\.turbo|\.cache)(?:\/|$)/.test(String(file ?? ""))) setTimeout(tick, 200);
+        if (!/(?:^|\/)(?:\.git|node_modules|\.turbo|\.cache)(?:\/|$)/.test(String(file ?? ""))) {
+          if (watchDebounce) clearTimeout(watchDebounce);
+          watchDebounce = setTimeout(() => { watchDebounce = null; tick(); }, 200);
+        }
       });
     } catch { /* polling alone */ }
   }
@@ -492,6 +504,7 @@ async function attempt({ inv, box: firstBox, needs, snap, early, token, keepAliv
   if (input) input.sink = null;
 
   watcher?.close();
+  if (watchDebounce) clearTimeout(watchDebounce);
   if (poller) clearTimeout(poller);
   clearInterval(heartbeat);
   process.off("SIGINT", sigint);
@@ -514,9 +527,20 @@ async function attempt({ inv, box: firstBox, needs, snap, early, token, keepAliv
   return { kind: "done", code: 1 };
 }
 
+const MAX_LOCAL_RUNS_LOG_BYTES = 5 * 1024 * 1024;
+const KEEP_LOCAL_RUNS_LOG_LINES = 5000;
 function appendRun(record: RunRecord, box: Box, worktree: Worktree) {
+  const file = path.join(ensureDir(cacheDir()), "runs.jsonl");
   const line = JSON.stringify({ ...record, box: box.name, repo: worktree.repoKey }) + "\n";
-  fs.appendFileSync(path.join(ensureDir(cacheDir()), "runs.jsonl"), line);
+  fs.appendFileSync(file, line);
+  try {
+    if (fs.statSync(file).size <= MAX_LOCAL_RUNS_LOG_BYTES) return;
+    const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+    const kept = lines.slice(-KEEP_LOCAL_RUNS_LOG_LINES).join("\n") + "\n";
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, kept);
+    fs.renameSync(tmp, file);
+  } catch { /* best-effort rotation */ }
 }
 
 function explain(record: RunRecord) {
@@ -619,14 +643,16 @@ export async function runRemote(inv: Invocation): Promise<number> {
   // The token is only for the box's first fetch of this repository's history.
   const seededKey = digest(`${box.name} ${inv.worktree.repoKey}`);
   const seeded = Boolean(readState("seeded", seededKey));
+  const files = agentFiles();
+  const agent = agentDigest(files);
   // Only into a repository the box already holds: an unseeded one would take the whole history over this link.
   const early = seeded ? pushEarly(box, inv.worktree, snap.commit).catch(() => null) : Promise.resolve(null);
-  await provider.keepAlive(box, want).catch(() => undefined);
+  void provider.keepAlive(box, want).catch(() => undefined);
   try {
-    await installAgent(box, machine, false);
+    await installAgent(box, machine, false, files, agent);
   } catch (error) {
     box = await provider.recover(want, box).catch(() => box);
-    try { await installAgent(box, machine, true); } catch { return unavailable(inv, (error as Error).message); }
+    try { await installAgent(box, machine, true, files, agent); } catch { return unavailable(inv, (error as Error).message); }
   }
   debug("agent ready");
   const token = seeded ? null : await githubToken(inv.worktree.origin ? normalizeOrigin(inv.worktree.origin)?.https ?? null : null);
@@ -639,7 +665,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
   try {
     for (let tries = 0; tries < 2; tries++) {
       const result = await attempt({
-        inv, box, needs, snap, early, token, input,
+        inv, agent, box, needs, snap, early, token, input,
         keepAlive: (current) => provider.keepAlive(current, want),
         recover: async (failed) => (box = await provider.recover(want, failed)),
       });
@@ -654,7 +680,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
         return EXIT_UNAVAILABLE;
       }
       if (result.kind === "unreachable") return unavailable(inv, result.detail);
-      await installAgent(box, machine, true).catch((error: unknown) => note((error as Error).message));
+      await installAgent(box, machine, true, files, agent).catch((error: unknown) => note((error as Error).message));
     }
     return unavailable(inv, "the box agent did not start");
   } finally {

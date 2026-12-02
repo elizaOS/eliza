@@ -1,8 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { findBin, formatStamp, stamp, writeWhole } from "./run.ts";
+import { findBin, formatStamp, stamp, tryLock, writeWhole } from "./run.ts";
 
 export class InstallationChanged extends Error {
   constructor() { super("a tool installation changed during this check; run the check again"); }
@@ -39,21 +40,44 @@ const readSaid = (inspect = false): Said => {
     return {};
   }
 };
+const STALE_TMP_MS = 60 * 60 * 1000;
+const pruneStaleLastingTemps = (now: number) => {
+  const dir = path.dirname(LASTING);
+  const prefix = `${path.basename(LASTING)}.`;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.startsWith(prefix) || (!name.endsWith(".tmp") && !name.endsWith(".stale"))) continue;
+      const full = path.join(dir, name);
+      const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (stat && now - stat.mtimeMs > STALE_TMP_MS) fs.rmSync(full, { force: true });
+    }
+  } catch { /* optional cleanup */ }
+};
 const keepSaid = () => {
   if (!Object.keys(learned).length && !needsCompact) return true;
+  let release: (() => void) | number | undefined;
   try {
+    fs.mkdirSync(path.dirname(LASTING), { recursive: true });
+    release = tryLock(`${LASTING}.lock`);
+    if (typeof release === "number") return false;
     const now = Date.now();
-    const merged = Object.entries({ ...readSaid(), ...learned })
-      .filter(([, k]) => !k.files.length || (!k.files[0].startsWith(programsPrefix) && fs.existsSync(k.files[0])))
+    let merged = Object.entries({ ...readSaid(), ...learned })
+      .filter(([, k]) => !k.files.length || !k.files[0].startsWith(programsPrefix))
       .map(([key, k]): [string, Known] => [key, touched.has(key) ? { ...k, at: now } : k]);
+    if (merged.length > MAX_TOOLCHAIN_ENTRIES) {
+      merged = merged.filter(([, k]) => !k.files.length || fs.existsSync(k.files[0]));
+    }
     const pinned = merged.filter(([key]) => touched.has(key));
     const others = merged.filter(([key]) => !touched.has(key)).sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0));
     const retained = [...pinned, ...others.slice(0, Math.max(0, MAX_TOOLCHAIN_ENTRIES - pinned.length))];
     writeWhole(LASTING, JSON.stringify(Object.fromEntries(retained)));
+    pruneStaleLastingTemps(now);
     needsCompact = false;
     return true;
   } catch {
     return false;
+  } finally {
+    if (typeof release === "function") release();
   }
 };
 const hookExit = () => { if (!exitHooked) { exitHooked = true; process.once("exit", keepSaid); } };
@@ -137,8 +161,10 @@ function readEvaluator(root: string, observed?: string[]): string | undefined {
       const at = formatStamp(stat);
       if (observed) {
         const directory = path.dirname(file);
+        const homeStat = fs.lstatSync(home, { bigint: true });
         observed.push(exe, manager, stamp([manager]), file, fs.realpathSync(file), at,
-          formatStamp(fs.lstatSync(home, { bigint: true })), formatStamp(fs.lstatSync(directory, { bigint: true })), stamp([directory]));
+          `${homeStat.dev}:${homeStat.ino}:${homeStat.isSymbolicLink() ? "l" : "d"}`, fs.realpathSync(home),
+          formatStamp(fs.lstatSync(directory, { bigint: true })), stamp([directory]));
       }
       digests.add(executableDigest(file, at));
     } catch { return undefined; }
@@ -146,7 +172,49 @@ function readEvaluator(root: string, observed?: string[]): string | undefined {
   return [...digests].join(" ");
 }
 
-export const evaluatorIdentity = (root: string) => readEvaluator(root);
+export interface CheckMemo {
+  evaluators: Map<string, Evaluator>;
+  packageManagers: Map<string, { name: string; lock?: string }>;
+  gitIgnored: Map<string, Set<string>>;
+  testInputs: Map<string, string | undefined>;
+}
+
+const checkMemoStore = new AsyncLocalStorage<CheckMemo>();
+
+export function withCheckMemo<T>(run: () => T): T {
+  const memo: CheckMemo = {
+    evaluators: new Map(),
+    packageManagers: new Map(),
+    gitIgnored: new Map(),
+    testInputs: new Map(),
+  };
+  return checkMemoStore.run(memo, run);
+}
+
+export const currentCheckMemo = (): CheckMemo | undefined => checkMemoStore.getStore();
+
+export function invalidateCheckInputs() {
+  const memo = checkMemoStore.getStore();
+  if (!memo) return;
+  memo.gitIgnored.clear();
+  memo.testInputs.clear();
+  memo.packageManagers.clear();
+}
+
+export function checkEvaluator(root: string): Evaluator | undefined {
+  const memo = checkMemoStore.getStore();
+  const known = memo?.evaluators.get(root);
+  if (known) return known;
+  const evaluator = installedEvaluator(root);
+  if (evaluator) memo?.evaluators.set(root, evaluator);
+  return evaluator;
+}
+
+export const evaluatorIdentity = (root: string) => {
+  const memo = checkMemoStore.getStore();
+  if (memo) return checkEvaluator(root)?.id;
+  return readEvaluator(root);
+};
 
 export interface Evaluator { id: string; unchanged: () => boolean }
 

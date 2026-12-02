@@ -1,22 +1,20 @@
 // The selected spec: its title and introduction, Model & UI summary strip, scannable stories with trace strips,
 // in-place inline editing (spec/outline.md), rule-level component backlinks, and on-demand Component Peek drawer.
-import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Alert, Button, Input, Textarea, cn, focusRing } from "@repo/ui";
 import type { Outline, Rule, Story } from "../../gen/outline.ts";
 import { itemsOf, nodeId, nodesOfOutline, ruleKey, storyKey, textBody, type Item } from "../markdown.ts";
 import type { RuleMeta, RuleRole, SpecModelGraph, StoryMeta } from "../graph.ts";
 import type { Component } from "../../../stories/emit.ts";
 import {
-  S, addRule, addStory, deleteSpec, doneEditing, editNode, editRule, editStory, failures, find, focusLater, graphOf,
+  S, addRule, addStory, deleteSpec, doneEditing, dragging, editNode, editRule, editStory, failures, find, focusLater, graphOf,
   keepMine, move, nudge, openComponent, openStateFocus, peekComponent, quoteBody, redraw, removeNode, retitle, reveal,
-  reviewCount, reviewOf, ruleBodyVisible, ruleChanged, setAllStoriesOpen, setView, soleHeading, specLabel,
+  reviewCount, reviewOf, ruleBodyVisible, ruleChanged, setAllStoriesOpen, setDragging, setView, soleHeading, specLabel,
   storyChanged, stripQuote, takeTheirs, toggle, toggleRuleBody, ui, type Working,
 } from "./studio.ts";
 import { Code, Dot, Icon, IconButton, InlineMarkdown, Markdown, Quint, Tooltip, type Mark } from "./text.tsx";
 import type { Result } from "../../../pipeline.ts";
 
-/** What is being dragged, for the drop targets that accept it. */
-export let dragging: { uid: string; kind: "story" | "rule" } | null = null;
 type Drop = "before" | "after" | "into" | null;
 
 /** Drag a story or rule, and drop one before or after it, or a rule into a story. */
@@ -27,8 +25,8 @@ function useDrag(uid: string, kind: "story" | "rule", accepts: (kind: string) =>
     drop, lifted,
     props: {
       draggable: true,
-      onDragStart: (e: DragEvent) => { e.stopPropagation(); dragging = { uid, kind }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", uid); setTimeout(() => setLifted(true), 0); },
-      onDragEnd: () => { dragging = null; setLifted(false); },
+      onDragStart: (e: DragEvent) => { e.stopPropagation(); setDragging({ uid, kind }); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", uid); setTimeout(() => setLifted(true), 0); },
+      onDragEnd: () => { setDragging(null); setLifted(false); },
       onDragOver: (e: DragEvent) => {
         if (!dragging || !accepts(dragging.kind) || dragging.uid === uid) return;
         e.preventDefault();
@@ -334,7 +332,15 @@ function RuleItem({ spec, story, rule, r, byKey, ruleMeta }: { spec: Working; st
   const changed = ruleChanged(spec, story, rule, r);
   const editing = S.editing.has(id);
   const [mark, label] = markOf(changed, fails, review);
-  const items = itemsOf(rule.body);
+  const items = useMemo(() => {
+    const seen = new Map<string, number>();
+    return itemsOf(rule.body).map((item) => {
+      const base = `${item.quint ? "q" : "p"}:${item.text}`;
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      return { ...item, key: count === 0 ? base : `${base}#${count}` };
+    });
+  }, [rule.body]);
   const drag = useDrag(id, "rule", (k) => k === "rule");
   const unique = soleHeading(story.rules.map((x) => x.title.trim()), rule.title.trim());
   const showBody = ruleBodyVisible(id);
@@ -388,7 +394,7 @@ function RuleItem({ spec, story, rule, r, byKey, ruleMeta }: { spec: Working; st
 
       {Boolean(visibleItems.length > 0 || review || fails?.length || (showBody && ruleMeta?.components.length)) && (
         <div data-body className="flex flex-col gap-2 px-3 pb-3 pl-9">
-          {visibleItems.map((i) => (i.quint ? <Quint key={`q${i.text}`} code={i.text} /> : <Markdown key={`p${i.text}`} text={i.text} file={spec.file} className="text-sm text-muted-foreground" />))}
+          {visibleItems.map((i) => (i.quint ? <Quint key={i.key} code={i.text} /> : <Markdown key={i.key} text={i.text} file={spec.file} className="text-sm text-muted-foreground" />))}
           {showBody && ruleMeta && ruleMeta.components.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-muted-foreground">
               <span>UI</span>

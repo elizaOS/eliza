@@ -100,7 +100,8 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
     ...declared,
   ]
   return [{
-    files: ["**/*.{ts,tsx}"],
+    files: ["**/*.tsx", "**/cn.ts"],
+    ignores: ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"],
     plugins: { "better-tailwindcss": tailwind },
     settings: { "better-tailwindcss": { entryPoint } },
     rules: {

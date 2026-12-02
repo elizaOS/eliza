@@ -39,13 +39,23 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
     let fingerprint: string | undefined, complete = false;
     let vitestCtx: { filenamePattern?: readonly string[] } | undefined;
     const scheduled = new Set<string>();
+    const underSpecCheck = (() => {
+      const checked = process.env.SPEC_TESTS;
+      if (!checked) return false;
+      try {
+        const rel = path.relative(fs.realpathSync(checked), fs.realpathSync(root));
+        return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+      } catch {
+        return false;
+      }
+    })();
     const record: Reporter = {
       onInit(ctx) {
         const config = ctx.config as typeof ctx.config & { _cliFilters?: readonly string[]; standalone?: boolean };
         vitestCtx = ctx as typeof ctx & { filenamePattern?: readonly string[] };
         if ((mode !== "test" && mode !== "nightly") || config.project.some((name) => name !== "node" && name !== "!browser")) return;
         fs.rmSync(receipt, { force: true });
-        if (config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
+        if (underSpecCheck || config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
           || config.testNamePattern || config.related?.length || config.changed || config.shard || config.cliExclude?.length || config.tagsFilter?.length) return;
         fingerprint = testInputs(root, selected);
       },

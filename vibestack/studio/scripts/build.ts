@@ -31,14 +31,35 @@ function findBin(name: string) {
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
-fs.rmSync(scratchDir, { recursive: true, force: true });
 fs.mkdirSync(scratchDir, { recursive: true });
+
+function pruneStaleCompiled(dir: string, rootDir: string, sourceExts: string[]) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      pruneStaleCompiled(abs, rootDir, sourceExts);
+      if (fs.readdirSync(abs).length === 0) fs.rmdirSync(abs);
+      continue;
+    }
+    if (!/\.(?:js|d\.ts|js\.map|d\.ts\.map)$/.test(entry.name)) continue;
+    const rel = path.relative(rootDir, abs).replace(/(?:\.d\.ts(?:\.map)?|\.js(?:\.map)?)$/, "");
+    if (!sourceExts.some((ext) => fs.existsSync(path.join(packagesDir, rel + ext)))) {
+      fs.rmSync(abs, { force: true });
+    }
+  }
+}
+
+pruneStaleCompiled(compiledOutDir, compiledOutDir, [".ts", ".tsx", ".vibe", ".vibex"]);
+pruneStaleCompiled(declarationsDir, declarationsDir, [".vibe", ".vibex", ".ts", ".tsx"]);
 
 const tsconfig = {
   compilerOptions: {
     target: "es2023",
     module: "nodenext",
     strict: true,
+    incremental: true,
+    tsBuildInfoFile: path.join(scratchDir, "build.tsbuildinfo"),
     outDir: compiledOutDir,
     rootDir: packagesDir,
     rewriteRelativeImportExtensions: true,
@@ -56,7 +77,10 @@ const tsconfig = {
     sidecarDir: declarationsDir,
   },
 };
-fs.writeFileSync(buildTsconfig, JSON.stringify(tsconfig, null, 2) + "\n");
+const tsconfigText = JSON.stringify(tsconfig, null, 2) + "\n";
+if (!fs.existsSync(buildTsconfig) || fs.readFileSync(buildTsconfig, "utf8") !== tsconfigText) {
+  fs.writeFileSync(buildTsconfig, tsconfigText);
+}
 
 const buildPageTask = async () => {
   await viteBuild({ configFile: path.join(studioDir, "vite.config.ts") });
@@ -97,12 +121,8 @@ const buildServerTask = async () => {
   fs.chmodSync(serverOut, 0o755);
 };
 
-try {
-  await Promise.all([buildPageTask(), buildServerTask()]);
-  const stdSource = path.join(packagesDir, "std");
-  if (fs.existsSync(stdSource)) {
-    fs.cpSync(stdSource, path.join(distDir, "std"), { recursive: true });
-  }
-} finally {
-  fs.rmSync(scratchDir, { recursive: true, force: true });
+await Promise.all([buildPageTask(), buildServerTask()]);
+const stdSource = path.join(packagesDir, "std");
+if (fs.existsSync(stdSource)) {
+  fs.cpSync(stdSource, path.join(distDir, "std"), { recursive: true });
 }
