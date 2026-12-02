@@ -283,8 +283,8 @@ Without that profile field, Maps uses its regular account funding lane.
 pure def lawIncludedMapsNeedsNoAllowanceOrCredits(quote: Micros, reply: MapsOutcome, observed: Micros): bool = {
   val key = mapsHoldKey("c1", "r1")
   val hold = M::reserve(M::initial, key, quote, M::SponsoredMaps, 0, 0, 0)
-  val settled = applySettlement(M::markDispatched(hold, 0), settlementOf(true, reply, quote, observed), 0)
-  quote >= 0 implies (M::canReserve(M::initial, key, quote, M::SponsoredMaps, 0, 0, 0) and hold.fromCredits == 0 and hold.fromAllowance == 0 and settled.sponsored and M::creditCharge(settled) == 0 and M::allowanceCharge(settled) == 0)
+  val closed = applySettlement(M::markDispatched(hold, 0), settlementOf(true, reply, quote, observed), 0)
+  quote >= 0 implies (M::canReserve(M::initial, key, quote, M::SponsoredMaps, 0, 0, 0) and hold.fromCredits == 0 and hold.fromAllowance == 0 and closed.sponsored and M::creditCharge(closed) == 0 and M::allowanceCharge(closed) == 0)
 }
 ```
 
