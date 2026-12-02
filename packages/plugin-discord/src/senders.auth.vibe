@@ -1,5 +1,4 @@
 // spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
 import { type Sender, authenticated } from "../gen/_machine.ts"
 
-/** The Discord gateway connection this plugin logged in with the account's bot token: what it delivers came from Discord for that account. */
 export const gateway: Sender<"DiscordGateway"> = authenticated("DiscordGateway")

@@ -5,15 +5,10 @@ import type { ProviderKind } from "../../gen/cloud__shared__types.ts"
 import type { Session, SessionOwner } from "../../gen/core__sessions.ts"
 import type { Signed } from "../http/request-auth.vibe"
 
-/**
- * The account that asks for a provider change of `providerKind`: the organization and user `authenticate` admitted
- * the request as, or that a row such a request wrote keeps. The one place this package names who owns a receipt.
- */
 export function receiptOwner(account: Pick<Signed, "organizationId" | "userId">, providerKind: ProviderKind): Sender<SessionOwner> {
   return authenticated({ agentId: account.organizationId, actorId: account.userId, connector: connectorOf(providerKind) })
 }
 
-/** Who owns a receipt already kept: the owner `receiptOwner` named when the receipt was prepared, as its session binds it. */
 export function recordedOwner(receipt: { readonly session: Session }): Sender<SessionOwner> {
   return authenticated(receipt.session.owner)
 }

@@ -1,5 +1,4 @@
 // spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"
 import { type Sender, authenticated } from "../gen/_machine.ts"
 
-/** This plugin's own poller, reading the direct messages of the account its credentials signed in to X. */
 export const adapter: Sender<"XAdapter"> = authenticated("XAdapter")

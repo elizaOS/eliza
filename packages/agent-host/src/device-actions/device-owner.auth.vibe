@@ -3,16 +3,10 @@ import { type Sender, authenticated } from "../../gen/_machine.ts"
 import { enrolledOwner, type Enrollment } from "../../gen/agent__deviceActions.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 
-/**
- * Who a device acts for: this agent's own installation, for the owner the agent was launched for. The agent names both
- * from its runtime and its launch, never from what a device sent, and a device acts as them only with the key it
- * enrolled.
- */
 export function deviceOwner(agentId: string, ownerId: string): Sender<SessionOwner> {
   return authenticated({ agentId, actorId: ownerId, connector: agentId })
 }
 
-/** Who the enrolled device acts for, as its enrollment keeps it: the owner `deviceOwner` named when the device registered. */
 export function enrolledAs(enrollment: Enrollment): Sender<SessionOwner> {
   return authenticated(enrolledOwner(enrollment))
 }

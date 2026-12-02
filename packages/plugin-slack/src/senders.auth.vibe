@@ -1,5 +1,4 @@
 // spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"
 import { type Sender, authenticated } from "../gen/_machine.ts"
 
-/** The Slack app connection of the installation this plugin started with its tokens: what it delivers came from Slack for that installation. */
 export const socket: Sender<"SlackSocket"> = authenticated("SlackSocket")
