@@ -1,0 +1,112 @@
+// spec/localInference/screen/index.md, "The speech pipeline warms on startup, foreground return and account readiness without opening the microphone"; spec/localInference/screen/index.md, "Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation"; spec/localInference/screen/index.md, "A failed conversation ends quietly: why it failed is kept only until voice returns to idle, and nothing is shown"; spec/localInference/screen/dictation.md, "A microphone failure ends dictation quietly and a failed transcription keeps its clip"; spec/localInference/screen/index.md, "Using the transcript fills the field dictation started in, and dictation never sends"; spec/localInference/screen/index.md, "A phone call ends Talk quietly, and only the owner starts it again"; spec/localInference/screen/route.md, "Story: Choose where speech is processed"
+import * as Voice from "../../gen/localInference__screen.effect.vibe"
+import { type CloudSignIn, VoiceDevice } from "./device.vibe"
+
+module pure {
+  /** @throws {never} */
+  export function keyNumber(credential: string): number {
+    let hash = 0x811c9dc5
+    for (let at = 0; at < credential.length; at += 1) hash = Math.imul(hash ^ credential.charCodeAt(at), 0x01000193)
+    return (hash >>> 1) + 1
+  }
+
+  /** @throws {never} */
+  export function written(value: unknown): string {
+    return JSON.stringify(value) ?? "undefined"
+  }
+}
+import { keyNumber, written } from pure
+export { keyNumber }
+
+export function accountEvent(voice: Voice.Voice, account: CloudSignIn): Voice.Event | undefined {
+  if (account.kind === "unknown") return undefined
+  if (voice.route.account !== "SignedOut" && voice.route.account !== "CloudAccount") return undefined
+  const told: Voice.Event = account.kind === "signedIn"
+    ? { type: "accountChanged", account: "CloudAccount", key: keyNumber(account.credential) }
+    : { type: "accountChanged", account: "SignedOut", key: 0 }
+  return told.account === voice.route.account && told.key === voice.route.key ? undefined : told
+}
+
+export type VoiceFollowing = Voice.Machine | VoiceDevice
+
+export interface VoiceFollower {
+  readonly name: string
+  readonly follow: void!!VoiceFollowing
+}
+
+effect function sent(event: Voice.Event): boolean!!Voice.Machine {
+  const voice = try Voice.Machine
+  return effect { try voice.send(event); return true } catch () => false
+}
+
+effect function told<F>(fact: (voice: Voice.Voice) => F, event: (fact: F) => Voice.Event | undefined): void!!Voice.Machine {
+  const voice = try Voice.Machine
+  let taken: string | undefined
+  try Stream.runForEach(voice.changes, effect (state) => {
+    const value = fact(state)
+    const text = written(value)
+    if (text === taken) return
+    const telling = event(value)
+    if (telling === undefined || (try sent(telling))) taken = text
+  })
+}
+
+const prewarm = effect {
+  const voice = try Voice.Machine
+  try Stream.runForEach(voice.changes, effect (state) => {
+    if (!state.warmed && !state.latched && !state.prompting) try sent({ type: "prewarm", now: try Clock.currentTimeMillis })
+  })
+}
+
+const visibility = effect {
+  const device = try VoiceDevice
+  const voice = try Voice.Machine
+  try Stream.runForEach(device.visible, effect (shown) => {
+    if (shown) {
+      try device.invalidateCache()
+      if (try device.inCall()) try sent({ type: "callInterrupted", session: (try voice.get()).session, foreground: true })
+      try sent({ type: "returned" })
+      return
+    }
+    const current = try voice.get()
+    if (current.recorder.field === "MessagesBar" && Voice.canCloseRecorder(current)) try sent({ type: "closeRecorder" })
+    try sent({ type: "pageHidden" })
+  })
+}
+
+const permission = effect {
+  const device = try VoiceDevice
+  const voice = try Voice.Machine
+  const synced = effect {
+    const raw = try device.checkPermission()
+    if (raw === "unknown") return
+    const grant = raw === "granted" ? "Granted" : raw === "denied" ? "Denied" : "Unasked"
+    const current = try voice.get()
+    if (current.permission.grant !== grant && Voice.canPermissionChanged(current, grant)) try sent({ type: "permissionChanged", grant })
+  }
+  try synced
+  try Stream.runForEach(Stream.filter(device.visible, (shown) => shown), () => synced)
+}
+
+const account = effect {
+  const device = try VoiceDevice
+  const voice = try Voice.Machine
+  const read = effect {
+    const event = accountEvent(try voice.get(), try device.account())
+    if (event === undefined) return
+    try device.forgetAccount()
+    try sent(event)
+  }
+  try read
+  try Stream.runForEach(Stream.merge(Stream.as(Stream.filter(device.visible, (shown) => shown), undefined), device.accountChanges), () => read)
+}
+
+export const voiceFollowers: ReadonlyArray<VoiceFollower> = [
+  { name: "prewarm", follow: prewarm },
+  { name: "visibility", follow: visibility },
+  { name: "permission", follow: permission },
+  { name: "account", follow: account },
+  { name: "failed quietly", follow: told((voice) => voice.phase === "Failed", (failed) => (failed ? { type: "dismiss" } : undefined)) },
+  { name: "dictation failed quietly", follow: told((voice) => voice.recorder.stage === "Ready" && voice.recorder.failure !== "NoFailure", (failed) => (failed ? { type: "closeRecorder" } : undefined)) },
+  { name: "message transcript", follow: told((voice) => voice.recorder.field === "MessagesBar" && Voice.canFill(voice), (ready) => (ready ? { type: "fill" } : undefined)) },
+]

@@ -1,0 +1,158 @@
+// spec/localInference/screen/listener.md, "Story: See and control the listener"; spec/localInference/screen/listener.md, "The screen reads the status when Privacy is opened or returns to the foreground, never during a stop, and shows only the newest answer"; spec/localInference/screen/listener.md, "The screen can pause the listener or turn it off, and never turns it on"
+import { Sense, type ListenerState, type ListenerStatus, type ListenerStopReceipt, type SensePlugin, parseListenerStatus, parseListenerStopReceipt } from "@elizaos/os-bridges"
+import * as Listener from "../../gen/localInference__screen__listener.effect.vibe"
+
+export type ListenerStop = "pause" | "turnOff"
+
+export service ImageListener {
+  readonly present: boolean
+  status(): ListenerStatus!!
+  stop(action: ListenerStop): ListenerStopReceipt!!
+  openSettings(): boolean!!
+}
+
+export service ListenerPlace {
+  inFront(): boolean!!
+  readonly inFrontChanges: Stream.Stream<boolean>
+}
+
+const nativeWait = "5 seconds"
+
+export type ListenerPlugin = Pick<SensePlugin, "status" | "pause" | "turnOff" | "openSettings">
+
+export function senseListener(present: boolean, sense: ListenerPlugin = Sense): Layer.Layer<ImageListener> {
+  return Layer.succeed(ImageListener, {
+    present,
+    status: () => effect {
+      if (!present) return parseListenerStatus(undefined)
+      return parseListenerStatus(timeout(tryPromise(() => sense.status()), nativeWait) catch () => undefined)
+    },
+    stop: (action: ListenerStop) => effect {
+      if (!present) return parseListenerStopReceipt(undefined, action)
+      return parseListenerStopReceipt(timeout(tryPromise(() => sense[action]()), nativeWait) catch () => undefined, action)
+    },
+    openSettings: () => effect {
+      if (!present) return false
+      return (timeout(tryPromise(() => sense.openSettings()), nativeWait) catch () => undefined)?.opened === true
+    },
+  })
+}
+
+const reasons: Readonly<Record<ListenerState, string>> = {
+  OFF: "Off",
+  PERMISSION_REQUIRED: "Needs microphone permission",
+  NOTIFICATIONS_REQUIRED: "Needs its notification to be allowed",
+  STOPPED_AFTER_ERRORS: "Stopped after repeated errors",
+  STOPPED_INDICATOR_LOST: "Stopped because the microphone indicator wasn’t shown",
+  PAUSED_OTHER_USER: "Paused while another user is active",
+  WAITING_FOR_UNLOCK: "Starts after you unlock the phone",
+  SPEECH_UNAVAILABLE: "Unavailable until on-device speech is ready",
+  INDICATOR_UNAVAILABLE: "Waiting for the microphone indicator",
+  PAUSED_USER: "Paused",
+  PAUSED_CALL: "Paused during a call",
+  PAUSED_MIC_IN_USE: "Paused while another app uses the microphone",
+  PAUSED_MIC_UNAVAILABLE: "Paused because the microphone is unavailable",
+  PAUSED_DISPLAY_OFF: "Paused while the screen is off without Always-on display",
+  PAUSED_FULLSCREEN: "Paused while an app is full screen",
+  PAUSED_SHADE: "Paused while notifications are open",
+  PAUSED_TRANSITION: "Paused while the screen changes",
+  LISTENING: "Listening",
+}
+
+export function listenerReadback(ticket: number, status: ListenerStatus): Listener.Event {
+  if (!status.available) return { type: "failed", ticket }
+  const mic = status.microphoneOpen || status.listening
+  if (status.state === "LISTENING" && !mic) return { type: "failed", ticket }
+  return { type: "answered", ticket, report: {
+    on: mic || (status.consented && status.state !== "OFF"),
+    mic,
+    consent: status.consented,
+    fresh: status.listening && status.microphoneOpen,
+    lost: status.state === "STOPPED_INDICATOR_LOST",
+    paused: status.state.startsWith("PAUSED_") && !mic,
+    reason: reasons[status.state],
+  } }
+}
+
+export type ListenerNeeds = ImageListener | ListenerPlace | Listener.Machine
+
+export type ListenerJob = { readonly kind: "answer"; readonly key: string; readonly answered: Listener.Event!!ListenerNeeds; readonly lost: Listener.Event }
+
+effect function read(ticket: number): Listener.Event!!ListenerNeeds {
+  const place = try ListenerPlace
+  const current = try (try Listener.Machine).get()
+  if (!(try place.inFront()) || !Listener.canFailed(current, ticket) || current.acting !== "NoAct") return { type: "failed", ticket }
+  const status = try (try ImageListener).status()
+  return (try place.inFront()) ? listenerReadback(ticket, status) : { type: "failed", ticket }
+}
+
+effect function settle(ticket: number, action: ListenerStop): Listener.Event!!ListenerNeeds {
+  const current = try (try Listener.Machine).get()
+  const acting = action === "pause" ? "Pausing" : "TurningOff"
+  if (!(try (try ListenerPlace).inFront()) || !Listener.canFailed(current, ticket) || current.acting !== acting) return { type: "failed", ticket }
+  return listenerReadback(ticket, try (try ImageListener).stop(action))
+}
+
+effect function openConsent(opening: number): Listener.Event!!ListenerNeeds {
+  const current = try (try Listener.Machine).get()
+  const opened = Listener.canConsentAnswer(current, opening, true) && (try (try ListenerPlace).inFront()) && (try (try ImageListener).openSettings())
+  return { type: "consentAnswer", opening, opened }
+}
+
+export function listenerJob(fx: Listener.Effect): ListenerJob {
+  return match (fx) {
+    when { tag: "ReadStatus", let ticket }: { kind: "answer", key: "listener status", answered: read(ticket), lost: { type: "failed", ticket } };
+    when { tag: "Pause", let pausing }: { kind: "answer", key: "listener stop", answered: settle(pausing, "pause"), lost: { type: "failed", ticket: pausing } };
+    when { tag: "TurnOff", let stopping }: { kind: "answer", key: "listener stop", answered: settle(stopping, "turnOff"), lost: { type: "failed", ticket: stopping } };
+    when { tag: "OpenConsent", let opening }: { kind: "answer", key: "listener consent screen", answered: openConsent(opening), lost: { type: "consentAnswer", opening, opened: false } };
+  }
+}
+
+export const listenerVisit: void!!ListenerNeeds = effect {
+  if (!(try ImageListener).present) return
+  const model = try Listener.Machine
+  const place = try ListenerPlace
+  try ignore(model.send({ type: "admit", image: true }))
+  try Stream.runForEach(Stream.changes(Stream.concat(Stream.fromEffect(place.inFront()), place.inFrontChanges)), effect (shown) => {
+    const current = try model.get()
+    if (shown && Listener.canRefresh(current)) try ignore(model.send({ type: "refresh" }))
+    if (!shown && Listener.canLeave(current)) try ignore(model.send({ type: "leave" }))
+  })
+}
+
+export const listenerRunning: Layer.Layer<Listener.Machine, never, ImageListener | ListenerPlace> = Layer.effect(Listener.Machine, effect {
+  const around = try Effect.context<ImageListener | ListenerPlace>()
+  const running = try FiberMap.make<string>()
+  const kept = try Ref.make(Listener.initial)
+  const inner = try Listener.machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+  const turn = try Semaphore.make(1)
+  effect function within<A>(work: A!!ListenerNeeds): A!! {
+    return try Effect.provideContext(work, Context.add(around, Listener.Machine, machine))
+  }
+  effect function carried(job: ListenerJob): void!! {
+    const ended = try exit(within(job.answered))
+    if (Exit.isFailure(ended) && Cause.hasInterruptsOnly(ended.cause)) return
+    const told = Exit.isSuccess(ended) ? ended.value : job.lost
+    try ignore(send(told))
+  }
+  effect function send(event: Listener.Event, isCurrent?: (state: Listener.Listener) => boolean): Listener.Asked!Listener.Rejected {
+    return try Semaphore.withPermit(turn, effect {
+      uninterruptible {
+        const moved = try inner.send(event, isCurrent)
+        for (const fx of moved.out) {
+          const job = listenerJob(fx)
+          try FiberMap.run(running, job.key, carried(job), { startImmediately: false })
+        }
+        return moved
+      }
+    })
+  }
+  const machine: Listener.Machine.Shape = {
+    changes: inner.changes,
+    get: () => inner.get(),
+    send,
+    receive: (input: unknown) => effect { return try send(try Listener.decodeEvent(input)) },
+  }
+  try FiberMap.run(running, "listener visit", within(listenerVisit))
+  return machine
+})
