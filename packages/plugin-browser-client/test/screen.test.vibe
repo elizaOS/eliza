@@ -74,10 +74,9 @@ module native {
         const nav = String(navigation)
         navigations.set(options.id, nav)
         const loading = state(options.session, options.id, { navigation: nav, url: options.url, loading: true })
-        const terminal = Promise.resolve()
-          .then(() => emit("stateChanged", loading))
-          .then(() => native.beforeTerminal?.(options.url))
-          .then(() => emit("stateChanged", state(options.session, options.id, { navigation: nav, url: options.url, loading: false, committed: true, title: "Example" })))
+        const sent = Promise.resolve().then(() => emit("stateChanged", loading))
+        const ready = native.beforeTerminal === undefined ? sent : sent.then(() => native.beforeTerminal?.(options.url))
+        const terminal = ready.then(() => emit("stateChanged", state(options.session, options.id, { navigation: nav, url: options.url, loading: false, committed: true, title: "Example" })))
         if (native.replyAfterTerminal) await terminal
         if (native.beforeNavigateReply !== undefined) await native.beforeNavigateReply(options.url)
         return loading
