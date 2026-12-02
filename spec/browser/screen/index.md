@@ -34,6 +34,7 @@ the record on the device; the writer carries one copy of it at a time.
 
 ```quint
 import read as R from "../../core/read"
+import storage as S from "../../os/browser/tabHost/storage"
 import shared.* from "./shared"
 
 type Layer = Uncovered | Address | Switcher | Menu | Library | ReadingReview
@@ -247,14 +248,16 @@ pure def askRestore(s: Browser): Step =
 
 ### The saved tabs replace an untouched launch tab, or join the open tabs when they all fit
 
-The tab shown after a restore is one of the saved tabs. After a failed
-read the owner browses unsaved; a later read that finds more saved tabs
-than fit beside the open ones leaves the saved session unread.
+An untouched Browser shows the saved selection. After a failed read the
+owner can browse unsaved. On web, a later read joins the saved tabs when
+they fit beside the open ones and keeps the current selection. If they
+do not fit, the saved session stays unread. When the web installation has
+no numbers on record, the restore assigns fresh numbers in saved order.
 
-When a web installation has saved tabs and no tab numbers on record yet,
-the restore assigns fresh numbers in saved order and keeps the saved
-selection. Those tabs count toward the same limit and an already active
-tab keeps its place.
+On Android, a successful late read brings in saved history and leaves
+the open tabs and selection as they are. It completes the current read
+and keeps any pending save. A committed tab number still counts as
+issued, so a future tab does not reuse it.
 
 ```quint
 pure def canRestored(s: Browser, ticket: int, ok: bool, shown: int, incoming: Set[int]): bool =
@@ -274,6 +277,51 @@ pure def restored(s: Browser, ticket: int, ok: bool, shown: int, incoming: Set[i
   else if (fromDisk.size() == 0) { ...read, hydrated: true }
   else if (s.untouched) { ...read, hydrated: true, issued: issued, open: fromDisk, selected: shown }
   else { ...read, hydrated: true, issued: issued, open: s.open.union(fromDisk), stale: true }
+
+pure val knownIssuedValues = Set(0, 3, 11)
+
+pure def canRestoreNativeHistory(s: Browser, ticket: int, knownIssued: int): bool =
+  R::canAnswer(s.restore, ticket) and not(s.untouched) and knownIssued >= 0
+
+pure def restoreNativeHistory(s: Browser, ticket: int, knownIssued: int): Browser =
+  { ...s, restore: R::answer(s.restore, true), hydrated: true,
+    issued: if (s.issued < knownIssued) knownIssued else s.issued }
+
+pure def lawALateNativeReadKeepsTheActiveTabs(s: Browser, ticket: int, knownIssued: int): bool =
+  val read = restoreNativeHistory(s, ticket, knownIssued)
+  canRestoreNativeHistory(s, ticket, knownIssued) implies
+    (read.open.subseteq(s.open) and s.open.subseteq(read.open) and read.selected == s.selected and read.stale == s.stale and
+      read.hydrated and read.issued >= knownIssued)
+```
+
+### A native save that reached the store restores its exact normal tabs even without the screen receiving its answer
+
+On an untouched Android launch, the native store's validated membership
+is the source of tabs and their selection. It includes normal tabs
+without addresses, and a closed tab is absent from the next committed
+membership. A record without membership uses the screen's last
+acknowledged tab numbers. A late native read follows the history rule
+above, and a stale answer still fails.
+
+```quint
+pure val committedValues = Set(
+  { members: Set(), chosen: 0, issued: 1 },
+  { members: Set(1, 2), chosen: 2, issued: 3 })
+
+pure def canRestoreCommitted(s: Browser, ticket: int, committed: S::NormalTabs): bool =
+  R::canAnswer(s.restore, ticket) and s.untouched and S::validNormalTabs(committed)
+
+pure def restoreCommitted(s: Browser, ticket: int, committed: S::NormalTabs): Browser =
+  val read = { ...s, restore: R::answer(s.restore, true), hydrated: true }
+  val issued = if (s.issued < committed.issued) committed.issued else s.issued
+  if (committed.members.size() > 0) { ...read, issued: issued, open: committed.members, selected: committed.chosen }
+  else if (s.selected <= committed.issued) { ...read, issued: issued + 1, open: Set(issued + 1), selected: issued + 1 }
+  else read
+
+pure def lawANativeCommitRestoresItsExactTabs(s: Browser, ticket: int, committed: S::NormalTabs): bool =
+  val after = restoreCommitted(s, ticket, committed)
+  (canRestoreCommitted(s, ticket, committed) and s.untouched and committed.members.size() > 0) implies
+    (after.open.subseteq(committed.members) and committed.members.subseteq(after.open) and after.selected == committed.chosen)
 ```
 
 ### A restart ends every private tab and every native tab, and starts from one new tab
@@ -293,7 +341,7 @@ So nothing the owner does can come before the saved tabs.
 
 ```quint
 pure def stepTabsWaitForTheSavedSession(before: Browser, via: str, after: Browser): bool =
-  (before.restore.status == R::Loading and via != "restored" and via != "restart") implies
+  (before.restore.status == R::Loading and via != "restored" and via != "restoreCommitted" and via != "restart") implies
     (after.open.subseteq(before.open) and before.open.subseteq(after.open) and after.selected == before.selected)
 ```
 
@@ -352,6 +400,9 @@ pure def canSave(s: Browser, now: int): bool =
 pure def save(s: Browser, now: int): Step =
   { state: { ...s, stale: false, writing: true, write: s.write + 1, carried: normal(s), began: now },
     out: List(Save({ write: s.write + 1 })) }
+
+pure def nativeTabsOfWrite(s: Browser, fallback: int): S::NormalTabs =
+  { members: s.carried, chosen: if (s.carried.contains(s.selected)) s.selected else fallback, issued: s.issued }
 ```
 
 ### A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute
@@ -451,20 +502,45 @@ pure def confirmErase(s: Browser): Step = { state: { ...s, erasing: Running }, o
 ### Cleared data takes every normal tab and the saved session with it, and keeps the private tabs
 
 If the tab shown was a normal one, a new tab is shown in its place. The
-agent's tab goes with the rest. A clearing that fails changes nothing.
+agent's tab goes with the rest. A clear that ends partway takes only the
+normal tabs the host confirms it closed. If the host confirms it deleted
+the saved session, every normal tab and the history go with it, even if
+website data could not be cleared. An unconfirmed result changes no known
+tab or saved session. An incomplete or unconfirmed result is reported
+as unfinished.
 
 ```quint
-pure def canErased(s: Browser): bool = s.erasing == Running
+type EraseResult = FullyCleared | PartlyCleared({ closed: Set[int], sessionDeleted: bool }) | ClearUnconfirmed
 
-pure def erased(s: Browser, ok: bool): Step =
-  val stays = s.privates.contains(s.selected)
+pure val resultValues: Set[EraseResult] = List(FullyCleared, PartlyCleared({ closed: Set(1), sessionDeleted: true }),
+  PartlyCleared({ closed: Set(1), sessionDeleted: false }), PartlyCleared({ closed: Set(), sessionDeleted: true }),
+  ClearUnconfirmed).foldl(Set(), (acc, result) => acc.union(Set(result)))
+
+pure def sessionWasErased(result: EraseResult): bool = match result {
+  | FullyCleared => true
+  | PartlyCleared(p) => p.sessionDeleted
+  | ClearUnconfirmed => false
+}
+
+pure def erasedTabs(s: Browser, result: EraseResult): Set[int] =
+  if (sessionWasErased(result)) normal(s)
+  else match result { | PartlyCleared(p) => p.closed | _ => Set() }
+
+pure def canErased(s: Browser, result: EraseResult): bool =
+  s.erasing == Running and (match result { | PartlyCleared(p) => p.closed.subseteq(normal(s)) | _ => true })
+
+pure def erased(s: Browser, result: EraseResult): Step =
+  val saved = sessionWasErased(result)
+  val closed = erasedTabs(s, result)
+  val stays = not(closed.contains(s.selected))
   val fresh = s.issued + 1
-  if (not(ok)) { state: { ...s, erasing: Kept }, out: List() }
-  else {
-    state: { ...s, erasing: Kept, kept: Set(), carried: Set(), hydrated: true, stale: false, agent: 0,
-      open: if (stays) s.open.intersect(s.privates) else s.open.intersect(s.privates).union(Set(fresh)), issued: if (stays) s.issued else fresh,
+  val left = s.open.exclude(closed)
+  {
+    state: { ...s, erasing: Kept, kept: if (saved) Set() else s.kept, carried: if (saved) Set() else s.carried,
+      hydrated: saved or s.hydrated, stale: not(saved) and s.stale, agent: if (closed.contains(s.agent)) 0 else s.agent,
+      open: if (stays) left else left.union(Set(fresh)), issued: if (stays) s.issued else fresh,
       selected: if (stays) s.selected else fresh,
-      native: s.native.intersect(s.privates), untouched: false },
+      native: s.native.exclude(closed), untouched: not(saved) and closed.size() == 0 and s.untouched },
     out: List(),
   }
 ```

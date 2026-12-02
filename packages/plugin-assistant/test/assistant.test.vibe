@@ -15,7 +15,7 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
@@ -490,6 +490,13 @@ it.effect('A goal checks in on its cadence, a dismissed check-in stays gone, an 
     const answered = try changeGoal({ op: "checkin", target: "Run a 10k", progress: "on_track", note: "ran 5k" }, "g5")
     const [goal] = try listGoals()
     try equal([answered.success, goal?.goal.reviewState, goal?.record.log.map(({ note }) => note)], [true, "OnTrack", ["ran 5k"]])
+    try changeGoal({ op: "create", title: "Meditate", cadence: "daily" }, "g5b")
+    const meditateMorning = rowsOf(seen, goalCheckinKind).find((row) => row.metadata.goalTitle === "Meditate" && row.metadata.slot === 1)
+    if (meditateMorning !== undefined) seen.tasks.set(meditateMorning.taskId, { ...meditateMorning, status: "Dismissed" })
+    try changeGoal({ op: "update", target: "Meditate", status: "paused" }, "g5c")
+    try changeGoal({ op: "update", target: "Meditate", status: "active" }, "g5d")
+    try equal(rowsOf(seen, goalCheckinKind).filter((row) => row.metadata.goalTitle === "Meditate" && row.status === "Scheduled").map((row) => row.metadata.slot), [2])
+    try changeGoal({ op: "delete", target: "Meditate" }, "g5e")
     const saved = [
       try changeGoal({ op: "create", title: "Run a half marathon", cadence: "none" }, "g6"),
       try changeGoal({ op: "create", title: "Run a marathon", cadence: "none" }, "g7"),
@@ -552,6 +559,13 @@ it.effect(`Review how my goals are going: one goal from its latest answer, or ev
         [true, '"Run a 10k" is at risk: your last check-in, Sun, Nov 22, 10:00 AM, said so ("skipped two runs"). 1 check-in was answered in the last 7 days. It has gone quiet since then, so it needs a fresh check-in.'],
       ],
       unchanged: before,
+    })
+    try changeGoal({ op: "update", target: "Run a 10k", status: "paused" }, "w14")
+    const pausedBefore = try listGoals()
+    const pausedReview = try changeGoal({ op: "review", target: "Run a 10k" }, "w15")
+    try equal({ review: [outcomeOf(pausedReview)].map(({ success, text, outcome }) => [success, success ? text : outcome]), unchanged: try listGoals() }, {
+      review: [[true, '"Run a 10k" is paused, so it has no check-ins now. Your last check-in, Sun, Nov 22, 10:00 AM, said it was at risk ("skipped two runs"). 1 check-in was answered in the last 7 days.']],
+      unchanged: pausedBefore,
     })
   }
 })
@@ -793,7 +807,7 @@ function ownerTurnRuntime(): OwnerTurnRuntime {
   return { runtime, prompts, answers }
 }
 
-function briefManagedCalendar(day: string, ownerZone: string) {
+function briefManagedCalendar(day: string, ownerZone: string, changedAt?: number) {
   const sourceZone = "Pacific/Kiritimati"
   const tomorrow = nextDate(day, 1)
   const ownerMidnight = dayStart(day, ownerZone) ?? Number.NaN
@@ -802,8 +816,10 @@ function briefManagedCalendar(day: string, ownerZone: string) {
     { externalId: "work-fair", title: "Work Fair", startAt: tomorrow, endAt: nextDate(tomorrow, 1), location: "Town Square", isAllDay: true },
     { externalId: "retreat", title: "Retreat", startAt: nextDate(day, -1), endAt: nextDate(tomorrow, 1), location: "", isAllDay: true },
     { externalId: "handoff", title: "Previous handoff", startAt: new Date(ownerMidnight - 3_600_000).toISOString(), endAt: new Date(ownerMidnight).toISOString(), location: "", isAllDay: false },
+    ...(changedAt === undefined ? [] : [{ externalId: "updated", title: "Recently revised", startAt: tomorrow, endAt: nextDate(tomorrow, 1), location: "", isAllDay: true }]),
   ].map((event) => ({ ...event, calendarId: "work", description: "", status: "confirmed", timezone: sourceZone,
-    htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { transparency: "transparent" } }))
+    htmlLink: null, conferenceLink: null, organizer: null, attendees: [],
+    metadata: { transparency: "transparent", ...(event.externalId === "updated" && changedAt !== undefined ? { updated: new Date(changedAt).toISOString() } : {}) } }))
   return cloudCalendar({ request: async ({ path }) => {
     const requested = new URL(path, "https://calendar.example.invalid")
     if (requested.pathname.endsWith("/accounts")) return { kind: "answered", status: 200, body: [{
@@ -1231,10 +1247,29 @@ it.effect('A check-in mentions a calendar event changed recently by its provider
     { title: "Refreshed only", startAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
     { title: "Moved by the provider", startAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: recent, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
     { title: "Unreadable", startAt: seen.now + 20 * hour, synced: true, metadataValid: false, providerEditedAt: recent, providerCreatedAt: old, copyUpdatedAt: seen.now },
+    { title: "Spanning today", startAt: seen.now - 20 * hour, endAt: seen.now + 20 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
+    { title: "Ended yesterday", startAt: seen.now - 14 * hour, endAt: seen.now - 12 * hour, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
+    { title: "All day yesterday", startAt: Date.UTC(2026, 10, 21, 10), endAt: Date.UTC(2026, 10, 22, 10), allDay: { first: "2026-11-21", until: "2026-11-22" }, synced: true, metadataValid: true, providerEditedAt: old, providerCreatedAt: old, copyUpdatedAt: seen.now - 60_000 },
   ]
   provide portsLayer(seen) {
     const { facts, partial } = try collectFacts(seen.now, "America/New_York")
-    try equal([facts.includes("Refreshed only"), facts.includes("Moved by the provider (changed recently)"), facts.includes("Unreadable"), partial], [false, true, false, true])
+    try equal([facts.includes("Refreshed only"), facts.includes("Moved by the provider (changed recently)"), facts.includes("Unreadable"), facts.includes("Spanning today"), facts.includes("Ended yesterday"), facts.includes("All day yesterday"), partial], [false, true, false, true, false, false, true])
+
+    const { runtime } = ownerTurnRuntime()
+    const zone = "Pacific/Pago_Pago"
+    const day = civilDate(seen.now, zone)
+    const agent = "00000000-0000-4000-8000-000000000002" as UUID
+    const host = try calendarHost({ cache: runtime, agentId: agent, approvals: () => undefined, managed: briefManagedCalendar(day, zone, seen.now - 2 * hour) })
+    const calendar = new CalendarService(runtime, host)
+    provide Calendar = {
+      effect events(window: Parameters<CalendarService["eventsBetween"]>[0]) {
+        return try tryPromise({ try: () => calendar.eventsBetween(window), catch: () => new CalendarUnavailable({ reason: "calendar fixture read failed" }) })
+      },
+    } {
+      const provider = try collectFacts(seen.now, zone)
+      const calendarLines = provider.facts.split("# Calendar\n")[1]?.split("\n\n")[0]?.split("\n").sort()
+      try equal([calendarLines, provider.partial], [["- Recently revised (changed recently)", "- Retreat", "- Workshop"], false])
+    }
   }
 })
 

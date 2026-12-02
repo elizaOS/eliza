@@ -189,11 +189,11 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
     if (afterReply !== undefined) return decision
     const leaseId = refreshInferenceFunding(cache, organizationId) catch effect (failure) => {
       try annotateLogs(logWarning("inference funding awaits its ledger"), { organizationId, failure: failure._tag })
-      return undefined
+      throw failure
     }
     const dayOwner = refreshSpeechDay(cache, decision.grant.caller.userId, decision.grant.speechUsageDay) catch effect (failure) => {
       try annotateLogs(logWarning("realtime speech awaits its ledger"), { organizationId, failure: failure._tag })
-      return undefined
+      throw failure
     }
     return { kind: "allowed", grant: { ...decision.grant,
       ...(leaseId === undefined ? {} : { fundingLeaseId: leaseId }),

@@ -25,15 +25,16 @@ import shared.* from "./shared"
 
 type Phase = Blank | Loading | Shown | Failed | Stopped
 type Way = Address | Query | Again | Backward | Onward
+type Refusal = NoAddressRefusal | AddressRefusalShown({ reason: A::AddressRefusal })
 type Effect = Go({ load: int, way: Way }) | Halt({ load: int }) | Visit({ load: int }) | Find({ ticket: int }) | FindNext({ forward: bool }) | ClearFind
 type Page = {
-  kind: Kind, phase: Phase, load: int, secure: bool, behind: int, ahead: int, refused: bool,
+  kind: Kind, phase: Phase, load: int, secure: bool, behind: int, ahead: int, refusal: Refusal,
   finding: bool, find: R::Read, matches: int, position: int,
 }
 type Step = { state: Page, out: List[Effect] }
 
 pure val initial: Page = {
-  kind: Normal, phase: Blank, load: 0, secure: false, behind: 0, ahead: 0, refused: false,
+  kind: Normal, phase: Blank, load: 0, secure: false, behind: 0, ahead: 0, refusal: NoAddressRefusal,
   finding: false, find: R::unread, matches: 0, position: 0,
 }
 
@@ -68,29 +69,36 @@ pure def verdict(facts: A::AddressFacts): Verdict =
 
 ### Submitting text opens it, searches for it or says why not, and blank text is not submitted
 
-An address or a search starts a new load of the page and closes the find
-bar. A refusal leaves the page as it was and says why under the address bar.
+An address or a search starts a new load of the page, clears any refusal
+and closes the find bar. A refusal leaves the page as it was and keeps the
+classifier's reason for the message under the address bar.
 
 ```quint
 pure def started(p: Page): Page =
-  { ...p, phase: Loading, load: p.load + 1, secure: false, refused: false, finding: false, find: R::drop(p.find), matches: 0, position: 0 }
+  { ...p, phase: Loading, load: p.load + 1, secure: false, refusal: NoAddressRefusal, finding: false, find: R::drop(p.find), matches: 0, position: 0 }
 
 pure def canSubmit(p: Page, facts: A::AddressFacts): bool = not(facts.blank)
 
 pure def submit(p: Page, facts: A::AddressFacts): Step =
-  val o = verdict(facts)
-  if (o == Refuse) { state: { ...p, refused: true }, out: List() }
-  else {
-    state: { ...started(p), behind: if (p.phase == Shown) p.behind + 1 else p.behind, ahead: 0 },
-    out: List(Go({ load: p.load + 1, way: if (o == Search) Query else Address })),
+  val result = A::classifyAddress(facts, A::DefaultHttps)
+  match result {
+    | AddressRejected(r) => { state: { ...p, refusal: AddressRefusalShown({ reason: r.reason }) }, out: List() }
+    | _ => {
+      state: { ...started(p), behind: if (p.phase == Shown) p.behind + 1 else p.behind, ahead: 0 },
+      out: List(Go({ load: p.load + 1, way: if (A::isSearch(result)) Query else Address })),
+    }
   }
+
+pure def lawARefusedSubmissionReportsItsReason(p: Page, facts: A::AddressFacts, reason: A::AddressRefusal): bool =
+  (canSubmit(p, facts) and A::refusedFor(A::classifyAddress(facts, A::DefaultHttps), reason)) implies
+    submit(p, facts) == { state: { ...p, refusal: AddressRefusalShown({ reason: reason }) }, out: List() }
 ```
 
 ### Every submission has exactly one outcome: one load, or a refusal
 
 ```quint
 pure def stepEverySubmissionHasOneOutcome(before: Page, via: str, after: Page, out: List[Effect]): bool =
-  via == "submit" implies (if (after.refused) out.length() == 0 else (out.length() == 1 and out.every(e => isGo(e))))
+  via == "submit" implies (if (after.refusal == NoAddressRefusal) (out.length() == 1 and out.every(e => isGo(e))) else out.length() == 0)
 ```
 
 ### A name or a password in what was typed is never sent to search, nor opened
@@ -149,7 +157,7 @@ pure def lawAWebAddressIsNeverSearched(facts: A::AddressFacts): bool =
 ### A typed address can be refused, and a search can be under way
 
 ```quint
-pure def sometimesRefused(p: Page): bool = p.refused and p.phase == Shown
+pure def sometimesRefused(p: Page): bool = p.refusal != NoAddressRefusal and p.phase == Shown
 
 pure def sometimesSearchedFromAPage(p: Page): bool = p.phase == Loading and p.behind > 0
 ```
@@ -226,7 +234,14 @@ pure def reload(p: Page): Step =
 
 ### A page can go on to another page by itself, through a link or a redirect
 
+A native pop-up starts its first load when the Browser adopts it. The host
+already started that load, so adopting it sends no additional navigation.
+
 ```quint
+pure def canPopupStarted(p: Page): bool = p.phase == Blank
+
+pure def popupStarted(p: Page): Page = started(p)
+
 pure def canFollowed(p: Page): bool = p.phase == Shown
 
 pure def followed(p: Page): Page = { ...started(p), behind: p.behind + 1, ahead: 0 }

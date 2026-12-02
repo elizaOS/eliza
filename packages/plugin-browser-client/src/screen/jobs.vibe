@@ -1,14 +1,16 @@
 // spec/browser/screen/address.md, "Story: Find in page"; spec/browser/screen/index.md, "Story: Open, pick and close tabs"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/address.md, "Story: Watch a page load"
-import { addressFacts, browsingSnapshot, restoreBrowsing, savedBrowserUrl, type AddressFacts, type BrowserPageGuard } from "@elizaos/os-bridges"
+import { addressFacts, browserNavigationId, browsingSnapshot, restoreBrowsing, savedBrowserUrl, validBrowserTabId, type AddressFacts, type BrowserPageGuard, type BrowserTabState } from "@elizaos/os-bridges"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
-import type { Browser, Effect as TabsOut, Event as TabsEvent } from "../../gen/browser__screen.effect.vibe"
+import type { Browser, Effect as TabsOut, EraseResult, Event as TabsEvent } from "../../gen/browser__screen.effect.vibe"
 import type { Kind } from "../../gen/browser__screen__shared.ts"
 import * as Page from "../../gen/browser__screen__address.effect.vibe"
 import type { Effect as PageOut, Event as PageEvent, Page as PageState, Way } from "../../gen/browser__screen__address.effect.vibe"
 import * as Share from "../../gen/browser__screen__share.effect.vibe"
 import type { Event as ShareEvent } from "../../gen/browser__screen__share.effect.vibe"
-import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, type PagePlace, type PageStage, type ViewIntentDetail, hosted } from "./host.vibe"
-import { type BrowserDue, type BrowserJob, answer, contained, run, secure } from "./job.vibe"
+import { validNormalTabs } from "../../gen/os__browser__tabHost__storage.effect.vibe"
+import * as Site from "../../gen/browser__screen__site.effect.vibe"
+import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, type PagePlace, type PageStage, type TabHostFailed, type ViewIntentDetail, hosted } from "./host.vibe"
+import { type BrowserDue, type BrowserJob, answer, browserTabId, browserTabNumber, claimNativePopup, contained, hostedTabId, hostedTabNumber, newNativePopup, releaseNativePopup, run, secure } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
 
 export type { BrowserDue, BrowserJob }
@@ -32,11 +34,12 @@ module text {
   }
 }
 import { messageHref, parseViewIntentDetail } from text
-export { messageHref, parseViewIntentDetail }
+export { messageHref, parseViewIntentDetail, browserTabId, browserTabNumber }
 
-export const browserTabId = (tab: number): string => `tab${tab}`
-export const browserTabNumber = (id: string): number => (/^tab(\d+)$/.test(id) ? Number(id.slice(3)) : 0)
 const failedRestore = (ticket: number): TabsEvent => ({ type: "restored", ticket, ok: false, shown: 0, incoming: [] })
+const nativeTabMembership = Schema.decodeUnknownOption(Schema.Struct({
+  members: Schema.mutable(Schema.Array(Schema.Int)), chosen: Schema.Int, issued: Schema.Int,
+}))
 
 export function factsOf(typed: string): AddressFacts {
   return addressFacts(typed, "DefaultHttps")
@@ -52,6 +55,32 @@ export effect function addressOf(facts: AddressFacts): (string | undefined)!!Bro
 schema Stranded { readonly id: string; readonly elsewhereUrl?: string }
 
 const elsewhere = new Map<string, string>()
+const nativeIdentity = Schema.decodeUnknownOption(Schema.Struct({
+  id: Schema.String,
+  session: Schema.String,
+  sequence: Schema.Int,
+  navigation: Schema.optionalKey(Schema.String),
+}))
+
+type NativeReceipt = { readonly raw: unknown; readonly navigation: number; readonly sequence: number }
+type NativeLoad =
+  | { kind: "pending"; load: number; after: number; latest?: NativeReceipt }
+  | { kind: "anchored"; load: number; since: number }
+
+const nativeLoads = new WeakMap<BrowserTabHost.Shape, Map<number, NativeLoad>>()
+
+function loadsOf(host: BrowserTabHost.Shape): Map<number, NativeLoad> {
+  const existing = nativeLoads.get(host)
+  if (existing !== undefined) return existing
+  const made = new Map<number, NativeLoad>()
+  nativeLoads.set(host, made)
+  return made
+}
+
+function newerReceipt(after: NativeReceipt, before: NativeReceipt | undefined): boolean {
+  return before === undefined || after.navigation > before.navigation ||
+    (after.navigation === before.navigation && after.sequence >= before.sequence)
+}
 
 export effect function browserInFront(): boolean!!BrowserScreenHost {
   return try (try BrowserScreenHost).inFront()
@@ -85,7 +114,7 @@ export effect function submitTyped(tab: number, typed: string): boolean!!(Browse
 // spec/browser/screen/index.md, "A tab gets its native tab when it is the one shown and loads a page, and loses it if Android cannot make one"
 effect function made(tab: number, kind: Kind): void!!(BrowserTabHost | Tabs.Machine) {
   const host = try BrowserTabHost
-  const id = browserTabId(tab)
+  const id = hostedTabId(host, tab)
   if (host.web !== undefined) {
     try sync(() => host.web?.create(id, kind === "Private"))
     return
@@ -95,7 +124,7 @@ effect function made(tab: number, kind: Kind): void!!(BrowserTabHost | Tabs.Mach
   if (!ok) try tellTabs({ type: "nativeLost", tab })
 }
 
-// spec/browser/screen/index.md, "A launch reads the saved session, and may ask again after a failed read"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"
+// spec/browser/screen/index.md, "A launch reads the saved session, and may ask again after a failed read"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "A native save that reached the store restores its exact normal tabs even without the screen receiving its answer"
 effect function restoredFrom(ticket: number): TabsEvent!!(BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine) {
   return effect {
     const host = try BrowserTabHost
@@ -103,17 +132,23 @@ effect function restoredFrom(ticket: number): TabsEvent!!(BrowserTabHost | Brows
     const s = try (try Tabs.Machine).get()
     const pages = try BrowserPages
     const adopting = host.web !== undefined && s.kept.length === 0
-    const back = restoreBrowsing(saved, { visits: (try pages.history()).map((row) => row.url) }, s.untouched || host.web !== undefined)
+    const hasMembership = host.web === undefined && saved.normalTabsV1 !== undefined
+    const membership = hasMembership ? Option.getOrUndefined(nativeTabMembership(saved.normalTabsV1)) : undefined
+    if (hasMembership && (membership === undefined || !validNormalTabs(membership) || new Set(membership.members).size !== membership.members.length)) return failedRestore(ticket)
+    const historyOnly = host.web === undefined && !s.untouched
+    const back = restoreBrowsing(saved, { visits: (try pages.history()).map((row) => row.url) }, !historyOnly)
     const rows = back.restored.map((row, index) => ({ ...row, tab: adopting ? s.issued + index + 1 : browserTabNumber(row.id) }))
+    if (membership !== undefined && rows.some(({ id, tab }) => !membership.members.includes(tab) || id !== browserTabId(tab))) return failedRestore(ticket)
     const incoming = adopting ? rows.map((row) => row.tab) : []
     const cur = rows.find((row) => row.id === back.cur)?.tab ?? 0
     const shown = adopting ? cur : s.kept.includes(cur) ? cur : (s.kept[0] ?? 0)
-    if (!Tabs.canRestored(s, ticket, true, shown, incoming)) return failedRestore(ticket)
-    const restored: TabsEvent = { type: "restored", ticket, ok: true, shown, incoming }
-    if (!Tabs.restored(s, ticket, true, shown, incoming).hydrated) return restored
+    const restored: TabsEvent = historyOnly ? { type: "restoreNativeHistory", ticket, knownIssued: membership?.issued ?? s.issued }
+      : membership === undefined ? { type: "restored", ticket, ok: true, shown, incoming } : { type: "restoreCommitted", ticket, committed: membership }
+    if (!Tabs.enabled(s, restored)) return failedRestore(ticket)
+    if (!Tabs.step(s, restored).state.hydrated) return restored
     try pages.keepVisits(back.visits, back.visitTimes, new Map(rows.map(({ title, url }) => [url, title])))
     for (const { tab, url, title } of rows) {
-      if (adopting || s.kept.includes(tab)) {
+      if (adopting || (membership?.members ?? s.kept).includes(tab)) {
         try pages.aim(tab, url)
         try sync(() => host.web?.restore(browserTabId(tab), url, title))
       }
@@ -132,12 +167,16 @@ effect function written(write: number): TabsEvent!!(BrowserTabHost | BrowserWebS
     const history = (try pages.history()).filter((row) => !edit?.stamps.has(row.stamp))
     const visits = history.map((row) => row.url)
     const visitTimes = Object.fromEntries(history.flatMap(({ url, at }) => at === undefined ? [] : [[url, at]]))
+    const normalTabsV1 = host.web === undefined ? Tabs.nativeTabsOfWrite(s, s.carried[0] ?? 0) : undefined
+    const tabs = normalTabsV1 === undefined ? s.open.map((tab) => ({ id: browserTabId(tab), priv: s.privates.includes(tab) }))
+      : normalTabsV1.members.map((tab) => ({ id: browserTabId(tab) }))
+    const cur = browserTabId(normalTabsV1?.chosen ?? s.selected)
     const snapshot = browsingSnapshot(
-      { tabs: s.open.map((tab) => ({ id: browserTabId(tab), priv: s.privates.includes(tab) })), visits, visitTimes, cur: browserTabId(s.selected) },
-      (id) => host.web === undefined ? host.session.info(id) : host.web.info(id),
+      { tabs, visits, visitTimes, cur },
+      (id) => host.web === undefined ? host.session.info(hostedTabId(host, browserTabNumber(id))) : host.web.info(id),
     )
-    if (host.web === undefined) try hosted("saveBrowsingState", (plugin, session) => plugin.saveBrowsingState({ session, ...snapshot }))
-    else try (try BrowserWebStore).saveBrowsing(snapshot)
+    if (normalTabsV1 === undefined) try (try BrowserWebStore).saveBrowsing(snapshot)
+    else try hosted("saveBrowsingState", (plugin, session) => plugin.saveBrowsingState({ session, ...snapshot, normalTabsV1 }))
   })
   if (edit !== undefined) try pages.finishHistory(edit, result)
   return { type: "saved", ticket: write, ok: result, now: 0 }
@@ -153,28 +192,60 @@ export effect function persistHistory(ticket: number, stamps: ReadonlySet<number
   return true
 }
 
-// spec/browser/screen/index.md, "Cleared data takes every normal tab and the saved session with it, and keeps the private tabs"
-effect function erased(): TabsEvent!!(BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine) {
+const cannotConfirmClear: EraseResult = { tag: "ClearUnconfirmed" }
+const fullyCleared: EraseResult = { tag: "FullyCleared" }
+const incompleteClear = Schema.decodeUnknownOption(Schema.Struct({
+  code: Schema.Literal("BROWSER_CLEAR_INCOMPLETE"),
+  data: Schema.Struct({ closed: Schema.Array(Schema.String), sessionDeleted: Schema.Boolean }),
+}))
+
+// spec/os/browser/tabHost/storage.md, "A clear deletes the saved session before the site data, and is reported cleared only when both are gone"
+effect function eraseNative(tabs: Browser): EraseResult!!BrowserTabHost {
+  const host = try BrowserTabHost
+  const nativeTabs = Tabs.normal(tabs).map((tab) => ({ tab, id: hostedTabId(host, tab) }))
   return effect {
-    const host = try BrowserTabHost
-    const pages = try BrowserPages
-    const edit = try pages.historyEdit()
-    if (edit !== undefined) try pages.finishHistory(edit, false)
-    const tabs = try (try Tabs.Machine).get()
-    const cleared = tabs.open.filter((tab) => !tabs.privates.includes(tab))
-    if (host.web === undefined) try hosted("clearBrowsingData", (plugin, session) => plugin.clearBrowsingData({ session }))
-    else {
-      try (try BrowserWebStore).saveBrowsing({})
-      try sync(() => host.web?.clear())
-    }
-    host.session.forget(cleared.map(browserTabId))
-    for (const tab of cleared) try pages.end(tab)
-    try pages.wipeHistory()
-    return { type: "erased", ok: true }
-  } catch () => ({ type: "erased", ok: false })
+    try hosted("clearBrowsingData", (plugin, session) => plugin.clearBrowsingData({ session }))
+    return fullyCleared
+  } catch (failure) => {
+    const answered = Option.getOrUndefined(incompleteClear(failure.cause))
+    if (answered === undefined || !answered.data.closed.every(validBrowserTabId)) return cannotConfirmClear
+    return { tag: "PartlyCleared", closed: nativeTabs.filter(({ id }) => answered.data.closed.includes(id)).map(({ tab }) => tab),
+      sessionDeleted: answered.data.sessionDeleted }
+  }
 }
 
-export type TabsNeeds = BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine
+effect function eraseWeb(): EraseResult!!(BrowserTabHost | BrowserWebStore) {
+  const { web } = try BrowserTabHost
+  return effect {
+    try (try BrowserWebStore).saveBrowsing({})
+    try sync(() => web?.clear())
+    return fullyCleared
+  } catch () => cannotConfirmClear
+}
+
+// spec/browser/screen/index.md, "Cleared data takes every normal tab and the saved session with it, and keeps the private tabs"; spec/browser/screen/site.md, "Clearing all browsing data forgets every remembered site clearing"
+effect function erased(): TabsEvent!!TabsNeeds {
+  const host = try BrowserTabHost
+  const pages = try BrowserPages
+  const edit = try pages.historyEdit()
+  if (edit !== undefined) try pages.finishHistory(edit, false)
+  const tabs = try (try Tabs.Machine).get()
+  const result = host.web === undefined ? (try eraseNative(tabs)) : (try eraseWeb())
+  const closed = Tabs.erasedTabs(tabs, result)
+  for (const tab of closed) {
+    forgetHostedTab(host, tab)
+    try pages.end(tab)
+  }
+  const sessionDeleted = Tabs.sessionWasErased(result)
+  if (sessionDeleted) try pages.wipeHistory()
+  if (result.tag === "FullyCleared") try ignore((try Site.Machine).send({ type: "wiped" }))
+  else try (try BrowserScreenHost).say(sessionDeleted
+    ? "Your saved browsing session was removed. Some browsing data could not be cleared."
+    : "Could not confirm that all browsing data was cleared.", true)
+  return { type: "erased", result }
+}
+
+export type TabsNeeds = BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine | Site.Machine | BrowserScreenHost
 
 export function tabsJob(fx: TabsOut): BrowserJob<TabsEvent, TabsNeeds> {
   return match (fx) {
@@ -182,13 +253,13 @@ export function tabsJob(fx: TabsOut): BrowserJob<TabsEvent, TabsNeeds> {
     when { tag: "Create", let tab, let kind }: run(`create ${tab}`, made(tab, kind));
     when { tag: "Close", let tab }: run(`close ${tab}`, effect {
       const host = try BrowserTabHost
-      if (host.web === undefined) try ignore(hosted("close", (plugin, session) => plugin.close({ session, id: browserTabId(tab) })))
+      if (host.web === undefined) try ignore(hosted("close", (plugin, session) => plugin.close({ session, id: hostedTabId(host, tab) })))
       else try sync(() => host.web?.close(browserTabId(tab)))
-      host.session.forget([browserTabId(tab)])
+      forgetHostedTab(host, tab)
       try (try BrowserPages).end(tab)
     });
     when { tag: "Save", let write }: answer("save", written(write), { type: "saved", ticket: write, ok: false, now: 0 });
-    when { tag: "Erase" }: answer("erase", erased(), { type: "erased", ok: false });
+    when { tag: "Erase" }: answer("erase", erased(), { type: "erased", result: cannotConfirmClear });
   }
 }
 
@@ -203,47 +274,92 @@ effect function visited(tab: number, load: number): void!!(BrowserPages | Browse
   if (!Tabs.canTouch(tabs, tab) || tabs.erasing === "Running") return
   const page = try pageOf(tab)
   const host = try BrowserTabHost
-  const info = host.web === undefined ? host.session.info(browserTabId(tab)) : try sync(() => host.web?.info(browserTabId(tab)))
+  const info = host.web === undefined ? host.session.info(hostedTabId(host, tab)) : try sync(() => host.web?.info(browserTabId(tab)))
   const url = info?.url
   if (page.load !== load || page.phase !== "Shown" || !savedBrowserUrl(url)) return
   try (try BrowserPages).visit(url, try Clock.currentTimeMillis, info?.title)
   try tellTabs({ type: "touch", tab })
 }
 
-// spec/browser/screen/address.md, "Submitting text opens it, searches for it or says why not, and blank text is not submitted"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"; spec/browser/screen/address.md, "Reload loads a shown, failed or stopped page again"
+// spec/browser/screen/address.md, "Submitting text opens it, searches for it or says why not, and blank text is not submitted"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"; spec/browser/screen/address.md, "Reload loads a shown, failed or stopped page again"; spec/browser/screen/index.md, "A page the owner's whole message asked for opens at once, typed or spoken, and any other page waits for the owner's Open"
 effect function went(tab: number, load: number, way: Way): PageEvent!!(BrowserTabHost | BrowserPages | Tabs.Machine) {
   const failed: PageEvent = { type: "failed", load }
   return effect {
     const host = try BrowserTabHost
     if (!(try host.observing())) return failed
-    const s = try (try Tabs.Machine).get()
-    const p = try pageOf(tab)
-    if (!s.open.includes(tab) || p.phase !== "Loading" || p.load !== load) return failed
+    const tabs = try Tabs.Machine
+    const s = try tabs.get()
+    if (!s.open.includes(tab) || !Page.canCommitted(try pageOf(tab), load)) return failed
+    const pages = try BrowserPages
+    const aimed = try pages.navigationAim(tab)
     elsewhere.delete(browserTabId(tab))
     try tellShare(tab, { type: "pageChanged" })
     if (!s.native.includes(tab) && !(try tellTabs({ type: "load", tab }))) return failed
     try made(tab, Tabs.kindOf(s, tab))
-    const id = browserTabId(tab)
+    const id = hostedTabId(host, tab)
     if (way === "Address" || way === "Query") {
-      const aimed = try (try BrowserPages).aimed(tab)
       if (Option.isNone(aimed)) return failed
+      const { address, approval } = aimed.value
+      if (approval !== undefined && (approval.load !== load || !(try approval.current))) return failed
+      if (!(try tabs.get()).open.includes(tab) || !Page.canCommitted(try pageOf(tab), load)) return failed
+      const current = try pages.navigationAim(tab)
+      if (Option.isNone(current) || current.value !== aimed.value) return failed
       if (host.web === undefined) {
-        host.session.beginNavigation(id, aimed.value)
-        try hosted("navigate", (plugin, session) => plugin.navigate({ session, id, url: aimed.value }))
-      } else if (!(try sync(() => host.web?.navigate(id, load, aimed.value)))) return failed
+        host.session.beginNavigation(id, address)
+        if (!(try nativeGo(tab, load, id, hosted("navigate", (plugin, session) => plugin.navigate({ session, id, url: address }))))) return failed
+      } else if (!(try sync(() => host.web?.navigate(id, load, address)))) return failed
     } else {
       if (host.web === undefined) {
         const command = way === "Again" ? "reload" : way === "Backward" ? "back" : "forward"
-        try hosted("command", (plugin, session) => plugin.command({ session, id, command }))
+        if (!(try nativeGo(tab, load, id, hosted("command", (plugin, session) => plugin.command({ session, id, command }))))) return failed
       } else if (!(try sync(() => host.web?.move(id, load, way)))) return failed
     }
     return { type: "started" }
   } catch () => failed
 }
 
+// spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"
+effect function nativeGo(tab: number, load: number, id: string, begin: BrowserTabState!TabHostFailed!BrowserTabHost): boolean!TabHostFailed!(BrowserTabHost | BrowserPages | Tabs.Machine) {
+  const host = try BrowserTabHost
+  if (!Page.canCommitted(try pageOf(tab), load)) return false
+  const loads = loadsOf(host)
+  const pending: NativeLoad = { kind: "pending", load, after: browserNavigationId(host.session.info(id)?.navigation) }
+  loads.set(tab, pending)
+  const raw = try begin
+  const page = try pageOf(tab)
+  const stopped = stoppedLoad(page, load)
+  if (loads.get(tab) !== pending || (!stopped && !Page.canCommitted(page, load))) return false
+  const reply = Option.getOrUndefined(nativeIdentity(raw))
+  const navigation = browserNavigationId(reply?.navigation)
+  if (reply === undefined || !host.session.owns(reply) || reply.id !== id || !Number.isSafeInteger(reply.sequence) || navigation <= pending.after) return false
+  loads.set(tab, { kind: "anchored", load, since: navigation })
+  if (stopped) {
+    try stopNativeLoad(tab, load)
+    return true
+  }
+  const first: NativeReceipt = { raw, navigation, sequence: reply.sequence }
+  const latest = pending.latest
+  try observedNativePage(latest !== undefined && newerReceipt(latest, first) ? latest.raw : first.raw)
+  return true
+}
+
+const stoppedLoad = (page: PageState, load: number): boolean => page.phase === "Stopped" && page.load === load + 1
+
+// spec/browser/screen/address.md, "Stop ends the load under way, and its late answer is refused"
+effect function stopNativeLoad(tab: number, load: number): void!!(BrowserTabHost | BrowserPages) {
+  const host = try BrowserTabHost
+  const page = try pageOf(tab)
+  const loads = loadsOf(host)
+  const claim = loads.get(tab)
+  if (!stoppedLoad(page, load) || claim?.kind !== "anchored" || claim.load !== load) return
+  const id = hostedTabId(host, tab)
+  loads.delete(tab)
+  try ignore(hosted("command", (plugin, session) => plugin.command({ session, id, command: "stop", navigation: String(claim.since) })))
+}
+
 export effect function guardOf(tab: number): Option.Option<BrowserPageGuard>!!BrowserTabHost {
   const host = try BrowserTabHost
-  const id = browserTabId(tab)
+  const id = hostedTabId(host, tab)
   const info = host.session.info(id)
   return info?.url === undefined || info.navigation === undefined ? Option.none() : Option.some({ session: host.session.session, id, url: info.url, navigation: info.navigation })
 }
@@ -271,7 +387,7 @@ export function pageJob(tab: number): (fx: PageOut) => BrowserJob<PageEvent, Pag
     });
     when { tag: "Halt", let load }: run(`halt ${tab}`, effect {
       const host = try BrowserTabHost
-      if (host.web === undefined) try ignore(hosted("command", (plugin, session) => plugin.command({ session, id: browserTabId(tab), command: "stop" })))
+      if (host.web === undefined) try stopNativeLoad(tab, load)
       else try sync(() => host.web?.stop(browserTabId(tab), load))
     });
     when { tag: "Visit", let load }: run(`visit ${tab}`, visited(tab, load));
@@ -279,14 +395,54 @@ export function pageJob(tab: number): (fx: PageOut) => BrowserJob<PageEvent, Pag
       const pages = try BrowserPages
       try pages.findTicket(tab, ticket)
       const sought = try pages.sought(tab)
-      try hosted("find", (plugin, session) => plugin.find({ session, id: browserTabId(tab), query: sought }))
+      const id = hostedTabId(try BrowserTabHost, tab)
+      try hosted("find", (plugin, session) => plugin.find({ session, id, query: sought }))
     }));
-    when { tag: "FindNext", let forward }: run(`find next ${tab}`, ignore(hosted("findNext", (plugin, session) => plugin.findNext({ session, id: browserTabId(tab), forward }))));
+    when { tag: "FindNext", let forward }: run(`find next ${tab}`, effect {
+      const id = hostedTabId(try BrowserTabHost, tab)
+      try ignore(hosted("findNext", (plugin, session) => plugin.findNext({ session, id, forward })))
+    });
     when { tag: "ClearFind" }: run(`find ${tab}`, ignore(effect {
       try (try BrowserPages).findTicket(tab, 0)
-      try hosted("clearFind", (plugin, session) => plugin.clearFind({ session, id: browserTabId(tab) }))
+      const id = hostedTabId(try BrowserTabHost, tab)
+      try hosted("clearFind", (plugin, session) => plugin.clearFind({ session, id }))
     }));
   }
+}
+
+function forgetHostedTab(host: BrowserTabHost.Shape, tab: number): void {
+  const id = hostedTabId(host, tab)
+  host.session.forget([id])
+  releaseNativePopup(host, tab)
+  nativeLoads.get(host)?.delete(tab)
+  elsewhere.delete(browserTabId(tab))
+}
+
+// spec/browser/screen/index.md, "A tab a page opens is as private as the page, is shown, and is closed again when eight are open or the tabs are not settled"
+effect function adoptNativePopup(raw: unknown): void!!(BrowserTabHost | BrowserPages | Tabs.Machine) {
+  const host = try BrowserTabHost
+  const popup = newNativePopup(host, raw)
+  if (popup === undefined) return
+  const opener = hostedTabNumber(host, popup.opener)
+  let adopted = 0
+  const tabs = try Tabs.Machine
+  const sent = try Effect.exit(tabs.send({ type: "popup", opener }, (current) => {
+    if (!Tabs.steady(current) || current.open.length >= Tabs.maxTabs || current.selected !== opener ||
+      hostedTabId(host, opener) !== popup.opener || host.session.pageBinding(popup.opener) === undefined ||
+      current.privates.includes(opener) !== popup.private || host.session.isPrivate(popup.opener) !== popup.private) return false
+    const tab = current.issued + 1
+    if (!claimNativePopup(host, tab, popup, Tabs.maxTabs)) return false
+    adopted = tab
+    return true
+  }))
+  if (Exit.isSuccess(sent)) {
+    const before = try pageOf(adopted)
+    if (try tellPage(adopted, { type: "popupStarted" })) loadsOf(host).set(adopted, { kind: "anchored", load: before.load + 1, since: 1 })
+    return
+  }
+  if (adopted !== 0) releaseNativePopup(host, adopted)
+  try ignore(hosted("close", (plugin, session) => plugin.close({ session, id: popup.id })))
+  host.session.forget([popup.id])
 }
 
 // spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "A page can go on to another page by itself, through a link or a redirect"; spec/browser/screen/index.md, "A tab gets its native tab when it is the one shown and loads a page, and loses it if Android cannot make one"; spec/browser/screen/index.md, "A tab a page opens is as private as the page, is shown, and is closed again when eight are open or the tabs are not settled"
@@ -310,31 +466,23 @@ effect function told(): void!!(BrowserTabHost | BrowserPages | BrowserScreenHost
       return
     }
     if (said.kind === "opened") {
-      const opened = host.session.applyOpened(said.raw)
-      if (opened === undefined) return
-      const s = try (try Tabs.Machine).get()
-      const rawOpener = typeof said.raw === "object" && said.raw !== null && "opener" in said.raw && typeof said.raw.opener === "string" ? browserTabNumber(said.raw.opener) : s.selected
-      const opener = s.native.includes(rawOpener) ? rawOpener : s.selected
-      if (browserTabNumber(opened.id) === s.issued + 1 && Tabs.canPopup(s, opener)) {
-        try tellTabs({ type: "popup", opener })
-      } else if (!Tabs.steady(s) || s.open.length >= Tabs.maxTabs) {
-        try ignore(hosted("close", (plugin, session) => plugin.close({ session, id: opened.id })))
-        host.session.forget([opened.id])
-      }
+      try adoptNativePopup(said.raw)
       try (try BrowserPages).notify()
       return
     }
     if (said.kind === "closed") {
       const id = host.session.applyClosed(said.raw)
       if (id !== undefined) {
-        try tellTabs({ type: "nativeLost", tab: browserTabNumber(id) })
+        const tab = hostedTabNumber(host, id)
+        forgetHostedTab(host, tab)
+        try tellTabs({ type: "nativeLost", tab })
         try (try BrowserPages).notify()
       }
       return
     }
     if (said.kind === "found") {
       const s = try (try Tabs.Machine).get()
-      const id = browserTabId(s.selected)
+      const id = hostedTabId(host, s.selected)
       const raw = said.raw
       const outcome = host.session.findResult(raw, id)
       if (outcome === undefined || outcome.cleared || !outcome.done || !Number.isInteger(outcome.count) || !Number.isInteger(outcome.index)) return
@@ -350,37 +498,60 @@ effect function told(): void!!(BrowserTabHost | BrowserPages | BrowserScreenHost
       else if (p.find.status === "Loaded" && p.find.ticket === activeTicket) try tellPage(s.selected, { type: "matchSelected", ticket: p.find.ticket, count, position })
       return
     }
-    if (said.kind !== "state") return
-    const change = host.session.applyState(said.raw)
-    if (change === undefined) return
-    const tab = browserTabNumber(change.id)
-    const tabsState = try (try Tabs.Machine).get()
-    if (tab <= 0 || !tabsState.open.includes(tab)) return
-    try (try BrowserPages).notify()
-    const p = try pageOf(tab)
-    const { info } = change
-    if (change.revisionChanged && !change.documentChanged && Page.canReaddressed(p, p.load, true, true)) {
-      try tellPage(tab, { type: "readdressed", load: p.load, sameOrigin: true, sameDocument: true })
-    }
-    if (p.phase === "Shown" && info.loading === true && change.documentChanged && (try tellPage(tab, { type: "followed" }))) try tellShare(tab, { type: "pageChanged" })
-    const now = try pageOf(tab)
-    if (now.phase !== "Loading") return
-    if ((info.error ?? "") !== "") {
-      const stranded = Schema.decodeUnknownOption(Stranded)(said.raw)
-      const failedAt = Option.isSome(stranded) ? (stranded.value.elsewhereUrl ?? "") : ""
-      if (failedAt === "") elsewhere.delete(change.id)
-      else elsewhere.set(change.id, failedAt)
-      if (try tellPage(tab, { type: "failed", load: now.load })) try tellShare(tab, { type: "pageFailed", failure: failedAt === "" ? "Refused" : "Unreachable", https: secure(failedAt === "" ? (info.url ?? "") : failedAt) })
-    }
-    else if (info.loading !== true && (try sync(() => host.session.pageBinding(change.id))) !== undefined) {
-      const before = URL.parse(change.previous?.url ?? "")
-      const after = URL.parse(info.url ?? "")
-      if (before !== null && after !== null && before.href !== after.href && info.committed === true && change.previous?.loading !== true) {
-        try tellPage(tab, { type: "readdressed", load: now.load, sameOrigin: before.origin === after.origin, sameDocument: true })
-      }
-      try tellPage(tab, { type: "committed", load: now.load, secure: secure(info.url ?? "") })
-    }
+    if (said.kind === "state") try observedNativePage(said.raw)
   })
+}
+
+// spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "A page can go on to another page by itself, through a link or a redirect"
+effect function observedNativePage(raw: unknown): void!!(BrowserTabHost | BrowserPages | Tabs.Machine) {
+  const host = try BrowserTabHost
+  const observed = Option.getOrUndefined(nativeIdentity(raw))
+  if (observed === undefined || !host.session.owns(observed) || !Number.isSafeInteger(observed.sequence)) return
+  const tab = hostedTabNumber(host, observed.id)
+  if (tab <= 0 || !(try (try Tabs.Machine).get()).open.includes(tab)) return
+  const page = try pageOf(tab)
+  const navigation = browserNavigationId(observed.navigation)
+  const loads = loadsOf(host)
+  if (page.phase === "Loading") {
+    const held = loads.get(tab)
+    if (held?.load !== page.load) return
+    if (held.kind === "pending") {
+      const receipt = { raw, navigation, sequence: observed.sequence }
+      if (navigation > held.after && newerReceipt(receipt, held.latest)) held.latest = receipt
+      return
+    }
+    if (navigation < held.since) return
+  }
+  if (navigation > 0 && navigation < browserNavigationId(host.session.info(observed.id)?.navigation)) return
+  const change = host.session.applyState(raw)
+  if (change === undefined) return
+  try (try BrowserPages).notify()
+  const { info } = change
+  let load = page.load
+  if (change.revisionChanged && !change.documentChanged && Page.canReaddressed(page, load, true, true)) {
+    try tellPage(tab, { type: "readdressed", load, sameOrigin: true, sameDocument: true })
+  }
+  if (page.phase === "Shown" && navigation > 0 && info.loading === true && change.documentChanged && (try tellPage(tab, { type: "followed" }))) {
+    load += 1
+    loads.set(tab, { kind: "anchored", load, since: navigation })
+    try tellShare(tab, { type: "pageChanged" })
+  }
+  if (!Page.canCommitted(try pageOf(tab), load)) return
+  if ((info.error ?? "") !== "") {
+    const stranded = Schema.decodeUnknownOption(Stranded)(raw)
+    const failedAt = Option.isSome(stranded) ? (stranded.value.elsewhereUrl ?? "") : ""
+    if (failedAt === "") elsewhere.delete(browserTabId(tab))
+    else elsewhere.set(browserTabId(tab), failedAt)
+    if (try tellPage(tab, { type: "failed", load })) try tellShare(tab, { type: "pageFailed", failure: failedAt === "" ? "Refused" : "Unreachable", https: secure(failedAt === "" ? (info.url ?? "") : failedAt) })
+  }
+  else if (info.loading !== true && (try sync(() => host.session.pageBinding(change.id))) !== undefined) {
+    const before = URL.parse(change.previous?.url ?? "")
+    const after = URL.parse(info.url ?? "")
+    if (before !== null && after !== null && before.href !== after.href && info.committed === true && change.previous?.loading !== true) {
+      try tellPage(tab, { type: "readdressed", load, sameOrigin: before.origin === after.origin, sameDocument: true })
+    }
+    try tellPage(tab, { type: "committed", load, secure: secure(info.url ?? "") })
+  }
 }
 
 // spec/browser/screen/index.md, "A launch reads the saved session, and may ask again after a failed read"; spec/browser/screen/index.md, "A tab gets its native tab when it is the one shown and loads a page, and loses it if Android cannot make one"
@@ -393,10 +564,10 @@ effect function opening(): void!!(BrowserScreenHost | BrowserPages | Tabs.Machin
     const entered = shown && !wasOpen
     wasOpen = shown
     if (shown && Tabs.canAskRestore(s) && (s.restore.status === "Idle" || entered)) try tellTabs({ type: "askRestore" })
-    const aimed = try (try BrowserPages).aimed(s.selected)
+    const aimed = try (try BrowserPages).navigationAim(s.selected)
     if (shown && Tabs.steady(s) && !s.native.includes(s.selected) && Option.isSome(aimed)) {
       const p = try pageOf(s.selected)
-      const facts = factsOf(aimed.value)
+      const facts = factsOf(aimed.value.address)
       if (p.phase === "Blank" && Page.canSubmit(p, facts)) try tellPage(s.selected, { type: "submit", facts })
     }
   })
@@ -428,7 +599,7 @@ effect function present(tab: number, stage: PageStage, below: boolean): void!!(B
   }
   if (Option.isNone(host.plugin)) return
   if (tab !== 0 && place !== undefined) {
-    try drawPage(browserTabId(tab), place, stage, below)
+    try drawPage(hostedTabId(host, tab), place, stage, below)
     return
   }
   presentations += 1
@@ -458,7 +629,7 @@ export effect function presentForAction(id: string): boolean!!(BrowserScreenHost
   const screen = try BrowserScreenHost
   const stage = try screen.stage()
   const { place } = stage
-  if (place === undefined || browserTabId(tabs.selected) !== id || !Tabs.pageShown(tabs) || !(try screen.inFront())) return false
+  if (place === undefined || hostedTabId(try BrowserTabHost, tabs.selected) !== id || !Tabs.pageShown(tabs) || !(try screen.inFront())) return false
   return try drawPage(id, place, stage, (try pageOf(tabs.selected)).finding)
 }
 
@@ -573,7 +744,8 @@ export effect function toggleDesktopSite(tab: number): boolean!!(BrowserTabHost 
   if (!(try (try Tabs.Machine).get()).native.includes(tab)) return false
   const store = try BrowserPages
   const next = !(try store.desktop(tab))
-  const ok = try contained(hosted("setDesktopSite", (plugin, session) => plugin.setDesktopSite({ session, id: browserTabId(tab), enabled: next })))
+  const id = hostedTabId(try BrowserTabHost, tab)
+  const ok = try contained(hosted("setDesktopSite", (plugin, session) => plugin.setDesktopSite({ session, id, enabled: next })))
   if (ok) try store.setDesktop(tab, next)
   return ok
 }

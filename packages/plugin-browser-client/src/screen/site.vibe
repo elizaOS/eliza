@@ -3,8 +3,8 @@ import type { BrowserPageBinding } from "@elizaos/os-bridges"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import * as Site from "../../gen/browser__screen__site.effect.vibe"
 import { BrowserScreenHost, BrowserTabHost, hosted } from "./host.vibe"
-import { browserInFront, browserTabId } from "./jobs.vibe"
-import { type BrowserJob, answer, contained } from "./job.vibe"
+import { browserInFront } from "./jobs.vibe"
+import { hostedTabId, type BrowserJob, answer, contained } from "./job.vibe"
 
 export type SitePage = BrowserPageBinding & { readonly host: string }
 type Clearing = SitePage & { readonly ticket: number }
@@ -40,7 +40,7 @@ export effect function siteShown(): (SitePage | undefined)!!(Tabs.Machine | Brow
   const tabs = try (try Tabs.Machine).get()
   const host = try BrowserTabHost
   if (Option.isNone(host.plugin)) return undefined
-  const id = browserTabId(tabs.selected)
+  const id = hostedTabId(host, tabs.selected)
   const binding = host.session.pageBinding(id)
   const info = host.session.info(id)
   const url = binding === undefined ? undefined : URL.parse(binding.url)

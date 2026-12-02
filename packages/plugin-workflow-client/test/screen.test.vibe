@@ -1,31 +1,42 @@
 // spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { WORKFLOW_ENGINE, workflowHttpError } from "../src/index.vibe"
+import { WORKFLOW_ENGINE, workflowHttpError, type WorkflowApproval, type WorkflowRun } from "../src/index.vibe"
 import {
   type WorkflowDefinitions, type WorkflowHistory, type WorkflowRunRefs, type WorkflowsJob, WorkflowRows, WorkflowsAssistant, WorkflowsList, WorkflowsRuns, WorkflowsScreen,
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
+  WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalsJob, workflowPendingApproval,
+  WorkflowsAutomations, automationWords, automationsJob,
 } from "../src/screen/index.vibe"
 
 const workflowId = "wf-1"
 const versionId = "version-1"
 const startedAt = "2026-12-01T08:00:00.000Z"
 
+type RunResult = "running" | "finished" | "failed" | "interrupted"
+
 interface Agent {
+  owner?: string
+  approval?: WorkflowApproval
+  snooze?: { applied: boolean; delivered: boolean }
   active: boolean
   readonly runs: Record<string, unknown>[]
   readonly submissions: Map<string, Record<string, unknown>>
   readonly asked: string[]
   loseNextRunReply: boolean
+  nextRunResult: RunResult
 }
 
 function definitionOf(agent: Agent) {
   return { id: workflowId, name: "Morning brief", description: "Read my day", active: agent.active, versionId, steps: [] }
 }
 
-function runOf(id: string) {
-  return { id, workflowId, workflowVersionId: versionId, status: "running", startedAt, finished: false, events: [] }
+function runOf(id: string, result: RunResult) {
+  return { id, workflowId, workflowVersionId: versionId, startedAt, events: [],
+    status: result === "interrupted" ? "running" : result, finished: result === "finished" || result === "failed",
+    ...(result === "interrupted" ? { reconciliation: { state: "outcome-unknown", message: "Worker stopped without a terminal receipt" } } : {}),
+  }
 }
 
 effect function answered(agent: Agent, path: string, body: unknown): unknown!!(never) {
@@ -37,6 +48,10 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
   }
   if (path === "/api/workflow/workflows") return { workflows: [definitionOf(agent)] }
   if (path === "/api/workflow/removed-workflows") return { workflows: [] }
+  const approval = agent.approval
+  if (approval !== undefined && path === `/api/workflow/executions/${approval.runId}/approvals`) {
+    return { runId: approval.runId, workflowId, workflowVersionId: versionId, finished: false, cancellationRequested: false, approvals: [approval] }
+  }
   if (path === base) return definitionOf(agent)
   if (path === `${base}/activate`) {
     agent.active = true
@@ -45,7 +60,7 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
   if (path === `${base}/executions`) return { executions: agent.runs }
   if (path === `${base}/run`) {
     const asked = body as { readonly submissionId: string; readonly expectedVersionId: string }
-    const run = runOf(`run-${agent.runs.length + 1}`)
+    const run = runOf(`run-${agent.runs.length + 1}`, agent.nextRunResult)
     agent.runs.unshift(run)
     agent.submissions.set(asked.submissionId, run)
     return { submissionId: asked.submissionId, execution: run }
@@ -55,9 +70,14 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
   return undefined
 }
 
+const scheduledId = "scheduled-1"
+const scheduledPath = `/api/scheduled-tasks/${scheduledId}`
+const scheduled = { taskId: scheduledId, ownerVisible: true, kind: "personal-assistant.reminder", promptInstructions: "Water the plants",
+  trigger: { kind: "once", atIso: startedAt }, state: { status: "scheduled" } }
+
 function agentHost(agent: Agent) {
   return Layer.succeed(WorkflowsScreenHost, {
-    owner: () => succeed("owner-a"),
+    owner: () => sync(() => agent.owner ?? "owner-a"),
     verifiedOwner: () => succeed(""),
     request: effect (path: string, body: unknown) => {
       const reply = try answered(agent, path, body)
@@ -71,7 +91,16 @@ function agentHost(agent: Agent) {
     call: effect (request: HttpClientRequest.HttpClientRequest) => {
       agent.asked.push(`${request.method} ${request.url}`)
       if (request.url.startsWith("/api/triggers")) return { triggers: [] }
-      if (request.url.startsWith("/api/scheduled-tasks")) return { tasks: [] }
+      const snooze = agent.snooze
+      if (snooze !== undefined) {
+        if (request.url === scheduledPath) return { task: scheduled }
+        if (request.url === `${scheduledPath}/snooze/receipt`) return { recorded: snooze.applied }
+        if (request.url === `${scheduledPath}/snooze`) {
+          if (snooze.delivered) snooze.applied = true
+          throw workflowHttpError(0, {})
+        }
+      }
+      if (request.url.startsWith("/api/scheduled-tasks")) return { tasks: snooze === undefined ? [] : [scheduled] }
       throw workflowHttpError(404, { error: "not_found" })
     },
     keyPrefix: "device/workflows",
@@ -140,6 +169,12 @@ function listJob(fx: WorkflowsList.Effect): WorkflowsJob<WorkflowsList.Event, Ne
   return { kind: "answer", key: "list", answered: readWorkflowList(fx.ticket, fx.owner), lost: { type: "listRead", ticket: fx.ticket, ok: false, count: 0, complete: false } }
 }
 
+effect function sendRun(runs: WorkflowsRuns.Machine.Shape): void!WorkflowsRuns.Rejected {
+  try ignore(runs.send({ type: "reviewRun", version: 1, removed: false }))
+  try ignore(runs.send({ type: "confirmRun", version: 1, removed: false }))
+  try ignore(runs.send({ type: "sendRun" }))
+}
+
 effect function journey(agent: Agent): void!unknown!Needs {
   const list = try WorkflowsList.Machine
   const screen = try WorkflowsScreen.Machine
@@ -167,9 +202,7 @@ effect function journey(agent: Agent): void!unknown!Needs {
     { agent: true, active: true, outcome: "Confirmed", kept: undefined })
 
   agent.loseNextRunReply = true
-  try runs.send({ type: "reviewRun", version: 1, removed: false })
-  try runs.send({ type: "confirmRun", version: 1, removed: false })
-  try runs.send({ type: "sendRun" })
+  try sendRun(runs)
   const lost = try runs.get()
   const retained = try store.get(`device/workflows/run/owner-a/${workflowId}`)
   assert.deepStrictEqual({ outcome: lost.request.attempt.outcome, live: lost.request.live, runsOnAgent: agent.runs.length, retained: retained !== undefined },
@@ -180,10 +213,33 @@ effect function journey(agent: Agent): void!unknown!Needs {
   assert.deepStrictEqual({ outcome: settled.request.attempt.outcome, latest: settled.latest.status, runsOnAgent: agent.runs.length, posts: agent.asked.filter((line) => line.endsWith("/run")).length,
     retained: try store.get(`device/workflows/run/owner-a/${workflowId}`) },
     { outcome: "Confirmed", latest: "Running", runsOnAgent: 1, posts: 1, retained: undefined })
+
+  const first = agent.runs[0]
+  if (first !== undefined) Object.assign(first, { status: "finished", finished: true })
+  try followListedRuns(1, row.number)
+
+  const terminal = []
+  for (const choice of [{ result: "finished", lost: false }, { result: "failed", lost: true }, { result: "interrupted", lost: true }] as const) {
+    agent.nextRunResult = choice.result
+    agent.loseNextRunReply = choice.lost
+    try sendRun(runs)
+    if (choice.lost) try ignore(runs.send({ type: "checkRun" }))
+    const observed = try runs.get()
+    terminal.push({ outcome: observed.request.attempt.outcome, latest: observed.latest.status, retained: try store.get(`device/workflows/run/owner-a/${workflowId}`) })
+    try followListedRuns(1, row.number)
+  }
+  assert.deepStrictEqual({ terminal, runsOnAgent: agent.runs.length, posts: agent.asked.filter((line) => line.endsWith("/run")).length }, {
+    terminal: [
+      { outcome: "Confirmed", latest: "Done", retained: undefined },
+      { outcome: "Confirmed", latest: "Failed", retained: undefined },
+      { outcome: "Confirmed", latest: "Interrupted", retained: undefined },
+    ],
+    runsOnAgent: 4, posts: 4,
+  })
 }
 
 it.effect('Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent\'s answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent\'s record settles a request with no answer: applied, never to apply, or free to send again")', effect () => {
-  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false }
+  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running" }
   const device = Layer.mergeAll(
     Layer.succeed(WorkflowsVoice, { read: () => succeed(false), silence: () => Effect.void }),
     Layer.succeed(WorkflowsAssistant, { attach: () => succeed(false), tell: () => Effect.void }),
@@ -191,5 +247,94 @@ it.effect('Find a workflow, turn it on, and run it once when the reply is lost (
   const services = Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, workflowRunRefs, workflowHistory, device, KeyValueStore.layerMemory)
   provide Layer.provideMerge(carrying, services) {
     try journey(agent)
+  }
+})
+
+it.effect('Switching owners discards a queued approval notice for the previous owner (spec/workflow/screen/approvals.md, "When another owner signs in, the previous owner\'s approval and its notice are gone")', effect () => {
+  const now = try Clock.currentTimeMillis
+  const expiresAt = now + 60_000
+  const run: WorkflowRun = { id: "approval-run", workflowId, versionId, status: "waiting-approval", startedAt, finished: false, events: [] }
+  const asking: WorkflowApproval = { runId: run.id, workflowId, workflowVersionId: versionId, nodeId: "review", iteration: 0, requestDigest: "a".repeat(64),
+    status: "pending", title: "Review report", summary: "Review the draft", operation: "review", target: "Draft", account: "owner-a", supported: true, expiresAt }
+  const agent: Agent = { active: true, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running", owner: "owner-a", approval: asking }
+  const reminders: number[] = []
+  const notifications: number[] = []
+  const device = Layer.succeed(WorkflowApprovalDevice, {
+    remind: (number) => sync(() => { reminders.push(number) }),
+    notify: effect (number, _run, _approval, current) => { if (try current) notifications.push(number) },
+    withdraw: () => Effect.void,
+    decide: () => succeed(false),
+  })
+  provide Layer.mergeAll(agentHost(agent), workflowRows, workflowPendingApproval, WorkflowsApprovals.machine(), WorkflowsSheet.machine(), device) {
+    const rows = try WorkflowRows
+    const model = try WorkflowsApprovals.Machine
+    const kept = try WorkflowPendingApproval
+    const owner = try rows.owner("owner-a", "")
+    try model.send({ type: "ownerChanged", owner })
+    const saved = try kept.set(owner, 1, run, asking)
+    const moved = try model.send({ type: "approvalAsked", runId: 1, digest: saved.number, expires: expiresAt, owner, now, running: true })
+    const wanted = moved.out.find((command) => command.tag === "WantNotice")
+    assert.isDefined(wanted)
+    if (wanted === undefined) return
+    const job = approvalsJob(wanted)
+    if (job.kind !== "run") return assert.fail("Expected an approval notice job")
+    try job.work
+    agent.owner = "owner-b"
+    const next = try rows.owner("owner-b", "")
+    try model.send({ type: "ownerChanged", owner: next })
+    try job.work
+    assert.deepStrictEqual({ reminders, notifications }, { reminders: [saved.number], notifications: [saved.number] })
+  }
+})
+
+it.effect(`An unanswered Snooze is settled only from its own agent receipt (spec/workflow/screen/automations.md, "A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked")`, effect () => {
+  const snooze = { applied: false, delivered: false }
+  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running", snooze }
+  provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords, KeyValueStore.layerMemory) {
+    const listing = try WorkflowsList.Machine
+    const automations = try WorkflowsAutomations.Machine
+    const rows = try WorkflowRows
+    const store = try KeyValueStore.KeyValueStore
+    try refreshWorkflowList()
+    const reading = try listing.get()
+    try listing.send(try readWorkflowList(reading.list.ticket, reading.owner))
+    const task = (try rows.view(reading.owner)).rows.find(({ id }) => id === scheduledId)
+    if (task === undefined) return assert.fail("Scheduled reminder was not listed")
+    try automations.send({ type: "ownerChanged", owner: reading.owner })
+    try automations.send({ type: "focusRow", row: task.number })
+    const follow = effect (moved: WorkflowsAutomations.Moved) => {
+      for (const command of moved.out) {
+        const job = automationsJob(command)
+        if (job.kind === "answer") try ignore(automations.send(try job.answered))
+      }
+    }
+    try follow(try automations.send({ type: "readAutomations" }))
+    try automations.send({ type: "act", wanted: "Snooze", minutes: 30 })
+    try follow(try automations.send({ type: "sendChange" }))
+    try follow(try automations.send({ type: "checkChange" }))
+    const missing = (try automations.get()).change
+    assert.deepStrictEqual({ confirmed: missing.attempt.outcome === "Confirmed", offered: missing.offered }, { confirmed: false, offered: true })
+    const saved = try store.get("device/workflows/automation-change/owner-a")
+    assert.isDefined(saved)
+    snooze.delivered = true
+    try follow(try automations.send({ type: "resendChange" }))
+    assert.strictEqual(try store.get("device/workflows/automation-change/owner-a"), saved)
+    try follow(try automations.send({ type: "checkChange" }))
+    const settled = (try automations.get()).change
+    assert.deepStrictEqual({ outcome: settled.attempt.outcome, posts: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze`).length,
+      reads: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze/receipt`).length, held: try store.get("device/workflows/automation-change/owner-a") },
+    { outcome: "Confirmed", posts: 2, reads: 2, held: undefined })
+
+    snooze.delivered = false
+    try automations.send({ type: "act", wanted: "Snooze", minutes: 15 })
+    try follow(try automations.send({ type: "sendChange" }))
+    const oldId = (try automations.get()).change.attempt.id
+    try store.set("device/workflows/automation-change/owner-a", JSON.stringify({ id: oldId, wanted: "Snooze", targetKind: "Task", targetId: scheduledId }))
+    try follow(try automations.send({ type: "checkChange" }))
+    const old = (try automations.get()).change
+    try automations.send({ type: "letGo" })
+    assert.deepStrictEqual({ status: old.record.status, offered: old.offered, outcome: (try automations.get()).change.attempt.outcome,
+      reads: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze/receipt`).length },
+    { status: "Failed", offered: false, outcome: "Unknown", reads: 2 })
   }
 })

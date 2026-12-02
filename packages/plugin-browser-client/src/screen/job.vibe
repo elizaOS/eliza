@@ -1,4 +1,37 @@
 // spec/browser/screen/index.md, "The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page"
+import type { BrowserTabHost } from "./host.vibe"
+
+export const browserTabId = (tab: number): string => `tab${tab}`
+export const browserTabNumber = (id: string): number => (/^tab(\d+)$/.test(id) ? Number(id.slice(3)) : 0)
+
+const popupTabs = new WeakMap<BrowserTabHost.Shape, Map<number, string>>()
+
+export const hostedTabId = (host: BrowserTabHost.Shape, tab: number): string => popupTabs.get(host)?.get(tab) ?? browserTabId(tab)
+
+export function hostedTabNumber(host: BrowserTabHost.Shape, id: string): number {
+  for (const [tab, native] of popupTabs.get(host) ?? []) if (native === id) return tab
+  return browserTabNumber(id)
+}
+
+const readPopup = Schema.decodeUnknownOption(Schema.Struct({ session: Schema.String, id: Schema.String, opener: Schema.String, private: Schema.Boolean }))
+
+export function newNativePopup(host: BrowserTabHost.Shape, raw: unknown) {
+  const popup = Option.getOrUndefined(readPopup(raw))
+  return popup !== undefined && host.session.owns(popup) && /^p[0-9a-f]{32}$/.test(popup.id) && !host.session.has(popup.id) ? popup : undefined
+}
+
+export function claimNativePopup(host: BrowserTabHost.Shape, tab: number, popup: NonNullable<ReturnType<typeof newNativePopup>>, limit: number): boolean {
+  const tabs = popupTabs.get(host) ?? new Map<number, string>()
+  if (tabs.size >= limit || tabs.has(tab) || host.session.applyOpened(popup) === undefined) return false
+  tabs.set(tab, popup.id)
+  popupTabs.set(host, tabs)
+  return true
+}
+
+export function releaseNativePopup(host: BrowserTabHost.Shape, tab: number): void {
+  popupTabs.get(host)?.delete(tab)
+}
+
 export type BrowserJob<Ev, R> =
   | { readonly kind: "answer"; readonly key: string; readonly answered: Ev!!R; readonly lost: Ev }
   | { readonly kind: "run"; readonly key: string; readonly work: void!!R }

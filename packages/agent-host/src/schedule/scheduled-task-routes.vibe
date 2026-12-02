@@ -39,6 +39,9 @@ export type VerbRequest =
   | { readonly kind: "verb"; readonly verb: Exclude<Verb, { tag: "EditInstructions" | "EditTrigger" }> }
   | { readonly kind: "edit"; readonly edit: TaskEdit }
 
+export type KeyedRequest = Extract<RequestKey, { tag: "Keyed" }>
+export type VerbReceipt = "recorded" | "absent" | "key_reused" | "not_found"
+
 export type VerbResult =
   | { readonly kind: "applied"; readonly task: ScheduledTaskRow }
   | { readonly kind: "refused"; readonly reason: RefusalReason }
@@ -58,6 +61,7 @@ export type FireResult =
 export interface ScheduledTaskPort {
   list(filter: { readonly ownerVisibleOnly: boolean }): (readonly ScheduledTaskRow[])!!
   get(taskId: string): (ScheduledTaskRow | undefined)!!
+  readVerbReceipt(taskId: string, request: VerbRequest, key: KeyedRequest): VerbReceipt!!
   applyVerb(taskId: string, request: VerbRequest, key: RequestKey): VerbResult!!
   fire(taskId: string): FireResult!!
 }
@@ -195,6 +199,24 @@ function scheduledTaskRoutes(tasks: ScheduledTaskPort): LocalRoute[] {
           : runPromise(verbAnswer(tasks, parameters.get("id") ?? "", sent.request, sent.key))
       },
     })),
+    {
+      method: "POST", path: "/api/scheduled-tasks/{id}/{verb}/receipt",
+      handler: ({ parameters, body }) => {
+        const verb = verbNames.find((name) => name === parameters.get("verb"))
+        const sent = verb === undefined ? undefined : requested(verb, body)
+        if (sent === undefined || sent.key.tag !== "Keyed") return failure(400, refusal.Malformed.error)
+        const { request, key } = sent
+        return runPromise(effect {
+          const receipt = try tasks.readVerbReceipt(parameters.get("id") ?? "", request, key)
+          switch (receipt) {
+            case "not_found": return notFound
+            case "key_reused": return failure(refusal.KeyReused.status, refusal.KeyReused.error)
+            case "recorded": return { status: 200, body: { recorded: true } }
+            case "absent": return { status: 200, body: { recorded: false } }
+          }
+        })
+      },
+    },
     {
       method: "POST", path: "/api/scheduled-tasks/{id}/fire",
       handler: ({ parameters, body }) => Option.isNone(fireBody(body ?? {})) ? failure(400, refusal.Malformed.error)

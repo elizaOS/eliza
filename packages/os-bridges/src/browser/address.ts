@@ -5,7 +5,7 @@ import { browserAddressInput, type BrowserAddressInput } from "./address-input.t
 export type { AddressRefusalReason, BrowserAddressInput } from "./address-input.ts";
 export type { AddressFacts, DefaultProtocol, WebAddress, WebScheme } from "../../gen/os__browser__address.ts";
 
-const UNREADABLE = /(?=\p{ASCII})\p{Cc}|\\/u;
+const UNREADABLE = /\p{Cc}|\\/u;
 const WHITESPACE = /\s/;
 const SEARCH_OPERATOR = /^(?:site|define|filetype|before|after):(?!\/\/)\S/i;
 const NUMERIC = /^\d+(?:[.:]\d+)?$/;

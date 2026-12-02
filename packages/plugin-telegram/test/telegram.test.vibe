@@ -504,3 +504,37 @@ it.live(`A restart restores only a stored user session, catches up on what arriv
     await revoked.stop()
   }), sync(() => forget(dir)))
 })
+
+it.live(`The owner's self-chat is titled Saved Messages in chat lists, lookups, and search while outgoing messages keep the owner's display name (${stories.chats}; ${stories.conversation})`, () => effect {
+  const dir = scratch()
+  try ensuring(Effect.tryPromise(async () => {
+    const fake = fakeTelegram({ savedMessages: true })
+    const agent = await startAgent(dir, fake)
+    try {
+      const { phone } = agent
+      await run(phone.sendPhone("+99966100001"))
+      await run(phone.verifyCode("11111"))
+      await run(phone.checkPassword("cloud-pass"))
+
+      const listed = await run(phone.chats({ limit: 10 }))
+      const selfChat = listed.chats.find((chat) => chat.chat === "user:1001")
+      const boChat = listed.chats.find((chat) => chat.chat === "user:2001")
+      assert.deepStrictEqual([selfChat?.title, boChat?.title], ["Saved Messages", "Bo Chen"])
+
+      const readSaved = await agent.act(telegramReadMessagesActionName, { chat: "user:1001", limit: 5 })
+      assert.deepStrictEqual([readSaved.success, readSaved.data?.title], [true, "Saved Messages"])
+
+      const searched = await run(phone.search("Passport"))
+      assert.deepStrictEqual(searched.chats.map((chat) => [chat.chat, chat.title]), [["user:1001", "Saved Messages"]])
+
+      const groupHistory = await run(phone.history("chat:3001"))
+      const ownerMessage = groupHistory.messages.find((m) => m.id === 103)
+      assert.strictEqual(ownerMessage?.fromName, "Ana Silva")
+
+      const savedHistory = await run(phone.history("user:1001"))
+      assert.strictEqual(savedHistory.messages[0]?.fromName, "Ana Silva")
+    } finally {
+      await agent.stop()
+    }
+  }), sync(() => forget(dir)))
+})

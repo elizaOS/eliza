@@ -237,25 +237,29 @@ pure def sendRun(r: Runs): Moved =
 ### The agent accepts a Run now only for the version it names, and the run it starts is shown, even when it already ended
 
 A refusal, because the workflow changed or a run was going, is a known
-non-run. A run already reported, because it was quick, is not shown twice.
+non-run. The agent's answer supplies the run's status. A run already
+reported, because it was quick, is not shown twice.
 
 ```quint
-pure def startable(r: Runs, runId: int, version: int): bool =
-  version == r.named and runId >= 1 and (runId <= r.latest.id or possible(r, runId, Running, version))
+pure def startable(r: Runs, runId: int, version: int, status: Status): bool =
+  version == r.named and runId >= 1 and status != NoRun and
+    (runId <= r.latest.id or possible(r, runId, status, version))
 
-pure def canRunAnswered(r: Runs, id: int, accepted: bool, runId: int, version: int): bool =
-  Q::canAnswer(r.request, id) and (not(accepted) or startable(r, runId, version))
+pure def canRunAnswered(r: Runs, id: int, accepted: bool, runId: int, version: int, status: Status): bool =
+  Q::canAnswer(r.request, id) and (if (accepted) startable(r, runId, version, status) else status == NoRun)
 
-pure def runAnswered(r: Runs, id: int, accepted: bool, runId: int, version: int): Runs =
+pure def runAnswered(r: Runs, id: int, accepted: bool, runId: int, version: int, status: Status): Runs =
   val answered = { ...r, request: Q::answer(r.request, accepted) }
-  if (accepted) learn(runId, Running, version, id, answered) else answered
+  if (accepted) learn(runId, status, version, id, answered) else answered
 ```
 
 ### A Run now with no answer stays kept, and is settled by the agent's record of it
 
-Found, the run it started is shown. Not found on a workflow that moved to
-another version, it can never run. Not found on the same version, it may
-have been lost, and the same Run now is offered to be sent again.
+When the agent finds the run, its recorded status is shown, including an
+ended run or an interruption whose outcome is unknown. Not found on a
+workflow that moved to another version, it can never run. Not found on the
+same version, it may have been lost, and the same Run now is offered to be
+sent again.
 
 ```quint
 pure def canRunUnanswered(r: Runs): bool = r.request.live
@@ -268,12 +272,13 @@ pure def checkRun(r: Runs): Moved =
   val asked = Q::check(r.request)
   { state: { ...r, request: asked }, out: List(ReadRunRecord({ ticket: asked.record.ticket, id: asked.attempt.id })) }
 
-pure def canRunChecked(r: Runs, ticket: int, found: bool, runId: int, version: int): bool =
-  Q::canChecked(r.request, ticket) and version >= 1 and (not(found) or startable(r, runId, r.named))
+pure def canRunChecked(r: Runs, ticket: int, found: bool, runId: int, version: int, status: Status): bool =
+  Q::canChecked(r.request, ticket) and version >= 1 and
+    (if (found) startable(r, runId, r.named, status) else status == NoRun)
 
-pure def runChecked(r: Runs, ticket: int, ok: bool, found: bool, runId: int, version: int): Runs =
+pure def runChecked(r: Runs, ticket: int, ok: bool, found: bool, runId: int, version: int, status: Status): Runs =
   val after = { ...r, request: Q::checked(r.request, ok, found, version != r.named) }
-  if (ok and found) learn(runId, Running, r.named, r.request.attempt.id, after) else after
+  if (ok and found) learn(runId, status, r.named, r.request.attempt.id, after) else after
 ```
 
 ### A Run now offered again is reviewed again before the same request is sent, or let go once checked

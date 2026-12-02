@@ -4,8 +4,8 @@ import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import * as Library from "../../gen/browser__screen__library.effect.vibe"
 import type { FrameRequest } from "./frames.vibe"
 import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, hosted } from "./host.vibe"
-import { browserTabId, pageOf, persistHistory } from "./jobs.vibe"
-import { type BrowserJob, answer, contained, run } from "./job.vibe"
+import { pageOf, persistHistory } from "./jobs.vibe"
+import { hostedTabId, type BrowserJob, answer, contained, run } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
 
 export type Bookmark = { readonly url: string; readonly title?: string }
@@ -68,7 +68,7 @@ effect function load(ticket: number): Library.Event!!(BrowserTabHost | BrowserWe
     const visits = try (try BrowserPages).history()
     if (Library.canLoaded(try (try Library.Machine).get(), ticket, bookmarks.length, visits.length)) try (try LibraryRows).keep(bookmarks)
     return { type: "loaded", ticket, ok: true, damaged: false, count: bookmarks.length, entries: visits.length }
-  } catch (cause) => ({ type: "loaded", ticket, ok: false, damaged: /recovery|damaged/i.test(String(cause)), count: 0, entries: 0 })
+  } catch (cause) => ({ type: "loaded", ticket, ok: false, damaged: /recovery|damaged/i.test(String(cause.cause)), count: 0, entries: 0 })
 }
 
 effect function setMarkInside(entry: Bookmark, saved: boolean): boolean!!(LibraryRows | Library.Machine) {
@@ -95,7 +95,7 @@ export effect function markPage(binding: BookmarkPage, saved: boolean): boolean!
   return try Semaphore.withPermit((try LibraryRows).turn, effect {
     const tabs = try (try Tabs.Machine).get()
     const host = try BrowserTabHost
-    const id = browserTabId(tabs.selected)
+    const id = hostedTabId(host, tabs.selected)
     if (tabs.layer !== "Menu" || binding.id !== id || !(try (try BrowserScreenHost).inFront())) return false
     let title: string | undefined
     if ("load" in binding) {
