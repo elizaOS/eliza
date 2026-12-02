@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Interface, Transaction, Wallet, id, keccak256, toQuantity } from "ethers";
+import { Interface, Transaction, Wallet, encodeBytes32String, id, keccak256, toQuantity } from "ethers";
 
 export type Gateway = "pass" | "lost" | "refused" | "gatewayError" | "secondCopy" | "missingHash" | "nullHash" | "malformedHash" | "otherHash" | "uppercaseHash";
 
@@ -135,7 +135,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     const method = erc20.getFunction(data.slice(0, 10))?.name;
     if (method === "symbol") {
       if (state.symbolEncoding === "bytes32") {
-        return { result: `0x${Buffer.from("MKR", "utf8").toString("hex").padEnd(64, "0")}` };
+        return { result: encodeBytes32String("MKR") };
       }
       return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
     }
