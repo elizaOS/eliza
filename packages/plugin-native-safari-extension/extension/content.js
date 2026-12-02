@@ -133,11 +133,21 @@
   });
 
   async function boot() {
-    const status = await ext.runtime.sendMessage({ type: "get_status" });
+    const page = { url: location.href, domain: location.hostname };
+    let current = true;
+    const retire = () => { current = false; };
+    window.addEventListener("pagehide", retire, { once: true });
+    let status;
+    try {
+      status = await ext.runtime.sendMessage({ type: "get_status", passivePageDomain: page.domain });
+    } finally {
+      window.removeEventListener("pagehide", retire);
+    }
     if (status?.overlayPillEnabled !== false) {
       mountFloatingPill();
     }
-    if (status?.passiveCaptureEnabled !== false) {
+    if (current && page.url === location.href && status?.ok === true &&
+        status.passiveCapture?.allowed === true && status.passiveCapture.domain === page.domain) {
       const snap = extractSnapshot();
       await ext.runtime.sendMessage({ type: "capture_page", passive: true, ...snap });
     }

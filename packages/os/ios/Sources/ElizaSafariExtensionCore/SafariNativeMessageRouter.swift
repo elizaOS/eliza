@@ -96,6 +96,13 @@ public enum SafariNativeMessageRouter {
         switch type {
         case "get_status":
             let policy = SafariBridgeStore.loadPolicy()
+            if let pageDomain = payload["passivePageDomain"] as? String {
+                return [
+                    "ok": true,
+                    "overlayPillEnabled": policy.overlayPillEnabled,
+                    "passiveCapture": ["domain": pageDomain, "allowed": policy.passiveCaptureRefusal(pageDomain) == nil]
+                ]
+            }
             let stats: MemoryGraphStats
             do {
                 stats = try await MemoryGraphDatabase.shared.stats()
@@ -196,13 +203,8 @@ public enum SafariNativeMessageRouter {
         if policy.isBlocked(host) {
             return ["ok": false, "skipped": true, "reason": "Domain is on privacy blocklist"]
         }
-        if (payload["passive"] as? Bool) == true {
-            guard policy.passiveCaptureEnabled else {
-                return ["ok": false, "skipped": true, "reason": "Passive capture is turned off"]
-            }
-            guard policy.isAllowed(host) else {
-                return ["ok": false, "skipped": true, "reason": "Domain is not on the passive capture allowlist"]
-            }
+        if (payload["passive"] as? Bool) == true, let refusal = policy.passiveCaptureRefusal(host) {
+            return ["ok": false, "skipped": true, "reason": refusal]
         }
 
         let title = (payload["title"] as? String) ?? host
