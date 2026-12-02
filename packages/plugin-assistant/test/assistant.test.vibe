@@ -894,7 +894,7 @@ it.effect('A routine created twice with one key is created once, reached by its 
   }
 })
 
-it.effect('A routine told to the assistant is added once, a change applies only to the one routine it names, and only a showing occurrence is answered (spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several")', effect () => {
+it.effect('A routine told to the assistant is added once, a change applies only to the one routine it names, and only a showing occurrence is answered (spec/assistant/routines.md, "Story: Keep my habits from the conversation"; spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several"; spec/assistant/routines.md, "A muted routine shows nothing until it is unmuted"; spec/assistant/routines.md, "An occurrence is answered only after it was shown"; spec/assistant/routines.md, "An unanswered occurrence expires when its window ends")', effect () => {
   const seen = ports()
   provide portsLayer(seen) {
     const replies = [
@@ -918,22 +918,47 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       try changeRoutine({ op: "create", title: "Nap" }, "h12"),
     ]
     const brush = rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth")
+    seen.now = Date.parse("2026-11-24T02:30:00Z")
     try deliverRoutine(brush[1])
+    const muted = try changeRoutine({ op: "mute", target: "Brush teeth" }, "h15")
+    const mutedComplete = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h16")
+    const beforeUnmute = seen.presented.length
+    const unmuted = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h17")
+    const repeatedUnmute = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h17")
+    const reshown = seen.presented.slice(beforeUnmute).map(({ taskId }) => taskId)
     const beforeSnooze = seen.verbs.length
     seen.refusals = 1
     const refusedSnooze = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h13")
     const unchanged = seen.verbs.length === beforeSnooze
     const snoozed = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h14")
-    const muted = try changeRoutine({ op: "mute", target: "Brush teeth" }, "h15")
-    const mutedComplete = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h16")
-    const presentedBeforeUnmute = seen.presented.length
-    const unmuted = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h17")
-    const reshown = seen.presented.length === presentedBeforeUnmute + 1
+    const snoozedMute = try changeRoutine({ op: "mute", target: "Brush teeth" }, "h19")
+    const beforeSnoozeDue = seen.presented.length
+    const waitingUnmute = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h20")
+    const waitingComplete = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h21")
+    const stillWaiting = seen.presented.length === beforeSnoozeDue
+    seen.now += 10 * 60_000
+    try deliverRoutine(seen.tasks.get(brush[1].taskId) ?? brush[1])
+    const deliveredWhenDue = seen.presented.slice(beforeSnoozeDue).map(({ taskId }) => taskId)
+    const mutedAfterDue = try changeRoutine({ op: "mute", target: "Brush teeth" }, "h22")
+    const beforeRestoreAfterDue = seen.presented.length
+    const unmutedAfterDue = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h23")
+    const restoredAfterDue = seen.presented.slice(beforeRestoreAfterDue).map(({ taskId }) => taskId)
     const completedAfterUnmute = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h18")
+    seen.now = Date.parse("2026-11-25T13:00:00Z")
+    try deliverRoutine(brush[0])
+    const mutedBeforeNext = try changeRoutine({ op: "mute", target: "Brush teeth" }, "h24")
+    const beforeNext = seen.presented.length
+    seen.now = Date.parse("2026-11-26T02:30:00Z")
+    const suppressedNext = try deliverRoutine(brush[1])
+    const unmutedLater = try changeRoutine({ op: "unmute", target: "Brush teeth" }, "h25")
+    const expiredComplete = try changeRoutine({ op: "complete", target: "Brush teeth" }, "h26")
     try equal({
       replies: replies.map((reply) => [reply.success, reply.text]), listed: listed.text,
       snooze: [refusedSnooze.success, refusedSnooze.text, unchanged, snoozed.success, snoozed.text, seen.verbs.at(-1)?.taskId === brush[1]?.taskId, seen.verbs.at(-1)?.verb],
-      mute: [muted.success, muted.text, mutedComplete.success, mutedComplete.text, unmuted.success, unmuted.text, reshown, completedAfterUnmute.success, completedAfterUnmute.text],
+      mute: [muted.success, muted.text, mutedComplete.success, mutedComplete.text, unmuted.success, unmuted.text, repeatedUnmute.success, reshown],
+      snoozedMute: [snoozedMute.success, waitingUnmute.success, waitingComplete.success, stillWaiting, deliveredWhenDue, mutedAfterDue.success,
+        unmutedAfterDue.success, restoredAfterDue, completedAfterUnmute.success, completedAfterUnmute.text],
+      expired: [mutedBeforeNext.success, suppressedNext.kind, unmutedLater.success, expiredComplete.success, seen.presented.length === beforeNext],
       timed: timed.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]),
       triggers: rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth").map((row) => row.trigger),
     }, {
@@ -947,7 +972,9 @@ it.effect('A routine told to the assistant is added once, a change applies only 
       ],
       listed: '- "Stretch" (paused, afternoon (15:00) every day)',
       snooze: [false, '"Brush teeth" was not changed.', true, true, 'Snoozed "Brush teeth".', true, { tag: "SnoozeFor", minutes: 10 }],
-      mute: [true, 'Muted "Brush teeth".', false, '"Brush teeth" was not changed.', true, 'Unmuted "Brush teeth".', true, true, 'Marked done "Brush teeth".'],
+      mute: [true, 'Muted "Brush teeth".', false, '"Brush teeth" was not changed.', true, 'Unmuted "Brush teeth".', false, [brush[1].taskId]],
+      snoozedMute: [true, true, false, true, [brush[1].taskId], true, true, [brush[1].taskId], true, 'Marked done "Brush teeth".'],
+      expired: [true, "undeliverable", true, false, true],
     })
   }
 })
