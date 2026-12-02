@@ -305,6 +305,41 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
   }))
 })
 
+it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only the exact matching subtask (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    const missingList = await run({ op: "create", title: "Buy milk", listName: "Groceries" })
+    const afterMissing = await run({ op: "list" })
+    const created = await run({ op: "create", title: "Shop" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Almond milk" })
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
+    return {
+      missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
+      afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
+      created: created.success,
+      toggled: { success: toggled.success, subtasks },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    missingList: { success: false, text: "Reminder list not found.", receipts: undefined },
+    afterMissingCount: 0,
+    created: true,
+    toggled: {
+      success: true,
+      subtasks: [
+        { title: "Almond milk", done: false },
+        { title: "Milk", done: true },
+      ],
+    },
+  }))
+})
+
 it.effect("Keep the reminders I saved before this version (spec/reminders/lists.md, \"The earlier document is adopted once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
