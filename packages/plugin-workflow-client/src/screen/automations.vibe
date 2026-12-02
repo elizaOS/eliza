@@ -288,9 +288,11 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
   const heldKey = automationChangeKey(host.keyPrefix, scope)
   const rawHeld = (store.get(heldKey) catch () => undefined)
   const previousHeld = rawHeld === undefined ? undefined : (Schema.decodeUnknownEffect(HeldAutomationChange)(rawHeld) catch () => undefined)
-  const now = try Clock.currentTimeMillis
-  const persistHeld = (record: typeof HeldAutomationChange.Type) =>
-    ignore(store.set(heldKey, JSON.stringify(record)))
+  let retained = state.change.again
+  const persistHeld = effect (record: typeof HeldAutomationChange.Type) => {
+    try store.set(heldKey, JSON.stringify(record))
+    retained = true
+  }
   const resolved = effect {
     if (wanted === "Create" || wanted === "Edit") {
       const draft = try (try AutomationWords).view()
@@ -343,7 +345,9 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
         return { ...failed, applied: true }
       }
       if (wanted === "Fire") {
-        try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id, startedAfter: now })
+        const earlier = try readPromptRuns(selected.id)
+        const startedAfter = earlier.reduce((latest, run) => Math.max(latest, run.startedAt + 1), 0)
+        try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id, startedAfter })
         const run = try agentAsk(post(`${path}/execute`, {}), TriggerExecution)
         const state: Fired = run.ok && run.result.status === "success" ? "Dispatched" : run.result.status === "skipped" ? "SkippedRun" : "DispatchFailed"
         return { ...failed, fired: state, applied: state === "Dispatched" }
@@ -367,11 +371,11 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
     const duration = wanted === "Snooze" ? minutes : undefined
     const taskVerb = state.change.again ? prior : { idempotencyKey: key, ...(duration === undefined ? {} : { minutes: duration }) }
     if (taskVerb === undefined || taskVerb.minutes !== duration) return { type: "changeUnanswered" } as const
-    try store.set(heldKey, JSON.stringify({ id, wanted, targetKind: "Task", targetId: selected.id, taskVerb }))
+    try persistHeld({ id, wanted, targetKind: "Task", targetId: selected.id, taskVerb })
     if ((try host.owner()) !== scope) return { type: "changeUnanswered" } as const
     const { task } = try agentAsk(post(`${path}/${verb}`, taskVerb), TaskReply)
     return { ...failed, applied: task.taskId === selected.id }
-  } catch (error) => error instanceof WorkflowHttpError && declinedStatus(error.status) ? failed : ({ type: "changeUnanswered" } as const)
+  } catch (error) => !retained || (error instanceof WorkflowHttpError && declinedStatus(error.status)) ? failed : ({ type: "changeUnanswered" } as const)
   if ((try host.owner()) !== scope) return { type: "changeUnanswered" }
   if (resolved.type === "changeAnswered") try ignore(store.remove(heldKey))
   try host.refresh()

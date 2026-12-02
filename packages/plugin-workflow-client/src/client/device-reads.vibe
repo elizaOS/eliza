@@ -1,0 +1,106 @@
+// spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/workflow/screen/approvals.md, "Story: Confirm exactly what this workflow does on my phone"
+import {
+  type WorkflowCalendarReadOperation, type WorkflowCalendarRow, type WorkflowNoteRow, type WorkflowNotesReadOperation, type WorkflowReadResult,
+  type WorkflowReminderReadOperation, type WorkflowReminderRow, WORKFLOW_READ_RESULT_MAX_BYTES, validateWorkflowReadResult, workflowBytes,
+  workflowCalendarRevisionInput, workflowReminderRevisionInput,
+} from "../contract/device.vibe"
+import { type PhoneCalendarRange, phoneWorkflowLocalDayBounds, workflowSha } from "../contract/phone.vibe"
+
+type ReadOf<Kind extends WorkflowReadResult["kind"]> = Extract<WorkflowReadResult, { readonly kind: Kind }>
+
+export interface WorkflowNoteSource { readonly id: string; readonly title: string; readonly text: string }
+
+export interface WorkflowReminderSource {
+  readonly id: string
+  readonly title: string
+  readonly dueAt: number | null
+  readonly completed: boolean
+  readonly completedAt: number | null
+  readonly history: readonly { readonly dueAt: number | null; readonly completedAt: number | null }[]
+}
+
+function selectedNotes(operation: WorkflowNotesReadOperation, notes: readonly WorkflowNoteSource[]): WorkflowNoteRow[] | undefined {
+  const rows: WorkflowNoteRow[] = []
+  for (const { id, revision } of operation.notes) {
+    const matches = notes.filter((note) => note.id === id)
+    const note = matches[0]
+    if (matches.length !== 1 || note === undefined) return undefined
+    rows.push({ id, revision, title: note.title, text: note.text })
+  }
+  return rows
+}
+
+export effect function workflowNotesRead(
+  operation: WorkflowNotesReadOperation, notes: (readonly WorkflowNoteSource[] | undefined)!!, current: boolean!!,
+): (ReadOf<"notes"> | undefined)!! {
+  if (!(try current)) return undefined
+  const before = try notes
+  const rows = before === undefined ? undefined : selectedNotes(operation, before)
+  if (rows === undefined) return undefined
+  const validated = validateWorkflowReadResult(operation, { kind: "notes", notes: rows }) catch () => undefined
+  if (validated?.kind !== "notes" || !(try current)) return undefined
+  const after = try notes
+  if (after === undefined || JSON.stringify(selectedNotes(operation, after)) !== JSON.stringify(rows)) return undefined
+  return (try current) ? validated : undefined
+}
+
+const CalendarReply = Schema.Struct({
+  status: Schema.Literal("ready"),
+  events: Schema.Array(Schema.Struct({
+    id: Schema.String, calendarId: Schema.String, title: Schema.String, start: Schema.String, end: Schema.String, allDay: Schema.Boolean,
+  })).check(Schema.isMaxLength(200)),
+})
+
+export effect function workflowCalendarRead(
+  operation: WorkflowCalendarReadOperation, range: (asked: PhoneCalendarRange) => unknown!!, current: boolean!!,
+): (ReadOf<"calendar"> | undefined)!! {
+  if (!(try current)) return undefined
+  const { calendarIds, start, end, timeZone, maximumEvents } = operation
+  const raw = try range({ calendarIds, start, end, timeZone, maximumEvents })
+  if (raw === undefined || !(try current) || workflowBytes(raw) > WORKFLOW_READ_RESULT_MAX_BYTES) return undefined
+  const reply = Schema.decodeUnknownEffect(CalendarReply)(raw) catch () => undefined
+  if (reply === undefined || reply.events.length > maximumEvents) return undefined
+  const events: WorkflowCalendarRow[] = []
+  for (const row of reply.events) events.push({ ...row, revision: try workflowSha(workflowCalendarRevisionInput(row)) })
+  const confirmed = validateWorkflowReadResult(operation, { kind: "calendar", events }) catch () => undefined
+  return confirmed?.kind === "calendar" && (try current) ? confirmed : undefined
+}
+
+const validInstant = (value: number | null): value is number =>
+  value !== null && Number.isSafeInteger(value) && Math.abs(value) <= 8_640_000_000_000_000
+
+function reviewedReminders(items: readonly WorkflowReminderSource[], start: number, end: number, maximum: number): readonly Omit<WorkflowReminderRow, "revision">[] | undefined {
+  const rows = new Map<string, Omit<WorkflowReminderRow, "revision">>()
+  const add = (row: Omit<WorkflowReminderRow, "revision">): boolean => {
+    rows.set(JSON.stringify([row.id, row.dueAt, row.status]), row)
+    return rows.size <= maximum
+  }
+  for (const { id, title, dueAt, completed, completedAt, history } of items) {
+    if (validInstant(dueAt)) {
+      const due = new Date(dueAt).toISOString()
+      if (!completed && dueAt < end && !add({ id, title, dueAt: due, status: "open" })) return undefined
+      if (completed && validInstant(completedAt) && completedAt >= start && completedAt < end &&
+        !add({ id, title, dueAt: due, status: "completed", completedAt: new Date(completedAt).toISOString() })) return undefined
+    }
+    for (const occurrence of history) {
+      if (!validInstant(occurrence.dueAt) || !validInstant(occurrence.completedAt) || occurrence.completedAt < start || occurrence.completedAt >= end) continue
+      if (!add({ id, title, dueAt: new Date(occurrence.dueAt).toISOString(), status: "completed", completedAt: new Date(occurrence.completedAt).toISOString() })) return undefined
+    }
+  }
+  return [...rows.values()].sort((left, right) => left.dueAt.localeCompare(right.dueAt) || left.id.localeCompare(right.id))
+}
+
+export effect function workflowRemindersRead(
+  operation: WorkflowReminderReadOperation, reminders: (readonly WorkflowReminderSource[] | undefined)!!, current: boolean!!,
+): (ReadOf<"reminders"> | undefined)!! {
+  const day = phoneWorkflowLocalDayBounds(operation.day, operation.timeZone) catch () => undefined
+  if (day === undefined || !(try current)) return undefined
+  const items = try reminders
+  if (items === undefined || !(try current)) return undefined
+  const rows = reviewedReminders(items, day.start, day.end, operation.maximumItems)
+  if (rows === undefined) return undefined
+  const shared: WorkflowReminderRow[] = []
+  for (const row of rows) shared.push({ ...row, revision: try workflowSha(workflowReminderRevisionInput(row)) })
+  const result = validateWorkflowReadResult(operation, { kind: "reminders", reminders: shared }) catch () => undefined
+  return result?.kind === "reminders" && (try current) ? result : undefined
+}
