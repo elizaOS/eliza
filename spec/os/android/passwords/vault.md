@@ -95,7 +95,7 @@ pure def sometimesMetadataListed(s: VaultUi): bool = s.listed
 ### Outside the vault page, an app learns only whether any password is saved
 
 A consumer may show, outside its vault page, whether any password is saved
-(Grace's Home card says "Kept only on this tablet" or offers to save one),
+(a home card says "Kept only on this tablet" or offers to save one),
 and nothing more. `anySaved` answers that one yes or no: no label, username,
 binding, count or time crosses. The native side answers only when it would
 list the entries for the same caller (admitted, and unlocked or in an open
