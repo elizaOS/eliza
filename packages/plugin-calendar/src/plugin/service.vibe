@@ -39,7 +39,7 @@ interface CivilDays {
 interface CalendarFactsWindow {
   readonly startAt: number
   readonly endAt: number
-  readonly civilDays?: CivilDays
+  readonly civilDays?: CivilDays & { readonly includeInstantOverlap?: true }
 }
 
 export interface CalendarEventFacts {
@@ -77,12 +77,14 @@ function eventFacts(event: CalendarEvent, allDay?: CivilDays): CalendarEventFact
 function windowFacts(event: CalendarEvent, window: CalendarFactsWindow): CalendarEventFacts | undefined {
   const asked = window.civilDays
   if (asked === undefined) return eventFacts(event)
-  if (!event.isAllDay) return eventInWindow(event, window.startAt, window.endAt) ? eventFacts(event) : undefined
+  const instantMatch = eventInWindow(event, window.startAt, window.endAt)
+  if (!event.isAllDay) return instantMatch ? eventFacts(event) : undefined
+  const keepInstantMatch = asked.includeInstantOverlap === true && instantMatch
   const days = allDayDates(event, Date.parse(event.startAt), Date.parse(event.endAt))
-  if (days === undefined) return undefined
+  if (days === undefined) return keepInstantMatch ? eventFacts(event) : undefined
   const first = dayText(days.first)
   const until = dayText(days.until)
-  return first < asked.until && until > asked.first ? eventFacts(event, { first, until }) : undefined
+  return keepInstantMatch || (first < asked.until && until > asked.first) ? eventFacts(event, { first, until }) : undefined
 }
 
 export class CalendarService extends Service {
