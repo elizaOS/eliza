@@ -108,7 +108,7 @@ export function portsLayer(seen: Ports) {
       },
     }),
     Layer.succeed(Approvals, {
-      effect list() {
+      effect observeFollowups() {
         if (seen.approvals === undefined) throw new ApprovalsUnavailable({ reason: "scripted outage" })
         return [...seen.approvals]
       },

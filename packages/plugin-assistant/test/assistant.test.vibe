@@ -5,7 +5,7 @@ import { Deferred, Fiber } from "effect"
 import { negotiatedOwnerTurn, type DeviceTurn, activityLabel, parseLaunch, scheduledTasksServiceType, startAgent, type ScheduledTasksApi } from "@elizaos/agent-host"
 import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
-import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type Service, type UUID } from "@elizaos/core"
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
@@ -1291,20 +1291,78 @@ it.effect('Follow-ups wait for open approvals, stop once answered, and retire on
     seen.approvals = undefined
     seen.now += 3 * hour
     const unread = try followupTick()
-    seen.approvals = Array.from({ length: 200 }, (_, index) => ({ id: `f${index}`, state: "done" as const, action: "calendar.update", reason: "" }))
-    seen.now += 3 * hour
-    const truncated = try followupTick()
     seen.approvals = [{ id: "a1", state: "done", action: "calendar.update", reason: "" }, { id: "a2", state: "approved", action: "sms.send", reason: "" }]
     const first = try followupTick()
     seen.approvals = [{ id: "a2", state: "rejected", action: "sms.send", reason: "" }]
     const second = try followupTick()
     try equal({
       opened: opened.delivered, reminded: reminded.delivered, unread: [unread.readFailed, unread.delivered],
-      truncated: [truncated.retired, truncated.delivered, truncated.held],
       first: [first.retired, first.delivered, first.held], second: second.retired, left: (try followupIndex()).followups.length,
-    }, { opened: [], reminded: ["a1", "a2"], unread: [true, []], truncated: [[], [], ["a1", "a2"]], first: [["a1"], [], ["a2"]], second: ["a2"], left: 0 })
+    }, { opened: [], reminded: ["a1", "a2"], unread: [true, []], first: [["a1"], [], ["a2"]], second: ["a2"], left: 0 })
   }
 })
+
+module node {
+  export async function rejectApproval(port: number, token: string, { id, revision }: { id: string; revision: string }) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/approvals/${id}/resolve`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ decision: "reject", revision }),
+    })
+    return { status: response.status, answer: await response.text() }
+  }
+}
+import { rejectApproval } from node
+
+it.effect(`Keep reconciling older follow-ups when the owner approval page fills (spec/assistant/followups.md, "Each tick reconciles every follow-up against its approval before any is delivered"; spec/assistant/followups.md, "Every resolved approval's follow-up is retired")`, effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const stateDirectory = try files.makeTempDirectoryScoped({ prefix: "assistant-approval-followups-" })
+    const token = "test-followup-owner-token".repeat(3)
+    const assistant = { ...personalAssistantPlugin, actions: personalAssistantPlugin.actions.map((action) => ({ ...action })) }
+    const launch = try parseLaunch(JSON.stringify({
+      schema: 1, character: { name: "Eliza", system: "Help the owner track open approvals." },
+      policy: { actions: { allowed: [ownerRemindersAction.name] }, plugins: { load: ["@elizaos/agent/scheduled-tasks", "@elizaos/agent/approvals", assistant.name] } },
+      model: { backend: "none" }, embeddings: "none", timeZone: "UTC", callerRole: "owner",
+    }), JSON.stringify({ version: 1, token, epoch: 1 }))
+    const agent = try acquireRelease(
+      startAgent({ ...launch, stateDirectory, binding: { kind: "http", port: 0 }, bundled: new Map([[assistant.name, assistant]]) }),
+      (running) => Effect.promise(() => running.stop()),
+    )
+    const { binding, runtime } = agent
+    if (binding.kind !== "http") return try Effect.die("Expected the local owner HTTP binding")
+    type Pending = { id: string; action: string; reason: string; expiresAt: string; subjectUserId: string; requestedBy: string; payload: Record<string, unknown> }
+    const queue = try tryPromise(async () => {
+      await runtime.getServiceLoadPromise("owner_approvals")
+      const service = runtime.getService<Service & { request(row: Pending): Promise<{ id: string; revision: string }> }>("owner_approvals")
+      if (service === null) throw new Error("The owner approval queue did not start")
+      return service
+    })
+    const owner = try Effect.try(() => stringToUuid(`device-owner:${runtime.agentId}`))
+    const request = (id: string) => queue.request({ id, action: "schedule_event", reason: id, expiresAt: "2099-01-01T00:00:00.000Z", subjectUserId: owner, requestedBy: "test", payload: {} })
+    const decline = effect (record: { id: string; revision: string }) => {
+      const { status, answer } = try tryPromise(() => rejectApproval(binding.port, token, record))
+      assert.equal(status, 200, answer)
+    }
+    const first = try tryPromise(() => request("first"))
+    const second = try tryPromise(() => request("second"))
+    const pending = try tryPromise(() => request("pending"))
+    const tick = () => onAgent(runtime, followupTick())
+    try tryPromise(tick)
+    try decline(first)
+    try decline(second)
+    const before = try tryPromise(tick)
+    assert.equal(before.retired.length, 1)
+    const held = before.held.find((id) => id === first.id || id === second.id)
+    assert.isDefined(held)
+
+    for (let index = 0; index < 201; index += 1) try tryPromise(() => request(`newer-${index}`))
+    const full = try tryPromise(tick)
+    assert.deepEqual({ retired: full.retired, held: full.held.includes(pending.id) }, { retired: [held], held: false })
+    try decline(pending)
+    const older = try tryPromise(tick)
+    assert.deepEqual(older.retired, [pending.id])
+  }
+}, 45_000)
 
 it.effect('The daily dossier fires once per owner day, only after the owner\'s own foreground or unlock signal (spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up")', effect () => {
   const seen = ports()
