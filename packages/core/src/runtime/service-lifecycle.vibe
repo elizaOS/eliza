@@ -24,8 +24,8 @@ const EAGER_SERVICE_START_RETRY_DELAYS_MS: readonly number[] = [
   10_000,
 ]
 
-const SERVICE_START_SHUTDOWN_TIMEOUT_MS = 1_000
-const FAST_SERVICE_STOP_TIMEOUT_MS = 500
+const DEFAULT_SERVICE_START_SHUTDOWN_TIMEOUT_MS = 1_000
+const DEFAULT_FAST_SERVICE_STOP_TIMEOUT_MS = 500
 
 error ServiceImplementationDidNotStart { message: string }
 error ServiceStartAfterStop { message: string }
@@ -336,8 +336,20 @@ effect function awaitInFlightStarts(runtime: AgentRuntime, fast: boolean): void!
     runtime.startingServices.clear()
     return
   }
+  const timeoutMs = try lifecycle.shutdownTimeoutMs(
+    "ELIZA_SHUTDOWN_SERVICE_START_TIMEOUT_MS",
+    DEFAULT_SERVICE_START_SHUTDOWN_TIMEOUT_MS,
+  )
+  if (timeoutMs === 0) {
+    runtime.logger.info(
+      { src: "agent", agentId: runtime.agentId, serviceTypes },
+      "Skipping wait for in-flight service starts",
+    )
+    runtime.startingServices.clear()
+    return
+  }
   runtime.logger.info(
-    { src: "agent", agentId: runtime.agentId, count: inFlight.length, serviceTypes, timeoutMs: SERVICE_START_SHUTDOWN_TIMEOUT_MS },
+    { src: "agent", agentId: runtime.agentId, count: inFlight.length, serviceTypes, timeoutMs },
     "Waiting for in-flight service starts before stopping",
   )
   const waitStartedAt = Date.now()
@@ -345,14 +357,14 @@ effect function awaitInFlightStarts(runtime: AgentRuntime, fast: boolean): void!
     for concurrent (const start of inFlight) {
       foreign(() => start) catch () => null
     }
-  }, SERVICE_START_SHUTDOWN_TIMEOUT_MS)
+  }, timeoutMs)
   if (!settled && runtime.startingServices.size > 0) {
     runtime.logger.warn(
       {
         src: "agent",
         agentId: runtime.agentId,
         serviceTypes,
-        timeoutMs: SERVICE_START_SHUTDOWN_TIMEOUT_MS,
+        timeoutMs,
         elapsedMs: Date.now() - waitStartedAt,
       },
       "Timed out waiting for in-flight service starts; proceeding with shutdown",
@@ -381,7 +393,10 @@ effect function stopInstances(runtime: AgentRuntime, fast: boolean, serviceStopT
     && Number.isFinite(serviceStopTimeoutMs)
     && serviceStopTimeoutMs >= 0
     ? Math.floor(serviceStopTimeoutMs)
-    : FAST_SERVICE_STOP_TIMEOUT_MS
+    : try lifecycle.shutdownTimeoutMs(
+      "ELIZA_SHUTDOWN_SERVICE_STOP_TIMEOUT_MS",
+      DEFAULT_FAST_SERVICE_STOP_TIMEOUT_MS,
+    )
   const allStopped = effect {
     for concurrent (const fiber of fastStops) {
       try Fiber.await(fiber)

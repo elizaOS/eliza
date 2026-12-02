@@ -442,6 +442,17 @@
 					"label": "Forbidden command patterns",
 					"help": "Comma-separated regex patterns the SHELL action must refuse. Combined with the built-in denylist and AST analyzer.",
 					"advanced": true
+				},
+				"CODING_TOOLS_SHELL_TIMEOUT_MS": {
+					"type": "number",
+					"required": false,
+					"sensitive": false,
+					"label": "Shell timeout",
+					"help": "Default SHELL timeout in milliseconds. Must be a canonical decimal integer from 100 through 600000; invalid values fail before execution.",
+					"advanced": false,
+					"min": 100,
+					"max": 600000,
+					"unit": "ms"
 				}
 			},
 			"render": {
@@ -484,6 +495,15 @@
 					"default": false,
 					"label": "Use Enabled",
 					"help": "Enable computer use capabilities (desktop automation, screenshots, browser control)",
+					"advanced": false
+				},
+				"COMPUTER_USE_SCREENSHOT_AFTER_ACTION": {
+					"type": "boolean",
+					"required": false,
+					"sensitive": false,
+					"default": true,
+					"label": "Use Screenshot After Action",
+					"help": "Automatically capture a screenshot after each desktop action",
 					"advanced": false
 				},
 				"COMPUTER_USE_APPROVAL_MODE": {

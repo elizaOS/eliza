@@ -368,6 +368,10 @@ export function getResearchModel(runtime: IAgentRuntime): string {
   return getTrimmedSetting(runtime, "OPENAI_RESEARCH_MODEL") || "o3-deep-research"
 }
 
+export function getResearchTimeout(runtime: IAgentRuntime): number {
+  return getNumericSetting(runtime, "OPENAI_RESEARCH_TIMEOUT", 3600000) ?? 3600000
+}
+
 export function shouldEnable(env: Record<string, string | undefined>): boolean {
   return AUTO_ENABLE_ENV_KEYS.some((key) => {
     const value = env[key]
@@ -432,6 +436,7 @@ export function buildPluginConfig(): Record<string, string | null> {
     "OPENAI_TTS_VOICE",
     "OPENAI_TTS_INSTRUCTIONS",
     "OPENAI_RESEARCH_MODEL",
+    "OPENAI_RESEARCH_TIMEOUT",
   ]
   const config: Record<string, string | null> = {}
   for (const key of keys) {

@@ -283,7 +283,7 @@ export class ComputerUseService extends Service {
       ?? (isApprovalMode(envMode) ? envMode : "smart_approve")
     this.computerConfig = {
       enabled: options.config?.enabled ?? getEnvValue("COMPUTER_USE_ENABLED") === "1",
-      screenshotAfterAction: options.config?.screenshotAfterAction ?? true,
+      screenshotAfterAction: options.config?.screenshotAfterAction ?? getEnvValue("COMPUTER_USE_SCREENSHOT_AFTER_ACTION") !== "0",
       actionTimeoutMs: options.config?.actionTimeoutMs ?? COMPUTER_USE_ACTION_TIMEOUT_MS,
       approvalMode,
       browserHeadless: options.config?.browserHeadless ?? false,

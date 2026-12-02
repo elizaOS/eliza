@@ -293,6 +293,13 @@ export function supportsExtendedEffort(modelName: string): boolean {
   return opus !== null && Number(opus[1]) >= 7
 }
 
+export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: string): boolean {
+  const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
+  if (!raw) return false
+  const target = modelName.toLowerCase()
+  return raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
+}
+
 const modelsWith128kOutput = new Set([
   "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
   "claude-opus-5", "claude-opus-5-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
@@ -318,4 +325,9 @@ export function getRuntimeCacheControl(runtime: IAgentRuntime): AnthropicCacheCo
     return { type: "ephemeral", ttl: "1h" }
   }
   return { type: "ephemeral" }
+}
+
+export function isStreamDisabledEnv(runtime: IAgentRuntime): boolean {
+  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.toLowerCase()
+  return raw === "1" || raw === "true"
 }

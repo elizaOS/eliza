@@ -467,7 +467,7 @@ export function resolveFastEvalTarget(
       lane,
       provider: "cerebras",
       baseUrl: env.CEREBRAS_BASE_URL?.trim() || route.baseUrl,
-      model: route.defaultModel,
+      model: env.ELIZA_CEREBRAS_EVAL_MODEL?.trim() || route.defaultModel,
       cacheBlockTokens: route.cacheBlockTokens,
     }
   }

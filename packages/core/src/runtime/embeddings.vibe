@@ -66,7 +66,10 @@ type InitializationFailure =
   | Foreign
 
 interface EmbeddingHost {
-  resolveModelRegistrations(modelType: ModelTypeName | string): ResolvedModelRegistration[]
+  resolveModelRegistrations(
+    modelType: ModelTypeName | string,
+    provider?: string,
+  ): ResolvedModelRegistration[]
 }
 
 interface EmbeddingState {
@@ -320,8 +323,29 @@ effect function probeRegistrations(state: EmbeddingState): {
       message: "Database adapter not initialized before ensureEmbeddingDimension",
     })
   }
-  const allRegistrations = state.host.resolveModelRegistrations(ModelType.TEXT_EMBEDDING)
+  const canonicalProviderSetting = runtime.getSetting("ELIZA_EMBEDDING_PROVIDER")
+  const embeddingProvider = typeof canonicalProviderSetting === "string"
+      && canonicalProviderSetting.trim()
+    ? canonicalProviderSetting.trim()
+    : undefined
+  const allRegistrations = state.host.resolveModelRegistrations(
+    ModelType.TEXT_EMBEDDING,
+    embeddingProvider,
+  )
   if (allRegistrations.length === 0) {
+    if (embeddingProvider) {
+      disableGeneration(
+        state,
+        `Configured TEXT_EMBEDDING provider "${embeddingProvider}" has no registered handler yet`,
+      )
+      throw new EmbeddingDimensionProbeError([
+        {
+          provider: embeddingProvider,
+          modelKey: ModelType.TEXT_EMBEDDING,
+          error: "no registered handler yet",
+        },
+      ])
+    }
     throw new NoEmbeddingModel({ message: "No TEXT_EMBEDDING model registered" })
   }
 

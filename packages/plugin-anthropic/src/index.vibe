@@ -61,6 +61,8 @@ import {
   getSmallModel,
   isAlwaysAdaptiveModel,
   isOpus4Model,
+  isStreamDisabledEnv,
+  isTemperatureLockedModel,
   resolveRequestedModelName,
   shouldEnable,
   supportsEffortParameter,
@@ -663,7 +665,7 @@ effect function buildSamplingAndThinking(options: {
     logger.warn("[Anthropic] dropping topP: not accepted alongside extended thinking")
   }
 
-  const temperatureLocked = isOpus4Model(modelName)
+  const temperatureLocked = isTemperatureLockedModel(runtime, modelName) || isOpus4Model(modelName)
   const sampling = anthropicSampling(
     params.temperature !== undefined,
     params.topP !== undefined,
@@ -900,7 +902,7 @@ effect function inference(
     hasToolChoice,
     hasSchema,
     wantsStream: params.stream === true,
-    streamingAllowed: true,
+    streamingAllowed: !isStreamDisabledEnv(runtime),
   }
 
   const transport = anthropicTransport(auth, input)
@@ -1581,6 +1583,7 @@ export const plugin: Plugin = {
     ANTHROPIC_AUTH_MODE: env.ANTHROPIC_AUTH_MODE ?? null,
     ANTHROPIC_REASONING_SMALL_MODEL: env.ANTHROPIC_REASONING_SMALL_MODEL ?? null,
     ANTHROPIC_REASONING_LARGE_MODEL: env.ANTHROPIC_REASONING_LARGE_MODEL ?? null,
+    ANTHROPIC_TEMPERATURE_LOCKED_MODELS: env.ANTHROPIC_TEMPERATURE_LOCKED_MODELS ?? null,
     ANTHROPIC_PROMPT_CACHE_TTL: env.ANTHROPIC_PROMPT_CACHE_TTL ?? null,
   },
   init: async (config, runtime) => {
@@ -1635,6 +1638,7 @@ export {
   getResponseHandlerModel,
   getRuntimeCacheControl,
   getSmallModel,
+  isTemperatureLockedModel,
   resolveAnthropicBaseURL,
   shouldEnable,
   type AnthropicAuthMode,

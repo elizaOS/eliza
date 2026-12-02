@@ -211,6 +211,16 @@ export function readStringArrayParam(options: unknown, name: string): string[] |
   return items.filter((item): item is string => typeof item === "string")
 }
 
+export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): number | undefined {
+  const raw = runtime.getSetting(key)
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) return raw
+  if (typeof raw === "string" && /^[1-9]\d*$/.test(raw.trim())) {
+    const parsed = Number(raw.trim())
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed
+  }
+  return undefined
+}
+
 export function readStringSetting(runtime: IAgentRuntime, key: string): string | undefined {
   const raw = runtime.getSetting(key)
   return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined

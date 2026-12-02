@@ -17,6 +17,15 @@
       "help": "Enable computer use capabilities (desktop automation, screenshots, browser control)",
       "advanced": false
     },
+    "COMPUTER_USE_SCREENSHOT_AFTER_ACTION": {
+      "type": "boolean",
+      "required": false,
+      "sensitive": false,
+      "default": true,
+      "label": "Use Screenshot After Action",
+      "help": "Automatically capture a screenshot after each desktop action",
+      "advanced": false
+    },
     "COMPUTER_USE_APPROVAL_MODE": {
       "type": "textarea",
       "required": false,

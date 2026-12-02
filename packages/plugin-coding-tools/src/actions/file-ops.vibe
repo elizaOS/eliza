@@ -22,6 +22,7 @@ import {
   readArrayParam,
   readBoolParam,
   readNumberParam,
+  readPositiveIntSetting,
   readStringArrayParam,
   readStringParam,
   successActionResult,
@@ -334,6 +335,7 @@ async function performSingleRead(params: {
     }
   }
 
+  const maxSizeSetting = readPositiveIntSetting(params.runtime, "CODING_TOOLS_MAX_FILE_SIZE_BYTES")
   let decoded: { readonly text: string; readonly bytes: number }
   try {
     decoded = await readUtf8CheckedNode(resolved)
@@ -356,6 +358,9 @@ async function performSingleRead(params: {
     const requestedLimit = params.limit !== undefined
       ? Math.max(1, Math.floor(params.limit))
       : Math.min(Math.max(1, rawBytes.byteLength - offset), DEFAULT_OUTPUT_MAX_BYTES)
+    if (maxSizeSetting !== undefined && requestedLimit > maxSizeSetting) {
+      return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `requested bytes exceed CODING_TOOLS_MAX_FILE_SIZE_BYTES (${maxSizeSetting})` }) }
+    }
     const clampedLimit = Math.min(requestedLimit, HARD_OUTPUT_MAX_BYTES)
     const slice = rawBytes.subarray(offset, Math.min(rawBytes.byteLength, offset + clampedLimit))
     const decodedSlice = new TextDecoder("utf-8", { fatal: false }).decode(slice)
@@ -388,6 +393,12 @@ async function performSingleRead(params: {
   const offset = Math.max(0, Math.floor(params.offset ?? 0))
   const requestedLimit = params.limit !== undefined ? Math.max(1, Math.floor(params.limit)) : allLines.length
   const selected = allLines.slice(offset, offset + requestedLimit).join("\n")
+  if (maxSizeSetting !== undefined && new TextEncoder().encode(selected).byteLength > maxSizeSetting) {
+    return {
+      ok: false,
+      result: failureToActionResult({ reason: "invalid_param", message: `selected file content exceeds CODING_TOOLS_MAX_FILE_SIZE_BYTES (${maxSizeSetting})` }, { path: resolved }),
+    }
+  }
 
   const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
   const endLine = offset + bounded.shownLines

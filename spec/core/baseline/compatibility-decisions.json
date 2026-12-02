@@ -158,11 +158,7 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-coding-tools/registry-entry.json",
             "sourceBlob": "d3fd26ff3a3fdffd22f03e5b04ed919451435144",
-            "sha256": "933820a1061490bad47dfb48c0c958839a8cc8197d13a7fdf84007652776c3df",
-            "sourceSha256": "c7d403152b74b24dffad5dbb2aee231757c479dad168831a17103c373ca16807",
-            "retiredConfigKeys": [
-              "CODING_TOOLS_SHELL_TIMEOUT_MS"
-            ],
+            "sha256": "c7d403152b74b24dffad5dbb2aee231757c479dad168831a17103c373ca16807",
             "kind": "plugin"
           },
           {
@@ -170,10 +166,9 @@
             "sourceCommit": "72fed7e4069ecd35d61d886ab6eec5c02c137517",
             "sourcePath": "plugins/plugin-computeruse/registry-entry.json",
             "sourceBlob": "db0909adccfd1a6e1ff12297e0931cdecb87b714",
-            "sha256": "c72bc539d30cec45181d505d23c148d7323c3e9f280477e90316c7c6061400e1",
+            "sha256": "85115e9a706105270853279d8a75df6d17edf08540acc977f396aaf9e9111b52",
             "sourceSha256": "38409af1fa361b5e8cd7eb56b0a0e39128aaf19f5fb6cd7b9f49dde7129e68b3",
             "retiredConfigKeys": [
-              "COMPUTER_USE_SCREENSHOT_AFTER_ACTION",
               "COMPUTER_USE_ACTION_TIMEOUT_MS",
               "COMPUTER_USE_BROWSER_HEADLESS"
             ],

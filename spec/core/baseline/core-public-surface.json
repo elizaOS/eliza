@@ -81731,9 +81731,9 @@
     },
     {
       "path": "packages/core/src/catalog/generated.json",
-      "bytes": 124953,
-      "lines": 4415,
-      "sha256": "620f7dbcb44ec82019fd6c3dd63e8e53d005666cfb2fa5a6fa8a612d856981ee",
+      "bytes": 125628,
+      "lines": 4435,
+      "sha256": "7c2c97b8236449d186c7ec59c1e7cc69a8246dbbb79a407103f0460938e03725",
       "category": "source"
     },
     {
@@ -222121,9 +222121,9 @@
             },
             {
               "path": "packages/core/src/catalog/generated.json",
-              "sha256": "620f7dbcb44ec82019fd6c3dd63e8e53d005666cfb2fa5a6fa8a612d856981ee",
-              "bytes": 124953,
-              "lines": 4415
+              "sha256": "7c2c97b8236449d186c7ec59c1e7cc69a8246dbbb79a407103f0460938e03725",
+              "bytes": 125628,
+              "lines": 4435
             },
             {
               "path": "packages/core/src/catalog/provider-plugin-map.json",

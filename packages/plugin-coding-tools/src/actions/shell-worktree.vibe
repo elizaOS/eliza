@@ -24,6 +24,7 @@ import {
   failureToActionResult,
   readBoolParam,
   readNumberParam,
+  readPositiveIntSetting,
   readStringParam,
   readStringSetting,
   successActionResult,
@@ -110,9 +111,18 @@ function normalizeShellSubaction(raw: string | undefined): ShellSubaction | unde
   }
 }
 
-function resolveShellTimeout(requested: number | undefined): number {
-  const value = requested === undefined ? DEFAULT_TIMEOUT_MS : Math.floor(requested)
-  return Math.min(Math.max(value, TIMEOUT_MIN_MS), TIMEOUT_MAX_MS)
+function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefined): { readonly ok: true; readonly ms: number } | { readonly ok: false; readonly message: string } {
+  const configuredRaw = runtime.getSetting("CODING_TOOLS_SHELL_TIMEOUT_MS")
+  let fallback = DEFAULT_TIMEOUT_MS
+  if (configuredRaw !== undefined && configuredRaw !== null && configuredRaw !== "") {
+    const parsed = readPositiveIntSetting(runtime, "CODING_TOOLS_SHELL_TIMEOUT_MS")
+    if (parsed === undefined || parsed < TIMEOUT_MIN_MS || parsed > TIMEOUT_MAX_MS) {
+      return { ok: false, message: `CODING_TOOLS_SHELL_TIMEOUT_MS must be an integer in [${TIMEOUT_MIN_MS}, ${TIMEOUT_MAX_MS}]` }
+    }
+    fallback = parsed
+  }
+  const value = requested === undefined ? fallback : Math.floor(requested)
+  return { ok: true, ms: Math.min(Math.max(value, TIMEOUT_MIN_MS), TIMEOUT_MAX_MS) }
 }
 
 function conversationIdOf(message: Memory): string | undefined {
@@ -441,10 +451,11 @@ export const shellAction: Action = {
       return successActionResult(`Started background session ${snap.handle}`, { ...summary, snapshot: snap }, summary)
     }
 
-    const timeoutMs = resolveShellTimeout(readNumberParam(options, "timeout"))
+    const timeoutRes = resolveShellTimeout(runtime, readNumberParam(options, "timeout"))
+    if (!timeoutRes.ok) return failureToActionResult({ reason: "invalid_param", message: timeoutRes.message })
 
     const deltaObs = await beginLocalWorkspaceDeltaObservation(cwd)
-    const proc = await runShellProcessNode(command, { cwd, timeoutMs })
+    const proc = await runShellProcessNode(command, { cwd, timeoutMs: timeoutRes.ms })
     const delta = await finishLocalWorkspaceDeltaObservation(deltaObs)
 
     const redactedCmd = redactShellText(runtime, command)
@@ -508,7 +519,7 @@ export const shellAction: Action = {
     if (proc.timedOut) {
       return {
         ...(verification ? { verification } : {}),
-        ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutMs}ms` }, fullData, promptData),
+        ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutRes.ms}ms` }, fullData, promptData),
       }
     }
     if (proc.exitCode !== 0) {
