@@ -7,7 +7,7 @@ import { alertAt, clockHandoffProposed, newReminderStated, phoneReminderProposed
 import { localDueGrounded, phoneZoneGrounded, reminderShownZone } from "../gen/assistant__timezone.effect.vibe"
 import { clockCapability, clockHandoffDispatch, clockRepeatCapability, describeClockHandoff, normalizeClockTimeZone } from "./clock.vibe"
 import { ownerRemindersAction } from "./reminders.vibe"
-import { recordTimeText, wallText, zonedInstant } from "./time.vibe"
+import { recordTimeText, wallText, wallTimeRepeats, zonedInstant } from "./time.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
 type ReminderTarget = Op<"reminder_read_selected">["target"]
@@ -193,9 +193,6 @@ function phoneZoneOf(turn: DeviceTurn): string | undefined {
   return observed === undefined || observed.sensitive ? undefined : normalizeClockTimeZone(observed.timeZone)
 }
 
-const wallRepeats = (instant: number, zone: string) =>
-  [1_800_000, 3_600_000].some((shift) => wallText(instant - shift, zone) === wallText(instant, zone) || wallText(instant + shift, zone) === wallText(instant, zone))
-
 type Due = { readonly dueAt: number; readonly recurrence: CreateSchedule["recurrence"]; readonly relative: boolean }
 
 function statedDue(turn: DeviceTurn, recurrence: CreateSchedule["recurrence"], proposedLead: number): Due | Grounding | undefined {
@@ -205,7 +202,7 @@ function statedDue(turn: DeviceTurn, recurrence: CreateSchedule["recurrence"], p
   if (stated.kind === "one" && stated.end === undefined && day !== undefined) {
     const date = `${day.year}-${pad(day.month)}-${pad(day.day)}`, time = `${pad(stated.start.hour)}:${pad(stated.start.minute)}`
     const instant = zone === undefined ? undefined : zonedInstant(date, time, zone)
-    if (!localDueGrounded(zone !== undefined, instant !== undefined, zone !== undefined && instant !== undefined && wallRepeats(instant, zone)) || zone === undefined || instant === undefined) {
+    if (!localDueGrounded(zone !== undefined, instant !== undefined, zone !== undefined && instant !== undefined && wallTimeRepeats(date, time, zone)) || zone === undefined || instant === undefined) {
       return zone === undefined ? noZone : skipped
     }
     const lead = reminderLead(false, proposedLead)

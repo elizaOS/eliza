@@ -34,6 +34,25 @@ module node {
   }
 
   /** @throws {never} */
+  export function wallTimeRepeats(date: string, time: string, zone: string): boolean {
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
+    const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)
+    if (day === null || clock === null) return false
+    const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]))
+    if (!matchesCalendarDay(wall, day[0])) return false
+    try {
+      const instants = new Set<number>()
+      for (let hours = -48; hours <= 48; hours += 1) {
+        const instant = wall - offsetAt(wall + hours * 3_600_000, zone)
+        if (instant + offsetAt(instant, zone) === wall) instants.add(instant)
+      }
+      return instants.size > 1
+    } catch {
+      return false
+    }
+  }
+
+  /** @throws {never} */
   export function dayStart(date: string, zone: string): number | undefined {
     const midnight = zonedInstant(date, "00:00", zone)
     if (midnight !== undefined) return midnight
@@ -118,4 +137,4 @@ export function minuteOf(text: string): number | undefined {
 
 export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
 
-export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, nextDate, offsetInstant, wallText, zonedInstant } from node
+export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, nextDate, offsetInstant, wallText, wallTimeRepeats, zonedInstant } from node
