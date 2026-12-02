@@ -348,6 +348,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
 
     try noticed(3)
     try promise(async () => {
+      // spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws": a notice names the members its message mentions
       assert.deepEqual(heard().map((notice) => [notice.title, notice.body]), [
         ["Bob Stone", "lunch?"],
         ["Bob Stone in #general", "@Ana Owner please review the deck with @Hidden, @Zoe Partner, @Nobody and @member"],
