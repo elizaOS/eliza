@@ -176,13 +176,14 @@ const incompleteClear = Schema.decodeUnknownOption(Schema.Struct({
 // spec/os/browser/tabHost/storage.md, "A clear deletes the saved session before the site data, and is reported cleared only when both are gone"
 effect function eraseNative(tabs: Browser): EraseResult!!BrowserTabHost {
   const host = try BrowserTabHost
+  const nativeTabs = Tabs.normal(tabs).map((tab) => ({ tab, id: hostedTabId(host, tab) }))
   return effect {
     try hosted("clearBrowsingData", (plugin, session) => plugin.clearBrowsingData({ session }))
     return fullyCleared
   } catch (failure) => {
     const answered = Option.getOrUndefined(incompleteClear(failure.cause))
     if (answered === undefined || !answered.data.closed.every(validBrowserTabId)) return cannotConfirmClear
-    return { tag: "PartlyCleared", closed: Tabs.normal(tabs).filter((tab) => answered.data.closed.includes(hostedTabId(host, tab))),
+    return { tag: "PartlyCleared", closed: nativeTabs.filter(({ id }) => answered.data.closed.includes(id)).map(({ tab }) => tab),
       sessionDeleted: answered.data.sessionDeleted }
   }
 }
