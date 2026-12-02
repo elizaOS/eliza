@@ -17,12 +17,14 @@ async function loadStatus() {
 
 async function getSnapshot() {
   const res = await ext.runtime.sendMessage({ type: "get_active_tab_context" });
-  return res?.snapshot ?? { url: "", title: "Active Tab", text: "" };
+  if (res?.ok === true && res.snapshot) return res.snapshot;
+  out.textContent = res?.error || "This page is unavailable to Eliza.";
 }
 
 document.getElementById("bsBtn").addEventListener("click", async () => {
   out.textContent = "Running on-device BS & fee check…";
   const snap = await getSnapshot();
+  if (!snap) return;
   const res = await ext.runtime.sendMessage({ type: "bs_check_page", ...snap });
   out.textContent = res?.answer || res?.error || "No response.";
 });
@@ -30,6 +32,7 @@ document.getElementById("bsBtn").addEventListener("click", async () => {
 document.getElementById("saveBtn").addEventListener("click", async () => {
   out.textContent = "Indexing page into local SQLite FTS5 graph…";
   const snap = await getSnapshot();
+  if (!snap) return;
   const res = await ext.runtime.sendMessage({ type: "capture_page", ...snap });
   out.textContent = res?.ok ? `Saved (${res.kind})\n${res.summary}` : (res?.reason || res?.error || "Save failed.");
   await loadStatus();
@@ -40,6 +43,7 @@ document.getElementById("askBtn").addEventListener("click", async () => {
   if (!q) return;
   out.textContent = "Thinking…";
   const snap = await getSnapshot();
+  if (!snap) return;
   const res = await ext.runtime.sendMessage({ type: "ask_page", question: q, ...snap });
   out.textContent = res?.answer || res?.error || "No answer.";
 });

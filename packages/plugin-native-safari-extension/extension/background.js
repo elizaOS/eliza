@@ -16,26 +16,21 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "get_active_tab_context") {
-      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
-      const active = tabs?.[0];
-      if (!active?.id) {
-        sendResponse({ ok: false, error: "No active tab" });
-        return;
-      }
       try {
-        const snapshot = await ext.tabs.sendMessage(active.id, { type: "extract_dom_snapshot" });
-        sendResponse({ ok: true, snapshot });
+        const [active] = await ext.tabs.query({ active: true, currentWindow: true });
+        if (active?.id === undefined || !active.url) {
+          sendResponse({ ok: false, error: "No active tab" });
+          return;
+        }
+        const snapshot = await ext.tabs.sendMessage(active.id, { type: "extract_dom_snapshot", url: active.url });
+        const [current] = await ext.tabs.query({ active: true, currentWindow: true });
+        if (snapshot?.url === active.url && current?.id === active.id && current.url === active.url) {
+          sendResponse({ ok: true, snapshot });
+          return;
+        }
       } catch {
-        sendResponse({
-          ok: true,
-          snapshot: {
-            url: active.url ?? "",
-            title: active.title ?? "",
-            text: active.title ?? "",
-            selection: ""
-          }
-        });
       }
+      sendResponse({ ok: false, error: "This page is unavailable to Eliza." });
       return;
     }
 

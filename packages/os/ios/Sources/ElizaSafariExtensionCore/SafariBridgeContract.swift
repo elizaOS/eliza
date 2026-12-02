@@ -84,6 +84,10 @@ public struct SafariActionRequest: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+enum SafariCapturePurpose: String {
+    case passive, manual
+}
+
 public struct SafariAllowlistPolicy: Codable, Equatable, Sendable {
     public var passiveCaptureEnabled: Bool
     public var overlayPillEnabled: Bool
@@ -134,12 +138,20 @@ public struct SafariAllowlistPolicy: Codable, Equatable, Sendable {
         return allowedDomains.contains { clean == $0 || clean.hasSuffix(".\($0)") }
     }
 
-    func passiveCaptureRefusal(_ host: String) -> String? {
-        if !passiveCaptureEnabled {
-            return "Passive capture is turned off"
+    func captureRefusal(_ host: String, purpose: SafariCapturePurpose) -> String? {
+        if normalizedDomain(host).isEmpty {
+            return "Missing page domain"
         }
-        if host.isEmpty || !isAllowed(host) {
-            return "Domain is not on the passive capture allowlist"
+        if isBlocked(host) {
+            return "Domain is on privacy blocklist"
+        }
+        if purpose == .passive {
+            if !passiveCaptureEnabled {
+                return "Passive capture is turned off"
+            }
+            if !isAllowed(host) {
+                return "Domain is not on the passive capture allowlist"
+            }
         }
         return nil
     }

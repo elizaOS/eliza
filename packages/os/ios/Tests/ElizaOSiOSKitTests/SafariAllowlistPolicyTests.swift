@@ -49,19 +49,23 @@ final class SafariAllowlistPolicyTests: XCTestCase {
         XCTAssertFalse(policy.isAllowed("accounts.google.com"))
     }
 
-    func testPassiveCaptureRequiresEnabledAndAllowedCurrentDomain() {
+    func testPageCaptureUsesCurrentDomainAndPurpose() {
         var policy = SafariAllowlistPolicy(
             allowedDomains: ["allowed.test", "blocked.test"],
             blockedDomains: ["blocked.test"]
         )
 
-        XCTAssertNil(policy.passiveCaptureRefusal("sub.allowed.test"))
-        XCTAssertNotNil(policy.passiveCaptureRefusal("blocked.test"))
-        XCTAssertNotNil(policy.passiveCaptureRefusal("unknown.test"))
-        XCTAssertNotNil(policy.passiveCaptureRefusal(""))
+        XCTAssertNil(policy.captureRefusal("sub.allowed.test", purpose: .passive))
+        XCTAssertNotNil(policy.captureRefusal("blocked.test", purpose: .passive))
+        XCTAssertNotNil(policy.captureRefusal("unknown.test", purpose: .passive))
+        XCTAssertNotNil(policy.captureRefusal("", purpose: .passive))
 
         policy.passiveCaptureEnabled = false
-        XCTAssertNotNil(policy.passiveCaptureRefusal("sub.allowed.test"))
+        XCTAssertNotNil(policy.captureRefusal("sub.allowed.test", purpose: .passive))
+        XCTAssertNil(policy.captureRefusal("sub.allowed.test", purpose: .manual))
+        XCTAssertNil(policy.captureRefusal("unknown.test", purpose: .manual))
+        XCTAssertNotNil(policy.captureRefusal("blocked.test", purpose: .manual))
+        XCTAssertNotNil(policy.captureRefusal("", purpose: .manual))
     }
 
     func testApprovedActionRunsOnlyOnItsTargetDomainOrSubdomain() {

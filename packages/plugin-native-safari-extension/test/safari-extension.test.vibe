@@ -20,9 +20,19 @@ module node {
 
   const url = "https://page.test/document"
   const domain = "page.test"
-  const status = (allowed: boolean, forDomain = domain) => ({ ok: true, overlayPillEnabled: false, passiveCapture: { domain: forDomain, allowed } })
+  const status = (allowed: boolean, forDomain = domain) => ({ ok: true, overlayPillEnabled: false, pageCapture: { domain: forDomain, purpose: "passive", allowed } })
 
-  async function runCapture(source: string, reply: unknown, afterCheck?: "location" | "pagehide") {
+  type ManualControl = "bsBtn" | "saveBtn" | "popup"
+  type PopupScripts = { readonly background: string; readonly popup: string }
+
+  async function runCapture(
+    source: string,
+    reply: unknown,
+    afterCheck?: "location" | "pagehide" | "tab",
+    manual?: ManualControl,
+    popupScripts?: PopupScripts,
+    unavailable = false,
+  ) {
     const location = { href: url, hostname: domain }
     const finished = Promise.withResolvers<void>()
     const messages: string[] = []
@@ -30,16 +40,28 @@ module node {
     let bodyReads = 0
     let selectionReads = 0
     let onHide: (() => void) | undefined
-    const button = { addEventListener() {} }
+    type Message = { readonly type: string; readonly url?: string }
+    type Listener = (message: Message, sender: object, reply: (value: unknown) => void) => true | undefined
+    const dispatch = (listener: Listener | undefined, message: Message) => {
+      const response = Promise.withResolvers<unknown>()
+      if (listener?.(message, {}, response.resolve) !== true) response.resolve(undefined)
+      return response.promise
+    }
+    const handlers = new Map<string, () => unknown>()
+    let contentListener: Listener | undefined
+    let titleReads = 0
+    let checkingManual = false
     runInNewContext(source, {
-      browser: { runtime: { onMessage: { addListener() {} }, async sendMessage(message: { readonly type: string; readonly url?: string }) {
+      browser: { runtime: { onMessage: { addListener(listener: Listener) { contentListener = listener } }, async sendMessage(message: Message) {
         if (message.type === "get_status") {
+          if (manual && !checkingManual) return { ...status(false), overlayPillEnabled: true }
           requested = message
           if (afterCheck === "location") location.href = "https://page.test/different-document"
           if (afterCheck === "pagehide") onHide?.()
+          if (reply instanceof Error) throw reply
           return reply
         }
-        if (message.type === "capture_page" && message.url !== undefined) messages.push(message.url)
+        if ((message.type === "capture_page" || message.type === "bs_check_page") && message.url !== undefined) messages.push(message.url)
         if (message.type === "get_pending_actions") finished.resolve()
         return { ok: true, actions: [] }
       } } },
@@ -52,12 +74,50 @@ module node {
       document: {
         title: "Synthetic page",
         get body() { bodyReads++; return { innerText: "Synthetic page body" } },
-        createElement: () => ({ style: {}, attachShadow: () => ({ getElementById: () => button }) }),
+        createElement: () => ({ style: {}, attachShadow: () => ({
+          getElementById: (id: string) => ({ addEventListener(_event: string, handler: () => unknown) { handlers.set(id, handler) } }),
+        }) }),
         documentElement: { appendChild() {} },
       },
     })
     await finished.promise
-    return { bodyReads, selectionReads, messages, requested }
+    checkingManual = true
+    let context: unknown
+    if (manual === "popup" && popupScripts !== undefined) {
+      let listener: Listener | undefined
+      let queries = 0
+      runInNewContext(popupScripts.background, {
+        browser: {
+          runtime: { onMessage: { addListener(value: Listener) { listener = value } } },
+          tabs: {
+            async query() {
+              const id = ++queries > 1 && afterCheck === "tab" ? 2 : 1
+              return [{ id, url: location.href, get title() { titleReads++; return "Synthetic tab title" } }]
+            },
+            async sendMessage(_id: number, message: Message) {
+              if (unavailable) throw new Error("Content script unavailable")
+              return dispatch(contentListener, message)
+            },
+          },
+        },
+      })
+      handlers.clear()
+      runInNewContext(popupScripts.popup, {
+        browser: { runtime: { async sendMessage(message: Message) {
+          if (message.type === "get_active_tab_context") {
+            context = await dispatch(listener, message)
+            return context
+          }
+          if (message.type === "bs_check_page") messages.push(message.url ?? "")
+          return { ok: true }
+        } } },
+        document: { getElementById: (id: string) => ({ addEventListener(_event: string, handler: () => unknown) { handlers.set(id, handler) } }) },
+      })
+      await handlers.get("bsBtn")?.()
+    } else if (manual) {
+      await handlers.get(manual)?.()
+    }
+    return { bodyReads, selectionReads, messages, requested, context, titleReads }
   }
 
   export async function passiveReads(testUrl: string) {
@@ -75,8 +135,33 @@ module node {
     ])
     return observations.map(({ bodyReads, selectionReads, messages, requested }) => [bodyReads, selectionReads, messages, JSON.stringify(requested)])
   }
+
+  export async function explicitReads(testUrl: string) {
+    const source = readFileSync(new URL("../extension/content.js", testUrl), "utf8")
+    const popupScripts = {
+      background: readFileSync(new URL("../extension/background.js", testUrl), "utf8"),
+      popup: readFileSync(new URL("../extension/popup.js", testUrl), "utf8"),
+    }
+    const permission = (allowed: boolean) => ({ ok: true, pageCapture: { domain, purpose: "manual", allowed } })
+    const observations = await Promise.all([
+      runCapture(source, permission(false), undefined, "bsBtn"),
+      runCapture(source, undefined, undefined, "saveBtn"),
+      runCapture(source, new Error("Native permission unavailable"), undefined, "saveBtn"),
+      runCapture(source, permission(true), "location", "saveBtn"),
+      runCapture(source, permission(false), undefined, "popup", popupScripts),
+      runCapture(source, permission(true), undefined, "popup", popupScripts, true),
+      runCapture(source, permission(true), undefined, "bsBtn"),
+      runCapture(source, permission(true), undefined, "saveBtn"),
+      runCapture(source, permission(true), "tab", "popup", popupScripts),
+      runCapture(source, permission(true), undefined, "popup", popupScripts),
+    ])
+    return observations.map(({ bodyReads, selectionReads, messages, context, titleReads }) => [
+      bodyReads, selectionReads, messages.length, titleReads,
+      typeof context === "object" && context !== null && "snapshot" in context,
+    ])
+  }
 }
-import { passiveReads } from node
+import { explicitReads, passiveReads } from node
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
@@ -146,7 +231,14 @@ function createFakeSafariPort(overrides: Partial<SafariExtensionStatus> = {}) {
 }
 
 it.effect('Privacy-blocked domains are never captured or allowed even when also allowlisted (spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
-  const requested = JSON.stringify({ type: "get_status", passivePageDomain: "page.test" })
+  try equal(try tryPromise(() => explicitReads(import.meta.url)), [
+    ...Array.from({ length: 6 }, () => [0, 0, 0, 0, false]),
+    [1, 1, 1, 0, false],
+    [1, 1, 1, 0, false],
+    [1, 1, 0, 0, false],
+    [1, 1, 1, 0, true],
+  ])
+  const requested = JSON.stringify({ type: "get_status", pageCapture: { domain: "page.test", purpose: "passive" } })
   const withheld = [0, 0, [], requested]
   try equal(try tryPromise(() => passiveReads(import.meta.url)), [...Array.from({ length: 8 }, () => withheld), [1, 1, ["https://page.test/document"], requested]])
   const policy = {
