@@ -437,7 +437,7 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
   }))
 })
 
-it.effect("An invalid written due time leaves reminders and their scheduled tasks untouched (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+it.effect("An invalid due time, written or numeric, leaves reminders and their scheduled tasks untouched (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
   const dir = scratch()
   const scheduled = scheduler()
   const phone = phoneOver(dir, scheduled.port)
