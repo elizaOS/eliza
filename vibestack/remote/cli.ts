@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentDigest, agentFiles } from "./agent.ts";
 import { BOAT_TYPES, boatPlan, findKey, jsonValues, type BoatPlan } from "./boat.ts";
-import { acquireBox, note, projectLayers, runLocal, runRemote, saveTemplateOnce } from "./client.ts";
+import { acquireBox, attachJob, boxJobs, cancelJob, note, projectLayers, runLocal, runRemote, saveTemplateOnce } from "./client.ts";
 import {
   cacheDir, EXIT_UNAVAILABLE, findWorktree, loadMachine, readMarker, readState, saveMachine, writeMarker,
   type BoatType, type MachineConfig, type ProviderConfig, type RepoMarker, type Worktree,
@@ -40,6 +40,11 @@ its box; files the command writes come back; ports are forwarded to localhost.
   stats [--write]           peak memory per command; --write records limits in vibestack.json
   doctor                    check the client, shims, provider and box end to end
   shell                     open a shell in this worktree on its box
+  runs                      this worktree's runs on its box: live ones and finished ones not yet collected
+  attach [run] [--tail N]   follow a run to its end, files and exit code included (default: the newest
+                            live one); --tail N starts from its last N output lines
+  cancel [run]              stop a run on the box (default: the newest live one); naming a finished one drops it
+                            (in an enabled repository also \`vsr runs\`, \`vsr attach\` and \`vsr cancel\`)
   template                  boat: save this worktree's warmed sandbox as the repository's template
   stop | destroy            boat: stop or delete this worktree's sandbox
   gc [--yes]                boat: delete sandboxes whose local worktree is gone; --yes also
@@ -83,10 +88,11 @@ async function exec(tool: Tool, args: string[], cwd: string): Promise<number> {
   const worktree = findWorktree(cwd);
   const off = /^(?:off|0|false|no)$/.test(process.env.VIBESTACK_REMOTE ?? "") || Boolean(process.env.VIBESTACK_REMOTE_SIDE);
   const local = () => (tool === "vsr" ? runLocal(args, cwd) : runLocal([tool === "pnpx" ? "pnpx" : tool, ...args], cwd));
-  if (!worktree || off || !readMarker(worktree)) return local();
+  if (!worktree || !readMarker(worktree)) return local();
   const layers = projectLayers(worktree);
   const decision = route(tool, args, (script) => requirementsFor(layers, script));
-  if (decision.where === "local") return local();
+  if (decision.where === "runner") return main([decision.command, ...decision.args], cwd);
+  if (off || decision.where === "local") return local();
   return runRemote({ argv: decision.argv, script: decision.script, worktree, cwd, env: process.env });
 }
 
@@ -482,6 +488,48 @@ async function gc(args: string[]): Promise<number> {
   return failed ? 1 : 0;
 }
 
+// ------------------------------------------------------------- runs
+
+const age = (since: number) => {
+  const minutes = Math.max(0, Math.round((Date.now() - since) / 60_000));
+  return minutes < 120 ? `${minutes}m` : `${Math.round(minutes / 60)}h`;
+};
+
+async function runs(cwd: string): Promise<number> {
+  const jobs = await boxJobs(requireWorktree(cwd));
+  if (!jobs.length) { console.log("no runs on the box for this worktree"); return 0; }
+  console.log(`${"run".padEnd(22)} ${"age".padStart(5)}  ${"state".padEnd(12)} command`);
+  for (const job of jobs) {
+    const state = job.phase === "finished" ? `exit ${job.exitCode ?? "?"}` : job.phase;
+    console.log(`${job.runId.padEnd(22)} ${age(job.startedAt).padStart(5)}  ${state.padEnd(12)} ${job.argv.join(" ")}`);
+  }
+  return 0;
+}
+
+/** The run `id` names, else the newest live run, else (to follow one, never to drop one) the newest finished run. */
+async function pickJob(worktree: Worktree, id: string | undefined, orFinished: boolean) {
+  const jobs = await boxJobs(worktree);
+  const job = id ? jobs.find((candidate) => candidate.runId === id) : jobs.findLast((candidate) => candidate.phase !== "finished") ?? (orFinished ? jobs.at(-1) : undefined);
+  if (job) return job;
+  if (id) throw new Error(`the box has no run ${id} for this worktree; \`vibestack-remote runs\` lists them`);
+  throw new Error(jobs.length ? "no run of this worktree is live; `vibestack-remote cancel <run>` drops a finished one" : "the box has no runs for this worktree");
+}
+
+async function attach(args: string[], cwd: string): Promise<number> {
+  const worktree = requireWorktree(cwd);
+  const tail = option(args, "--tail");
+  if (tail !== undefined && !/^\d+$/.test(tail)) throw new Error("--tail takes a number of lines");
+  return attachJob(worktree, await pickJob(worktree, args[0], true), tail === undefined ? undefined : Number(tail));
+}
+
+async function cancel(args: string[], cwd: string): Promise<number> {
+  const worktree = requireWorktree(cwd);
+  const job = await pickJob(worktree, args[0], false);
+  const stopped = await cancelJob(worktree, job.runId);
+  console.log(stopped ? `${job.phase === "finished" ? "dropped" : "stopping"} ${job.runId} (${job.argv.join(" ")})` : `${job.runId} had already ended`);
+  return 0;
+}
+
 // ------------------------------------------------------------- main
 
 export async function main(argv: readonly string[], cwd = process.cwd()): Promise<number> {
@@ -503,6 +551,9 @@ export async function main(argv: readonly string[], cwd = process.cwd()): Promis
       case "stats": return await stats(args, cwd);
       case "doctor": return await doctor(cwd);
       case "shell": return await shell(cwd);
+      case "runs": return await runs(cwd);
+      case "attach": return await attach(args, cwd);
+      case "cancel": return await cancel(args, cwd);
       case "stop": case "destroy": case "template": return await boatAction(command, cwd, args);
       case "gc": return await gc(args);
       case undefined: case "help": case "--help": case "-h": console.log(USAGE); return 0;

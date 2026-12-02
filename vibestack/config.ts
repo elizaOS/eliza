@@ -162,6 +162,20 @@ function statStamp(file: string): string {
   return s ? `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : "";
 }
 
+/** The project's configuration as written, in vibestack.json or else under "vibestack" in package.json, before defaults. */
+function readProjectConfig(root: string): { pkgRecord: Record<string, unknown>; rawConfig: VibestackConfig; configSource: string } {
+  const configFile = path.join(root, "vibestack.json");
+  const packageFile = path.join(root, "package.json");
+  const pkg = fs.existsSync(packageFile) ? readJsonFile(packageFile) : undefined;
+  const pkgRecord = isRecord(pkg) ? pkg : {};
+  if (fs.existsSync(configFile)) return { pkgRecord, rawConfig: parseRawConfig(readJsonFile(configFile), "vibestack.json"), configSource: "vibestack.json" };
+  const configSource = "package.json#vibestack";
+  return { pkgRecord, rawConfig: pkgRecord.vibestack === undefined ? {} : parseRawConfig(pkgRecord.vibestack, configSource), configSource };
+}
+
+/** Whether the project chose `signOff` itself, rather than taking the default. */
+export const choosesSignOff = (root: string): boolean => readProjectConfig(path.resolve(root)).rawConfig.signOff !== undefined;
+
 export function loadConfig(root: string): ResolvedVibestackConfig {
   const resolvedRoot = path.resolve(root);
   const configFile = path.join(resolvedRoot, "vibestack.json");
@@ -170,17 +184,7 @@ export function loadConfig(root: string): ResolvedVibestackConfig {
   const cached = configCache.get(resolvedRoot);
   if (cached && cached.stamp === stamp) return cached.config;
 
-  const pkg = fs.existsSync(packageFile) ? readJsonFile(packageFile) : undefined;
-  const pkgRecord = isRecord(pkg) ? pkg : {};
-
-  let rawConfig: VibestackConfig = {};
-  let configSource = "package.json#vibestack";
-  if (fs.existsSync(configFile)) {
-    configSource = "vibestack.json";
-    rawConfig = parseRawConfig(readJsonFile(configFile), configSource);
-  } else if (pkgRecord.vibestack !== undefined) {
-    rawConfig = parseRawConfig(pkgRecord.vibestack, configSource);
-  }
+  const { pkgRecord, rawConfig, configSource } = readProjectConfig(resolvedRoot);
 
   const pkgOwners = pkgRecord.specOwners !== undefined
     ? parseOwnersRecord(pkgRecord.specOwners, "specOwners", "package.json")

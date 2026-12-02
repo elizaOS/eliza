@@ -58,7 +58,7 @@ if (import.meta.main) describe("the standalone examples", { concurrency: Math.mi
     for (const item of completed) if (current.get(item.name) === item.key) store(item.memory, item.receipt, true);
   });
   for (const name of fs.readdirSync(path.join(project, EXAMPLES)).sort())
-    test(`the ${name} example installs from its own lock file and passes its check, its page explored where it has one`, async (context) => {
+    test(`the ${name} example installs from its own lock file and passes its check with --frozen against its committed spec/lock.json, its page explored where it has one`, async (context) => {
       const example = path.join(project, EXAMPLES, name);
       const memory = { root: example, fresh: false, used: new Set<string>() };
       const key = keys?.get(name);
@@ -70,7 +70,7 @@ if (import.meta.main) describe("the standalone examples", { concurrency: Math.mi
       const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
       const installed = await exec(pnpm, ["install", "--frozen-lockfile", "--ignore-workspace"], example);
       assert.equal(installed.status, 0, installed.stdout + installed.stderr);
-      const checked = await exec(pnpm, ["check"], example);
+      const checked = await exec(pnpm, ["check", "--frozen"], example);
       assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`.trim().split("\n").slice(-80).join("\n"));
       if (receipt && key) completed.push({ name, key, memory, receipt });
     });

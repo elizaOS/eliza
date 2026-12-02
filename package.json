@@ -233,6 +233,7 @@
     "./chromium": "./vibestack/chromium.ts",
     "./config": "./vibestack/config.ts",
     "./vite": "./vibestack/vite.ts",
+    "./machine": "./vibestack/machine.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -251,6 +252,7 @@
       "./chromium": "./dist/chromium.js",
       "./config": "./dist/config.js",
       "./vite": "./dist/vite.js",
+      "./machine": "./dist/machine.js",
       "./package.json": "./package.json"
     }
   }

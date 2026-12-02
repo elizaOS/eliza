@@ -3,6 +3,7 @@
 // serves the page (./page/, as ../vite.config.ts builds it). What it reads of a project is ./project.ts.
 // README, "Studio".
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
+import * as HttpClient from "effect/http/HttpClient"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import { ChildProcess } from "effect/process"
@@ -12,7 +13,7 @@ import type { Event, Session } from "../gen/index.ts"
 import { promptFor } from "./doc.ts"
 import {
   PUBLIC, checkCommand, closePreview, createServer, finder, graphOfDraft, interactive, manifestFile, opener, ownedFiles, buildPage, appScript, servedAt, buildable, buildCommand, componentsOf,
-  planPublish, projectName, readTree, readManifest, servingFile, simulateModule, skillPath, specCommand, specStamp, stateFile, studioPreview, studioRoot, signsOff, verdictOf, writeServingFile, type Check, type JobView, type ProjectTree, type Publish, type Snapshot,
+  planPublish, projectName, readTree, readManifest, servingFile, simulateModule, skillPath, specCommand, specDirOf, specStamp, stateFile, studioPreview, studioRoot, signsOff, verdictOf, writeServingFile, type Check, type JobView, type ProjectTree, type Publish, type Snapshot,
 } from "./project.ts"
 import {
   PROTO_NOTES_MAX_BYTES, PrototypeError, listPrototypes, mutateProtoNotes, prototypeStamps, resolvePrototypeAsset,
@@ -253,8 +254,9 @@ effect function restoreOwnedFiles(files: FileSystem.FileSystem, path: Path.Path,
 effect function watchSpecsDir(root: string, isStale: () => boolean, onChange: () => void!unknown) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
-  if (!(try files.exists(path.join(root, "spec")))) return
-  const reported = Stream.retry(files.watch(path.join(root, "spec"), { recursive: true }), Schedule.spaced("1 second"))
+  const specTree = path.join(root, specDirOf(root))
+  if (!(try files.exists(specTree))) return
+  const reported = Stream.retry(files.watch(specTree, { recursive: true }), Schedule.spaced("1 second"))
   const restamped = Stream.filter(Stream.tick("5 seconds"), isStale)
   return Stream.runForEach(Stream.debounce(Stream.merge(reported, restamped), "300 millis"), onChange) catch () => undefined
 }
@@ -634,10 +636,25 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
   return { url: `http://localhost:${at}` }
 }
 
+/** `.studio/serving.json` names no Studio of the project that answers. */
+error NotServing { cause: unknown }
+
+/** The address `.studio/serving.json` names, when the Studio there answers for `root`. */
+effect function servingAt(root: string) {
+  const files = try FileSystem.FileSystem
+  const http = try HttpClient.HttpClient
+  const recorded = try files.readFileString(servingFile(root))
+  const url: string = try Effect.try({ try: () => JSON.parse(recorded).url, catch: (cause) => new NotServing({ cause }) })
+  const api = try Effect.try({ try: () => Object.assign(new URL("/api/project?project=.", url), { hostname: "127.0.0.1" }).href, catch: (cause) => new NotServing({ cause }) })
+  const shown: any = try Effect.timeout(effect { return try (try http.get(api)).json }, "2 seconds")
+  return shown?.project?.root === root ? url : undefined
+}
+
 /**
  * `spec studio [<directory>] [--port <n>] [--open]`: the selected project's spec tree, open until the program is stopped,
  * its address in `.studio/serving.json` while it serves; opened in the browser from a terminal, or with `--open`
- * (`pnpm dev` under Turborepo).
+ * (`pnpm dev` under Turborepo). When that file names a Studio of the project that answers, its address is shown and
+ * opened, and no second one starts.
  */
 export effect function serve(cwd: string, argv: string[]) {
   const opens = argv.includes("--open") || interactive()
@@ -647,12 +664,12 @@ export effect function serve(cwd: string, argv: string[]) {
   if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536)) throw new Refused({ status: 400, message: `--port ${args[at + 1]}: not a port` })
   const dirArg = args.find((a, i) => a !== "--port" && (at < 0 || i !== at + 1)) ?? "."
   const root = studioRoot(cwd, dirArg)
-  const studio = try startStudio({ projects: [{ id: ".", name: projectName(root), root }], port })
-  const url = `${studio.url}/?project=.`
+  const running = servingAt(root) catch () => undefined
+  const url = running ?? `${(try startStudio({ projects: [{ id: ".", name: projectName(root), root }], port })).url}/?project=.`
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const serving = JSON.stringify({ url }) + "\n"
-  effect {
+  if (!running) effect {
     try files.makeDirectory(path.dirname(servingFile(root)), { recursive: true })
     writeServingFile(root, serving)
     try Scope.addFinalizer(try Scope.Scope, Effect.ignore(effect {
@@ -660,9 +677,10 @@ export effect function serve(cwd: string, argv: string[]) {
     }))
   } catch () => undefined
   try Console.log(`studio: ${url}`)
+  if (running) try Console.log("studio: already serving this project; no second Studio starts")
   if (opens) scoped(effect {
     const browser = try (try ChildProcessSpawner).spawn(ChildProcess.make(opener(), [url], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" }))
     try browser.unref
   }) catch () => undefined
-  return try Effect.never
+  if (!running) try Effect.never
 }

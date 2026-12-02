@@ -8,14 +8,15 @@ import os from "node:os";
 import path from "node:path";
 import { agentDigest, agentFiles, AGENT_ENTRY } from "./agent.ts";
 import {
-  cacheDir, digest, EXIT_UNAVAILABLE, ensureDir, loadMachine, normalizeOrigin, readMarker, readProject, readState, withLocalLock, writeState,
+  boxHomeFiles, cacheDir, digest, EXIT_UNAVAILABLE, ensureDir, loadMachine, normalizeOrigin, packRemote, readMarker, readProject, readState, withLocalLock, writeState,
   type MachineConfig, type Worktree,
 } from "./machine.ts";
-import { boxRequirements, requirementsFor, type RemoteProject, type Requirements } from "./project.ts";
+import type { JobListing } from "./job.ts";
+import { BOX_NODE, boxRequirements, requirementsFor, type RemoteProject, type Requirements } from "./project.ts";
 import { providerFor } from "./provider.ts";
 import { destination, gitSshCommand, repoUrl, shellQuote, sshControl, sshOptions, sshRun, type Box, type BoxWant, type Provider } from "./ssh.ts";
 import { applyDelta, git, snapshot, type Snapshot } from "./tree.ts";
-import { decodeFromBox, encode, LEASE_MS, lineReader, PING_MS, type FromBox, type RunRecord, type RunRequest, type ToBox } from "./wire.ts";
+import { decodeFromBox, encode, isJobKey, lineReader, PING_MS, type FromBox, type JobKey, type JobPhase, type Link, type RunRecord, type RunRequest, type ToBox } from "./wire.ts";
 
 export interface Invocation {
   readonly argv: readonly string[];
@@ -26,7 +27,6 @@ export interface Invocation {
 }
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-const NODE_VERSION = Number(process.versions.node.split(".")[0]) >= 26 ? process.version : "v26.13.0";
 const dim = (text: string) => (process.stderr.isTTY ? `\u001b[2m${text}\u001b[0m` : text);
 export const note = (text: string): void => { process.stderr.write(dim(`[remote] ${text}`) + "\n"); };
 /** VIBESTACK_REMOTE_DEBUG=1 traces frames and phases with milliseconds since start. */
@@ -60,32 +60,33 @@ interface BoxInstall { agent: string; homeFiles: string }
 
 /** Bootstrap the box (once) and upload this agent and the machine's home files. */
 async function installAgent(box: Box, machine: MachineConfig, force: boolean, files = agentFiles(), agent = agentDigest(files)) {
-  const homeFiles = machine.homeFiles.filter((file) => fs.existsSync(path.join(os.homedir(), file)));
-  const homeDigest = digest(homeFiles.map((file) => file + fs.readFileSync(path.join(os.homedir(), file), "utf8")).join("\0"));
+  const homeFiles = boxHomeFiles(machine);
+  const homeDigest = digest(homeFiles.map(([file, bytes]) => file + bytes.toString("utf8")).join("\0"));
   const known = readState<BoxInstall>("box", digest(box.name));
   if (!force && known?.agent === agent && known.homeFiles === homeDigest) return;
   note(`preparing box ${box.name}`);
   const bootstrap = fs.readFileSync(files.find((file) => path.basename(file) === "bootstrap.sh")!);
-  const boot = await sshRun(box.ssh, shellQuote(["bash", "-s", "--", NODE_VERSION, os.homedir()]), { input: bootstrap });
+  const boot = await sshRun(box.ssh, shellQuote(["bash", "-s", "--", `v${BOX_NODE}`, os.homedir()]), { input: bootstrap });
   if (boot.code !== 0) throw new Error(`box bootstrap failed: ${boot.stderr.trim().split("\n").slice(-3).join(" ")}`);
   const tar = await tarFiles(files.map((file) => [file, path.basename(file)]));
   const target = `.vibestack/agent/${agent}`;
   const upload = await sshRun(box.ssh, `mkdir -p ${target} && tar -x -C ${target}`, { input: tar });
   if (upload.code !== 0) throw new Error(`agent upload failed: ${upload.stderr.trim()}`);
   if (homeFiles.length) {
-    const home = await tarFiles(homeFiles.map((file) => [path.join(os.homedir(), file), file]));
+    const home = await tarFiles(homeFiles.map(([file, bytes]) => [bytes, file]));
     const copied = await sshRun(box.ssh, "umask 077 && tar -x -C ~", { input: home });
     if (copied.code !== 0) throw new Error(`copying home files failed: ${copied.stderr.trim()}`);
   }
   writeState("box", digest(box.name), { agent, homeFiles: homeDigest } satisfies BoxInstall);
 }
 
-/** A tar stream of [source, name-in-archive] pairs, built with the system tar. */
-function tarFiles(entries: readonly (readonly [string, string])[]): Promise<Buffer> {
+/** A tar stream of [source file or contents, name-in-archive] pairs, built with the system tar. */
+function tarFiles(entries: readonly (readonly [string | Buffer, string])[]): Promise<Buffer> {
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-"));
   for (const [source, name] of entries) {
     fs.mkdirSync(path.dirname(path.join(staging, name)), { recursive: true });
-    fs.copyFileSync(source, path.join(staging, name));
+    if (typeof source === "string") fs.copyFileSync(source, path.join(staging, name));
+    else fs.writeFileSync(path.join(staging, name), source, { mode: 0o600 });
   }
   return new Promise((resolve, reject) => {
     execFile("tar", ["-c", "-C", staging, "--no-xattrs", "."], { encoding: "buffer", maxBuffer: 1 << 28, env: { ...process.env, COPYFILE_DISABLE: "1" } }, (error, stdout) => {
@@ -161,21 +162,27 @@ class Forwards {
 // ------------------------------------------------------------- run
 
 /**
- * How a run ended. `unreachable`: no link ever reached the run, so the box
- * ran nothing for it. `lost`: the run may have started; never rerun it.
+ * How a run ended for this client. `unreachable`: no link ever reached the
+ * job, so the box ran nothing for it. `left`: this client left the job, which
+ * goes on or still waits for this worktree's files; the same command again
+ * picks it up. `gone`: the box no longer has the job.
  */
 type Attempt =
   /** `setUp`: the box ran setup for this run, so it is warm enough to save as a template. */
   | { kind: "done"; code: number; setUp?: boolean }
   | { kind: "no-agent" }
   | { kind: "unreachable"; detail: string }
-  | { kind: "lost"; detail: string };
+  | { kind: "left"; message: string }
+  | { kind: "gone"; why: Extract<Link, { t: "gone" }>["why"] };
 
 const gitEnv = (box: Box) => ({ GIT_SSH_COMMAND: gitSshCommand(box.ssh), GIT_TERMINAL_PROMPT: "0" });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Git errors no retry can cure: the box no longer holds what was asked for. */
 const PERMANENT = /couldn't find remote ref|not our ref|no such remote ref/i;
+
+/** How long a transfer is retried while the box answers; an outage does not count. */
+const TRANSFER_MS = 180_000;
 
 /** Retries a transfer through an outage, every 3 s, until `deadline()`; always at least twice. */
 async function retrying<T>(task: () => Promise<T>, deadline: () => number): Promise<T> {
@@ -255,15 +262,58 @@ async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Extrac
   }
 }
 
+/**
+ * Live sync for dev servers: hands `onSnapshot` the worktree's files again and
+ * again while `linked()`, through `queue`, until the returned function is
+ * called. Polling is the floor (fseventsd drops events on a loaded Mac);
+ * fs.watch only speeds it up.
+ */
+function liveSync(worktree: Worktree, include: readonly string[], linked: () => boolean, queue: (task: () => Promise<void>) => void, onSnapshot: (next: Snapshot) => Promise<void>): () => void {
+  let busy = false;
+  let interval = 2000;
+  let poller: NodeJS.Timeout | null = null;
+  let debounce: NodeJS.Timeout | null = null;
+  let watcher: fs.FSWatcher | null = null;
+  const tick = () => {
+    if (busy || !linked()) return;
+    busy = true;
+    queue(async () => {
+      const started = performance.now();
+      try {
+        await onSnapshot(await snapshot({ worktree: worktree.path, indexFile: indexFileOf(worktree) }, { include, maxFileBytes: MAX_FILE_BYTES }));
+      } finally {
+        interval = Math.max(2000, 3 * (performance.now() - started));
+        busy = false;
+      }
+    });
+  };
+  const schedule = () => { poller = setTimeout(() => { tick(); schedule(); }, interval); };
+  schedule();
+  try {
+    watcher = fs.watch(worktree.path, { recursive: true }, (_event, file) => {
+      if (/(?:^|\/)(?:\.git|node_modules|\.turbo|\.cache)(?:\/|$)/.test(String(file ?? ""))) return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => { debounce = null; tick(); }, 200);
+    });
+  } catch { /* polling alone */ }
+  return () => {
+    watcher?.close();
+    if (debounce) clearTimeout(debounce);
+    if (poller) clearTimeout(poller);
+  };
+}
+
 interface Session {
-  readonly inv: Invocation;
+  readonly worktree: Worktree;
   readonly agent: string;
   readonly box: Box;
   readonly needs: Requirements;
-  readonly snap: Snapshot;
-  /** The snapshot pushed before the run started, if that push succeeded. */
-  readonly early: Promise<{ box: Box; ref: string } | null>;
-  readonly token: string | null;
+  /** The command, for the lines this side prints. */
+  readonly argv: readonly string[];
+  /** A new run (which joins the job with its key if the box has one), or a job on the box to attach to. */
+  readonly target:
+    | { readonly start: RunRequest; readonly snap: Snapshot; readonly early: Promise<{ box: Box; ref: string } | null> }
+    | { readonly attach: string; readonly tail: number | undefined };
   readonly keepAlive: (box: Box) => Promise<void>;
   readonly recover: (box: Box) => Promise<Box>;
   readonly input: Input | null;
@@ -273,30 +323,31 @@ interface Session {
 interface Input { readonly chunks: Buffer[]; ended: boolean; sink: ((frame: ToBox) => void) | null }
 
 /** How one ssh link ended. */
-interface LinkEnd { readonly code: number; readonly stderr: string; readonly gone: boolean; readonly sawLine: boolean }
+interface LinkEnd { readonly code: number; readonly stderr: string; readonly gone: Extract<Link, { t: "gone" }>["why"] | null; readonly taken: boolean; readonly sawLine: boolean }
+
+const ago = (since: number) => `${Math.max(0, Math.round((Date.now() - since) / 60_000))}m`;
 
 /**
  * One run, over as many ssh links as it takes. Frames to the box are numbered
  * and kept until it acknowledges them; a new link says which box frame it saw
- * last, so nothing is lost or repeated. The run lives in its own owner on the
- * box, which outlives a dropped link and stops the run only on `bye` or when
- * this side has been silent for LEASE_MS.
+ * last, so nothing is lost or repeated. The run is a job on the box that
+ * outlives every link and this client: this side reconnects through any
+ * outage, and leaves the job only on a signal or once it has the result.
  */
-async function attempt({ inv, agent, box: firstBox, needs, snap, early, token, keepAlive, recover, input }: Session): Promise<Attempt> {
-  const { worktree } = inv;
-  const runId = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
+async function attempt({ worktree, agent, box: firstBox, needs, argv, target, keepAlive, recover, input }: Session): Promise<Attempt> {
+  const start = "start" in target ? target : null;
+  const tail = "attach" in target ? target.tail : undefined;
+  const client = randomBytes(8).toString("hex");
+  let runId = "attach" in target ? target.attach : `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
+  const label = argv.join(" ");
   let box = firstBox;
-  const origin = inv.worktree.origin ? normalizeOrigin(inv.worktree.origin)?.https ?? null : null;
-  const request: RunRequest = {
-    agent, repoKey: worktree.repoKey, key: worktree.key, worktree: worktree.path,
-    cwd: path.relative(worktree.path, inv.cwd).split(path.sep).join("/"),
-    origin, originToken: token, state: snap.commit, head: snap.head, delivered: readState<string>("delivered", worktree.key) ?? null, argv: inv.argv, script: inv.script,
-    env: runEnv(inv.env, needs), needs,
-  };
   const forwards = new Forwards(box, needs.watch || Boolean(process.env.VIBESTACK_REMOTE_DEBUG));
   /** Written by frame handlers; read after the run ends. */
-  const ending: { record: RunRecord | null; fatal: string | null; applyError: string | null; setUp: boolean } = { record: null, fatal: null, applyError: null, setUp: false };
-  let lastState = snap.commit;
+  const ending: { record: RunRecord | null; fatal: string | null; unsent: string | null; setUp: boolean } = { record: null, fatal: null, unsent: null, setUp: false };
+  const over = () => Boolean(ending.record || ending.fatal);
+  /** The box said its own renewals fail: only this client's heartbeat keeps it on. */
+  let onlyHeartbeat = false;
+  let lastTree = start?.snap.tree ?? null;
   let work = Promise.resolve();
   const queue = (task: () => Promise<void>) => { work = work.then(task).catch((error: unknown) => note(String((error as Error).message))); };
 
@@ -306,10 +357,9 @@ async function attempt({ inv, agent, box: firstBox, needs, snap, early, token, k
   let seen = 0;
   /** The box has acknowledged this run at least once. */
   let welcomed = false;
+  /** The phase of the job this client joined when it joined it; null for its own. */
+  let attached: JobPhase | null = null;
   let link: ChildProcess | null = null;
-  let lastBoxLine = Date.now();
-  /** The box keeps a run for LEASE_MS after the last line it heard; give up well before. */
-  const budget = () => lastBoxLine + LEASE_MS - 45_000;
   let acked = 0;
   const writeLink = (line: string) => {
     if (link && !link.stdin!.destroyed && link.stdin!.writable) link.stdin!.write(line);
@@ -322,6 +372,17 @@ async function attempt({ inv, agent, box: firstBox, needs, snap, early, token, k
   };
   let byeSent = false;
   const bye = () => { if (!byeSent) { byeSent = true; toBox({ t: "bye" }); } };
+  let leaving: "cancel" | "detach" | null = null;
+  let interrupted = false;
+  let interrupt: () => void = () => undefined;
+  const whenInterrupted = new Promise<void>((resolve) => {
+    interrupt = () => { interrupted = true; link?.kill(); resolve(); };
+  });
+  // Per outage: when it began, how many reconnects, when it was last reported and the box last re-acquired.
+  let outage: number | null = null;
+  let reconnects = 0;
+  let toldAt = 0;
+  let recoveredAt = 0;
 
   const onFrame = (frame: FromBox) => {
     if (frame.t !== "out" && frame.t !== "err") debug(`← ${frame.t}`);
@@ -330,60 +391,83 @@ async function attempt({ inv, agent, box: firstBox, needs, snap, early, token, k
       case "err": process.stderr.write(Buffer.from(frame.data, "base64")); break;
       case "phase":
         if (frame.phase === "setup") ending.setUp = true;
-        note(frame.phase === "setup" || frame.phase === "provision" ? `${frame.phase}: ${frame.detail}` : frame.detail);
+        note(frame.phase === "setup" || frame.phase === "provision" || frame.phase === "start" ? `${frame.phase}: ${frame.detail}` : frame.detail);
         break;
-      case "need": queue(async () => {
+      // A job that was past this when joined replays its old request; the box holds that state.
+      case "need": if (attached && attached !== "preparing") break; queue(async () => {
         try {
-          const sent = frame.state === snap.commit ? await early : null;
-          toBox({ t: "pushed", state: frame.state, ref: sent?.box === box ? sent.ref : await retrying(() => push(box, worktree, frame.state), budget) });
+          const sent = start && frame.state === start.snap.commit ? await start.early : null;
+          // The time to send it counts from the box's request, and only while the box answers: an outage is waited out.
+          let until = Date.now() + TRANSFER_MS;
+          const deadline = () => {
+            if (outage !== null) until = Date.now() + TRANSFER_MS;
+            return leaving || interrupted ? 0 : until;
+          };
+          toBox({ t: "pushed", state: frame.state, ref: sent?.box === box ? sent.ref : await retrying(() => push(box, worktree, frame.state), deadline) });
         } catch (error) {
-          ending.fatal = `could not send the worktree to the box: ${(error as Error).message}`;
-          bye();
+          // The job waits on the box for these files; nothing of the user's has run. Leave it for the next start.
+          ending.unsent = (error as Error).message.split("\n")[0]!;
+          toBox({ t: "detach" });
+          if (link) setTimeout(interrupt, 3000).unref();
+          else interrupt();
         }
       }); break;
       case "port": queue(() => (frame.open ? forwards.add(frame.port) : forwards.remove(frame.port))); break;
       case "synced": break;
+      case "stay-on":
+        onlyHeartbeat = frame.by === "laptop";
+        note(onlyHeartbeat ? `the box cannot keep itself on (${frame.why}); it stays on only while a client is connected` : "the box keeps itself on again");
+        break;
       case "result": queue(() => fetchAndApply(() => box, worktree, frame, runId).catch((error: unknown) => {
-        ending.applyError = (error as Error).message;
+        note(`the files \`${label}\` wrote could not be brought back (${(error as Error).message.split("\n")[0]}); the next run brings them`);
       })); break;
-      case "exit": ending.record = frame.record; bye(); break;
+      // The box keeps the job until this side has its files: bye only after the fetch queued before it.
+      case "exit": ending.record = frame.record; queue(() => { bye(); return Promise.resolve(); }); break;
       case "fatal": ending.fatal = frame.message; bye(); break;
     }
   };
 
-  // Per outage: when it began, how many reconnects, whether the box was re-acquired.
-  let outage: number | null = null;
-  let reconnects = 0;
-  let recovered = false;
-
   const connect = () => new Promise<LinkEnd>((resolve) => {
-    const remote = `d=.vibestack/agent/${agent}; test -f $d/${AGENT_ENTRY} && test -x .vibestack/node/bin/node && NODE_COMPILE_CACHE="$HOME/.vibestack/node-compile-cache" exec .vibestack/node/bin/node $d/${AGENT_ENTRY} run ${runId}${welcomed ? "" : " new"} || exit 199`;
+    const fresh = start && !welcomed ? ` new ${start.start.job}` : "";
+    const remote = `d=.vibestack/agent/${agent}; test -f $d/${AGENT_ENTRY} && test -x .vibestack/node/bin/node && NODE_COMPILE_CACHE="$HOME/.vibestack/node-compile-cache" exec .vibestack/node/bin/node $d/${AGENT_ENTRY} run ${runId}${fresh} || exit 199`;
     const ssh = spawn("ssh", [...sshOptions(box.ssh), destination(box.ssh), remote], { stdio: ["pipe", "pipe", "pipe"] });
     ssh.stdin.on("error", () => undefined);
     link = ssh;
-    let stderr = "", gone = false, sawLine = false, linked = false;
+    let stderr = "", sawLine = false, linked = false, taken = false;
+    let gone: LinkEnd["gone"] = null;
     let ping: NodeJS.Timeout | null = null;
-    writeLink(encode({ t: "hello", seen }));
+    writeLink(encode(tail !== undefined && !welcomed ? { t: "hello", seen, client, tail } : { t: "hello", seen, client }));
     for (const entry of outbox) writeLink(entry.line);
     ssh.stdout.on("data", lineReader((line) => {
       let message: ReturnType<typeof decodeFromBox>;
       try { message = decodeFromBox(line); } catch { process.stderr.write(line + "\n"); return; }
       sawLine = true;
-      lastBoxLine = Date.now();
       if ("frame" in message) {
         if (message.n <= seen) return;
-        if (message.n > seen + 1) note("some output was dropped on the box while disconnected");
+        if (message.n > seen + 1 && tail === undefined) note("some output was dropped on the box while disconnected");
         seen = message.n;
         onFrame(message.frame);
-        // Acknowledge by volume too, so the box's replay buffer stays small.
+        // Acknowledge by volume too, so the box's link buffer stays small.
         if (seen - acked >= 256) { acked = seen; writeLink(encode({ t: "ack", n: seen })); }
         return;
       }
-      if (message.t === "gone") { gone = true; return; }
-      if (message.t === "ack") {
-        if (message.run !== runId) { gone = true; ssh.kill(); return; }
-        outbox = outbox.filter((entry) => entry.n > message.n);
-        if (!linked) {
+      switch (message.t) {
+        case "gone": gone = message.why; return;
+        case "taken": taken = true; return;
+        case "attached":
+          if (!attached) note(`attached to run ${message.run} (${message.phase}, started ${ago(message.startedAt)} ago)`);
+          attached ??= message.phase;
+          runId = message.run;
+          return;
+        case "ack":
+          // A fresh start runs as the job the box already has for its key, whichever of two starts the owner heard first.
+          if (start && !welcomed && message.run !== undefined && message.run !== runId) {
+            runId = message.run;
+            attached ??= "preparing";
+          }
+          if (message.run !== runId) { gone = "unknown"; ssh.kill(); return; }
+          outbox = outbox.filter((entry) => entry.n > message.n);
+          if (linked) return;
           linked = true;
           acked = seen;
           writeLink(encode({ t: "ack", n: seen }));
@@ -392,135 +476,121 @@ async function attempt({ inv, agent, box: firstBox, needs, snap, early, token, k
           welcomed = true;
           outage = null;
           reconnects = 0;
-          recovered = false;
-        }
+          return;
       }
     }));
     ssh.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
     ssh.on("close", (code) => {
       if (ping) clearInterval(ping);
       if (link === ssh) link = null;
-      resolve({ code: code ?? 255, stderr, gone, sawLine });
+      resolve({ code: code ?? 255, stderr, gone, taken, sawLine });
     });
   });
 
-
-  // Signals: forward the first and give the box 5 s to stop the run, reconnecting
-  // for up to 20 s to deliver it; a second ends this side now. Either way the box
-  // stops the run by itself once its lease runs out.
-  let signalled = 0;
-  let interrupted = false;
-  let interrupt: () => void = () => undefined;
-  const whenInterrupted = new Promise<void>((resolve) => {
-    interrupt = () => { interrupted = true; link?.kill(); resolve(); };
-  });
+  // Signals. SIGINT cancels: forward it and give the box 5 s to stop the run,
+  // reconnecting for up to 20 s to deliver it. SIGTERM and SIGHUP (an agent's
+  // tool timeout, a closed terminal) detach a result job, which goes on; they
+  // cancel a dev server. A second signal leaves now. Before the box has
+  // acknowledged this client, a signal only leaves: the job may be another
+  // client's, and the box drops one that nobody acknowledged.
   const onSignal = (name: "SIGINT" | "SIGTERM") => {
-    signalled++;
-    if (signalled === 1) {
-      toBox({ t: "signal", name });
-      setTimeout(bye, 5000).unref();
-      setTimeout(interrupt, 20_000).unref();
-    } else {
-      bye();
+    if (leaving) {
+      if (leaving === "cancel" && welcomed) bye();
       if (link) setTimeout(interrupt, 1000).unref();
       else interrupt();
+      return;
     }
+    if (!welcomed) {
+      leaving = "cancel";
+      interrupt();
+      return;
+    }
+    if (name === "SIGTERM" && needs.lifetime.kind === "result") {
+      leaving = "detach";
+      // With the result here, this client stays to bring its files and release the run.
+      if (over()) return;
+      toBox({ t: "detach" });
+      if (link) setTimeout(interrupt, 3000).unref();
+      else interrupt();
+      return;
+    }
+    leaving = "cancel";
+    toBox({ t: "signal", name });
+    setTimeout(bye, 5000).unref();
+    setTimeout(interrupt, 20_000).unref();
   };
   const sigint = () => onSignal("SIGINT"), sigterm = () => onSignal("SIGTERM");
   process.on("SIGINT", sigint);
   process.on("SIGTERM", sigterm);
   process.on("SIGHUP", sigterm);
 
-  // Providers that stop idle boxes are told the box is busy while the run lasts.
+  // Providers that stop idle boxes are told the box is busy until its files are here.
   const heartbeat = setInterval(() => { void keepAlive(box).catch(() => undefined); }, 60_000);
 
-  // Live sync for dev servers: local edits reach the box while it runs. Polling
-  // is the floor (fseventsd drops events on a loaded Mac); fs.watch only speeds it up.
-  let watcher: fs.FSWatcher | null = null;
-  let poller: NodeJS.Timeout | null = null;
-  let watchDebounce: NodeJS.Timeout | null = null;
-  if (needs.watch) {
-    let busy = false;
-    let interval = 2000;
-    const tick = () => {
-      if (busy || !link) return;
-      busy = true;
-      queue(async () => {
-        const started = performance.now();
-        try {
-          const next = await snapshot({ worktree: worktree.path, indexFile: indexFileOf(worktree) }, { include: needs.include, maxFileBytes: MAX_FILE_BYTES });
-          if (next.commit === lastState) return;
-          debug(`live push ${next.commit.slice(0, 8)}`);
-          toBox({ t: "pushed", state: next.commit, ref: await push(box, worktree, next.commit) });
-          lastState = next.commit;
-        } finally {
-          interval = Math.max(2000, 3 * (performance.now() - started));
-          busy = false;
-        }
-      });
-    };
-    const schedule = () => { poller = setTimeout(() => { tick(); schedule(); }, interval); };
-    schedule();
-    try {
-      watcher = fs.watch(worktree.path, { recursive: true }, (_event, file) => {
-        if (!/(?:^|\/)(?:\.git|node_modules|\.turbo|\.cache)(?:\/|$)/.test(String(file ?? ""))) {
-          if (watchDebounce) clearTimeout(watchDebounce);
-          watchDebounce = setTimeout(() => { watchDebounce = null; tick(); }, 200);
-        }
-      });
-    } catch { /* polling alone */ }
-  }
+  const stopSync = needs.watch ? liveSync(worktree, needs.include, () => link !== null, queue, async (next) => {
+    if (next.tree === lastTree) return;
+    debug(`live push ${next.commit.slice(0, 8)}`);
+    toBox({ t: "pushed", state: next.commit, ref: await push(box, worktree, next.commit) });
+    lastTree = next.tree;
+  }) : () => undefined;
 
-  toBox({ t: "start", run: request });
+  if (start) toBox({ t: "start", run: start.start });
   if (input) {
     for (const chunk of input.chunks) toBox({ t: "stdin", data: chunk.toString("base64") });
     if (input.ended) toBox({ t: "stdin-end" });
     input.sink = toBox;
   }
   let outcome: Attempt | null = null;
-  while (!outcome) {
-    const end = await Promise.race([connect(), whenInterrupted.then(() => null)]);
-    if (ending.record || ending.fatal) break;
+  for (;;) {
+    const end = interrupted ? null : await Promise.race([connect(), whenInterrupted.then(() => null)]);
+    // With the run's end here, its exit code is this command's, whoever attaches or signals meanwhile.
+    if (over() && (interrupted || end?.gone || end?.taken || leaving === "detach" || (byeSent && end?.code === 0))) break;
+    if (ending.unsent) { outcome = { kind: "left", message: `could not send this worktree's files to the box (${ending.unsent}); \`${label}\` has not started. Run the same command again.` }; break; }
+    if (end?.taken) { outcome = { kind: "left", message: `another client attached to run ${runId}; \`${label}\` keeps running there. Run the same command again to pick it up.` }; break; }
+    if (leaving === "detach") {
+      const warning = onlyHeartbeat ? " The box cannot keep itself on and may stop at its idle limit before the run ends: pick it up soon and stay attached." : "";
+      outcome = { kind: "left", message: `detached: \`${label}\` keeps running on the box (run ${runId}). Run the same command again to pick it up.${warning}` };
+      break;
+    }
     // A cancelled run that never started, or whose box let it go, is done; nothing is rerun.
-    if (interrupted || (signalled && (!welcomed || end?.gone))) { outcome = { kind: "done", code: 130 }; break; }
+    if (leaving === "cancel" && (interrupted || !welcomed || end?.gone)) { outcome = { kind: "done", code: 130 }; break; }
     if (!end) continue;
+    if (end.gone) { outcome = { kind: "gone", why: end.gone }; break; }
+    if (!welcomed && end.code === 199 && !end.sawLine) { outcome = { kind: "no-agent" }; break; }
     const detail = end.stderr.trim().split("\n").at(-1) || `ssh exited ${end.code}`;
-    if (end.gone) outcome = { kind: "lost", detail: "the box no longer has this run (it restarted, or stopped the run after a long disconnect)" };
-    else if (!welcomed && end.code === 199 && !end.sawLine) outcome = { kind: "no-agent" };
-    else {
-      outage ??= Date.now();
-      if (Date.now() > (welcomed ? budget() : outage + 20_000)) outcome = welcomed ? { kind: "lost", detail } : { kind: "unreachable", detail };
-      else {
-        if (reconnects === 0) note(welcomed ? `connection to the box dropped (${detail}); reconnecting` : `could not reach the box (${detail}); retrying`);
-        await Promise.race([sleep(Math.min(10_000, 1000 * 2 ** reconnects++)), whenInterrupted]);
-        if (!end.sawLine && !recovered && !interrupted) {
-          recovered = true;
-          box = await Promise.race([recover(box).catch(() => box), whenInterrupted.then(() => box)]);
-          forwards.box = box;
-        }
-      }
+    outage ??= Date.now();
+    if (!welcomed && Date.now() > outage + 20_000) { outcome = { kind: "unreachable", detail }; break; }
+    // With the result here, an undelivered bye only leaves the job for a later run to collect.
+    if (over() && Date.now() > outage + 60_000) break;
+    if (over()) debug("the link closed before bye; reconnecting to release the run");
+    else if (reconnects === 0) {
+      note(welcomed ? `connection to the box dropped (${detail}); \`${label}\` keeps running there. Reconnecting` : `could not reach the box (${detail}); retrying`);
+      toldAt = Date.now();
+    } else if (Date.now() - toldAt >= 5 * 60_000) {
+      note(`still disconnected after ${ago(outage)}; nothing is lost`);
+      toldAt = Date.now();
+    }
+    await Promise.race([sleep(Math.min(10_000, 1000 * 2 ** reconnects++)), whenInterrupted]);
+    if (!end.sawLine && !interrupted && Date.now() - recoveredAt > 60_000) {
+      recoveredAt = Date.now();
+      box = await Promise.race([recover(box).catch(() => box), whenInterrupted.then(() => box)]);
+      forwards.box = box;
     }
   }
   if (input) input.sink = null;
 
-  watcher?.close();
-  if (watchDebounce) clearTimeout(watchDebounce);
-  if (poller) clearTimeout(poller);
-  clearInterval(heartbeat);
+  stopSync();
   process.off("SIGINT", sigint);
   process.off("SIGTERM", sigterm);
   process.off("SIGHUP", sigterm);
   await work;
+  clearInterval(heartbeat);
   await forwards.closeAll();
   if (outcome) return outcome;
-  const { record, fatal, applyError, setUp } = ending;
+  const { record, fatal, setUp } = ending;
   if (record) {
-    appendRun(applyError ? { ...record, exitCode: record.exitCode || 1 } : record, box, worktree);
+    appendRun(record, box, worktree);
     explain(record);
-    if (applyError) {
-      note(`the command finished but its files could not be brought back: ${applyError}`);
-      return { kind: "done", code: record.exitCode || 1 };
-    }
     return { kind: "done", code: record.exitCode, setUp };
   }
   note(`box error: ${fatal}`);
@@ -662,10 +732,17 @@ export async function runRemote(inv: Invocation): Promise<number> {
     process.stdin.on("data", (chunk: Buffer) => { input.chunks.push(chunk); input.sink?.({ t: "stdin", data: chunk.toString("base64") }); });
     process.stdin.once("end", () => { input.ended = true; input.sink?.({ t: "stdin-end" }); });
   }
+  const env = runEnv(inv.env, needs);
+  const request: RunRequest = {
+    agent, repoKey: inv.worktree.repoKey, key: inv.worktree.key, worktree: inv.worktree.path, home: os.homedir(), cwd: cwdOf(inv),
+    origin: inv.worktree.origin ? normalizeOrigin(inv.worktree.origin)?.https ?? null : null, originToken: token, state: snap.commit, tree: snap.tree, head: snap.head,
+    delivered: readState<string>("delivered", inv.worktree.key) ?? null, argv: inv.argv, script: inv.script, env, needs,
+    job: jobKey(inv, snap, env), stayOn: provider.stayOn(), packs: packRemote(machine),
+  };
   try {
     for (let tries = 0; tries < 2; tries++) {
       const result = await attempt({
-        inv, agent, box, needs, snap, early, token, input,
+        worktree: inv.worktree, agent, box, needs, argv: inv.argv, target: { start: request, snap, early }, input,
         keepAlive: (current) => provider.keepAlive(current, want),
         recover: async (failed) => (box = await provider.recover(want, failed)),
       });
@@ -674,12 +751,8 @@ export async function runRemote(inv: Invocation): Promise<number> {
         if (result.code === 0 && result.setUp && !templated(provider, inv.worktree.repoKey)) saveTemplateLater(inv.worktree);
         return result.code;
       }
-      if (result.kind === "lost") {
-        note(`lost the box after the command started (${result.detail}); the box stops it within ${Math.round(LEASE_MS / 60_000)} min and it is not rerun. ` +
-          "Wait a minute and retry once.");
-        return EXIT_UNAVAILABLE;
-      }
       if (result.kind === "unreachable") return unavailable(inv, result.detail);
+      if (result.kind !== "no-agent") return leave(result);
       await installAgent(box, machine, true, files, agent).catch((error: unknown) => note((error as Error).message));
     }
     return unavailable(inv, "the box agent did not start");
@@ -687,6 +760,66 @@ export async function runRemote(inv: Invocation): Promise<number> {
     // A listener on piped stdin would keep this process alive after the run.
     if (input) { process.stdin.removeAllListeners("data"); process.stdin.pause(); }
   }
+}
+
+/** A run this client left, or the box lost: the code says "run the same command again". */
+function leave(result: Extract<Attempt, { kind: "left" | "gone" }>): number {
+  note(result.kind === "left" ? result.message : `the box no longer has this run (${result.why === "restarted" ? "it restarted under it" : "nothing by that id"}); run the command again`);
+  return EXIT_UNAVAILABLE;
+}
+
+const cwdOf = (inv: Invocation) => path.relative(inv.worktree.path, inv.cwd).split(path.sep).join("/");
+
+/**
+ * Pure. The job a run is: the same worktree, directory, command, script, files and environment make the same job.
+ * The files are the snapshot's tree, not its commit, so a `git commit` of them between two runs keeps the job.
+ */
+export function jobKey(inv: Invocation, snap: Pick<Snapshot, "tree">, env: Readonly<Record<string, string>>): JobKey {
+  const key = digest(JSON.stringify([inv.worktree.key, cwdOf(inv), inv.argv, inv.script, snap.tree, Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1))]), 32);
+  if (!isJobKey(key)) throw new Error(`not a job key: ${key}`);
+  return key;
+}
+
+/** Runs `box.ts <args>` on this worktree's box, installing the agent first when the box lacks this version. */
+async function onBox(worktree: Worktree, args: readonly string[]) {
+  const acquired = await acquireBox(worktree);
+  await installAgent(acquired.box, acquired.machine, false);
+  const result = await sshRun(acquired.box.ssh, `.vibestack/node/bin/node .vibestack/agent/${agentDigest(agentFiles())}/${AGENT_ENTRY} ${shellQuote(args)}`, { timeoutMs: 60_000 });
+  if (result.code !== 0) throw new Error(`the box agent failed: ${result.stderr.trim().split("\n").at(-1) ?? `exit ${result.code}`}`);
+  return { ...acquired, stdout: result.stdout.toString() };
+}
+
+const isJobListing = (value: unknown): value is JobListing => typeof value === "object" && value !== null &&
+  typeof (value as JobListing).runId === "string" && Array.isArray((value as JobListing).argv) && typeof (value as JobListing).startedAt === "number" &&
+  ["preparing", "running", "finished"].includes((value as JobListing).phase);
+
+/** This worktree's jobs on its box: the live ones and the finished ones no client collected, oldest first. */
+export async function boxJobs(worktree: Worktree): Promise<JobListing[]> {
+  const listed: unknown = JSON.parse((await onBox(worktree, ["jobs", worktree.key])).stdout);
+  if (!Array.isArray(listed) || !listed.every(isJobListing)) throw new Error("the box listed its jobs in a form this client does not read");
+  return listed;
+}
+
+/** Stops a job on this worktree's box, or forgets a finished one; false when the box has no such job. */
+export async function cancelJob(worktree: Worktree, runId: string): Promise<boolean> {
+  return (JSON.parse((await onBox(worktree, ["cancel", runId])).stdout) as { stopped?: unknown }).stopped === true;
+}
+
+/** `vibestack-remote attach`: follows a job to its end as the command that started it would, files and exit code included. */
+export async function attachJob(worktree: Worktree, job: JobListing, tail: number | undefined): Promise<number> {
+  const acquired = await acquireBox(worktree);
+  let { box } = acquired;
+  const { provider, want, machine } = acquired;
+  await installAgent(box, machine, false);
+  const result = await attempt({
+    worktree, agent: agentDigest(agentFiles()), box, needs: requirementsFor(projectLayers(worktree), job.script), argv: job.argv, target: { attach: job.runId, tail }, input: null,
+    keepAlive: (current) => provider.keepAlive(current, want),
+    recover: async (failed) => (box = await provider.recover(want, failed)),
+  });
+  if (result.kind === "done") return result.code;
+  if (result.kind === "left" || result.kind === "gone") return leave(result);
+  note(result.kind === "unreachable" ? `could not reach the box: ${result.detail}` : "the box agent did not start");
+  return EXIT_UNAVAILABLE;
 }
 
 async function unavailable(inv: Invocation, why: string): Promise<number> {

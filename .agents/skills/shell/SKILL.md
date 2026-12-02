@@ -25,6 +25,7 @@ place of the `.ts` module: `"../gen/index.effect.vibe"`.
 | It exports | Which is |
 |---|---|
 | every type of `gen/<name>.ts` | the same types |
+| `Schemas` | an Effect Schema for each of those types and for `Event`, by the type's name (`Schemas.Order`), typed by it: what the generated parsers accept of such a value, for decoding, encoding and generating one |
 | its constants and functions, under their own names: `initial`, `step`, `enabled`, `parseEvent`, your guards, helpers and rules | the same, declared to throw nothing, so effect code calls them bare: `canPay(order, 5)`. The compiler refuses that call (EK0403) when the function is imported from `gen/<name>.ts` |
 
 and for a state machine, with `[, by]`, `NotASender` and `decodeSender` only
@@ -35,14 +36,25 @@ when the spec has a sender:
 | `error Rejected { event, state[, by] }` | the rules do not allow this event in this state |
 | `error NotAnEvent { input }`, `NotAState { input }`, `NotASender { input }` | an untrusted value that is not one |
 | `decodeEvent(input)`, `decodeState(input)`, `decodeSender(input)` | `parseEvent`, `parseState` and `parseSender`, failing where they return `undefined` |
-| `apply(current, event[, by])` | `step`, failing with `Rejected` where `enabled` refuses instead of leaving the state unchanged |
-| `service Machine` | the state and the one way to change it: `get()`, the state as it is kept now; `send(event[, by])`, which applies the event to the state as it is kept when it is sent, so a `Rejected` carries that state; `receive(input[, by])` for an untrusted event (`decodeEvent`, then `send`); and `changes`, a `Stream` of the state the Machine was made with or last led to, then of each one an event sent to it leads to |
+| `apply(current, event[, by])` | `step`, failing with `Rejected` where `enabled` refuses instead of leaving the state unchanged. What it returns is the new state and the proof that the event was accepted, `Accepted<"<name>", typeof event>` |
+| `service Machine` | the state and the one way to change it: `get()`, the state as it is kept now; `send(event[, by])`, which applies the event to the state as it is kept when it is sent, so a `Rejected` carries that state, and returns what `apply` does; `receive(input[, by])` for an untrusted event (`decodeEvent`, then `send`); and `changes`, a `Stream` of the state the Machine was made with or last led to, then of each one an event sent to it leads to |
 | `machine(start = initial)` | a `Layer` that provides `Machine` in memory, applying one event at a time; `start` may be a state `decodeState` returned |
 | `machineOver(load, keep)` | an effect that makes a `Machine` over a state kept elsewhere: each event is applied to what `load` reads when it is sent, never to a copy, and the state it leads to goes to `keep` before `send` returns. It fails as the first `load` does; where a later `load` fails or `keep` dies, `send` dies and the state stays. A shell that keeps the state elsewhere, such as a file, supplies only how to `load` and `keep` it |
 | `stored(key, start = initial)` | a `Layer` that provides `Machine` kept as JSON under `key` in Effect's `KeyValueStore` (`effect/persistence/KeyValueStore`): each event is applied to what is stored when it is sent, through `decodeState`, or to `start` where nothing is, so a page, tab or program over the same store steps from what another stored and never writes over it; what is stored and is not a state fails the layer with `NotAState`, or makes a later `send` die, and is never written over; each new state is stored before `send` returns, and `send` dies where the store refuses it |
 
 Where transitions return `{ state, out }`, `apply`, `send` and `receive`
 return that record; `get` and `changes` give the state.
+
+`by` is a `Sender<…>` from `vibestack/machine.ts`, which only `authenticated`
+returns. Call it in one module of the package, named `*.auth.vibe` or
+`*.auth.ts`, that says how the program knows who is asking: a session, a
+token, the service an event came through. A sender never comes from what the
+caller sent, and `decodeSender` returns no `Sender`: it reads the one a stored
+log recorded. `vibestack/examples/order/src/sign-in.auth.vibe` is the
+smallest such module. What `send` returns files a receipt:
+`fileReceipt("<name>", "notice", sent)`, or `fileDebt("<name>", "email")` for
+an effect the spec does not model
+([SPEC.md, "Proofs, receipts and senders"](../../../SPEC.md#proofs-receipts-and-senders)).
 
 A shell, `src/app.vibe`, and its test, `test/app.test.vibe`, on the order
 example's spec. `answer` needs a `Machine`, which the caller provides;
@@ -86,7 +98,8 @@ it.effect("Check out", effect () => {
   second tab or the page a step back restores, shows its last state until its
   next event, which is applied to what is stored; nothing locks the store
   between a send's read and its write, so two that send at the same instant
-  can still lose one event. Never restate the state as an Effect Schema. A shell that keeps it any other way, on
+  can still lose one event. Never restate the state, or any type of the spec, as an Effect Schema: the adapter exports
+  each as `Schemas.<Type>`. A shell that keeps the state any other way, on
   `machineOver` or on `apply` and the decoders, needs a driver that `check`
   compares with the spec ([SPEC.md, "Conformance"](../../../SPEC.md#conformance)):
   `check` writes one to fill in when `src/` imports `apply`.

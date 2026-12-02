@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { evaluatorIdentity } from "./installed.ts";
 import { cachedDafnyDir, exec, findBin, findDafny, onPath } from "./run.ts";
-import { GENERATED_AGENT_DIRECTORIES } from "./skill-links.ts";
+import { GENERATED_AGENT_DIRECTORIES, worktreeHookStatus } from "./skill-links.ts";
 import { readDafnyInstallation, readDafnyVersion, resolveSolver } from "./toolchain.ts";
 import { formatBytes, staleWorktrees } from "./worktrees.ts";
 
@@ -313,6 +313,11 @@ async function checkWorktrees(root: string): Promise<DoctorCheck | undefined> {
     : { name: "worktrees", status: "ok", detail: "none stale" };
 }
 
+function checkWorktreeHook(root: string): DoctorCheck | undefined {
+  const hook = worktreeHookStatus(root);
+  return hook && { name: "worktree hook", status: hook.ok ? "ok" : "warn", detail: hook.detail };
+}
+
 export async function doctor(root: string, options: DoctorOptions = {}): Promise<DoctorReport> {
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   const nodeCheck: DoctorCheck = nodeMajor >= MIN_NODE
@@ -330,6 +335,7 @@ export async function doctor(root: string, options: DoctorOptions = {}): Promise
   const solverCheck = initialSolverCheck ?? await checkSolver();
 
   const alchemyCheck = checkAlchemy(root);
+  const hookCheck = checkWorktreeHook(root);
   const checks: DoctorCheck[] = [
     nodeCheck,
     pnpmCheck,
@@ -341,6 +347,7 @@ export async function doctor(root: string, options: DoctorOptions = {}): Promise
     checkManifest(root),
     ...(alchemyCheck ? [alchemyCheck] : []),
     ...(worktreesCheck ? [worktreesCheck] : []),
+    ...(hookCheck ? [hookCheck] : []),
   ];
   return { ok: checks.every((c) => c.status !== "fail"), checks };
 }

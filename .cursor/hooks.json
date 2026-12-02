@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "f=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/vibestack-hook\"; [ -x \"$f\" ] && \"$f\" worktrees hook session-start --host cursor || true"
+      }
+    ]
+  }
+}

@@ -43,6 +43,7 @@
     "vibestack/doctor.ts",
     "vibestack/upgrade.ts",
     "vibestack/vite.ts",
+    "vibestack/machine.ts",
     "vibestack/remote/box.ts"
   ],
   "vibe": {

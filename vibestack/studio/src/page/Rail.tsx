@@ -124,6 +124,25 @@ function StateToc({ spec }: { spec: Working }) {
   );
 }
 
+function TreeHeader({ title, open, onToggle, current, onOpen, count, children }: {
+  title: string; open: boolean; onToggle: () => void; current: boolean; onOpen: () => void; count: ReactNode; children?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-0.5">
+      <button type="button" aria-label={`${open ? "Collapse" : "Expand"} ${title.toLowerCase()}`} aria-expanded={open} onClick={onToggle}
+        className={cn(focusRing, "grid size-6 flex-none place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground")}>
+        <Icon name="chev" className={cn("size-3 transition-transform duration-fast", open && "rotate-90")} />
+      </button>
+      <button type="button" aria-current={current || undefined} onClick={onOpen}
+        className={cn(focusRing, "flex min-w-0 flex-1 items-center justify-between rounded-md px-1.5 py-1 text-left text-xs font-semibold hover:bg-accent", current && "bg-accent text-foreground")}>
+        <span>{title}</span>
+        {count}
+      </button>
+      {children}
+    </div>
+  );
+}
+
 function ComponentTree({ index }: { index: ComponentIndex }) {
   const [open, setOpen] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -143,22 +162,13 @@ function ComponentTree({ index }: { index: ComponentIndex }) {
 
   return (
     <div className="flex flex-col gap-1.5 border-t border-border pt-3">
-      <div className="flex items-center gap-0.5">
-        <button type="button" aria-label={open ? "Collapse components" : "Expand components"} aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className={cn(focusRing, "grid size-6 flex-none place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground")}>
-          <Icon name="chev" className={cn("size-3 transition-transform duration-fast", open && "rotate-90")} />
-        </button>
-        <button type="button" aria-current={S.view === "components" || undefined} onClick={() => openComponent()}
-          className={cn(focusRing, "flex min-w-0 flex-1 items-center justify-between rounded-md px-1.5 py-1 text-left text-xs font-semibold hover:bg-accent", S.view === "components" && "bg-accent text-foreground")}>
-          <span>Components</span>
-          <span aria-hidden className="font-normal text-muted-foreground tabular-nums">{index.components.length}</span>
-        </button>
+      <TreeHeader title="Components" open={open} onToggle={() => setOpen((v) => !v)} current={S.view === "components"} onOpen={() => openComponent()}
+        count={<span aria-hidden className="font-normal text-muted-foreground tabular-nums">{index.components.length}</span>}>
         {index.components.length > 5 && (
           <IconButton name="search" label="Filter components" active={searching} align="right"
             onClick={() => { setSearching((v) => !v); if (searching) setFilter(""); else setOpen(true); }} />
         )}
-      </div>
+      </TreeHeader>
 
       {open && searching && (
         <div className="px-1">
@@ -207,34 +217,12 @@ function PrototypeTree() {
 
   return (
     <div className="flex flex-col gap-1 border-t border-border pt-3">
-      <div className="flex items-center gap-0.5">
-        <button
-          type="button"
-          aria-label={open ? "Collapse prototypes" : "Expand prototypes"}
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className={cn(focusRing, "grid size-6 flex-none place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground")}
-        >
-          <Icon name="chev" className={cn("size-3 transition-transform duration-fast", open && "rotate-90")} />
-        </button>
-        <button
-          type="button"
-          aria-current={S.view === "prototypes" || undefined}
-          onClick={() => openPrototype()}
-          className={cn(
-            focusRing,
-            "flex min-w-0 flex-1 items-center justify-between rounded-md px-1.5 py-1 text-left text-xs font-semibold hover:bg-accent",
-            S.view === "prototypes" && "bg-accent text-foreground",
-          )}
-        >
-          <span>Prototypes</span>
-          {totalNotes > 0 ? (
-            <span aria-label={`${totalNotes} open notes`} className="font-normal text-muted-foreground tabular-nums">{totalNotes}</span>
-          ) : files.length > 0 ? (
-            <span aria-hidden className="font-normal text-muted-foreground tabular-nums">{files.length}</span>
-          ) : null}
-        </button>
-      </div>
+      <TreeHeader title="Prototypes" open={open} onToggle={() => setOpen((v) => !v)} current={S.view === "prototypes"} onOpen={() => openPrototype()}
+        count={totalNotes > 0 ? (
+          <span aria-label={`${totalNotes} open notes`} className="font-normal text-muted-foreground tabular-nums">{totalNotes}</span>
+        ) : files.length > 0 ? (
+          <span aria-hidden className="font-normal text-muted-foreground tabular-nums">{files.length}</span>
+        ) : null} />
 
       {open && files.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">

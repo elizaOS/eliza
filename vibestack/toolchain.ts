@@ -45,7 +45,9 @@ export function sameParsed(entries: readonly ParsedStamp[], follow: boolean): bo
 
 export const sameFiles = (files: Stamps, links: Stamps) => sameParsed(parseStamps(files), true) && sameParsed(parseStamps(links), false);
 
-export function cacheCredentials(env: NodeJS.ProcessEnv, args: string[], declared: string | undefined, credentials: { apiUrl: string; writeToken: string }): NodeJS.ProcessEnv {
+/** `credentials` is turbo-cache.json: a box's copy holds a `boxToken` in place of the machine's `writeToken`. */
+export function cacheCredentials(env: NodeJS.ProcessEnv, args: string[], declared: string | undefined, credentials: { apiUrl: string; writeToken?: string; boxToken?: string }): NodeJS.ProcessEnv {
+  const token = credentials.writeToken ?? credentials.boxToken;
   const options = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length);
   const supplied = (name: string) => options.some((arg) => arg === name || arg.startsWith(`${name}=`));
   let endpoint = env.TURBO_API ?? declared;
@@ -53,8 +55,8 @@ export function cacheCredentials(env: NodeJS.ProcessEnv, args: string[], declare
     if (arg === "--api") endpoint = options[index + 1];
     else if (arg.startsWith("--api=")) endpoint = arg.slice("--api=".length);
   }
-  return { ...env, ...env.TURBO_TOKEN === undefined && !supplied("--token") && endpoint === credentials.apiUrl
-    ? { TURBO_API: credentials.apiUrl, TURBO_TOKEN: credentials.writeToken } : {} };
+  return { ...env, ...token !== undefined && env.TURBO_TOKEN === undefined && !supplied("--token") && endpoint === credentials.apiUrl
+    ? { TURBO_API: credentials.apiUrl, TURBO_TOKEN: token } : {} };
 }
 
 const packageVersions = new Map<string, { file: string; stamp: string; version: string }>();
