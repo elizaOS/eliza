@@ -98,7 +98,7 @@ final class MemoryGraphDatabaseTests: XCTestCase {
         let storedProvider = try JSONEncoder().encode(configuredProvider)
         XCTAssertEqual(try JSONDecoder().decode(AIProviderSettings.self, from: storedProvider), configuredProvider)
         let existingNote = try JSONDecoder().decode(MemorySource.self, from: Data(#""alpha_note""#.utf8))
-        XCTAssertEqual(existingNote.label, "Assistant")
+        XCTAssertEqual(existingNote, .alphaNote)
 
         let pageAnswer = await OnDeviceIntelligence.analyzeWebPage(
             title: "Synthetic private Safari page",
