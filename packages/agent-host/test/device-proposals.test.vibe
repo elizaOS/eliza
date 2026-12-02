@@ -98,7 +98,7 @@ module node {
     return asked[asked.length - offset] as Completion
   }
 
-  export const alphaPhone = [
+  export const fullPhone = [
     "calendar.local-event.v1", "notes.local-record.v1", "camera.capture-photo.v1", "reminders.local-record.v2", "notes.list-filter.v1", "reminders.create.v1",
     "calendar.create.v1", "calendar.next-read.v1", "maps.selected-read.v1", "files.browser.v1", "browser.search.v1", "browser.tabs.v1", "browser.history.v1",
     "browser.find.v1", "browser.open-new-tab.v1", "calendar.availability-read.v1", "photos.library.v1", "calendar.named-read.v1", "clock.handoff.v1",
@@ -157,9 +157,9 @@ module node {
   }
 
   /** @throws {never} */
-  export async function enrolledAlphaPhone(runtime: AgentRuntime, socket: string, token: string): Promise<DeviceClient> {
-    const client = deviceClient(socket, token, runtime.agentId, alphaPhone.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities: alphaPhone, workflowProtocol: 1 })
+  export async function enrolledFullPhone(runtime: AgentRuntime, socket: string, token: string): Promise<DeviceClient> {
+    const client = deviceClient(socket, token, runtime.agentId, fullPhone.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities: fullPhone, workflowProtocol: 1 })
     return client
   }
 
@@ -175,9 +175,9 @@ module node {
   }
 
   /** @throws {never} */
-  export async function alphaTool(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
-    const client = deviceClient(socket, token, runtime.agentId, alphaPhone.join(","))
-    await client.call("POST", "/api/client-devices/register", { capabilities: alphaPhone, workflowProtocol: 1 })
+  export async function fullPhoneTool(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    const client = deviceClient(socket, token, runtime.agentId, fullPhone.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities: fullPhone, workflowProtocol: 1 })
     const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
     for (const words of ["call mom", "what's on my calendar?"]) {
       cloud.script(text("Okay."), text("Okay."))
@@ -187,8 +187,8 @@ module node {
     const sent = offered.at(-1)
     const description = sent?.function?.description ?? ""
     const branches = sent?.function?.parameters?.properties?.operation?.anyOf ?? []
-    const negotiated = negotiation(true, alphaPhone.join(","))
-    const device = { negotiation: negotiated, capabilities: alphaPhone, admit: (operation: unknown) => validate(operation, negotiated, "NoBinding") }
+    const negotiated = negotiation(true, fullPhone.join(","))
+    const device = { negotiation: negotiated, capabilities: fullPhone, admit: (operation: unknown) => validate(operation, negotiated, "NoBinding") }
     const forms = [telephonyFamily, surfacesFamily].flatMap((family) => family.forms.filter((form) => form.offered(device)).map(({ schema }) => schema))
     const values = new Map([...corpus(forms), ...corpus(branches)].map((value) => [JSON.stringify(value), value]))
     const union: Schema = { anyOf: branches }
@@ -197,7 +197,7 @@ module node {
     return {
       size: JSON.stringify(sent).length,
       stated: sharedRules.map((rule) => [rule, description.split(rule).length - 1]),
-      capabilitiesNamed: alphaPhone.filter((name) => JSON.stringify(sent).includes(name)),
+      capabilitiesNamed: fullPhone.filter((name) => JSON.stringify(sent).includes(name)),
       sameBytes: JSON.stringify(offered[0]) === JSON.stringify(sent),
       shape: { forms: forms.length, branches: branches.length, sameTypes: JSON.stringify(typesOf(forms)) === JSON.stringify(typesOf(branches)) },
       everyFormSampled: forms.every((form) => [false, true].every((all) => accepts(union, sample(form, all)))),
@@ -351,7 +351,7 @@ module node {
   }
 }
 
-import { alphaTool, enrolledAlphaPhone, firstTurn, proposeFromChat, proposeTool, sentModelCalls, sharedRules } from node
+import { fullPhoneTool, enrolledFullPhone, firstTurn, proposeFromChat, proposeTool, sentModelCalls, sharedRules } from node
 
 it.live(`An owner's chat request becomes one reviewed device proposal in its own words, a refusal offers nothing, and later turns learn what applied and what never ran (spec/agent/conversation/planning.md, "A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "propose from chat", proposeFromChat)
@@ -379,8 +379,8 @@ it.live(`An owner's chat request becomes one reviewed device proposal in its own
   }))
 }, 120_000)
 
-it.live(`The device tool an Alpha phone is sent states each rule once, names no capability and shares a branch only where it accepts exactly what the forms accept (spec/agent/deviceActions/index.md, "The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
-  const { size, ...observed } = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "the Alpha phone's device tool", alphaTool)
+it.live(`The device tool a full-capability phone is sent states each rule once, names no capability and shares a branch only where it accepts exactly what the forms accept (spec/agent/deviceActions/index.md, "The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
+  const { size, ...observed } = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "the full-capability phone's device tool", fullPhoneTool)
   try Effect.try(() => {
     assert.deepStrictEqual(observed, {
       stated: sharedRules.map((rule) => [rule, 1]),
@@ -402,7 +402,7 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
     frame: { credential: { version: 1, value: deviceKey } }, modules: builtinModuleFactories,
   })
   const socket = agent.transport.kind === "socket" ? agent.transport.path : ""
-  const phone = try host("enroll the phone", () => enrolledAlphaPhone(agent.agent.runtime, socket, agent.frame.token))
+  const phone = try host("enroll the phone", () => enrolledFullPhone(agent.agent.runtime, socket, agent.frame.token))
   try Effect.sync(() => cloud.script(cutOff("o"), text("Okay.")))
   const warmed = try host("warm up", () => phone.call("POST", "/api/turns/warm"))
   for (let waited = 0; waited < 5_000 && sentModelCalls(cloud).length === 0; waited += 20) try Effect.sleep(20)
@@ -419,7 +419,7 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
 }, 120_000)
 
 it(`A Browser open grounded as asked carries the owner's message only on a phone that negotiated opening it at once, and that capability binds no other operation or family (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {
-  const message = (metadata: unknown) => ({ id: "00000000-0000-4000-8000-000000000021" as UUID, content: { text: "Open https://www.alphacompute.ai/ in Browser.", metadata } }) as unknown as Memory & { readonly id: UUID }
+  const message = (metadata: unknown) => ({ id: "00000000-0000-4000-8000-000000000021" as UUID, content: { text: "Open https://www.acme.ai/ in Browser.", metadata } }) as unknown as Memory & { readonly id: UUID }
   const opens = negotiation(true, "files.browser.v1,browser.open-direct.v1")
   const reviews = negotiation(true, "files.browser.v1")
   const plain = message({})

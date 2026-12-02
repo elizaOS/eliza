@@ -213,7 +213,7 @@ pure def lawOnlyASpokenMessageAsksForASpokenTurn(spoken: bool): bool = (replySty
 ### A warm-up sends the planner's tools and system prompt once, at most once every four minutes, and stores and shows nothing
 
 A page that expects the owner to talk soon (the app opened, returned to
-the foreground, Ask Alpha raised) asks the agent to warm up, so the first
+the foreground, the voice assistant raised) asks the agent to warm up, so the first
 turn finds the provider's prompt cache, the cloud and their connections
 warm instead of paying for all three. The request carries the headers a
 turn of that page carries, so a warm-up of the enrolled device runs under

@@ -38,7 +38,7 @@
     "accept": "node ../spec.ts accept",
     "typecheck": "vibelang --noEmit -p .",
     "test": "vitest run",
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/build.ts",
     "dev": "node --watch node_modules/vite/bin/vite.js build --watch --configLoader native"
   },
   "devDependencies": {

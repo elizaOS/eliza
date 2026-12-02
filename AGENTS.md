@@ -28,6 +28,12 @@ The spec format, naming rules and everything the tools accept are in
   [`make-it-secure` skill](.agents/skills/make-it-secure/SKILL.md) (Phase A)
   to model threats and abuse vectors before writing spec transitions or shell
   code.
+- **Frontends and prototypes** → if the application has a frontend or terminal
+  UI, follow the [`make-a-prototype` skill](.agents/skills/make-a-prototype/SKILL.md)
+  to build and maintain an interactive HTML prototype in `prototype/` in sync
+  with stories and specs, apply any feedback in `prototype/.notes.json` to both
+  the prototype and specs (clearing addressed entries), and show it to the user
+  in Vibe Studio.
 - **Just do it.** Use any available MCP tool within its permissions. Reversible
   work and authorized external actions (team chat, ticket updates, kicking off
   evals) proceed without asking for confirmation.
@@ -36,16 +42,17 @@ The spec format, naming rules and everything the tools accept are in
   directory; after a merge and at the end of a session run
   `node vibestack/spec.ts clean` and report what it can reclaim
   ([`worktrees` skill](.agents/skills/worktrees/SKILL.md)).
-- **Showing the user a change** → `pnpm dev` serves Studio and the app.
-  While Studio serves, `.studio/serving.json` names its `url`. If that file is
-  missing or its `url` does not answer (`curl -sf <url>`), ask the user
-  whether to start `pnpm dev`; on yes, run it as a background task (Claude
-  Code's `run_in_background`, or your client's equivalent). Give the user
-  Studio's address and the app's: the `Local: http://…` line `pnpm dev`
-  prints, http://localhost:5173 unless that port was taken. If the app's
-  address does not answer, Studio was started alone (`pnpm studio`): ask to
-  start `pnpm dev` as above. For a phone on the same Wi-Fi, `pnpm exec vite
-  --host` in the app's directory serves it on the local network.
+- **Vibe Studio and review links** → during development in a project with a
+  `spec/` tree, check `.studio/serving.json` (`curl -sf <url>`). At the start
+  of a chat (skip for pure read-only questions or headless/remote environments
+  without a browser) and after finishing a request, if Studio is not answering,
+  start `pnpm dev` (or `pnpm studio` when no app dev script exists) as a
+  background task—proceeding directly without asking—and include Studio's
+  review link in chat (`<studioUrl>&view=prototypes` whenever prototypes exist
+  or changed, plus the app's `Local: http://…` URL when running,
+  http://localhost:5173 unless taken). For a phone on the same Wi-Fi,
+  `pnpm exec vite --host` in the app's directory serves it on the local
+  network.
 - **Session overrides:** "Don't stop" / "going to bed" / "run until done" /
   "be fully autonomous" → keep going.
 - **No is an acceptable answer.** Asked whether to do something, invited to add
@@ -83,9 +90,9 @@ The spec format, naming rules and everything the tools accept are in
 ## Loading skills
 
 The canonical skill files are committed in `.agents/skills/`, including
-`sync`, `shell`, `prove`, `design`, `alchemy`, `architect`, `bug-review`,
-`make-it-secure`, `make-it-faster`, `make-it-better`, `make-it-complete`,
-`worktrees` and the [principles](#principles).
+`sync`, `shell`, `prove`, `design`, `make-a-prototype`, `alchemy`, `architect`,
+`bug-review`, `make-it-secure`, `make-it-faster`, `make-it-better`,
+`make-it-complete`, `worktrees` and the [principles](#principles).
 Edit them there. `pnpm install` (via `vibestack/skill-links.ts`) and `vibestack init`
 create project-relative skill links for Claude, Cursor, Muse, Grokbot and the
 other supported agents, and `CLAUDE.md` links to `AGENTS.md`. These generated
@@ -164,6 +171,7 @@ installed the tools has `README.md` in `node_modules/vibestack/`.
 | [`shell` skill](.agents/skills/shell/SKILL.md) | writing `src/` or a test: VibeLang, the Effect adapter, the React interface, building and running |
 | [`prove` skill](.agents/skills/prove/SKILL.md) | a `proof` stage `✗`, writing a `.proof.dfy`, or a `//@` file |
 | [`design` skill](.agents/skills/design/SKILL.md) | anything a person looks at: layout, components, stories and tokens |
+| [`make-a-prototype` skill](.agents/skills/make-a-prototype/SKILL.md) | frontends and terminal UIs (TUIs): interactive HTML prototypes in `prototype/`, synced with specs and `prototype/.notes.json` feedback |
 | [`alchemy` skill](.agents/skills/alchemy/SKILL.md) | configuring `alchemy.run.ts`, running local `workerd` dev/tests (`pnpm dev:cf`, `pnpm test:deploy`), deploying to Cloudflare, or writing deployment CI workflows |
 | [`worktrees` skill](.agents/skills/worktrees/SKILL.md) | creating a worktree for parallel work, after a pull request merges, at the end of a session, and when the disk fills up |
 | [`bug-review` skill](.agents/skills/bug-review/SKILL.md) | finishing an app, feature or PR: parallel review for bugs, leaks, state/rendering issues, inefficiencies and smells past `pnpm check` |
@@ -480,5 +488,9 @@ How `pnpm check` runs them, in its `tests` stage:
 - In the vibestack repository, if you changed `vibestack/`, `pnpm selftest`
   passes, with a new case for each new kind of mistake the change catches,
   and each new kind of `✗` has its row in the sync skill.
+- Any open feedback in `prototype/.notes.json` has been applied to the
+  prototype and matching `spec/**/*.md` rules (with addressed entries cleared),
+  and your final reply includes Vibe Studio's review link
+  (`<studioUrl>&view=prototypes` when prototypes exist or changed).
 - What you wrote has had its passes under "Writing code".
 - Your summary follows "When you stop" in the sync skill.

@@ -67,7 +67,7 @@ decision on that card's exact binding ([device requests](./index.md), "Only
 the exact binding decides an open offer before its deadline"). Reading such a
 reply as approve, decline, edit or unrelated is the phone's, which re-checks
 that the card is in view, current, unchanged and unexpired before it approves
-it as a tap would; Alpha's spoken "Send this text" is that path, and it never
+it as a tap would; a spoken "Send this text" on the phone is that path, and it never
 reaches the agent.
 
 ## Story: Call or text the person I named, as I named them

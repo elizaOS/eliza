@@ -186,13 +186,22 @@ jobs:
             ])
             const owner = domains.find(domain => domain.hostname === hostname)
             if (owner && (owner.service !== worker || owner.zone_id !== zone)) throw new Error(`${hostname} belongs to another Worker`)
-            const applicable = routes.filter(({ pattern }) => {
-              const host = pattern.replace(/^https?:\/\//, "").split("/")[0]
+            const catchAll = hostname + "/*"
+            const applicable = routes.flatMap(({ pattern, script }) => {
+              const prefix = /^https?:\/\//.exec(pattern)?.[0] ?? ""
+              const target = pattern.slice(prefix.length)
+              const host = target.split("/")[0]
               return host === hostname || (host.startsWith("*") && hostname.endsWith(host.slice(1)))
+                ? [{ prefix, target, host, script }] : []
             })
-            if (applicable.some(route => route.script !== worker)) throw new Error(`${hostname} has another Worker route`)
+            for (const prefix of ["http://", "https://"]) {
+              const matching = applicable.filter(route => route.prefix === "" || route.prefix === prefix)
+              const ownHost = matching.filter(route => route.host === hostname)
+              const governing = ownHost.some(route => route.target === catchAll) ? ownHost : matching
+              if (governing.some(route => route.script !== worker)) throw new Error(`${hostname} has another Worker route`)
+            }
             if (staging) {
-              if (!owner && !applicable.some(route => route.pattern === hostname + "/*")) throw new Error(`Missing v4 staging route for ${hostname}`)
+              if (!owner && !applicable.some(route => route.target === catchAll && (route.prefix === "" || route.prefix === "https://"))) throw new Error(`Missing v4 staging route for ${hostname}`)
               const methods = await fetch(`https://${hostname}/api/v1/auth/methods`, { redirect: "error", signal: AbortSignal.timeout(15000) })
               if (!methods.ok || typeof (await methods.json()).email !== "boolean") throw new Error(`${hostname} does not serve v4 sign-in`)
             } else if (!owner) {
@@ -391,8 +400,10 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
         run: |
           node --input-type=module <<'JS'
+          import { createHash } from "node:crypto"
           import { readFile, writeFile } from "node:fs/promises"
           const { CLOUD_ENVIRONMENT: stage, CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env
           const staging = stage === "staging"
@@ -417,8 +428,12 @@ jobs:
           }
           const names = new Set(uploaded.resources.bindings.filter(b => b.type === "secret_text").map(b => b.name))
           const bootstrap = process.env.ELIZA_CLOUD_PRIVATE_BOOTSTRAP === "true"
-          const profile = uploaded.resources.bindings.find(b => b.name === "CLOUD_PROFILE" && b.type === "plain_text")
-          const providers = JSON.parse(profile.text).environments[stage].inference.providers
+          const reviewed = process.env.ELIZA_CLOUD_V4_PROFILE.trim()
+          const digest = createHash("sha256").update(reviewed).digest("hex")
+          if (!uploaded.resources.bindings.some(b => b.name === "CLOUD_PROFILE_DIGEST" && b.type === "plain_text" && b.text === digest)) {
+            throw new Error("The live version does not carry the reviewed profile")
+          }
+          const providers = JSON.parse(reviewed).environments[stage].inference.providers
           for (const provider of providers) {
             const native = provider.kind === "workers-ai"
             if (!uploaded.resources.bindings.some(b => native ? b.name === provider.binding && b.type === "ai" : b.name === provider.apiKeyEnv && b.type === "secret_text")) {

@@ -17,7 +17,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { withLock as lockAt } from "./lock.ts";
-import { applyDelta, expandInclude, git, IDENTITY, snapshot, withAdded } from "./tree.ts";
+import { applyDelta, expandIncludeAsync, git, IDENTITY, snapshot, withAdded } from "./tree.ts";
 import { decodeToBox, encode, LEASE_MS, lineReader, type FromBox, type Outcome, type RunRecord, type RunRequest, type Sha, type ToBox } from "./wire.ts";
 
 const HOME = os.homedir();
@@ -131,12 +131,17 @@ class Session {
     this.ring.push({ n: this.sent, line, bytes, droppable: frame.t === "out" || frame.t === "err" });
     this.ringBytes += bytes;
     if (this.ringBytes > RING_BYTES) {
-      const kept = this.ring.filter((entry) => {
-        if (!entry.droppable || this.ringBytes <= RING_BYTES * 0.75) return true;
-        this.ringBytes -= entry.bytes;
-        return false;
-      });
-      this.ring = kept;
+      const target = RING_BYTES * 0.75;
+      let write = 0;
+      for (let i = 0; i < this.ring.length; i++) {
+        const entry = this.ring[i]!;
+        if (entry.droppable && this.ringBytes > target) {
+          this.ringBytes -= entry.bytes;
+        } else {
+          this.ring[write++] = entry;
+        }
+      }
+      this.ring.length = write;
     }
     this.pump();
   }
@@ -253,7 +258,12 @@ class Session {
   }
 
   private acknowledged(n: number) {
-    while (this.ring.length && this.ring[0]!.n <= n) this.ringBytes -= this.ring.shift()!.bytes;
+    let cut = 0;
+    while (cut < this.ring.length && this.ring[cut]!.n <= n) {
+      this.ringBytes -= this.ring[cut]!.bytes;
+      cut++;
+    }
+    if (cut > 0) this.ring.splice(0, cut);
   }
 
   /** Hands the link the ring frames after its cursor, as fast as it takes them. */
@@ -389,9 +399,9 @@ function askpassEnv(run: RunRequest): Record<string, string> {
 
 // ------------------------------------------------------------- setup
 
-function setupDigest(wt: string, commands: readonly string[], inputs: readonly string[]) {
+async function setupDigest(wt: string, commands: readonly string[], inputs: readonly string[]) {
   const hash = createHash("sha256").update(commands.join("\n"));
-  for (const file of expandInclude(wt, inputs, { submodules: true })) hash.update(file).update(fs.readFileSync(path.join(wt, file)));
+  for (const file of await expandIncludeAsync(wt, inputs, { submodules: true })) hash.update(file).update(fs.readFileSync(path.join(wt, file)));
   return hash.digest("hex").slice(0, 24);
 }
 
@@ -419,7 +429,7 @@ async function setup(session: Session, run: RunRequest, wt: string, stateDir: st
   if (!isInstall(run.argv) && commands.length) {
     const code = await withLock(stateDir, async () => {
       const digestFile = path.join(stateDir, "setup");
-      const digest = setupDigest(wt, commands, setupInputs);
+      const digest = await setupDigest(wt, commands, setupInputs);
       const installed = fs.existsSync(path.join(wt, "node_modules")) || !fs.existsSync(path.join(wt, "package.json"));
       if (installed && fs.readFileSync(digestFile, { encoding: "utf8", flag: "a+" }).trim() === digest) return 0;
       for (const command of commands) {
@@ -595,10 +605,75 @@ let scopes: boolean | null = null;
  */
 function canScope(): boolean {
   if (scopes !== null) return scopes;
+  const boot = bootId();
+  const limit = ceiling();
+  const cacheFile = boot ? path.join(ROOT, `scoped-${boot}-${limit}`) : "";
+  if (cacheFile) {
+    try {
+      const cached = fs.readFileSync(cacheFile, "utf8").trim();
+      if (cached === "1" || cached === "0") return (scopes = cached === "1");
+    } catch { /* probe below */ }
+  }
   scopes = fs.existsSync(`/var/lib/systemd/linger/${os.userInfo().username}`) &&
     spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=64M", "--", "true"], { stdio: "ignore", timeout: 10_000 }).status === 0;
-  if (scopes) spawnSync("systemctl", ["--user", "set-property", "--runtime", SLICE, `MemoryMax=${ceiling()}`, "MemorySwapMax=0"], { stdio: "ignore", timeout: 10_000 });
+  if (scopes) spawnSync("systemctl", ["--user", "set-property", "--runtime", SLICE, `MemoryMax=${limit}`, "MemorySwapMax=0"], { stdio: "ignore", timeout: 10_000 });
+  if (cacheFile) {
+    try {
+      fs.mkdirSync(ROOT, { recursive: true });
+      for (const name of fs.readdirSync(ROOT)) {
+        if (name.startsWith("scoped-") && path.join(ROOT, name) !== cacheFile) fs.rmSync(path.join(ROOT, name), { force: true });
+      }
+      fs.writeFileSync(cacheFile, scopes ? "1\n" : "0\n");
+    } catch { /* optional cache */ }
+  }
   return scopes;
+}
+
+const MAX_RUNS_LOG_BYTES = 5 * 1024 * 1024;
+const KEEP_RUNS_LOG_LINES = 5000;
+function appendRunsLog(file: string, entry: unknown) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(entry) + "\n");
+  try {
+    if (fs.statSync(file).size <= MAX_RUNS_LOG_BYTES) return;
+    const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+    const kept = lines.slice(-KEEP_RUNS_LOG_LINES).join("\n") + "\n";
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, kept);
+    fs.renameSync(tmp, file);
+  } catch { /* best-effort rotation */ }
+}
+
+const MAINTENANCE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const AGENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+function runBoxMaintenance(bare: string) {
+  const now = Date.now();
+  try {
+    const gcStamp = path.join(bare, ".vs-last-gc");
+    const gcStat = fs.statSync(gcStamp, { throwIfNoEntry: false });
+    const refStat = gcStat ?? fs.statSync(path.join(bare, "config"), { throwIfNoEntry: false });
+    if (refStat && now - refStat.mtimeMs > MAINTENANCE_INTERVAL_MS) {
+      fs.writeFileSync(gcStamp, `${now}\n`);
+      spawn("git", ["gc", "--prune=7.days.ago", "--quiet"], { cwd: bare, detached: true, stdio: "ignore" }).unref();
+    } else if (!gcStat) {
+      fs.writeFileSync(gcStamp, `${now}\n`);
+    }
+  } catch { /* best-effort gc */ }
+  try {
+    const agentStamp = path.join(ROOT, ".last-agent-prune");
+    const agentStat = fs.statSync(agentStamp, { throwIfNoEntry: false });
+    if (agentStat && now - agentStat.mtimeMs <= MAINTENANCE_INTERVAL_MS) return;
+    fs.writeFileSync(agentStamp, `${now}\n`);
+    const agentsDir = path.join(ROOT, "agent");
+    if (!fs.existsSync(agentsDir)) return;
+    const currentAgent = path.basename(import.meta.dirname);
+    for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true })) {
+      if (entry.name === currentAgent) continue;
+      const full = path.join(agentsDir, entry.name);
+      const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (stat && now - stat.mtimeMs > AGENT_RETENTION_MS) fs.rmSync(full, { recursive: true, force: true });
+    }
+  } catch { /* best-effort agent prune */ }
 }
 
 /** OOMPolicy=continue keeps systemd from SIGTERMing the rest of the scope when the kernel kills a process. */
@@ -699,7 +774,8 @@ async function serve(session: Session) {
   if (session.cancelled) return stop();
 
   if (run.needs.memoryBytes > limit) say(`[remote] ${run.script ?? run.argv[0]} asks for ${gb(run.needs.memoryBytes)} GB but this box has ${gb(capacity())} GB; running with a ${gb(limit)} GB limit\n`);
-  const env: NodeJS.ProcessEnv = { ...process.env, ...turboCache(wt), ...systemChrome(), ...run.env, PATH, VIBESTACK_REMOTE_SIDE: "1", VIBESTACK_REMOTE_RUN: runId };
+  const compileCache = process.env.NODE_COMPILE_CACHE || path.join(ROOT, "node-compile-cache");
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_COMPILE_CACHE: compileCache, ...turboCache(wt), ...systemChrome(), ...run.env, PATH, VIBESTACK_REMOTE_SIDE: "1", VIBESTACK_REMOTE_RUN: runId };
   const setupCode = await setup(session, run, wt, stateDir, env, limit);
   if (session.cancelled) return stop();
   if (setupCode !== 0) {
@@ -730,7 +806,7 @@ async function serve(session: Session) {
     fs.rmSync(reservationFile, { force: true });
     say(`[remote] cannot run ${run.argv[0]} in ${run.cwd || "."}: ${spawnError?.message ?? "no process"}\n`);
     const failed = record("failed", spawnError?.code === "ENOENT" ? 127 : 126, { waitedMs, setupMs });
-    fs.appendFileSync(path.join(ROOT, "runs.jsonl"), JSON.stringify({ ...failed, scoped }) + "\n");
+    appendRunsLog(path.join(ROOT, "runs.jsonl"), { ...failed, scoped });
     send({ t: "exit", record: failed });
     return;
   }
@@ -757,16 +833,18 @@ async function serve(session: Session) {
   const timeout = run.needs.watch ? null : setTimeout(() => { say(`[remote] timed out after ${run.needs.timeoutMs / 60_000} minutes; a longer limit is remote.commands.${run.script ?? "<script>"}.timeoutMinutes in vibestack.json\n`); session.cancel(); }, run.needs.timeoutMs);
   let peak = 0;
   let open = new Set<number>();
+  const watchPorts = Boolean(run.needs.watch || run.env.VIBESTACK_REMOTE_PORTS);
+  const pollMs = watchPorts || !scoped ? 1000 : 3000;
   const monitor = setInterval(() => {
     const group = [...members(pgid)];
     peak = Math.max(peak, group.reduce((sum, [, p]) => sum + p.rss, 0));
-    if (run.needs.watch || Date.now() - startedRun > 3000) {
+    if (watchPorts) {
       const ports = listeningPorts(group.map(([pid]) => pid));
       for (const port of ports) if (!open.has(port)) send({ t: "port", port, open: true });
       for (const port of open) if (!ports.has(port)) send({ t: "port", port, open: false });
       open = ports;
     }
-  }, 1000);
+  }, pollMs);
 
   // The command is done when it exits; a background child it left holding
   // stdout gets two seconds, then the rest of the group is stopped.
@@ -804,7 +882,8 @@ async function serve(session: Session) {
   });
 
   const final = record(outcome, outcome === "cancelled" ? 130 : exitCode, { waitedMs, setupMs, durationMs: Date.now() - startedRun, peakBytes: peak, cgroupPeakBytes: measured.peak });
-  fs.appendFileSync(path.join(ROOT, "runs.jsonl"), JSON.stringify({ ...final, scoped }) + "\n");
+  appendRunsLog(path.join(ROOT, "runs.jsonl"), { ...final, scoped });
+  runBoxMaintenance(bare);
   send({ t: "exit", record: final });
 }
 
@@ -886,13 +965,17 @@ async function relay(runId: string, fresh: boolean) {
   if (!socket && fresh) {
     fs.mkdirSync(runsDir(), { recursive: true, mode: 0o700 });
     const log = fs.openSync(logOf(runId), "a");
-    const owner = spawn(process.execPath, [import.meta.filename, "own", runId], { detached: true, cwd: HOME, stdio: ["ignore", "ignore", log] });
+    const compileCache = process.env.NODE_COMPILE_CACHE || path.join(ROOT, "node-compile-cache");
+    const owner = spawn(process.execPath, [import.meta.filename, "own", runId], { detached: true, cwd: HOME, env: { ...process.env, NODE_COMPILE_CACHE: compileCache }, stdio: ["ignore", "ignore", log] });
     owner.unref();
     let exited = false;
     owner.on("exit", () => { exited = true; });
     // A loaded box can take many seconds to start node; only an owner that died is a failure.
-    for (let tries = 0; tries < 600 && !socket && !exited; tries++) {
-      await sleep(100);
+    const deadline = Date.now() + 60_000;
+    let delay = 10;
+    while (!socket && !exited && Date.now() < deadline) {
+      await sleep(delay);
+      delay = Math.min(100, Math.round(delay * 1.5));
       socket = await connectTo(socketOf(runId));
     }
     if (!socket) {

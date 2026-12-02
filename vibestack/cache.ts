@@ -6,9 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { cacheDirectory } from "./config.ts";
-import { sha, tokenize } from "./util.ts";
-import { type Evaluator, installedEvaluator, executableDigest, InstallationChanged, LASTING, lasting, packageLocation, packageRoots } from "./installed.ts";
-import { findBin, findDafny, formatStamp, NEEDS_DAFNY, writeWhole } from "./run.ts";
+import { fileDigest, sha, tokenize } from "./util.ts";
+import { checkEvaluator, currentCheckMemo, type Evaluator, executableDigest, InstallationChanged, LASTING, lasting, packageLocation, packageRoots, withCheckMemo } from "./installed.ts";
+import { findBin, findDafny, formatStamp, isPidAlive, NEEDS_DAFNY, tryLock, writeWhole } from "./run.ts";
 import {
   cacheCredentials,
   type DafnyInstall,
@@ -39,12 +39,15 @@ type Check = {
   programs: Map<string, Program | undefined>;
   evaluators: Map<string, Evaluator>;
   cacheDirs: Map<string, string>;
+  dirGzEntries: Map<string, Set<string>>;
+  installedPackages: Map<string, string[]>;
   pending: Map<string, Buffer>;
   pendingDafny: Map<string, Buffer>;
   verify: Set<Pick<Program, "unchanged">>;
   isolatedVerified: Set<Program>;
   solverAt?: string;
   dafnyBytes: number;
+  dafnyNeedsAll?: boolean;
   touched: Set<string>;
   bytes: number;
   lastPublished: number;
@@ -55,17 +58,24 @@ type Check = {
 const checking = new AsyncLocalStorage<Check>();
 export const inSteadyCheck = () => !!checking.getStore();
 
-const MAX_PENDING_ENTRIES = 64;
+export const USE_TOUCH_MS = 24 * 60 * 60 * 1000;
+const MAX_PENDING_ENTRIES = 256;
 const MAX_PENDING_BYTES = 32 * 1024 ** 2;
 const PUBLISH_INTERVAL_MS = 15_000;
+const SLOW_ACTION_PUBLISH_GAP_MS = 5_000;
 
 function pendingLimit(check: Check) {
   return check.pending.size + check.pendingDafny.size >= MAX_PENDING_ENTRIES || check.bytes + check.dafnyBytes >= MAX_PENDING_BYTES;
 }
 
-function includePrograms(check: Check) {
-  for (const program of check.programs.values()) if (program?.id) check.verify.add(program);
-  for (const evaluator of check.evaluators.values()) check.verify.add(evaluator);
+function includePrograms(check: Check, scope: "all" | "lsc" = "all") {
+  for (const [key, program] of check.programs) {
+    if (!program?.id) continue;
+    if (scope === "all" || key.startsWith("lsc\0")) check.verify.add(program);
+  }
+  if (scope === "all") {
+    for (const evaluator of check.evaluators.values()) check.verify.add(evaluator);
+  }
 }
 
 function resetPending(check: Check) {
@@ -73,11 +83,13 @@ function resetPending(check: Check) {
   check.pendingDafny.clear();
   check.verify.clear();
   check.dafnyBytes = 0;
+  check.dafnyNeedsAll = false;
   check.bytes = 0;
 }
 
-function verifyPrograms(check: Check, complete: boolean): boolean {
-  if (complete) includePrograms(check);
+function verifyPrograms(check: Check, scope: "none" | "lsc" | "all"): boolean {
+  if (scope === "all") includePrograms(check, "all");
+  else if (scope === "lsc") includePrograms(check, "lsc");
   const replaced = [...check.verify].some((tool) => !tool.unchanged());
   if (!replaced && !check.changed) return true;
   check.changed = true;
@@ -86,9 +98,9 @@ function verifyPrograms(check: Check, complete: boolean): boolean {
   return false;
 }
 
-function publishChecked() {
-  const check = checking.getStore();
-  if (!check || !verifyPrograms(check, false) || !check.pending.size) return;
+function publishChecked(check = checking.getStore()) {
+  if (!check) return;
+  if (!verifyPrograms(check, "none") || !check.pending.size) return;
   for (const [file, bytes] of check.pending) writeWhole(file, bytes);
   check.pending.clear();
   check.verify.clear();
@@ -96,8 +108,23 @@ function publishChecked() {
   check.lastPublished = performance.now();
 }
 
-function publishDafny(check: Check) {
-  if (!verifyPrograms(check, true)) return;
+function publishDafny(check: Check, complete = false) {
+  const scope = complete || check.dafnyNeedsAll ? "all" : "lsc";
+  if (scope === "all") {
+    if (!verifyPrograms(check, "all")) return;
+  } else {
+    const lscTools: Pick<Program, "unchanged">[] = [];
+    for (const [key, program] of check.programs) {
+      if (program?.id && key.startsWith("lsc\0")) lscTools.push(program);
+    }
+    const replaced = lscTools.some((tool) => !tool.unchanged());
+    if (replaced || check.changed) {
+      check.changed = true;
+      resetPending(check);
+      if (replaced) throw new InstallationChanged();
+      return;
+    }
+  }
   const installed = check.installation;
   if ((installed && (installed.files ? !installed.unchanged() : checking.exit(installation).at !== installed.at))
     || (check.solverAt !== undefined && solverStamp(solverCandidates()) !== check.solverAt)) {
@@ -108,12 +135,13 @@ function publishDafny(check: Check) {
   for (const [file, bytes] of check.pendingDafny) writeWhole(file, bytes);
   check.pendingDafny.clear();
   check.dafnyBytes = 0;
+  check.dafnyNeedsAll = false;
 }
 
 export function certifyInstallation() {
   const check = checking.getStore();
   if (!check) return;
-  publishDafny(check);
+  publishDafny(check, true);
   if (check.changed) throw new InstallationChanged();
   for (const [file, bytes] of check.pending) writeWhole(file, bytes);
   resetPending(check);
@@ -125,8 +153,22 @@ function installation(): DafnyInstall | { at: string; files?: undefined } {
   return scope ? (scope.installation ??= readDafnyInstallation()) : readDafnyInstallation();
 }
 /** Run a check, which reads Dafny's installation once: its final certification checks that installation even after a wholly warm run. */
-export const steady = <T>(run: () => Promise<T>) => {
-  const check: Check = { programs: new Map(), evaluators: new Map(), cacheDirs: new Map(), pending: new Map(), pendingDafny: new Map(), verify: new Set(), isolatedVerified: new Set(), touched: new Set(), bytes: 0, dafnyBytes: 0, lastPublished: -Infinity };
+export const steady = <T>(run: () => Promise<T>) => withCheckMemo(() => {
+  const check: Check = {
+    programs: new Map(),
+    evaluators: currentCheckMemo()!.evaluators,
+    cacheDirs: new Map(),
+    dirGzEntries: new Map(),
+    installedPackages: new Map(),
+    pending: new Map(),
+    pendingDafny: new Map(),
+    verify: new Set(),
+    isolatedVerified: new Set(),
+    touched: new Set(),
+    bytes: 0,
+    dafnyBytes: 0,
+    lastPublished: -Infinity,
+  };
   return checking.run(check, async () => {
     try {
       const result = await run();
@@ -137,7 +179,7 @@ export const steady = <T>(run: () => Promise<T>) => {
       resetPending(check);
     }
   });
-};
+});
 
 export async function withStableInstallation<T>(attempt: () => Promise<T>): Promise<T> {
   for (let retries = 0; ; retries++) {
@@ -162,9 +204,49 @@ const TOOL_PACKAGES = { quint: "@informalsystems/quint", lsc: "lemmascript" } as
 const packageName = (name: string) => /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(name);
 const NODE_FLAGS = ["NODE_OPTIONS", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN"] as const;
 const nodeFlags = () => JSON.stringify(NODE_FLAGS.map((name) => process.env[name] ?? ""));
-type Isolated = { entry: string; script: string };
+type Isolated = { dir: string; entry: string; script?: string };
 type Program = { exe: string; unchanged: () => boolean; verifyIsolated?: () => boolean } & ({ id: string; isolated: Isolated } | { id: undefined; isolated?: never });
 const latest = new Map<string, Program>();
+
+const isoIndexPath = (index: string) => index.replace(/\.json\.zst$/, ".iso.zst");
+const leasesDir = (cacheDir: string) => path.join(cacheDir, "programs", ".leases");
+const locksDir = (cacheDir: string) => path.join(cacheDir, "programs", ".locks");
+const activeLeases = new Set<string>();
+let leaseExitHooked = false;
+
+function acquireViewLease(cacheDir: string, viewName: string) {
+  const dir = leasesDir(cacheDir);
+  const lease = path.join(dir, `${viewName}.${process.pid}`);
+  if (activeLeases.has(lease)) return;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(lease, "");
+    activeLeases.add(lease);
+    if (!leaseExitHooked) {
+      leaseExitHooked = true;
+      process.once("exit", () => {
+        for (const file of activeLeases) {
+          try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
+        }
+        activeLeases.clear();
+      });
+    }
+  } catch { /* optional lease */ }
+}
+
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function acquireBuildLock(lockFile: string, view: string): (() => void) | undefined {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const deadline = Date.now() + 60_000;
+  let delay = 25;
+  while (true) {
+    const held = tryLock(lockFile);
+    if (typeof held === "function") return held;
+    if (fs.existsSync(view) || Date.now() >= deadline) return undefined;
+    sleepSync(delay);
+    delay = Math.min(200, delay * 2);
+  }
+}
 
 function virtualStore(dir: string): string | undefined {
   for (let at = dir; at !== path.dirname(at); at = path.dirname(at)) if (path.basename(at) === ".pnpm") return at;
@@ -289,24 +371,50 @@ function launcherInputs(exe: string, packageDir: string, exists: (file: string) 
 const isStamps = (value: unknown): value is [string, string][] => Array.isArray(value) && value.every((entry) =>
   Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string");
 
-function readProgram(index: string, key: string): { id: string; isolated: Isolated; unchangedSource: () => boolean; unchangedIsolated: () => boolean } | undefined {
+function readProgram(index: string, key: string, needsScript: boolean): { id: string; isolated: Isolated; unchangedSource: () => boolean; unchangedIsolated: () => boolean } | undefined {
+  const isoIndex = isoIndexPath(index);
   try {
     const data: unknown = JSON.parse(zstdDecompressSync(fs.readFileSync(index)).toString("utf8"));
-    if (!Array.isArray(data)) return undefined;
-    const [saved, id, sourceFiles, sourceLinks, isolated, isolatedFiles, isolatedLinks] = data;
+    if (!Array.isArray(data) || data.length !== 5) {
+      fs.rmSync(index, { force: true });
+      fs.rmSync(isoIndex, { force: true });
+      return undefined;
+    }
+    const [saved, id, sourceFiles, sourceLinks, isolated] = data;
     if (saved !== key || typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) || !isStamps(sourceFiles) || !sourceFiles.length || !isStamps(sourceLinks)) return undefined;
-    if (!isStamps(isolatedFiles) || !isStamps(isolatedLinks)) return undefined;
-    const programsRoot = path.join(path.dirname(LASTING), "programs") + path.sep;
-    if (typeof isolated !== "object" || !isolated || typeof isolated.entry !== "string" || typeof isolated.script !== "string"
-      || ![isolated.entry, isolated.script].every((file) => file.startsWith(programsRoot) && isolatedFiles.some(([observed]) => observed === file))) return undefined;
+    const programsRoot = path.join(path.dirname(LASTING), "programs", "1") + path.sep;
+    if (typeof isolated !== "object" || !isolated || typeof isolated.dir !== "string" || typeof isolated.entry !== "string"
+      || (needsScript ? typeof isolated.script !== "string" : isolated.script !== undefined)
+      || !isolated.dir.startsWith(programsRoot)
+      || !isolated.entry.startsWith(isolated.dir + path.sep)
+      || (isolated.script !== undefined && !isolated.script.startsWith(isolated.dir + path.sep))) return undefined;
+    if (!fs.statSync(isoIndex, { throwIfNoEntry: false })?.isFile()) return undefined;
     const parsedSourceFiles = parseStamps(sourceFiles);
     const parsedSourceLinks = parseStamps(sourceLinks);
     const unchangedSource = () => sameParsed(parsedSourceFiles, true) && sameParsed(parsedSourceLinks, false);
-    if (!unchangedSource() || !fs.existsSync(isolated.entry) || !fs.existsSync(isolated.script)) return undefined;
-    let parsedIsolatedFiles: ParsedStamp[] | undefined;
-    let parsedIsolatedLinks: ParsedStamp[] | undefined;
-    const unchangedIsolated = () => sameParsed(parsedIsolatedFiles ??= parseStamps(isolatedFiles), true) && sameParsed(parsedIsolatedLinks ??= parseStamps(isolatedLinks), false);
-    return { id, isolated: { entry: isolated.entry, script: isolated.script }, unchangedSource, unchangedIsolated };
+    if (!unchangedSource() || !fs.existsSync(isolated.entry) || (isolated.script !== undefined && !fs.existsSync(isolated.script))) return undefined;
+    let parsedIsolated: { files: ParsedStamp[]; links: ParsedStamp[] } | null | undefined;
+    const unchangedIsolated = () => {
+      if (parsedIsolated === undefined) {
+        try {
+          const isoData: unknown = JSON.parse(zstdDecompressSync(fs.readFileSync(isoIndex)).toString("utf8"));
+          if (!Array.isArray(isoData) || isoData.length !== 2) { parsedIsolated = null; return false; }
+          const [isolatedFiles, isolatedLinks] = isoData;
+          if (!isStamps(isolatedFiles) || !isStamps(isolatedLinks)) { parsedIsolated = null; return false; }
+          const required = isolated.script !== undefined ? [isolated.entry, isolated.script] : [isolated.entry];
+          if (!required.every((file) => isolatedFiles.some(([observed]) => observed === file))) { parsedIsolated = null; return false; }
+          parsedIsolated = { files: parseStamps(isolatedFiles), links: parseStamps(isolatedLinks) };
+        } catch {
+          parsedIsolated = null;
+          return false;
+        }
+      }
+      return parsedIsolated !== null && sameParsed(parsedIsolated.files, true) && sameParsed(parsedIsolated.links, false);
+    };
+    const resolved: Isolated = isolated.script !== undefined
+      ? { dir: isolated.dir, entry: isolated.entry, script: isolated.script }
+      : { dir: isolated.dir, entry: isolated.entry };
+    return { id, isolated: resolved, unchangedSource, unchangedIsolated };
   } catch {
     return undefined;
   }
@@ -386,46 +494,59 @@ function packageGraph(exe: string, name: string) {
   const [main, loaded] = packageRoots(exe, name, observeLocation);
   if (!main) throw new Error(`no ${name} with a version is installed beside ${exe} or these tools; run pnpm install`);
   const roots = [visit(main), loaded && visit(loaded)];
-  const isolate = (id: string, entry: string, expected: readonly string[]): Isolated => {
+  const isolate = (id: string, entry: string, expected: readonly string[], withScript: boolean): Isolated => {
     if (!complete) throw new Error("a declared dependency needs ambient resolution");
-    const script = path.join(import.meta.dirname, `simulator${path.extname(import.meta.filename)}`);
-    observed(script);
-    const scriptId = executableDigest(script);
-    const directory = path.join(path.dirname(LASTING), "programs", "1");
-    const view = path.join(directory, `${id}-${scriptId.slice(0, 12)}`);
+    const script = withScript ? path.join(import.meta.dirname, `simulator${path.extname(import.meta.filename)}`) : undefined;
+    let scriptId: string | undefined;
+    if (script) {
+      observed(script);
+      scriptId = executableDigest(script);
+    }
+    const cacheDir = path.dirname(LASTING);
+    const directory = path.join(cacheDir, "programs", "1");
+    const viewName = scriptId ? `${id}-${scriptId.slice(0, 12)}` : id;
+    const view = path.join(directory, viewName);
     const dependencies = graph.map((node, index): [string, number | null][] => node.dependencies.some(([name]) => name === node.name) ? node.dependencies : [...node.dependencies, [node.name, index]]);
     fs.mkdirSync(directory, { recursive: true });
+    acquireViewLease(cacheDir, viewName);
     if (!fs.existsSync(view)) {
-      const staged = fs.mkdtempSync(path.join(directory, ".building-"));
+      const releaseBuild = acquireBuildLock(path.join(locksDir(cacheDir), `build-${viewName}.lock`), view);
       try {
-        for (const [index, { dir }] of graph.entries()) {
-          const target = path.join(staged, "packages", String(index));
-          fs.cpSync(dir, target, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
-            filter: (file) => {
-              if (["node_modules", ".git"].includes(path.basename(file))) return false;
-              if (fs.lstatSync(file).isSymbolicLink()) {
-                const link = fs.readlinkSync(file);
-                if (path.isAbsolute(link) || path.relative(dir, fs.realpathSync(file)).startsWith("..")) throw new Error("a package link escapes its isolated installation");
+        if (!fs.existsSync(view)) {
+          const staged = fs.mkdtempSync(path.join(directory, ".building-"));
+          try {
+            for (const [index, { dir }] of graph.entries()) {
+              const target = path.join(staged, "packages", String(index));
+              fs.cpSync(dir, target, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
+                filter: (file) => {
+                  if (["node_modules", ".git"].includes(path.basename(file))) return false;
+                  if (fs.lstatSync(file).isSymbolicLink()) {
+                    const link = fs.readlinkSync(file);
+                    if (path.isAbsolute(link) || path.relative(dir, fs.realpathSync(file)).startsWith("..")) throw new Error("a package link escapes its isolated installation");
+                  }
+                  return true;
+                } });
+              const modules = path.join(target, "node_modules");
+              fs.mkdirSync(modules);
+              for (const [name, dependency] of dependencies[index]) if (dependency !== null) {
+                const link = path.join(modules, name);
+                fs.mkdirSync(path.dirname(link), { recursive: true });
+                fs.symlinkSync(path.relative(path.dirname(link), path.join(staged, "packages", String(dependency))), link, "dir");
               }
-              return true;
-            } });
-          const modules = path.join(target, "node_modules");
-          fs.mkdirSync(modules);
-          for (const [name, dependency] of dependencies[index]) if (dependency !== null) {
-            const link = path.join(modules, name);
+            }
+            fs.writeFileSync(path.join(staged, "package.json"), '{"type":"module"}');
+            const loaded = roots[1] ?? roots[0];
+            const link = path.join(staged, "node_modules", name);
             fs.mkdirSync(path.dirname(link), { recursive: true });
-            fs.symlinkSync(path.relative(path.dirname(link), path.join(staged, "packages", String(dependency))), link, "dir");
-          }
+            fs.symlinkSync(path.relative(path.dirname(link), path.join(staged, "packages", String(loaded))), link, "dir");
+            if (script) fs.copyFileSync(script, path.join(staged, path.basename(script)));
+            if (!sameFiles(observations, links)) throw new InstallationChanged();
+            try { fs.renameSync(staged, view); } catch (error) { if (!fs.existsSync(view)) throw error; }
+          } finally { fs.rmSync(staged, { recursive: true, force: true }); }
         }
-        fs.writeFileSync(path.join(staged, "package.json"), '{"type":"module"}');
-        const loaded = roots[1] ?? roots[0];
-        const link = path.join(staged, "node_modules", name);
-        fs.mkdirSync(path.dirname(link), { recursive: true });
-        fs.symlinkSync(path.relative(path.dirname(link), path.join(staged, "packages", String(loaded))), link, "dir");
-        fs.copyFileSync(script, path.join(staged, path.basename(script)));
-        if (!sameFiles(observations, links)) throw new InstallationChanged();
-        try { fs.renameSync(staged, view); } catch (error) { if (!fs.existsSync(view)) throw error; }
-      } finally { fs.rmSync(staged, { recursive: true, force: true }); }
+      } finally {
+        releaseBuild?.();
+      }
     }
     const modulesMatch = (directory: string, names: string[]) => {
       observeLocation(directory);
@@ -448,12 +569,12 @@ function packageGraph(exe: string, name: string) {
         if (!observeLocation(link) || fs.realpathSync(link) !== path.join(view, "packages", String(dependency))) throw new Error("an isolated dependency differs from its source");
       }
     }
-    const privateScript = path.join(view, path.basename(script));
+    const privateScript = script ? path.join(view, path.basename(script)) : undefined;
     const privateEntry = path.join(view, "packages", String(roots[0]), path.relative(main, entry));
     if (!observeLocation(privateEntry) || path.relative(path.join(view, "packages", String(roots[0])), fs.realpathSync(privateEntry)).split(path.sep).includes("..")
       || hashFileBytes(privateEntry) !== executableDigest(entry)) throw new Error("an isolated entry differs from its source");
-    for (const file of [privateScript, path.join(view, "package.json"), path.join(view, "node_modules", name)]) observeLocation(file);
-    if (hashFileBytes(privateScript) !== scriptId) throw new Error("an isolated runner differs from its source");
+    for (const file of [...privateScript ? [privateScript] : [], path.join(view, "package.json"), path.join(view, "node_modules", name)]) observeLocation(file);
+    if (privateScript && hashFileBytes(privateScript) !== scriptId) throw new Error("an isolated runner differs from its source");
     if (fs.readFileSync(path.join(view, "package.json"), "utf8") !== '{"type":"module"}') throw new Error("an isolated runner has a different module format");
     modulesMatch(path.join(view, "node_modules"), [name]);
     const loadedLink = path.join(view, "node_modules", name);
@@ -464,17 +585,42 @@ function packageGraph(exe: string, name: string) {
     }
     if (observeLocation(path.join(view, "packages", "node_modules"))) throw new Error("isolated packages have ambient modules");
     if (!sameFiles(observations, links)) throw new InstallationChanged();
-    return { entry: privateEntry, script: privateScript };
+    return privateScript ? { dir: view, entry: privateEntry, script: privateScript } : { dir: view, entry: privateEntry };
   };
   const unchanged = () => sameFiles(observations, links);
   return { graph, roots, main, contents, observeLocation, isolate, files: observations, links, unchanged };
 }
 
-export const installedPackages = (exe: string, name: string) => packageGraph(exe, name).graph.map((p) => p.version).sort();
+export function installedPackages(exe: string, name: string): string[] {
+  const scope = checking.getStore();
+  const cacheKey = `${name}\0${exe}`;
+  const inCheck = scope?.installedPackages.get(cacheKey);
+  if (inCheck) return inCheck;
+  const exeStamp = fileStamp(exe);
+  const { value, keep } = lasting(`installed-packages ${name} ${exe}`, [exe], exeStamp);
+  if (value !== undefined) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed) && parsed.length === 3 && isStamps(parsed[0]) && isStamps(parsed[1])
+        && Array.isArray(parsed[2]) && parsed[2].every((v) => typeof v === "string")
+        && sameFiles(parsed[0], parsed[1])) {
+        scope?.installedPackages.set(cacheKey, parsed[2]);
+        return parsed[2];
+      }
+    } catch { /* recompute below */ }
+  }
+  const graph = packageGraph(exe, name);
+  const versions = graph.graph.map((p) => p.version).sort();
+  if (exeStamp && graph.unchanged()) {
+    keep(JSON.stringify([[...graph.files], [...graph.links], versions]));
+  }
+  scope?.installedPackages.set(cacheKey, versions);
+  return versions;
+}
 
 const MAX_LATEST_PROGRAMS = 8;
-const MAX_CACHED_VIEWS = 8;
-const MAX_CACHED_INSTALLATIONS = 24;
+const MAX_CACHED_VIEWS = 16;
+const MAX_CACHED_INSTALLATIONS = 48;
 let prunedViews = false;
 
 function resolvedNodeForShim(exe: string): string {
@@ -493,7 +639,7 @@ function resolvedNodeForShim(exe: string): string {
   return "";
 }
 
-function touchIfStale(target: string, maxAgeMs = 60_000) {
+function touchIfStale(target: string, maxAgeMs = USE_TOUCH_MS) {
   try {
     const now = Date.now();
     const stat = fs.lstatSync(target, { throwIfNoEntry: false });
@@ -501,40 +647,86 @@ function touchIfStale(target: string, maxAgeMs = 60_000) {
   } catch { /* optional touch */ }
 }
 
-function prunePrograms(programsDir: string, keepViews: ReadonlySet<string>, cacheDir: string) {
-  const now = Date.now();
-  const expired = now - 30 * 24 * 60 * 60 * 1000;
-  const recentGrace = now - 60 * 60 * 1000;
-  if (fs.existsSync(programsDir)) {
-    const views: { path: string; mtimeMs: number; keep: boolean }[] = [];
-    for (const entry of fs.readdirSync(programsDir, { withFileTypes: true })) {
-      const full = path.join(programsDir, entry.name);
-      const stat = fs.lstatSync(full, { throwIfNoEntry: false });
-      if (!stat) continue;
-      if (entry.name.startsWith(".building-")) {
-        if (stat.mtimeMs < recentGrace) fs.rmSync(full, { recursive: true, force: true });
-      } else if (entry.isDirectory()) {
-        views.push({ path: full, mtimeMs: stat.mtimeMs, keep: keepViews.has(entry.name) });
-      } else {
-        fs.rmSync(full, { recursive: true, force: true });
-      }
+function activeLeasedViews(cacheDir: string): Set<string> {
+  const leased = new Set<string>();
+  const dir = leasesDir(cacheDir);
+  if (!fs.existsSync(dir)) return leased;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const match = /^(.+)\.(\d+)$/.exec(entry.name);
+    if (!entry.isFile() || !match) {
+      fs.rmSync(full, { recursive: true, force: true });
+      continue;
     }
-    views.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    views.forEach((view, index) => {
-      if (!view.keep && (view.mtimeMs < expired || (index >= MAX_CACHED_VIEWS && view.mtimeMs < recentGrace))) {
-        fs.rmSync(view.path, { recursive: true, force: true });
-      }
-    });
+    if (isPidAlive(Number(match[2]))) leased.add(match[1]);
+    else fs.rmSync(full, { force: true });
   }
-  for (const entry of fs.readdirSync(cacheDir, { withFileTypes: true })) {
-    if (entry.isFile() && /^installed-(?:[a-f0-9]{24}|lsc|quint|quint-host)\.json\.zst$/.test(entry.name)) {
-      fs.rmSync(path.join(cacheDir, entry.name), { force: true });
+  return leased;
+}
+
+function pruneOrphanedIsoIndices(installationsDir: string) {
+  if (!fs.existsSync(installationsDir)) return;
+  const names = new Set(fs.readdirSync(installationsDir));
+  for (const file of names) {
+    if (file.endsWith(".iso.zst") && !names.has(file.slice(0, -".iso.zst".length) + ".json.zst")) {
+      fs.rmSync(path.join(installationsDir, file), { force: true });
     }
   }
 }
 
+function prunePrograms(programsDir: string, keepViews: ReadonlySet<string>, cacheDir: string) {
+  let release: (() => void) | number | undefined;
+  try {
+    fs.mkdirSync(locksDir(cacheDir), { recursive: true });
+    release = tryLock(path.join(locksDir(cacheDir), "prune.lock"));
+    if (typeof release === "number") return;
+    const now = Date.now();
+    const expired = now - 30 * 24 * 60 * 60 * 1000;
+    const recentGrace = now - 60 * 60 * 1000;
+    const leased = activeLeasedViews(cacheDir);
+    const programsParent = path.dirname(programsDir);
+    if (fs.existsSync(programsParent)) {
+      for (const entry of fs.readdirSync(programsParent, { withFileTypes: true })) {
+        if (!entry.name.startsWith(".corrupt-")) continue;
+        const full = path.join(programsParent, entry.name);
+        const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (stat && now - stat.mtimeMs > 60_000) fs.rmSync(full, { recursive: true, force: true });
+      }
+    }
+    if (fs.existsSync(programsDir)) {
+      const views: { path: string; mtimeMs: number; keep: boolean }[] = [];
+      for (const entry of fs.readdirSync(programsDir, { withFileTypes: true })) {
+        const full = path.join(programsDir, entry.name);
+        const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (!stat) continue;
+        if (entry.name.startsWith(".building-")) {
+          if (stat.mtimeMs < recentGrace) fs.rmSync(full, { recursive: true, force: true });
+        } else if (entry.isDirectory()) {
+          views.push({ path: full, mtimeMs: stat.mtimeMs, keep: keepViews.has(entry.name) || leased.has(entry.name) });
+        } else {
+          fs.rmSync(full, { recursive: true, force: true });
+        }
+      }
+      views.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      views.forEach((view, index) => {
+        if (!view.keep && (view.mtimeMs < expired || (index >= MAX_CACHED_VIEWS && view.mtimeMs < recentGrace))) {
+          fs.rmSync(view.path, { recursive: true, force: true });
+        }
+      });
+    }
+    for (const entry of fs.readdirSync(cacheDir, { withFileTypes: true })) {
+      if (entry.isFile() && /^installed-(?:[a-f0-9]{24}|lsc|quint|quint-host)\.json\.zst$/.test(entry.name)) {
+        fs.rmSync(path.join(cacheDir, entry.name), { force: true });
+      }
+    }
+    pruneOrphanedIsoIndices(path.join(cacheDir, "installations"));
+  } finally {
+    if (typeof release === "function") release();
+  }
+}
+
 let programSource: string | undefined;
-const programMeta = new WeakMap<Program, { index: string; latestKey: string; unchangedSource: () => boolean }>();
+const programMeta = new WeakMap<Program, { index: string; viewDir: string; latestKey: string; unchangedSource: () => boolean }>();
 export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES): Program | undefined {
   const scope = checking.getStore();
   const key = `${tool}\0${path.resolve(root)}`;
@@ -544,6 +736,7 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
     scope?.programs.set(key, undefined);
     return undefined;
   }
+  const needsScript = tool === "quint";
   const latestKey = `${tool}\0${exe}`;
   let previous = latest.get(latestKey);
   if (!previous || !previous.unchanged()) {
@@ -551,12 +744,13 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
     const commandPath = process.env.PATH;
     const resolvedNode = resolvedNodeForShim(exe);
     const nodeOptions = nodeFlags();
-    const indexKey = sha("install-v2", programSource ??= code([`cache${ext}`, `installed${ext}`, `run${ext}`]), import.meta.dirname, path.resolve(exe), searchPath ?? "", resolvedNode, nodeOptions ?? "", process.execPath, process.version, process.platform, process.arch);
+    const indexKey = sha("install-v3", tool, programSource ??= code([`cache${ext}`, `installed${ext}`, `run${ext}`]), import.meta.dirname, path.resolve(exe), searchPath ?? "", resolvedNode, nodeOptions ?? "", process.execPath, process.version, process.platform, process.arch);
     const name = `installed-${indexKey.slice(0, 24)}.json.zst`;
     const cacheDir = path.dirname(LASTING);
     const directory = path.join(cacheDir, "installations");
     const index = path.join(directory, name);
-    let installed: { id: string; isolated: Isolated; unchangedSource: () => boolean; unchangedIsolated: () => boolean } | undefined = isUnsure() || previous ? undefined : readProgram(index, indexKey);
+    const isoIndex = isoIndexPath(index);
+    let installed: { id: string; isolated: Isolated; unchangedSource: () => boolean; unchangedIsolated: () => boolean } | undefined = isUnsure() || previous ? undefined : readProgram(index, indexKey, needsScript);
     const rememberLatest = (entry: Program) => {
       if (!latest.has(latestKey) && latest.size >= MAX_LATEST_PROGRAMS) latest.delete(latest.keys().next().value!);
       latest.delete(latestKey);
@@ -565,10 +759,15 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
     };
     const cleanup = (isolated?: Isolated) => {
       const keepViews = new Set<string>();
-      for (const item of latest.values()) if (item.isolated) keepViews.add(path.basename(path.dirname(item.isolated.script)));
-      if (isolated) keepViews.add(path.basename(path.dirname(isolated.script)));
-      if (isolated) touchIfStale(path.dirname(isolated.script));
+      for (const item of latest.values()) if (item.isolated) keepViews.add(path.basename(item.isolated.dir));
+      if (isolated) {
+        const viewName = path.basename(isolated.dir);
+        keepViews.add(viewName);
+        acquireViewLease(cacheDir, viewName);
+        touchIfStale(isolated.dir);
+      }
       touchIfStale(index);
+      touchIfStale(isoIndex);
       if (prunedViews) return;
       prunedViews = true;
       try {
@@ -588,7 +787,7 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
           const sourceFileKeys = new Set(sourceFilesSnapshot.map(([f]) => f));
           const sourceLinkKeys = new Set(sourceLinksSnapshot.map(([f]) => f));
           const id = sha(launcher.digest, JSON.stringify([roots, graph.map(({ version, dependencies }, index) => [version, expected[index], dependencies])]), `node@${process.versions.node}:${process.platform}:${process.arch}`);
-          const isolated = isolate(id, launcher.entry, expected);
+          const isolated = isolate(id, launcher.entry, expected, needsScript);
           const isolatedFiles = [...files].filter(([f]) => !sourceFileKeys.has(f));
           const isolatedLinks = [...links].filter(([f]) => !sourceLinkKeys.has(f));
           const parsedSourceFiles = parseStamps(sourceFilesSnapshot);
@@ -603,7 +802,8 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
           };
           if (!isUnsure()) {
             try {
-              writeWhole(index, zstdCompressSync(JSON.stringify([indexKey, id, sourceFilesSnapshot, sourceLinksSnapshot, isolated, isolatedFiles, isolatedLinks])));
+              writeWhole(isoIndex, zstdCompressSync(JSON.stringify([isolatedFiles, isolatedLinks])));
+              writeWhole(index, zstdCompressSync(JSON.stringify([indexKey, id, sourceFilesSnapshot, sourceLinksSnapshot, isolated])));
               cleanup(isolated);
             } catch { /* optional cache */ }
           }
@@ -616,7 +816,7 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
           && unchangedSource() && (!isolatedChecked || unchangedIsolated());
         const verifyIsolated = () => { isolatedChecked = true; return unchangedIsolated(); };
         previous = rememberLatest({ exe, id: installed.id, isolated: installed.isolated, unchanged: stable, verifyIsolated });
-        programMeta.set(previous, { index, latestKey, unchangedSource });
+        programMeta.set(previous, { index, viewDir: installed.isolated.dir, latestKey, unchangedSource });
       } else {
         const stable = () => process.env.NODE_PATH === searchPath && nodeFlags() === nodeOptions && process.env.PATH === commandPath && unchanged();
         previous = rememberLatest({ exe, id: undefined, unchanged: stable });
@@ -634,7 +834,7 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
           && unchangedSource() && (!isolatedChecked || unchangedIsolated()),
         verifyIsolated,
       });
-      programMeta.set(previous, { index, latestKey, unchangedSource });
+      programMeta.set(previous, { index, viewDir: installed.isolated.dir, latestKey, unchangedSource });
     }
   }
   const program: Program = { ...previous, unchanged: () => findBin(tool, root) === exe && previous.unchanged() };
@@ -660,6 +860,14 @@ export function recoverIsolatedProgram(root: string, tool: keyof typeof TOOL_PAC
     throw new InstallationChanged();
   }
   fs.rmSync(meta.index, { force: true });
+  fs.rmSync(isoIndexPath(meta.index), { force: true });
+  if (meta.viewDir && fs.existsSync(meta.viewDir)) {
+    const quarantine = path.join(path.dirname(path.dirname(meta.viewDir)), `.corrupt-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    try {
+      fs.renameSync(meta.viewDir, quarantine);
+      fs.rmSync(quarantine, { recursive: true, force: true });
+    } catch { /* already moved or removed */ }
+  }
   latest.delete(meta.latestKey);
   const scope = checking.getStore();
   scope?.programs.delete(`${tool}\0${path.resolve(root)}`);
@@ -668,12 +876,7 @@ export function recoverIsolatedProgram(root: string, tool: keyof typeof TOOL_PAC
 }
 
 export function evaluatorForCheck(root: string): Evaluator | undefined {
-  const scope = checking.getStore();
-  const known = scope?.evaluators.get(root);
-  if (known) return known;
-  const evaluator = installedEvaluator(root);
-  if (evaluator) scope?.evaluators.set(root, evaluator);
-  return evaluator;
+  return checkEvaluator(root);
 }
 
 export function stableInstallation(same: boolean) {
@@ -737,7 +940,8 @@ const SCHEDULING = new Set(["TOOL_TIMEOUT", "WATCH", "ACCOUNTING_TIMEOUT", "onPa
   "seconds", "psArgs", "processTable", "processes", "readCounters", "startedBy", "darwinCpu", "linuxTicksPerSecond", "cpuCounters", "CpuReading",
   "toolCpuSeconds", "CpuRetry", "CpuWatcher", "watched", "watchTimer", "polling", "watchCpu", "signal", "ending", "endAll", "endsWithTheCheck",
   "startAttached", "Priority", "SLOTS", "busy", "waiting", "abortedTables", "waitForSlot", "releaseSlot", "inSlot", "startGroup", "NEEDS_DAFNY", "run",
-  "KEPT_IDLE", "IDLE_GRACE", "trimming", "trimIdle"]);
+  "KEPT_IDLE", "IDLE_GRACE", "trimming", "trimIdle",
+  "SlotOptions", "SlotWaiter", "LEAF_TOOLS", "globalSlots", "registerActivePeer", "activePeerCount", "hasGlobalWaiter", "totalWaiting", "pumpWaiters", "envKeyFor", "isPidAlive"]);
 const DECLARES = new Set(["export", "declare", "async", "function", "const", "let", "var", "class", "interface", "type", "enum", "import"]);
 /** A script's code, named as `loadTools` names it, without the top-level declarations `left` names. */
 function codeWithout(text: string, left: ReadonlySet<string>) {
@@ -797,7 +1001,7 @@ function loadTools() {
   return { tools, unsure };
 }
 const { tools, unsure } = loadTools();
-const isUnsure = () => unsure;
+export const isUnsure = () => unsure;
 /** The code of these scripts, by their names and tokens. */
 const code = (files: string[]) => sha(...files.sort().map((f) => `${f}\0${tools.get(f)?.code}`)).slice(0, 12);
 /** Every tool's script, where it is: a page that runs one of them may run any (explore.ts, `pageInputs`). */
@@ -824,15 +1028,15 @@ export function otherToolBuild(): { scripts: Set<string>; digest: () => string |
   const dir = path.join(root, layer === "dist" ? source : "dist");
   if (!isDirectory(dir)) return undefined;
   const extension = layer === "dist" ? ".ts" : ".js";
-  const scripts = new Set([...tools.keys()].map((file) => fs.realpathSync(dir) + path.sep + file.slice(0, -ext.length) + extension));
+  const realDir = fs.realpathSync(dir);
+  const scripts = new Set([...tools.keys()].map((file) => realDir + path.sep + file.slice(0, -ext.length) + extension));
   const digest = () => {
     if (!isDirectory(dir)) return undefined;
     const entries = fs.readdirSync(dir, { recursive: true, withFileTypes: true });
     if (entries.some((entry) => !entry.isDirectory() && !entry.isFile())) return undefined;
     const hash = createHash("sha256");
     for (const file of entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort()) {
-      const bytes = fs.readFileSync(file);
-      hash.update(`${path.relative(dir, file).split(path.sep).join("/")}\0${bytes.length}\0`).update(bytes);
+      hash.update(`${path.relative(dir, file).split(path.sep).join("/")}\0${fileDigest(file)}\0`);
     }
     return hash.digest("hex");
   };
@@ -866,12 +1070,16 @@ type Stage = (typeof STAGES)[number];
  * The versions and the verifier are read for each key, so a process that outlives a reinstall, as `watch` does, keys by
  * what is installed now.
  */
+const exploreRunsTools = new AsyncLocalStorage<boolean>();
+export const withExploreTools = <T>(runsTools: boolean, run: () => T): T => exploreRunsTools.run(runsTools, run);
+
 const toolchains = new Map<string, Promise<Key | undefined>>();
-async function toolchainId(root: string, stage: Stage): Promise<Key | undefined> {
-  const everything = stage === "tests" || stage === "traces" || stage === "explore";
+async function toolchainId(root: string, stage: Stage, runsTools = true): Promise<Key | undefined> {
+  const plainExplore = stage === "explore" && !runsTools;
+  const everything = stage === "tests" || stage === "traces" || (stage === "explore" && !plainExplore);
   const proofVerifier = stage === "prove" ? await verifierIdentity() : "";
   const versions = (stage === "action" || stage === "prove" || stage === "simulate" ? []
-    : stage === "types" ? ["typescript", "vibelang"]
+    : stage === "types" || plainExplore ? ["typescript", "vibelang"]
     : ["@informalsystems/quint", "typescript", "vibelang", ...everything ? ["lemmascript"] : []]).map(packageVersion);
   for (const tool of ["quint", "lsc"] as const) {
     if (!everything && !(tool === "quint" ? stage === "simulate" : stage === "prove")) continue;
@@ -880,7 +1088,7 @@ async function toolchainId(root: string, stage: Stage): Promise<Key | undefined>
     versions.push(program?.id ?? `no ${tool} launcher`);
   }
   const verifier = everything ? await verifierIdentity().catch((error: unknown) => error instanceof VersionUnsaid ? undefined : "no verifier") : proofVerifier;
-  const known = [stage, ...versions, verifier].join(" ");
+  const known = [stage, plainExplore ? "plain" : "", ...versions, verifier].join(" ");
   let id = toolchains.get(known);
   if (id) return id;
   toolchains.set(known, (id = (async (): Promise<Key> => {
@@ -889,8 +1097,9 @@ async function toolchainId(root: string, stage: Stage): Promise<Key | undefined>
     if (stage === "prove") return { node, code: code(closure("prove")), lsc: versions[0], verifier };
     if (stage === "simulate") return { quint: versions[0], node, code: code(closure("simulate", "units")) };
     const compiler = await findVibelangBinary();
-    const vibelang = compiler ? `${versions[stage === "types" ? 1 : 2]}:${executableDigest(compiler)}` : "no vibelang";
+    const vibelang = compiler ? `${versions[stage === "types" || plainExplore ? 1 : 2]}:${executableDigest(compiler)}` : "no vibelang";
     if (stage === "types") return { node, code: code(closure("run", "util")), typescript: versions[0], vibelang };
+    if (plainExplore) return { node, code: code(closure("explore")), typescript: versions[0], vibelang };
     const [quint, typescript, , lemmascript, quintProgram, lscProgram] = versions;
     return { quint, node, code: code(stage === "explore" ? closure("explore") : [...tools.keys()]), typescript, vibelang, lemmascript, "quint program": quintProgram, "lsc program": lscProgram, verifier };
   })()));
@@ -951,35 +1160,46 @@ const shownPart = (part: string | undefined) => part === undefined ? "(unknown)"
  * names what the result is for across changes, a unit or a package, so that `cache why` can tell what changed between
  * its entries; it is part of the key, which must still hold everything that decides the result.
  */
-export async function entry(root: string, stage: Stage, subject: string, key: Key, evaluates = ["simulate", "tests", "traces", "explore"].includes(stage)): Promise<Entry> {
-  const evaluator = evaluates ? evaluatorForCheck(root) : undefined;
-  const toolchain = await toolchainId(root, stage);
+export async function entry(root: string, stage: Stage, subject: string, key: Key,
+  evaluates = ["simulate", "tests", "traces"].includes(stage) || (stage === "explore" && (exploreRunsTools.getStore() ?? true))): Promise<Entry> {
+  const staticTests = stage === "tests" && typeof key.inputs === "string" && key.inputs.startsWith("static-v1:");
+  const effectiveSubject = staticTests ? `${subject}#static` : subject;
+  const effectiveEvaluates = staticTests ? false : evaluates;
+  const runsTools = stage === "explore" ? (exploreRunsTools.getStore() ?? true) : true;
+  const evaluator = effectiveEvaluates ? evaluatorForCheck(root) : undefined;
+  const toolchain = await toolchainId(root, stage, runsTools);
   const parts: Key = {
     ...toolchain ? Object.fromEntries(Object.entries(toolchain).map(([name, part]) => [`toolchain.${name}`, part])) : { toolchain: undefined },
-    ...evaluates ? { evaluator: evaluator?.id } : {},
+    ...effectiveEvaluates ? { evaluator: evaluator?.id } : {},
     ...key,
   };
   const named = Object.entries(parts);
   const reusable = named.every(([, part]) => part !== undefined);
-  const name = `${stage}-${sha(stage, subject, ...named.flatMap(([n, part]) => [n, part ?? ""])).slice(0, 24)}.json${primaryExtension}`;
-  return { name, file: cacheFile(root, name), reusable, evaluator, why: { stage, subject, parts: Object.fromEntries(named.map(([n, part]) => [n, shownPart(part)])) } };
+  const name = `${stage}-${sha(stage, effectiveSubject, ...named.flatMap(([n, part]) => [n, part ?? ""])).slice(0, 24)}.json${primaryExtension}`;
+  return { name, file: cacheFile(root, name), reusable, evaluator, why: { stage, subject: effectiveSubject, parts: Object.fromEntries(named.map(([n, part]) => [n, shownPart(part)])) } };
 }
 const touchedByMemory = new WeakMap<Memory, Set<string>>();
 /** Entries are deleted when unused for a while (see collectGarbage), so a hit says the entry is in use. */
-function use(memory: Memory, name: string) {
+function use(memory: Memory, name: string, knownMtimeMs?: number): boolean {
   memory.used.add(name);
   sharedCache(name)?.used.add(name);
   const file = cacheFile(memory.root, name);
   const check = checking.getStore();
   let seen = touchedByMemory.get(memory);
   if (!seen) touchedByMemory.set(memory, seen = new Set());
-  if (check?.touched.has(file) || seen.has(file)) return;
+  if (check?.touched.has(file) || seen.has(file)) return false;
   check?.touched.add(file);
   seen.add(file);
   try {
-    const now = new Date();
+    const nowMs = Date.now();
+    const mtimeMs = knownMtimeMs ?? fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+    if (mtimeMs === undefined || nowMs - mtimeMs < USE_TOUCH_MS) return false;
+    const now = new Date(nowMs);
     fs.utimesSync(file, now, now);
-  } catch { /* still a hit */ }
+    return true;
+  } catch { /* still a hit */
+    return false;
+  }
 }
 function projectedEntry(memory: Memory, at: Entry): Entry | undefined {
   if (!memory.actionProjection || !isActionEntry(at.name)) return undefined;
@@ -987,29 +1207,57 @@ function projectedEntry(memory: Memory, at: Entry): Entry | undefined {
   const name = `action-${sha("projection", raw, memory.actionProjection.version).slice(0, 24)}.json${primaryExtension}`;
   return { ...at, name, file: cacheFile(memory.root, name) };
 }
-/** What an entry holds, or undefined. An entry that cannot be read, cut short by a kill or a full disk, is deleted and is a miss. */
-export function recall<T>(memory: Memory, raw: Entry): T | undefined {
+function dirGzSet(check: Check, dir: string): Set<string> {
+  let set = check.dirGzEntries.get(dir);
+  if (set) return set;
+  set = new Set();
+  try {
+    for (const file of fs.readdirSync(dir)) if (file.endsWith(".json.gz")) set.add(file);
+  } catch { /* dir may not exist yet */ }
+  check.dirGzEntries.set(dir, set);
+  return set;
+}
+function recallWithMeta<T>(memory: Memory, raw: Entry): { value: T; stale: boolean } | undefined {
   const projected = projectedEntry(memory, raw);
   if (!projected) memory.used.add(raw.name);
   const check = checking.getStore();
   if (memory.fresh || !raw.reusable || check?.changed || check?.closed) return undefined;
-  const compact = projected && readReceipt<T>(memory, projected);
+  const compact = projected && readReceiptWithMeta<T>(memory, projected);
   if (compact !== undefined) return compact;
   memory.used.add(raw.name);
-  return readReceipt<T>(memory, raw);
+  return readReceiptWithMeta<T>(memory, raw);
+}
+/** What an entry holds, or undefined. An entry that cannot be read, cut short by a kill or a full disk, is deleted and is a miss. */
+export function recall<T>(memory: Memory, raw: Entry): T | undefined {
+  return recallWithMeta<T>(memory, raw)?.value;
 }
 
-function readReceipt<T>(memory: Memory, { name, file }: Entry): T | undefined {
+function readReceiptWithMeta<T>(memory: Memory, { name, file }: Entry): { value: T; stale: boolean } | undefined {
   const check = checking.getStore();
   const fileBase = file.slice(0, -primaryExtension.length);
   const nameBase = name.slice(0, -primaryExtension.length);
+  const dir = path.dirname(file);
   for (const [extension, decompress] of formats) {
+    const actual = `${nameBase}.${extension}`;
     const stored = `${fileBase}.${extension}`;
+    if (extension === "gz" && check && !dirGzSet(check, dir).has(actual)) continue;
     let bytes: Buffer;
-    try {
-      bytes = check?.pending.get(stored) ?? check?.pendingDafny.get(stored) ?? fs.readFileSync(stored);
-    } catch {
-      continue;
+    let mtimeMs: number | undefined;
+    const pending = check?.pending.get(stored) ?? check?.pendingDafny.get(stored);
+    if (pending) {
+      bytes = pending;
+      mtimeMs = Date.now();
+    } else {
+      let fd: number | undefined;
+      try {
+        fd = fs.openSync(stored, "r");
+        mtimeMs = fs.fstatSync(fd).mtimeMs;
+        bytes = fs.readFileSync(fd);
+      } catch {
+        continue;
+      } finally {
+        if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
+      }
     }
     let value: T;
     try {
@@ -1019,12 +1267,12 @@ function readReceipt<T>(memory: Memory, { name, file }: Entry): T | undefined {
       value = JSON.parse(text.slice(held + 1)) as T;
     } catch {
       fs.rmSync(stored, { force: true });
+      if (extension === "gz" && check) dirGzSet(check, dir).delete(actual);
       continue;
     }
-    const actual = `${nameBase}.${extension}`;
-    use(memory, actual);
+    const stale = use(memory, actual, mtimeMs);
     memory.captureReceipt?.({ name: actual, bytes });
-    return value;
+    return { value, stale };
   }
   return undefined;
 }
@@ -1059,9 +1307,10 @@ export function store(memory: Memory, raw: Entry, value: unknown, source?: { pro
   memory.wrote = true;
   sharedCache(name)?.used.add(name);
   if (check && (source === "dafny" || /^(?:prove|tests|traces|explore)-/.test(raw.name))) {
+    if (/^(?:tests|traces|explore)-/.test(raw.name)) check.dafnyNeedsAll = true;
     check.dafnyBytes += bytes.length - (check.pendingDafny.get(file)?.length ?? 0);
     check.pendingDafny.set(file, bytes);
-    if (pendingLimit(check)) publishDafny(check);
+    if (pendingLimit(check)) publishDafny(check, false);
     memory.captureReceipt?.({ name, bytes });
     return;
   }
@@ -1074,9 +1323,13 @@ export function store(memory: Memory, raw: Entry, value: unknown, source?: { pro
   else {
     check.bytes += bytes.length - (check.pending.get(file)?.length ?? 0);
     check.pending.set(file, bytes);
-    if (!action || pendingLimit(check)
-      || performance.now() - check.lastPublished >= PUBLISH_INTERVAL_MS
-      || performance.now() - action.began >= PUBLISH_INTERVAL_MS) publishChecked();
+    const now = performance.now();
+    if (!action
+      || pendingLimit(check)
+      || now - check.lastPublished >= PUBLISH_INTERVAL_MS
+      || (now - action.began >= PUBLISH_INTERVAL_MS && now - check.lastPublished >= SLOW_ACTION_PUBLISH_GAP_MS)) {
+      publishChecked(check);
+    }
   }
   memory.captureReceipt?.({ name, bytes });
 }
@@ -1092,10 +1345,17 @@ export function store(memory: Memory, raw: Entry, value: unknown, source?: { pro
 export async function remembered<T>(memory: Memory, at: Entry | Promise<Entry>, produce: (memory: Memory) => T | Promise<T>,
   keep: (result: T) => boolean, schedule?: (work: (waited: boolean) => Promise<T>) => Promise<T>): Promise<T> {
   const e = await at;
-  const known = recall<{ result: T; used: string[] }>(memory, e);
-  if (known !== undefined) {
-    for (const name of known.used) use(memory, name);
-    return known.result;
+  const hit = recallWithMeta<{ result: T; used: string[] }>(memory, e);
+  if (hit !== undefined) {
+    if (hit.stale) {
+      for (const name of hit.value.used) use(memory, name);
+    } else {
+      for (const name of hit.value.used) {
+        memory.used.add(name);
+        sharedCache(name)?.used.add(name);
+      }
+    }
+    return hit.value.result;
   }
   const compute = async () => {
     const own: Memory = { ...memory, used: new Set(), wrote: false };
@@ -1120,12 +1380,14 @@ export const isActionEntry = (name: string) => name.startsWith("action-") && ENT
  */
 export function openCache(root: string, cache = cacheDirectory(root)): string {
   if (fs.mkdirSync(cache, { recursive: true }) === undefined) return cache;
+  const expired = Date.now() - 30 * 24 * 60 * 60 * 1000;
   for (const from of mainWorktreeEntries(root, cache)) {
     const partial = path.join(cache, `${path.basename(from)}.${process.pid}.seed`);
     try {
+      const stat = fs.statSync(from);
+      if (stat.mtimeMs < expired) continue;
       fs.copyFileSync(from, partial, fs.constants.COPYFILE_FICLONE);
-      const { atime, mtime } = fs.statSync(from);
-      fs.utimesSync(partial, atime, mtime);
+      fs.utimesSync(partial, stat.atime, stat.mtime);
       fs.renameSync(partial, path.join(cache, path.basename(from)));
     } catch {
       fs.rmSync(partial, { force: true });
@@ -1142,7 +1404,12 @@ function mainWorktreeEntries(root: string, cache: string): string[] {
     if (!main.startsWith("worktree ") || kind === "bare") return [];
     const here = fs.realpathSync(cache);
     const source = path.join(fs.realpathSync(main.slice("worktree ".length)), path.relative(fs.realpathSync(git("rev-parse", "--show-toplevel").trim()), here));
-    return source === here ? [] : fs.readdirSync(source).filter((name) => ENTRY.test(name)).map((name) => path.join(source, name));
+    if (source === here) return [];
+    const entries = fs.readdirSync(source).filter((name) => ENTRY.test(name));
+    const names = new Set(entries);
+    return entries
+      .filter((name) => !name.endsWith(".json.gz") || !names.has(name.slice(0, -3) + ".zst"))
+      .map((name) => path.join(source, name));
   } catch {
     return [];
   }
@@ -1206,13 +1473,37 @@ export function explainMisses(root: string): { entries: number; misses: Miss[]; 
   const misses: Miss[] = [];
   for (const group of subjects.values()) {
     const ordered = group.map((e) => ({ ...e, leaves: leaves(e.why.parts) })).sort((a, b) => a.why.at.localeCompare(b.why.at) || a.name.localeCompare(b.name));
-    for (const [i, later] of ordered.entries()) {
-      if (!i) continue;
-      const nearest = ordered.slice(0, i).map((earlier) => ({ earlier, changed: [...new Set([...earlier.leaves.keys(), ...later.leaves.keys()])]
-        .filter((part) => earlier.leaves.get(part) !== later.leaves.get(part))
-        .map((part) => ({ part, before: earlier.leaves.get(part), after: later.leaves.get(part) })) }))
-        .reduce((best, next) => next.changed.length < best.changed.length ? next : best);
-      misses.push({ stage: later.why.stage, subject: later.why.subject, at: later.why.at, was: nearest.earlier.name, now: later.name, changed: nearest.changed });
+    for (let i = 1; i < ordered.length; i++) {
+      const later = ordered[i];
+      let bestEarlier = ordered[0];
+      let bestChanged: Changed[] | undefined;
+      for (let j = 0; j < i; j++) {
+        const earlier = ordered[j];
+        const changed: Changed[] = [];
+        let exceeded = false;
+        const limit = bestChanged?.length ?? Infinity;
+        for (const [part, before] of earlier.leaves) {
+          const after = later.leaves.get(part);
+          if (before !== after) {
+            changed.push({ part, before, after });
+            if (changed.length >= limit) { exceeded = true; break; }
+          }
+        }
+        if (!exceeded) {
+          for (const [part, after] of later.leaves) {
+            if (!earlier.leaves.has(part)) {
+              changed.push({ part, before: undefined, after });
+              if (changed.length >= limit) { exceeded = true; break; }
+            }
+          }
+        }
+        if (!exceeded && changed.length < limit) {
+          bestEarlier = earlier;
+          bestChanged = changed;
+          if (changed.length === 0) break;
+        }
+      }
+      misses.push({ stage: later.why.stage, subject: later.why.subject, at: later.why.at, was: bestEarlier.name, now: later.name, changed: bestChanged ?? [] });
     }
   }
   const parts: Record<string, number> = {};
@@ -1222,18 +1513,18 @@ export function explainMisses(root: string): { entries: number; misses: Miss[]; 
 
 
 /** Keep recent branches and profiles for a month, within the larger of 256 MiB and three times what this check uses; never evict this check's entries. */
-export function collectGarbage(memory: Memory) {
-  pruneCache(localCache(memory.root), memory.used);
+export function collectGarbage(memory: Memory, conservative = false) {
+  pruneCache(localCache(memory.root), memory.used, undefined, undefined, conservative);
 }
 
-function pruneCache(directory: string, inUse: ReadonlySet<string>, owns?: (name: string) => boolean, maxEntries?: number) {
+function pruneCache(directory: string, inUse: ReadonlySet<string>, owns?: (name: string) => boolean, maxEntries?: number, conservative = false) {
   if (!fs.existsSync(directory)) return;
   const now = Date.now();
   const expired = now - 30 * 24 * 60 * 60 * 1000;
   const recentGrace = now - 60 * 60 * 1000;
   const retained: { file: string; size: number; touched: number; used: boolean }[] = [];
   for (const name of fs.readdirSync(directory)) {
-    if (name === "lock" || (owns && !owns(name))) continue;
+    if (name === "lock" || name === "gen-manifest.json" || (owns && !owns(name))) continue;
     const file = path.join(directory, name);
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!stat) continue;
@@ -1246,6 +1537,7 @@ function pruneCache(directory: string, inUse: ReadonlySet<string>, owns?: (name:
   let count = retained.length;
   const budget = Math.max(256 * 2 ** 20, 3 * retained.reduce((total, entry) => total + (entry.used ? entry.size : 0), 0));
   for (const entry of retained.filter((entry) => !entry.used).sort((a, b) => a.touched - b.touched || a.file.localeCompare(b.file))) {
+    if (conservative && entry.touched >= recentGrace) break;
     const overBytes = bytes > budget;
     const overCount = maxEntries !== undefined && count > maxEntries && entry.touched < recentGrace;
     if (!overBytes && !overCount) break;

@@ -24,11 +24,25 @@ const importSources = new WeakMap<Spec, SpecImport[]>();
  * it (`codeOf`): what decides a run of Quint on `qnt`, whatever its prose, comments and layout.
  */
 export interface Spec { name: string; file: string; preamble: string; references: SpecReference[]; links: string[]; rules: Rule[]; stories: Story[]; imports: string[]; uses: Import[]; qnt: string; tangled: string; code: string; builtins: string[] }
+const specIndexCache = new WeakMap<Spec[], Map<string, Spec>>();
+function specIndex(specs: Spec[]): Map<string, Spec> {
+  let index = specIndexCache.get(specs);
+  if (!index) {
+    index = new Map(specs.map((s) => [s.name, s]));
+    specIndexCache.set(specs, index);
+  }
+  return index;
+}
 /** The Quint a spec's module reads, its own and that of each module it imports, by the name each has in gen/. */
 export function modules(spec: Spec, specs: Spec[], into: Record<string, Input> = {}): Record<string, Input> {
-  if (Object.hasOwn(into, `${spec.name}.qnt`)) return into;
-  into[`${spec.name}.qnt`] = { text: spec.qnt, key: spec.code };
-  for (const name of spec.imports) modules(specs.find((s) => s.name === name)!, specs, into);
+  const byName = specIndex(specs);
+  const add = (s: Spec) => {
+    const file = `${s.name}.qnt`;
+    if (Object.hasOwn(into, file)) return;
+    into[file] = { text: s.qnt, key: s.code };
+    for (const name of s.imports) add(byName.get(name)!);
+  };
+  add(spec);
   return into;
 }
 
@@ -87,8 +101,7 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
    * at depth 0 counts as a local of the one above it when it is indented further than that one. A misread the other
    * way would hide a dependency from review; `gen` refuses one by comparing with the names Quint declares.
    */
-  const declare = (text: string, r: Rule) => {
-    const { code } = scan(text);
+  const declare = (text: string, r: Rule, code: Uint8Array) => {
     let at = 0;
     let top: number | undefined;
     for (const line of text.split("\n")) {
@@ -115,9 +128,9 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
     }
     if (kind === "close" && quint) {
       // Prose is tangled as `//` comments, which is only safe if no comment or string runs on into it from the code.
-      const open = scan(block).mode;
-      if (open) throw new Error(`${file}:${i + 1}: a ${open === '"' ? "string" : "comment"} is still open at the end of this quint block; close it inside the block`);
-      declare(block, rule!);
+      const scanned = scan(block);
+      if (scanned.mode) throw new Error(`${file}:${i + 1}: a ${scanned.mode === '"' ? "string" : "comment"} is still open at the end of this quint block; close it inside the block`);
+      declare(block, rule!, scanned.code);
       quint = false;
       block = "";
     } else if (kind === "open quint") {
@@ -149,15 +162,22 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
     qnt.push(i === 0 ? `module ${name} { // ${text}` : text ? `// ${text}` : "");
   });
   if (quint) {
-    if (scan(block).mode) throw new Error(`${file}: a quint block is never closed, and a comment or string in it is still open`);
-    declare(block, rule!);
+    const scanned = scan(block);
+    if (scanned.mode) throw new Error(`${file}: a quint block is never closed, and a comment or string in it is still open`);
+    declare(block, rule!, scanned.code);
   }
   const tangled = qnt.join("\n");
   // The tangler's own names (expandListHelpers, expandBuiltins) tell the translator what a fold or a call stands for.
-  const forged = bareQuint(tangled).split("\n").findIndex((l) => /\bstd_/.test(l));
-  if (forged >= 0) throw new Error(`${file}:${forged + 1}: a name beginning std_ is reserved for generated collection operations`);
+  const scannedTangled = scan(tangled);
+  for (const m of tangled.matchAll(/\bstd_/g)) {
+    if (scannedTangled.code[m.index]) {
+      let line = 1;
+      for (let j = tangled.indexOf("\n"); j >= 0 && j < m.index; j = tangled.indexOf("\n", j + 1)) line++;
+      throw new Error(`${file}:${line}: a name beginning std_ is reserved for generated collection operations`);
+    }
+  }
   try {
-    const sources = importsOf(tangled);
+    const sources = importsOf(tangled, scannedTangled);
     const spec: Spec = { name, file, preamble, references, links: [], rules, stories, imports: sources.map((i) => i.module), uses: sources, qnt: "", tangled, code: "", builtins: [] };
     if (!deferFinish) finish(spec, tangled);
     importSources.set(spec, sources);
@@ -206,20 +226,35 @@ function scan(text: string): { code: Uint8Array; comment: Uint8Array; quoted: Ui
  */
 export function codeOf(text: string): string {
   const { comment, quoted } = scan(text);
-  let out = "";
+  const parts: string[] = [];
+  let runStart = -1;
   let gap = false;
   let doc = false;
   for (let i = 0; i < text.length; i++) {
     if (comment[i] && !comment[i - 1]) doc = text.startsWith("///", i);
-    if (quoted[i] || (comment[i] ? doc : !/\s/.test(text[i]))) { out += (gap && out ? " " : "") + text[i]; gap = false; }
-    else gap = true;
+    const c = text.charCodeAt(i);
+    const keep = quoted[i] || (comment[i] ? doc : !(c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(text[i]))));
+    if (keep) {
+      if (runStart < 0) {
+        if (gap && parts.length) parts.push(" ");
+        runStart = i;
+        gap = false;
+      }
+    } else {
+      if (runStart >= 0) {
+        parts.push(text.slice(runStart, i));
+        runStart = -1;
+      }
+      gap = true;
+    }
   }
-  return out;
+  if (runStart >= 0) parts.push(text.slice(runStart));
+  return parts.join("");
 }
 
 /** Imports keep their positions even when whitespace or comments split the declaration. */
-function importsOf(text: string): SpecImport[] {
-  const { code, strings } = scan(text);
+function importsOf(text: string, scanned = scan(text)): SpecImport[] {
+  const { code, strings } = scanned;
   const tokens: { text: string; index: number }[] = [];
   const word = /[A-Za-z_]\w*|[.*]/y;
   for (let i = 0; i < text.length; i++) {
@@ -234,7 +269,22 @@ function importsOf(text: string): SpecImport[] {
       if (token) { tokens.push({ text: token[0], index: i }); i += token[0].length - 1; }
     }
   }
-  const position = (offset: number) => ({ line: text.slice(0, offset).split("\n").length, column: offset - text.lastIndexOf("\n", offset - 1) - 1 });
+  let posLine = 1;
+  let posOffset = 0;
+  let lineStart = 0;
+  const position = (offset: number) => {
+    if (offset < posOffset) {
+      posLine = 1;
+      posOffset = 0;
+      lineStart = 0;
+    }
+    for (let nl = text.indexOf("\n", posOffset); nl >= 0 && nl < offset; nl = text.indexOf("\n", nl + 1)) {
+      posLine++;
+      lineStart = nl + 1;
+    }
+    posOffset = offset;
+    return { line: posLine, column: offset - lineStart };
+  };
   return tokens.flatMap((token, i): SpecImport[] => {
     if (token.text !== "import" || !code[token.index]) return [];
     const name = tokens[i + 1];
@@ -245,11 +295,17 @@ function importsOf(text: string): SpecImport[] {
     if (tokens[at]?.text === ".") { selector = tokens[at + 1]?.text; at += 2; }
     else if (tokens[at]?.text === "as") { alias = tokens[at + 1]?.text; at += 2; }
     const target = tokens[at]?.text === "from" && strings.has(tokens[at + 1]?.index) ? tokens[at + 1] : undefined;
+    const namePos = position(name.index);
     const point = target && position(target.index);
-    return [{ module: name.text, alias, star: selector === "*", names: selector && selector !== "*" ? [selector] : [], ...position(name.index),
+    return [{ module: name.text, alias, star: selector === "*", names: selector && selector !== "*" ? [selector] : [], ...namePos,
       ...(target && point ? { target: JSON.parse(target.text) as string, pathLine: point.line, pathColumn: point.column, pathLength: target.text.length } : {}) }];
   });
 }
+
+const LIST_HELPER_NAMES = Object.keys(LIST_HELPERS).join("|");
+const HAS_LIST_HELPER = new RegExp(`\\.(?:${LIST_HELPER_NAMES})\\(`);
+const LIST_HELPER_RE = new RegExp(`\\.(${LIST_HELPER_NAMES})\\(`, "g");
+const HAS_BUILTIN = new RegExp(`\\.(?:${Object.keys(BUILTINS).join("|")})\\s*\\(`);
 
 /**
  * Rewrite `xs.every(x => e)`, `.some`, `.listMap` and `.includes(v)` into Quint's
@@ -257,24 +313,28 @@ function importsOf(text: string): SpecImport[] {
  * gen/print.ts for why). Strings and comments are left alone.
  */
 export function expandListHelpers(text: string): string {
+  if (!HAS_LIST_HELPER.test(text)) return text;
   const { code } = scan(text);
   let count = 0;
   /** The line breaks of a piece of text that is dropped, so that no line moves. */
   const breaks = (s: string) => s.replace(/[^\n]/g, "");
   const expand = (from: number, to: number): string => {
-    const call = new RegExp(`\\.(${Object.keys(LIST_HELPERS).join("|")})\\(`, "g");
     let out = "";
     let at = from;
-    call.lastIndex = from;
-    for (let m; (m = call.exec(text)) && m.index < to; ) {
-      if (!code[m.index]) continue;
-      let end = call.lastIndex;
+    let pos = from;
+    for (;;) {
+      LIST_HELPER_RE.lastIndex = pos;
+      const m = LIST_HELPER_RE.exec(text);
+      if (!m || m.index >= to) break;
+      const matchEnd = LIST_HELPER_RE.lastIndex;
+      if (!code[m.index]) { pos = matchEnd; continue; }
+      let end = matchEnd;
       for (let depth = 1; depth; end++) {
         if (end >= to) throw new Error(`${text.slice(0, m.index).split("\n").length}: no closing parenthesis for .${m[1]}(`);
         if (code[end] && text[end] === "(") depth++;
         else if (code[end] && text[end] === ")") depth--;
       }
-      const arg = expand(call.lastIndex, end - 1);
+      const arg = expand(matchEnd, end - 1);
       const n = count++;
       const acc = `std_${m[1]}_${n}`;
       const lambda = arg.match(/^(\s*\(?\s*(\w+)\s*\)?\s*=>)([\s\S]*)$/);
@@ -283,7 +343,7 @@ export function expandListHelpers(text: string): string {
         : lambda ? breaks(lambda[1]) + lambda[3]
         : `${breaks(arg.match(/^\s*/)![0])}${arg.trim()}(${item})${breaks(arg.match(/\s*$/)![0])}`;
       out += `${text.slice(at, m.index)}.foldl(${LIST_HELPERS[m[1]].init}, (${acc}, ${item}) => ${LIST_HELPERS[m[1]].step(acc, body)})`;
-      at = call.lastIndex = end;
+      at = pos = end;
     }
     return out + text.slice(at, to);
   };
@@ -307,10 +367,26 @@ export function originalColumn(tangled: string, qnt: string, line: number, col: 
 }
 
 /** Quint with every string and comment blanked out, line breaks kept. */
-export const bareQuint = (text: string) => { const { code } = scan(text); return text.replace(/[^\n]/g, (c, i) => (code[i] ? c : " ")); };
+export const bareQuint = (text: string) => {
+  const { code } = scan(text);
+  const out: string[] = [];
+  let start = 0;
+  let inCode = false;
+  for (let i = 0; i < text.length; i++) {
+    const keep = code[i] === 1 || text.charCodeAt(i) === 10;
+    if (keep !== inCode) {
+      if (i > start) out.push(inCode ? text.slice(start, i) : " ".repeat(i - start));
+      start = i;
+      inCode = keep;
+    }
+  }
+  if (text.length > start) out.push(inCode ? text.slice(start) : " ".repeat(text.length - start));
+  return out.join("");
+};
 
 /** Expand total collection operations without moving the source lines. */
 function expandBuiltins(text: string, module: string): { text: string; names: string[] } {
+  if (!HAS_BUILTIN.test(text)) return { text, names: [] };
   const { code } = scan(text);
   const used = new Set<string>();
   const renamed = text.replace(/\.(\w+)\s*\(/g, (call, name: string, at: number) => (code[at] && Object.hasOwn(BUILTINS, name) ? (used.add(name), `.std_${name}_${module}(`) : call));
@@ -414,14 +490,22 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     }))];
   }
   const ordered: Spec[] = [];
-  const visit = (spec: Spec, trail: string[]) => {
-    if (ordered.includes(spec)) return;
-    if (trail.includes(spec.name)) throw new Error(`specs import each other in a circle: ${[...trail, spec.name].join(" -> ")}`);
-    for (const name of spec.imports) visit(byName.get(name)!, [...trail, spec.name]);
+  const visited = new Set<Spec>();
+  const trail: string[] = [];
+  const inTrail = new Set<string>();
+  const visit = (spec: Spec) => {
+    if (visited.has(spec)) return;
+    if (inTrail.has(spec.name)) throw new Error(`specs import each other in a circle: ${[...trail, spec.name].join(" -> ")}`);
+    trail.push(spec.name);
+    inTrail.add(spec.name);
+    for (const name of spec.imports) visit(byName.get(name)!);
+    inTrail.delete(spec.name);
+    trail.pop();
+    visited.add(spec);
     ordered.push(spec);
   };
-  roots.forEach((spec) => visit(spec, []));
+  roots.forEach(visit);
   const ownersAndImports = ordered.length;
-  all.slice(roots.length).forEach((spec) => visit(spec, []));
+  all.slice(roots.length).forEach(visit);
   return ownerName === undefined ? ordered : ordered.slice(0, ownersAndImports);
 }

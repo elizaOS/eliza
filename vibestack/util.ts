@@ -7,13 +7,13 @@ import path from "node:path";
 import type * as TS from "typescript";
 import { isExcludedSpecPath, loadConfig, type ResolvedVibestackConfig } from "./config.ts";
 import { escapeRegex, formatStamp, writeWhole } from "./run.ts";
-import { androidToolchainIdentity, evaluatorIdentity } from "./installed.ts";
+import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalidateCheckInputs } from "./installed.ts";
 import { badSpecName, heading, type Spec } from "./parse.ts";
 import type { Result } from "./pipeline.ts";
 import { REGISTRY } from "./skill-links.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 
-export { writeWhole };
+export { invalidateCheckInputs, writeWhole };
 
 let tsModule: typeof TS | undefined;
 /** Load TypeScript lazily so commands that never touch it skip its startup cost. */
@@ -43,26 +43,72 @@ const sidecarSource = /^(.*?)(?:\.vibex?\.[^./]+\.d\.ts|\.d\.vibex?\.tsx?|\.d\.t
 
 const FILE_DIGEST_CACHE_LIMIT = 16_384;
 /** What a file is known to be while its stamp holds: its digest, and, once asked, whether it imports gen/ and the names it writes (`namesIn`). */
-interface Stamped { stamp: string; sha: string; genImport?: boolean; names?: Names }
+interface Stamped { stamp: string; sha: string; genImport?: boolean; names?: Names; shelled?: string[] }
 const fileDigestCache = new Map<string, Stamped>();
 
-function statEntry(file: string, checkGen?: (text: string) => boolean): Stamped | undefined {
+function extractNamesFromText(text: string): Names {
+  const stems = new Set<string>();
+  const prefixes = new Set<string>();
+  for (const [word] of text.matchAll(WORD)) {
+    const wild = word.indexOf("*");
+    if (wild < 0) stems.add(stem(word));
+    else if (wild > 0) prefixes.add(word.slice(0, wild));
+  }
+  return { stems: [...stems], prefixes: [...prefixes] };
+}
+
+function putDigestCache(file: string, entry: Stamped): void {
+  if (fileDigestCache.has(file)) fileDigestCache.delete(file);
+  else if (fileDigestCache.size >= FILE_DIGEST_CACHE_LIMIT) {
+    const oldest = fileDigestCache.keys().next().value;
+    if (oldest !== undefined) fileDigestCache.delete(oldest);
+  }
+  fileDigestCache.set(file, entry);
+}
+
+function statEntry(file: string, checkGen?: (text: string) => boolean, wantNames = false): Stamped | undefined {
   const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
   if (!stat) return undefined;
   const at = formatStamp(stat);
   const cached = fileDigestCache.get(file);
-  if (cached && cached.stamp === at) return cached;
+  if (cached && cached.stamp === at) {
+    putDigestCache(file, cached);
+    return cached;
+  }
   const bytes = fs.readFileSync(file);
+  const text = checkGen || wantNames ? bytes.toString("utf8") : undefined;
   const entry: Stamped = {
     stamp: at,
     sha: createHash("sha256").update(bytes).digest("hex"),
-    ...(checkGen ? { genImport: checkGen(bytes.toString("utf8")) } : {}),
+    ...(checkGen ? { genImport: checkGen(text!) } : {}),
+    ...(wantNames ? { names: extractNamesFromText(text!) } : {}),
   };
-  if (!fileDigestCache.has(file) && fileDigestCache.size >= FILE_DIGEST_CACHE_LIMIT) {
-    fileDigestCache.clear();
-  }
-  fileDigestCache.set(file, entry);
+  putDigestCache(file, entry);
   return entry;
+}
+
+export function cachedFileData<T>(file: string, key: "shelled", compute: (bytes: Buffer) => T): T {
+  const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!stat) throw new Error(`ENOENT: no such file or directory, open '${file}'`);
+  const at = formatStamp(stat);
+  const cached = fileDigestCache.get(file);
+  if (cached && cached.stamp === at && cached[key] !== undefined) {
+    putDigestCache(file, cached);
+    return cached[key] as unknown as T;
+  }
+  const bytes = fs.readFileSync(file);
+  const computed = compute(bytes);
+  if (cached && cached.stamp === at) {
+    cached[key] = computed as unknown as string[];
+    return computed;
+  }
+  const entry: Stamped = {
+    stamp: at,
+    sha: createHash("sha256").update(bytes).digest("hex"),
+    [key]: computed as unknown as string[],
+  };
+  putDigestCache(file, entry);
+  return computed;
 }
 
 /** SHA-256 hex digest of a file, cached in memory while its stat stamp (dev, ino, size, mtimeNs, ctimeNs) is unchanged. */
@@ -393,19 +439,40 @@ export interface SrcFile { file: string; code: string; ts: boolean }
 /** Every such file, read once: a check proves and reviews the same text, even if a file changes while it runs. */
 export function readSrc(root: string): SrcFile[] {
   const files = codeDirs(root).flatMap((dir) => filesUnder(root, `${dir}src`)).filter((f) => /\.(?:[mc]?ts|tsx|[mc]?jsx?|vibex?)$/.test(f) && !SIDECAR.test(f));
-  return files.map((f) => ({ file: f, code: fs.readFileSync(path.join(root, f), "utf8"), ts: /\.ts$/.test(f) })).filter((u) => u.code.includes("//@"));
+  const out: SrcFile[] = [];
+  for (const f of files) {
+    const buf = fs.readFileSync(path.join(root, f));
+    if (!buf.includes("//@")) continue;
+    out.push({ file: f, code: buf.toString("utf8"), ts: /\.ts$/.test(f) });
+  }
+  return out;
 }
 
 /** One result as `report` in spec.ts takes it. */
 export type Reported<S extends Result["stage"] = Result["stage"]> = [ok: boolean, stage: S, summary: string, detail?: string, where?: string];
 
-/** A directory's package.json, or nothing; one that is not JSON is refused with its path. */
+const MANIFEST_CACHE_LIMIT = 4_096;
+const manifestCache = new Map<string, { stamp: string; value: Record<string, any> }>();
+
 /** A package's package.json, or nothing where it has none. */
 export function manifest(dir: string) {
   const file = path.join(dir, "package.json");
-  if (!fs.existsSync(file)) return {};
+  const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!stat) {
+    manifestCache.delete(file);
+    return {};
+  }
+  const at = formatStamp(stat);
+  const cached = manifestCache.get(file);
+  if (cached && cached.stamp === at) return cached.value;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    const value = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, any>;
+    if (!manifestCache.has(file) && manifestCache.size >= MANIFEST_CACHE_LIMIT) {
+      const oldest = manifestCache.keys().next().value;
+      if (oldest !== undefined) manifestCache.delete(oldest);
+    }
+    manifestCache.set(file, { stamp: at, value });
+    return value;
   } catch (e) {
     throw new Error(`${file}: ${(e as Error).message}`, { cause: e });
   }
@@ -431,7 +498,239 @@ export type Remember = <T>(fingerprint: string, run: () => Promise<T>, keep: (re
  * What a fingerprint covers: what a package's tests read, or what its typecheck may read, its scripts and JSON but the
  * traces and counterexamples. What its page reads is explore.ts's `pageInputs`.
  */
-export type Inputs = "tests" | "types";
+export type Inputs = "tests" | "types" | "driver";
+
+interface ParsedPnpmLock {
+  sha: string;
+  headerDigest: string;
+  importers: Map<string, { block: string; deps: [string, string][] }>;
+  packages: Map<string, string>;
+  snapshots: Map<string, { block: string; deps: [string, string][] }>;
+  sliceDigests: Map<string, string>;
+}
+
+const pnpmLockCache = new Map<string, ParsedPnpmLock | null>();
+
+function unquoteYamlKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && ((trimmed[0] === "'" && trimmed.at(-1) === "'") || (trimmed[0] === '"' && trimmed.at(-1) === '"'))) {
+    const inner = trimmed.slice(1, -1);
+    return trimmed[0] === "'" ? inner.replaceAll("''", "'") : inner;
+  }
+  return trimmed;
+}
+
+function splitYamlEntry(trimmed: string): [key: string, rest: string] | undefined {
+  if (!trimmed) return undefined;
+  const quote = trimmed[0];
+  if (quote === "'" || quote === '"') {
+    for (let i = 1; i < trimmed.length; i++) {
+      if (trimmed[i] === quote) {
+        if (quote === "'" && trimmed[i + 1] === "'") { i++; continue; }
+        if (trimmed[i + 1] === ":") return [unquoteYamlKey(trimmed.slice(0, i + 1)), trimmed.slice(i + 2).trim()];
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+  const colon = trimmed.indexOf(":");
+  if (colon <= 0) return undefined;
+  return [trimmed.slice(0, colon).trim(), trimmed.slice(colon + 1).trim()];
+}
+
+function parsePnpmLock(lockFile: string, lockSha: string): ParsedPnpmLock | null {
+  const cached = pnpmLockCache.get(lockFile);
+  if (cached !== undefined && (cached === null ? false : cached.sha === lockSha)) return cached;
+  const text = fs.readFileSync(lockFile, "utf8");
+  const lines = text.split(/\r?\n/);
+  let versionOk = false;
+  let section = "";
+  const headerLines: string[] = [];
+  const importers = new Map<string, { block: string; deps: [string, string][] }>();
+  const packages = new Map<string, string>();
+  const snapshots = new Map<string, { block: string; deps: [string, string][] }>();
+
+  let currentKey: string | undefined;
+  let blockStart = -1;
+  let subSection = "";
+  let importerPkg: string | undefined;
+  let currentDeps: [string, string][] = [];
+
+  const flushBlock = (endIndex: number) => {
+    if (currentKey === undefined || blockStart < 0) return;
+    const block = lines.slice(blockStart, endIndex).join("\n");
+    if (section === "importers") importers.set(currentKey, { block, deps: currentDeps });
+    else if (section === "packages") packages.set(currentKey, block);
+    else if (section === "snapshots") snapshots.set(currentKey, { block, deps: currentDeps });
+    currentKey = undefined;
+    blockStart = -1;
+    subSection = "";
+    importerPkg = undefined;
+    currentDeps = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line || line.startsWith("#")) continue;
+    const indentLen = line.length - line.trimStart().length;
+    if (indentLen === 0) {
+      flushBlock(i);
+      const colon = line.indexOf(":");
+      if (colon <= 0) return null;
+      section = line.slice(0, colon);
+      if (section === "lockfileVersion") {
+        const ver = unquoteYamlKey(line.slice(colon + 1));
+        versionOk = ver.startsWith("9.");
+      }
+      if (section !== "catalogs" && section !== "importers" && section !== "packages" && section !== "snapshots" && section !== "time") {
+        headerLines.push(line);
+      }
+      continue;
+    }
+    if (section !== "importers" && section !== "packages" && section !== "snapshots") {
+      if (section !== "catalogs" && section !== "time") headerLines.push(line);
+      continue;
+    }
+    if (indentLen === 2) {
+      flushBlock(i);
+      const entry = splitYamlEntry(line.slice(2));
+      if (!entry || (entry[1] && entry[1] !== "{}")) return null;
+      currentKey = entry[0];
+      blockStart = i;
+      subSection = "";
+      importerPkg = undefined;
+      currentDeps = [];
+      continue;
+    }
+    if (section === "importers") {
+      if (indentLen === 4) {
+        const entry = splitYamlEntry(line.slice(4));
+        if (!entry) return null;
+        const isDepGroup = entry[0] === "dependencies" || entry[0] === "devDependencies" || entry[0] === "optionalDependencies" || entry[0] === "peerDependencies";
+        if (isDepGroup && entry[1] && entry[1] !== "{}") return null;
+        subSection = isDepGroup && !entry[1] ? entry[0] : "";
+        importerPkg = undefined;
+      } else if (indentLen === 6 && subSection) {
+        const entry = splitYamlEntry(line.slice(6));
+        if (!entry || (entry[1] && entry[1] !== "{}")) return null;
+        importerPkg = entry[0];
+      } else if (indentLen === 8 && importerPkg) {
+        const trimmed = line.slice(8);
+        if (trimmed.startsWith("version:")) {
+          currentDeps.push([importerPkg, unquoteYamlKey(trimmed.slice("version:".length))]);
+        }
+      }
+    } else if (section === "snapshots") {
+      if (indentLen === 4) {
+        const entry = splitYamlEntry(line.slice(4));
+        if (!entry) return null;
+        const isDepGroup = entry[0] === "dependencies" || entry[0] === "optionalDependencies";
+        if (isDepGroup && entry[1] && entry[1] !== "{}") return null;
+        subSection = isDepGroup && !entry[1] ? entry[0] : "";
+      } else if (indentLen === 6 && subSection) {
+        const entry = splitYamlEntry(line.slice(6));
+        if (entry && entry[1]) {
+          currentDeps.push([entry[0], unquoteYamlKey(entry[1])]);
+        }
+      }
+    }
+  }
+  flushBlock(lines.length);
+  if (!versionOk || !importers.size || !snapshots.size) return null;
+  const parsed: ParsedPnpmLock = {
+    sha: lockSha,
+    headerDigest: digest(headerLines.join("\n")),
+    importers,
+    packages,
+    snapshots,
+    sliceDigests: new Map(),
+  };
+  if (pnpmLockCache.size >= 8) pnpmLockCache.clear();
+  pnpmLockCache.set(lockFile, parsed);
+  return parsed;
+}
+
+/**
+ * Digest of the slice of `pnpm-lock.yaml` reachable from `workspaceDirs` (plus the workspace root `.`),
+ * falling back to full `fileDigest(lockFile)` for other lockfile formats or unrecognized layouts.
+ */
+export function lockSliceDigest(lockFile: string, workspaceDirs: readonly string[]): string {
+  const fullSha = fileDigest(lockFile);
+  if (path.basename(lockFile) !== "pnpm-lock.yaml") return fullSha;
+  const parsed = parsePnpmLock(lockFile, fullSha);
+  if (!parsed) return fullSha;
+  const lockDir = fs.realpathSync(path.dirname(lockFile));
+  const selectedImporters = new Set<string>();
+  if (parsed.importers.has(".")) selectedImporters.add(".");
+  for (const dir of workspaceDirs) {
+    let realDir: string;
+    try { realDir = fs.realpathSync(dir); } catch { return fullSha; }
+    const rel = path.relative(lockDir, realDir).split(path.sep).join("/") || ".";
+    if (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) return fullSha;
+    if (!parsed.importers.has(rel)) return fullSha;
+    selectedImporters.add(rel);
+  }
+  const initialImporters = [...selectedImporters].sort();
+  const sliceKey = initialImporters.join("\0");
+  const cached = parsed.sliceDigests.get(sliceKey);
+  if (cached) return cached;
+
+  const importerQueue = [...initialImporters];
+  const seenSnaps = new Set<string>();
+  const queue: string[] = [];
+  const enqueue = (pkg: string, ver: string, fromImporter?: string): boolean => {
+    if (ver.startsWith("link:")) {
+      if (fromImporter === undefined) return false;
+      const rel = ver.slice("link:".length);
+      const target = path.posix.normalize(fromImporter === "." ? rel : path.posix.join(fromImporter, rel)).replace(/\/$/, "") || ".";
+      if (!parsed.importers.has(target)) return false;
+      if (!selectedImporters.has(target)) {
+        selectedImporters.add(target);
+        importerQueue.push(target);
+      }
+      return true;
+    }
+    const direct = `${pkg}@${ver}`;
+    const snapKey = parsed.snapshots.has(direct)
+      ? direct
+      : parsed.snapshots.has(ver)
+        ? ver
+        : ver.startsWith("npm:") && parsed.snapshots.has(ver.slice(4))
+          ? ver.slice(4)
+          : undefined;
+    if (!snapKey) return false;
+    if (!seenSnaps.has(snapKey)) {
+      seenSnaps.add(snapKey);
+      queue.push(snapKey);
+    }
+    return true;
+  };
+  for (let i = 0; i < importerQueue.length; i++) {
+    const imp = importerQueue[i];
+    for (const [pkg, ver] of parsed.importers.get(imp)!.deps) {
+      if (!enqueue(pkg, ver, imp)) return fullSha;
+    }
+  }
+  const seenPkgs = new Set<string>();
+  for (let i = 0; i < queue.length; i++) {
+    const snapKey = queue[i];
+    const snap = parsed.snapshots.get(snapKey)!;
+    const paren = snapKey.indexOf("(", 1);
+    const baseKey = paren >= 0 ? snapKey.slice(0, paren) : snapKey;
+    if (!parsed.packages.has(baseKey)) return fullSha;
+    seenPkgs.add(baseKey);
+    for (const [dep, ver] of snap.deps) {
+      if (!enqueue(dep, ver)) return fullSha;
+    }
+  }
+  const hash = createHash("sha256").update("pnpm-lock-slice-v1\0").update(parsed.headerDigest);
+  for (const imp of [...selectedImporters].sort()) hash.update(`\0I:${imp}\0`).update(parsed.importers.get(imp)!.block);
+  for (const snapKey of [...seenSnaps].sort()) hash.update(`\0S:${snapKey}\0`).update(parsed.snapshots.get(snapKey)!.block);
+  for (const pkgKey of [...seenPkgs].sort()) hash.update(`\0P:${pkgKey}\0`).update(parsed.packages.get(pkgKey)!);
+  const result = hash.digest("hex");
+  parsed.sliceDigests.set(sliceKey, result);
+  return result;
+}
 
 const prosePatterns = new Map<string, RegExp>();
 /** What no test reads: a spec's prose and its Quint copy, and the prose `spec init` and these tools keep for people and agents at a package's top. */
@@ -469,14 +768,18 @@ export function workspacePackages(root: string, observe?: (directory: string) =>
  * outside fixtures/, tests, drivers, traces or counterexamples, nor the packages nested in it, nor its gen/ unless its
  * scripts or its manifest reach into it, nor what git ignores unless it names it (`dependencyFiles`).
  */
-export function testInputs(root: string, mode: TestProfile = "normal", read: Inputs = "tests"): string | undefined {
-  const evaluator = read === "tests" ? evaluatorIdentity(root) : undefined;
-  if (read === "tests" && !evaluator) return undefined;
+export function testInputs(root: string, mode: TestProfile = "normal", read: Inputs = "tests", options?: { fresh?: boolean }): string | undefined {
+  const memo = currentCheckMemo();
+  const memoKey = memo && !options?.fresh ? `${path.resolve(root)}\0${mode}\0${read}` : undefined;
+  if (memoKey && memo!.testInputs.has(memoKey)) return memo!.testInputs.get(memoKey);
+  const needsEvaluator = read === "tests" || read === "driver";
+  const evaluator = needsEvaluator ? evaluatorIdentity(root) : undefined;
+  if (needsEvaluator && !evaluator) return undefined;
   const hash = createHash("sha256").update(JSON.stringify(["tests-v7", read, process.versions.node, process.platform, process.arch, profile(mode), ...evaluator ? [evaluator] : []]));
   const served = (file: string) => !isTestFile(file) && ![DRIVERS, TRACES, COUNTEREXAMPLES].some((dir) => file.startsWith(`${dir}/`));
   const update = (from: string, file: string, checkGenImport: boolean): boolean => {
     const full = path.join(from, file);
-    const hasGenImport = (text: string) => tsApi().preProcessFile(text, true, true).importedFiles
+    const hasGenImport = (text: string) => text.includes("gen/") && tsApi().preProcessFile(text, true, true).importedFiles
       .some(({ fileName }) => /^\.\.?\//.test(fileName) && path.posix.join(path.posix.dirname(file), fileName).startsWith("gen/"));
     const entry = statEntry(full, checkGenImport ? hasGenImport : undefined);
     if (!entry) throw new Error(`ENOENT: no such file or directory, open '${full}'`);
@@ -485,7 +788,8 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
     if (entry.genImport === undefined) entry.genImport = hasGenImport(fs.readFileSync(full, "utf8"));
     return entry.genImport;
   };
-  for (const { directory: from, name } of workspacePackages(root)) {
+  const workspaces = workspacePackages(root);
+  for (const { directory: from, name } of workspaces) {
     hash.update(JSON.stringify(name));
     const own = name === ".";
     const specDir = loadConfig(from).spec.dir;
@@ -494,11 +798,16 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
     const reads: Record<Inputs, (file: string) => boolean> = {
       tests: (file) => !prose.test(file) && file !== lockPath && !file.startsWith(`${SIMULATIONS}/`),
       types: (file) => /\.(?:[cm]?[jt]sx?|json|vibex?)$/.test(file) && file !== lockPath && ![TRACES, COUNTEREXAMPLES, SIMULATIONS].some((dir) => file.startsWith(`${dir}/`)),
+      driver: (file) => !prose.test(file) && file !== lockPath && !isTestFile(file) && file !== "test/bombadil.ts"
+        && ![TRACES, COUNTEREXAMPLES, SIMULATIONS].some((dir) => file.startsWith(`${dir}/`)),
     };
     const keep = (file: string) => reads[read](file) && (own || (served(file) && !file.startsWith(`${specDir}/`) && !file.startsWith("gen/") && (!file.endsWith(".md") || /(?:^|\/)fixtures\//.test(file))));
     const pkg = manifest(from);
     if ([pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies, pkg.peerDependencies].some((deps) =>
-      Object.values(deps ?? {}).some((version) => typeof version === "string" && version.startsWith("link:")))) return undefined;
+      Object.values(deps ?? {}).some((version) => typeof version === "string" && version.startsWith("link:")))) {
+      if (memoKey) memo!.testInputs.set(memoKey, undefined);
+      return undefined;
+    }
     let gen = own || /(?:^|["/.])gen\//.test(JSON.stringify([pkg.exports, pkg.main, pkg.module, pkg.types]));
     for (const file of own ? packageFiles(from, keep, { fixtures: true }) : dependencyFiles(from, keep)) {
       const checkGen = !gen && /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file);
@@ -513,8 +822,10 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
   if (android) hash.update(android);
   if (isOs && !android) return undefined;
   const { lock } = packageManager(root);
-  if (lock) hash.update(fileDigest(lock));
-  return hash.digest("hex");
+  if (lock) hash.update(lockSliceDigest(lock, workspaces.map((w) => w.directory)));
+  const result = hash.digest("hex");
+  if (memoKey) memo!.testInputs.set(memoKey, result);
+  return result;
 }
 
 /** A successful complete Node test run, also restored by the Turbo test task. */
@@ -589,22 +900,38 @@ export const UNREAD = /^(node_modules|dist|build|out|coverage|storybook-static|_
  */
 export function packageFiles(root: string, keep: (file: string) => boolean,
   { dir = "", fixtures = false, enters = () => true }: { dir?: string; fixtures?: boolean; enters?: (dir: string) => boolean } = {}): string[] {
-  return fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) => {
-    const rel = dir ? `${dir}/${e.name}` : e.name;
-    if (e.name === ".git" || e.name === ".DS_Store" || e.name.startsWith(REGISTRY)) return [];
-    if (e.isFile()) return keep(rel) ? [rel] : [];
-    if (!e.isDirectory() || UNREAD.test(e.name)) return [];
-    const nested = fs.existsSync(path.join(root, rel, "package.json"));
-    const skip = nested && (e.name === "gen" || !fixtures || !/(?:^|\/)test\//.test(rel));
-    return skip || !enters(rel) ? [] : packageFiles(root, keep, { dir: rel, fixtures, enters });
-  }).sort();
+  const out: string[] = [];
+  const walk = (current: string) => {
+    for (const e of fs.readdirSync(path.join(root, current), { withFileTypes: true })) {
+      const rel = current ? `${current}/${e.name}` : e.name;
+      if (e.name === ".git" || e.name === ".DS_Store" || e.name.startsWith(REGISTRY)) continue;
+      if (e.isFile()) {
+        if (keep(rel)) out.push(rel);
+        continue;
+      }
+      if (!e.isDirectory() || UNREAD.test(e.name)) continue;
+      const nested = fs.existsSync(path.join(root, rel, "package.json"));
+      const skip = nested && (e.name === "gen" || !fixtures || !/(?:^|\/)test\//.test(rel));
+      if (!skip && enters(rel)) walk(rel);
+    }
+  };
+  walk(dir);
+  return out.sort();
 }
 export const packageCode = (root: string) => packageFiles(root, (file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file) && !SIDECAR.test(file));
 
 /** What git ignores and does not track in a package, as paths from it, a directory's ending in "/": nothing outside a repository. */
 function gitIgnored(root: string): Set<string> {
+  const memo = currentCheckMemo();
+  const key = memo ? path.resolve(root) : undefined;
+  if (key) {
+    const cached = memo!.gitIgnored.get(key);
+    if (cached) return cached;
+  }
   const listed = spawnSync("git", ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
-  return new Set(listed.status === 0 ? listed.stdout.split("\0").filter((entry) => entry && entry !== "./" && !entry.startsWith("../")) : []);
+  const ignored = new Set(listed.status === 0 ? listed.stdout.split("\0").filter((entry) => entry && entry !== "./" && !entry.startsWith("../")) : []);
+  if (key) memo!.gitIgnored.set(key, ignored);
+  return ignored;
 }
 
 /** A file that may name what else is loaded: a script, a style sheet, a page or a configuration. */
@@ -618,18 +945,14 @@ interface Names { stems: string[]; prefixes: string[] }
 
 /** The names a file writes, remembered while it holds the bytes they were read from. */
 function namesIn(file: string): Names {
-  const entry = statEntry(file);
+  const entry = statEntry(file, undefined, true);
   if (entry?.names) return entry.names;
-  const bytes = fs.readFileSync(file);
-  const stems = new Set<string>();
-  const prefixes = new Set<string>();
-  for (const [word] of bytes.toString("utf8").matchAll(WORD)) {
-    const wild = word.indexOf("*");
-    if (wild < 0) stems.add(stem(word));
-    else if (wild > 0) prefixes.add(word.slice(0, wild));
+  const text = fs.readFileSync(file, "utf8");
+  const names = extractNamesFromText(text);
+  if (entry) {
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    if (stat && formatStamp(stat) === entry.stamp) entry.names = names;
   }
-  const names = { stems: [...stems], prefixes: [...prefixes] };
-  if (entry && createHash("sha256").update(bytes).digest("hex") === entry.sha) entry.names = names;
   return names;
 }
 
@@ -755,13 +1078,20 @@ export function tokenize(text: string, file?: string): Token[] | undefined {
 
 /** The package manager a package declares, or whose lock file sits in it or a directory above it, up to the repository or workspace root. */
 export function packageManager(root: string): { name: string; lock?: string } {
+  const memo = currentCheckMemo();
+  const resolved = path.resolve(root);
+  const cached = memo?.packageManagers.get(resolved);
+  if (cached) return cached;
   const locks: Record<string, string> = { "pnpm-lock.yaml": "pnpm", "bun.lock": "bun", "bun.lockb": "bun", "yarn.lock": "yarn", "package-lock.json": "npm" };
   let declared: string | undefined;
-  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+  let result: { name: string; lock?: string };
+  for (let dir = resolved; ; dir = path.dirname(dir)) {
     const pkg = manifest(dir);
     declared ??= pkg.packageManager?.split("@")[0];
     const lock = Object.keys(locks).find((f) => fs.existsSync(path.join(dir, f)));
-    if (lock) return { name: declared ?? locks[lock], lock: path.join(dir, lock) };
-    if (pkg.workspaces || fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) return { name: declared ?? "npm" };
+    if (lock) { result = { name: declared ?? locks[lock], lock: path.join(dir, lock) }; break; }
+    if (pkg.workspaces || fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) { result = { name: declared ?? "npm" }; break; }
   }
+  memo?.packageManagers.set(resolved, result);
+  return result;
 }

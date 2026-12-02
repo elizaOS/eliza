@@ -16,7 +16,8 @@
     "build": "vibelang && pnpm -s tokens && vite build",
     "test": "pnpm -s tokens && pnpm -s stories && vite build --logLevel error && vitest run",
     "lint": "pnpm -s tokens && node ../../spec.ts tokens check && eslint src/web",
-    "start": "pnpm -s build && node dist/src/main.js"
+    "start": "pnpm -s build && node dist/src/main.js",
+    "dev": "pnpm -s tokens && node -e \"import('node:fs').then(async({existsSync,readdirSync,statSync})=>{const{execFileSync,spawn}=await import('node:child_process');const pnpm=process.platform==='win32'?'pnpm.cmd':'pnpm';const o={stdio:'inherit',shell:process.platform==='win32'};const max=(p)=>!existsSync(p)?0:statSync(p).isDirectory()?Math.max(0,...readdirSync(p).map(e=>max(p+'/'+e))):statSync(p).mtimeMs;const fresh=(out,ins)=>existsSync(out)&&Math.max(...ins.map(max))<=statSync(out).mtimeMs;if(!fresh('dist/src/main.js',['src','gen','tsconfig.json','package.json']))execFileSync(pnpm,['-s','exec','vibelang'],o);const api=spawn(process.execPath,['dist/src/main.js'],{stdio:'inherit'});const web=spawn(pnpm,['exec','vite'],o);let done=false;const stop=(code=0)=>{if(done)return;done=true;api.kill();web.kill();process.exit(code);};process.on('SIGINT',()=>stop(0));process.on('SIGTERM',()=>stop(0));api.on('exit',(c)=>stop(c??0));web.on('exit',(c)=>stop(c??0));})\""
   },
   "dependencies": {
     "@effect/platform-node": "4.1.1",

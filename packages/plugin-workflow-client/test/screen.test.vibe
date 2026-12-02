@@ -363,14 +363,14 @@ effect function journey(agent: Agent): void!unknown!Needs {
   assert.deepStrictEqual(flipped, [{ active: true, held: true }, { active: false, held: false }])
 }
 
-it.effect('Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent\'s answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent\'s record settles a request with no answer: applied, never to apply, or free to send again")', effect () => {
+it.effect(`Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent's answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent's record settles a request with no answer: applied, never to apply, or free to send again")`, effect () => {
   const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running" }
   provide journeyServices(agent) {
     try journey(agent)
   }
 })
 
-it.effect('Switching owners discards a queued approval notice for the previous owner (spec/workflow/screen/approvals.md, "When another owner signs in, the previous owner\'s approval and its notice are gone")', effect () => {
+it.effect(`Switching owners discards a queued approval notice for the previous owner (spec/workflow/screen/approvals.md, "When another owner signs in, the previous owner's approval and its notice are gone")`, effect () => {
   const now = try Clock.currentTimeMillis
   const expiresAt = now + 60_000
   const run: WorkflowRun = { id: "approval-run", workflowId, versionId, status: "waiting-approval", startedAt, finished: false, events: [] }

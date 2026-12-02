@@ -20,7 +20,7 @@ export function buildTokenProject(directory: string, tokens = loadTokens(directo
   writeTextIfChanged(join(generated, "tokens.css"), tokensCss(tokens))
   writeTextIfChanged(join(generated, "theme.css"), themeCss(tokens))
   const design = join(directory, "design.md")
-  writeTextIfChanged(design, syncDoc(read(design), tokens))
+  if (existsSync(design)) writeTextIfChanged(design, syncDoc(read(design), tokens))
 }
 
 export function checkTokenProject(directory: string): string[] {

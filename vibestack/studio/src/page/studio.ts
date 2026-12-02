@@ -9,16 +9,46 @@ import type { Result } from "../../../pipeline.ts";
 import type { Snapshot, SpecView } from "../project.ts";
 import type { SimResult, SpecModelGraph } from "../graph.ts";
 import type { ComponentIndex } from "../../../stories/emit.ts";
+import type {
+  ParentToProtoMessage,
+  PctPoint,
+  ProtoMode,
+  ProtoNoteMutationResult,
+  ProtoNoteOp,
+  ProtoPin,
+  ProtoToParentMessage,
+  PrototypeNote,
+  PrototypeViewport,
+  PrototypesSnapshot,
+} from "../prototype-types.ts";
 
 /** One spec as this page holds it: the outline being edited, and what it was when loaded (`base` is its hash on disk). */
 export interface Working { file: string; base: string | null; orig: string | null; was: Outline; outline: Outline; deleted: boolean }
 /** A story or rule on the page: `<file>#<number>`, or `<file>#head` for the title. */
 export const ui = (file: string, id: number | "head") => `${file}#${id}`;
-export type StudioView = "specs" | "states" | "components" | "split";
+export const STUDIO_VIEWS = ["specs", "states", "components", "split", "prototypes"] as const;
+export type StudioView = (typeof STUDIO_VIEWS)[number];
+
+export interface ProtoPickDraft {
+  readonly file: string;
+  readonly xy: PctPoint;
+  readonly sel?: string;
+  readonly txt?: string;
+  readonly at?: PctPoint;
+  readonly vp?: PrototypeViewport;
+}
+
+const startupParams = new URLSearchParams(location.search);
+const startupProto = startupParams.get("proto") || undefined;
+const startupView = (): StudioView => {
+  const raw = startupParams.get("view");
+  if (raw && (STUDIO_VIEWS as readonly string[]).includes(raw)) return raw as StudioView;
+  return startupProto ? "prototypes" : "specs";
+};
 
 export const S = {
   projects: [] as { id: string; name: string }[],
-  project: new URLSearchParams(location.search).get("project") ?? "",
+  project: startupParams.get("project") ?? "",
   snap: undefined as Snapshot | undefined,
   /** The server stopped answering; the page says so until it answers again. */
   offline: false,
@@ -38,7 +68,16 @@ export const S = {
   publishing: false,
   /** The project's components (./Components.tsx), if it has a catalog, and which view the page shows. */
   components: undefined as ComponentIndex | undefined,
-  view: "specs" as StudioView,
+  prototypes: undefined as PrototypesSnapshot | undefined,
+  selectedProto: startupProto,
+  protoFrameFile: startupProto,
+  protoReloadNonce: 0,
+  protoMode: "interact" as ProtoMode,
+  protoViewport: "desktop" as "desktop" | "mobile",
+  activeProtoNoteId: undefined as string | undefined,
+  protoNotesOpen: true,
+  protoPick: undefined as ProtoPickDraft | undefined,
+  view: startupView(),
   density: "quint" as "prose" | "quint",
   railCollapsed: false,
   drawer: false,
@@ -56,8 +95,14 @@ export const S = {
 
 let version = 0;
 const listeners = new Set<() => void>();
+/** Current render revision of the studio store, incremented on each `redraw()`. */
+export const studioVersion = () => version;
+/** What is being dragged, for drop targets across Spec and Rail. */
+export interface DragItem { uid: string; kind: "story" | "rule" }
+export let dragging: DragItem | null = null;
+export function setDragging(next: DragItem | null) { dragging = next; }
 /** Redraw every component that reads the page's state. */
-export const redraw = () => { version++; listeners.forEach((l) => l()); };
+export const redraw = () => { version++; syncProtoBridge(); listeners.forEach((l) => l()); };
 /** The page's state, redrawn whenever it changes. */
 export const useStudio = () => {
   useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => version);
@@ -77,6 +122,7 @@ export function toast(text: string, action?: { label: string; run: () => void })
 export function setView(v: StudioView) {
   if ((v === "components" || v === "split") && !S.components) return;
   S.view = v;
+  if (v === "prototypes" && S.selectedProto) S.protoFrameFile = S.selectedProto;
   if (v !== "specs") S.peekComponent = undefined;
   redraw();
 }
@@ -142,6 +188,311 @@ export function openComponent(idOrName?: string) {
   S.view = "components";
   S.peekComponent = undefined;
   redraw();
+}
+
+export function prototypeUrl(slot: number, file: string, filesStamp: string): string {
+  const encoded = file.split("/").map(encodeURIComponent).join("/");
+  return `/prototypes/${slot}/${encoded}?h=${encodeURIComponent(filesStamp)}`;
+}
+
+let protoFrame: HTMLIFrameElement | null = null;
+let protoToken: string | undefined;
+let protoReady = false;
+let lastProtoSyncKey = "";
+let pendingProtoFocus: PrototypeNote | undefined;
+let protoReqSeq = 0;
+
+function isPctPoint(value: unknown): value is PctPoint {
+  return Array.isArray(value)
+    && value.length === 2
+    && typeof value[0] === "number"
+    && Number.isFinite(value[0])
+    && typeof value[1] === "number"
+    && Number.isFinite(value[1]);
+}
+
+function parseProtoMessage(data: unknown): ProtoToParentMessage | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const raw = data as Record<string, unknown>;
+  if (raw.type === "vs-proto:ready" && typeof raw.file === "string" && typeof raw.title === "string") {
+    return { type: "vs-proto:ready", file: raw.file, title: raw.title };
+  }
+  if (raw.type === "vs-proto:pick" && typeof raw.token === "string" && typeof raw.file === "string" && isPctPoint(raw.xy)) {
+    return {
+      type: "vs-proto:pick",
+      token: raw.token,
+      file: raw.file,
+      xy: raw.xy,
+      ...(typeof raw.sel === "string" ? { sel: raw.sel } : {}),
+      ...(typeof raw.txt === "string" ? { txt: raw.txt } : {}),
+      ...(isPctPoint(raw.at) ? { at: raw.at } : {}),
+    };
+  }
+  if (raw.type === "vs-proto:selectPin" && typeof raw.token === "string" && typeof raw.id === "string") {
+    return { type: "vs-proto:selectPin", token: raw.token, id: raw.id };
+  }
+  return undefined;
+}
+
+function currentProtoPins(file: string): ProtoPin[] {
+  const notes = S.prototypes?.notes ?? [];
+  const pins: ProtoPin[] = [];
+  for (const n of notes) {
+    if (n.file !== file) continue;
+    pins.push({
+      id: n.id,
+      num: pins.length + 1,
+      xy: n.xy,
+      ...(n.sel ? { sel: n.sel } : {}),
+      ...(n.at ? { at: n.at } : {}),
+      active: S.activeProtoNoteId === n.id,
+    });
+  }
+  return pins;
+}
+
+function postToProto(msg: ParentToProtoMessage) {
+  const win = protoFrame?.contentWindow;
+  if (!win) return;
+  win.postMessage(msg, "*");
+}
+
+function syncProtoBridge() {
+  if (!protoReady || !protoToken || !protoFrame?.contentWindow) return;
+  const file = S.selectedProto ?? S.prototypes?.files[0]?.file;
+  if (!file) return;
+  const msg: ParentToProtoMessage = {
+    type: "vs-proto:sync",
+    token: protoToken,
+    mode: S.protoMode,
+    pins: currentProtoPins(file),
+    theme: isDarkTheme() ? "dark" : "light",
+  };
+  const key = JSON.stringify(msg);
+  if (key === lastProtoSyncKey) return;
+  lastProtoSyncKey = key;
+  postToProto(msg);
+}
+
+function sendProtoFocus(note: PrototypeNote) {
+  if (!protoReady || !protoToken) return;
+  postToProto({
+    type: "vs-proto:focus",
+    token: protoToken,
+    id: note.id,
+    ...(note.sel ? { sel: note.sel } : {}),
+    xy: note.xy,
+  });
+}
+
+export function attachProtoFrame(el: HTMLIFrameElement | null) {
+  if (!el) return;
+  protoFrame = el;
+  protoReady = false;
+  protoToken = undefined;
+  lastProtoSyncKey = "";
+  const onMessage = (ev: MessageEvent) => {
+    const win = protoFrame?.contentWindow;
+    if (!win || ev.source !== win || ev.origin !== "null") return;
+    const msg = parseProtoMessage(ev.data);
+    if (!msg) return;
+    if (msg.type === "vs-proto:ready") {
+      protoToken = crypto.randomUUID();
+      protoReady = true;
+      lastProtoSyncKey = "";
+      if (S.prototypes?.files.some((f) => f.file === msg.file) && S.selectedProto !== msg.file) {
+        S.selectedProto = msg.file;
+        if (S.protoPick && S.protoPick.file !== msg.file) S.protoPick = undefined;
+      }
+      redraw();
+      const activeFile = S.selectedProto ?? msg.file;
+      if (pendingProtoFocus && pendingProtoFocus.file === activeFile) {
+        const note = pendingProtoFocus;
+        pendingProtoFocus = undefined;
+        sendProtoFocus(note);
+      }
+      return;
+    }
+    if (!protoToken || msg.token !== protoToken) return;
+    if (msg.type === "vs-proto:pick") {
+      const targetFile = S.prototypes?.files.some((f) => f.file === msg.file) ? msg.file : S.selectedProto;
+      if (!targetFile) return;
+      S.protoPick = {
+        file: targetFile,
+        xy: msg.xy,
+        ...(msg.sel ? { sel: msg.sel } : {}),
+        ...(msg.txt ? { txt: msg.txt } : {}),
+        ...(msg.at ? { at: msg.at } : {}),
+        ...(S.protoViewport === "mobile" ? { vp: "m" as const } : {}),
+      };
+      S.protoNotesOpen = true;
+      redraw();
+      return;
+    }
+    if (msg.type === "vs-proto:selectPin") {
+      S.activeProtoNoteId = msg.id;
+      S.protoNotesOpen = true;
+      redraw();
+    }
+  };
+  window.addEventListener("message", onMessage);
+  return () => {
+    window.removeEventListener("message", onMessage);
+    if (protoFrame === el) {
+      protoFrame = null;
+      protoReady = false;
+      protoToken = undefined;
+      lastProtoSyncKey = "";
+      if (S.selectedProto) S.protoFrameFile = S.selectedProto;
+    }
+  };
+}
+
+export function openPrototype(file?: string, noteId?: string) {
+  const wasPrototypes = S.view === "prototypes";
+  const target = file ?? S.selectedProto ?? S.prototypes?.files[0]?.file;
+  const switching = Boolean(target && target !== S.selectedProto);
+  if (target) {
+    S.selectedProto = target;
+    if (!wasPrototypes || switching || !S.protoFrameFile) {
+      S.protoFrameFile = target;
+      if (switching) S.protoReloadNonce++;
+    }
+    if (S.protoPick && S.protoPick.file !== target) S.protoPick = undefined;
+  }
+  const note = noteId ? S.prototypes?.notes.find((n) => n.id === noteId) : undefined;
+  if (noteId !== undefined) {
+    S.activeProtoNoteId = noteId;
+    S.protoNotesOpen = true;
+  }
+  S.view = "prototypes";
+  S.peekComponent = undefined;
+  if (note) {
+    if (wasPrototypes && !switching && protoReady) {
+      pendingProtoFocus = undefined;
+      redraw();
+      sendProtoFocus(note);
+      return;
+    }
+    pendingProtoFocus = note;
+  }
+  redraw();
+}
+
+export function focusProtoNote(note: PrototypeNote) {
+  openPrototype(note.file, note.id);
+}
+
+export function setProtoMode(mode: ProtoMode) {
+  if (S.protoMode === mode) return;
+  S.protoMode = mode;
+  redraw();
+}
+
+export function toggleProtoMode() {
+  S.protoMode = S.protoMode === "comment" ? "interact" : "comment";
+  redraw();
+}
+
+export function setProtoViewport(viewport: "desktop" | "mobile") {
+  if (S.protoViewport === viewport) return;
+  S.protoViewport = viewport;
+  redraw();
+}
+
+export function setProtoNotesOpen(open: boolean) {
+  if (S.protoNotesOpen === open) return;
+  S.protoNotesOpen = open;
+  redraw();
+}
+
+export function startProtoPageNote(file: string) {
+  S.protoPick = {
+    file,
+    xy: [50, 8],
+    ...(S.protoViewport === "mobile" ? { vp: "m" as const } : {}),
+  };
+  S.protoNotesOpen = true;
+  redraw();
+}
+
+export function clearProtoPick() {
+  if (!S.protoPick) return;
+  S.protoPick = undefined;
+  redraw();
+}
+
+export function reloadPrototype() {
+  const active = S.selectedProto ?? S.prototypes?.files[0]?.file;
+  if (!active) return;
+  S.protoFrameFile = active;
+  S.protoReloadNonce++;
+  redraw();
+}
+
+function applyPrototypesSnapshot(snap: PrototypesSnapshot) {
+  const prev = S.prototypes;
+  const filesChanged = prev?.filesStamp !== snap.filesStamp || prev?.slot !== snap.slot;
+  S.prototypes = snap;
+  if (!S.selectedProto || !snap.files.some((f) => f.file === S.selectedProto)) {
+    S.selectedProto = snap.files[0]?.file;
+    S.protoFrameFile = S.selectedProto;
+    S.protoPick = undefined;
+  } else if (filesChanged || !S.protoFrameFile) {
+    S.protoFrameFile = S.selectedProto;
+  }
+  if (S.activeProtoNoteId && !snap.notes.some((n) => n.id === S.activeProtoNoteId)) {
+    S.activeProtoNoteId = undefined;
+  }
+  redraw();
+}
+
+export async function refreshPrototypes(): Promise<PrototypesSnapshot | undefined> {
+  const seq = ++protoReqSeq;
+  const snap = await api("prototypes") as PrototypesSnapshot;
+  if (seq !== protoReqSeq) return undefined;
+  applyPrototypesSnapshot(snap);
+  return snap;
+}
+
+export async function mutatePrototypeNote(op: ProtoNoteOp): Promise<ProtoNoteMutationResult | undefined> {
+  const deletedNote = op.op === "delete" ? S.prototypes?.notes.find((n) => n.id === op.id) : undefined;
+  try {
+    const res = await api("prototypes/notes", op) as ProtoNoteMutationResult;
+    protoReqSeq++;
+    if (op.op === "add" && res.id) {
+      S.activeProtoNoteId = res.id;
+      S.protoNotesOpen = true;
+    }
+    applyPrototypesSnapshot(res.snapshot);
+    if (op.op === "delete" && deletedNote) {
+      let undone = false;
+      toast("Note resolved", {
+        label: "Undo",
+        run: () => {
+          if (undone) return;
+          undone = true;
+          clearTimeout(toastTimer);
+          S.toast = undefined;
+          redraw();
+          void mutatePrototypeNote({
+            op: "add",
+            file: deletedNote.file,
+            xy: deletedNote.xy,
+            ...(deletedNote.sel ? { sel: deletedNote.sel } : {}),
+            ...(deletedNote.txt ? { txt: deletedNote.txt } : {}),
+            ...(deletedNote.at ? { at: deletedNote.at } : {}),
+            ...(deletedNote.vp ? { vp: deletedNote.vp } : {}),
+            note: deletedNote.note,
+          });
+        },
+      });
+    }
+    return res;
+  } catch (e: unknown) {
+    toast(e instanceof Error ? e.message : String(e));
+    return undefined;
+  }
 }
 
 export function peekComponent(name?: string) {
@@ -266,8 +617,12 @@ export function postSim(body: { module: string; state?: unknown; event?: unknown
   return api("sim", body) as Promise<SimResult>;
 }
 
-export interface PreviewHostInfo { url: string | null; mode: "embedded" | "storybook" | "none" }
+export interface PreviewHostInfo { url: string | null; mode: "embedded" | "storybook" | "none"; error?: string }
 let previewCache: { project: string; promise: Promise<PreviewHostInfo>; value?: PreviewHostInfo } | undefined;
+
+export function clearPreviewCache() {
+  previewCache = undefined;
+}
 
 export function cachedPreview(): PreviewHostInfo | undefined {
   return previewCache && previewCache.project === S.project ? previewCache.value : undefined;
@@ -279,7 +634,14 @@ export function fetchPreview(): Promise<PreviewHostInfo> {
   const entry: { project: string; promise: Promise<PreviewHostInfo>; value?: PreviewHostInfo } = {
     project,
     promise: (api("preview") as Promise<PreviewHostInfo>).then(
-      (res) => { entry.value = res; return res; },
+      (res) => {
+        if (res.url === null) {
+          if (previewCache === entry) previewCache = undefined;
+        } else {
+          entry.value = res;
+        }
+        return res;
+      },
       (err) => { if (previewCache === entry) previewCache = undefined; throw err; },
     ),
   };
@@ -309,8 +671,10 @@ export async function refresh(published?: { specs: Map<string, { text: string | 
     S.specs = acknowledge(S.specs);
     S.history = S.history.slice(published.history).map(acknowledge);
   }
+  const hadComponents = Boolean(S.components?.components.length);
   S.snap = snap;
   S.components = components;
+  if (!hadComponents && Boolean(components?.components.length)) clearPreviewCache();
   if (!components && (S.view === "components" || S.view === "split")) S.view = "specs";
   S.specs = merge(snap, S.specs);
   if (!S.specs.some((s) => s.file === S.sel)) S.sel = S.specs[0]?.file ?? "";
@@ -329,11 +693,12 @@ export function connect(): () => void {
     const { projects, open } = await (await fetch("/api/projects")).json();
     S.projects = projects;
     S.project ||= open;
-    await refresh();
+    await Promise.all([refresh(), refreshPrototypes().catch((e: Error) => toast(e.message))]);
   };
-  events.onopen = () => { S.offline = false; load().catch((e: Error) => toast(e.message)); };
+  events.onopen = () => { S.offline = false; clearPreviewCache(); load().catch((e: Error) => toast(e.message)); };
   events.onerror = () => { S.offline = true; redraw(); };
   events.addEventListener("files", () => { refresh().catch((e: Error) => toast(e.message)); });
+  events.addEventListener("prototypes", () => { refreshPrototypes().catch((e: Error) => toast(e.message)); });
   events.addEventListener("job", (e) => {
     if (!S.snap) return;
     const { session, jobs, check, app } = JSON.parse((e as MessageEvent).data);
@@ -486,7 +851,7 @@ export function toggle(id: string) {
 }
 export function select(file: string, keepView = false) {
   S.sel = file;
-  if (!keepView || S.view === "components") S.view = "specs";
+  if (!keepView || S.view === "components" || S.view === "prototypes") S.view = "specs";
   S.peekComponent = undefined;
   redraw();
 }

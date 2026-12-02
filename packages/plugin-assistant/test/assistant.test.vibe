@@ -17,7 +17,7 @@ import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, 
 import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
@@ -147,13 +147,13 @@ it.effect('An answer to "when should I remind you?" finishes the reminder that d
   const roomId = "room-9" as UUID
   const gone = { kind: "at", instant: "2026-11-22T14:00:00Z" }
   const givesATime = (answer: boolean) => JSON.stringify({ givesATime: answer })
-  const said = (messageId: string, text: string, due: object, title = "Something else") => ({ plan: { ...plan, title, due }, messageId, text, roomId })
+  const said = (messageId: string, text: string, due: object, title = "Something else", choices: object = {}) => ({ plan: { ...plan, title, due, ...choices }, messageId, text, roomId })
   provide portsLayer(seen) {
     seen.answers.push(check({ alert: "silent", important: true }), check({ requested: false }), givesATime(false), check({ requested: false }), givesATime(true), check({ requested: false }))
     const replies = [
       reminderReply(try createReminder(said("q1", "remind me at 9 to call the dentist, quietly, it's important", gone, "Call the dentist"))),
       reminderReply(try createReminder(said("q2", "what's the weather like", { kind: "in", minutes: 30 }))),
-      reminderReply(try createReminder(said("q3", "in half an hour then", { kind: "in", minutes: 30 }))),
+      reminderReply(try createReminder(said("q3", "in half an hour then", { kind: "in", minutes: 30 }, "Something else", { destination: "device", alert: "alert" }))),
       reminderReply(try createReminder(said("q4", "make it an hour", { kind: "in", minutes: 60 }))),
     ]
     seen.answers.push(check({}), check({ requested: false }))
@@ -163,11 +163,11 @@ it.effect('An answer to "when should I remind you?" finishes the reminder that d
     try equal({
       replies: replies.map((reply) => reply.success ? reply.text?.startsWith('I\'ll remind you: "Call the dentist" in 30 minutes') : reply.data?.outcome),
       unasked: seen.answers.length,
-      rows: rowsOf(seen, reminderKind).map((row) => [row.promptInstructions, row.metadata.alert, row.metadata.priority, row.metadata.requestMessageId]),
+      rows: rowsOf(seen, reminderKind).map((row) => [row.promptInstructions, row.metadata.destination, row.metadata.alert, row.metadata.priority, row.metadata.requestMessageId]),
     }, {
       replies: ["REMINDER_TIME_PASSED", "OWNER_REMINDER_INTENT_MISMATCH", true, "OWNER_REMINDER_INTENT_MISMATCH", "REMINDER_TIME_PASSED", "OWNER_REMINDER_INTENT_MISMATCH"],
       unasked: 0,
-      rows: [["Call the dentist", "silent", "high", "q3"]],
+      rows: [["Call the dentist", "chat", "silent", "high", "q3"]],
     })
   }
 })
@@ -447,6 +447,22 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
     try deliverReminder(dentist)
     try deliverReminder(pills)
     try deliverRoutine(rowsOf(seen, routineKind)[0])
+    const [initialNudge] = rowsOf(seen, routineNudgeKind)
+    const { routineId, occurrence } = initialNudge.metadata
+    const firstNudge = { ...initialNudge, metadata: { routineId, occurrence }, key: `routine-nudge:${String(routineId)}:${String(occurrence)}:60` }
+    seen.tasks.set(firstNudge.taskId, firstNudge)
+    try changeRoutine({ op: "mute", target: "stretch" }, "i13")
+    try changeRoutine({ op: "unmute", target: "stretch" }, "i14")
+    try equal(rowsOf(seen, routineNudgeKind).map((row) => row.trigger), [firstNudge.trigger])
+    seen.now += 55 * 60_000
+    try changeRoutine({ op: "snooze", target: "stretch" }, "i12")
+    seen.now += 5 * 60_000
+    try deliverRoutineNudge(firstNudge)
+    seen.now += 5 * 60_000
+    try deliverRoutine(rowsOf(seen, routineKind)[0])
+    const secondNudge = rowsOf(seen, routineNudgeKind)[1]
+    seen.now += 60 * 60_000
+    if (secondNudge !== undefined) try deliverRoutineNudge(secondNudge)
     try answerReminder({ op: "complete", target: "call the dentist" }, "i11")
     seen.now += 4 * 86_400_000
     try deliverReminder(pills)
@@ -463,9 +479,9 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
         [true, 'Reminder intensity for the routine "Stretch" is now persistent.'],
       ],
       priorities: ["normal", "high"],
-      alerts: ["Call the dentist", "Take pills", "Stretch", "Take pills"],
+      alerts: ["Call the dentist", "Take pills", "Stretch", "Stretch", "Stretch", "Stretch is still waiting for you", "Take pills"],
       steps: [[pills.taskId, "in_app", once(firstFiring, 90)], [pills.taskId, "push", once(firstFiring, 30)], [pills.taskId, "push", once(seen.now, 30)]],
-      nudges: [once(firstFiring, 60)],
+      nudges: [once(firstFiring, 60), once(firstFiring, 125)],
     })
   }
 })

@@ -25,7 +25,7 @@ it.effect('Open only a destination the owner wrote in this message, spelled as w
     "http://one.example:8080/story", "javascript:alert(1)", ""].map((proposed) => groundBrowserDestination("Open the second story.", proposed, "Eliza", links))
   const direct = [
     directBrowserDestination("open example.com"),
-    directBrowserDestination("Alpha, can you pull up example.com?", "Alpha"),
+    directBrowserDestination("Nova, can you pull up example.com?", "Nova"),
     directBrowserDestination("I read example.com yesterday"),
     spokenBrowserDestination("open example dot com"),
     directBrowserDestination("open example dot com"),
@@ -288,22 +288,22 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     try propose("open example.com", navigate("https://evil.example/")),
     try propose("do that in the browser", navigate("https://example.com/")),
   ]
-  const dictatedOperation = navigate("https://alphacompute.ai/")
-  const dictatedPage = { ...frontPage(), links: [{ text: "The first story", url: "https://alphacompute.ai/" }] }
+  const dictatedOperation = navigate("https://acme.ai/")
+  const dictatedPage = { ...frontPage(), links: [{ text: "The first story", url: "https://acme.ai/" }] }
   const dictated = [
-    [try propose("Can you open alphacompute. AI in the browser, please?", dictatedOperation), direct(dictatedOperation)],
-    [try propose("Can you open up alphacompute.ai in the browser?", dictatedOperation), direct(dictatedOperation)],
-    [try propose("Open up alphacompute.ai", dictatedOperation), direct(dictatedOperation)],
-    [try propose("Can you open alphacompute. AI in the browser, please?", navigate("https://example.com/")), reviewed(navigate("https://example.com/"))],
-    [try propose("Can you open alphacompute. AI in the browser, please?", navigate("https://alphacompute.ai/extra")), notRequested],
-    [try propose("Can you open alphacompute.ai/path. ZZ in the browser?", navigate("https://alphacompute.ai/path.zz")), notRequested],
-    [try propose("Summarize alphacompute. AI in the browser, please.", dictatedOperation), notRequested],
-    [try propose("Can you open alphacompute. AI in the browser or open example.com?", dictatedOperation), notRequested],
-    [try propose("Can you open alphacompute. AI in the browser? Actually, don't.", dictatedOperation), notRequested],
-    [try propose("Can you open alphacompute. ZZ in the browser, please?", navigate("https://alphacompute.zz/")), notRequested],
-    [try propose("Can you open alphacompute. AI, please?", dictatedOperation), reviewed(dictatedOperation)],
-    [try propose("Open alphacompute.ai. Don't open alphacompute. AI in the browser.", dictatedOperation), notRequested],
-    [try propose("Open the first story, but don't open alphacompute. AI in the browser.", dictatedOperation, everyBrowserCapability, dictatedPage), notRequested],
+    [try propose("Can you open acme. AI in the browser, please?", dictatedOperation), direct(dictatedOperation)],
+    [try propose("Can you open up acme.ai in the browser?", dictatedOperation), direct(dictatedOperation)],
+    [try propose("Open up acme.ai", dictatedOperation), direct(dictatedOperation)],
+    [try propose("Can you open acme. AI in the browser, please?", navigate("https://example.com/")), reviewed(navigate("https://example.com/"))],
+    [try propose("Can you open acme. AI in the browser, please?", navigate("https://acme.ai/extra")), notRequested],
+    [try propose("Can you open acme.ai/path. ZZ in the browser?", navigate("https://acme.ai/path.zz")), notRequested],
+    [try propose("Summarize acme. AI in the browser, please.", dictatedOperation), notRequested],
+    [try propose("Can you open acme. AI in the browser or open example.com?", dictatedOperation), notRequested],
+    [try propose("Can you open acme. AI in the browser? Actually, don't.", dictatedOperation), notRequested],
+    [try propose("Can you open acme. ZZ in the browser, please?", navigate("https://acme.zz/")), notRequested],
+    [try propose("Can you open acme. AI, please?", dictatedOperation), reviewed(dictatedOperation)],
+    [try propose("Open acme.ai. Don't open acme. AI in the browser.", dictatedOperation), notRequested],
+    [try propose("Open the first story, but don't open acme. AI in the browser.", dictatedOperation, everyBrowserCapability, dictatedPage), notRequested],
   ]
   const refusedOpen = effect (ownerText: string, operation: unknown) => {
     const grounding = try browserProposalFamily.ground(try Effect.try(() => checked(operation)), ownerTurn(ownerText, everyBrowserCapability))
@@ -455,7 +455,7 @@ it.effect(`Review a reload of a page the phone withheld on the phone, and run it
     try outcome("Summarize https://bank.example.com/statement#heading", samePage),
   ]
   const statement = { type: "browser_navigate", url: "https://bank.example.com/statement" } as const
-  const dictatedSite = { type: "browser_navigate", url: "https://alphacompute.ai/" } as const
+  const dictatedSite = { type: "browser_navigate", url: "https://acme.ai/" } as const
   const exactReopen = [
     try outcome("Please summarize https://bank.example.com/statement in two sentences.", statement, withheld("unreadable")),
     try outcome("reload this page", statement, withheld("unreadable")),
@@ -463,7 +463,7 @@ it.effect(`Review a reload of a page the phone withheld on the phone, and run it
     try outcome("Eliza, can you open https://bank.example.com/statement?", statement, withheld("unreadable")),
     try outcome("open https://bank.example.com/statement", statement, withheld("unreadable")),
     try outcome("Eliza, can you open https://bank.example.com/statement", statement, withheld("unreadable")),
-    try outcome("Can you open alphacompute. AI in the browser, please?", dictatedSite, { ...withheld("unreadable"), url: "https://alphacompute.ai/" }),
+    try outcome("Can you open acme. AI in the browser, please?", dictatedSite, { ...withheld("unreadable"), url: "https://acme.ai/" }),
   ]
   const reloadCommand = browserPlugin.actions?.find((action) => action.name === "BROWSER_RELOAD")
   try Effect.try(() => assert.isTrue(reloadCommand !== undefined))
@@ -551,8 +551,8 @@ it.effect('Open on the screen the owner asked from an address their whole messag
     try open("Open the Wikipedia article about the Eiffel Tower", "https://en.wikipedia.org/wiki/Eiffel_Tower"),
     try open("don't open example.com", "https://example.com"),
     try open("open http://example.com:8080", "http://example.com:8080"),
-    try open("Open https://www.alphacompute.ai/ in Browser.", "https://www.alphacompute.ai/"),
-    try open("Visit alphacompute.ai.", "https://alphacompute.ai/"),
+    try open("Open https://www.acme.ai/ in Browser.", "https://www.acme.ai/"),
+    try open("Visit acme.ai.", "https://acme.ai/"),
   ]
   const opened = (url: string, atOnce: boolean) => ({ actionName: "BROWSER_OPEN", mode: "open", operation: { type: "browser_navigate", url }, clientId: "client-1", atOnce })
   const owner = { agentId: "00000000-0000-4000-8000-000000000003", actorId: "00000000-0000-4000-8000-000000000001", connector: "device" }
@@ -579,8 +579,8 @@ it.effect('Open on the screen the owner asked from an address their whole messag
       opened("https://en.wikipedia.org/wiki/Eiffel_Tower", false),
       { code: "DEVICE_BROWSER_NOT_REQUESTED", userFacingText: "I didn't open that address." },
       { code: "DEVICE_BROWSER_NOT_REQUESTED", userFacingText: "Tell me the address, like example.com." },
-      opened("https://www.alphacompute.ai/", true),
-      opened("https://alphacompute.ai/", true),
+      opened("https://www.acme.ai/", true),
+      opened("https://acme.ai/", true),
     ])
     assert.match(results[0]?.text ?? "", /^Opening example\.com\. .*opens this address in its Browser right after this reply, with no review\. It has not loaded yet.*Which screen shows later is what each later message's screen context says/)
     assert.match(results[1]?.text ?? "", /^Showing en\.wikipedia\.org for the owner to open\. .*opens only if they choose Open there\. It has not opened/)

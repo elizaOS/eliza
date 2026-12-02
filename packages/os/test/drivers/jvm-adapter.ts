@@ -8,6 +8,7 @@ import path from "node:path";
 import readline from "node:readline";
 import type { Driver, Outcome } from "../../gen/_conformance.ts";
 import { androidTools } from "../support/android-tools.ts";
+import { compileSystemUpdateHost, SYSTEM_UPDATE_HOSTS } from "../support/system-update-hosts.ts";
 
 export const ANSWER_WITHIN_MS = 10_000;
 
@@ -322,6 +323,16 @@ export async function compileAdapters(): Promise<{ readonly compiled: readonly s
     }
   } finally {
     tree.close();
+  }
+  for (const host of SYSTEM_UPDATE_HOSTS) {
+    const work = mkdtempSync(path.join(tmpdir(), "eliza-system-update-host-"));
+    try {
+      compiled.push(...(await compileSystemUpdateHost(host, work, jsonJavaArtifact)).fixtures);
+    } catch (error) {
+      failed.push(error instanceof Error ? error.message : String(error));
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   }
   return { compiled, failed };
 }

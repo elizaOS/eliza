@@ -1,15 +1,67 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { entry, executableDigest, installedProgram, inSteadyCheck, recall, recoverIsolatedProgram, stableInstallation, store, steady, dafnyLauncher, verifierIdentity, verifyIsolatedProgram, type Memory } from "./cache.ts";
 import { InstallationChanged } from "./installed.ts";
-import { NEEDS_DAFNY, exec, relativeTo, serve, stamp } from "./run.ts";
+import { NEEDS_DAFNY, exec, relativeTo, serve, stamp, writeWhole } from "./run.ts";
 
 const SIMULATOR = path.join(import.meta.dirname, `simulator${path.extname(import.meta.filename)}`);
 const TABLE = "table.json";
+const SHARED_THRESHOLD = 4096;
 
 /** A file a tool reads: its text, and what of the text decides the run, which is what the run is remembered under. */
-export interface Input { text: string; key: string }
+export interface Input { text: string; key: string; sharedKey?: string }
+
+export interface ActOptions { maxCores?: number }
+
+const isolatedEnv = (() => {
+  let baseKeys: string[] = [];
+  let baseVals: (string | undefined)[] = [];
+  let cached: Readonly<NodeJS.ProcessEnv> | undefined;
+  return () => {
+    const keys = Object.keys(process.env);
+    let same = cached !== undefined && keys.length === baseKeys.length;
+    if (same) {
+      for (let i = 0; i < keys.length; i++) {
+        if (keys[i] !== baseKeys[i] || process.env[keys[i]] !== baseVals[i]) { same = false; break; }
+      }
+    }
+    if (!same) {
+      baseKeys = keys;
+      baseVals = keys.map((k) => process.env[k]);
+      cached = Object.freeze({ ...process.env, NODE_PATH: undefined, NODE_OPTIONS: undefined, NODE_PRESERVE_SYMLINKS: undefined, NODE_PRESERVE_SYMLINKS_MAIN: undefined });
+    }
+    return cached!;
+  };
+})();
+
+function writeSharedInput(sharedDir: string, target: string, input: Input) {
+  const hash = input.sharedKey ?? createHash("sha256").update(input.text).digest("hex");
+  const blob = path.join(sharedDir, `${hash}.blob`);
+  const ensureBlob = () => {
+    if (fs.existsSync(blob)) return;
+    try { writeWhole(blob, input.text); } catch (e) { if (!fs.existsSync(blob)) throw e; }
+  };
+  ensureBlob();
+  try {
+    fs.linkSync(blob, target);
+    return;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+      try {
+        ensureBlob();
+        fs.linkSync(blob, target);
+        return;
+      } catch { /* fall through to clone/copy */ }
+    }
+  }
+  try {
+    fs.copyFileSync(blob, target, fs.constants.COPYFILE_FICLONE);
+  } catch {
+    fs.writeFileSync(target, input.text);
+  }
+}
 
 /** What a run of a tool said: its exit status, all it wrote to the terminal, and every file it wrote beside its inputs. */
 export interface Ran { ok: boolean; status: number; out: string; stderr: string; stopped?: string; files: Record<string, string> }
@@ -83,8 +135,8 @@ export const ANSWERS = 1;
  * is remembered, and not when the program was installed again during the run; a process that outlives a reinstall
  * names the program installed now.
  */
-export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string[], dir: string | { tempPrefix: string }, files: Record<string, Input>): Promise<Ran> {
-  if (tool === "dafny" && !inSteadyCheck()) return steady(() => act(memory, tool, args, dir, files));
+export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string[], dir: string | { tempPrefix: string }, files: Record<string, Input>, options?: ActOptions): Promise<Ran> {
+  if (tool === "dafny" && !inSteadyCheck()) return steady(() => act(memory, tool, args, dir, files, options));
   const { launcher, script, answered }: Tool = TOOLS[tool];
   let installed = launcher && installedProgram(memory.root, launcher);
   if (launcher && !installed) throw new Error(`${launcher} is not installed; run pnpm install`);
@@ -113,19 +165,38 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
   const temporary = typeof dir !== "string";
   const where = temporary ? fs.mkdtempSync(path.join(os.tmpdir(), dir.tempPrefix)) : path.resolve(memory.root, dir);
   try {
+    let sharedDir: string | undefined;
     if (!temporary) {
       fs.rmSync(where, { recursive: true, force: true });
       fs.mkdirSync(where, { recursive: true });
+      const simRoot = path.resolve(memory.root, "gen", "traces");
+      const proofRoot = path.resolve(memory.root, "gen", "proof");
+      if (where.startsWith(simRoot + path.sep)) sharedDir = path.join(simRoot, ".shared");
+      else if (where.startsWith(proofRoot + path.sep)) sharedDir = path.join(proofRoot, ".shared");
     }
-    for (const [f, { text }] of Object.entries(files)) fs.writeFileSync(path.join(where, f), text);
+    for (const [f, input] of Object.entries(files)) {
+      const target = path.join(where, f);
+      if (sharedDir && (input.sharedKey !== undefined || f === TABLE || f.endsWith(".dfy") || input.text.length >= SHARED_THRESHOLD)) {
+        writeSharedInput(sharedDir, target, input);
+      } else {
+        fs.writeFileSync(target, input.text);
+      }
+    }
     const began = performance.now();
     const isolated = installed?.isolated;
     const selected = script ? scriptOf(installed) : isolated?.entry;
-    const env = isolated ? { ...process.env, NODE_PATH: undefined, NODE_OPTIONS: undefined, NODE_PRESERVE_SYMLINKS: undefined, NODE_PRESERVE_SYMLINKS_MAIN: undefined } : undefined;
+    const env = isolated ? isolatedEnv() : undefined;
     const priority = tool === "quint" || tool === "simulator" ? 0 : 2;
     const flags = isolated ? ["--no-global-search-paths"] : [];
-    const r = await (script ? serve(isolated ?? installed!, selected!, flags, env, { cwd: where, args }, memory.actionSignal, priority)
-      : exec(selected ? process.execPath : exe, selected ? [...flags, selected, ...args] : args, where, env, undefined, memory.actionSignal, priority))
+    const maxCores = tool === "dafny" && args[0] === "verify" ? Math.max(1, options?.maxCores ?? 1) : 1;
+    const coresIdx = maxCores > 1 ? args.indexOf("--cores") : -1;
+    const execArgs = selected
+      ? [...flags, selected, ...args]
+      : coresIdx >= 0
+        ? (granted: number) => granted > 1 ? args.with(coresIdx + 1, String(granted)) : args
+        : args;
+    const r = await (script ? serve(isolated ?? installed!, selected!, flags, env, { cwd: where, args }, memory.actionSignal, priority, since || undefined)
+      : exec(selected ? process.execPath : exe, execArgs, where, env, undefined, memory.actionSignal, priority, { global: true, slots: maxCores }))
       .catch((e: Error) => { throw new Error(`${tool} could not be run (${exe}): ${e.message}; ${tool === "dafny" ? NEEDS_DAFNY : "run pnpm install"}`); });
     const written = fs.readdirSync(where, { withFileTypes: true }).filter((f) => f.isFile() && !Object.hasOwn(files, f.name)).map((f) => f.name).sort();
     const said = (text: string) => relativeTo(memory.root, text);

@@ -24,6 +24,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
+// spec/os/browser/protection.md, "A hit in any loaded list blocks, a list dated within seven days without a hit is no known threat, and with no such list the site is unscanned, never clean"
+import { loadedLookup } from "#protection-model";
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -72,8 +74,14 @@ export function createWebsiteReputation({
   }));
   let timer = null,
     stopped = false;
-  // A loaded snapshot is usable at any age. Age only schedules a refresh.
   const usable = (s) => Boolean(s);
+  const current = (snapshot, at) => {
+    if (!usable(snapshot)) return false;
+    const publication = Number.isFinite(snapshot.publishedAt)
+      ? { tag: "PublishedAt", at: snapshot.publishedAt }
+      : { tag: "UnknownPublication" };
+    return loadedLookup(false, publication, snapshot.downloadedAt, at) === "ListClear";
+  };
   const fresh = (s) =>
     usable(s) &&
     plausibleTime(s.downloadedAt, now()) &&
@@ -198,9 +206,12 @@ export function createWebsiteReputation({
         candidate = candidate.slice(candidate.indexOf(".") + 1);
       }
     }
-    // One loaded feed is enough for "no known threat"; none is unavailable.
-    const ready = states.filter((state) => usable(state.snapshot));
-    if (!ready.length) return unavailable("feed-unavailable");
+    const at = now();
+    const ready = states.filter(({ snapshot }) => current(snapshot, at));
+    if (!ready.length)
+      return unavailable(
+        states.some(({ snapshot }) => usable(snapshot)) ? "feed-stale" : "feed-unavailable",
+      );
     return {
       status: "no-known-threat",
       source: ready.map((s) => s.feed.source).join(" + "),

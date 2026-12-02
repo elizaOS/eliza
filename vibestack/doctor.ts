@@ -2,11 +2,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dafnyVersion } from "./cache.ts";
 import { evaluatorIdentity } from "./installed.ts";
 import { cachedDafnyDir, exec, findBin, findDafny, onPath } from "./run.ts";
 import { GENERATED_AGENT_DIRECTORIES } from "./skill-links.ts";
-import { resolveSolver } from "./toolchain.ts";
+import { readDafnyInstallation, readDafnyVersion, resolveSolver } from "./toolchain.ts";
 import { formatBytes, staleWorktrees } from "./worktrees.ts";
 
 export interface DoctorCheck {
@@ -80,10 +79,11 @@ export async function installDafny(): Promise<string> {
   const binName = process.platform === "win32" ? "dafny.exe" : "dafny";
   const targetBin = path.join(targetDir, binName);
   console.log(`downloading Dafny ${DAFNY_VERSION}, which the proof stage runs, from ${url} into ${targetDir}`);
-  const staging = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-dafny-"));
+  const parent = path.dirname(targetDir);
+  fs.mkdirSync(parent, { recursive: true });
+  const staging = fs.mkdtempSync(path.join(parent, ".dafny-install-"));
   const archive = path.join(staging, asset);
   const extracted = path.join(staging, "out");
-  let stagedTarget: string | undefined;
   let backupDir: string | undefined;
   try {
     const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(DAFNY_DOWNLOAD_TIMEOUT_MS) });
@@ -101,6 +101,7 @@ export async function installDafny(): Promise<string> {
     if (unzip.status !== 0 || unzip.stopped) {
       throw new Error(`failed to extract ${asset}: ${unzip.stderr || unzip.stdout || unzip.stopped}`);
     }
+    fs.rmSync(archive, { force: true });
     const inner = path.join(extracted, "dafny");
     const sourceDir = fs.existsSync(path.join(inner, binName)) ? inner : extracted;
     const stagedBin = path.join(sourceDir, binName);
@@ -111,18 +112,12 @@ export async function installDafny(): Promise<string> {
     const verify = await exec(stagedBin, ["--version"], sourceDir);
     if (verify.status !== 0) throw new Error(`extracted Dafny failed to run: ${verify.stderr || verify.stdout}`);
 
-    const parent = path.dirname(targetDir);
-    fs.mkdirSync(parent, { recursive: true });
-    stagedTarget = fs.mkdtempSync(path.join(parent, ".dafny-install-"));
-    fs.cpSync(sourceDir, stagedTarget, { recursive: true });
-    makeExecutable(stagedTarget, binName);
     if (fs.existsSync(targetDir)) {
       backupDir = `${targetDir}.bak-${process.pid}-${Date.now()}`;
       fs.renameSync(targetDir, backupDir);
     }
     try {
-      fs.renameSync(stagedTarget, targetDir);
-      stagedTarget = undefined;
+      fs.renameSync(sourceDir, targetDir);
     } catch (error) {
       if (backupDir && fs.existsSync(backupDir) && !fs.existsSync(targetDir)) {
         fs.renameSync(backupDir, targetDir);
@@ -132,7 +127,6 @@ export async function installDafny(): Promise<string> {
     }
     return targetBin;
   } finally {
-    if (stagedTarget) fs.rmSync(stagedTarget, { recursive: true, force: true });
     if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
     fs.rmSync(staging, { recursive: true, force: true });
   }
@@ -162,7 +156,8 @@ async function checkDafny(install: boolean): Promise<DoctorCheck> {
       detail: `Dafny 4.11 not found on PATH or in ${cachedDafnyDir()} (run \`vibestack doctor --install-dafny\`)`,
     };
   }
-  const checked = await dafnyVersion();
+  const inst = readDafnyInstallation();
+  const checked = await readDafnyVersion(inst.files ? inst : undefined);
   if (checked.problem) {
     const cachedDir = cachedDafnyDir();
     if (install && !dafny.startsWith(cachedDir + path.sep)) {
@@ -324,19 +319,22 @@ export async function doctor(root: string, options: DoctorOptions = {}): Promise
     ? { name: "node", status: "ok", detail: `v${process.versions.node} (${process.execPath})` }
     : { name: "node", status: "fail", detail: `v${process.versions.node} found; requires Node >=${MIN_NODE}` };
 
-  const [pnpmCheck, dafnyCheck, chromiumCheck, worktreesCheck] = await Promise.all([
+  const install = Boolean(options.installDafny);
+  const [pnpmCheck, dafnyCheck, chromiumCheck, worktreesCheck, initialSolverCheck] = await Promise.all([
     checkPnpm(root),
-    checkDafny(Boolean(options.installDafny)),
+    checkDafny(install),
     checkChromium(),
     checkWorktrees(root),
+    install ? Promise.resolve(undefined) : checkSolver(),
   ]);
+  const solverCheck = initialSolverCheck ?? await checkSolver();
 
   const alchemyCheck = checkAlchemy(root);
   const checks: DoctorCheck[] = [
     nodeCheck,
     pnpmCheck,
     dafnyCheck,
-    await checkSolver(),
+    solverCheck,
     checkQuint(root),
     chromiumCheck,
     checkSkillLinks(root),

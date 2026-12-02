@@ -16,7 +16,7 @@ import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 import { gzipSync, zstdDecompressSync } from "node:zlib";
 import { Miniflare } from "miniflare";
 import { act, ANSWERS, violated } from "./action.ts";
-import { answeringCode, cacheCredentials, collectGarbage, isActionEntry, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
+import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, recall, store, USE_TOUCH_MS, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
 import { LIB_FILE, isolatedCopies, parseProofFile, readVerdict, splice } from "./prove.ts";
 import { heading, modules } from "./parse.ts";
 import { precomputeSimulations, prepareSimulationReceipts } from "./formal.ts";
@@ -57,6 +57,7 @@ const nodeModules = (function find(dir: string): string {
 })(project);
 const STORE = path.join(project, ".cache/selftest/.spec-cache");
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+const SHARED_BACKDATE_MS = 25 * 60 * 60 * 1000;
 const sharing: string[] = [];
 const attempt = (act: () => void) => { try { act(); } catch { return; } };
 const toolRuns = (dir: string) => fs.existsSync(dir) ? fs.readdirSync(dir).filter(isActionEntry) : [];
@@ -66,10 +67,12 @@ const changedBy = (root: string, inputs: () => unknown[]) => (file: string) => {
   return inputs().map((after, i) => after !== before[i]);
 };
 const unused = (root: string, since: number) => toolRuns(path.join(root, ".spec-cache")).filter((f) => fs.statSync(path.join(root, ".spec-cache", f)).mtimeMs < since);
-const keepRuns = (from: string, to: string) => {
+const keepRuns = (from: string, to: string, backdateMs = 0) => {
+  const floor = backdateMs > 0 ? Date.now() - backdateMs : 0;
   for (const name of toolRuns(from)) attempt(() => {
     const [kept, copy] = [path.join(from, name), path.join(to, name)];
-    const used = fs.statSync(kept).mtime;
+    const stat = fs.statSync(kept);
+    const used = backdateMs > 0 ? new Date(Math.min(stat.mtimeMs, floor)) : stat.mtime;
     if (!fs.existsSync(copy)) writeWhole(copy, fs.readFileSync(kept));
     else if (used <= fs.statSync(copy).mtime) return;
     fs.utimesSync(copy, used, used);
@@ -99,7 +102,7 @@ function scratch(files: Record<string, string>): string {
 /** `root`, starting with its own copies of the tool runs earlier selftests kept, each as old as its last use, and leaving its own for later ones: only for a test that does not observe a tool running. */
 function shared(root: string): string {
   sharing.push(root);
-  keepRuns(STORE, path.join(root, ".spec-cache"));
+  keepRuns(STORE, path.join(root, ".spec-cache"), SHARED_BACKDATE_MS);
   return root;
 }
 /** A scratch project whose specs are the named fixtures, with their proof files, each changed by `edit` if it is given. */
@@ -156,7 +159,9 @@ function installed(root: string): string {
   const modules = path.join(root, "node_modules");
   fs.rmSync(modules, { force: true });
   fs.mkdirSync(modules);
-  for (const entry of fs.readdirSync(nodeModules)) fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
+  for (const entry of fs.readdirSync(nodeModules)) {
+    if (entry !== "vibestack") fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
+  }
   fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
   return root;
 }
@@ -3349,7 +3354,7 @@ function eachCheck() {
     init(workspace);
     assert.equal(read("package.json", workspace), templatePkgBefore, "workspace root init leaves template package.json intact");
     assert.equal(json(workspace, "package.json").scripts.build, undefined, "workspace root init does not add a root vibelang build script");
-    for (const file of [".agents/skills/bug-review/SKILL.md", ".agents/skills/make-it-secure/SKILL.md", ".agents/skills/make-it-faster/SKILL.md", ".agents/skills/make-it-better/SKILL.md", ".agents/skills/make-it-complete/SKILL.md"]) {
+    for (const file of [".agents/skills/bug-review/SKILL.md", ".agents/skills/make-a-prototype/SKILL.md", ".agents/skills/make-it-secure/SKILL.md", ".agents/skills/make-it-faster/SKILL.md", ".agents/skills/make-it-better/SKILL.md", ".agents/skills/make-it-complete/SKILL.md"]) {
       assert.equal(read(file, workspace), read(file));
     }
     assert.deepEqual(init(workspace), []);
@@ -3672,8 +3677,107 @@ function eachCheck() {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 1, code: "57d5f4d03661e86e202c2ae42cc292ebce74fd266db0df10a47817f343b6ad4d" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 1, code: "e4c19c128dda7130eb1effa061efa53800688abacad2b66ceb73c6d8d7af1ecc" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
+  });
+
+  test("duplicate harness table.json inputs are hardlinked from gen/traces/.shared on cache miss and absent on warm hit", { skip: process.platform === "win32" }, async () => {
+    const root = oneRule("t", "Counting", `${COUNTER}\npure def sometimesFull(n: int): bool = n == 2`);
+    const spec = readSpecs(root)[0];
+    const model = await gen(root, spec);
+    const harness = { memory: { root, fresh: true, used: new Set<string>() }, model, files: harnessFiles(spec, [spec], model) };
+    await simulate(harness, "inv", 5, 50, "probe");
+    await simulate(harness, "never_sometimesFull", 5, 50, "step");
+    const firstTable = path.join(root, "gen/traces/t.inv.probe/table.json");
+    const secondTable = path.join(root, "gen/traces/t.never_sometimesFull.step/table.json");
+    assert.ok(fs.existsSync(firstTable) && fs.existsSync(secondTable), "both harness directories expose table.json");
+    assert.equal(fs.statSync(firstTable).ino, fs.statSync(secondTable).ino, "identical table.json files share a single hardlinked inode");
+    assert.ok(fs.existsSync(path.join(root, "gen/traces/.shared")), "content-addressed shared blob directory is created lazily");
+  });
+
+  test("projected Quint typecheck entries store projectedIr as a native JSON object without inner ir.json double-encoding", async () => {
+    const root = oneRule("proj", "Counting", COUNTER);
+    const specs = readSpecs(root);
+    const first = await typecheckAll({ root, fresh: false, used: new Set() }, specs).get("proj");
+    const entries = fs.readdirSync(path.join(root, ".spec-cache")).filter((name) => name.startsWith("action-") && name.endsWith(".json.zst"));
+    assert.ok(entries.length > 0, "typecheck wrote a cached action entry");
+    const records = entries.map((name) => {
+      const lines = zstdDecompressSync(fs.readFileSync(path.join(root, ".spec-cache", name))).toString("utf8").split("\n").filter(Boolean);
+      return JSON.parse(lines.length > 1 ? lines[1] : lines[0]);
+    });
+    const projected = records.find((record) => record && typeof record.projectedIr === "object");
+    assert.ok(projected, "PROJECTION v4 stores projectedIr as a native JSON object");
+    assert.ok(Array.isArray(projected.projectedIr.modules), "projectedIr holds parsed modules");
+    assert.equal(projected.files?.["ir.json"], undefined, "projected entry omits double-encoded ir.json string");
+    const second = await typecheckAll({ root, fresh: false, used: new Set() }, specs).get("proj");
+    assert.deepEqual(second, first, "warm typecheck hit returns the same IR from projectedIr");
+  });
+
+  test("cache hits skip mtime rewrites within the 24h USE_TOUCH_MS window and refresh stale entries past it", async () => {
+    const root = scratch({});
+    const item = await entry(root, "tests", "mtime-gate", { key: "same" });
+    store({ root, fresh: false, used: new Set() }, item, { ok: true });
+    assert.ok(fs.existsSync(item.file));
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    fs.utimesSync(item.file, oneHourAgo, oneHourAgo);
+    const beforeFresh = fs.statSync(item.file).mtimeMs;
+    assert.deepEqual(recall({ root, fresh: false, used: new Set() }, item), { ok: true });
+    assert.equal(fs.statSync(item.file).mtimeMs, beforeFresh, "fresh hit within USE_TOUCH_MS does not call utimesSync");
+    const staleDate = new Date(Date.now() - USE_TOUCH_MS - 60 * 60 * 1000);
+    fs.utimesSync(item.file, staleDate, staleDate);
+    const beforeStale = fs.statSync(item.file).mtimeMs;
+    assert.deepEqual(recall({ root, fresh: false, used: new Set() }, item), { ok: true });
+    assert.ok(fs.statSync(item.file).mtimeMs > beforeStale + 1000, "stale hit past USE_TOUCH_MS refreshes mtime");
+  });
+
+  test("machine-wide slot coordination tracks live peers and reclaims dead-PID slot and peer markers", { skip: process.platform === "win32" }, async () => {
+    const root = scratch({});
+    const xdg = path.join(root, "xdg");
+    const slotsDir = path.join(xdg, "vibestack", "slots");
+    fs.mkdirSync(slotsDir, { recursive: true });
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid!;
+    const stalePeer = path.join(slotsDir, `active-${dead}`);
+    const staleSlot = path.join(slotsDir, "slot-0.lock");
+    fs.writeFileSync(stalePeer, `${dead}\n`);
+    fs.writeFileSync(staleSlot, `${dead}\n`);
+    const tenSecondsAgo = new Date(Date.now() - 10_000);
+    fs.utimesSync(stalePeer, tenSecondsAgo, tenSecondsAgo);
+    fs.utimesSync(staleSlot, tenSecondsAgo, tenSecondsAgo);
+    const runModule = JSON.stringify(path.join(project, "vibestack/run.ts"));
+    const peer = spawn(process.execPath, ["--input-type=module", "--eval", `
+      import { registerActivePeer } from ${runModule};
+      const release = registerActivePeer();
+      process.stdout.write("ready\\n");
+      process.stdin.resume();
+      process.stdin.once("end", () => { release(); process.exit(0); });
+    `], { cwd: root, env: { ...process.env, XDG_CACHE_HOME: xdg }, stdio: ["pipe", "pipe", "pipe"] });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        peer.once("error", reject);
+        peer.stdout.on("data", (chunk) => { if (String(chunk).includes("ready")) resolve(); });
+      });
+      const probe = await exec(process.execPath, ["--input-type=module", "--eval", `
+        import { activePeerCount, exec } from ${runModule};
+        const during = activePeerCount();
+        const ran = await exec(process.execPath, ["-e", "process.stdout.write('ok')"], process.cwd(), undefined, undefined, undefined, 0, { global: true, slots: 1 });
+        console.log(JSON.stringify({ during, out: ran.stdout, status: ran.status }));
+      `], root, { ...process.env, XDG_CACHE_HOME: xdg });
+      assert.equal(probe.status, 0, probe.stderr);
+      const result = JSON.parse(probe.stdout);
+      assert.equal(result.during, 2, "live sibling peer is counted while dead peer is ignored");
+      assert.equal(result.status, 0);
+      assert.equal(result.out, "ok", "dead-PID slot-0.lock was reclaimed cleanly");
+      assert.ok(!fs.existsSync(stalePeer), "dead-PID active marker was cleaned up");
+    } finally {
+      peer.stdin.end();
+      await once(peer, "exit");
+    }
+    const after = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import { activePeerCount } from ${runModule};
+      console.log(JSON.stringify(activePeerCount()));
+    `], root, { ...process.env, XDG_CACHE_HOME: xdg });
+    assert.equal(after.status, 0, after.stderr);
+    assert.equal(JSON.parse(after.stdout), 1, "peer count returns to 1 after sibling releases and exits");
   });
 
   test("proof and task cache identity follows verifier and compiler bytes rather than installation directories, read again only once they change", { skip: process.platform === "win32" }, async () => {
@@ -3783,7 +3887,7 @@ function eachCheck() {
       'const keptAfter = await kept();',
       'const restored = await outcome(async () => { await audit(); const file = "audit/z3"; const original = fs.readFileSync(file); fs.appendFileSync(file, " "); fs.writeFileSync(file, original); });',
       'const warm = await outcome(async () => { await audit(); fs.appendFileSync("audit/Support.dll", " changed after a warm hit"); });',
-      'const published = await steady(async () => { await proof(); const entries = await Promise.all(Array.from({length: 64}, (_, i) => entry(".", "action", "batch", { key: String(i) }))); for (const e of entries) store(memory, e, "verified", "dafny"); return entries.filter(e => fs.existsSync(e.file)).length; });',
+      'const published = await steady(async () => { await proof(); const entries = await Promise.all(Array.from({length: 256}, (_, i) => entry(".", "action", "batch", { key: String(i) }))); for (const e of entries) store(memory, e, "verified", "dafny"); return entries.filter(e => fs.existsSync(e.file)).length; });',
       'const choose = () => steady(async () => [(await solver()).version, await proof()]);',
       'const bundled = "libexec/z3/bin/z3-4.12.1"; fs.mkdirSync("libexec/z3/bin", { recursive: true });',
       'const install = (v) => { fs.writeFileSync(bundled + ".next", ["#!/bin/sh", "echo Z3 version " + v, ""].join(String.fromCharCode(10)), { mode: 0o755 }); fs.renameSync(bundled + ".next", bundled); };',
@@ -3795,7 +3899,7 @@ function eachCheck() {
     const steadily = JSON.parse(checked.stdout);
     assert.equal(steadily.within[1], steadily.within[0], "a check reads Dafny's installation once");
     assert.notEqual(steadily.after, steadily.within[0], "and the next reads it again");
-    assert.equal(steadily.published, 64, "certified native actions are published in bounded batches");
+    assert.equal(steadily.published, 256, "certified native actions are published in bounded batches");
     for (const changed of [steadily.changedDuring, steadily.restored, steadily.warm]) assert.match(changed, /tool installation changed/);
     assert.deepEqual(steadily.kept, [["a tool installation changed during this check; run the check again", 0], ["certified", 1]], "a run of Dafny during which it was installed again is not remembered, though its check read the installation before");
     const selected: [string, string][] = steadily.selected;
@@ -4074,7 +4178,7 @@ function eachCheck() {
     const scaffold = scratch({});
     const initialized = await runCli(path.join(installed, "dist/spec.js"), scaffold, "init");
     assert.equal(initialized.status, 0, initialized.stdout + initialized.stderr);
-    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/bug-review/SKILL.md", ".agents/skills/make-it-secure/SKILL.md", ".agents/skills/make-it-faster/SKILL.md", ".agents/skills/make-it-better/SKILL.md", ".agents/skills/make-it-complete/SKILL.md", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", ".agents/skills/typescript-best-practices/references/typereferences.md"]) {
+    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/bug-review/SKILL.md", ".agents/skills/make-a-prototype/SKILL.md", ".agents/skills/make-it-secure/SKILL.md", ".agents/skills/make-it-faster/SKILL.md", ".agents/skills/make-it-better/SKILL.md", ".agents/skills/make-it-complete/SKILL.md", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", ".agents/skills/typescript-best-practices/references/typereferences.md"]) {
       assert.equal(read(file, scaffold), read(file));
     }
     for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(scaffold, alias)), path.join(scaffold, ".agents/skills"));
