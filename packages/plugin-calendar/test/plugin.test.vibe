@@ -898,6 +898,10 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const namedToday = try said("slot-20j", "Rename today's huddle, I am back 3 days from tomorrow, just this one", { subaction: "update_event", query: "huddle", recurrenceScope: "instance", title: "Packing" })
   assert.deepStrictEqual([namedToday.success, at(namedToday.data, "event", "title"), ...span(namedToday)],
     [true, "Packing", "2030-03-01T21:00:00.000Z", "2030-03-01T21:15:00.000Z"])
+  try run("slot-20u", { subaction: "create_event", title: "Briefing", startAt: "2030-03-01T15:00", durationMinutes: 15, repeat: "daily" })
+  const namedTodayClock = try said("slot-20v", "Rename today's 3pm briefing, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "briefing", recurrenceScope: "instance", title: "Briefing notes" })
+  assert.deepStrictEqual([namedTodayClock.success, at(namedTodayClock.data, "event", "title"), ...span(namedTodayClock)],
+    [true, "Briefing notes", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"])
   try run("slot-20k", { subaction: "create_event", title: "Rounds", startAt: "2030-03-01T14:00", durationMinutes: 15, repeat: "daily" })
   try TestClock.setTime(Date.parse("2030-03-02T07:30:00Z"))
   const rounds = { subaction: "update_event", query: "rounds", recurrenceScope: "instance" }
