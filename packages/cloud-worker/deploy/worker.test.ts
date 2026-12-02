@@ -47,13 +47,22 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   let pauseDispatch: { readonly seen: (key: string) => void; readonly release: Promise<void> } | undefined
   let connected = true
   const peers = new Set<Socket>()
+  let drained: (() => void) | undefined
+  const notifyDrained = () => {
+    if (peers.size === 0) {
+      const done = drained
+      drained = undefined
+      done?.()
+    }
+  }
   const upstream = new URL(database.databaseUrl)
   const upstreamPort = Number(upstream.port)
   const proxy = createServer((client) => {
     if (!connected) { client.destroy(); return }
     const server = createConnection({ host: upstream.hostname, port: upstreamPort })
     peers.add(client)
-    client.on("close", () => { peers.delete(client); server.destroy() })
+    client.on("close", () => { peers.delete(client); server.destroy(); notifyDrained() })
+    server.on("close", () => client.destroy())
     client.on("error", () => server.destroy())
     server.on("error", () => client.destroy())
     client.pipe(server).pipe(client)
@@ -187,7 +196,17 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
       const result = await database.db.query("SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits WHERE $1=ANY(scopes) GROUP BY maximum ORDER BY maximum", ["org/" + organizationId])
       return Object.fromEntries(result.rows.map((row) => [row.maximum, row.issued]))
     },
-    disconnectDatabase() { connected = false; for (const socket of peers) socket.destroy() },
+    async disconnectDatabase() {
+      connected = false
+      if (peers.size > 0) {
+        await Promise.race([
+          new Promise<void>((done) => { drained = done }),
+          Effect.runPromise(Effect.sleep(5_000)),
+        ])
+        drained = undefined
+      }
+      for (const socket of peers) socket.destroy()
+    },
 
     headers, receiptsAtProviderStart, voice, observeNextCutoff, withDispatchedReceipt, signOut,
     async receiptKeys(sessionId: string) {
@@ -334,7 +353,7 @@ test(
         await warm.text()
         await expect.poll(partial.reservations, { timeout: 10_000 }).toHaveProperty("400", 4 * (index + 1))
       }
-      partial.disconnectDatabase()
+      await partial.disconnectDatabase()
       for (const recording of recordings) await partial.withDispatchedReceipt(async () => {
         const heard = await transcribe(recording())
         expect(heard.status).toBe(200)
@@ -402,7 +421,7 @@ test('records chat and speech before provider dispatch, and starts live speech w
         expect(speech.voice.connections).toHaveLength(0)
       } finally { cold.relay.close() }
       await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 8, 500: 4 })
-      speech.disconnectDatabase()
+      await speech.disconnectDatabase()
       const { relay, token } = await open({ consent: true })
       const liveCutoff = await speech.observeNextCutoff()
       try {
@@ -550,6 +569,21 @@ vitestTest('concurrent public issuers retain lost work and reconcile each paid a
     permits[0].reportTokens(receipt)
     await drain()
     expect(await total()).toBe(210)
+    let failedRuns = 0
+    const failing = publicInferenceCapacity(env, "failing-region", () => {
+      failedRuns += 1
+      return Promise.reject(new Error("database unavailable"))
+    })
+    if (!failing) throw new Error("Failing public issuer was not installed")
+    const failedPending: Array<() => Promise<void>> = []
+    expect(failing.take(
+      { caller: { kind: "deviceKey", userId: "carol", organizationId: "carol", grantKey: "carol", credentialScope: "test", expiresAt },
+        checkedAt, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
+        clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0 },
+      { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => failedPending.push(start),
+    )).toHaveProperty("_tag", "Refused")
+    await Promise.all(failedPending.splice(0).map((start) => start()))
+    expect(failedRuns).toBe(1)
   } finally {
     await runtime.dispose()
   }
