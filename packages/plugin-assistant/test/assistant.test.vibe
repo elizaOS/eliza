@@ -247,6 +247,13 @@ it.effect('The model\'s retract on a later message takes back only the reminder 
     try equal({ spanish: [spanish.success, spanish.text], live: rowsOf(seen, reminderKind).map((row) => row.status) }, {
       spanish: [true, 'Okay — I removed "Stretch". Nothing is saved for it now.'], live: ["Dismissed", "Scheduled", "Dismissed", "Scheduled"],
     })
+    seen.answers.push(check({}), check({}))
+    try createReminder({ ...asked("r10"), roomId })
+    try createReminder({ ...asked("r11"), roomId })
+    const ambiguous = outcome(try retractRecentSave(said("r12", "actually don't save Call the dentist"), "Call the dentist"))
+    try equal({ ambiguous, live: rowsOf(seen, reminderKind).slice(-2).map((row) => row.status) }, {
+      ambiguous: [false, "not_found"], live: ["Scheduled", "Scheduled"],
+    })
   }
 })
 

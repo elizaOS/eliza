@@ -444,7 +444,10 @@ export effect function retractRecentSave(request: Pick<ReminderRequest, "message
   const live = (try liveReminders()).some((task) => task.taskId === recent.taskId)
   const named = namedTarget(target)
   let otherTarget = false
-  if (named !== undefined) otherTarget = !(try namedReminders(named)).some((task) => task.taskId === recent.taskId)
+  if (named !== undefined) {
+    const matches = try namedReminders(named)
+    otherTarget = matches.length !== 1 || matches[0]?.taskId !== recent.taskId
+  }
   const now = try (try Facts).now()
   if (!retractsRecentSave(recent.savedAt, now, recent.messageId === request.messageId, live, otherTarget)) {
     if (!live) {
