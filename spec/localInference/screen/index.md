@@ -1303,15 +1303,21 @@ pure def lawOnlyTheOwnRelayCarriesPageSpeech(named: str): bool = relaysPageSpeec
 
 ### After a restart only the account and the owner's answer to the disclosure remain
 
-Holds, latches and anything in flight are gone; the permission is Android's.
+Holds, cached Cloud limits, latches and anything in flight are gone. The
+permission is Android's.
 
 ```quint
-pure def restart(v: Voice): Voice = { ...initial, permission: v.permission, route: R::clearHold(v.route) }
+pure def restart(v: Voice): Voice = {
+  ...initial, permission: v.permission,
+  route: { ...R::signedOut, account: v.route.account, key: v.route.key, consent: v.route.consent, declined: v.route.declined },
+}
 
 pure def stepARestartKeepsOnlyWhatIsStored(before: Voice, via: str, after: Voice): bool =
   via == "restart" implies
-    (after.route.consent == before.route.consent and after.route.account == before.route.account
-      and after.route.holdUntil == 0 and quiet(after) and not(after.latched))
+    (after.permission == before.permission and after.route.consent == before.route.consent and
+      after.route.declined == before.route.declined and after.route.account == before.route.account and
+      after.route.key == before.route.key and not(after.route.limited) and after.route.holdKey == 0 and
+      after.route.holdUntil == 0 and quiet(after) and not(after.latched))
 ```
 
 ## Story: Dictate into a field

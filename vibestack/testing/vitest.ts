@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import vibelang from "vibelang-vite";
-import { defineConfig } from "vitest/config";
+import { defineConfig, type ViteUserConfigFnPromise } from "vitest/config";
 import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
 import { testInputs, testReceipt, writeWhole } from "../util.ts";
@@ -32,7 +32,7 @@ function wantsBrowserProject(argv: readonly string[]): boolean {
   return false;
 }
 
-export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnType<typeof defineConfig> =>
+export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUserConfigFnPromise =>
   defineConfig(async ({ mode }) => {
     const browser = wantsBrowserProject(process.argv) && fs.globSync(BROWSER, { cwd: root }).length > 0;
     const selected = mode === "nightly" ? "nightly" : "normal", receipt = testReceipt(root, selected);

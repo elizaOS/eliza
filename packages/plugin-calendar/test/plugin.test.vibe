@@ -903,6 +903,9 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   assert.deepStrictEqual([namedTodayClock.success, at(namedTodayClock.data, "event", "title"), ...span(namedTodayClock)],
     [true, "Briefing notes", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"])
   try run("slot-20k", { subaction: "create_event", title: "Rounds", startAt: "2030-03-01T14:00", durationMinutes: 15, repeat: "daily" })
+  const focusSeries = try run("slot-20n", { subaction: "create_event", title: "Focus call", startAt: "2030-03-01T16:00", durationMinutes: 15, repeat: "daily" })
+  const walkSeries = try run("slot-20q", { subaction: "create_event", title: "Walk", startAt: "2030-03-01T15:30", durationMinutes: 15, repeat: "daily" })
+  assert.deepStrictEqual([focusSeries.success, walkSeries.success], [true, true])
   try TestClock.setTime(Date.parse("2030-03-02T07:30:00Z"))
   const rounds = { subaction: "update_event", query: "rounds", recurrenceScope: "instance" }
   const greeting = try said("slot-20l", "Today, please rename the rounds 3 days from tomorrow, just this one", { ...rounds, title: "Planning" })
@@ -910,6 +913,26 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   assert.deepStrictEqual([greeting, aside].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
     [true, "Planning", "2030-03-05T22:00:00.000Z", "2030-03-05T22:15:00.000Z"],
     [true, "Review", "2030-03-06T22:00:00.000Z", "2030-03-06T22:15:00.000Z"],
+  ])
+  const prefix = try said("slot-20o", "Today's focus callbacks went well. Please rename the focus call 4 days from tomorrow, just this one", {
+    subaction: "update_event", query: "focus call", recurrenceScope: "instance", title: "Focus prep",
+  })
+  const repeated = try said("slot-20p", "The rounds were helpful. Please rename today’s rounds, I am back 5 days from tomorrow, just this one", { ...rounds, title: "Follow-up" })
+  const later = try said("slot-20r", "Today's weather is nice. Please rename the walk 6 days from tomorrow. Today's walk was helpful, just this one", {
+    subaction: "update_event", query: "walk", recurrenceScope: "instance", title: "Outdoor route",
+  })
+  const laterClock = try said("slot-20s", "The focus call went well. Rename today's 4pm focus call, I am back at 3pm 3 days from tomorrow, just this one", {
+    subaction: "update_event", query: "focus call", recurrenceScope: "instance", title: "Focus notes",
+  })
+  const invalidClock = try said("slot-20t", "Rename today's 99:99pm focus call, I am back at 3pm 3 days from tomorrow, just this one", {
+    subaction: "update_event", query: "focus call", recurrenceScope: "instance", title: "Focus review",
+  })
+  assert.deepStrictEqual([prefix, repeated, later, laterClock, invalidClock].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Focus prep", "2030-03-07T00:00:00.000Z", "2030-03-07T00:15:00.000Z"],
+    [true, "Follow-up", "2030-03-01T22:00:00.000Z", "2030-03-01T22:15:00.000Z"],
+    [true, "Outdoor route", "2030-03-08T23:30:00.000Z", "2030-03-08T23:45:00.000Z"],
+    [true, "Focus notes", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
+    [true, "Focus review", "2030-03-06T00:00:00.000Z", "2030-03-06T00:15:00.000Z"],
   ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))

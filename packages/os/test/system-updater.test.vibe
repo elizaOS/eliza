@@ -1,7 +1,7 @@
 // spec/os/update/updater.md, "Story: Install a verified update once"
 import { assert, it } from "@effect/vitest"
 import { canRebootIntent, canReject, downloadAttempt, holdRestart, idlePhone, initial, rebootIntent, reject, restartBlocker, type DeviceConditions, type EngineStatus, type JournalPhase, type Offer, type PartialFile, type RestartHold, type SystemUpdate } from "../gen/os__update__updater.effect.vibe"
-import { SCRATCH_KEPT, type StorageRow } from "./support/system-update-hosts.ts"
+import { SCRATCH_KEPT, SCRATCH_SLOT, type StorageRow } from "./support/system-update-hosts.ts"
 import { reviewAppliedCandidateChallenge } from "../src/image/applied-candidate.vibe"
 
 module node {
@@ -10,7 +10,7 @@ module node {
   import { tmpdir } from "node:os"
   import path from "node:path"
   import { jsonJavaArtifact } from "./drivers/jvm-adapter.ts"
-  import { replayHeldVerification, replayRunnerFailure } from "./support/system-update-hosts.ts"
+  import { replayHeldVerification, replayRunnerFailure, tool } from "./support/system-update-hosts.ts"
 
   export interface Observation {
     readonly case: string
@@ -51,7 +51,6 @@ module node {
     "test/fixtures/system-updater/ai/eliza/systemupdater/CacheRetentionReplay.java",
     "test/fixtures/system-updater/ai/eliza/systemupdater/OwnerResolutionReplay.java",
   ]
-  const tool = (name: string) => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", name) : name
 
   async function runReplay<A>(testDirectory: string, mainClass: string, prefix: string, dataDir: string, extra: readonly string[] = []): Promise<A> {
     const packageDirectory = path.resolve(testDirectory, "..")
@@ -159,7 +158,6 @@ it.effect('The issuer and native updater bind a signed owner decision to one app
 
 const STATE_RETAINED = "System update could not be completed; its state is retained"
 const WAITING_FOR_STORAGE = "Waiting for enough storage to verify the system update"
-const SCRATCH_SLOT = "pre-apply-payload-scratch-v1"
 
 const javaPhase = (phase: JournalPhase) => phase.replace(/(?<!^)([A-Z])/g, "_$1").toUpperCase()
 
