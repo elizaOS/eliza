@@ -1,5 +1,5 @@
 // spec/index.md, "Story: Check out"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../gen/_machine.ts"
 import { type Order, type Role, NotAnEvent, Rejected, apply, decodeEvent } from "../gen/index.effect.vibe"
 
 // src/ledger.ts stays TypeScript, where `pnpm check` proves its contracts. What it throws is said here, as

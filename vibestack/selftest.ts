@@ -55,7 +55,7 @@ const nodeModules = (function find(dir: string): string {
   const here = path.join(dir, "node_modules");
   return fs.existsSync(here) ? here : dir === path.dirname(dir) ? assert.fail("no node_modules: run pnpm install") : find(path.dirname(dir));
 })(project);
-/** What a scratch project links as its node_modules: the root's, with these tools beside them as `vibestack`, as a project that installed them has, so that `vibestack/machine` resolves from gen/. */
+/** What a scratch project links as its node_modules: the root's, with these tools beside them as `vibestack`, as a project that installed them has. */
 const scratchModules = (() => {
   const modules = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "spec-selftest-modules-")));
   roots.push(modules);
@@ -1547,7 +1547,7 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     ];
     const shell = (marked: boolean) => [
       citing("spec/index.md", "Story: Check out").trimEnd(),
-      `import { type Accepted, type Receipt, fileDebt, fileReceipt } from "vibestack/machine"`,
+      `import { type Accepted, type Receipt, fileDebt, fileReceipt } from "../gen/_machine.ts"`,
       `import { Machine, parseSender } from "../gen/index.effect.vibe"`,
       `import { signedIn } from "./sign-in.auth.vibe"`,
       `export effect function hold(body: { by: unknown }) {`,
@@ -1569,7 +1569,7 @@ pure def alwaysValid(n: int): bool = n <= 2`);
 
   test("every generated module has an Effect adapter, which the compiler accepts inside gen/ with a shell that uses it, for a library, a machine built on it, one built on a machine, one with a sender and one with effects", async () => {
     const names = ["lamp", "lib", "mailer", "room", "shop", "vault"];
-    const root = scratch({ ...Object.fromEntries(names.map((n) => [`spec/${n}.md`, read(`vibestack/fixtures/${n}.md`)])), "src/vault.auth.vibe": `import { type Sender, authenticated } from "vibestack/machine"
+    const root = scratch({ ...Object.fromEntries(names.map((n) => [`spec/${n}.md`, read(`vibestack/fixtures/${n}.md`)])), "src/vault.auth.vibe": `import { type Sender, authenticated } from "../gen/_machine.ts"
 import type { Actor } from "../gen/vault.effect.vibe"
 export function signedIn<const By extends Actor>(by: By): Sender<By> { return authenticated(by) }
 `, "src/desk.vibe": `import { total } from "../gen/lib.effect.vibe"
@@ -1603,7 +1603,7 @@ export effect function filled(sku: string, qty: number) {
 }
 ` });
     const probed = ["mailer", "shop", "vault"];
-    assert.deepEqual(await genAll(root), ["_conformance.ts", "package.json", ...names.flatMap((n) => [`${n}.qnt`, `${n}.run.qnt`, `${n}.ts`, `${n}.effect.vibe`, ...(n === "lib" ? [] : [`${n}.conformance.ts`]), ...(probed.includes(n) ? [`${n}.guard.run.qnt`] : [])])].sort());
+    assert.deepEqual(await genAll(root), ["_conformance.ts", "_machine.ts", "package.json", ...names.flatMap((n) => [`${n}.qnt`, `${n}.run.qnt`, `${n}.ts`, `${n}.effect.vibe`, ...(n === "lib" ? [] : [`${n}.conformance.ts`]), ...(probed.includes(n) ? [`${n}.guard.run.qnt`] : [])])].sort());
     // gen/package.json names no package, so the compiler has no key to derive for a service: the adapter states its own (EK0903).
     assert.deepEqual(JSON.parse(read("gen/package.json", root)), { type: "module" });
     assert.match(read("gen/vault.effect.vibe", root), new RegExp(`^export service Machine \\{\\n  static readonly key = ${JSON.stringify(`${path.basename(root)}/spec/vault.md#Machine`).replace(/[./]/g, "\\$&")}$`, "m"));
@@ -2100,11 +2100,11 @@ pure val amountValues = Set(0, 1)`;
     const root = fixtures(["hall", "parcel"], (f) => Object.assign(f, PACKAGE, {
       "vitest.config.ts": 'import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n',
       "spec/till.md": ruleSpec("type Who = Clerk | Guest\ntype Till = { taken: int }\npure val initial: Till = { taken: 0 }\npure def canTake(t: Till, amount: int, by: Who): bool = by == Clerk and amount > 0\npure def take(t: Till, amount: int, by: Who): Till = { taken: t.taken + amount }\npure def look(t: Till, by: Who): Till = t", "A till"),
-      "src/till.auth.vibe": `${citing("spec/till.md", "A till")}import { type Sender, authenticated } from "vibestack/machine"
+      "src/till.auth.vibe": `${citing("spec/till.md", "A till")}import { type Sender, authenticated } from "../gen/_machine.ts"
 import type { Who } from "../gen/till.effect.vibe"
 export function signedIn<const By extends Who>(by: By): Sender<By> { return authenticated(by) }
 `,
-      "src/probe.vibe": `${citing("spec/till.md", "A till")}import { fileDebt, fileReceipt } from "vibestack/machine"
+      "src/probe.vibe": `${citing("spec/till.md", "A till")}import { fileDebt, fileReceipt } from "../gen/_machine.ts"
 import { Schemas as Hall } from "../gen/hall.effect.vibe"
 import { Schemas as Parcel } from "../gen/parcel.effect.vibe"
 import { Machine, Schemas, machine } from "../gen/till.effect.vibe"
@@ -2567,7 +2567,7 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
     assert.ok(fs.existsSync(path.join(root, "gen/traces")), "and the simulations' traces survive it");
     // Beside them, the compiler leaves its declarations of the adapters.
     assert.deepEqual(fs.readdirSync(path.join(root, "apps/app/gen")).filter((f) => !f.endsWith(".d.ts")).sort(),
-      ["_conformance.ts", "app.conformance.ts", "app.effect.vibe", "app.ts", "package.json", "shared__limits.effect.vibe", "shared__limits.ts"]);
+      ["_conformance.ts", "_machine.ts", "app.conformance.ts", "app.effect.vibe", "app.ts", "package.json", "shared__limits.effect.vibe", "shared__limits.ts"]);
     // The service runs in the owner, so its key carries the owner's name; the root's copy carries the root's.
     assert.match(read("apps/app/gen/app.effect.vibe", root), /key = "@scratch\/app\/spec\/app\/index\.md#Machine"/);
     assert.match(read("gen/app.effect.vibe", root), new RegExp(`key = "${path.basename(root)}/spec/app/index\\.md#Machine"`));
@@ -2776,7 +2776,7 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
   test("nothing stale survives in gen/ or hides a renamed source, and a check that changes no spec leaves gen/ as it was, with each proved unit's log and final Dafny", async () => {
     const root = copyOfProject();
     fs.mkdirSync(path.join(root, "gen"), { recursive: true });
-    for (const stale of ["renamed.ts", "renamed.effect.vibe", "index.effect.vibe.pure.d.ts"]) fs.writeFileSync(path.join(root, "gen", stale), "export const stale = true;\n");
+    for (const stale of ["renamed.ts", "renamed.effect.vibe", "index.effect.vibe.pure.d.ts", "_machine.ts"]) fs.writeFileSync(path.join(root, "gen", stale), "export const stale = true;\n");
     for (const stale of ["renamed.log", "renamed/renamed.dfy", "index/verify/index.dfy"]) {
       fs.mkdirSync(path.dirname(path.join(root, "gen/proof", stale)), { recursive: true });
       fs.writeFileSync(path.join(root, "gen/proof", stale), "");
@@ -2784,7 +2784,8 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
     await check(root);
     // tsconfig.json keeps the compiler's declaration sidecars under .vibe/declarations/.
     assert.deepEqual(fs.readdirSync(path.join(root, "gen")).filter((f) => /\.(ts|vibe)$/.test(f)).sort(),
-      ["_conformance.ts", "index.conformance.ts", "index.effect.vibe", "index.ts"]);
+      ["_conformance.ts", "_machine.ts", "index.conformance.ts", "index.effect.vibe", "index.ts"]);
+    assert.equal(read("gen/_machine.ts", root), read("vibestack/machine.ts"), "a stale copy of the machine runtime is written over");
     const proofs = () => fs.globSync("**/*", { cwd: path.join(root, "gen/proof") }).map((f) => f.split(path.sep).join("/")).sort();
     assert.deepEqual(proofs(), ["index", "index.log", "index/index.dfy", "src-ledger", "src-ledger.log", "src-ledger/src-ledger.dfy"]);
     const stamps = () => [...fs.readdirSync(path.join(root, "gen"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name), ...proofs().map((f) => `proof/${f}`)].map((f) => {
@@ -4926,7 +4927,7 @@ export effect function twoPages() {
   }
 }
 `,
-      "src/vault.auth.ts": `import { type Sender, authenticated } from "vibestack/machine";
+      "src/vault.auth.ts": `import { type Sender, authenticated } from "../gen/_machine.ts";
 import type { Actor } from "../gen/vault.effect.vibe";
 export function signedIn<const By extends Actor>(by: By): Sender<By> { return authenticated(by); }
 `,
@@ -6072,7 +6073,7 @@ assert.equal((await other).status, 0);
       "  export function readWhitespace() {}",
       "}",
     ]), ["6 code/comments", "8 code/comments", "11 code/comments", "13 code/comments"]);
-    const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`], ["// eslint-disable-next-line machine/senders -- it must", 'import { authenticated } from "vibestack/machine";']];
+    const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`], ["// eslint-disable-next-line machine/senders -- it must", 'import { authenticated } from "../gen/_machine.ts";']];
     assert.deepEqual(await Promise.all(hiding.map((lines) => found("apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
     assert.deepEqual(await found("packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
     const consoleLines = (count: number) => Array.from({ length: count }, () => 'console.warn("seen");');
@@ -6128,7 +6129,7 @@ assert.equal((await other).status, 0);
     );
   });
 
-  test("the lint keeps proofs to generated code and senders to the sign-in module, refuses a cast to either, and refuses a sender parsed from what a request carried", async () => {
+  test("the lint keeps proofs to generated code and senders to the sign-in module, refuses a cast to either, refuses a sender parsed from what a request carried, and keeps each package to its own copy of the runtime", async () => {
     const [{ ESLint }, { default: js }, { default: tseslint }, { default: vibelang }, { vibestackConfig }] = await Promise.all([
       import("eslint"),
       import("@eslint/js"),
@@ -6136,24 +6137,35 @@ assert.equal((await other).status, 0);
       import("vibelang/eslint"),
       import("./eslint.ts"),
     ]);
-    const root = scratch({ "package.json": JSON.stringify({ name: "machine-probe", type: "module" }) });
+    const root = scratch({
+      "package.json": JSON.stringify({ name: "machine-probe", type: "module" }),
+      "apps/app/package.json": JSON.stringify({ name: "@probe/app", type: "module" }),
+    });
     const lint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: vibestackConfig({ root, plugins: { js, tseslint, vibelang }, untyped: ["**"], own: [] }) as never });
     const hits = async (file: string, lines: readonly string[]) => (await lint.lintText(lines.join("\n"), { filePath: path.join(root, file) }))[0]!.messages
       .filter((m) => !m.ruleId || m.ruleId.startsWith("machine/")).map((m) => `${m.line} ${m.ruleId ?? "fatal"}`).sort();
     const made = [
-      'import { type Sender, authenticated, prove } from "vibestack/machine";',
-      'import * as M from "vibestack/machine";',
+      'import { type Sender, authenticated, prove } from "../gen/_machine.ts";',
+      'import * as M from "../gen/_machine.ts";',
       'export const proved = [prove("m", {}, { type: "x" }), M.prove("m", {}, { type: "x" })];',
       'export const signed = [authenticated("Staff"), M.authenticated("Staff")];',
       'export const cast = ["Staff" as Sender<"Staff">, {} as M.Accepted<"m", { type: "x" }>, <M.Receipt<"m", "e", null>>{}];',
-      'export { prove, authenticated } from "vibestack/machine";',
-      'export * from "vibestack/machine";',
+      'export { prove, authenticated } from "../gen/_machine.ts";',
+      'export * from "../gen/_machine.ts";',
       'export const { prove: p, authenticated: a } = M;',
     ];
     assert.deepEqual(await hits("apps/app/src/shell.ts", made), ["1 machine/proofs", "1 machine/senders", "3 machine/proofs", "4 machine/senders", "5 machine/casts", "5 machine/casts", "5 machine/casts", "6 machine/proofs", "6 machine/senders", "7 machine/proofs", "7 machine/senders", "8 machine/proofs", "8 machine/senders"]);
     assert.deepEqual(await hits("apps/app/src/sign-in.auth.ts", made), ["1 machine/proofs", "3 machine/proofs", "5 machine/casts", "5 machine/casts", "5 machine/casts", "6 machine/proofs", "7 machine/proofs", "8 machine/proofs"]);
-    assert.deepEqual(await hits("apps/app/src/shell.vibe", ['import { authenticated } from "vibestack/machine"', 'export const staff = authenticated("Staff")']), ["1 machine/senders"]);
-    assert.deepEqual(await hits("apps/app/src/sign-in.auth.vibe", ['import { authenticated } from "vibestack/machine"', 'export const staff = authenticated("Staff")']), []);
+    assert.deepEqual(await hits("apps/app/src/shell.vibe", ['import { authenticated } from "../gen/_machine.ts"', 'export const staff = authenticated("Staff")']), ["1 machine/senders"]);
+    assert.deepEqual(await hits("apps/app/src/sign-in.auth.vibe", ['import { authenticated } from "../gen/_machine.ts"', 'export const staff = authenticated("Staff")']), []);
+    assert.deepEqual(await hits("apps/app/src/screen/deep.vibe", ['import type { Sender } from "../../gen/_machine.ts"']), []);
+    assert.deepEqual(await hits("src/root.ts", ['import type { Sender } from "../gen/_machine.ts";']), []);
+    assert.deepEqual(await hits("apps/app/src/borrowed.ts", [
+      'import type { Sender } from "../../../gen/_machine.ts";',
+      'import type { Accepted } from "../../other/gen/_machine.ts";',
+      'import type { Receipt } from "@probe/other/gen/_machine.ts";',
+      'export { fileDebt } from "../../other/gen/_machine.ts";',
+    ]), ["1 machine/own", "2 machine/own", "3 machine/own", "4 machine/own"]);
     assert.deepEqual(await hits("apps/app/deploy/worker.ts", [
       'import * as Model from "../gen/index.ts";',
       'import { parseSender } from "../gen/index.ts";',

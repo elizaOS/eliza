@@ -1310,22 +1310,29 @@ function createCodePlugin(root: string) {
   return { rules: { comments: commentsRule, effects: effectsRule } }
 }
 
-const MACHINE_RUNTIME = "vibestack/machine"
+const isRuntime = (source: unknown): boolean => typeof source === "string" && /(?:^\.\/|\/gen\/)_machine\.ts$/.test(source)
 const MACHINE_REF = 'SPEC.md, "Proofs, receipts and senders"'
 const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender"])
 const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
 const REQUEST_NAMES = /^(?:req|request|body|payload|params|query|headers|form|input)$/i
 const REQUEST_READS = new Set(["json", "formData", "text"])
 
+/** The directory of the package a file is in: the nearest above it with a package.json. */
+const packageOf = (file: string): string => {
+  for (let dir = dirname(file); ; dir = dirname(dir)) if (existsSync(join(dir, "package.json")) || dir === dirname(dir)) return dir
+}
+
 /**
- * What only the types cannot hold `vibestack/machine` to. A proof is made by generated code alone, and a sender by a
- * module named `*.auth.*` alone; neither a proof, a receipt nor a sender is asserted with `as`; and `parseSender`,
- * which reads the sender a stored log recorded, is never given what a request carried.
+ * What only the types cannot hold the machine runtime to, which each package imports from its own gen/_machine.ts
+ * (units.ts). A proof is made by generated code alone, and a sender by a module named `*.auth.*` alone; neither a
+ * proof, a receipt nor a sender is asserted with `as`; `parseSender`, which reads the sender a stored log recorded,
+ * is never given what a request carried; and a package imports no other package's copy, whose proofs and senders
+ * its own would not accept.
  */
 function createMachinePlugin() {
-  const imported = (node: any, name: string) => node.source?.value === MACHINE_RUNTIME
+  const imported = (node: any, name: string) => isRuntime(node.source?.value)
     && (node.specifiers ?? []).find((specifier: any) => specifier.type === "ImportSpecifier" && specifier.imported?.name === name)
-  const namespaces = (node: any): string[] => node.source?.value === MACHINE_RUNTIME
+  const namespaces = (node: any): string[] => isRuntime(node.source?.value)
     ? (node.specifiers ?? []).filter((specifier: any) => specifier.type === "ImportNamespaceSpecifier").map((specifier: any) => specifier.local.name as string)
     : []
   const within = (node: any, visit: (inner: any) => boolean): boolean => {
@@ -1345,11 +1352,11 @@ function createMachinePlugin() {
           for (const name of namespaces(node)) spaces.add(name)
         },
         ExportNamedDeclaration(node: any) {
-          if (node.source?.value !== MACHINE_RUNTIME) return
+          if (!isRuntime(node.source?.value)) return
           for (const specifier of node.specifiers ?? []) if (specifier.type === "ExportSpecifier" && specifier.local?.name === what) context.report({ node: specifier, message })
         },
         ExportAllDeclaration(node: any) {
-          if (node.source?.value === MACHINE_RUNTIME) context.report({ node, message })
+          if (isRuntime(node.source?.value)) context.report({ node, message })
         },
         VariableDeclarator(node: any) {
           if (node.init?.type !== "Identifier" || !spaces.has(node.init.name) || node.id?.type !== "ObjectPattern") return
@@ -1379,7 +1386,7 @@ function createMachinePlugin() {
       }
       return {
         ImportDeclaration(node: any) {
-          if (node.source?.value !== MACHINE_RUNTIME) return
+          if (!isRuntime(node.source?.value)) return
           for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && BRANDS.has(specifier.imported?.name)) brands.add(specifier.local.name)
           for (const name of namespaces(node)) spaces.add(name)
         },
@@ -1413,7 +1420,18 @@ function createMachinePlugin() {
       }
     },
   }
-  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule } }
+  const ownRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const refuse = (node: any) => {
+        const source = node.source?.value
+        if (!isRuntime(source) || (source.startsWith(".") && resolve(dirname(context.filename), source) === join(packageOf(context.filename), "gen", "_machine.ts"))) return
+        context.report({ node: node.source, message: `Import the machine runtime from this package's own gen/_machine.ts: a proof or a sender belongs to the package whose copy made it, and another's does not fit (${MACHINE_REF}).` })
+      }
+      return { ImportDeclaration: refuse, ExportNamedDeclaration: refuse, ExportAllDeclaration: refuse }
+    },
+  }
+  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, own: ownRule } }
 }
 
 function asConfigArray(value: unknown): FlatConfig[] {
@@ -1612,7 +1630,7 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
   entries.push({
     files: [...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])],
     plugins: { machine: createMachinePlugin() },
-    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error" },
+    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/own": "error" },
   })
 
   if (own.length) {

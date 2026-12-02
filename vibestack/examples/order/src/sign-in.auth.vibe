@@ -1,5 +1,5 @@
 // spec/index.md, "Staff can put a pending order on hold and release it again"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../gen/_machine.ts"
 import type { Role } from "../gen/index.effect.vibe"
 
 /**

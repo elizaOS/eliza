@@ -1,5 +1,5 @@
 // spec/tracker.md, "Only a project member can edit through the dashboard"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../gen/_machine.ts"
 
 /**
  * Who a change to the tracker is from: the one place this package makes a sender. `name` is the member the chat app

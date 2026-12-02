@@ -1,8 +1,10 @@
-// What every generated machine shares when the program runs (`vibestack/machine`): proof that an event was accepted,
-// the receipts filed from one, and who sent an event. Each is a type keyed by a symbol this module declares and does
-// not export, so no other module can write one down: a proof comes from `prove`, which generated code alone imports;
-// a receipt from `fileReceipt` or `fileDebt`; a sender from `authenticated`, which the host's sign-in alone imports
-// (eslint.ts holds the two imports to that). The symbols exist only as types, so nothing here adds a field to a state.
+// What the generated machines of a package share when its program runs: proof that an event was accepted, the
+// receipts filed from one, and who sent an event. Generation copies it into each package's gen/ as _machine.ts
+// (units.ts), which the package's adapters and its own code import from that gen/ alone, so a proof or a sender belongs
+// to the package that made it. Each is a type keyed by a symbol this module declares and does not export, so no other
+// module can write one down: a proof comes from `prove`, which generated code alone imports; a receipt from
+// `fileReceipt` or `fileDebt`; a sender from `authenticated`, which the host's sign-in alone imports (eslint.ts holds
+// the imports to that). The symbols exist only as types, so nothing here adds a field to a state.
 declare const accepted: unique symbol;
 declare const filed: unique symbol;
 declare const signedIn: unique symbol;

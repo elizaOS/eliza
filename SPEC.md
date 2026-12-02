@@ -564,7 +564,11 @@ line.
 ### Proofs, receipts and senders
 
 The Effect adapter of a state machine says three things `step` cannot, in
-types that `vibestack/machine.ts` declares and no other module can write down:
+types that `gen/_machine.ts` declares and no other module can write down.
+Generation copies `vibestack/machine.ts` into each package's `gen/` as
+`_machine.ts`; the adapters import it as `./_machine.ts`, and the package's
+own code from its own `gen/` by relative path (`../gen/_machine.ts`), so a
+package imports no other package for it and publishes it with its `gen/`:
 
 | Type | Says | Made only by |
 |---|---|---|
@@ -598,6 +602,11 @@ types that `vibestack/machine.ts` declares and no other module can write down:
   carried, read by the names `request`, `req`, `body`, `payload`, `params`,
   `query`, `headers`, `form` and `input` and by `.json()`, `.formData()` and
   `.text()` (`machine/requests`).
+- **A proof or a sender belongs to its package.** Each package's copy of the
+  runtime is its own, so a proof or a sender made through one package's
+  `gen/` does not fit another's types, and `fileReceipt` throws on another's
+  proof. The lint refuses an import of a `_machine.ts` from any `gen/` but
+  the importing package's own (`machine/own`).
 - **`Schemas.<Type>`** of the adapter is an Effect Schema for each type the
   spec declares and for `Event`, typed by the generated type: what the
   parsers accept of a value of that type, to decode, encode or generate one

@@ -359,7 +359,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
   const body = names.length ? [
     `module pure {`,
     `  import * as M from "./${name}.ts"`,
-    ...(step ? [`  import * as ${RUNTIME} from "vibestack/machine"`] : []),
+    ...(step ? [`  import * as ${RUNTIME} from "./_machine.ts"`] : []),
     ...(types.length ? [`  import type { ${types.join(", ")} } from "./${name}.ts"`] : []),
     ...foreign,
     ...consts.map((c) => `${doc(c.doc)}\n  export const ${c.name}: ${c.type} = M.${c.name}`),
@@ -401,7 +401,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     ...out,
     `import * as KeyValueStore from "effect/persistence/KeyValueStore"`,
     `import { PreventSchedulerYield } from "effect/References"`,
-    `import type * as ${RUNTIME} from "vibestack/machine"`,
+    `import type * as ${RUNTIME} from "./_machine.ts"`,
     ``,
     `/** The rules do not allow this event in this state${sender ? " from this sender" : ""}. */`,
     `export error Rejected { event: T.Event; state: ${state}${sender ? `; by: ${sender}` : ""} }`,

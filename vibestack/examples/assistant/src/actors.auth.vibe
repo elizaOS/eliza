@@ -1,5 +1,5 @@
 // spec/assistant.md, "Who sends an event"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../gen/_machine.ts"
 import type { Actor } from "../gen/assistant.effect.vibe"
 
 /**

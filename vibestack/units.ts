@@ -38,14 +38,21 @@ function put(root: string, file: string, text: string, staged?: Map<string, stri
   return true;
 }
 
+/** The name in each gen/ of its copy of machine.ts: what the generated machines of its package share when the program runs. */
+const MACHINE = "_machine.ts";
+const machineText = fs.readFileSync(path.join(import.meta.dirname, "machine.ts"), "utf8");
+
 /**
  * gen/ holds TypeScript that Node loads as ES modules, whatever the project's package.json says: a project whose
- * package.json says `"type": "commonjs"` would otherwise fail to load every generated module.
+ * package.json says `"type": "commonjs"` would otherwise fail to load every generated module. Beside its modules is
+ * its own copy of machine.ts (`MACHINE`), which its adapters import, and its code too, from its own gen/ alone: what
+ * a package publishes then carries the runtime its proofs and senders belong to, and imports no package for it.
  */
 function genDir(root: string, staged?: Map<string, string>): string {
   const dir = path.join(root, "gen");
   if (!staged) fs.mkdirSync(dir, { recursive: true });
   put(root, path.join(dir, "package.json"), `${JSON.stringify({ type: "module" })}\n`, staged);
+  put(root, path.join(dir, MACHINE), machineText, staged);
   return dir;
 }
 
@@ -213,7 +220,7 @@ export function mirrorGen(root: string, specs: Spec[], scope?: { scratch: string
     const ownerStaged = new Map<string, string>();
     const copied = new Map<string, string>();
     if (files.length) {
-      for (const f of [...files, "package.json", ...files.some((f) => f.endsWith(".conformance.ts")) ? ["_conformance.ts"] : []]) {
+      for (const f of [...files, "package.json", MACHINE, ...files.some((f) => f.endsWith(".conformance.ts")) ? ["_conformance.ts"] : []]) {
         const srcPath = path.join(from, f);
         const text = cachedText?.get(srcPath) ?? fs.readFileSync(srcPath, "utf8");
         copied.set(f, text);
