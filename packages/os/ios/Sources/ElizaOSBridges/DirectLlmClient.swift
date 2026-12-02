@@ -72,6 +72,51 @@ public enum DirectKeySecurity {
     }
 }
 
+struct NativeDirectKey<Binding: Codable>: Codable {
+    let version: Int
+    let binding: Binding
+    let key: String
+
+    init(binding: Binding, key: String) {
+        self.version = 1
+        self.binding = binding
+        self.key = key
+    }
+
+    static func read(from store: DirectSecretStore, slot: String) -> Self? {
+        guard let raw = try? store.readSecret(slot: slot),
+              let record = try? JSONDecoder().decode(Self.self, from: Data(raw.utf8)),
+              record.version == 1,
+              DirectKeySecurity.validateApiKey(record.key) == record.key else {
+            return nil
+        }
+        return record
+    }
+
+    func write(to store: DirectSecretStore, slot: String) throws {
+        let data = try JSONEncoder().encode(self)
+        try store.writeSecret(String(decoding: data, as: UTF8.self), slot: slot)
+    }
+}
+
+private struct DirectLlmKeyBinding: Codable, Equatable {
+    let provider: DirectLlmProvider
+    let scheme: String
+    let host: String
+    let port: Int
+
+    init?(provider: DirectLlmProvider, baseUrl: String) {
+        guard let url = DirectLlmWire.validateBaseUrl(baseUrl),
+              let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else {
+            return nil
+        }
+        self.provider = provider
+        self.scheme = scheme
+        self.host = host
+        self.port = url.port ?? (scheme == "https" ? 443 : 80)
+    }
+}
+
 // MARK: - Provider & Data Models
 
 public enum DirectLlmProvider: String, Codable, Sendable, CaseIterable, Equatable {
@@ -1302,7 +1347,7 @@ public actor DirectLlmCoordinator {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedModel = storedModel.isEmpty ? provider.defaultModel : storedModel
         let enabled = defaults.bool(forKey: DefaultsKey.enabled)
-        let rawKey = loadStoredApiKey()
+        let rawKey = loadStoredApiKey(provider: provider, baseUrl: resolvedBaseUrl)
         let masked = DirectKeySecurity.maskApiKey(rawKey)
         let configured = rawKey != nil
             && DirectLlmWire.validateBaseUrl(resolvedBaseUrl) != nil
@@ -1374,7 +1419,11 @@ public actor DirectLlmCoordinator {
         if clearKey {
             try secretStore.removeSecret(slot: ElizaSecureStoreCore.directLlmApiKeySlot)
         } else if let validatedNewKey {
-            try secretStore.writeSecret(validatedNewKey, slot: ElizaSecureStoreCore.directLlmApiKeySlot)
+            guard let binding = DirectLlmKeyBinding(provider: nextProvider, baseUrl: nextBaseUrl) else {
+                throw DirectLlmError.invalidBaseUrl(nextBaseUrl)
+            }
+            try NativeDirectKey(binding: binding, key: validatedNewKey)
+                .write(to: secretStore, slot: ElizaSecureStoreCore.directLlmApiKeySlot)
         }
 
         defaults.set(nextProvider.rawValue, forKey: DefaultsKey.provider)
@@ -1437,7 +1486,7 @@ public actor DirectLlmCoordinator {
                 )
             }
             effectiveKey = valid
-        } else if let stored = loadStoredApiKey() {
+        } else if let stored = loadStoredApiKey(provider: effectiveProvider, baseUrl: effectiveBaseUrl) {
             effectiveKey = stored
         } else {
             return DirectLlmProbeResult(
@@ -1513,7 +1562,7 @@ public actor DirectLlmCoordinator {
         onDelta: (@Sendable (_ delta: String, _ accumulated: String) async -> Void)? = nil
     ) async throws -> DirectLlmCompletion {
         let config = getConfig()
-        guard let apiKey = loadStoredApiKey(),
+        guard let apiKey = loadStoredApiKey(provider: config.provider, baseUrl: config.baseUrl),
               config.configured else {
             throw DirectLlmError.notConfigured
         }
@@ -1576,11 +1625,27 @@ public actor DirectLlmCoordinator {
 
     // MARK: - Private Helpers
 
-    private func loadStoredApiKey() -> String? {
-        guard let raw = try? secretStore.readSecret(slot: ElizaSecureStoreCore.directLlmApiKeySlot) else {
+    private func loadStoredApiKey(provider: DirectLlmProvider, baseUrl: String) -> String? {
+        let record = NativeDirectKey<DirectLlmKeyBinding>.read(from: secretStore, slot: ElizaSecureStoreCore.directLlmApiKeySlot)
+        guard let binding = DirectLlmKeyBinding(provider: provider, baseUrl: baseUrl), record?.binding == binding else {
             return nil
         }
-        return DirectKeySecurity.validateApiKey(raw)
+        return record?.key
+    }
+
+    nonisolated static func openAiVoiceFallback(defaults: UserDefaults, secretStore: DirectSecretStore) -> String? {
+        guard DirectLlmProvider.parse(defaults.string(forKey: DefaultsKey.provider)) == .openai else {
+            return nil
+        }
+        let defaultUrl = DirectLlmProvider.openai.defaultBaseUrl
+        let savedUrl = DirectLlmWire.normalizeBaseUrl(defaults.string(forKey: DefaultsKey.baseUrl) ?? "")
+        let record = NativeDirectKey<DirectLlmKeyBinding>.read(from: secretStore, slot: ElizaSecureStoreCore.directLlmApiKeySlot)
+        guard let official = DirectLlmKeyBinding(provider: .openai, baseUrl: defaultUrl),
+              DirectLlmKeyBinding(provider: .openai, baseUrl: savedUrl.isEmpty ? defaultUrl : savedUrl) == official,
+              record?.binding == official else {
+            return nil
+        }
+        return record?.key
     }
 
     private static func executeStreamRequest(

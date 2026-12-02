@@ -736,6 +736,11 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
         XCTAssertEqual(probeReqs.first?.method, "GET")
         XCTAssertEqual(probeReqs.first?.url?.absoluteString, "https://api.cerebras.ai/v1/models")
         XCTAssertEqual(probeReqs.first?.headers["Authorization"], "Bearer csk-test-key-1234-5678-abcd")
+        let otherProvider = await coordinator.testConnection(provider: .openai)
+        let otherOrigin = await coordinator.testConnection(baseUrl: "https://proxy.example.test/v1")
+        XCTAssertFalse(otherProvider.ok)
+        XCTAssertFalse(otherOrigin.ok)
+        XCTAssertEqual(MockDirectURLProtocol.capturedRequests().count, probeReqs.count)
 
         // Verify stream abort cancels cleanly
         MockDirectURLProtocol.reset { _ in
