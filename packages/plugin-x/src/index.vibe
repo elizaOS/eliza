@@ -29,10 +29,17 @@ export function xDmRefusal(issue: unknown): "XDmExplicitPermanentRefusal" | "XDm
   if ([401, 402, 408, 429].includes(issue.code)) return "XDmExplicitTransientRefusal"
   const data = typeof issue.data === "object" && issue.data !== null ? issue.data : {}
   const entries = Array.isArray(data.errors) ? data.errors : []
-  const texts = [data.type, data.title, data.detail, ...entries.flatMap(entry => "code" in entry ? [entry.message] : [entry.type, entry.title, entry.detail])].filter(text => typeof text === "string")
+  const objectEntries = entries.filter(entry => typeof entry === "object" && entry !== null)
+  const texts = [
+    data.type,
+    data.title,
+    data.detail,
+    ...entries.filter(entry => typeof entry === "string"),
+    ...objectEntries.flatMap(entry => "code" in entry ? [entry.message] : [entry.type, entry.title, entry.detail]),
+  ].filter(text => typeof text === "string")
   if (texts.some(text => appRefusal.test(text))) return "XDmExplicitTransientRefusal"
   if (issue.code !== 403) return "XDmExplicitPermanentRefusal"
-  return entries.some(entry => "code" in entry && recipientRefusalCodes.has(entry.code)) || texts.some(text => recipientRefusal.test(text)) ? "XDmExplicitPermanentRefusal" : "XDmExplicitTransientRefusal"
+  return objectEntries.some(entry => "code" in entry && recipientRefusalCodes.has(entry.code)) || texts.some(text => recipientRefusal.test(text)) ? "XDmExplicitPermanentRefusal" : "XDmExplicitTransientRefusal"
 }
 
 function digits(value: string): number[] { return /^\d+$/.test(value) ? Array.from(value, digit => Number(digit)) : [] }
@@ -188,6 +195,40 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
   return { send, publish, effect stop() { try Ref.set(active, false); try Fiber.interrupt(worker) } }
 }
 
+function readXSetting(runtime: IAgentRuntime, key: string): string {
+  const value = runtime.getSetting(key)
+  return typeof value === "string" ? value.trim() : ""
+}
+
+export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined {
+  const accessToken = readXSetting(runtime, "TWITTER_ACCESS_TOKEN")
+  const appKey = readXSetting(runtime, "TWITTER_API_KEY")
+  const appSecret = readXSetting(runtime, "TWITTER_API_SECRET_KEY")
+  const accessSecret = readXSetting(runtime, "TWITTER_ACCESS_TOKEN_SECRET")
+  if (!accessToken || !appKey || !appSecret || !accessSecret) return undefined
+  const dm = readXSetting(runtime, "TWITTER_DM_POLICY").toLowerCase()
+  return {
+    binding: { accountId: "default", epoch: 1, auth: "XEnvironment" },
+    credentials: {
+      kind: "oauth1",
+      appKey,
+      appSecret: Redacted.make(appSecret),
+      accessToken: Redacted.make(accessToken),
+      accessSecret: Redacted.make(accessSecret),
+    },
+    policy: {
+      dryRun: readXSetting(runtime, "TWITTER_DRY_RUN").toLowerCase() === "true",
+      postsEnabled: readXSetting(runtime, "TWITTER_ENABLE_POST").toLowerCase() === "true",
+      repliesEnabled: readXSetting(runtime, "TWITTER_ENABLE_REPLIES").toLowerCase() !== "false",
+      directEnabled: readXSetting(runtime, "TWITTER_ENABLE_DMS").toLowerCase() !== "false",
+      timelineActionsEnabled: readXSetting(runtime, "TWITTER_ENABLE_ACTIONS").toLowerCase() === "true",
+    },
+    dmMode: dm === "open" ? "XDmOpen" : dm === "disabled" ? "XDmDisabled" : dm === "allowlist" ? "XDmAllowlist" : "XDmPairing",
+    allowedSenders: new Set(),
+    pollSeconds: 90,
+  }
+}
+
 class XConnector extends Service {
   static override serviceType = "twitter"
   override capabilityDescription = "Connects X direct messages and publishing to the selected account"
@@ -195,13 +236,9 @@ class XConnector extends Service {
   constructor(runtime: IAgentRuntime, close: () => Promise<void>)
   constructor(runtime?: IAgentRuntime, readonly close: () => Promise<void> = () => Promise.resolve()) { super(runtime) }
   static override async start(runtime: IAgentRuntime): Promise<XConnector> {
-    const accessToken = runtime.getSetting("TWITTER_ACCESS_TOKEN")
-    const appKey = runtime.getSetting("TWITTER_API_KEY")
-    const appSecret = runtime.getSetting("TWITTER_API_SECRET_KEY")
-    const accessSecret = runtime.getSetting("TWITTER_ACCESS_TOKEN_SECRET")
-    if (typeof accessToken !== "string" || !accessToken || typeof appKey !== "string" || !appKey || typeof appSecret !== "string" || !appSecret || typeof accessSecret !== "string" || !accessSecret) return new XConnector(runtime)
-    const dm = runtime.getSetting("TWITTER_DM_POLICY")
-    const connection = await runPromise(connectXAccount(runtime, { binding: { accountId: "default", epoch: 1, auth: "XEnvironment" }, credentials: { kind: "oauth1", appKey, appSecret: Redacted.make(appSecret), accessToken: Redacted.make(accessToken), accessSecret: Redacted.make(accessSecret) }, policy: { dryRun: runtime.getSetting("TWITTER_DRY_RUN") === "true", postsEnabled: runtime.getSetting("TWITTER_ENABLE_POST") === "true", repliesEnabled: runtime.getSetting("TWITTER_ENABLE_REPLIES") !== "false", directEnabled: runtime.getSetting("TWITTER_ENABLE_DMS") !== "false", timelineActionsEnabled: runtime.getSetting("TWITTER_ENABLE_ACTIONS") === "true" }, dmMode: dm === "open" ? "XDmOpen" : dm === "disabled" ? "XDmDisabled" : dm === "allowlist" ? "XDmAllowlist" : "XDmPairing", allowedSenders: new Set(), pollSeconds: 90 }))
+    const config = readXAccountConfig(runtime)
+    if (config === undefined) return new XConnector(runtime)
+    const connection = await runPromise(connectXAccount(runtime, config))
     return new XConnector(runtime, () => runPromise(connection.stop()))
   }
   override stop(): Promise<void> { return this.close() }

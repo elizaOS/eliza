@@ -1,6 +1,7 @@
 // spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"
 import { assert, describe, it } from "@effect/vitest"
-import { xDmRefusal } from "../src/index.vibe"
+import type { IAgentRuntime } from "@elizaos/core"
+import { readXAccountConfig, xDmRefusal } from "../src/index.vibe"
 
 module node {
   import { ApiResponseError, type TwitterApiErrorData } from "twitter-api-v2"
@@ -43,5 +44,60 @@ describe("Send one X direct message without replaying text the provider may have
 
   it("A failure without a provider answer keeps the no-replay barrier (spec/x/index.md, \"The X direct-message journal retries only a confirmed transient refusal before any part was accepted\")", () => {
     assert.deepStrictEqual([xDmRefusal(new Error("socket hang up")), xDmRefusal(refusal(500)), xDmRefusal(undefined)], ["XDmOutcomeUnknown", "XDmOutcomeUnknown", "XDmOutcomeUnknown"])
+  })
+
+  it("Ignores null or non-object entries in provider errors arrays without throwing", () => {
+    assert.deepStrictEqual([
+      xDmRefusal(refusal(403, { errors: [null, "usage-capped"] } as unknown as Parameters<typeof refusal>[1])),
+      xDmRefusal(refusal(403, { errors: [null, { code: 349, message: "You cannot send messages to this user." }] } as unknown as Parameters<typeof refusal>[1])),
+    ], ["XDmExplicitTransientRefusal", "XDmExplicitPermanentRefusal"])
+  })
+
+  it("Trims OAuth1 credentials and normalizes policy settings in readXAccountConfig", () => {
+    const makeRuntime = (settings: Record<string, unknown>) =>
+      ({ getSetting: (key: string) => settings[key] }) as unknown as IAgentRuntime
+    assert.strictEqual(readXAccountConfig(makeRuntime({
+      TWITTER_ACCESS_TOKEN: "   ",
+      TWITTER_API_KEY: "key",
+      TWITTER_API_SECRET_KEY: "secret",
+      TWITTER_ACCESS_TOKEN_SECRET: "token-secret",
+    })), undefined)
+    const config = readXAccountConfig(makeRuntime({
+      TWITTER_ACCESS_TOKEN: " tok\n",
+      TWITTER_API_KEY: " key ",
+      TWITTER_API_SECRET_KEY: "\tsecret ",
+      TWITTER_ACCESS_TOKEN_SECRET: " tsec\n",
+      TWITTER_DM_POLICY: " DISABLED ",
+      TWITTER_DRY_RUN: " TRUE ",
+      TWITTER_ENABLE_POST: " true ",
+      TWITTER_ENABLE_REPLIES: " FALSE ",
+      TWITTER_ENABLE_DMS: " FALSE ",
+      TWITTER_ENABLE_ACTIONS: " TRUE ",
+    }))
+    assert.ok(config !== undefined && config.credentials.kind === "oauth1")
+    assert.deepStrictEqual(
+      {
+        appKey: config.credentials.appKey,
+        appSecret: Redacted.value(config.credentials.appSecret),
+        accessToken: Redacted.value(config.credentials.accessToken),
+        accessSecret: Redacted.value(config.credentials.accessSecret),
+        dmMode: config.dmMode,
+        policy: config.policy,
+      },
+      {
+        appKey: "key",
+        appSecret: "secret",
+        accessToken: "tok",
+        accessSecret: "tsec",
+        dmMode: "XDmDisabled",
+        policy: {
+          dryRun: true,
+          postsEnabled: true,
+          repliesEnabled: false,
+          directEnabled: false,
+          timelineActionsEnabled: true,
+        },
+      },
+    )
   })
 })
