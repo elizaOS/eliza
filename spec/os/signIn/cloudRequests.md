@@ -129,8 +129,9 @@ Google status and accounts, the Gmail reads (triage, search, read, history,
 thread, capabilities, drafts, draft and attachment), and the calendar list,
 feed and event read. These carry the lease's access token after one shared
 refresh when necessary (`./credential.md`). Google connect and disconnect,
-mail operations and calendar event writes are not mail routes: they take the
-account session, except the native connect, which takes the device key.
+mail operations and calendar event writes are not mail routes: connecting
+(browser or native) and disconnecting take the device key, and mail
+operations and calendar event writes take the account session.
 A device with an active key and no lease gets `MailLeaseUpgradeRequired`.
 The native bridge returns `mail-lease-upgrade-required` before it sends the
 request. The host can offer the user a one-time sign-in to the same account.
@@ -153,7 +154,7 @@ The existing key stays available for its usual routes while the user decides
 or cancels. The page sends a new request after the sign-in. A device without
 a live key or lease gets `SignInRequired`. If a refresh ends the lease, the
 native shell uses the current key and lease state to choose the refusal.
-The native one-tap connect and inbox arrival keep the device key. Only mail
+Google connect, disconnect and inbox arrival keep the device key. Only mail
 routes carry the lease.
 
 ```quint
