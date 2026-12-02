@@ -18,6 +18,11 @@ import {
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  getAnthropicModelOutputLimit,
+  isTemperatureLockedModel,
+  supportsExtendedEffort,
+} from "../src/config.vibe"
+import {
   AnthropicVisionProvider,
   clearTokenCache,
   handleActionPlanner,
@@ -1022,5 +1027,18 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     } finally {
       await server.close()
     }
+  })
+
+  it("normalizes dotted model ids in output limits, extended effort, and temperature-locked checks", () => {
+    assert.strictEqual(getAnthropicModelOutputLimit("claude-opus-4.8"), 128_000)
+    assert.strictEqual(getAnthropicModelOutputLimit("claude-sonnet-4.6"), 128_000)
+    assert.strictEqual(getAnthropicModelOutputLimit("anthropic/claude-opus-4.8"), 128_000)
+    assert.strictEqual(supportsExtendedEffort("anthropic/claude-opus-4.7"), true)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.8"), true)
+    assert.strictEqual(supportsExtendedEffort("claude-opus-4.6"), false)
+    const runtime = makeRuntime("https://api.anthropic.com/v1", {
+      ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
+    })
+    assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
   })
 })
