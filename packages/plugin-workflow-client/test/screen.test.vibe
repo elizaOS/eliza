@@ -7,7 +7,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalsJob, workflowPendingApproval,
-  WorkflowsAutomations, automationWords, automationsJob,
+  type AutomationWords, WorkflowsAutomations, automationWords, automationsJob,
 } from "../src/screen/index.vibe"
 
 const workflowId = "wf-1"
@@ -20,6 +20,7 @@ interface Agent {
   owner?: string
   approval?: WorkflowApproval
   snooze?: { applied: boolean; delivered: boolean }
+  prompt?: { readonly runs: { startedAt: number; finishedAt: number; status: string }[]; reaches: boolean }
   active: boolean
   readonly runs: Record<string, unknown>[]
   readonly submissions: Map<string, Record<string, unknown>>
@@ -75,6 +76,46 @@ const scheduledPath = `/api/scheduled-tasks/${scheduledId}`
 const scheduled = { taskId: scheduledId, ownerVisible: true, kind: "personal-assistant.reminder", promptInstructions: "Water the plants",
   trigger: { kind: "once", atIso: startedAt }, state: { status: "scheduled" } }
 
+const promptPath = "/api/triggers"
+const promptRecord = { id: "prompt-1", displayName: "Summarize", instructions: "Summarize my inbox", enabled: true, revision: 1, timezone: "UTC",
+  triggerType: "cron", cronExpression: "0 8 * * *" }
+
+function deviceStorage(full: { value: boolean }): KeyValueStore.KeyValueStore {
+  const items = new Map<string, string>()
+  return KeyValueStore.makeStringOnly({
+    get: (key) => sync(() => items.get(key)),
+    set: (key, value) => full.value ? Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "Storage is full", method: "set", key }))
+      : sync(() => { items.set(key, value) }),
+    remove: (key) => sync(() => { items.delete(key) }),
+    clear: sync(() => items.clear()),
+    size: sync(() => items.size),
+    keys: sync(() => [...items.keys()]),
+  })
+}
+
+type AutomationsJourney = WorkflowsAutomations.Machine | AutomationWords | WorkflowsScreenHost | WorkflowRows | KeyValueStore.KeyValueStore | WorkflowsList.Machine
+
+effect function settle(moved: WorkflowsAutomations.Moved): void!unknown!AutomationsJourney {
+  const automations = try WorkflowsAutomations.Machine
+  for (const command of moved.out) {
+    const job = automationsJob(command)
+    if (job.kind === "answer") try settle(try automations.send(try job.answered))
+  }
+}
+
+effect function focusAutomation(id: string): void!unknown!AutomationsJourney {
+  const listing = try WorkflowsList.Machine
+  const automations = try WorkflowsAutomations.Machine
+  try refreshWorkflowList()
+  const reading = try listing.get()
+  try listing.send(try readWorkflowList(reading.list.ticket, reading.owner))
+  const row = (try (try WorkflowRows).view(reading.owner)).rows.find((listed) => listed.id === id)
+  if (row === undefined) return assert.fail(`${id} was not listed`)
+  try automations.send({ type: "ownerChanged", owner: reading.owner })
+  try automations.send({ type: "focusRow", row: row.number })
+  try settle(try automations.send({ type: "readAutomations" }))
+}
+
 function agentHost(agent: Agent) {
   return Layer.succeed(WorkflowsScreenHost, {
     owner: () => sync(() => agent.owner ?? "owner-a"),
@@ -90,6 +131,16 @@ function agentHost(agent: Agent) {
     },
     call: effect (request: HttpClientRequest.HttpClientRequest) => {
       agent.asked.push(`${request.method} ${request.url}`)
+      const prompt = agent.prompt
+      if (prompt !== undefined) {
+        if (request.url === promptPath) return { triggers: [promptRecord] }
+        if (request.url === `${promptPath}/${promptRecord.id}`) return { trigger: promptRecord }
+        if (request.url === `${promptPath}/${promptRecord.id}/runs`) return { runs: prompt.runs }
+        if (request.url === `${promptPath}/${promptRecord.id}/execute`) {
+          if (prompt.reaches) prompt.runs.unshift({ startedAt: 9_000, finishedAt: 9_100, status: "success" })
+          throw workflowHttpError(0, {})
+        }
+      }
       if (request.url.startsWith("/api/triggers")) return { triggers: [] }
       const snooze = agent.snooze
       if (snooze !== undefined) {
@@ -303,24 +354,10 @@ it.effect(`An unanswered Snooze is settled only from its own agent receipt (spec
   const snooze = { applied: false, delivered: false }
   const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running", snooze }
   provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords, KeyValueStore.layerMemory) {
-    const listing = try WorkflowsList.Machine
     const automations = try WorkflowsAutomations.Machine
-    const rows = try WorkflowRows
     const store = try KeyValueStore.KeyValueStore
-    try refreshWorkflowList()
-    const reading = try listing.get()
-    try listing.send(try readWorkflowList(reading.list.ticket, reading.owner))
-    const task = (try rows.view(reading.owner)).rows.find(({ id }) => id === scheduledId)
-    if (task === undefined) return assert.fail("Scheduled reminder was not listed")
-    try automations.send({ type: "ownerChanged", owner: reading.owner })
-    try automations.send({ type: "focusRow", row: task.number })
-    const follow = effect (moved: WorkflowsAutomations.Moved) => {
-      for (const command of moved.out) {
-        const job = automationsJob(command)
-        if (job.kind === "answer") try ignore(automations.send(try job.answered))
-      }
-    }
-    try follow(try automations.send({ type: "readAutomations" }))
+    try focusAutomation(scheduledId)
+    const follow = settle
     try automations.send({ type: "act", wanted: "Snooze", minutes: 30 })
     try follow(try automations.send({ type: "sendChange" }))
     try follow(try automations.send({ type: "checkChange" }))
@@ -348,5 +385,39 @@ it.effect(`An unanswered Snooze is settled only from its own agent receipt (spec
     assert.deepStrictEqual({ status: old.record.status, offered: old.offered, outcome: (try automations.get()).change.attempt.outcome,
       reads: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze/receipt`).length },
     { status: "Failed", offered: false, outcome: "Unknown", reads: 2 })
+  }
+})
+
+it.effect(`Run a prompt now only once it is kept, and settle a lost run from the agent's own runs (spec/workflow/screen/automations.md, "A recorded change is sent once, naming its number, what it does and exactly what was reviewed"; spec/workflow/screen/request.md, "A new request takes the next number and is recorded before anything is sent"; spec/workflow/screen/automations.md, "A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked")`, effect () => {
+  const prompt = { runs: [{ startedAt: 5_000, finishedAt: 5_100, status: "success" }], reaches: false }
+  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running", prompt }
+  const full = { value: true }
+  provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords,
+    Layer.succeed(KeyValueStore.KeyValueStore, deviceStorage(full))) {
+    const automations = try WorkflowsAutomations.Machine
+    const store = try KeyValueStore.KeyValueStore
+    const executes = () => agent.asked.filter((asked) => asked === `POST ${promptPath}/${promptRecord.id}/execute`).length
+    const fire = effect () => {
+      try automations.send({ type: "reviewChange", wanted: "Fire" })
+      try automations.send({ type: "confirmChange" })
+      try settle(try automations.send({ type: "sendChange" }))
+    }
+    try focusAutomation(promptRecord.id)
+
+    try fire()
+    const unkept = (try automations.get()).change
+    assert.deepStrictEqual({ outcome: unkept.attempt.outcome, executes: executes() }, { outcome: "Refused", executes: 0 })
+
+    full.value = false
+    try fire()
+    try settle(try automations.send({ type: "checkChange" }))
+    const missing = (try automations.get()).change
+    assert.deepStrictEqual({ outcome: missing.attempt.outcome, offered: missing.offered, executes: executes() }, { outcome: "Refused", offered: true, executes: 1 })
+
+    prompt.reaches = true
+    try settle(try automations.send({ type: "resendChange" }))
+    try settle(try automations.send({ type: "checkChange" }))
+    assert.deepStrictEqual({ outcome: (try automations.get()).change.attempt.outcome, executes: executes(), held: try store.get("device/workflows/automation-change/owner-a") },
+      { outcome: "Confirmed", executes: 2, held: undefined })
   }
 })
