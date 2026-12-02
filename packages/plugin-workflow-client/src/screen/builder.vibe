@@ -1,0 +1,692 @@
+// spec/workflow/screen/builder.md, "Story: Write a workflow step by step"; spec/workflow/screen/builder.md, "Story: Keep the draft on the phone"; spec/workflow/screen/builder.md, "Story: Save a workflow on the agent once"; spec/workflow/screen/builder.md, "Story: Keep the workflow draft I was writing before this version"; spec/workflow/screen/generate.md, "Story: Have the agent draft a workflow"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Build from "../../gen/workflow__screen__builder.effect.vibe"
+import * as Generate from "../../gen/workflow__screen__generate.effect.vibe"
+import type { When } from "../../gen/workflow__screen__schedule.effect.vibe"
+import type { Operation, Step } from "../../gen/workflow__screen__steps.effect.vibe"
+import {
+  PHONE_WORKFLOW_CALENDAR_ANCHOR_PROTOCOL, SELECTED_REMINDERS_WINDOW, type PhoneDeviceTarget, type PhoneStep, type PhoneWorkflowCatalog, type PhoneWorkflowSaveExpectation,
+  type PhoneWorkflowSpec, type PhoneWorkflowTrigger, phoneStepUsesDevice, phoneWorkflowCivilMidnight, validatePhoneWorkflowSpec, workflowSha, workflowUuid,
+} from "../contract/phone.vibe"
+import { workflowCalendarRangeFitsLocalDays } from "../contract/device.vibe"
+import { WorkflowHttpError, WorkflowTypedRejected, workflowClient } from "../client/workflow-client.vibe"
+import { WorkflowsScreenHost } from "./host.vibe"
+import { type WorkflowsJob, answerJob, declinedStatus, runJob } from "./jobs.vibe"
+import { WorkflowDefinitions } from "./lifecycle.vibe"
+import { WorkflowRows } from "./list.vibe"
+import { localTimeZone } from "./routes.vibe"
+import { shelf } from "./shelf.vibe"
+
+export type DraftDevice = PhoneDeviceTarget & { readonly protocol: number }
+
+export interface DraftNote {
+  readonly id: string
+  readonly title: string
+  readonly body: string
+}
+
+export interface EarlierDraftSlot {
+  readonly identity: string
+  read(): Option.Option<string>!!
+  clear(): void!!
+}
+
+export service WorkflowsDraftDevice {
+  device(): (DraftDevice | undefined)!!
+  notes(): (readonly DraftNote[] | undefined)!!
+  calendars(): unknown!!
+  calendarAccess(): Extract<Build.Event, { type: "calendarAccess" }>["grant"]!!
+  openSettings(): void!!
+  earlierDraft(scope: string): (EarlierDraftSlot | undefined)!!
+}
+
+export interface Draft {
+  readonly owner: number
+  readonly target?: DraftTarget
+  readonly name: string
+  readonly description: string
+  readonly steps: readonly PhoneStep[]
+  readonly catalog?: PhoneWorkflowCatalog
+  readonly prompt: string
+  readonly generated?: PhoneWorkflowSpec
+  readonly zone: string
+  readonly held: number
+  readonly device?: DraftDevice
+  readonly choices?: SourceChoices
+}
+
+export interface SourceChoice {
+  readonly id: string
+  readonly title: string
+  readonly revision: string
+}
+
+export type SourceChoices =
+  | { readonly tag: "SelectedNotes"; readonly rows: readonly SourceChoice[] }
+  | { readonly tag: "CalendarRange"; readonly rows: readonly SourceChoice[] }
+
+const CalendarChoices = Schema.Struct({
+  status: Schema.Literal("ready"),
+  calendars: Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, name: Schema.String, sourceRevision: Schema.NonEmptyString }))
+    .check(Schema.isMaxLength(256)),
+})
+
+const blank: Draft = { owner: 0, name: "", description: "", steps: [], prompt: "", zone: "", held: 0 }
+
+export service DraftWords {
+  view(): Draft!!
+  set(draft: Draft): void!!
+  snapshot(this: void): Draft
+  subscribe(this: void, listener: () => void): () => void
+}
+
+export const draftWords = Layer.sync(DraftWords, () => {
+  const kept = shelf<Draft>(blank)
+  return {
+    view: () => sync(() => kept.snapshot()),
+    set: (draft: Draft) => sync(() => { kept.set(draft) }),
+    snapshot: kept.snapshot,
+    subscribe: kept.subscribe,
+  }
+})
+
+const operations: Readonly<Record<PhoneStep["operation"], Operation>> = {
+  supplied_text: "SuppliedText", selected_notes: "SelectedNotes", selected_reminders: "SelectedReminders", calendar_range: "CalendarRange",
+  contains: "Contains", compose_draft: "ComposeDraft", model_draft: "ModelDraft", save_note: "SaveNote",
+  app_notification: "AppNotification", read_aloud: "ReadAloud",
+}
+
+const authored = ["supplied_text", "contains", "compose_draft", "model_draft"] as const
+const phone = ["selected_notes", "selected_reminders", "calendar_range", "save_note", "app_notification", "read_aloud"] as const
+export type DraftOperation = (typeof authored)[number] | (typeof phone)[number]
+
+function offered(catalog: PhoneWorkflowCatalog, operation: string): boolean {
+  return catalog.palette.some((group) => group.operations.some((item) => item.id === operation && item.available))
+}
+
+function textOf(step: PhoneStep): number {
+  switch (step.operation) {
+    case "supplied_text": case "contains": return step.text.length
+    case "compose_draft": return step.prefix.length + step.suffix.length
+    case "model_draft": return step.instruction.length
+    case "save_note": case "app_notification": return step.title.length
+    default: return 0
+  }
+}
+
+function projected(step: PhoneStep, id: number, source: number): Step {
+  return {
+    id, source, op: operations[step.operation], text: textOf(step),
+    items: step.operation === "selected_notes" ? step.notes.length : step.operation === "selected_reminders" ? step.scope.maximumItems
+      : step.operation === "calendar_range" ? step.range.calendarIds.length : 0,
+    span: step.operation === "calendar_range" && "days" in step.range ? "FromRunDay" : "FixedDates",
+    days: step.operation === "calendar_range" && "days" in step.range ? step.range.days : 1,
+  }
+}
+
+function shapes(steps: readonly PhoneStep[]): Step[] {
+  const numbers = new Map(steps.map((step, index) => [step.id, index + 1]))
+  return steps.map((step, index) => projected(step, index + 1, "source" in step ? numbers.get(step.source) ?? 0 : 0))
+}
+
+function onDevice(catalog: PhoneWorkflowCatalog, operation: (typeof phone)[number], device: DraftDevice | undefined): boolean {
+  const item = catalog.palette.flatMap((group) => group.operations).find((one) => one.id === operation && one.available)
+  const minimum = operation === "selected_reminders" ? 3 : operation === "app_notification" || operation === "read_aloud" ? 2 : 1
+  return item !== undefined && device !== undefined && device.protocol >= Math.max(minimum, item.requiredDeviceProtocol ?? 1)
+}
+
+export function available(catalog: PhoneWorkflowCatalog, device?: DraftDevice): DraftOperation[] {
+  return [...authored.filter((operation) => offered(catalog, operation)), ...phone.filter((operation) => onDevice(catalog, operation, device))]
+}
+
+function clockTime(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`
+}
+
+function specification(state: Build.Builder, draft: Draft): PhoneWorkflowSpec {
+  const { preset, days, hour, minute } = state.when
+  const trigger: PhoneWorkflowTrigger = preset === "Manual" ? { kind: "manual" } : {
+    kind: "time", localTime: clockTime(hour, minute), timeZone: draft.zone, days: preset === "Daily" ? [0, 1, 2, 3, 4, 5, 6] : [...days].sort(),
+  }
+  const device = draft.device !== undefined && draft.steps.some(phoneStepUsesDevice)
+    ? { installationId: draft.device.installationId, enrollmentId: draft.device.enrollmentId } : undefined
+  return { version: 1, name: draft.name.trim(), description: draft.description, trigger, steps: draft.steps,
+    ...(device === undefined ? {} : { device }) }
+}
+
+const draftKey = (prefix: string, scope: string) => `${prefix}/draft/${encodeURIComponent(scope)}`
+const saveKey = (prefix: string, scope: string) => `${draftKey(prefix, scope)}/submit`
+
+const Target = Schema.Struct({ workflowId: Schema.NonEmptyString, versionId: Schema.NonEmptyString })
+type DraftTarget = typeof Target.Type
+
+function sameTarget(left?: Pick<PhoneWorkflowSaveExpectation, "workflowId" | "versionId">, right?: DraftTarget): boolean {
+  return left?.workflowId === right?.workflowId && left?.versionId === right?.versionId
+}
+
+const DraftRecord = Schema.fromJsonString(Schema.Struct({
+  version: Schema.Literal(1), name: Schema.String, description: Schema.String,
+  steps: Schema.Array(Schema.Unknown), trigger: Schema.Unknown,
+  device: Schema.optionalKey(Schema.Unknown),
+  held: Schema.optionalKey(Schema.Int),
+  target: Schema.optionalKey(Target),
+}))
+
+function timing(trigger: PhoneWorkflowTrigger): When {
+  if (trigger.kind === "manual") return Build.initial.when
+  const [hour, minute] = trigger.localTime.split(":").map(Number)
+  const days = [...trigger.days].sort()
+  const preset = days.join(",") === "0,1,2,3,4,5,6" ? "Daily" : days.join(",") === "1,2,3,4,5" ? "Weekdays"
+    : days.join(",") === "0,6" ? "Weekends" : "Custom"
+  return { preset, days: preset === "Daily" ? [] : days, hour: hour ?? 8, minute: minute ?? 0, zone: 0 }
+}
+
+effect function readDraft(prefix: string, scope: string) {
+  const raw = ((try KeyValueStore.KeyValueStore).get(draftKey(prefix, scope)) catch () => undefined)
+  if (raw === undefined) return undefined
+  const record = (Schema.decodeUnknownEffect(DraftRecord)(raw) catch () => undefined)
+  if (record === undefined) return undefined
+  const { held, target, ...specRecord } = record
+  const parsed = (validatePhoneWorkflowSpec({
+    ...specRecord, name: record.name.trim() || "Draft",
+    steps: record.steps.length === 0 ? [{ kind: "Read", operation: "supplied_text", id: "draft", text: "Draft" }] : record.steps,
+  }) catch () => undefined)
+  return parsed === undefined ? undefined : {
+    ...parsed, name: record.name, steps: record.steps.length === 0 ? [] : parsed.steps, held: held ?? 0,
+    ...(target === undefined ? {} : { target }),
+  }
+}
+
+const SaveIdentity = { mutationId: Schema.NonEmptyString, specDigest: Schema.NonEmptyString, compilerRevision: Schema.NonEmptyString }
+const Saved = Schema.fromJsonString(Schema.Struct({ id: Schema.Int, expected: Schema.Union([
+  Schema.Struct({ ...SaveIdentity, ...Target.fields }),
+  Schema.Struct({ ...SaveIdentity, workflowId: Schema.optionalKey(Schema.Never), versionId: Schema.optionalKey(Schema.Never) }),
+]) }))
+
+const earlierMaxBytes = 100_000
+
+const EarlierSlotDraft = Schema.fromJsonString(Schema.Struct({
+  format: Schema.Literal(1),
+  identity: Schema.NonEmptyString,
+  spec: Schema.Unknown,
+  pending: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+    mutationId: Schema.NonEmptyString,
+    specDigest: Schema.NonEmptyString,
+    compilerRevision: Schema.NonEmptyString,
+  }))),
+}))
+
+effect function previousOf(raw: string, identity: string): {
+  readonly previous: Build.PreviousDraft
+  readonly spec?: PhoneWorkflowSpec
+  readonly pending?: PhoneWorkflowSaveExpectation
+}!! {
+  const unreadable = { previous: "UnreadablePreviousDraft" as Build.PreviousDraft }
+  if (raw.length > earlierMaxBytes) return unreadable
+  const parsed = Schema.decodeUnknownEffect(EarlierSlotDraft)(raw) catch () => undefined
+  if (parsed === undefined || parsed.identity !== identity) return unreadable
+  const spec = validatePhoneWorkflowSpec(parsed.spec) catch () => undefined
+  if (spec === undefined) return unreadable
+  if (parsed.pending !== undefined && parsed.pending !== null) {
+    return {
+      previous: "PreviousSaveSent",
+      spec,
+      pending: {
+        mutationId: parsed.pending.mutationId,
+        specDigest: parsed.pending.specDigest,
+        compilerRevision: parsed.pending.compilerRevision,
+      },
+    }
+  }
+  return { previous: "PreviousDraftHeld", spec }
+}
+
+effect function adoptPreviousDraft(prefix: string, scope: string, state: Build.Builder): void!!(WorkflowsDraftDevice | KeyValueStore.KeyValueStore) {
+  const place = try (try WorkflowsDraftDevice).earlierDraft(scope)
+  if (place === undefined) return
+  const identity = place.identity
+  const found = try place.read()
+  if (Option.isNone(found)) return
+  const { previous, spec, pending } = try previousOf(found.value, identity)
+  if (spec === undefined) return
+  const store = try KeyValueStore.KeyValueStore
+  const existingDraft = store.get(draftKey(prefix, scope)) catch () => undefined
+  const existingSave = store.get(saveKey(prefix, scope)) catch () => undefined
+  const held = existingDraft !== undefined || existingSave !== undefined || state.name !== 0 || state.steps.length !== 0 || state.save.attempt.outcome !== "Planned"
+  const bytes = JSON.stringify(spec)
+  if (Build.previousDraftAdopted(previous, held)) {
+    const wroteDraft = effect { try store.set(draftKey(prefix, scope), bytes); return true } catch () => false
+    if (!wroteDraft) return
+    if (Build.previousSaveKept(previous, held) && pending !== undefined) {
+      const wroteSave = effect { try store.set(saveKey(prefix, scope), JSON.stringify({ id: 1, expected: pending })); return true } catch () => false
+      if (!wroteSave) return
+    }
+  }
+  const readBackDraft = try readDraft(prefix, scope)
+  const readBackSaveRaw = store.get(saveKey(prefix, scope)) catch () => undefined
+  const readBackSave = readBackSaveRaw === undefined ? undefined : (Schema.decodeUnknownEffect(Saved)(readBackSaveRaw) catch () => undefined)
+  const { held: _held, ...readBackSpec } = readBackDraft ?? { held: 0 }
+  const same = readBackDraft !== undefined && JSON.stringify(readBackSpec) === bytes
+    && (previous !== "PreviousSaveSent" || (pending !== undefined && readBackSave?.expected.mutationId === pending.mutationId))
+  if (Build.previousDraftSlotClears(previous, same)) try ignore(place.clear())
+}
+
+type DraftNeeds = WorkflowsScreenHost | DraftWords | WorkflowRows | KeyValueStore.KeyValueStore | Build.Machine | WorkflowsDraftDevice
+export type BuilderNeeds = DraftNeeds | WorkflowDefinitions
+
+effect function offer(ticket: number, row: number): Build.Event!!BuilderNeeds {
+  const failed: Build.Event = { type: "offerRead", ticket, ok: false, speaks: false, reminders: false, runDay: false, schedules: false, generates: false, steps: [], name: 0, when: Build.initial.when }
+  const host = try WorkflowsScreenHost
+  const workflow = workflowClient(host.request)
+  const box = try DraftWords
+  const machine = try Build.Machine
+  const state = try machine.get()
+  const rows = try WorkflowRows
+  const scope = try host.owner()
+  if (state.workflow !== row || !(try rows.sameOwner(scope, state.owner))) return failed
+  const catalog = (workflow.phoneCatalog() catch () => undefined)
+  if (catalog === undefined || (try host.owner()) !== scope) return failed
+  let existing: { readonly target: DraftTarget; readonly spec: PhoneWorkflowSpec } | undefined
+  if (row === 0) try adoptPreviousDraft(host.keyPrefix, scope, state)
+  else {
+    const selected = try rows.row(state.owner, row)
+    const seen = try (try WorkflowDefinitions).read(row)
+    if (selected?.kind !== "Routine" || seen?.version !== state.version || seen.workflow.id !== selected.id) return failed
+    const detail = (workflow.detail(selected.id) catch () => undefined)
+    if (detail === undefined || detail.removed || detail.versionId !== seen.workflow.versionId) return failed
+    const spec = (validatePhoneWorkflowSpec(detail.phoneSpec) catch () => undefined)
+    if (spec === undefined || spec.name.length > Build.maxName) return failed
+    existing = { target: { workflowId: detail.id, versionId: detail.versionId }, spec }
+  }
+  const target = existing?.target
+  const prior = try readDraft(host.keyPrefix, scope)
+  if (prior !== undefined && !sameTarget(prior.target, target)) return failed
+  const device = phone.some((operation) => offered(catalog, operation)) ? try (try WorkflowsDraftDevice).device() : undefined
+  if ((try host.owner()) !== scope || !(try rows.sameOwner(scope, state.owner))) return failed
+  const live = try machine.get()
+  if (live.owner !== state.owner || !live.open || live.workflow !== row || live.version !== state.version) return failed
+  const cached = try box.view()
+  const sameDraft = cached.owner === live.owner && sameTarget(cached.target, target)
+  const draft = sameDraft ? cached : blank
+  const loadDraft = (live.name === 0 && live.steps.length === 0) || !sameDraft
+  const restored = loadDraft ? prior ?? existing?.spec : undefined
+  const steps = restored === undefined ? [] : shapes(restored.steps)
+  if (!Build.canOfferRead(live, ticket, steps)) return failed
+  try box.set({ ...draft, owner: live.owner, catalog, device, choices: undefined, ...(target === undefined ? {} : { target }),
+    name: restored?.name ?? draft.name, description: restored?.description ?? draft.description, steps: restored?.steps ?? draft.steps,
+    held: loadDraft ? prior?.held ?? draft.held : draft.held,
+    zone: restored?.trigger.kind === "time" ? restored.trigger.timeZone : draft.zone || localTimeZone() })
+
+  return {
+    ...failed, ok: true, speaks: onDevice(catalog, "read_aloud", device) && onDevice(catalog, "app_notification", device),
+    reminders: onDevice(catalog, "selected_reminders", device), runDay: (device?.protocol ?? 0) >= PHONE_WORKFLOW_CALENDAR_ANCHOR_PROTOCOL && onDevice(catalog, "calendar_range", device),
+    schedules: catalog.triggers.some((trigger) => trigger.kind === "time" && trigger.available),
+    generates: catalog.generationProtocol === 1,
+    steps,
+    name: restored?.name.length ?? 0,
+    when: restored === undefined ? live.when : timing(restored.trigger),
+  }
+}
+
+effect function keep(write: number, owner: number): Build.Event!!BuilderNeeds {
+  const failed: Build.Event = { type: "draftKept", write, result: "WriteFailed", held: 0 }
+  const state = try (try Build.Machine).get()
+  const box = try DraftWords
+  const words = try box.view()
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  if (state.owner !== owner || words.owner !== owner || !(try (try WorkflowRows).sameOwner(scope, owner))) return failed
+  const store = try KeyValueStore.KeyValueStore
+  const existing = try readDraft(host.keyPrefix, scope)
+  if (existing !== undefined && existing.held > words.held) {
+    return { type: "draftKept", write, result: "WriteCollided", held: existing.held }
+  }
+  const nextHeld = Math.max(words.held, existing?.held ?? 0) + 1
+  const kept = effect {
+    try store.set(draftKey(host.keyPrefix, scope), JSON.stringify({ ...specification(state, words), name: words.name, held: nextHeld, target: words.target }))
+    return true
+  } catch () => false
+  if (kept) try box.set({ ...(try box.view()), held: nextHeld })
+  return kept ? { type: "draftKept", write, result: "WriteLanded", held: nextHeld } : failed
+}
+
+effect function save(id: number, row: number, version: number, revision: number): Build.Event!!BuilderNeeds {
+  const refused: Build.Event = { type: "saveAnswered", id, applied: false }
+  const lost: Build.Event = { type: "saveUnanswered" }
+  const state = try (try Build.Machine).get()
+  const box = try DraftWords
+  const words = try box.view()
+  const catalog = words.catalog
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  const rows = try WorkflowRows
+  const target = words.target
+  if (catalog === undefined || state.shown !== revision || state.workflow !== row || state.version !== version || words.owner !== state.owner ||
+    !(try rows.sameOwner(scope, state.owner)) || (target === undefined ? row !== 0 : (try rows.row(state.owner, row))?.id !== target.workflowId)) return refused
+  if (words.steps.some(phoneStepUsesDevice)) {
+    const actual = try (try WorkflowsDraftDevice).device()
+    if (actual === undefined || actual.installationId !== words.device?.installationId || actual.enrollmentId !== words.device?.enrollmentId) return refused
+  }
+  const store = try KeyValueStore.KeyValueStore
+  const workflow = workflowClient(host.request)
+  const key = saveKey(host.keyPrefix, scope)
+  const value = (store.get(key) catch () => "")
+  const previous = value === undefined || value === "" ? undefined : (Schema.decodeUnknownEffect(Saved)(value) catch () => undefined)
+  if (state.save.again ? previous?.id !== id || !sameTarget(previous.expected, target) : (value !== undefined && (previous === undefined || previous.id >= id))) return lost
+  let dispatched = state.save.again
+  const outcome = effect {
+    const reviewed = try validatePhoneWorkflowSpec(specification(state, words))
+    const { spec, specDigest } = try workflow.validatePhone(reviewed, catalog)
+    const expected: PhoneWorkflowSaveExpectation = state.save.again && previous !== undefined ? previous.expected
+      : { mutationId: try workflowUuid(), specDigest, compilerRevision: catalog.compilerRevision, ...target }
+    if (expected.specDigest !== specDigest || expected.compilerRevision !== catalog.compilerRevision) return "unknown"
+    if ((try host.owner()) !== scope || !(try rows.sameOwner(scope, state.owner))) return "refused"
+    try store.set(key, JSON.stringify({ id, expected }))
+    if ((try host.owner()) !== scope || !(try rows.sameOwner(scope, state.owner))) return "unknown"
+    dispatched = true
+    try workflow.savePhone(spec, catalog, expected)
+    return "accepted"
+  } catch (error) => !dispatched || error instanceof WorkflowTypedRejected || (error instanceof WorkflowHttpError && declinedStatus(error.status))
+    ? "refused" : "unknown"
+  if ((try host.owner()) !== scope || !(try rows.sameOwner(scope, state.owner)) || outcome === "unknown") return lost
+  if (outcome === "accepted") {
+    try ignore(store.remove(draftKey(host.keyPrefix, scope)))
+    try box.set({ ...blank, owner: words.owner, catalog, zone: words.zone })
+    try host.refresh()
+  }
+  if (outcome === "accepted" || !state.save.again) try ignore(store.remove(key))
+  return { type: "saveAnswered", id, applied: outcome === "accepted" }
+}
+
+effect function checked(ticket: number, id: number): Build.Event!!BuilderNeeds {
+  const failed: Build.Event = { type: "saveChecked", ticket, ok: false, found: false, updated: false }
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  const state = try (try Build.Machine).get()
+  const rows = try WorkflowRows
+  if (!(try rows.sameOwner(scope, state.owner))) return failed
+  const store = try KeyValueStore.KeyValueStore
+  const raw = (store.get(saveKey(host.keyPrefix, scope)) catch () => undefined)
+  const previous = raw === undefined ? undefined : (Schema.decodeUnknownEffect(Saved)(raw) catch () => undefined)
+  if (previous?.id !== id) return failed
+  const workflow = workflowClient(host.request)
+  const answer = (workflow.phoneSaveReceipt(previous.expected) catch () => undefined)
+  if (answer === undefined || (try host.owner()) !== scope || !(try rows.sameOwner(scope, state.owner))) return failed
+  if (answer !== null) {
+    try ignore(store.remove(saveKey(host.keyPrefix, scope)))
+    try ignore(store.remove(draftKey(host.keyPrefix, scope)))
+    const box = try DraftWords
+    const words = try box.view()
+    try box.set({ ...blank, owner: state.owner, zone: words.zone, ...(words.catalog === undefined ? {} : { catalog: words.catalog }) })
+    try host.refresh()
+  }
+  return { ...failed, ok: true, found: answer !== null }
+}
+
+effect function choices(ticket: number, op: Operation): Build.Event!!BuilderNeeds {
+  const refused: Build.Event = { type: "choicesListed", ticket, ok: false }
+  const machine = try Build.Machine
+  const earlier = try machine.get()
+  const scope = try (try WorkflowsScreenHost).owner()
+  const words = try DraftWords
+  if (scope === "" || !earlier.open || !Build.canChoicesListed(earlier, ticket) || !(try (try WorkflowRows).sameOwner(scope, earlier.owner))) return refused
+  const draft = try words.view()
+  if (draft.device === undefined || draft.catalog === undefined) return refused
+  let shown: SourceChoices
+  if (op === "SelectedNotes" && offered(draft.catalog, "selected_notes")) {
+    const notes = try (try WorkflowsDraftDevice).notes()
+    if (notes === undefined) return refused
+    const rows = try Effect.forEach(notes, effect ({ id, title, body }) => ({ id, title, revision: try workflowSha([title, body]) }))
+    shown = { tag: op, rows }
+  } else if (op === "CalendarRange" && offered(draft.catalog, "calendar_range")) {
+    const raw = try (try WorkflowsDraftDevice).calendars()
+    const found = Schema.decodeUnknownEffect(CalendarChoices)(raw) catch () => undefined
+    if (found === undefined) return refused
+    shown = { tag: op, rows: found.calendars.map(({ id, name, sourceRevision }) => ({ id, title: name, revision: sourceRevision })) }
+  } else return refused
+  const current = try machine.get()
+  if (!current.open || current.owner !== earlier.owner || !Build.canChoicesListed(current, ticket) || (try (try WorkflowsScreenHost).owner()) !== scope) return refused
+  try words.set({ ...(try words.view()), choices: shown })
+  return { ...refused, ok: true }
+}
+
+export function builderJob(fx: Build.Effect): WorkflowsJob<Build.Event, BuilderNeeds> {
+  return match (fx) {
+    when { tag: "ReadOffer", let ticket, workflow: let row }: answerJob("workflow catalogue", offer(ticket, row),
+      { type: "offerRead", ticket, ok: false, speaks: false, reminders: false, runDay: false, schedules: false, generates: false, steps: [], name: 0, when: Build.initial.when });
+    when { tag: "KeepDraft", let write, let owner }: answerJob("keep workflow draft", keep(write, owner), { type: "draftKept", write, result: "WriteFailed", held: 0 });
+    when { tag: "ReadChoices", let ticket, let op }: answerJob("workflow sources", choices(ticket, op), { type: "choicesListed", ticket, ok: false });
+    when { tag: "AskCalendarAccess" }: answerJob("workflow calendar permissions", effect {
+      return { type: "calendarAccess", grant: try (try WorkflowsDraftDevice).calendarAccess() } satisfies Build.Event
+    }, { type: "calendarAccess", grant: "Denied" });
+    when { tag: "OpenSettings" }: runJob("workflow calendar settings", effect { try (try WorkflowsDraftDevice).openSettings() });
+    when { tag: "SaveWorkflow", let id, workflow: let row, let version, let revision }: answerJob("save workflow", save(id, row, version, revision), { type: "saveUnanswered" });
+    when { tag: "ReadSaveRecord", let ticket, let id }: answerJob("workflow save receipt", checked(ticket, id), { type: "saveChecked", ticket, ok: false, found: false, updated: false });
+  }
+}
+
+export effect function takeSavedDraft(): void!!(WorkflowsScreenHost | WorkflowRows | DraftWords | Build.Machine | KeyValueStore.KeyValueStore) {
+  const host = try WorkflowsScreenHost
+  const machine = try Build.Machine
+  const state = try machine.get()
+  const scope = try host.owner()
+  if (!(try (try WorkflowRows).sameOwner(scope, state.owner))) return
+  const saved = try readDraft(host.keyPrefix, scope)
+  const steps = saved === undefined ? [] : shapes(saved.steps)
+  if (!Build.canTakeSaved(state, steps)) return
+  const box = try DraftWords
+  const current = try box.view()
+  if (saved !== undefined && !sameTarget(saved.target, current.target)) return
+  try box.set({
+    ...current,
+    name: saved?.name ?? "",
+    description: saved?.description ?? "",
+    steps: saved?.steps ?? [],
+    held: saved?.held ?? current.held,
+    zone: saved?.trigger.kind === "time" ? saved.trigger.timeZone : current.zone,
+  })
+  try ignore(machine.send({ type: "takeSaved", steps }))
+}
+
+export effect function keepMyDraft(): void!!(WorkflowsScreenHost | DraftWords | Build.Machine | KeyValueStore.KeyValueStore) {
+  const host = try WorkflowsScreenHost
+  const machine = try Build.Machine
+  const state = try machine.get()
+  if (!Build.canKeepMine(state)) return
+  const scope = try (try WorkflowsScreenHost).owner()
+  const saved = scope === "" ? undefined : try readDraft(host.keyPrefix, scope)
+  if (saved !== undefined) {
+    const box = try DraftWords
+    const current = try box.view()
+    try box.set({ ...current, held: Math.max(current.held, saved.held) })
+  }
+  try ignore(machine.send({ type: "keepMine" }))
+}
+
+export effect function renameDraft(name: string): void!!(DraftWords | Build.Machine) {
+  const machine = try Build.Machine
+  const state = try machine.get()
+  const box = try DraftWords
+  const draft = try box.view()
+  if (draft.name === name || !Build.canRename(state, name.length)) return
+  try box.set({ ...draft, name })
+  try ignore(machine.send({ type: "rename", chars: name.length }))
+}
+
+export effect function appendDraft(op: DraftOperation, source: number, text: string, ending: string, selected: readonly string[], runDays?: number): boolean!!(DraftWords | Build.Machine) {
+  const machine = try Build.Machine
+  const state = try machine.get()
+  const box = try DraftWords
+  const draft = try box.view()
+  if (draft.catalog === undefined || !available(draft.catalog, draft.device).includes(op)) return false
+  const prior = draft.steps[state.steps.findIndex((step) => step.id === source)]?.id
+  const id = `step-${state.next}`
+  let step: PhoneStep | undefined
+  if (op === "selected_notes" || op === "calendar_range") {
+    const choices = draft.choices
+    if (draft.device === undefined || choices?.tag !== operations[op] || new Set(selected).size !== selected.length || selected.length === 0) return false
+    const picked = selected.flatMap((one) => choices.rows.filter(({ id }) => id === one))
+    if (picked.length !== selected.length) return false
+    if (op === "selected_notes") {
+      step = { id, kind: "Read", operation: op, notes: picked.map(({ id, revision }) => ({ id, revision })) }
+    } else if (runDays !== undefined) {
+      if (!state.catalog.runDay || !Number.isInteger(runDays) || runDays < 1 || runDays > 7) return false
+      step = { id, kind: "Read", operation: op, range: { calendarIds: picked.map(({ id }) => id), days: runDays, timeZone: draft.zone, maximumEvents: 100 } }
+    } else {
+      const before = phoneWorkflowCivilMidnight(text, draft.zone)
+      const after = phoneWorkflowCivilMidnight(ending, draft.zone)
+      if (!Number.isFinite(before) || !Number.isFinite(after)) return false
+      const [start, end] = [new Date(before).toISOString(), new Date(after).toISOString()]
+      if (!workflowCalendarRangeFitsLocalDays(start, end, draft.zone)) return false
+      step = { id, kind: "Read", operation: op, range: { calendarIds: picked.map(({ id }) => id), start, end, timeZone: draft.zone, maximumEvents: 100 } }
+    }
+  } else {
+    step = op === "supplied_text" ? { id, kind: "Read", operation: op, text }
+      : op === "selected_reminders" ? { id, kind: "Read", operation: op, scope: { window: SELECTED_REMINDERS_WINDOW, timeZone: draft.zone, maximumItems: 50 } }
+      : prior === undefined ? undefined
+      : op === "contains" ? { id, kind: "If", operation: op, source: prior, text, caseSensitive: false }
+      : op === "compose_draft" ? { id, kind: "Write", operation: op, source: prior, prefix: text, suffix: ending }
+      : op === "save_note" ? { id, kind: "Write", operation: op, source: prior, title: text }
+      : op === "app_notification" ? { id, kind: "Notify", operation: op, source: prior, title: text }
+      : op === "read_aloud" ? { id, kind: "Speak", operation: op, source: prior }
+      : { id, kind: "Write", operation: op, source: prior, instruction: text }
+  }
+  if (step === undefined) return false
+  const shape = projected(step, state.next, step.kind === "Read" ? 0 : source)
+  if (!Build.canAddStep(state, shape.op, shape.source, shape.text, shape.items, shape.span, shape.days)) return false
+  try box.set({ ...draft, steps: [...draft.steps, step] })
+  try ignore(machine.send({ type: "addStep", op: shape.op, source: shape.source, text: shape.text, items: shape.items, span: shape.span, days: shape.days }))
+  return true
+}
+
+export effect function removeDraftStep(): void!!(DraftWords | Build.Machine) {
+  const machine = try Build.Machine
+  const state = try machine.get()
+  if (!Build.canRemoveStep(state)) return
+  const box = try DraftWords
+  const draft = try box.view()
+  try box.set({ ...draft, steps: draft.steps.slice(0, -1) })
+  try ignore(machine.send({ type: "removeStep" }))
+}
+
+export effect function discardDraft(): void!!(DraftWords | Build.Machine) {
+  const machine = try Build.Machine
+  const state = try machine.get()
+  if (!Build.canDiscard(state)) return
+  if (state.discarding) {
+    const box = try DraftWords
+    const { target: _target, ...draft } = try box.view()
+    try box.set({ ...draft, name: "", description: "", steps: [] })
+  }
+  try ignore(machine.send({ type: "discard" }))
+}
+
+effect function generated(ticket: number): Generate.Event!!DraftNeeds {
+  const failed: Generate.Event = { type: "draftGenerated", ticket, ok: false, steps: [], active: false, scheduled: false,
+    revised: false, speaks: false, reminders: false, runDay: false }
+  const state = try (try Build.Machine).get()
+  const box = try DraftWords
+  const draft = try box.view()
+  const catalog = draft.catalog
+  const scope = try (try WorkflowsScreenHost).owner()
+  if (catalog === undefined || !(try (try WorkflowRows).sameOwner(scope, state.owner))) return failed
+  const host = try WorkflowsScreenHost
+  const workflow = workflowClient(host.request)
+  const generated = (workflow.generatePhone(draft.prompt, catalog, available(catalog)) catch () => undefined)
+  if (generated === undefined || (try (try WorkflowsScreenHost).owner()) !== scope) return failed
+  const current = try box.view()
+  if (current.owner !== draft.owner || current.prompt !== draft.prompt) return failed
+  try box.set({ ...current, generated })
+  return { ...failed, ok: true, steps: shapes(generated.steps), scheduled: generated.trigger.kind !== "manual",
+    speaks: state.catalog.speaks, reminders: state.catalog.reminders, runDay: state.catalog.runDay }
+}
+
+export effect function describeDraft(prompt: string): void!!(Generate.Machine | Build.Machine | DraftWords) {
+  const built = try (try Build.Machine).get()
+  const machine = try Generate.Machine
+  const state = try machine.get()
+  const text = prompt.trim()
+  if (!Generate.canGenerate(state, text.length, true, built.draft.edits)) return
+  const box = try DraftWords
+  const draft = try box.view()
+  try box.set({ ...draft, prompt: text })
+  try ignore(machine.send({ type: "generate", chars: text.length, supported: true, edits: built.draft.edits }))
+}
+
+export effect function adoptGeneratedDraft(): void!!(Generate.Machine | Build.Machine | DraftWords) {
+  const build = try Build.Machine
+  const generate = try Generate.Machine
+  const writing = try build.get()
+  const source = try generate.get()
+  const box = try DraftWords
+  const draft = try box.view()
+  const generated = draft.generated
+  if (generated === undefined || !Generate.canUseGenerated(source, writing.draft.edits) ||
+    !Build.canUseGenerated(writing, source.drafted, source.baseline)) return
+  try box.set({ ...draft, description: generated.description, steps: generated.steps })
+  try ignore(build.send({ type: "useGenerated", steps: source.drafted, baseline: source.baseline }))
+  if (draft.name === "") try renameDraft(generated.name)
+  try ignore(generate.send({ type: "useGenerated", edits: writing.draft.edits }))
+}
+
+export effect function followAdding(owner: number, adding: boolean): void!!(DraftWords | Build.Machine | Generate.Machine) {
+  const machine = try Build.Machine
+  const box = try DraftWords
+  if ((try machine.get()).owner !== owner) {
+    try box.set({ ...blank, owner })
+    try ignore(machine.send({ type: "ownerChanged", owner }))
+    try ignore((try Generate.Machine).send({ type: "ownerChanged", owner }))
+  }
+  if (!adding) {
+    try ignore(machine.send({ type: "closeBuilder" }))
+    try ignore((try Generate.Machine).send({ type: "closeBuilder" }))
+  }
+}
+
+export effect function backDraft(): boolean!!(Build.Machine | Generate.Machine) {
+  const generate = try Generate.Machine
+  if (Generate.canCancelGeneration(try generate.get())) {
+    try ignore(generate.send({ type: "cancelGeneration" }))
+    return true
+  }
+  const build = try Build.Machine
+  if (Build.canCancelSave(try build.get())) {
+    try ignore(build.send({ type: "cancelSave" }))
+    return true
+  }
+  if (!Build.canCloseBuilder(try build.get())) return false
+  try ignore(build.send({ type: "closeBuilder" }))
+  return true
+}
+
+export function unkeptEditsOf(state: Build.Builder): number {
+  return Build.canKeepDraft(state) && !state.unwritable ? state.draft.edits : 0
+}
+
+export function keepDraftWhenEdited(dirty: number): Build.Event | undefined {
+  return dirty > 0 ? { type: "keepDraft" } : undefined
+}
+
+export interface SettledSave { readonly owner: number; readonly id: number; readonly free: boolean }
+
+export function settledSaveOf(state: Build.Builder): SettledSave {
+  return { owner: state.owner, id: state.save.attempt.id, free: !state.save.offered && (state.save.attempt.outcome === "Unknown" || state.save.attempt.outcome === "Refused") }
+}
+
+export effect function releaseSettledSave(settled: SettledSave): void!!(WorkflowsScreenHost | WorkflowRows | KeyValueStore.KeyValueStore) {
+  if (!settled.free || settled.id <= 0) return
+  const host = try WorkflowsScreenHost
+  const scope = try host.owner()
+  if (!(try (try WorkflowRows).sameOwner(scope, settled.owner))) return
+  const key = saveKey(host.keyPrefix, scope)
+  const store = try KeyValueStore.KeyValueStore
+  const raw = store.get(key) catch () => undefined
+  const previous = raw === undefined ? undefined : (Schema.decodeUnknownEffect(Saved)(raw) catch () => undefined)
+  if (previous?.id === settled.id) try ignore(store.remove(key))
+}
+
+export function generateJob(fx: Generate.Effect): WorkflowsJob<Generate.Event, DraftNeeds> {
+  return answerJob("generate workflow", generated(fx.ticket), {
+    type: "draftGenerated", ticket: fx.ticket, ok: false, steps: [], active: false, scheduled: false, revised: false, speaks: false, reminders: false, runDay: false,
+  })
+}

@@ -21,7 +21,7 @@ public final class BrowserWebOrigin {
   private static boolean unsafe(String value) {
     for (int i = 0; i < value.length(); i++) {
       char c = value.charAt(i);
-      if (c <= 0x20 || c == 0x7f || c == '\\' || Character.isWhitespace(c) || Character.isSpaceChar(c))
+      if (Character.isISOControl(c) || c == '\\' || Character.isWhitespace(c) || Character.isSpaceChar(c))
         return true;
     }
     return false;

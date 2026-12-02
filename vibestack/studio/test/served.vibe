@@ -3,7 +3,7 @@
 // run directly, as the `start` script does for the explore stage, it serves the door until stopped.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { NODE, TOOLS } from "../src/project.ts"
+import { NODE, REPO_ROOT } from "../src/project.ts"
 import { startStudio, type Agent } from "../src/server.vibe"
 
 /** A stand-in for an agent's command line, at its boundary: it runs `script` in the project with the prompt on standard input. */
@@ -16,12 +16,13 @@ export const agents = {
   invalidState: agent("State writer", "const fs = require('node:fs'); fs.rmSync('.studio', { recursive: true }); fs.writeFileSync('.studio', 'invalid')"),
 }
 
-/** A scratch project holding the given files, removed with the scope. */
+/** A scratch project holding the given files, removed with the scope; one without a configuration of its own signs off with `accept`. */
 export effect function scratch(files: Record<string, string>) {
   const fs = try FileSystem.FileSystem
   const path = try Path.Path
   const root = try fs.realPath(try fs.makeTempDirectoryScoped({ prefix: "studio-test-" }))
-  for (const [file, text] of Object.entries(files)) {
+  const configured = "vibestack.json" in files || "package.json" in files ? files : { "vibestack.json": JSON.stringify({ signOff: true }), ...files }
+  for (const [file, text] of Object.entries(configured)) {
     try fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
     try fs.writeFileString(path.join(root, file), text)
   }
@@ -30,7 +31,7 @@ export effect function scratch(files: Record<string, string>) {
 
 /** The door, from the fixtures, as a scratch project's only spec. */
 effect function scratchDoor(files: Record<string, string> = {}) {
-  return try scratch({ "spec/door.md": try (try FileSystem.FileSystem).readFileString(`${TOOLS}/fixtures/door.md`), ...files })
+  return try scratch({ "spec/door.md": try (try FileSystem.FileSystem).readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`), ...files })
 }
 
 if (import.meta.main) NodeRuntime.runMain(Effect.provide(scoped(effect {

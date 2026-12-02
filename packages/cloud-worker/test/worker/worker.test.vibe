@@ -130,7 +130,7 @@ module cachedJourney {
   import { openRelay } from "../support/relay-socket.ts"
   import { deploymentLayer, parseProfile } from "@elizaos/cloud"
   import { windowLength } from "../../gen/cloud__services__speechRelay.effect.vibe"
-  import { realtimeSpeechPerDay, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+  import { realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
   import { operate } from "../../src/operator/admin.vibe"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
@@ -277,7 +277,15 @@ module cachedJourney {
       const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue(), ended?: () => void) => {
         const runtime = await Effect.runPromise(computeRuntime(bindings, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
         const response = respond(relayRoutes, { compute: runtime })
-        const serving = HttpServer.serve(ended === undefined ? response : Effect.ensuring(response, Effect.sync(ended))).pipe(
+        const retained = Effect.flatMap(Effect.sync(() => {
+          const handled = Promise.withResolvers<void>()
+          lifetime.waitUntil(handled.promise)
+          return handled
+        }), (handled) => Effect.ensuring(response, Effect.sync(() => {
+          handled.resolve()
+          ended?.()
+        })))
+        const serving = HttpServer.serve(retained).pipe(
           Layer.provideMerge(listening(0, "127.0.0.1")),
           Layer.provide(Layer.mergeAll(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL }), Layer.succeed(ProviderSockets, providers)))
         )
@@ -319,6 +327,30 @@ module cachedJourney {
         requirePublicInferenceCapacity(serving)
         const runtime = await Effect.runPromise(computeRuntime(serving, keepWorking(lifetime)))
         const { cache } = runtime
+        const credential = inferenceCredential(bearer.authorization)
+        assert.ok(credential)
+        for (const [scope, keys] of [["funding:", 3], ["speech:day:owner:", 2]] as const) {
+          await runtime.lookup(credential, true)
+          await drain()
+          const standing = await runtime.lookup(credential, false)
+          assert.ok(standing.kind === "allowed" && standing.grant.fundingLeaseId && standing.grant.speechDayOwnerId)
+          let ledgerUnavailable = false
+          beforeCommand = (name, args) => {
+            const key = args[3]
+            if (name === "EVAL" && args[2] === keys && typeof key === "string" && key.startsWith(cache.prefix + scope)) {
+              ledgerUnavailable = true
+              throw new Error("fixture lost a ledger during background revalidation")
+            }
+          }
+          try {
+            await runtime.lookup(credential, true)
+            await drain()
+          } finally {
+            beforeCommand = undefined
+          }
+          assert.ok(ledgerUnavailable)
+          assert.deepEqual(await runtime.lookup(credential, false), standing)
+        }
         const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
         const open = async (nearRenewal = false, ended?: () => void) => {
           const response = await call("voice/speech/session", json({ consent: true }), serving)
@@ -875,7 +907,14 @@ module cachedJourney {
       assert.ok(credential?.kind === "session")
       const grantKey = ledger.grantsPrefix + ":credential:session:" + credential.digest
       const grantObservation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))
-      const { checkedAt } = grantObservation(await ledger.command(["GET", grantKey]))
+      const checked = async () => grantObservation(await ledger.command(["GET", grantKey])).checkedAt
+      let checkedAt = await checked()
+      if (realtimeSpeechResetsAt(checkedAt) - checkedAt <= 1) {
+        const runtime = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime)))
+        await runtime.lookup(credential, true)
+        await drain()
+        checkedAt = await checked()
+      }
       const lateHolds = new Set<string>()
       const receiptPrefix = ":usage:call:"
       const lateHoldMarked = (args: ReadonlyArray<string | number>, result: unknown) => {
@@ -885,8 +924,8 @@ module cachedJourney {
         lateHolds.add(args[3].slice(start + receiptPrefix.length))
         return true
       }
-      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response | void>, observedAt = checkedAt) => {
-        const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 59_999)
+      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response | void>, observedAt = checkedAt, admittedAt = observedAt + 59_999) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(admittedAt)
         let crossed = false
         afterReceipt = (args, result) => {
           if (!matches(args, result)) return
@@ -927,6 +966,8 @@ module cachedJourney {
       assert.equal(Number(await clefAccountQuota()), countedBeforeCutoff + 1)
       assert.deepEqual(await clefPending(), [])
       const windowHolds: string[] = []
+      const realtimeAdmittedAt = Math.min(checkedAt + 59_999, realtimeSpeechResetsAt(checkedAt) - 1)
+      assert.ok(realtimeAdmittedAt > checkedAt)
       await expiresDuring((args, result) => args[0] === "EVAL" && args[2] === 9 && result === "fresh" && windowHolds.length === 2 &&
         windowHolds.every((hold) => args.includes(ledger.prefix + "usage:call:" + hold)), async () => {
         const minted = await call("voice/speech/session", json({ consent: true }))
@@ -945,7 +986,7 @@ module cachedJourney {
           assert.deepEqual(frames, [{ kind: "text", frame: { t: "error", code: "unavailable" } }, { kind: "close", code: 1008 }])
           assert.equal(speech.connections.length, before)
         } finally { socket.close() }
-      })
+      }, checkedAt, realtimeAdmittedAt)
       for (const hold of windowHolds) lateHolds.add(hold)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 8, 1, 1])
       const sweepAt = async (now: number) => {
@@ -1452,4 +1493,4 @@ it.live('Chat and speech use cached admission with Postgres offline, while Maps 
 
 it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices("readOnly")), 180_000)
 
-it.live('Realtime sends with a lost Redis reply leave no customer debit (spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts")', () => tryPromise(() => useCachedServices("speechRecovery")), 100_000)
+it.live('Realtime sends with a lost Redis reply leave no customer debit (spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices("speechRecovery")), 100_000)

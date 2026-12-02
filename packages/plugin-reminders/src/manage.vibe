@@ -41,6 +41,19 @@ function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined 
   return Object.hasOwn(table, key) ? table[key] : undefined
 }
 
+const monthNumbers: Readonly<Record<string, number>> = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 }
+const monthName = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+function namedMonthDay(raw: string): readonly { readonly month: number; readonly day: number }[] {
+  const found: { month: number; day: number }[] = []
+  for (const match of raw.matchAll(new RegExp(`\\b${monthName}\\.?[^A-Za-z0-9]+(\\d{1,2})(?:st|nd|rd|th)?\\b`, "gi"))) {
+    found.push({ month: own(monthNumbers, match[1].toLowerCase()) ?? 0, day: Number(match[2]) })
+  }
+  for (const match of raw.matchAll(new RegExp(`(?<!:)\\b(\\d{1,2})(?:st|nd|rd|th)?[^A-Za-z0-9]+${monthName}\\b`, "gi"))) {
+    found.push({ month: own(monthNumbers, match[2].toLowerCase()) ?? 0, day: Number(match[1]) })
+  }
+  return found
+}
+
 export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined | "invalid" {
   if (params.dueDate === null) return null
   const raw = text(params, "dueDate") ?? text(params, "due")
@@ -56,15 +69,17 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
     : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) } : undefined
   if (written !== undefined && (written.month < 1 || written.month > 12 || written.day < 1 || written.day > daysInMonth(written.year, written.month))) return "invalid"
   const instant = Date.parse(raw)
-  if (!Number.isFinite(instant)) return undefined
-  const dueDate = civilDateIn(instant, timeZone)
-  return written !== undefined && (new Date(instant).getUTCFullYear() < 1 || parseCivilDate(dueDate) === undefined) ? "invalid" : dueDate
+  const dueDate = Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
+  const civil = dueDate === undefined ? undefined : parseCivilDate(dueDate)
+  if (written !== undefined && dueDate !== undefined && (new Date(instant).getUTCFullYear() < 1 || civil === undefined)) return "invalid"
+  if (namedMonthDay(raw).some(({ month, day }) => day < 1 || day > daysInMonth(civil?.year ?? 2000, month))) return "invalid"
+  return dueDate ?? "invalid"
 }
 
 export function dueMinuteOf(params: Params): number | null | undefined | "invalid" {
   if (params.dueMinute === null) return null
   const minute = count(params, "dueMinute")
-  if (minute !== undefined) return clamp(minute, 0, 1439)
+  if (minute !== undefined) return Number.isInteger(minute) && minute >= 0 && minute <= 1439 ? minute : "invalid"
   const written = text(params, "dueTime") ?? text(params, "time")
   if (written === undefined) return undefined
   const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)

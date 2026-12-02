@@ -15,6 +15,7 @@ class BrowserNavigationPolicyTest {
         assertEquals(Decision.ALLOW, decide("https://Example.com/a", "https://example.com/b?q=1#top"))
         assertEquals(Decision.ALLOW, decide("https://example.com/", "https://example.com:443/next"))
         assertEquals(Decision.ALLOW, decide("http://example.com/", "http://example.com:80/next"))
+        assertEquals(Decision.ALLOW, decide("https://example.test/", "https://example.test/report%C2%81end"))
     }
 
     @Test
@@ -31,7 +32,8 @@ class BrowserNavigationPolicyTest {
     @Test
     fun nonWebAndCredentialAddressesNeverLoad() {
         for (target in listOf("javascript:alert(1)", "intent://scan/#Intent;end", "file:///data/data/app", "mailto:a@example.com",
-                "tel:5550100", "data:text/html,hi", "https://user:secret@example.com/", "https:///missing-host", "not a url")) {
+                "tel:5550100", "data:text/html,hi", "https://user:secret@example.com/", "https:///missing-host", "not a url",
+                "https://example.test/report name", "https://example.test/report\\name", "https://example.test/report\u0081end")) {
             assertEquals(target, Decision.BLOCK, decide("https://example.com/", target))
         }
     }

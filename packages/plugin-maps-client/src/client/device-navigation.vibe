@@ -131,6 +131,18 @@ export interface NavigationOwner {
 const travel: Record<TravelMode, Travel> = { drive: "Drive", walk: "Walk", bicycle: "Bicycle", transit: "Transit" }
 const agentCloudProvider = "eliza-cloud"
 
+export effect function checkedMapsDestination(value: AgentPlaceRef, owner: Pick<NavigationOwner, "providerId" | "attribution">): { readonly place: Place; readonly resolveDetails: boolean }!DeviceNavigationFailure {
+  const cloud = value.provider === agentCloudProvider || value.provider === owner.providerId
+  if (!cloud && value.provider !== "coordinates") throw invalidInput("The phone can show only Cloud Maps places or coordinates.")
+  const at = try Clock.currentTimeMillis
+  const shown = validPlace({
+    providerId: owner.providerId, id: cloud ? value.providerPlaceId : "coordinates", name: value.name.trim(), coordinate: value.coordinates,
+    ...(value.formattedAddress === undefined ? {} : { address: value.formattedAddress }),
+    ...(value.categories === undefined ? {} : { categories: value.categories }), attribution: owner.attribution, fetchedAt: at,
+  }, owner.providerId) catch effect () => { throw invalidInput("The place is invalid.") }
+  return { place: shown, resolveDetails: cloud }
+}
+
 export effect function deviceMapsNavigation(surface: MapsNavigationSurface, owner: NavigationOwner, fixTimeout: Duration.Input = "15 seconds") {
   const kept = try Ref.make<Directions>(noDirections)
   const directions = try directionsOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
@@ -155,17 +167,6 @@ export effect function deviceMapsNavigation(surface: MapsNavigationSurface, owne
     if (done._tag === "Success") return done.value
     const failure = Exit.findErrorOption(done)
     throw failure._tag === "Some" ? failure.value : cancelledOnPhone()
-  }
-
-  effect function destination(value: AgentPlaceRef): { readonly place: Place; readonly resolveDetails: boolean }!DeviceNavigationFailure {
-    const cloud = value.provider === agentCloudProvider || value.provider === owner.providerId
-    if (!cloud && value.provider !== "coordinates") throw invalidInput("The phone can show only Cloud Maps places or coordinates.")
-    const at = try Clock.currentTimeMillis
-    const shown = validPlace({
-      providerId: owner.providerId, id: cloud ? value.providerPlaceId : "coordinates", name: value.name.trim(), coordinate: value.coordinates,
-      ...(value.formattedAddress === undefined ? {} : { address: value.formattedAddress }), attribution: owner.attribution, fetchedAt: at,
-    }, owner.providerId) catch effect () => { throw invalidInput("The place is invalid.") }
-    return { place: shown, resolveDetails: cloud }
   }
 
   effect function presented(): Extract<ProviderConfig, { readonly status: "configured" }>!DeviceNavigationFailure {
@@ -198,7 +199,7 @@ export effect function deviceMapsNavigation(surface: MapsNavigationSurface, owne
 
   effect function select(value: AgentPlaceRef): MapsDeviceNavigationStatus!DeviceNavigationFailure {
     return try exclusive(effect {
-      const { place, resolveDetails } = try destination(value)
+      const { place, resolveDetails } = try checkedMapsDestination(value, owner)
       try notGuiding("Navigation is active on the phone. End it before selecting another place.")
       try presented()
       try notGuiding("Navigation started on the phone. End it before selecting another place.")
@@ -211,7 +212,7 @@ export effect function deviceMapsNavigation(surface: MapsNavigationSurface, owne
   effect function start(request: { readonly destination: AgentPlaceRef; readonly travelMode: TravelMode }): MapsDeviceNavigationStatus!DeviceNavigationFailure {
     return try exclusive(effect {
       const travelMode = request.travelMode
-      const { place, resolveDetails } = try destination(request.destination)
+      const { place, resolveDetails } = try checkedMapsDestination(request.destination, owner)
       try notGuiding("Navigation is already active on the phone. End it before starting another route.")
       const provider = try presented()
       try notGuiding("Navigation started on the phone. End it before starting another route.")

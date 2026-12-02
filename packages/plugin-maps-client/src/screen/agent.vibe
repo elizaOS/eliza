@@ -1,8 +1,7 @@
 // spec/maps/screen/index.md, "While Maps is in front the agent is told what it shows, a place, a route or a search, by a handle that names it on this phone only"; spec/maps/screen/index.md, "The agent may ask to read the place on the card, which is put to the owner once its last read has ended"; spec/maps/screen/index.md, "Approving hands the agent the place shown, as a read sent once under its question's number, or starts guidance on the route shown"; spec/maps/screen/index.md, "The agent is told how its read ended: delivered, refused, or unknown when no answer can be trusted"
 import { NOT_DISPATCHED, type DeviceOperation, type OperationResultOf, readResult } from "@elizaos/agent"
 import * as Screen from "../../gen/maps__screen.effect.vibe"
-import { readable, shown } from "../../gen/maps__screen.effect.vibe"
-import type { Maps as State } from "../../gen/maps__screen.effect.vibe"
+import { readable, shownForAgent, type ChosenWay, type Maps as State } from "../../gen/maps__screen.effect.vibe"
 import { Atlas, type AtlasStore } from "./atlas.vibe"
 import { degreesOf } from "./geometry.vibe"
 import { MapsScreenHost } from "./host.vibe"
@@ -24,10 +23,19 @@ export interface MapsSelected {
 
 const refused = { kind: "refused", code: NOT_DISPATCHED } as const
 
+function routeOf(state: State, store: AtlasStore) {
+  const ticket = state.trip.route
+  const choice = state.chosen
+  const way = store.way(ticket, choice)
+  const observation: ChosenWay = way === undefined ? { tag: "NoWay" } : { tag: "ObservedWay", ticket, choice, origin: way.origin, transit: way.mode === "transit" }
+  return { way, observation }
+}
+
 export function selectedOf(state: State, inFront: boolean, store: AtlasStore): MapsSelected | undefined {
-  const what = shown(state, inFront)
+  const what = shownForAgent(state, inFront, routeOf(state, store).observation)
   if (!readable(what)) return undefined
-  return { kind: what === "ShowsRoute" ? "map-route" : "map-place", id: store.handleOf(state.place), revision: String(state.review.revision) }
+  const kind = what === "ShowsRoute" ? "map-route" : "map-place"
+  return { kind, id: store.handleOf(state.place), revision: String(state.review.revision) }
 }
 
 effect function mapsInFront(): boolean!!MapsScreenHost {
@@ -55,8 +63,8 @@ function readOf(state: State, place: number, operation: MapsReadSelected, store:
     const label = (state.saved.find((entry) => entry.place === place)?.name ?? spot.name).trim().slice(0, 300)
     return readResult<"maps_read_selected">(operation, { kind: "maps_read_selected", version: 1, target: operation.target, fields: { kind: "map-place", ...provider, label, coordinate: point(spot.at) } })
   }
-  const way = store.way(state.trip.route, state.chosen)
-  if (way === undefined || way.mode === "transit" || (way.origin !== "SomePlace" && way.origin !== "Coordinates")) return undefined
+  const { way, observation } = routeOf(state, store)
+  if (way === undefined || shownForAgent(state, true, observation) !== "ShowsRoute") return undefined
   const from = way.line[0]
   const to = way.line.at(-1)
   if (from === undefined || to === undefined) return undefined
@@ -78,26 +86,25 @@ export effect function mapsReadSelected(operation: MapsReadSelected, current: ()
   const seen = try mapsSelected()
   const target = operation.target
   if (seen === undefined || seen.kind !== target.kind || seen.id !== target.id || seen.revision !== target.revision) return refused
-  const revision = Number(target.revision)
-  const asked = screen.send({ type: "askToRead", revision }) catch () => undefined
-  if (asked === undefined) return refused
-  const ticket = asked.state.asked
-  const ownsQuestion = (state: State) => state.question === "ReadPlace" && state.asked === ticket
-  const reviewing = (state: State) => ownsQuestion(state) && state.review.revision === revision
-  if (!(try authority) || !(try mapsInFront())) {
-    try ignore(screen.send({ type: "decline" }, ownsQuestion))
-    return refused
-  }
-  return try ensuring(effect {
-    try reads.hold(ticket)
-    const approved = screen.send({ type: "approve" }, reviewing) catch () => undefined
-    const told = approved?.out.find((entry) => entry.tag === "TellAgent" && entry.ticket === ticket)
-    if (approved === undefined || told?.tag !== "TellAgent") {
+  return try uninterruptibleMask((restore) => effect {
+    const revision = Number(target.revision)
+    const asked = screen.send({ type: "askToRead", revision }) catch () => undefined
+    if (asked === undefined) return refused
+    const ticket = asked.state.asked
+    const ownsQuestion = (state: State) => state.question === "ReadPlace" && state.asked === ticket
+    const reviewing = (state: State) => ownsQuestion(state) && state.review.revision === revision
+    return try ensuring(effect {
+      if (!(try restore(authority)) || !(try mapsInFront())) return refused
+      try reads.hold(ticket)
+      const approved = screen.send({ type: "approve" }, reviewing) catch () => undefined
+      const told = approved?.out.find((entry) => entry.tag === "TellAgent" && entry.ticket === ticket)
+      if (approved === undefined || told?.tag !== "TellAgent") return refused
+      const read = readOf(approved.state, told.place, operation, store)
+      try ignore(screen.send({ type: "answerTell", ticket, confirmed: read !== undefined, known: true }))
+      return read === undefined ? refused : { kind: "applied" as const, result: read }
+    }, effect {
+      try reads.release(ticket)
       try ignore(screen.send({ type: "decline" }, ownsQuestion))
-      return refused
-    }
-    const read = readOf(approved.state, told.place, operation, store)
-    try ignore(screen.send({ type: "answerTell", ticket, confirmed: read !== undefined, known: true }))
-    return read === undefined ? refused : { kind: "applied" as const, result: read }
-  }, reads.release(ticket))
+    })
+  })
 }

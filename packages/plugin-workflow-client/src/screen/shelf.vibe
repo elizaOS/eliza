@@ -1,0 +1,27 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"
+
+export interface Shelf<T> {
+  readonly snapshot: () => T
+  readonly subscribe: (listener: () => void) => () => void
+  readonly set: (next: T) => void
+  readonly update: (change: (current: T) => T) => void
+}
+
+export function shelf<T>(initial: T): Shelf<T> {
+  let current = initial
+  const listeners = new Set<() => void>()
+  const set = (next: T) => {
+    if (Object.is(current, next)) return
+    current = next
+    for (const listener of [...listeners]) listener()
+  }
+  return {
+    snapshot: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set,
+    update: (change) => set(change(current)),
+  }
+}

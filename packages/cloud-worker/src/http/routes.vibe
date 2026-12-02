@@ -62,6 +62,27 @@ export type Matched =
   | { readonly kind: "methodNotAllowed"; readonly allowed: ReadonlyArray<Method> }
   | { readonly kind: "none" }
 
+const emptyParams: Readonly<Record<string, string>> = Object.freeze({})
+
+interface IndexedStaticRoute {
+  readonly index: number
+  readonly route: Route
+}
+
+interface IndexedParamRoute {
+  readonly index: number
+  readonly route: Route
+  readonly segments: ReadonlyArray<string>
+}
+
+interface CompiledRoutes {
+  readonly staticOnly: ReadonlyMap<string, ReadonlyArray<Route>>
+  readonly staticAll: ReadonlyMap<string, ReadonlyArray<IndexedStaticRoute>>
+  readonly paramByLength: ReadonlyMap<number, ReadonlyArray<IndexedParamRoute>>
+}
+
+const compiledRoutes = new WeakMap<ReadonlyArray<Route>, CompiledRoutes>()
+
 function decodeSegment(text: string): string | undefined {
   try {
     return decodeURIComponent(text)
@@ -70,12 +91,11 @@ function decodeSegment(text: string): string | undefined {
   }
 }
 
-function matchPath(pattern: string, pathname: string): Readonly<Record<string, string>> | undefined {
-  const expected = pattern.split("/")
-  const actual = pathname.split("/")
+function matchSegments(expected: ReadonlyArray<string>, actual: ReadonlyArray<string>): Readonly<Record<string, string>> | undefined {
   if (expected.length !== actual.length) return undefined
   const params: Record<string, string> = {}
-  for (const [index, segment] of expected.entries()) {
+  for (let index = 0; index < expected.length; index++) {
+    const segment = expected[index] ?? ""
     const given = actual[index] ?? ""
     if (segment.startsWith(":")) {
       if (given === "") return undefined
@@ -89,15 +109,74 @@ function matchPath(pattern: string, pathname: string): Readonly<Record<string, s
   return params
 }
 
+function compileRoutes(routes: ReadonlyArray<Route>): CompiledRoutes {
+  const staticAll = new Map<string, IndexedStaticRoute[]>()
+  const paramByLength = new Map<number, IndexedParamRoute[]>()
+  for (let index = 0; index < routes.length; index++) {
+    const route = routes[index]
+    if (route === undefined) continue
+    const segments = route.path.split("/")
+    if (segments.some((segment) => segment.startsWith(":"))) {
+      const bucket = paramByLength.get(segments.length)
+      if (bucket === undefined) paramByLength.set(segments.length, [{ index, route, segments }])
+      else bucket.push({ index, route, segments })
+    } else {
+      const bucket = staticAll.get(route.path)
+      if (bucket === undefined) staticAll.set(route.path, [{ index, route }])
+      else bucket.push({ index, route })
+    }
+  }
+  const staticOnly = new Map<string, ReadonlyArray<Route>>()
+  for (const [path, entries] of staticAll) {
+    const actual = path.split("/")
+    const params = paramByLength.get(actual.length)
+    const overlaps = params !== undefined && params.some((candidate) => matchSegments(candidate.segments, actual) !== undefined)
+    if (!overlaps) staticOnly.set(path, entries.map((entry) => entry.route))
+  }
+  return { staticOnly, staticAll, paramByLength }
+}
+
+function routeTableFor(routes: ReadonlyArray<Route>): CompiledRoutes {
+  const cached = compiledRoutes.get(routes)
+  if (cached !== undefined) return cached
+  const built = compileRoutes(routes)
+  compiledRoutes.set(routes, built)
+  return built
+}
+
 export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathname: string): Matched {
-  const candidates = routes.flatMap((route) => {
-    const params = matchPath(route.path, pathname)
-    return params === undefined ? [] : [{ route, params }]
-  })
-  const exact = candidates.find((candidate) => routeMethodMatches(candidate.route.method, method, candidate.route.upgrade === "websocket"))
+  const table = routeTableFor(routes)
+  const fast = table.staticOnly.get(pathname)
+  if (fast !== undefined) {
+    for (const route of fast) {
+      if (routeMethodMatches(route.method, method, route.upgrade === "websocket")) {
+        return { kind: "route", route, params: emptyParams }
+      }
+    }
+    return { kind: "methodNotAllowed", allowed: fast.map((route) => route.method) }
+  }
+  if (table.paramByLength.size === 0) return { kind: "none" }
+  const actual = pathname.split("/")
+  const paramCandidates = table.paramByLength.get(actual.length)
+  const staticCandidates = table.staticAll.get(pathname)
+  if (paramCandidates === undefined && staticCandidates === undefined) return { kind: "none" }
+  const matches: Array<{ readonly index: number; readonly route: Route; readonly params: Readonly<Record<string, string>> }> = []
+  if (staticCandidates !== undefined) {
+    for (const entry of staticCandidates) matches.push({ index: entry.index, route: entry.route, params: emptyParams })
+  }
+  if (paramCandidates !== undefined) {
+    for (const candidate of paramCandidates) {
+      const params = matchSegments(candidate.segments, actual)
+      if (params !== undefined) matches.push({ index: candidate.index, route: candidate.route, params })
+    }
+  }
+  if (matches.length === 0) return { kind: "none" }
+  if (staticCandidates !== undefined && paramCandidates !== undefined && matches.length > 1) {
+    matches.sort((left, right) => left.index - right.index)
+  }
+  const exact = matches.find((candidate) => routeMethodMatches(candidate.route.method, method, candidate.route.upgrade === "websocket"))
   if (exact !== undefined) return { kind: "route", route: exact.route, params: exact.params }
-  if (candidates.length > 0) return { kind: "methodNotAllowed", allowed: candidates.map((candidate) => candidate.route.method) }
-  return { kind: "none" }
+  return { kind: "methodNotAllowed", allowed: matches.map((candidate) => candidate.route.method) }
 }
 
 export function json(body: unknown, options: { readonly status?: number; readonly headers?: Readonly<Record<string, string>> } = {}): HttpServerResponse.HttpServerResponse {

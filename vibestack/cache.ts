@@ -1,113 +1,35 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isUtf8 } from "node:buffer";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { cacheDirectory } from "./config.ts";
 import { sha, tokenize } from "./util.ts";
 import { type Evaluator, installedEvaluator, executableDigest, InstallationChanged, LASTING, lasting, packageLocation, packageRoots } from "./installed.ts";
-import { NEEDS_DAFNY, findBin, formatStamp, exec, onPath, stamp, writeWhole } from "./run.ts";
+import { findBin, findDafny, formatStamp, NEEDS_DAFNY, writeWhole } from "./run.ts";
+import {
+  cacheCredentials,
+  type DafnyInstall,
+  fileStamp,
+  findVibelangBinary,
+  packageVersion,
+  type ParsedStamp,
+  parseStamps,
+  readDafnyIdentity,
+  readDafnyInstallation,
+  readDafnyVersion,
+  resolveSolver,
+  sameFiles,
+  sameParsed,
+  solverCandidates,
+  solverStamp,
+} from "./toolchain.ts";
 
-export { executableDigest };
-
-/** Load an operator's publishing credential only for the exact cache endpoint it belongs to. */
-export function cacheCredentials(env: NodeJS.ProcessEnv, args: string[], declared: string | undefined, credentials: { apiUrl: string; writeToken: string }): NodeJS.ProcessEnv {
-  const options = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length);
-  const supplied = (name: string) => options.some((arg) => arg === name || arg.startsWith(`${name}=`));
-  let endpoint = env.TURBO_API ?? declared;
-  for (const [index, arg] of options.entries()) {
-    if (arg === "--api") endpoint = options[index + 1];
-    else if (arg.startsWith("--api=")) endpoint = arg.slice("--api=".length);
-  }
-  return { ...env, ...env.TURBO_TOKEN === undefined && !supplied("--token") && endpoint === credentials.apiUrl
-    ? { TURBO_API: credentials.apiUrl, TURBO_TOKEN: credentials.writeToken } : {} };
-}
-
-const packageVersions = new Map<string, { file: string; stamp: string; version: string }>();
-const packageVersion = (dep: string) => {
-  const known = packageVersions.get(dep);
-  if (known) {
-    try {
-      if (stamp([known.file]) === known.stamp) return known.version;
-    } catch { /* search again below */ }
-  }
-  for (let dir = import.meta.dirname; dir !== path.dirname(dir); dir = path.dirname(dir)) {
-    const file = path.join(dir, "node_modules", dep, "package.json");
-    if (fs.existsSync(file)) {
-      const version = `${dep}@${JSON.parse(fs.readFileSync(file, "utf8")).version}`;
-      packageVersions.set(dep, { file, stamp: stamp([file]), version });
-      return version;
-    }
-  }
-  return dep;
-};
+export { cacheCredentials, executableDigest };
 
 const hashFileBytes = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-
-function treeFiles(directory: string, layout?: Map<string, string>): string[] {
-  if (layout) {
-    const real = fs.realpathSync(directory);
-    layout.set(directory, fileStamp(directory, false));
-    if (real !== directory) layout.set(real, fileStamp(real, false));
-  }
-  return fs.readdirSync(directory, { recursive: true, withFileTypes: true }).flatMap((entry) => {
-    const file = path.join(entry.parentPath, entry.name);
-    if (entry.isDirectory() || entry.isSymbolicLink()) layout?.set(file, fileStamp(file, false));
-    const linked = entry.isSymbolicLink() && fs.statSync(file, { bigint: true });
-    if (linked && linked.isDirectory()) layout?.set(fs.realpathSync(file), formatStamp(linked));
-    return entry.isFile() || (linked && linked.isFile()) ? [path.relative(directory, file).split(path.sep).join("/")] : [];
-  }).sort();
-}
-/** Runtime files are keyed by relative name and bytes, never their installation directory. */
-const treeDigest = (directory: string, files = treeFiles(directory), stamps?: ReadonlyMap<string, string>) =>
-  sha(...files.map((file) => {
-    const full = path.join(directory, file);
-    return `${file}\0${executableDigest(full, stamps?.get(full))}`;
-  }));
-
-/** Where the verifier runs from: its launcher and the runtime launchers it starts, its managed assemblies, and any separately installed .NET host. */
-function dafnyInstallation() {
-  const launcher = onPath("dafny");
-  if (!launcher) throw new Error("Dafny is not on PATH; the task cache needs its toolchain fingerprint");
-  const real = fs.realpathSync(launcher);
-  const locations = [path.dirname(real), path.resolve(path.dirname(real), "../libexec")];
-  const selectedFiles = [launcher, ...locations.map((dir) => path.join(dir, "Dafny.dll"))];
-  const assemblies = locations.find((dir) => fs.existsSync(path.join(dir, "Dafny.dll")));
-  if (!assemblies) throw new Error("Dafny.dll is not beside Dafny or in ../libexec; the task cache cannot fingerprint this installation");
-  const launchers = [real];
-  for (;;) {
-    const bytes = fs.readFileSync(launchers[launchers.length - 1]);
-    const next = bytes.subarray(0, 2).toString() === "#!" ? bytes.toString().match(/\bexec\s+"([^"\n]*[\\/]dotnet(?:\.exe)?)"/)?.[1] : undefined;
-    if (!next) break;
-    selectedFiles.push(next);
-    launchers.push(fs.realpathSync(next));
-    fs.accessSync(launchers[launchers.length - 1], fs.constants.X_OK);
-    if (launchers.length > 5) throw new Error("Dafny's runtime launcher chain does not terminate");
-  }
-  const runtimeDirs = ["host", "shared"].map((dir) => path.join(path.dirname(launchers[launchers.length - 1]), dir));
-  selectedFiles.push(...runtimeDirs);
-  const runtime = runtimeDirs.filter((dir) => fs.existsSync(dir));
-  if (!runtime.length && !fs.existsSync(path.join(assemblies, "System.Private.CoreLib.dll")))
-    throw new Error("Dafny's external .NET runtime cannot be fingerprinted; use a self-contained release or an explicit dotnet launcher");
-  return { launcher, launchers, assemblies, runtime, selectedFiles };
-}
-
-interface DafnyInstall {
-  launchers: string[];
-  assemblies: string;
-  runtime: string[];
-  trees: Map<string, string[]>;
-  files: string[];
-  stamps: Map<string, string>;
-  at: string;
-  unchanged: () => boolean;
-}
-
-const dafnySaid = (version: string | undefined, stopped?: string, out = "") => {
-  const problem = !version ? `Dafny could not be run (${out.trim().split("\n")[0] || "it printed no version"})`
-    : !version.startsWith("4.11.") ? `this is Dafny ${version}, and LemmaScript targets Dafny 4.11.x` : undefined;
-  return { version, problem: stopped ?? (problem && `${problem}: ${NEEDS_DAFNY}`) };
-};
 /**
  * Dafny's files and their stamps, as installed now: read once for each check (`steady`), and on
  * every call outside one.
@@ -116,9 +38,11 @@ type Check = {
   installation?: DafnyInstall | { at: string; files?: undefined };
   programs: Map<string, Program | undefined>;
   evaluators: Map<string, Evaluator>;
+  cacheDirs: Map<string, string>;
   pending: Map<string, Buffer>;
   pendingDafny: Map<string, Buffer>;
   verify: Set<Pick<Program, "unchanged">>;
+  isolatedVerified: Set<Program>;
   solverAt?: string;
   dafnyBytes: number;
   touched: Set<string>;
@@ -197,37 +121,12 @@ export function certifyInstallation() {
 }
 
 function installation(): DafnyInstall | { at: string; files?: undefined } {
-  const now = (): DafnyInstall | { at: string; files?: undefined } => {
-    try {
-      const { launcher, launchers, assemblies, runtime, selectedFiles } = dafnyInstallation();
-      const layout = new Map<string, string>();
-      for (const file of selectedFiles) {
-        layout.set(file, fileStamp(file, false));
-        for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
-          const stat = fs.lstatSync(dir, { bigint: true, throwIfNoEntry: false });
-          if (stat?.isSymbolicLink()) layout.set(dir, formatStamp(stat));
-        }
-      }
-      const trees = new Map<string, string[]>([assemblies, ...runtime].map((dir) => [dir, treeFiles(dir, layout)]));
-      const files = [...launchers, ...[...trees.entries()].flatMap(([dir, entries]) => entries.map((f) => path.join(dir, f)))];
-      const stamps = new Map<string, string>();
-      try {
-        for (const file of files) stamps.set(file, formatStamp(fs.statSync(file, { bigint: true })));
-        return { launchers, assemblies, runtime, trees, files, stamps, at: JSON.stringify([...layout, ...stamps]),
-          unchanged: () => onPath("dafny") === launcher && sameFiles(stamps, layout) };
-      } catch (e) {
-        return { at: (e as Error).message };
-      }
-    } catch {
-      return { at: "" };
-    }
-  };
   const scope = checking.getStore();
-  return scope ? (scope.installation ??= now()) : now();
+  return scope ? (scope.installation ??= readDafnyInstallation()) : readDafnyInstallation();
 }
 /** Run a check, which reads Dafny's installation once: its final certification checks that installation even after a wholly warm run. */
 export const steady = <T>(run: () => Promise<T>) => {
-  const check: Check = { programs: new Map(), evaluators: new Map(), pending: new Map(), pendingDafny: new Map(), verify: new Set(), touched: new Set(), bytes: 0, dafnyBytes: 0, lastPublished: -Infinity };
+  const check: Check = { programs: new Map(), evaluators: new Map(), cacheDirs: new Map(), pending: new Map(), pendingDafny: new Map(), verify: new Set(), isolatedVerified: new Set(), touched: new Set(), bytes: 0, dafnyBytes: 0, lastPublished: -Infinity };
   return checking.run(check, async () => {
     try {
       const result = await run();
@@ -239,6 +138,14 @@ export const steady = <T>(run: () => Promise<T>) => {
     }
   });
 };
+
+export async function withStableInstallation<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let retries = 0; ; retries++) {
+    try { return await steady(attempt); } catch (error) {
+      if (!(error instanceof InstallationChanged) || retries === 2) throw error;
+    }
+  }
+}
 
 function perCheck<T>(read: () => Promise<T>): () => Promise<T> {
   const known = new WeakMap<Check, Promise<T>>();
@@ -256,7 +163,7 @@ const packageName = (name: string) => /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z
 const NODE_FLAGS = ["NODE_OPTIONS", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN"] as const;
 const nodeFlags = () => JSON.stringify(NODE_FLAGS.map((name) => process.env[name] ?? ""));
 type Isolated = { entry: string; script: string };
-type Program = { exe: string; unchanged: () => boolean } & ({ id: string; isolated: Isolated } | { id: undefined; isolated?: never });
+type Program = { exe: string; unchanged: () => boolean; verifyIsolated?: () => boolean } & ({ id: string; isolated: Isolated } | { id: undefined; isolated?: never });
 const latest = new Map<string, Program>();
 
 function virtualStore(dir: string): string | undefined {
@@ -281,7 +188,7 @@ function shimNode(exe: string, text: string, observe: (file: string) => boolean)
   const executable = (file: string) => {
     if (!observe(file)) return false;
     if (windows) return true;
-    try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; }
+    try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
   };
   const adjacent = path.join(path.dirname(exe), windows ? "node.exe" : "node");
   let chosen = executable(adjacent) ? adjacent : undefined;
@@ -379,33 +286,27 @@ function launcherInputs(exe: string, packageDir: string, exists: (file: string) 
   return { digest: sha(...lines), entry };
 }
 
-type Stamps = Iterable<readonly [string, string]>;
-const fileStamp = (file: string, follow = true) => {
-  try {
-    const stat = (follow ? fs.statSync : fs.lstatSync)(file, { bigint: true, throwIfNoEntry: false });
-    return stat ? formatStamp(stat) : "";
-  } catch {
-    return "";
-  }
-};
-const sameFiles = (files: Stamps, links: Stamps) => {
-  for (const [file, expected] of files) if (fileStamp(file, true) !== expected) return false;
-  for (const [file, expected] of links) if (fileStamp(file, false) !== expected) return false;
-  return true;
-};
 const isStamps = (value: unknown): value is [string, string][] => Array.isArray(value) && value.every((entry) =>
   Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string");
 
-function readProgram(index: string, key: string): { id: string; isolated: Isolated; unchanged: () => boolean } | undefined {
+function readProgram(index: string, key: string): { id: string; isolated: Isolated; unchangedSource: () => boolean; unchangedIsolated: () => boolean } | undefined {
   try {
     const data: unknown = JSON.parse(zstdDecompressSync(fs.readFileSync(index)).toString("utf8"));
     if (!Array.isArray(data)) return undefined;
-    const [saved, id, files, links, isolated] = data;
-    if (saved !== key || typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) || !isStamps(files) || !files.length || !isStamps(links)) return undefined;
+    const [saved, id, sourceFiles, sourceLinks, isolated, isolatedFiles, isolatedLinks] = data;
+    if (saved !== key || typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) || !isStamps(sourceFiles) || !sourceFiles.length || !isStamps(sourceLinks)) return undefined;
+    if (!isStamps(isolatedFiles) || !isStamps(isolatedLinks)) return undefined;
+    const programsRoot = path.join(path.dirname(LASTING), "programs") + path.sep;
     if (typeof isolated !== "object" || !isolated || typeof isolated.entry !== "string" || typeof isolated.script !== "string"
-      || ![isolated.entry, isolated.script].every((file) => file.startsWith(path.join(path.dirname(LASTING), "programs") + path.sep) && files.some(([observed]) => observed === file))) return undefined;
-    const unchanged = () => sameFiles(files, links);
-    if (unchanged()) return { id, isolated: { entry: isolated.entry, script: isolated.script }, unchanged };
+      || ![isolated.entry, isolated.script].every((file) => file.startsWith(programsRoot) && isolatedFiles.some(([observed]) => observed === file))) return undefined;
+    const parsedSourceFiles = parseStamps(sourceFiles);
+    const parsedSourceLinks = parseStamps(sourceLinks);
+    const unchangedSource = () => sameParsed(parsedSourceFiles, true) && sameParsed(parsedSourceLinks, false);
+    if (!unchangedSource() || !fs.existsSync(isolated.entry) || !fs.existsSync(isolated.script)) return undefined;
+    let parsedIsolatedFiles: ParsedStamp[] | undefined;
+    let parsedIsolatedLinks: ParsedStamp[] | undefined;
+    const unchangedIsolated = () => sameParsed(parsedIsolatedFiles ??= parseStamps(isolatedFiles), true) && sameParsed(parsedIsolatedLinks ??= parseStamps(isolatedLinks), false);
+    return { id, isolated: { entry: isolated.entry, script: isolated.script }, unchangedSource, unchangedIsolated };
   } catch {
     return undefined;
   }
@@ -573,6 +474,7 @@ export const installedPackages = (exe: string, name: string) => packageGraph(exe
 
 const MAX_LATEST_PROGRAMS = 8;
 const MAX_CACHED_VIEWS = 8;
+const MAX_CACHED_INSTALLATIONS = 24;
 let prunedViews = false;
 
 function resolvedNodeForShim(exe: string): string {
@@ -632,6 +534,7 @@ function prunePrograms(programsDir: string, keepViews: ReadonlySet<string>, cach
 }
 
 let programSource: string | undefined;
+const programMeta = new WeakMap<Program, { index: string; latestKey: string; unchangedSource: () => boolean }>();
 export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES): Program | undefined {
   const scope = checking.getStore();
   const key = `${tool}\0${path.resolve(root)}`;
@@ -648,12 +551,12 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
     const commandPath = process.env.PATH;
     const resolvedNode = resolvedNodeForShim(exe);
     const nodeOptions = nodeFlags();
-    const indexKey = sha(programSource ??= code(closure("cache")), import.meta.dirname, path.resolve(exe), searchPath ?? "", resolvedNode, nodeOptions ?? "", process.execPath, process.version, process.platform, process.arch);
+    const indexKey = sha("install-v2", programSource ??= code([`cache${ext}`, `installed${ext}`, `run${ext}`]), import.meta.dirname, path.resolve(exe), searchPath ?? "", resolvedNode, nodeOptions ?? "", process.execPath, process.version, process.platform, process.arch);
     const name = `installed-${indexKey.slice(0, 24)}.json.zst`;
     const cacheDir = path.dirname(LASTING);
     const directory = path.join(cacheDir, "installations");
     const index = path.join(directory, name);
-    let installed: { id: string; isolated: Isolated; unchanged: () => boolean } | undefined = unsure || previous ? undefined : readProgram(index, indexKey);
+    let installed: { id: string; isolated: Isolated; unchangedSource: () => boolean; unchangedIsolated: () => boolean } | undefined = isUnsure() || previous ? undefined : readProgram(index, indexKey);
     const rememberLatest = (entry: Program) => {
       if (!latest.has(latestKey) && latest.size >= MAX_LATEST_PROGRAMS) latest.delete(latest.keys().next().value!);
       latest.delete(latestKey);
@@ -669,7 +572,7 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
       if (prunedViews) return;
       prunedViews = true;
       try {
-        pruneCache(directory, new Set([name]), (file) => /^installed-[a-f0-9]{24}\.json\.zst$/.test(file));
+        pruneCache(directory, new Set([name]), (file) => /^installed-[a-f0-9]{24}\.json\.zst$/.test(file), MAX_CACHED_INSTALLATIONS);
         prunePrograms(path.join(cacheDir, "programs", "1"), keepViews, cacheDir);
       } catch { /* optional cache cleanup */ }
     };
@@ -680,30 +583,88 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
         const launcher = launcherInputs(exe, main, observeLocation);
         if (launcher) {
           const expected = graph.map(({ dir }) => contents(dir));
+          const sourceFilesSnapshot: [string, string][] = [...files];
+          const sourceLinksSnapshot: [string, string][] = [...links];
+          const sourceFileKeys = new Set(sourceFilesSnapshot.map(([f]) => f));
+          const sourceLinkKeys = new Set(sourceLinksSnapshot.map(([f]) => f));
           const id = sha(launcher.digest, JSON.stringify([roots, graph.map(({ version, dependencies }, index) => [version, expected[index], dependencies])]), `node@${process.versions.node}:${process.platform}:${process.arch}`);
           const isolated = isolate(id, launcher.entry, expected);
-          installed = { id, isolated, unchanged };
-          if (!unsure) {
+          const isolatedFiles = [...files].filter(([f]) => !sourceFileKeys.has(f));
+          const isolatedLinks = [...links].filter(([f]) => !sourceLinkKeys.has(f));
+          const parsedSourceFiles = parseStamps(sourceFilesSnapshot);
+          const parsedSourceLinks = parseStamps(sourceLinksSnapshot);
+          const parsedIsolatedFiles = parseStamps(isolatedFiles);
+          const parsedIsolatedLinks = parseStamps(isolatedLinks);
+          installed = {
+            id,
+            isolated,
+            unchangedSource: () => sameParsed(parsedSourceFiles, true) && sameParsed(parsedSourceLinks, false),
+            unchangedIsolated: () => sameParsed(parsedIsolatedFiles, true) && sameParsed(parsedIsolatedLinks, false),
+          };
+          if (!isUnsure()) {
             try {
-              writeWhole(index, zstdCompressSync(JSON.stringify([indexKey, id, [...files], [...links], isolated])));
-              prunedViews = false;
+              writeWhole(index, zstdCompressSync(JSON.stringify([indexKey, id, sourceFilesSnapshot, sourceLinksSnapshot, isolated, isolatedFiles, isolatedLinks])));
               cleanup(isolated);
             } catch { /* optional cache */ }
           }
         }
       } catch (error) { if (error instanceof InstallationChanged) throw error; }
-      const stable = () => process.env.NODE_PATH === searchPath && nodeFlags() === nodeOptions
-        && (installed ? resolvedNodeForShim(exe) === resolvedNode : process.env.PATH === commandPath) && unchanged();
-      previous = rememberLatest(installed ? { exe, ...installed, unchanged: stable } : { exe, id: undefined, unchanged: stable });
+      if (installed) {
+        let isolatedChecked = false;
+        const { unchangedSource, unchangedIsolated } = installed;
+        const stable = () => process.env.NODE_PATH === searchPath && nodeFlags() === nodeOptions && resolvedNodeForShim(exe) === resolvedNode
+          && unchangedSource() && (!isolatedChecked || unchangedIsolated());
+        const verifyIsolated = () => { isolatedChecked = true; return unchangedIsolated(); };
+        previous = rememberLatest({ exe, id: installed.id, isolated: installed.isolated, unchanged: stable, verifyIsolated });
+        programMeta.set(previous, { index, latestKey, unchangedSource });
+      } else {
+        const stable = () => process.env.NODE_PATH === searchPath && nodeFlags() === nodeOptions && process.env.PATH === commandPath && unchanged();
+        previous = rememberLatest({ exe, id: undefined, unchanged: stable });
+      }
     } else {
       cleanup(installed.isolated);
-      const stable = installed.unchanged;
-      previous = rememberLatest({ exe, ...installed, unchanged: () => process.env.NODE_PATH === searchPath && resolvedNodeForShim(exe) === resolvedNode && nodeFlags() === nodeOptions && stable() });
+      let isolatedChecked = false;
+      const { unchangedSource, unchangedIsolated } = installed;
+      const verifyIsolated = () => { isolatedChecked = true; return unchangedIsolated(); };
+      previous = rememberLatest({
+        exe,
+        id: installed.id,
+        isolated: installed.isolated,
+        unchanged: () => process.env.NODE_PATH === searchPath && resolvedNodeForShim(exe) === resolvedNode && nodeFlags() === nodeOptions
+          && unchangedSource() && (!isolatedChecked || unchangedIsolated()),
+        verifyIsolated,
+      });
+      programMeta.set(previous, { index, latestKey, unchangedSource });
     }
   }
   const program: Program = { ...previous, unchanged: () => findBin(tool, root) === exe && previous.unchanged() };
+  const meta = programMeta.get(previous);
+  if (meta) programMeta.set(program, meta);
   scope?.programs.set(key, program);
   return program;
+}
+
+export function verifyIsolatedProgram(program: Program): boolean {
+  if (!program.verifyIsolated) return true;
+  const check = checking.getStore();
+  if (check?.isolatedVerified.has(program)) return true;
+  if (!program.verifyIsolated()) return false;
+  check?.isolatedVerified.add(program);
+  return true;
+}
+
+export function recoverIsolatedProgram(root: string, tool: keyof typeof TOOL_PACKAGES, current: Program): Program | undefined {
+  const meta = programMeta.get(current);
+  if (!meta || findBin(tool, root) !== current.exe || !meta.unchangedSource()) {
+    stableInstallation(false);
+    throw new InstallationChanged();
+  }
+  fs.rmSync(meta.index, { force: true });
+  latest.delete(meta.latestKey);
+  const scope = checking.getStore();
+  scope?.programs.delete(`${tool}\0${path.resolve(root)}`);
+  scope?.isolatedVerified.delete(current);
+  return installedProgram(root, tool);
 }
 
 export function evaluatorForCheck(root: string): Evaluator | undefined {
@@ -736,109 +697,62 @@ function perDafny<T>(read: (inst: DafnyInstall | undefined) => Promise<T>, kept:
   };
 }
 
-async function readDafnyVersion(inst: DafnyInstall | undefined): Promise<{ version?: string; problem?: string }> {
-  try {
-    const installed = inst && lasting(`dafny --version ${inst.files[0]}`, inst.files, inst.files.map((f) => inst.stamps.get(f)!).join(" "));
-    if (installed?.value) return dafnySaid(installed.value);
-    const r = await exec(inst?.launchers[0] ?? "dafny", ["--version"], process.cwd());
-    const version = r.status === 0 ? r.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
-    if (version && !r.stopped) installed?.keep(version);
-    return dafnySaid(version, r.stopped, `${r.stdout}${r.stderr}`);
-  } catch (e) {
-    return { problem: `Dafny could not be run (${(e as Error).message}): ${NEEDS_DAFNY}` };
-  }
-}
-
 /** The version of Dafny on the PATH, or why it could not be read: asked of Dafny only when its installation changed. */
 export const dafnyVersion = perDafny(readDafnyVersion, (r) => !r.problem);
 
-/** The verifier's launchers, managed assemblies, and any separately installed .NET host, by their bytes. */
-export const dafnyIdentity = perDafny(async (inst) => {
-  const { launchers, assemblies, runtime } = inst ?? dafnyInstallation();
-  return {
-    version: (await readDafnyVersion(inst)).version,
-    launchers: launchers.map((file) => executableDigest(file, inst?.stamps.get(file))),
-    assemblies: treeDigest(assemblies, inst?.trees.get(assemblies), inst?.stamps),
-    runtime: runtime.map((dir) => [path.basename(dir), treeDigest(dir, inst?.trees.get(dir), inst?.stamps)]),
-  };
-});
+/** The verifier's version, launchers, managed assemblies, and any separately installed .NET host, by their bytes; read again while its version could not be. */
+export const dafnyIdentity = perDafny(readDafnyIdentity, (identity) => identity.version !== undefined);
 
-/** Dafny, told apart by its installation and the solver it is given. */
+class VersionUnsaid extends Error {}
+/**
+ * Dafny, told apart by its installation and the solver it is given. A Dafny that could not say its version, as a busy
+ * machine can make it, has no identity in this check, rather than another one that names no version.
+ */
 export const verifierIdentity = perCheck(async () => {
   const [dafny, z3] = await Promise.all([dafnyIdentity(), solver()]);
+  if (dafny.version === undefined) throw new VersionUnsaid(`Dafny did not say its version; check again. ${NEEDS_DAFNY}`);
   return JSON.stringify({ dafny, z3: `${z3.version}:${executableDigest(z3.path)}`, platform: `${process.platform}:${process.arch}` });
 });
 export function dafnyLauncher() {
   const now = installation();
-  return now.files ? now.launchers[0] : "dafny";
+  return now.files ? now.launchers[0] : (findDafny() ?? "dafny");
 }
 
-class SolverUnavailable extends Error {}
-
-/**
- * The solver selected by Dafny's installation, pinned for every proof and recorded in its cache key; selected again once
- * per check from the bundled candidates and Z3 on the PATH. A candidate's version is asked of it only once it changed.
- */
-function solverCandidates(): string[] {
-  const dafny = onPath("dafny");
-  const z3 = onPath("z3");
-  const candidates: string[] = [];
-  if (dafny) {
-    const real = fs.realpathSync(dafny);
-    for (const dir of [path.dirname(real), path.join(path.dirname(real), "..", "libexec")]) {
-      const bundled = path.join(dir, "z3", "bin");
-      if (!fs.existsSync(bundled)) continue;
-      const preferred = (name: string) => name.includes("4.12.1") ? 0 : name.includes("4.8.5") ? 1 : 2;
-      candidates.push(...fs.readdirSync(bundled).filter((name) => /^z3(-\d+(\.\d+)*)?(\.exe)?$/.test(name))
-        .sort((a, b) => preferred(a) - preferred(b) || a.localeCompare(b)).map((name) => path.join(bundled, name)));
-    }
-  }
-  if (z3) candidates.push(z3);
-  return candidates;
-}
-const solverStamp = (candidates: string[]) => JSON.stringify(candidates.map((file) => [file, fileStamp(file), fileStamp(file, false)]));
-
-export const solver = perCheck(async () => {
-  const candidates = solverCandidates();
+export const solver = perCheck(() => resolveSolver((at) => {
   const check = checking.getStore();
-  if (check) check.solverAt = solverStamp(candidates);
-  for (const candidate of candidates) {
-    try {
-      const real = fs.realpathSync(candidate);
-      const { value, keep } = lasting(`z3 --version ${candidate}`, [candidate, real]);
-      if (value) return { path: real, version: value };
-      const result = await exec(candidate, ["--version"], path.dirname(candidate));
-      const version = result.status === 0 && !result.stopped && result.stdout.match(/Z3 version (\d+\.\d+\.\d+)/)?.[1];
-      if (version) return { path: real, version: keep(version) };
-    } catch { /* try the next solver supplied by this installation */ }
-  }
-  throw new SolverUnavailable("the proof stage needs the Z3 solver bundled with Dafny or on the PATH");
-});
-/** The native toolchain that a Turbo task's inputs cannot read from the repository. */
-export async function toolchainFingerprint() {
-  const z3 = await solver().catch((error: unknown) => {
-    if (error instanceof SolverUnavailable) return null;
-    throw error;
-  });
-  const { findBinary } = await import("vibelang/binary");
-  const compiler = findBinary();
-  for (const executable of [process.execPath, compiler]) fs.accessSync(executable, fs.constants.X_OK);
-  if (z3) fs.accessSync(z3.path, fs.constants.X_OK);
-  return {
-    platform: process.platform, arch: process.arch,
-    node: { version: process.versions.node, digest: executableDigest(process.execPath) },
-    dafny: onPath("dafny") ? await dafnyIdentity() : null,
-    z3: z3 && { version: z3.version, digest: executableDigest(z3.path) },
-    vibelang: { version: packageVersion("vibelang"), digest: executableDigest(compiler) },
-    packages: ["@informalsystems/quint", "lemmascript", "vibelang-runtime", "vibelang-vite", "typescript", "vitest", "effect", "@effect/platform-node", "@effect/vitest"].map(packageVersion),
-  };
-}
+  if (check) check.solverAt = at;
+}));
 
 const ext = path.extname(import.meta.filename);
 /** A tool's imports of other tools that run with it, as it starts or once it asks for them: `import type` and `export type` load nothing. */
 const IMPORT = /(?:^(?:import\s+(?!type\b)(?:[^;"]*?\bfrom\s+)?|export\s+(?!type\b)[^;"]*?\bfrom\s+)|\bimport\(\s*)"(\.\.?\/[^"$]+)"/gm;
 /** The tools' directories: their commands, the generator, and what a project's tests, stories and design tokens load of them. */
 const TOOL_DIRS = ["", "gen", "testing", "stories", "design"];
+/**
+ * The declarations of run.ts that only find, schedule, watch and stop programs: a run stopped is never kept, and the
+ * program a run used is in its key (action.ts), so none of them changes what a kept run holds. Any other declaration,
+ * a new one included, is part of the code that decides it (`answeringCode`).
+ */
+const SCHEDULING = new Set(["TOOL_TIMEOUT", "WATCH", "ACCOUNTING_TIMEOUT", "onPath", "cachedDafnyDir", "findDafny", "writeWhole", "tryLock", "findBin", "bin",
+  "seconds", "psArgs", "processTable", "processes", "readCounters", "startedBy", "darwinCpu", "linuxTicksPerSecond", "cpuCounters", "CpuReading",
+  "toolCpuSeconds", "CpuRetry", "CpuWatcher", "watched", "watchTimer", "polling", "watchCpu", "signal", "ending", "endAll", "endsWithTheCheck",
+  "startAttached", "Priority", "SLOTS", "busy", "waiting", "abortedTables", "waitForSlot", "releaseSlot", "inSlot", "startGroup", "NEEDS_DAFNY", "run",
+  "KEPT_IDLE", "IDLE_GRACE", "trimming", "trimIdle"]);
+const DECLARES = new Set(["export", "declare", "async", "function", "const", "let", "var", "class", "interface", "type", "enum", "import"]);
+/** A script's code, named as `loadTools` names it, without the top-level declarations `left` names. */
+function codeWithout(text: string, left: ReadonlySet<string>) {
+  const tokens = tokenize(text);
+  if (!tokens) return sha(text);
+  let kept = true;
+  return sha(...tokens.flatMap((t, i) => {
+    if (!t.depth && (t.fresh || !i) && DECLARES.has(t.text)) kept = !left.has(tokens.slice(i).find((next) => !DECLARES.has(next.text))?.text ?? "");
+    return kept ? [`${t.fresh ? "\n" : ""}${t.text}`] : [];
+  }));
+}
+/** The code that decides what a kept run of a tool holds, as `ANSWERS` versions it (action.ts): all of action.ts and run.ts but `SCHEDULING`. */
+export const answeringCode = () => sha(...([[`action${ext}`, new Set<string>()], [`run${ext}`, SCHEDULING]] as const)
+  .map(([f, left]) => codeWithout(fs.readFileSync(path.join(import.meta.dirname, f), "utf8"), left)));
+
 /**
  * The tools' own scripts, as source or as built: `TOOL_DIRS`, never the projects below them (examples, Studio, the
  * tools' own tests), whose checks rewrite their gen/ while this one reads, and every script they import. Read once, as
@@ -849,10 +763,13 @@ const TOOL_DIRS = ["", "gen", "testing", "stories", "design"];
  */
 function loadTools() {
   const tools = new Map<string, { code: string; imports: string[] }>();
+  let unsure = false;
   const load = (f: string) => {
     if (tools.has(f)) return;
     const file = path.join(import.meta.dirname, f);
-    const { value, keep } = lasting(`tool-meta ${file}`, [file]);
+    const stat = fs.statSync(file, { bigint: true });
+    if (Number(stat.ctimeNs) / 1e6 >= performance.timeOrigin) unsure = true;
+    const { value, keep } = lasting(`tool-meta ${file}`, [file], formatStamp(stat));
     if (value !== undefined) {
       try {
         const parsed: unknown = JSON.parse(value);
@@ -871,21 +788,57 @@ function loadTools() {
     tools.set(f, { code: codeHash, imports });
     imports.forEach(load);
   };
-  TOOL_DIRS.flatMap((dir) => fs.readdirSync(path.join(import.meta.dirname, dir)).map((f) => path.join(dir, f)))
-    .filter((f) => f.endsWith(ext) && f !== `selftest${ext}` && f !== `remote-cache${ext}`).sort().forEach(load);
-  /**
-   * Whether a tool, or the set of them, changed between the start of this process and the reading above: then the code it
-   * runs may not be the code its keys name, and it remembers nothing. The change time, which a copy or an archive cannot
-   * set back, never the modification time.
-   */
-  const unsure = [...TOOL_DIRS, ...tools.keys()].some((f) => fs.statSync(path.join(import.meta.dirname, f)).ctimeMs >= performance.timeOrigin);
+  for (const dir of TOOL_DIRS) {
+    const full = path.join(import.meta.dirname, dir);
+    if (fs.statSync(full).ctimeMs >= performance.timeOrigin) unsure = true;
+    for (const f of fs.readdirSync(full).map((name) => path.join(dir, name))
+      .filter((name) => name.endsWith(ext) && name !== `selftest${ext}` && name !== `remote-cache${ext}`).sort()) load(f);
+  }
   return { tools, unsure };
 }
 const { tools, unsure } = loadTools();
+const isUnsure = () => unsure;
 /** The code of these scripts, by their names and tokens. */
 const code = (files: string[]) => sha(...files.sort().map((f) => `${f}\0${tools.get(f)?.code}`)).slice(0, 12);
 /** Every tool's script, where it is: a page that runs one of them may run any (explore.ts, `pageInputs`). */
 export const toolScripts = () => [...tools.keys()].map((f) => path.join(import.meta.dirname, f));
+/**
+ * The same tools in their other build, which a page may reach instead of the copy that runs: the package's bin and
+ * exports run the built one while a checkout runs the source. Its scripts are the tools, not page code, and are never
+ * followed. The build may be stale or hold other code, in Vibestack's own package (`src/` and `dist/`) as in a project
+ * that vendors the tools (`vibestack/`, built into its own `dist/`), so a page that reaches it reads all of it: `digest`
+ * gives its bytes, or undefined for a build that is gone or holds anything but files and directories.
+ */
+export function otherToolBuild(): { scripts: Set<string>; digest: () => string | undefined } | undefined {
+  const root = path.dirname(import.meta.dirname);
+  const layer = path.basename(import.meta.dirname);
+  if (layer !== "src" && layer !== "dist" && layer !== "vibestack") return undefined;
+  try {
+    if (JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).name !== "vibestack") return undefined;
+  } catch {
+    return undefined;
+  }
+  const isDirectory = (dir: string) => !!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory();
+  const source = layer === "dist" ? ["src", "vibestack"].find((dir) => isDirectory(path.join(root, dir))) : layer;
+  if (!source) return undefined;
+  const dir = path.join(root, layer === "dist" ? source : "dist");
+  if (!isDirectory(dir)) return undefined;
+  const extension = layer === "dist" ? ".ts" : ".js";
+  const scripts = new Set([...tools.keys()].map((file) => fs.realpathSync(dir) + path.sep + file.slice(0, -ext.length) + extension));
+  const digest = () => {
+    if (!isDirectory(dir)) return undefined;
+    const entries = fs.readdirSync(dir, { recursive: true, withFileTypes: true });
+    if (entries.some((entry) => !entry.isDirectory() && !entry.isFile())) return undefined;
+    const hash = createHash("sha256");
+    for (const file of entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort()) {
+      const bytes = fs.readFileSync(file);
+      hash.update(`${path.relative(dir, file).split(path.sep).join("/")}\0${bytes.length}\0`).update(bytes);
+    }
+    return hash.digest("hex");
+  };
+  return { scripts, digest };
+}
+
 /** The code of every tool, which such a page reads. */
 export const toolsCode = () => code([...tools.keys()]);
 /** The scripts that run when these do. */
@@ -908,15 +861,17 @@ type Stage = (typeof STAGES)[number];
  * an exploration may run any of these tools, as Studio's do, proofs included, so they depend on the verifier, or on
  * there being none; tests and a driver's run on all the tools' code too, and an exploration on the code that explores:
  * a page that runs the tools has their code in what it reads (explore.ts, `pageInputs`).
- * An action depends only on the code that runs a tool and keeps what it said: its key names the tool and all the tool reads.
+ * An action depends on none of the tools' code: its key names the tool, all the tool reads and the version of what a
+ * kept run holds (action.ts, `ANSWERS`).
  * The versions and the verifier are read for each key, so a process that outlives a reinstall, as `watch` does, keys by
  * what is installed now.
  */
-const toolchains = new Map<string, Promise<string>>();
-async function toolchainId(root: string, stage: Stage): Promise<string | undefined> {
+const toolchains = new Map<string, Promise<Key | undefined>>();
+async function toolchainId(root: string, stage: Stage): Promise<Key | undefined> {
   const everything = stage === "tests" || stage === "traces" || stage === "explore";
   const proofVerifier = stage === "prove" ? await verifierIdentity() : "";
   const versions = (stage === "action" || stage === "prove" || stage === "simulate" ? []
+    : stage === "types" ? ["typescript", "vibelang"]
     : ["@informalsystems/quint", "typescript", "vibelang", ...everything ? ["lemmascript"] : []]).map(packageVersion);
   for (const tool of ["quint", "lsc"] as const) {
     if (!everything && !(tool === "quint" ? stage === "simulate" : stage === "prove")) continue;
@@ -924,18 +879,20 @@ async function toolchainId(root: string, stage: Stage): Promise<string | undefin
     if (program && !program.id) return undefined;
     versions.push(program?.id ?? `no ${tool} launcher`);
   }
-  const verifier = everything ? await verifierIdentity().catch(() => "no verifier") : proofVerifier;
+  const verifier = everything ? await verifierIdentity().catch((error: unknown) => error instanceof VersionUnsaid ? undefined : "no verifier") : proofVerifier;
   const known = [stage, ...versions, verifier].join(" ");
   let id = toolchains.get(known);
   if (id) return id;
-  toolchains.set(known, (id = (async () => {
-    if (stage === "action") return `${stage} ${code([`action${ext}`, `run${ext}`])}`;
+  toolchains.set(known, (id = (async (): Promise<Key> => {
+    if (stage === "action") return {};
     const node = `node@${process.versions.node}:${process.platform}:${process.arch}`;
-    if (stage === "prove") return [stage, node, code(closure("prove")), ...versions, verifier].join(" ");
-    if (stage === "simulate") return [stage, ...versions, node, code(closure("simulate", "units"))].join(" ");
-    const [quint, typescript, vibelang, ...rest] = versions;
-    const { findBinary } = await import("vibelang/binary");
-    return [stage, quint, node, code(stage === "explore" ? closure("explore") : [...tools.keys()]), typescript, `${vibelang}:${executableDigest(findBinary())}`, ...rest, verifier].filter(Boolean).join(" ");
+    if (stage === "prove") return { node, code: code(closure("prove")), lsc: versions[0], verifier };
+    if (stage === "simulate") return { quint: versions[0], node, code: code(closure("simulate", "units")) };
+    const compiler = await findVibelangBinary();
+    const vibelang = compiler ? `${versions[stage === "types" ? 1 : 2]}:${executableDigest(compiler)}` : "no vibelang";
+    if (stage === "types") return { node, code: code(closure("run", "util")), typescript: versions[0], vibelang };
+    const [quint, typescript, , lemmascript, quintProgram, lscProgram] = versions;
+    return { quint, node, code: code(stage === "explore" ? closure("explore") : [...tools.keys()]), typescript, vibelang, lemmascript, "quint program": quintProgram, "lsc program": lscProgram, verifier };
   })()));
   // A failed probe is not remembered: the next check probes again.
   id.catch(() => toolchains.delete(known));
@@ -947,16 +904,33 @@ export interface Memory {
   root: string;
   fresh: boolean;
   used: Set<string>;
+  wrote?: boolean;
   actionSignal?: AbortSignal;
   actionProjection?: { version: string; encode: (value: unknown) => unknown };
   /** Actual receipt bytes, including writes pending installation certification. */
   captureReceipt?: (receipt: { name: string; bytes: Uint8Array }) => void;
 }
-/** An entry of `.spec-cache`: JSON, compressed, since a run of the simulator says megabytes. */
-interface Entry { name: string; file: string; reusable: boolean; evaluator?: Evaluator }
+/** What a key is made of, each part by its name. A part that cannot be known makes the entry one never reused. */
+export type Key = Record<string, string | undefined>;
+/** How an entry was keyed, as `cache why` reads it: what it is for, when it was written, and each part as it was, or a long part by its digest. */
+export interface Why { stage: Stage; subject: string; at: string; parts: Record<string, string> }
+/**
+ * An entry of `.spec-cache`, compressed, since a run of the simulator says megabytes: a line of JSON saying how it was
+ * keyed (`Why`), and the JSON of what it holds.
+ */
+interface Entry { name: string; file: string; reusable: boolean; evaluator?: Evaluator; why: Omit<Why, "at"> }
 const formats = [["zst", zstdDecompressSync], ["gz", gunzipSync]] as const;
 const primaryExtension = `.${formats[0][0]}`;
-const localCache = (root: string) => path.join(root, ".spec-cache");
+const localCache = (root: string) => {
+  const scope = checking.getStore();
+  if (!scope) return cacheDirectory(root);
+  let dir = scope.cacheDirs.get(root);
+  if (dir === undefined) {
+    dir = cacheDirectory(root);
+    scope.cacheDirs.set(root, dir);
+  }
+  return dir;
+};
 const formalCache = new AsyncLocalStorage<{ directory: string; used: Set<string> }>();
 const sharedCache = (name: string) => isActionEntry(name) ? formalCache.getStore() : undefined;
 const cacheFile = (root: string, name: string) => path.join(sharedCache(name)?.directory ?? localCache(root), name);
@@ -968,12 +942,27 @@ export async function withFormalCache<T>(directory: string, run: () => Promise<T
   return result;
 }
 
-export async function entry(root: string, stage: Stage, key: (string | undefined)[], evaluates = ["simulate", "tests", "traces", "explore"].includes(stage)): Promise<Entry> {
+const SHOWN_PART = 2048;
+const shownPart = (part: string | undefined) => part === undefined ? "(unknown)"
+  : part.length <= SHOWN_PART ? part : `sha256:${createHash("sha256").update(part).digest("hex").slice(0, 16)}/${part.length}`;
+
+/**
+ * The entry that remembers a result of `stage` for `subject`, under the tools that produce it and `key`. The subject
+ * names what the result is for across changes, a unit or a package, so that `cache why` can tell what changed between
+ * its entries; it is part of the key, which must still hold everything that decides the result.
+ */
+export async function entry(root: string, stage: Stage, subject: string, key: Key, evaluates = ["simulate", "tests", "traces", "explore"].includes(stage)): Promise<Entry> {
   const evaluator = evaluates ? evaluatorForCheck(root) : undefined;
-  const inputs = [await toolchainId(root, stage), ...evaluates ? [evaluator?.id] : [], ...key];
-  const reusable = inputs.every((input) => input !== undefined);
-  const name = `${stage}-${sha(...inputs.map((input) => input ?? "")).slice(0, 24)}.json${primaryExtension}`;
-  return { name, file: cacheFile(root, name), reusable, evaluator };
+  const toolchain = await toolchainId(root, stage);
+  const parts: Key = {
+    ...toolchain ? Object.fromEntries(Object.entries(toolchain).map(([name, part]) => [`toolchain.${name}`, part])) : { toolchain: undefined },
+    ...evaluates ? { evaluator: evaluator?.id } : {},
+    ...key,
+  };
+  const named = Object.entries(parts);
+  const reusable = named.every(([, part]) => part !== undefined);
+  const name = `${stage}-${sha(stage, subject, ...named.flatMap(([n, part]) => [n, part ?? ""])).slice(0, 24)}.json${primaryExtension}`;
+  return { name, file: cacheFile(root, name), reusable, evaluator, why: { stage, subject, parts: Object.fromEntries(named.map(([n, part]) => [n, shownPart(part)])) } };
 }
 const touchedByMemory = new WeakMap<Memory, Set<string>>();
 /** Entries are deleted when unused for a while (see collectGarbage), so a hit says the entry is in use. */
@@ -987,7 +976,10 @@ function use(memory: Memory, name: string) {
   if (check?.touched.has(file) || seen.has(file)) return;
   check?.touched.add(file);
   seen.add(file);
-  try { const now = new Date(); fs.utimesSync(file, now, now); } catch { /* still a hit */ }
+  try {
+    const now = new Date();
+    fs.utimesSync(file, now, now);
+  } catch { /* still a hit */ }
 }
 function projectedEntry(memory: Memory, at: Entry): Entry | undefined {
   if (!memory.actionProjection || !isActionEntry(at.name)) return undefined;
@@ -1021,7 +1013,10 @@ function readReceipt<T>(memory: Memory, { name, file }: Entry): T | undefined {
     }
     let value: T;
     try {
-      value = JSON.parse(decompress(bytes).toString("utf8")) as T;
+      const text = decompress(bytes).toString("utf8");
+      const held = text.indexOf("\n");
+      if (held < 0) throw new Error("an entry without its key");
+      value = JSON.parse(text.slice(held + 1)) as T;
     } catch {
       fs.rmSync(stored, { force: true });
       continue;
@@ -1039,17 +1034,29 @@ export function store(memory: Memory, raw: Entry, value: unknown, source?: { pro
   const projected = projectedEntry(memory, raw);
   if (!projected) memory.used.add(raw.name);
   const check = checking.getStore();
-  if (unsure || check?.changed || check?.closed || !reusable) return;
+  if (isUnsure() || check?.changed || check?.closed || !reusable) return;
   if (evaluator) {
     if (check) check.verify.add(evaluator);
     else if (!evaluator.unchanged()) return;
   }
   const action = source === "dafny" ? undefined : source;
-  if (action && !check && !action.program.unchanged()) return;
+  if (action) {
+    if (!check) {
+      if (!action.program.unchanged()) return;
+      if (!verifyIsolatedProgram(action.program)) return;
+    } else if (!check.isolatedVerified.has(action.program)) {
+      if (!verifyIsolatedProgram(action.program)) {
+        check.changed = true;
+        resetPending(check);
+        throw new InstallationChanged();
+      }
+    }
+  }
   const compact = projected && memory.actionProjection?.encode(value);
   const { name, file } = projected && compact !== undefined ? projected : raw;
-  const bytes = zstdCompressSync(JSON.stringify(compact === undefined ? value : compact));
+  const bytes = zstdCompressSync(`${JSON.stringify({ ...raw.why, at: new Date().toISOString() } satisfies Why)}\n${JSON.stringify(compact === undefined ? value : compact)}`);
   memory.used.add(name);
+  memory.wrote = true;
   sharedCache(name)?.used.add(name);
   if (check && (source === "dafny" || /^(?:prove|tests|traces|explore)-/.test(raw.name))) {
     check.dafnyBytes += bytes.length - (check.pendingDafny.get(file)?.length ?? 0);
@@ -1068,15 +1075,16 @@ export function store(memory: Memory, raw: Entry, value: unknown, source?: { pro
     check.bytes += bytes.length - (check.pending.get(file)?.length ?? 0);
     check.pending.set(file, bytes);
     if (!action || pendingLimit(check)
-      || performance.now() - Math.min(check.lastPublished, action.began) >= PUBLISH_INTERVAL_MS) publishChecked();
+      || performance.now() - check.lastPublished >= PUBLISH_INTERVAL_MS
+      || performance.now() - action.began >= PUBLISH_INTERVAL_MS) publishChecked();
   }
   memory.captureReceipt?.({ name, bytes });
 }
 
 /**
  * `produce()`, or what it returned the last time for the same key, if that was
- * worth keeping. This is what keeps a check proportional to what changed. The
- * cache is a convenience: `accept` never reads it. Every entry read or written is recorded as used, so that a
+ * worth keeping. This is what keeps a check, and an accept, proportional to what changed; only a nightly check
+ * reads none of it. Every entry read or written is recorded as used, so that a
  * full check keeps its results while pruning older branches and profiles. A result also names the entries its
  * producer used, the runs of tools beneath it, and a hit keeps those in use too: a change to these tools asks for the
  * result again, and finds the runs still there. Work delayed by a queue reads the same entry once more on admission.
@@ -1090,9 +1098,10 @@ export async function remembered<T>(memory: Memory, at: Entry | Promise<Entry>, 
     return known.result;
   }
   const compute = async () => {
-    const own: Memory = { ...memory, used: new Set() };
+    const own: Memory = { ...memory, used: new Set(), wrote: false };
     const result = await produce(own);
     for (const name of own.used) memory.used.add(name);
+    if (own.wrote) memory.wrote = true;
     if (keep(result)) store(memory, e, { result, used: [...own.used] });
     return result;
   };
@@ -1101,14 +1110,127 @@ export async function remembered<T>(memory: Memory, at: Entry | Promise<Entry>, 
 
 const ENTRY = new RegExp(`^(${STAGES.join("|")})-(?:.*-)?[a-f0-9]{24}\\.json\\.(?:${formats.map(([extension]) => extension).join("|")})$`);
 export const isActionEntry = (name: string) => name.startsWith("action-") && ENTRY.test(name);
-/** Keep recent branches and profiles for a month, within 256 MiB; never evict this check's entries. */
+
+/**
+ * The cache directory of a project, made if it is not there. A new one starts with the entries the repository's main
+ * worktree keeps for the same project, each cloned where the disk can (APFS, Btrfs, XFS) and copied elsewhere, as old
+ * as it was there: an entry is named by everything that decides it, and holds no path of the checkout that computed it
+ * (run.ts, `relativeTo`), so one computed there is the entry this checkout would compute. Only entries are taken, never
+ * a lock or a run's modules, and each whole or not at all.
+ */
+export function openCache(root: string, cache = cacheDirectory(root)): string {
+  if (fs.mkdirSync(cache, { recursive: true }) === undefined) return cache;
+  for (const from of mainWorktreeEntries(root, cache)) {
+    const partial = path.join(cache, `${path.basename(from)}.${process.pid}.seed`);
+    try {
+      fs.copyFileSync(from, partial, fs.constants.COPYFILE_FICLONE);
+      const { atime, mtime } = fs.statSync(from);
+      fs.utimesSync(partial, atime, mtime);
+      fs.renameSync(partial, path.join(cache, path.basename(from)));
+    } catch {
+      fs.rmSync(partial, { force: true });
+    }
+  }
+  return cache;
+}
+
+/** The entries the main worktree of the repository that holds `cache` keeps in the same cache, if that is another checkout's. */
+function mainWorktreeEntries(root: string, cache: string): string[] {
+  const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const [main, kind] = git("worktree", "list", "--porcelain").split("\n");
+    if (!main.startsWith("worktree ") || kind === "bare") return [];
+    const here = fs.realpathSync(cache);
+    const source = path.join(fs.realpathSync(main.slice("worktree ".length)), path.relative(fs.realpathSync(git("rev-parse", "--show-toplevel").trim()), here));
+    return source === here ? [] : fs.readdirSync(source).filter((name) => ENTRY.test(name)).map((name) => path.join(source, name));
+  } catch {
+    return [];
+  }
+}
+
+
+/** A part of a key that differs between two entries for one subject, by its path: a value inside a part that is JSON is told apart by its own path. */
+export interface Changed { part: string; before?: string; after?: string }
+/** An entry written for a subject that already had one: the result was produced again because these parts of its key changed. */
+export interface Miss { stage: Stage; subject: string; at: string; was: string; now: string; changed: Changed[] }
+
+function leaves(parts: Record<string, string>): Map<string, string> {
+  const found = new Map<string, string>();
+  const walk = (at: string, value: unknown) => {
+    if (value !== null && typeof value === "object") for (const [name, inner] of Object.entries(value)) walk(`${at}.${name}`, inner);
+    else found.set(at, typeof value === "string" ? value : JSON.stringify(value));
+  };
+  for (const [name, part] of Object.entries(parts)) {
+    let value: unknown = part;
+    if (/^[[{]/.test(part)) try { value = JSON.parse(part); } catch { /* a part that only looks like JSON is shown whole */ }
+    walk(name, value);
+  }
+  return found;
+}
+
+const isWhy = (value: unknown): value is Why => typeof value === "object" && value !== null
+  && "stage" in value && STAGES.some((stage) => stage === value.stage) && "subject" in value && typeof value.subject === "string"
+  && "at" in value && typeof value.at === "string" && "parts" in value && typeof value.parts === "object" && value.parts !== null
+  && Object.values(value.parts).every((part) => typeof part === "string");
+
+/** How each entry in the project's cache was keyed: its first line, or nothing for an entry that cannot be read. */
+function keyedEntries(root: string): { name: string; why: Why }[] {
+  const directory = cacheDirectory(root);
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory).filter((name) => ENTRY.test(name)).sort().flatMap((name) => {
+    const decompress = formats.find(([extension]) => name.endsWith(`.${extension}`))![1];
+    try {
+      const bytes = decompress(fs.readFileSync(path.join(directory, name)));
+      const why: unknown = JSON.parse(bytes.subarray(0, bytes.indexOf(10)).toString("utf8"));
+      return isWhy(why) ? [{ name, why }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * Why the cache missed: for each entry written for a subject that already had one, the parts of its key that differ
+ * from the nearest earlier entry for that subject, and how often each part differed. A subject whose spec changed shows
+ * its input; one whose tools or verifier changed shows that part, down to the value inside it.
+ */
+export function explainMisses(root: string): { entries: number; misses: Miss[]; parts: Record<string, number> } {
+  const keyed = keyedEntries(root);
+  const subjects = new Map<string, typeof keyed>();
+  for (const e of keyed) {
+    const subject = `${e.why.stage}\0${e.why.subject}`;
+    const group = subjects.get(subject);
+    if (group) group.push(e);
+    else subjects.set(subject, [e]);
+  }
+  const misses: Miss[] = [];
+  for (const group of subjects.values()) {
+    const ordered = group.map((e) => ({ ...e, leaves: leaves(e.why.parts) })).sort((a, b) => a.why.at.localeCompare(b.why.at) || a.name.localeCompare(b.name));
+    for (const [i, later] of ordered.entries()) {
+      if (!i) continue;
+      const nearest = ordered.slice(0, i).map((earlier) => ({ earlier, changed: [...new Set([...earlier.leaves.keys(), ...later.leaves.keys()])]
+        .filter((part) => earlier.leaves.get(part) !== later.leaves.get(part))
+        .map((part) => ({ part, before: earlier.leaves.get(part), after: later.leaves.get(part) })) }))
+        .reduce((best, next) => next.changed.length < best.changed.length ? next : best);
+      misses.push({ stage: later.why.stage, subject: later.why.subject, at: later.why.at, was: nearest.earlier.name, now: later.name, changed: nearest.changed });
+    }
+  }
+  const parts: Record<string, number> = {};
+  for (const { changed } of misses) for (const { part } of changed) parts[part] = (parts[part] ?? 0) + 1;
+  return { entries: keyed.length, misses: misses.sort((a, b) => a.at.localeCompare(b.at)), parts };
+}
+
+
+/** Keep recent branches and profiles for a month, within the larger of 256 MiB and three times what this check uses; never evict this check's entries. */
 export function collectGarbage(memory: Memory) {
   pruneCache(localCache(memory.root), memory.used);
 }
 
-function pruneCache(directory: string, inUse: ReadonlySet<string>, owns?: (name: string) => boolean) {
+function pruneCache(directory: string, inUse: ReadonlySet<string>, owns?: (name: string) => boolean, maxEntries?: number) {
   if (!fs.existsSync(directory)) return;
-  const expired = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const expired = now - 30 * 24 * 60 * 60 * 1000;
+  const recentGrace = now - 60 * 60 * 1000;
   const retained: { file: string; size: number; touched: number; used: boolean }[] = [];
   for (const name of fs.readdirSync(directory)) {
     if (name === "lock" || (owns && !owns(name))) continue;
@@ -1121,9 +1243,14 @@ function pruneCache(directory: string, inUse: ReadonlySet<string>, owns?: (name:
     else retained.push({ file, size: stat.size, touched: stat.mtimeMs, used });
   }
   let bytes = retained.reduce((total, entry) => total + entry.size, 0);
+  let count = retained.length;
+  const budget = Math.max(256 * 2 ** 20, 3 * retained.reduce((total, entry) => total + (entry.used ? entry.size : 0), 0));
   for (const entry of retained.filter((entry) => !entry.used).sort((a, b) => a.touched - b.touched || a.file.localeCompare(b.file))) {
-    if (bytes <= 256 * 2 ** 20) break;
+    const overBytes = bytes > budget;
+    const overCount = maxEntries !== undefined && count > maxEntries && entry.touched < recentGrace;
+    if (!overBytes && !overCount) break;
     fs.rmSync(entry.file, { force: true });
     bytes -= entry.size;
+    count--;
   }
 }

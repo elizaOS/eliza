@@ -16,6 +16,7 @@
 //   design-system eslint, eslint-plugin-better-tailwindcss, typescript-eslint  loaded by name in vibestack/design/test/design.test.ts
 //   plugin root duplicate exports          named and default entry points for the same factory
 //   network @mockoon/cli                   spawned in the VibeLang relay test
+//   entry vibestack/remote/box.ts          run over ssh and spawned by path by the remote client and tests, never imported
 import vibelang from "vibelang/knip"
 
 export default {
@@ -64,6 +65,7 @@ export default {
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
         "vibestack/remote-cache.ts",
+        "vibestack/remote/box.ts",
         "vibestack/chromium.ts",
         "vibestack/*/test/*.test.ts",
         "vibestack/testing/test/fixture/*/src/*.{schema,contract}.{ts,vibe}"
@@ -207,11 +209,17 @@ export default {
     "packages/plugin-assistant": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
+    "packages/plugin-browser-client": {
+      "entry": ["gen/browser__screen{,__address,__library,__reading,__share}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
     "packages/plugin-calendar-client": {
       "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-inbox-client": {
       "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-workflow-client": {
+      "entry": ["gen/workflow__screen{,__list,__runs,__approvals,__sheet,__builder,__generate,__automations,__clock}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-telegram-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]

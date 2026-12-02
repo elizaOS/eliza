@@ -1,0 +1,93 @@
+// spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/automations.md, "Story: See my automations"
+import { WorkflowResponseInvalid, type WorkflowRequest, workflowHttpError } from "../client/workflow-client.vibe"
+import { WorkflowsScreenHost } from "./host.vibe"
+
+module zone {
+  /** @throws {never} */
+  export function localTimeZone(): string {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+  }
+}
+import { localTimeZone } from zone
+export { localTimeZone }
+
+export function checkedWorkflowRequest(request: WorkflowRequest, current: boolean!!): WorkflowRequest {
+  return effect (path, body) => {
+    if (!(try current)) throw workflowHttpError(0, {})
+    const received = try request(path, body)
+    if (!(try current)) throw workflowHttpError(0, {})
+    return received
+  }
+}
+
+const Identifier = Schema.NonEmptyString
+
+const Once = { triggerType: Schema.Literal("once"), scheduledAtIso: Schema.NonEmptyString }
+const Recurring = { triggerType: Schema.Literal("cron"), cronExpression: Schema.NonEmptyString }
+const OnEvent = { triggerType: Schema.Literal("event"), eventKind: Schema.NonEmptyString }
+const PromptFields = {
+  id: Identifier,
+  displayName: Schema.String,
+  instructions: Schema.String,
+  enabled: Schema.Boolean,
+  revision: Schema.Int,
+  timezone: Schema.NonEmptyString,
+}
+export const PromptSchema = Schema.Union([
+  Schema.Struct({ ...PromptFields, ...Once }),
+  Schema.Struct({ ...PromptFields, ...Recurring }),
+  Schema.Struct({ ...PromptFields, ...OnEvent }),
+])
+export type Prompt = typeof PromptSchema.Type
+type TimingOf<Variant> = Variant extends Prompt ? Omit<Variant, keyof typeof PromptFields> : never
+export type PromptTiming = TimingOf<Prompt>
+
+export schema ScheduledTask {
+  readonly taskId: Identifier
+  readonly kind: string
+  readonly ownerVisible: boolean
+  readonly promptInstructions: string
+  readonly state: { readonly status: string; readonly firedAt?: string; readonly lastDecisionLog?: string }
+  readonly trigger: { readonly kind: "once" | "cron" | "manual"; readonly atIso?: string; readonly expression?: string; readonly tz?: string }
+}
+
+export schema PromptRun {
+  readonly startedAt: Schema.Int
+  readonly finishedAt: Schema.Int
+  readonly status: string
+  readonly error?: string
+}
+
+export effect function agentAsk<A>(request: HttpClientRequest.HttpClientRequest, decoder: Schema.Decoder<A>) {
+  const raw = try (try WorkflowsScreenHost).call(request)
+  return try mapError(Schema.decodeUnknownEffect(decoder)(raw), () => new WorkflowResponseInvalid({ message: `Unreadable reply from ${request.url}` }))
+}
+
+const AgentFailure = Schema.Struct({
+  lastCloudFailure: Schema.optionalKey(Schema.NullOr(Schema.Struct({ kind: Schema.String }))),
+})
+
+export effect function readAgentFailure() {
+  return map(agentAsk(HttpClientRequest.get("/api/status"), AgentFailure), ({ lastCloudFailure }) => lastCloudFailure?.kind) catch () => undefined
+}
+
+schema Triggers { readonly triggers: readonly PromptSchema[] }
+schema Tasks { readonly tasks: readonly ScheduledTask[] }
+schema TriggerRuns { readonly runs: readonly PromptRun[] }
+export schema TriggerReply { readonly trigger: PromptSchema }
+export schema TaskReply { readonly task: ScheduledTask }
+
+export effect function readPrompts() {
+  const { triggers } = try agentAsk(HttpClientRequest.get("/api/triggers"), Triggers)
+  return triggers
+}
+
+export effect function readSchedules() {
+  const { tasks } = try agentAsk(HttpClientRequest.get("/api/scheduled-tasks", { urlParams: { ownerVisibleOnly: "1" } }), Tasks)
+  return tasks.filter((task) => task.ownerVisible)
+}
+
+export effect function readPromptRuns(id: string) {
+  const { runs } = try agentAsk(HttpClientRequest.get(`/api/triggers/${encodeURIComponent(id)}/runs`), TriggerRuns)
+  return runs
+}

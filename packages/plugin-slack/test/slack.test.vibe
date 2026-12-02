@@ -313,6 +313,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.equal(fresh.revision, 1)
       assert.equal(await refused(agent.revise(fresh.id, tooLong)), "SLACK_DRAFT_TOO_LONG")
       assert.equal((await run(agent.revise(fresh.id, "shorter note"))).revision, 2)
+      await run(agent.decline(fresh.id))
       assert.equal((await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: tooLong }))?.data?.refusal, "too-long")
       assert.deepEqual(await host.connectors.get("T1")?.sendHandler?.(host.runtime, { source: "slack", channelId: "CGENERAL" }, { text: tooLong }), { kind: "not_delivered", code: "SLACK_MESSAGE_TOO_LONG", message: "Slack messages over 40,000 characters cannot be posted." })
       const overRoute = await call(routes, "POST", "/api/slack/accounts/T1/messages", { channel: "CGENERAL", text: tooLong })
@@ -424,10 +425,16 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await arrived(slack.post("UBOB", "DBOB", "still there?"))
       await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "waits while signed out" })
       assert.deepEqual([(await shown()).length, (await draftNotice()).length], [1, 1])
-      slack.failNext("conversations.history", ["token_expired", "token_revoked"])
-      assert.equal(await refused(agent.history("T1", "DBOB")), "token_revoked")
-      assert.deepEqual((await unread()).map((notice) => notice.groupKey), ["slack:T1:account"])
-      assert.deepEqual([(await run(agent.accounts())).accounts, host.notices.at(-1)?.data], [[], { accountId: "T1", code: "token_revoked" }])
+      const parked = slack.holdNextReplyOf("slack/events/read")
+      try {
+        await parked.started
+        slack.failNext("conversations.history", ["token_expired", "token_revoked"])
+        assert.equal(await refused(agent.history("T1", "DBOB")), "token_revoked")
+        assert.deepEqual((await unread()).map((notice) => notice.groupKey), ["slack:T1:account"])
+        assert.deepEqual([(await run(agent.accounts())).accounts, host.notices.at(-1)?.data], [[], { accountId: "T1", code: "token_revoked" }])
+      } finally {
+        parked.finish()
+      }
       await signIn()
 
       const unsent = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "never sent" }))?.values?.slackDraft)

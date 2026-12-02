@@ -30,7 +30,7 @@ const untyped = ["*.{js,ts}", "**/alchemy.run.ts", "**/deploy/**", "**/.storyboo
 const tsx = ["packages/ui/**/*.{ts,tsx}", "packages/cloud-worker/src/pages/**/*.{ts,tsx}", "apps/**/*.{ts,tsx}", "vibestack/studio/src/page/**/*.{ts,tsx}"]
 const design = "packages/design-system"
 const writing = 'AGENTS.md, "Writing code"'
-const citation = String.raw`spec\/\S+\.md, "[^"]+"`
+const citation = 'spec\\/\\S+\\.md, "(?:[^"\\\\]|\\\\["\\\\]|"(?=[^\\s"\';),`])[^"]*")+"'
 const suppressible = String.raw`(?!code\/|barrel\/|no-console\b)[\w@/-]+`
 const cited = new RegExp(String.raw`^\s*${citation}(?:; ${citation})*\s*$`)
 const suppression = new RegExp(String.raw`^ eslint-disable(?:-next-line|-line)? ${suppressible}(?:, ${suppressible})* -- \S`)
@@ -55,7 +55,12 @@ const guarded = (parser) => ({
 const within = (node) => Boolean(node) && (/Function/.test(node.type) || within(node.parent))
 const documented = (context, comment) => context.options[0]?.jsdoc && comment.type === "Block" && comment.value.startsWith("*") && !within(context.sourceCode.getNodeByRangeIndex(comment.range[0]))
 const left = { type: "object", additionalProperties: { type: "integer", minimum: 1 } }
-const excess = (context, found) => found.length > (context.options[0]?.left?.[relative(context.cwd, context.filename).split(sep).join("/")] ?? 0) && found.forEach((problem) => context.report(problem))
+const excess = (context, node, found, kind) => {
+  const rel = relative(context.cwd, context.filename).split(sep).join("/")
+  const allowed = context.options[0]?.left?.[rel] ?? 0
+  if (found.length > allowed) found.forEach((problem) => context.report(problem))
+  else if (allowed > 0 && found.length < allowed) context.report({ node, message: found.length ? `Stale ${kind} ratchet (${allowed}) for "${rel}": ${found.length} remain; lower it to ${found.length}.` : `Stale ${kind} ratchet (${allowed}) for "${rel}": 0 remain; remove it.` })
+}
 const toolDirective = (context, comment) => {
   if (comment.type !== "Block") return false
   if (/^\*\s*@public\s*$/.test(comment.value)) return true
@@ -67,9 +72,9 @@ const toolDirective = (context, comment) => {
 const comments = {
   meta: { type: "problem", schema: [{ type: "object", properties: { jsdoc: { type: "boolean" }, left }, additionalProperties: false }] },
   create: (context) => ({
-    Program: () => excess(context, context.sourceCode.getAllComments()
+    Program: (node) => excess(context, node, context.sourceCode.getAllComments()
       .filter((comment) => !directives[comment.type].some((directive) => directive.test(comment.value)) && !documented(context, comment) && !toolDirective(context, comment))
-      .map((comment) => ({ loc: comment.loc, message: `No code comments: only spec citations and tool directives (${writing}).` }))),
+      .map((comment) => ({ loc: comment.loc, message: `No code comments: only spec citations and tool directives (${writing}).` })), "commented"),
   }),
 }
 const uses = (names) => `:matches(Identifier[name=${names}]:not(ImportSpecifier[imported.name=${names}] > Identifier.local):not(ObjectExpression > Property[computed=false][shorthand=false] > Identifier.key), MemberExpression[computed=true] > Literal.property[value=${names}])`
@@ -81,7 +86,7 @@ const effects = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
     const found = []
-    return { ...Object.fromEntries(Object.entries(scheduling).map(([selector, message]) => [selector, (node) => found.push({ node, message })])), "Program:exit": () => excess(context, found) }
+    return { ...Object.fromEntries(Object.entries(scheduling).map(([selector, message]) => [selector, (node) => found.push({ node, message })])), "Program:exit": (node) => excess(context, node, found, "scheduled") }
   },
 }
 const consoleRule = builtinRules.get("no-console")
@@ -90,13 +95,12 @@ const countedConsole = {
   create: (context) => {
     const found = []
     const visitor = consoleRule.create(Object.create(context, { report: { value: (problem) => found.push(problem) } }))
-    return { ...visitor, "Program:exit": (node) => { visitor["Program:exit"]?.(node); excess(context, found) } }
+    return { ...visitor, "Program:exit": (node) => { visitor["Program:exit"]?.(node); excess(context, node, found, "logged") } }
   },
 }
 const code = { rules: { comments, effects, console: countedConsole } }
 const own = ["apps/**", "packages/**"]
 const commented = {
-  "packages/agent/src/client/device-execution.vibe": 1,
   "packages/agent/src/voice/capture.worklet.mjs": 1,
   "packages/cloud-worker/src/google-read.vibe": 1,
   "packages/cloud-worker/src/services/google/mail-read.vibe": 1,
@@ -113,15 +117,11 @@ const scheduled = {
   "packages/agent-host/test/http.test.vibe": 2,
   "packages/agent-host/test/schedule-triggers.test.vibe": 1,
   "packages/agent-host/test/scheduled-tasks.test.vibe": 1,
-  "packages/agent/test/support/audio-fake.ts": 2,
   "packages/agent-host/test/transport.test.vibe": 2,
-  "packages/agent/test/voice-playback.test.vibe": 1,
   "packages/agent/test/voice-recorded-transcription.test.vibe": 1,
   "packages/core/src/runtime/provider-execution.vibe": 1,
-  "packages/core/src/services/task.vibe": 6,
+  "packages/core/src/services/task.vibe": 4,
   "packages/core/src/utils/retry.vibe": 1,
-  "packages/os-bridges/src/bridges/voice.vibe": 1,
-  "packages/os-bridges/test/bridges/messages.test.vibe": 1,
 }
 const consoleCounts = { "packages/core/src/logger.vibe": 3 }
 
@@ -132,8 +132,8 @@ const coreUnused = { ...unused, ignoreRestSiblings: true }
 const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"].map((rule) => [`@typescript-eslint/${rule}`, "off"]))
 
 export default withWorkspaceBarrels(defineConfig(
-  // Generated or disposable, .claude/worktrees holds other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
-  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
+  // Generated or disposable, .claude/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
+  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
   { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,

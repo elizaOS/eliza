@@ -45,13 +45,13 @@
     },
     "spec/index.md": {
       "@document": [
-        "9153c98da278"
+        "f80c1da481fc"
       ],
       "## Domain": [
         "e3b0c44298fc"
       ],
       "Domain / A session": [
-        "72fc2b7212f2",
+        "fbbf4cb0541e",
         "efe70fc1828a"
       ],
       "Domain / A new session has nothing to do": [
@@ -133,7 +133,7 @@
         "4c46885f2276"
       ],
       "Story: Check / A change to the specs on disk is checked when no job runs and nothing is unpublished": [
-        "8deb2090e3da",
+        "700cdd5aadf0",
         "a910b026bac1",
         "4c46885f2276"
       ],
@@ -163,7 +163,7 @@
         "4c46885f2276"
       ],
       "## Story: Sign off": [
-        "334a21a1864d"
+        "0fd4ddfca89a"
       ],
       "Story: Sign off / Sign-off needs a check that left only review, nothing unpublished and nothing waiting": [
         "15b6135b6cb0",

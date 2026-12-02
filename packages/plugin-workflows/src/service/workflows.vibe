@@ -1410,7 +1410,9 @@ function workflowDefinitions(
       const edited = try admitted(current.row, { type: "editWorkflow" })
       const at = iso(try now)
       const spec: PhoneWorkflowSpec = { ...current.row.spec, name, description }
-      const next: DefinitionRow = { ...current.row, admission: edited, name, description, spec, specDigest: try workflowSha(spec), updatedAt: at }
+      const code = current.row.generated
+      if (code === undefined) return try refuse(409, "Workflow changed before saving", notApplied)
+      const next: DefinitionRow = { ...current.row, admission: edited, name, description, spec, specDigest: try workflowSha([spec, code.sourceDigest]), updatedAt: at }
       const receipt = { mutationId, workflowId: id, previousVersionId: p.expectedVersionId, versionId: versionId(edited.version), name, description, active: edited.active, appliedAt: at }
       try writeDefinition(current, next, { mutationId, owner, kind: "metadata", data: { kind: "metadata", receipt } })
       try arm(next)
@@ -1478,7 +1480,8 @@ function workflowDefinitions(
           return try refuse(409, "Workflow changed before this edit was saved", { code: "WORKFLOW_GENERATED_NOT_APPLIED", workflowId: id })
         }
         const edited = try admitted(fresh.row, { type: "editWorkflow" })
-        const changed: DefinitionRow = { ...fresh.row, admission: edited, spec: { ...revision.spec, name: fresh.row.name }, specDigest: revision.specDigest, generated: code, updatedAt: iso(try now) }
+        const spec: PhoneWorkflowSpec = { ...revision.spec, name: fresh.row.name }
+        const changed: DefinitionRow = { ...fresh.row, admission: edited, description: spec.description, spec, specDigest: try workflowSha([spec, code.sourceDigest]), generated: code, updatedAt: iso(try now) }
         const settled = edited.active ? try admitted(changed, { type: "changeActivation", form: "ExactRequest", expected: edited.version, enable: false }) : edited
         const next = { ...changed, admission: settled }
         try writeDefinition(fresh, next, { mutationId: try workflowUuid(), owner, kind: "generated", data: { receipt: { workflowId: id, operation: "restore", versionId: versionId(settled.version), sourceDigest: code.sourceDigest } } })

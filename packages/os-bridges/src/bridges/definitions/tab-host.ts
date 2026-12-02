@@ -20,6 +20,7 @@ export interface BrowserTabState {
   readonly private?: boolean;
   readonly surfaceResumed?: boolean;
   readonly externalOnly?: boolean;
+  readonly sameDocument?: boolean;
 }
 
 export interface BrowserTabOpened {
@@ -40,6 +41,7 @@ export interface BrowserTabNotice extends BrowserTabEvent {
 
 export interface BrowserFindResult extends BrowserTabEvent {
   readonly navigation?: string;
+  readonly ticket?: number;
   readonly cleared?: boolean;
   readonly index?: number;
   readonly count?: number;
@@ -88,6 +90,7 @@ export interface BrowserSavedState {
   readonly tabs: { id: string; url: string; title: string }[];
   readonly cur: string;
   readonly visitTimes?: Readonly<Record<string, number>>;
+  readonly normalTabsV1?: { readonly members: readonly number[]; readonly chosen: number; readonly issued: number };
 }
 
 export interface BrowserBookmarkList {
@@ -103,7 +106,7 @@ export interface BrowserTabHostPlugin {
   command(options: { session: string; id: string; command: BrowserTabCommand; navigation?: string }): Promise<BrowserTabState>;
   present(options: BrowserTabPresentation): Promise<void>;
   close(options: { session: string; id: string }): Promise<void>;
-  find(options: { session: string; id: string; query: string }): Promise<BrowserTabState>;
+  find(options: { session: string; id: string; query: string; ticket?: number; navigation?: string }): Promise<BrowserTabState>;
   findNext(options: { session: string; id: string; forward?: boolean }): Promise<BrowserTabState>;
   clearFind(options: { session: string; id: string }): Promise<BrowserTabState>;
   bookmarks(options: { session: string }): Promise<BrowserBookmarkList>;
@@ -111,9 +114,9 @@ export interface BrowserTabHostPlugin {
   browsingState(options: { session: string }): Promise<BrowserSavedState>;
   saveBrowsingState(options: { session: string } & BrowserSavedState): Promise<BrowserSavedState>;
   clearBrowsingData(options: { session: string }): Promise<{ closed: string[] }>;
-  clearSiteData(options: { session: string; id: string; url: string }): Promise<{ site?: string }>;
+  clearSiteData(options: BrowserPageGuard): Promise<{ site?: string }>;
   readingSupport(): Promise<{ available: boolean }>;
-  reviewQuestion(options: BrowserPageGuard & Partial<BrowserReadingBinding>): Promise<{ text: string }>;
+  reviewQuestion(options: BrowserPageGuard & Partial<BrowserReadingBinding>): Promise<{ text: string; truncated?: boolean }>;
   reviewReading(options: BrowserPageGuard & BrowserReadingBinding): Promise<{ readingToken: string }>;
   cancelReading(options: { session: string }): Promise<void>;
   share(options: BrowserPageGuard): Promise<BrowserTabState>;
@@ -138,6 +141,7 @@ export interface BrowserTabStateChange {
   readonly info: BrowserTabInfo;
   readonly revisionChanged: boolean;
   readonly documentChanged: boolean;
+  readonly readdressed: boolean;
   readonly committedPage: boolean;
   readonly surfaceResumed: boolean;
 }
@@ -158,7 +162,7 @@ export interface BrowserTabSelection {
 
 export type BrowserFindOutcome =
   | { readonly cleared: true }
-  | { readonly cleared: false; readonly count: number; readonly index: number; readonly done: boolean };
+  | { readonly cleared: false; readonly ticket: number; readonly count: number; readonly index: number; readonly done: boolean };
 
 export interface BrowserTabSessionOptions {
   readonly session?: string;

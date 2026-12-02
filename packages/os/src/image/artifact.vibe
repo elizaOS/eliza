@@ -53,14 +53,21 @@ module node {
     return { sha256: observed.sha256, size: observed.size }
   }
 
+  export function checkoutPath(root: string, path: string): string {
+    if (isAbsolute(path) || path.includes("\0") || (sep === "\\" && path.includes("\\")) || path.split("/").some((part) => !part || part === "." || part === "..")) throw new Error(`Source entry needs an explicit relative path: ${path}`)
+    return join(root, path)
+  }
+  export function requireInside(root: string, file: string): void {
+    const path = relative(root, file)
+    if (isAbsolute(path) || path === ".." || path.startsWith(".." + sep)) throw new Error(`Source input escapes its named root: ${file}`)
+  }
+
   export async function observeCommittedEntry(directory: string, entry: Pick<CommittedEntry, "path" | "mode">, maximum: number): Promise<CommittedObservation> {
-    if (entry.mode === "SubmoduleEntry") return { kind: "OpaqueGitlink" }
-    if (isAbsolute(entry.path) || entry.path.includes("\0") || entry.path.split(sep).join("/") !== entry.path || entry.path.split("/").some((part) => !part || part === "." || part === "..")) throw new Error("A committed entry needs an explicit relative path")
     const root = await realpath(directory)
-    const file = join(root, entry.path)
+    const file = checkoutPath(root, entry.path)
+    if (entry.mode === "SubmoduleEntry") return { kind: "OpaqueGitlink" }
     try {
-      const parent = relative(root, await realpath(dirname(file)))
-      if (isAbsolute(parent) || parent === ".." || parent.startsWith("../") || parent.startsWith("..\\")) throw new Error("A committed entry parent escapes its source root")
+      requireInside(root, await realpath(dirname(file)))
       const before = await lstat(file, { bigint: true })
       if (before.isFile()) return { kind: "RegularFile", ...await artifactDigests(file, maximum) }
       if (before.isSymbolicLink()) {
@@ -125,4 +132,4 @@ module node {
   }
 
 }
-export { artifactJson, readArtifact, hashArtifact, observeCommittedEntry, type CommittedEntry } from node
+export { artifactJson, readArtifact, hashArtifact, checkoutPath, requireInside, observeCommittedEntry, type CommittedEntry } from node

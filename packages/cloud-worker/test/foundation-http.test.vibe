@@ -5,7 +5,7 @@ import { routes as entitlementRoutes } from "../src/billing/entitlements.vibe"
 import { routes as grantRoutes } from "../src/billing/grant-codes.vibe"
 import { routes as invoiceRoutes } from "../src/billing/invoices.vibe"
 import { routes as snapshotRoutes } from "../src/billing/snapshot.vibe"
-import { json, type Method, type Route, type RouteArea, type RouteContext } from "../src/http/routes.vibe"
+import { json, matchRoute, type Method, type Route, type RouteArea, type RouteContext } from "../src/http/routes.vibe"
 import { signedCaller } from "./support/caller.vibe"
 import { check, serveOnStore, testCloud, type TestCloud } from "./support/cloud.vibe"
 import { callCloud, type Answer, type CallInit } from "./support/http.ts"
@@ -120,4 +120,64 @@ describe("WP0 Foundation: HTTP shell", () => {
     ))
     try check(() => assert.isFalse(allowedMethods.includes("OPTIONS")))
   }))
+
+  it.live("Match static, parameterized, overlapping, and upgrade routes in declaration order (spec/cloud/deployment.md, \"Story: Answer only the deployment's own callers\")", () => effect {
+    const noop: Route["handler"] = () => effect { return json({ ok: true }) }
+    const route = (method: Method, path: `/${string}`, upgrade?: "websocket"): Route => ({
+      method,
+      path,
+      auth: "Public",
+      ...(upgrade === undefined ? {} : { upgrade }),
+      handler: noop
+    })
+    const table: ReadonlyArray<Route> = [
+      route("GET", "/api/health"),
+      route("POST", "/api/v1/voice/speech/session"),
+      route("POST", "/api/v1/voice/speech/session/:id/revoke"),
+      route("GET", "/api/v1/voice/speech/ws", "websocket"),
+      route("GET", "/items/:id"),
+      route("POST", "/items/special"),
+      route("GET", "/items/special"),
+      route("DELETE", "/items/:id")
+    ]
+    const health = matchRoute(table, "GET", "/api/health")
+    const healthHead = matchRoute(table, "HEAD", "/api/health")
+    const healthWrong = matchRoute(table, "POST", "/api/health")
+    const wsGet = matchRoute(table, "GET", "/api/v1/voice/speech/ws")
+    const wsHead = matchRoute(table, "HEAD", "/api/v1/voice/speech/ws")
+    const revoke = matchRoute(table, "POST", "/api/v1/voice/speech/session/abc%20123/revoke")
+    const badPercent = matchRoute(table, "POST", "/api/v1/voice/speech/session/%E0%A4%A/revoke")
+    const overlapGet = matchRoute(table, "GET", "/items/special")
+    const overlapPost = matchRoute(table, "POST", "/items/special")
+    const overlapWrong = matchRoute(table, "PATCH", "/items/special")
+    const missing = matchRoute(table, "GET", "/items/a/b")
+    try check(() => assert.deepStrictEqual(
+      {
+        health: health.kind === "route" ? [health.route.path, health.params] : health.kind,
+        healthHead: healthHead.kind === "route" ? [healthHead.route.path, healthHead.params] : healthHead.kind,
+        healthWrong,
+        wsGet: wsGet.kind === "route" ? wsGet.route.path : wsGet.kind,
+        wsHead,
+        revoke: revoke.kind === "route" ? [revoke.route.path, revoke.params] : revoke.kind,
+        badPercent,
+        overlapGet: overlapGet.kind === "route" ? [overlapGet.route.path, overlapGet.params] : overlapGet.kind,
+        overlapPost: overlapPost.kind === "route" ? [overlapPost.route.path, overlapPost.params] : overlapPost.kind,
+        overlapWrong,
+        missing
+      },
+      {
+        health: ["/api/health", {}],
+        healthHead: ["/api/health", {}],
+        healthWrong: { kind: "methodNotAllowed", allowed: ["GET"] },
+        wsGet: "/api/v1/voice/speech/ws",
+        wsHead: { kind: "methodNotAllowed", allowed: ["GET"] },
+        revoke: ["/api/v1/voice/speech/session/:id/revoke", { id: "abc 123" }],
+        badPercent: { kind: "none" },
+        overlapGet: ["/items/:id", { id: "special" }],
+        overlapPost: ["/items/special", {}],
+        overlapWrong: { kind: "methodNotAllowed", allowed: ["GET", "POST", "GET", "DELETE"] },
+        missing: { kind: "none" }
+      }
+    ))
+  })
 })
