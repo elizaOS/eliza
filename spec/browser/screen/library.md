@@ -73,7 +73,7 @@ pure def canLoaded(s: Library, ticket: int, count: int, entries: int): bool =
 
 pure def loaded(s: Library, ticket: int, ok: bool, damaged: bool, count: int, entries: int): Library =
   if (ok) { ...s, read: R::answer(s.read, true), damaged: false, marks: count, history: entries, notice: Quiet }
-  else if (damaged) { ...s, read: R::answer(s.read, false), damaged: true, notice: if (s.damaged) s.notice else Quiet }
+  else if (damaged or s.damaged) { ...s, read: R::answer(s.read, false), damaged: true, notice: if (s.damaged) s.notice else Quiet }
   else { ...s, read: R::answer(s.read, false), notice: Unread }
 ```
 

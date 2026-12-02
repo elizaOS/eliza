@@ -5,7 +5,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   BrowserLibrary, BrowserPages, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
-  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, reviewPage, siteShown, submitTyped, tellPage, toggleDesktopSite,
+  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
   webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
 
@@ -19,6 +19,7 @@ module native {
     readonly asked: Asked[]
     saved: BrowserSavedState
     bookmarks: string[]
+    bookmarkReadFailures: string[]
     failSaves: number
     saveAck?: Promise<void>
     legacySession?: boolean
@@ -72,7 +73,11 @@ module native {
       async find(options: { session: string; id: string }) { note("find", options); return found(options, 1) },
       async findNext(options: { session: string; id: string }) { note("findNext", options); return found(options, 2) },
       async clearFind(options: { session: string; id: string }) { note("clearFind", options); return echo(options) },
-      async bookmarks() { return { urls: [...native.bookmarks] } },
+      async bookmarks() {
+        const failure = native.bookmarkReadFailures.shift()
+        if (failure !== undefined) throw new Error(failure)
+        return { urls: [...native.bookmarks] }
+      },
       async setBookmark(options: { url: string; saved: boolean }) {
         note("setBookmark", options)
         native.bookmarks = options.saved ? [...native.bookmarks.filter((url) => url !== options.url), options.url] : native.bookmarks.filter((url) => url !== options.url)
@@ -135,7 +140,7 @@ interface Device extends Native {
 
 function deviceOf(): Device {
   return {
-    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], failSaves: 0, questions: [], emit: () => undefined,
+    asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], bookmarkReadFailures: [], failSaves: 0, questions: [], emit: () => undefined,
     said: [], lowered: [], copied: [], underlays: [], drafts: [], searched: [],
     stage: { clear: true, raised: false, place, over: chrome }, asksFirst: false, restage: () => undefined, intend: () => undefined,
   }
@@ -470,7 +475,7 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
   }
 }, 30_000)
 
-it.live(`Keep my bookmarks and history through a restart, and clear all browsing data (spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/library.md, "Story: Look back through history"; spec/browser/screen/index.md, "Story: Clear all browsing data"; spec/browser/screen/library.md, "Bookmarking the shown page adds it when it is an HTTPS page without a user name or password and fewer than a hundred are saved, and otherwise says why not"; spec/browser/screen/library.md, "A page that commits in a normal tab is counted in history, which keeps the newest hundred"; spec/browser/screen/library.md, "Clearing all browsing data empties history at once"; spec/browser/screen/index.md, "Cleared data takes every normal tab and the saved session with it, and keeps the private tabs")`, effect () => {
+it.live(`Keep my bookmarks and history through a restart, and clear all browsing data (spec/browser/screen/library.md, "Story: Keep bookmarks"; spec/browser/screen/library.md, "Story: Look back through history"; spec/browser/screen/index.md, "Story: Clear all browsing data"; spec/browser/screen/library.md, "Bookmarking the shown page adds it when it is an HTTPS page without a user name or password and fewer than a hundred are saved, and otherwise says why not"; spec/browser/screen/library.md, "A page that commits in a normal tab is counted in history, which keeps the newest hundred"; spec/browser/screen/library.md, "Clearing all browsing data empties history at once"; spec/browser/screen/index.md, "Cleared data takes every normal tab and the saved session with it, and keeps the private tabs"; spec/browser/screen/library.md, "The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged")`, effect () => {
   const device = deviceOf()
   provide KeyValueStore.layerMemory {
   provide running(device) {
@@ -493,6 +498,21 @@ it.live(`Keep my bookmarks and history through a restart, and clear all browsing
     try Effect.orDie(library.send({ type: "askRead" }))
     const read = try reached(library.changes, BrowserLibrary.hydrated)
     try checked([read.marks, read.history], [1, 1])
+
+    const failedRead = effect (failure: string) => {
+      device.bookmarkReadFailures.push(failure)
+      const asked = try Effect.orDie(library.send({ type: "askRead" }))
+      return try reached(library.changes, (s) => s.read.ticket === asked.state.read.ticket && s.read.status === "Failed")
+    }
+    const unavailable = try failedRead("Saved bookmarks are temporarily unavailable")
+    const damaged = try failedRead("Damaged bookmark record")
+    const retry = try failedRead("Saved bookmarks are temporarily unavailable")
+    try checked([unavailable.damaged, unavailable.notice, damaged.damaged, damaged.notice, retry.damaged, retry.notice],
+      [false, "Unread", true, "Quiet", true, "Quiet"])
+    try checked([try setMark({ url: "https://example.net/new" }, true), calls(device, "setBookmark").length, device.bookmarks],
+      [false, 1, ["https://example.com/"]])
+    try Effect.orDie(library.send({ type: "askRead" }))
+    try reached(library.changes, BrowserLibrary.hydrated)
 
     const tabs = try BrowserTabs.Machine
     try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
