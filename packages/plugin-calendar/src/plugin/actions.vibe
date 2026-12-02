@@ -799,10 +799,11 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
       const begin = sentEvent.startAt === undefined ? undefined : Date.parse(sentEvent.startAt)
       const finish = begin === undefined ? undefined
         : createEndMs(begin, length === "KeepEnd", sentEvent.endAt === undefined ? begin : Date.parse(sentEvent.endAt), length === "UseLength" ? minutes : 0, sentEvent.isAllDay === true)
+      const eventZone = sentEvent.isAllDay === true ? createZone : wall
       const fields = decodeFields({
         title: sentEvent.title ?? "", description: sentEvent.description ?? "", location: sentEvent.location ?? "",
         startAt: begin === undefined ? "" : new Date(begin).toISOString(), endAt: finish === undefined ? "" : new Date(finish).toISOString(),
-        isAllDay: sentEvent.isAllDay ?? false, timeZone: createZone, ...(guests.attendees === undefined ? {} : { attendees: guests.attendees }),
+        isAllDay: sentEvent.isAllDay ?? false, timeZone: eventZone, ...(guests.attendees === undefined ? {} : { attendees: guests.attendees }),
       })
       if (Option.isNone(fields) || !fieldsSpanValid(fields.value)) return failed(subaction, "A new event needs a title and a start before its end.")
       const stated = statedYearCreate(fields.value, text, new Date(now))
@@ -818,7 +819,7 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
       const source = try host.writeTarget(sentEvent.calendarId)
       if (source === undefined) return notDone(subaction, "There's no calendar this account can write to.")
       const result = host.change({ kind: "create", source, fields: asked, recurrence: recurrence.value, reviewFirst: chatCreateReviewed(sentEvent.reviewBeforeCreate === false && sentEvent.reviewBeforeSaving !== true), slotZone: createZone, askedBy, askId }) catch () => undefined
-      return result === undefined ? notDone(subaction, ledgerDown) : changeResult(subaction, result, createZone)
+      return result === undefined ? notDone(subaction, ledgerDown) : changeResult(subaction, result, eventZone)
     }
     case "update_event":
     case "delete_event": {
