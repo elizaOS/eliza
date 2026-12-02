@@ -88,7 +88,7 @@ effect function refreshHistory(removed: boolean): void!!Sheet.Machine {
 }
 
 effect function start(id: number, version: number, owner: number): Event!!RunsNeeds {
-  const failed: Event = { type: "runAnswered", id, accepted: false, runId: 0, version }
+  const failed: Event = { type: "runAnswered", id, accepted: false, runId: 0, version, status: "NoRun" }
   const lost: Event = { type: "runUnanswered" }
   const host = try WorkflowsScreenHost
   const state = try (try Model.Machine).get()
@@ -125,11 +125,11 @@ effect function start(id: number, version: number, owner: number): Event!!RunsNe
   }
   try ignore(store.remove(key))
   try refreshHistory(target.removed)
-  return { type: "runAnswered", id, accepted: true, runId: try (try WorkflowRunRefs).number(scope, answer.run), version }
+  return { type: "runAnswered", id, accepted: true, runId: try (try WorkflowRunRefs).number(scope, answer.run), version, status: statusOf(answer.run) }
 }
 
 effect function check(ticket: number, id: number): Event!!RunsNeeds {
-  const failed: Event = { type: "runChecked", ticket, ok: false, found: false, runId: 0, version: 1 }
+  const failed: Event = { type: "runChecked", ticket, ok: false, found: false, runId: 0, version: 1, status: "NoRun" }
   const host = try WorkflowsScreenHost
   const state = try (try Model.Machine).get()
   const current = try (try WorkflowDefinitions).read(state.workflow)
@@ -147,7 +147,7 @@ effect function check(ticket: number, id: number): Event!!RunsNeeds {
   if (answer === null) return { ...failed, ok: true, version }
   try ignore(store.remove(retainedKey(host.keyPrefix, scope, current.workflow.id)))
   try refreshHistory(refreshed.removed)
-  return { type: "runChecked", ticket, ok: true, found: true, runId: try (try WorkflowRunRefs).number(scope, answer), version }
+  return { type: "runChecked", ticket, ok: true, found: true, runId: try (try WorkflowRunRefs).number(scope, answer), version, status: statusOf(answer) }
 }
 
 effect function stop(id: number, runId: number): Event!!RunsNeeds {
@@ -163,7 +163,7 @@ export function runsJob(fx: Out): WorkflowsJob<Event, RunsNeeds> {
   return match (fx) {
     when { tag: "ReadLatest", let ticket, let owner }: answerJob("latest workflow run", latest(ticket, owner), { type: "latestRead", ticket, ok: false, runId: 0, status: "NoRun", version: 0 });
     when { tag: "StartRun", let id, let version, let owner }: answerJob("start workflow", start(id, version, owner), { type: "runUnanswered" });
-    when { tag: "ReadRunRecord", let ticket, let id }: answerJob("workflow submission receipt", check(ticket, id), { type: "runChecked", ticket, ok: false, found: false, runId: 0, version: 1 });
+    when { tag: "ReadRunRecord", let ticket, let id }: answerJob("workflow submission receipt", check(ticket, id), { type: "runChecked", ticket, ok: false, found: false, runId: 0, version: 1, status: "NoRun" });
     when { tag: "StopRun", let id, let runId }: answerJob("stop workflow", stop(id, runId), { type: "stopAnswered", id, taken: false });
   }
 }

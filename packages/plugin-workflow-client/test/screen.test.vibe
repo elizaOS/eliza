@@ -12,20 +12,26 @@ const workflowId = "wf-1"
 const versionId = "version-1"
 const startedAt = "2026-12-01T08:00:00.000Z"
 
+type RunResult = "running" | "finished" | "failed" | "interrupted"
+
 interface Agent {
   active: boolean
   readonly runs: Record<string, unknown>[]
   readonly submissions: Map<string, Record<string, unknown>>
   readonly asked: string[]
   loseNextRunReply: boolean
+  nextRunResult: RunResult
 }
 
 function definitionOf(agent: Agent) {
   return { id: workflowId, name: "Morning brief", description: "Read my day", active: agent.active, versionId, steps: [] }
 }
 
-function runOf(id: string) {
-  return { id, workflowId, workflowVersionId: versionId, status: "running", startedAt, finished: false, events: [] }
+function runOf(id: string, result: RunResult) {
+  return { id, workflowId, workflowVersionId: versionId, startedAt, events: [],
+    status: result === "interrupted" ? "running" : result, finished: result === "finished" || result === "failed",
+    ...(result === "interrupted" ? { reconciliation: { state: "outcome-unknown", message: "Worker stopped without a terminal receipt" } } : {}),
+  }
 }
 
 effect function answered(agent: Agent, path: string, body: unknown): unknown!!(never) {
@@ -45,7 +51,7 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
   if (path === `${base}/executions`) return { executions: agent.runs }
   if (path === `${base}/run`) {
     const asked = body as { readonly submissionId: string; readonly expectedVersionId: string }
-    const run = runOf(`run-${agent.runs.length + 1}`)
+    const run = runOf(`run-${agent.runs.length + 1}`, agent.nextRunResult)
     agent.runs.unshift(run)
     agent.submissions.set(asked.submissionId, run)
     return { submissionId: asked.submissionId, execution: run }
@@ -140,6 +146,12 @@ function listJob(fx: WorkflowsList.Effect): WorkflowsJob<WorkflowsList.Event, Ne
   return { kind: "answer", key: "list", answered: readWorkflowList(fx.ticket, fx.owner), lost: { type: "listRead", ticket: fx.ticket, ok: false, count: 0, complete: false } }
 }
 
+effect function sendRun(runs: WorkflowsRuns.Machine.Shape): void!WorkflowsRuns.Rejected {
+  try ignore(runs.send({ type: "reviewRun", version: 1, removed: false }))
+  try ignore(runs.send({ type: "confirmRun", version: 1, removed: false }))
+  try ignore(runs.send({ type: "sendRun" }))
+}
+
 effect function journey(agent: Agent): void!unknown!Needs {
   const list = try WorkflowsList.Machine
   const screen = try WorkflowsScreen.Machine
@@ -167,9 +179,7 @@ effect function journey(agent: Agent): void!unknown!Needs {
     { agent: true, active: true, outcome: "Confirmed", kept: undefined })
 
   agent.loseNextRunReply = true
-  try runs.send({ type: "reviewRun", version: 1, removed: false })
-  try runs.send({ type: "confirmRun", version: 1, removed: false })
-  try runs.send({ type: "sendRun" })
+  try sendRun(runs)
   const lost = try runs.get()
   const retained = try store.get(`device/workflows/run/owner-a/${workflowId}`)
   assert.deepStrictEqual({ outcome: lost.request.attempt.outcome, live: lost.request.live, runsOnAgent: agent.runs.length, retained: retained !== undefined },
@@ -180,10 +190,33 @@ effect function journey(agent: Agent): void!unknown!Needs {
   assert.deepStrictEqual({ outcome: settled.request.attempt.outcome, latest: settled.latest.status, runsOnAgent: agent.runs.length, posts: agent.asked.filter((line) => line.endsWith("/run")).length,
     retained: try store.get(`device/workflows/run/owner-a/${workflowId}`) },
     { outcome: "Confirmed", latest: "Running", runsOnAgent: 1, posts: 1, retained: undefined })
+
+  const first = agent.runs[0]
+  if (first !== undefined) Object.assign(first, { status: "finished", finished: true })
+  try followListedRuns(1, row.number)
+
+  const terminal = []
+  for (const choice of [{ result: "finished", lost: false }, { result: "failed", lost: true }, { result: "interrupted", lost: true }] as const) {
+    agent.nextRunResult = choice.result
+    agent.loseNextRunReply = choice.lost
+    try sendRun(runs)
+    if (choice.lost) try ignore(runs.send({ type: "checkRun" }))
+    const observed = try runs.get()
+    terminal.push({ outcome: observed.request.attempt.outcome, latest: observed.latest.status, retained: try store.get(`device/workflows/run/owner-a/${workflowId}`) })
+    try followListedRuns(1, row.number)
+  }
+  assert.deepStrictEqual({ terminal, runsOnAgent: agent.runs.length, posts: agent.asked.filter((line) => line.endsWith("/run")).length }, {
+    terminal: [
+      { outcome: "Confirmed", latest: "Done", retained: undefined },
+      { outcome: "Confirmed", latest: "Failed", retained: undefined },
+      { outcome: "Confirmed", latest: "Interrupted", retained: undefined },
+    ],
+    runsOnAgent: 4, posts: 4,
+  })
 }
 
 it.effect('Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent\'s answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent\'s record settles a request with no answer: applied, never to apply, or free to send again")', effect () => {
-  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false }
+  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running" }
   const device = Layer.mergeAll(
     Layer.succeed(WorkflowsVoice, { read: () => succeed(false), silence: () => Effect.void }),
     Layer.succeed(WorkflowsAssistant, { attach: () => succeed(false), tell: () => Effect.void }),
