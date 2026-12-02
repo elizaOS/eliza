@@ -60,6 +60,7 @@ interface AdapterState {
   readonly recovery: AdapterRecovery;
   readonly tokens: number;
   readonly epochUnconfirmed: boolean;
+  readonly channelLast: number;
 }
 
 function expectedDigest(code: number): string {
@@ -144,6 +145,7 @@ function specState(state: AdapterState): AgentService {
     tokens: state.tokens,
     hold: mappedHold(state.hold),
     epochUnconfirmed: state.epochUnconfirmed,
+    channelLast: state.channelLast,
   };
 }
 
