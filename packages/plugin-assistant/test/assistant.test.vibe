@@ -15,7 +15,7 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
@@ -793,7 +793,7 @@ function ownerTurnRuntime(): OwnerTurnRuntime {
   return { runtime, prompts, answers }
 }
 
-function briefManagedCalendar(day: string, ownerZone: string) {
+function briefManagedCalendar(day: string, ownerZone: string, changedAt?: number) {
   const sourceZone = "Pacific/Kiritimati"
   const tomorrow = nextDate(day, 1)
   const ownerMidnight = dayStart(day, ownerZone) ?? Number.NaN
@@ -802,8 +802,10 @@ function briefManagedCalendar(day: string, ownerZone: string) {
     { externalId: "work-fair", title: "Work Fair", startAt: tomorrow, endAt: nextDate(tomorrow, 1), location: "Town Square", isAllDay: true },
     { externalId: "retreat", title: "Retreat", startAt: nextDate(day, -1), endAt: nextDate(tomorrow, 1), location: "", isAllDay: true },
     { externalId: "handoff", title: "Previous handoff", startAt: new Date(ownerMidnight - 3_600_000).toISOString(), endAt: new Date(ownerMidnight).toISOString(), location: "", isAllDay: false },
+    ...(changedAt === undefined ? [] : [{ externalId: "updated", title: "Recently revised", startAt: tomorrow, endAt: nextDate(tomorrow, 1), location: "", isAllDay: true }]),
   ].map((event) => ({ ...event, calendarId: "work", description: "", status: "confirmed", timezone: sourceZone,
-    htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { transparency: "transparent" } }))
+    htmlLink: null, conferenceLink: null, organizer: null, attendees: [],
+    metadata: { transparency: "transparent", ...(event.externalId === "updated" && changedAt !== undefined ? { updated: new Date(changedAt).toISOString() } : {}) } }))
   return cloudCalendar({ request: async ({ path }) => {
     const requested = new URL(path, "https://calendar.example.invalid")
     if (requested.pathname.endsWith("/accounts")) return { kind: "answered", status: 200, body: [{
@@ -1237,6 +1239,22 @@ it.effect('A check-in mentions a calendar event changed recently by its provider
   provide portsLayer(seen) {
     const { facts, partial } = try collectFacts(seen.now, "America/New_York")
     try equal([facts.includes("Refreshed only"), facts.includes("Moved by the provider (changed recently)"), facts.includes("Unreadable"), facts.includes("Spanning today"), facts.includes("Ended yesterday"), partial], [false, true, false, true, false, true])
+
+    const { runtime } = ownerTurnRuntime()
+    const zone = "Pacific/Pago_Pago"
+    const day = civilDate(seen.now, zone)
+    const agent = "00000000-0000-4000-8000-000000000002" as UUID
+    const host = try calendarHost({ cache: runtime, agentId: agent, approvals: () => undefined, managed: briefManagedCalendar(day, zone, seen.now - 2 * hour) })
+    const calendar = new CalendarService(runtime, host)
+    provide Calendar = {
+      effect events(window: Parameters<CalendarService["eventsBetween"]>[0]) {
+        return try tryPromise({ try: () => calendar.eventsBetween(window), catch: () => new CalendarUnavailable({ reason: "calendar fixture read failed" }) })
+      },
+    } {
+      const provider = try collectFacts(seen.now, zone)
+      const calendarLines = provider.facts.split("# Calendar\n")[1]?.split("\n\n")[0]?.split("\n").sort()
+      try equal([calendarLines, provider.partial], [["- Recently revised (changed recently)", "- Retreat", "- Workshop"], false])
+    }
   }
 })
 
