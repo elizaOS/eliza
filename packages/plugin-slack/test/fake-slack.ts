@@ -4,13 +4,36 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 export interface FakeMessage {
   ts: string;
-  user: string;
+  user?: string;
+  bot_id?: string;
+  username?: string;
+  bot_profile?: { name?: string | null };
   text: string;
   thread_ts?: string;
   subtype?: string;
   reply_count?: number;
   reactions?: { name: string; users: string[]; count: number }[];
   edited?: { ts: string };
+  attachments?: { fallback?: string | null; pretext?: string | null; title?: string | null; text?: string | null }[];
+  files?: { name?: string | null; title?: string | null }[];
+}
+
+export interface FakeUser {
+  id: string;
+  name: string;
+  real_name?: string | null;
+  deleted?: boolean;
+  profile?: { real_name?: string | null; display_name?: string | null };
+}
+
+export interface FakeChannelInput {
+  id: string;
+  name: string;
+  kind: "channel" | "private" | "im" | "mpim";
+  members: string[];
+  peer?: string;
+  lastRead?: Record<string, string>;
+  messages?: FakeMessage[];
 }
 
 interface FakeChannel {
@@ -36,7 +59,10 @@ export interface FakeSlack {
   readonly owner: string;
   readonly calls: string[];
   consent(challenge: string, redirectUri: string): string;
+  addUser(user: FakeUser): void;
+  addChannel(channel: FakeChannelInput): void;
   post(user: string, channel: string, text: string, thread?: string): string;
+  postRaw(channel: string, message: Omit<FakeMessage, "ts"> & { ts?: string }): string;
   messages(channel: string): readonly FakeMessage[];
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
@@ -53,11 +79,13 @@ export interface FakeSlack {
 }
 
 const owner = "UOWNER";
-const users = [
-  { id: owner, name: "ana", real_name: "Ana Owner" },
-  { id: "UBOB", name: "bob", real_name: "Bob Stone" },
-  { id: "UCAT", name: "cat", real_name: "Cat Reyes" },
-];
+function initialUsers(): FakeUser[] {
+  return [
+    { id: owner, name: "ana", real_name: "Ana Owner" },
+    { id: "UBOB", name: "bob", real_name: "Bob Stone" },
+    { id: "UCAT", name: "cat", real_name: "Cat Reyes" },
+  ];
+}
 
 function channels(): FakeChannel[] {
   return [
@@ -100,12 +128,13 @@ async function fieldsOf(request: IncomingMessage): Promise<Record<string, string
 
 export async function startFakeSlack(): Promise<FakeSlack> {
   const state = channels();
+  const slackUsers = initialUsers();
   const grants = new Map<string, Grant>();
   const codes = new Map<string, { challenge: string; redirectUri: string }>();
   const revoked = new Set<string>();
   const heldReplies = new Map<string, { readonly channel?: string; readonly started: () => void; readonly finished: Promise<void> }>();
   const expired = new Set<string>();
-  const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
+  const mailbox: (FakeMessage & { channel: string })[] = [];
   const lose = new Set<string>();
   const limit = new Set<string>();
   const failing = new Map<string, string[]>();
@@ -137,16 +166,17 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     response.writeHead(status, { "content-type": "application/json", ...headers });
     response.end(JSON.stringify(body));
   };
-  const add = (channel: FakeChannel, user: string, text: string, thread?: string): FakeMessage => {
-    const message: FakeMessage = { ts: nextTs(), user, text, ...(thread === undefined ? {} : { thread_ts: thread }) };
+  const addMessage = (channel: FakeChannel, message: FakeMessage): FakeMessage => {
     channel.messages.push(message);
-    if (thread !== undefined) {
-      const parent = channel.messages.find((candidate) => candidate.ts === thread);
+    if (message.thread_ts !== undefined && message.thread_ts !== message.ts) {
+      const parent = channel.messages.find((candidate) => candidate.ts === message.thread_ts);
       if (parent !== undefined) parent.reply_count = (parent.reply_count ?? 0) + 1;
     }
-    mailbox.push({ channel: channel.id, ts: message.ts, user, text, ...(thread === undefined ? {} : { thread_ts: thread }) });
+    mailbox.push({ ...message, channel: channel.id });
     return message;
   };
+  const add = (channel: FakeChannel, user: string, text: string, thread?: string): FakeMessage =>
+    addMessage(channel, { ts: nextTs(), user, text, ...(thread === undefined ? {} : { thread_ts: thread }) });
 
   const server = createServer((request, response) => {
     void (async () => {
@@ -216,8 +246,13 @@ export async function startFakeSlack(): Promise<FakeSlack> {
         }
         case "conversations.mark": if (!member) return reply(response, { ok: false, error: "channel_not_found" }); channel.lastRead[user] = fields.ts ?? "0"; return answer({});
         case "conversations.open": {
-          const direct = state.find((candidate) => candidate.kind === "im" && candidate.peer === fields.users);
-          return direct === undefined ? reply(response, { ok: false, error: "user_not_found" }) : answer({ channel: { id: direct.id } });
+          const peer = fields.users ?? "";
+          const direct = state.find((candidate) => candidate.kind === "im" && candidate.peer === peer);
+          if (direct !== undefined) return answer({ channel: { id: direct.id } });
+          if (!slackUsers.some((person) => person.id === peer)) return reply(response, { ok: false, error: "user_not_found" });
+          const created: FakeChannel = { id: `D${peer}`, name: `D${peer}`, kind: "im", members: peer === user ? [user] : [user, peer], peer, lastRead: { [user]: "0" }, messages: [] };
+          state.push(created);
+          return answer({ channel: { id: created.id } });
         }
         case "chat.postMessage": {
           if (!member) return reply(response, { ok: false, error: "not_in_channel" });
@@ -242,6 +277,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           if (message === undefined) return reply(response, { ok: false, error: "message_not_found" });
           const others = (message.reactions ?? []).filter((reaction) => reaction.name !== fields.name);
           const current = (message.reactions ?? []).find((reaction) => reaction.name === fields.name)?.users ?? [];
+          if (method === "reactions.add" && current.includes(user)) return reply(response, { ok: false, error: "already_reacted" });
+          if (method === "reactions.remove" && !current.includes(user)) return reply(response, { ok: false, error: "no_reaction" });
           const people = method === "reactions.add" ? [...new Set([...current, user])] : current.filter((person) => person !== user);
           message.reactions = people.length === 0 ? others : [...others, { name: fields.name ?? "", users: people, count: people.length }];
           return answer({});
@@ -250,10 +287,14 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           const words = (fields.query ?? "").toLowerCase();
           const matches = state.filter((candidate) => candidate.members.includes(user)).flatMap((candidate) => candidate.messages
             .filter((message) => message.text.toLowerCase().includes(words))
-            .map((message) => ({ ts: message.ts, user: message.user, username: users.find((person) => person.id === message.user)?.name ?? message.user, text: message.text, channel: { id: candidate.id, name: candidate.name }, permalink: `https://acme.slack.com/archives/${candidate.id}/p${message.ts.replace(".", "")}` })));
+            .map((message) => ({
+              ts: message.ts, ...(message.user === undefined ? {} : { user: message.user }),
+              username: message.username ?? slackUsers.find((person) => person.id === message.user)?.name ?? message.user ?? "",
+              text: message.text, channel: { id: candidate.id, name: candidate.name }, permalink: `https://acme.slack.com/archives/${candidate.id}/p${message.ts.replace(".", "")}`,
+            })));
           return answer({ query: fields.query, messages: { total: matches.length, pagination: { total_count: matches.length, page: 1, per_page: 20, page_count: 1 }, matches } });
         }
-        case "users.list": return answer({ members: users, response_metadata: { next_cursor: "" } });
+        case "users.list": return answer({ members: slackUsers, response_metadata: { next_cursor: "" } });
         default: return reply(response, { ok: false, error: "unknown_method" }, 404);
       }
     })();
@@ -271,10 +312,17 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       codes.set(code, { challenge, redirectUri });
       return code;
     },
+    addUser: (user) => { slackUsers.push(user); },
+    addChannel: (channel) => { state.push({ ...channel, lastRead: channel.lastRead ?? {}, messages: channel.messages ?? [] }); },
     post: (user, channel, text, thread) => {
       const target = find(channel);
       if (target === undefined) throw new Error(`no channel ${channel}`);
       return add(target, user, text, thread).ts;
+    },
+    postRaw: (channel, message) => {
+      const target = find(channel);
+      if (target === undefined) throw new Error(`no channel ${channel}`);
+      return addMessage(target, { ...message, ts: message.ts ?? nextTs() }).ts;
     },
     messages: (channel) => find(channel)?.messages ?? [],
     loseNextAnswerOf: (method) => { lose.add(method); },

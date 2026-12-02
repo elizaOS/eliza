@@ -131,15 +131,31 @@ not the studio, which prints the `http://localhost` address it serves at:
 must hold in every state the page reaches goes in `test/bombadil.ts`
 ([SPEC.md, "Exploring the page"](../../../SPEC.md#exploring-the-page)).
 
-`pnpm dev` serves on `localhost` only. To try the page on a phone, run
-`pnpm exec vite --host` in the app's directory, after `pnpm build` of what
-it uses: Vite serves it on the local network and prints its address, and the
-phone, on the same Wi-Fi, reloads each component as it is saved, as the
-browser does. While it runs, anyone on that network can open the server and
+`pnpm dev` serves on `localhost` only. Apps include `...vibestackVite()` from
+`vibestack/vite.ts` (the package's `./vite` export) in `vite.config.ts` (`vibelangHmrGuard` to preserve React Fast
+Refresh on `.tsx`/`.ts`/`.json` edits outside `.vibe` imports, `designTokens`
+to rebuild `generated/{tokens,theme}.css` live when `tokens.json` changes, and
+`mobileHmr` for `.local` host/Capacitor CORS defaults, safe-area-padded
+`<vite-error-overlay>`, wake-epoch reconnect checks, and dep pre-bundling).
+Keep `viewport-fit=cover` in `index.html` and use `--safe-top` /
+`--safe-bottom` / `--safe-left` / `--safe-right` (or Tailwind `*-safe-*`
+spacing utilities) from `@repo/design-system`.
+
+A module that exports a component exports nothing else, or Fast Refresh reloads
+the whole page: the lint's `react-refresh/only-export-components` enforces it.
+In `src/main.tsx`, preserve `createRoot` on `import.meta.hot.data` and call
+`runtime.dispose()` inside `import.meta.hot.dispose` so HMR never duplicates
+roots or leaks Effect fibers, SSE streams, or locks. For native Capacitor
+bridges: wrap `plugin.addListener(...)` + `Scope.addFinalizer(() => handle.remove())`
+inside `uninterruptible`, and cache `registerPlugin` proxies on `globalThis`
+(keyed with `Symbol.for(...)`) so HMR never double-registers plugins or drops
+native listeners.
+
+To try the page on a phone, run `pnpm exec vite --host` in the app's
+directory, after `pnpm build` of what it uses: Vite serves it on the local
+network and prints its address, and the phone, on the same Wi-Fi, reloads
+each component as it is saved, as the browser does. While it runs, anyone on that network can open the server and
 read the project's files through it.
-A module that exports a component exports nothing else, or Fast Refresh
-reloads the whole page: the lint's `react-refresh/only-export-components`
-says so.
 
 ## Building, running and testing
 

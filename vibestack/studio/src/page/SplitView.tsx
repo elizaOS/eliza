@@ -3,10 +3,11 @@ import { useMemo, useState } from "react";
 import { EmptyState, cn, focusRing } from "@repo/ui";
 import type { Component, ComponentIndex } from "../../../stories/emit.ts";
 import type { SpecModelGraph } from "../graph.ts";
+import { CompositionStrip, LivePreviewStage, SimStateBar } from "./Components.tsx";
 import {
-  CompositionStrip, LivePreviewStage, SimStateBar, type Hierarchy,
   buildHierarchy, buildStageArgs, descendantsOf, dispatchPreviewAction, isLayoutComponent, useModelSim, usePreviewHost,
-} from "./Components.tsx";
+  type Hierarchy,
+} from "./componentsModel.ts";
 import { StateGraphCanvas } from "./StateGraph.tsx";
 import { graphOf, openComponent, openStateFocus, type Working } from "./studio.ts";
 import { IconButton } from "./text.tsx";

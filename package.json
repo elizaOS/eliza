@@ -232,6 +232,7 @@
     "./eslint": "./vibestack/eslint.ts",
     "./chromium": "./vibestack/chromium.ts",
     "./config": "./vibestack/config.ts",
+    "./vite": "./vibestack/vite.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -249,6 +250,7 @@
       "./eslint": "./dist/eslint.js",
       "./chromium": "./dist/chromium.js",
       "./config": "./dist/config.js",
+      "./vite": "./dist/vite.js",
       "./package.json": "./package.json"
     }
   }

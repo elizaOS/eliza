@@ -131,7 +131,7 @@ async function git(cwd: string, args: string[]): Promise<{ ok: boolean; out: str
   }
 }
 
-async function pool<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+async function pool<T, R>(items: readonly T[], work: (item: T) => Promise<R>, concurrency = os.availableParallelism() * 2): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
   const lane = async () => {
@@ -140,9 +140,11 @@ async function pool<T, R>(items: readonly T[], work: (item: T) => Promise<R>): P
       results[i] = await work(items[i]);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(items.length, os.availableParallelism() * 2) }, lane));
+  await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, concurrency)) }, lane));
   return results;
 }
+
+const DU_CONCURRENCY = 4;
 
 /** Bytes a directory takes on disk, as `du` counts them; clones and hard links count in full. */
 async function size(dir: string): Promise<number> {
@@ -266,14 +268,14 @@ async function worked(main: string, worktree: string, branch: string | undefined
   return logs.some(({ ok, out }) => ok && out.split("\n").some((line) => MADE_HERE.test(line)));
 }
 
-async function integration(main: string, head: string, base: string, baseTree: string, merged: Set<string>): Promise<Integration | undefined> {
+async function integration(main: string, head: string, base: string, baseTree: string, getMerged: () => Promise<Set<string>>): Promise<Integration | undefined> {
   if ((await git(main, ["merge-base", "--is-ancestor", head, base])).ok) return "ancestor";
   const cherry = await git(main, ["cherry", base, head]);
   const lines = cherry.out.split("\n").filter(Boolean);
   if (cherry.ok && lines.length && lines.every((line) => line.startsWith("-"))) return "cherry";
   const merge = await git(main, ["merge-tree", "--write-tree", base, head]);
   if (merge.ok && merge.out.split("\n")[0] === baseTree) return "tree";
-  if (merged.has(head)) return "pr";
+  if ((await getMerged()).has(head)) return "pr";
   return undefined;
 }
 
@@ -345,26 +347,30 @@ function movedTo(listedPath: string, admin: string | undefined, main: string, li
 }
 
 /** Every worktree of the repository holding `cwd`, with what git says of it and its class; the registry is reconciled with git on the way. */
-async function inventory(cwd: string, options: { network: boolean; idleDays: number; sized: (w: Worktree) => boolean }): Promise<Repo> {
+async function inventory(cwd: string, options: { network: boolean; idleDays: number; sized: (w: Worktree) => boolean; orphans?: boolean }): Promise<Repo> {
   const place = await repository(cwd);
-  const { main, common, current } = place;
-  const { registry, listed } = await reconcile(place);
-  const admins = adminDirs(common);
+  const { main, current } = place;
+  const { registry, listed, admins } = await reconcile(place);
   const base = await baseRef(main);
-  const links = agentLinks(main);
   const baseBranch = base?.replace(/^[^/]+\//, "");
-  const [gone, merged, baseTree] = await Promise.all([
+  const [gone, baseTree] = await Promise.all([
     git(main, ["for-each-ref", "--format=%(refname:short)%00%(upstream:track)", "refs/heads"]).then(({ out }) =>
       new Set(out.split("\n").map((line) => line.split("\0")).filter(([, track]) => track === "[gone]").map(([name]) => name))),
-    options.network && baseBranch ? mergedHeads(main, baseBranch) : Promise.resolve(new Set<string>()),
     base ? git(main, ["rev-parse", `${base}^{tree}`]).then(({ out }) => out.trim()) : Promise.resolve(""),
   ]);
+  let mergedPromise: Promise<Set<string>> | undefined;
+  const getMerged = () => {
+    if (!options.network || !baseBranch) return Promise.resolve(new Set<string>());
+    return mergedPromise ??= mergedHeads(main, baseBranch);
+  };
   const now = Date.now();
-  const present = listed.filter((w) => fs.existsSync(w.path)).map((w) => real(w.path));
-  const worktrees = await pool(listed, async (w): Promise<Worktree> => {
+  const realPaths = listed.map((w) => real(w.path));
+  const missingFlags = listed.map((w) => w.path !== main && (w.prunable || !fs.existsSync(w.path)));
+  const links = options.orphans || missingFlags.some(Boolean) ? agentLinks(main) : [];
+  const present = listed.flatMap((_, idx) => missingFlags[idx] || !fs.existsSync(listed[idx].path) ? [] : [realPaths[idx]]);
+  const unsizedWorktrees = await pool(listed.map((w, idx) => ({ w, realPath: realPaths[idx], missing: missingFlags[idx] })), async ({ w, realPath, missing }): Promise<Worktree> => {
     const isMain = w.path === main;
-    const admin = admins.get(real(w.path));
-    const missing = !isMain && (w.prunable || !fs.existsSync(w.path));
+    const admin = admins.get(realPath);
     const gitdir = isMain || missing ? undefined : gitdirOf(w.path);
     const relink = isMain ? undefined : missing ? movedTo(w.path, admin, main, links) : gitdir && !fs.existsSync(gitdir) ? w.path : undefined;
     const head = w.head && !/^0+$/.test(w.head) ? w.head : undefined;
@@ -374,8 +380,8 @@ async function inventory(cwd: string, options: { network: boolean; idleDays: num
       head && missing ? git(main, ["rev-list", "--count", head, "--not", "--branches", "--tags", "--remotes"]).then(({ ok, out }) => ok ? Number(out.trim()) : 1) : Promise.resolve(0),
     ]);
     const facts: Facts = {
-      path: w.path, head, branch: w.branch, main: isMain, current: !isMain && real(w.path) === current, locked: w.locked, relink,
-      holds: present.find((inside) => within(real(w.path), inside)),
+      path: w.path, head, branch: w.branch, main: isMain, current: !isMain && realPath === current, locked: w.locked, relink,
+      holds: present.find((inside) => within(realPath, inside)),
       missing, offline: missing && !confirmedMissing(w.path), dirty: status.trim() !== "", unpushed, stranded, gone: Boolean(w.branch && gone.has(w.branch)), longLived: Boolean(w.branch && (LONG_LIVED.test(w.branch) || w.branch === baseBranch)),
       ...times(admin),
     };
@@ -383,16 +389,20 @@ async function inventory(cwd: string, options: { network: boolean; idleDays: num
     if (entry) facts.createdAt = Date.parse(entry.createdAt) || facts.createdAt;
     let verdict = classify(facts, now, options.idleDays);
     if (head && base && UNPROTECTED.includes(verdict.class) && !facts.longLived && await worked(main, w.path, w.branch)) {
-      facts.integrated = await integration(main, head, base, baseTree, merged);
+      facts.integrated = await integration(main, head, base, baseTree, getMerged);
       verdict = classify(facts, now, options.idleDays);
     }
-    const worktree: Worktree = { ...facts, ...verdict, entry };
-    return options.sized(worktree) && !missing ? { ...worktree, bytes: await size(w.path) } : worktree;
+    return { ...facts, ...verdict, entry };
   });
-  const claimed = new Set([...listed.map((w) => real(w.path)), ...worktrees.flatMap((w) => w.relink ? [real(w.relink)] : [])]);
-  const tops = [...new Set(links.map((link) => link.top))].filter((top) => !within(main, top));
-  const orphans = tops.filter((top) => links.filter((link) => link.top === top)
-    .every(({ dir, gitdir }) => gitdir !== undefined && confirmedMissing(repositoryOf(gitdir)) && !claimed.has(real(dir))));
+  const worktrees = await pool(unsizedWorktrees, async (worktree): Promise<Worktree> =>
+    options.sized(worktree) && !worktree.missing ? { ...worktree, bytes: await size(worktree.path) } : worktree, DU_CONCURRENCY);
+  let orphans: string[] = [];
+  if (options.orphans && links.length) {
+    const claimed = new Set([...realPaths, ...worktrees.flatMap((w) => w.relink ? [real(w.relink)] : [])]);
+    const tops = [...new Set(links.map((link) => link.top))].filter((top) => !within(main, top));
+    orphans = tops.filter((top) => links.filter((link) => link.top === top)
+      .every(({ dir, gitdir }) => gitdir !== undefined && confirmedMissing(repositoryOf(gitdir)) && !claimed.has(real(dir))));
+  }
   return { main, base, worktrees, orphans };
 }
 
@@ -453,13 +463,12 @@ async function ensureIgnored({ main, common }: Place) {
  * worktree added meanwhile is never dropped: adopt the ones it lacks, apply `change`, then drop the ones git no longer
  * lists. The file is written whole, and only when it changed.
  */
-async function reconcile(place: Place, change: (registry: Registry, listed: Listed[]) => void = () => {}): Promise<{ registry: Registry; listed: Listed[] }> {
+async function reconcile(place: Place, change: (registry: Registry, listed: Listed[]) => void = () => {}): Promise<{ registry: Registry; listed: Listed[]; admins: Map<string, string> }> {
   const file = path.join(place.main, REGISTRY);
   const lock = path.join(place.common, "vibestack-worktrees.lock");
-  const pause = new Int32Array(new SharedArrayBuffer(4));
   let release = tryLock(lock);
   for (let waited = 0; typeof release === "number" && waited < 1200; waited++) {
-    Atomics.wait(pause, 0, 0, 25);
+    await new Promise((resolve) => setTimeout(resolve, 25));
     release = tryLock(lock);
   }
   if (typeof release === "number") throw new Error(`process ${release} holds ${lock}; if it is not running, delete the lock`);
@@ -484,7 +493,7 @@ async function reconcile(place: Place, change: (registry: Registry, listed: List
       await ensureIgnored(place);
       writeWhole(file, JSON.stringify(sorted, null, 2) + "\n");
     }
-    return { registry: sorted, listed };
+    return { registry: sorted, listed, admins };
   } finally {
     release();
   }
@@ -504,7 +513,7 @@ async function machine(): Promise<MachineItem[]> {
     { label: "Gradle caches", path: path.join(home, ".gradle", "caches"), free: "rm -rf ~/.gradle/caches (downloaded again by the next build)" },
     ...(store ? [{ label: "pnpm store", path: store, free: "pnpm store prune" }] : []),
   ].filter((item) => fs.existsSync(item.path));
-  return pool(items, async (item) => ({ ...item, bytes: await size(item.path) }));
+  return pool(items, async (item) => ({ ...item, bytes: await size(item.path) }), DU_CONCURRENCY);
 }
 
 /** The stale worktrees `vibestack doctor` mentions: what `vibestack clean` removes by default, offline, sizing only those. */
@@ -637,9 +646,9 @@ export async function cleanCommand(cwd: string, args: string[]): Promise<number>
   const idle = Boolean(flags["--idle"]);
   const withOrphans = Boolean(flags["--orphans"]);
   const withMachine = Boolean(flags["--machine"]);
-  const repo = await inventory(cwd, { network: true, idleDays: days, sized: (w) => fate(w, idle) === "remove" });
+  const repo = await inventory(cwd, { network: true, idleDays: days, sized: (w) => fate(w, idle) === "remove", orphans: true });
   const [left, other] = await Promise.all([
-    withOrphans || withMachine ? pool(repo.orphans, async (dir) => ({ path: dir, bytes: await size(dir) })) : repo.orphans.map((dir) => ({ path: dir, bytes: undefined })),
+    withOrphans || withMachine ? pool(repo.orphans, async (dir) => ({ path: dir, bytes: await size(dir) }), DU_CONCURRENCY) : repo.orphans.map((dir) => ({ path: dir, bytes: undefined })),
     withMachine ? machine() : [],
   ]);
   const doomed = repo.worktrees.filter((w) => fate(w, idle) === "remove");

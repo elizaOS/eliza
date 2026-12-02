@@ -54,7 +54,7 @@ Run `pnpm check`, `pnpm lint`, and `pnpm analyze` (where defined) first so you n
 - **Economic & DoS bounds:** Missing non-negative/ceiling invariants on amounts, counts, or rates; unbounded lists/maps/sets in state enabling memory or storage exhaustion.
 - **Secrets & opaque functions:** Over-broad `declassify…` outputs; `opaque.f` runtime implementations in `src/` whose assumed spec laws are unproved (`//@`) or callable before wiring.
 
-### 2. VibeLang shell and Effect boundaries (`src/`, `packages/cli`)
+### 2. VibeLang shell and Effect boundaries (`src/`, package scripts)
 
 - **Unvalidated inputs & spoofed senders:** HTTP, WebSocket, RPC, webhook, CLI, config, env, or storage inputs reaching logic without Effect Schema, `decodeEvent`, `decodeState`, or `decodeSender`; deriving `by` from client-supplied headers/body/params instead of verified session/token claims.
 - **Injection & ReDoS:** Unparameterized/interpolated SQL in DO SQLite, D1, or Postgres/Hyperdrive; shell/CLI command interpolation; catastrophic-backtracking regexes on untrusted input.
@@ -82,7 +82,7 @@ Run `pnpm check`, `pnpm lint`, and `pnpm analyze` (where defined) first so you n
 - **XSS & untrusted URLs:** `dangerouslySetInnerHTML`, unsanitized HTML/Markdown/SVG, `eval`/`new Function`, or dynamic `href`/`src`/`action` accepting `javascript:`, `data:`, or `vbscript:` instead of an explicit safe-scheme allowlist (`https:`, `http:`, `mailto:`).
 - **Client-only security illusions:** Treating React `can(event, by)` or hidden controls as authorization (UI gating is UX only; the server/DO/machine boundary must enforce every rule).
 - **Clickjacking, cross-window & client storage:** `postMessage` handlers missing exact `event.origin` checks or posting sensitive data with `targetOrigin: "*"`; `target="_blank"`/`window.open` missing `noopener`; tokens, secrets, or PII stored in `localStorage`/`sessionStorage`, URL query/hash (leaked via `Referer`/history/logs), hydration payloads, or hidden/locked views.
-- **Dev exposures:** Debug/impersonation bypasses reachable in production builds, or running `pnpm cli device` / `vite --host` on untrusted networks ([shell](../shell/SKILL.md)).
+- **Dev exposures:** Debug/impersonation bypasses reachable in production builds, or running a device script or `vite --host` on untrusted networks ([shell](../shell/SKILL.md)).
 
 ### 5. Supply chain, environment, and CI
 

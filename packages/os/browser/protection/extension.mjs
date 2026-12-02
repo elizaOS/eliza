@@ -1,5 +1,5 @@
-// spec/os/browser/protection.md, "The warning shows the oldest known publication date when a loaded list was published more than seven days ago"
-import { oldestKnownPublication } from "#protection-model";
+// spec/os/browser/protection.md, "The warning shows the oldest known publication date when a loaded list was published more than seven days ago"; spec/os/browser/protection.md, "A hit in any loaded list blocks, a list dated within seven days without a hit is no known threat, and with no such list the site is unscanned, never clean"
+import { listDatedAt, oldestKnownPublication } from "#protection-model";
 import { createProtectionAdvisory } from "./advisory.mjs";
 import {
   downloadThreatFeed,
@@ -36,14 +36,14 @@ export function installBrowserProtection({
     : null;
   const HOUR = 3600000;
   async function source(feed) {
-    const { body, publishedAt } = await downloadThreatFeed(
+    const { body, downloadedAt, publishedAt } = await downloadThreatFeed(
       { ...feed, mirror: feed.mirror ?? feed.id === "phishing" },
       { fetchImpl: fetch },
     );
     const publication = Number.isFinite(publishedAt)
       ? { tag: "PublishedAt", at: publishedAt }
       : { tag: "UnknownPublication" };
-    return { domains: [...parseThreatDomains(body)], publication };
+    return { domains: [...parseThreatDomains(body)], downloadedAt, publication };
   }
   const installed = (rules, protection) =>
     protection?.ruleCount > 0 &&
@@ -95,10 +95,14 @@ export function installBrowserProtection({
           { warningPage, neverBlock: excluded },
         );
         const publication = oldestKnownPublication(sources.map((source) => source.publication));
+        const newestListDate = Math.max(
+          ...sources.map(({ publication, downloadedAt }) => listDatedAt(publication, downloadedAt)),
+        );
         await chrome.storage.local.set({
           protection: {
             updatedAt: Date.now(),
             publishedAt: publication.tag === "PublishedAt" ? publication.at : null,
+            newestListDate,
             ruleCount,
             neverBlock: excluded,
             status: "current",

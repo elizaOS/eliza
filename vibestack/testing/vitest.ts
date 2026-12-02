@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import vibelang from "vibelang-vite";
-import { defineConfig } from "vitest/config";
+import { defineConfig, type ViteUserConfigFnPromise } from "vitest/config";
 import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
 import { testInputs, testReceipt, writeWhole } from "../util.ts";
@@ -32,20 +32,30 @@ function wantsBrowserProject(argv: readonly string[]): boolean {
   return false;
 }
 
-export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnType<typeof defineConfig> =>
+export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUserConfigFnPromise =>
   defineConfig(async ({ mode }) => {
     const browser = wantsBrowserProject(process.argv) && fs.globSync(BROWSER, { cwd: root }).length > 0;
     const selected = mode === "nightly" ? "nightly" : "normal", receipt = testReceipt(root, selected);
     let fingerprint: string | undefined, complete = false;
     let vitestCtx: { filenamePattern?: readonly string[] } | undefined;
     const scheduled = new Set<string>();
+    const underSpecCheck = (() => {
+      const checked = process.env.SPEC_TESTS;
+      if (!checked) return false;
+      try {
+        const rel = path.relative(fs.realpathSync(checked), fs.realpathSync(root));
+        return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+      } catch {
+        return false;
+      }
+    })();
     const record: Reporter = {
       onInit(ctx) {
         const config = ctx.config as typeof ctx.config & { _cliFilters?: readonly string[]; standalone?: boolean };
         vitestCtx = ctx as typeof ctx & { filenamePattern?: readonly string[] };
         if ((mode !== "test" && mode !== "nightly") || config.project.some((name) => name !== "node" && name !== "!browser")) return;
         fs.rmSync(receipt, { force: true });
-        if (config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
+        if (underSpecCheck || config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
           || config.testNamePattern || config.related?.length || config.changed || config.shard || config.cliExclude?.length || config.tagsFilter?.length) return;
         fingerprint = testInputs(root, selected);
       },

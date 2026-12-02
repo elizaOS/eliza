@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { dependencyFiles, fileDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
+import { dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
 import type * as PropertiesModule from "./properties.ts";
 
 export const VERSION = 1;
@@ -45,7 +45,8 @@ function generationFingerprint(root: string, testingPackage: string | undefined,
     }
     return false;
   };
-  for (const { directory: from, name } of workspacePackages(root)) {
+  const workspaces = workspacePackages(root);
+  for (const { directory: from, name } of workspaces) {
     const pkg = readManifest(from);
     if ([pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies, pkg.peerDependencies].some((deps) =>
       Object.values(deps ?? {}).some((version) => typeof version === "string" && version.startsWith("link:")))) {
@@ -68,7 +69,7 @@ function generationFingerprint(root: string, testingPackage: string | undefined,
   }
   if (!linkFound) {
     const { lock } = packageManager(root);
-    if (lock) updateFile(lock, "__lock__");
+    if (lock) hash.update(`__lock__\0${lockSliceDigest(lock, workspaces.map((w) => w.directory))}\0`);
   }
   return { hash: linkFound ? undefined : hash.digest("hex"), hasVibe };
 }
@@ -94,9 +95,36 @@ function readCachedResult(out: string, manifestFile: string, inputHash: string |
   return { written: [], unchanged: expected, removed: [], skipped: saved.skipped };
 }
 
+function pruneEmptySubdirs(rootDir: string, current: string) {
+  for (let dir = current; dir !== rootDir && dir.startsWith(rootDir + path.sep); dir = path.dirname(dir)) {
+    try {
+      if (fs.readdirSync(dir).length > 0) break;
+      fs.rmdirSync(dir);
+    } catch {
+      break;
+    }
+  }
+}
+
 export async function generateTests(packageDir: string): Promise<Generated> {
   const root = path.resolve(packageDir), out = path.join(root, OUT);
   const manifestFile = path.join(out, "manifest.json");
+  const glob = (pattern: string) => fs.globSync(pattern, { cwd: root }).map(posix).filter((file) => !isFixture(file)).sort();
+  const sources = glob("src/**/*.{schema,contract}.{ts,vibe}");
+  if (!sources.length) {
+    const result: Generated = { written: [], unchanged: [], removed: [], skipped: [] };
+    if (fs.existsSync(out)) {
+      for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {
+        const full = path.join(out, file);
+        fs.rmSync(full);
+        pruneEmptySubdirs(out, path.dirname(full));
+        result.removed.push(file);
+      }
+      const emptyManifest = `${JSON.stringify({ generator: VERSION, files: {}, skipped: [] }, null, 2)}\n`;
+      if (!fs.existsSync(manifestFile) || fs.readFileSync(manifestFile, "utf8") !== emptyManifest) writeWhole(manifestFile, emptyManifest);
+    }
+    return result;
+  }
   const testingPackage = resolveTestingSpecifier(root);
   const testingEntry = path.join(import.meta.dirname, `index${path.extname(import.meta.filename)}`);
   const { hash: inputHash, hasVibe } = generationFingerprint(root, testingPackage, testingEntry);
@@ -104,7 +132,6 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   if (cached) return cached;
 
   const result: Generated = { written: [], unchanged: [], removed: [], skipped: [] };
-  const glob = (pattern: string) => fs.globSync(pattern, { cwd: root }).map(posix).filter((file) => !isFixture(file)).sort();
   const files = new Map<string, ManifestFileEntry>();
 
   const emit = (file: string, source: string, hash: string, tests: number, lines: (from: From) => string[]) => {
@@ -121,7 +148,6 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   const importingTesting = (from: From, what: string) =>
     testingPackage ? `import ${what} from ${JSON.stringify(testingPackage)};` : importing(from, what, testingEntry);
 
-  const sources = glob("src/**/*.{schema,contract}.{ts,vibe}");
   if (sources.length) {
     if (hasVibe) {
       let register: string | undefined;
@@ -189,7 +215,9 @@ export async function generateTests(packageDir: string): Promise<Generated> {
 
   if (fs.existsSync(out)) for (const file of fs.globSync("**/*.test.ts", { cwd: out }).map(posix).sort()) {
     if (files.has(file)) continue;
-    fs.rmSync(path.join(out, file));
+    const full = path.join(out, file);
+    fs.rmSync(full);
+    pruneEmptySubdirs(out, path.dirname(full));
     result.removed.push(file);
   }
   for (const list of [result.written, result.unchanged]) list.sort();

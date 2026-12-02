@@ -80,6 +80,28 @@ it.live(`Choose where my speech goes: a restart keeps only the account and the d
       const kept = try store.get("voice@2")
       try Effect.try(() => assert.notStrictEqual(kept, undefined))
     }
+
+    const key = keyNumber("cloud-key-1")
+    const oldLimit = JSON.stringify({
+      ...VoiceScreen.initial,
+      route: { ...VoiceScreen.initial.route, account: "CloudAccount", key, consent: true, limited: true, holdKey: key, holdUntil: 1000 },
+    })
+    for (const next of ["voice@adopted", "voice@current"]) {
+      const earlierKeys = next === "voice@adopted" ? ["voice@prior"] : []
+      try store.set(earlierKeys[0] ?? next, oldLimit)
+      provide storedVoice(next, earlierKeys) {
+        const voice = try VoiceScreen.Machine
+        if (earlierKeys.length === 0) try voice.send({ type: "restart" })
+        const ready = try voice.get()
+        const warming = try voice.send({ type: "prewarm", now: 0 })
+        try Effect.try(() => assert.deepStrictEqual(
+          [ready.route.account, ready.route.key, ready.route.consent, ready.route.limited, ready.route.holdKey, ready.route.holdUntil, warming.out],
+          ["CloudAccount", key, true, false, 0, 0, [{ tag: "Prewarm", network: true }]],
+        ))
+      }
+    }
+    const prior = try store.get("voice@prior")
+    try Effect.try(() => assert.strictEqual(prior, oldLimit))
   }
 })
 

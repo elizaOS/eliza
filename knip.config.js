@@ -60,6 +60,7 @@ export default {
   },
   "workspaces": {
     ".": {
+      "ignoreBinaries": ["boat", "systemd-run"],
       "entry": [
         "alchemy.run.ts",
         "vibestack/design/cli.ts",

@@ -148,6 +148,7 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 | `vibestack/testing/` | what packages import via `vibestack/testing*`: `project()` (the Vitest configuration), the property-test generator, `effectDriver`, `planModel`, `runModel` |
 | `vibestack/stories/`, `vibestack/design/` | generated stories and their tests; design tokens and their lint rules. The design project module in [`vibestack/design/project.ts`](vibestack/design/project.ts) builds or checks several token directories in one process |
 | `vibestack/eslint.ts` | `withWorkspaceBarrels` and `vibestackConfig`: ESLint rules enforcing barrel-only workspace `exports` and imports plus a reusable downstream preset |
+| `vibestack/vite.ts` | `vibestack/vite.ts`: composable Vite dev plugins (`vibestackVite`, `vibelangHmrGuard`, `designTokens`, `mobileHmr`) for Fast Refresh, live token CSS HMR, and mobile WebView resilience |
 | `vibestack/alchemy.ts` | `vibestack/alchemy.ts`: zero-dep Node 26 helpers for Alchemy v2 (`resolveStage`, `assertStageGuard`, `hashAssetDirectory`, `verifyDeploymentEndpoints`, `createR2BucketClient`, `makeR2BucketObjects`) |
 | `vibestack/formal.ts` | `vibestack/formal.ts`: `check`, `conformance`, `explore`, `precomputeSimulations`, `prepareSimulationReceipts`, `readSpecs`, `withFormalCache`, `show` |
 | `vibestack/gen.ts` | the translator: reads what a module imports and defines |
@@ -396,7 +397,14 @@ receipt matches unless another root document changed, and then `check` runs the
 root's tests itself. Generated code names each rule by its heading, not its line, so
 prose that only moves a rule changes none of these keys. Filtered, exclusive, interrupted
 and failed runs record no complete result, nor does a run during which what it reads changed,
-as a test that writes the code does; `check` remembers a test or driver run under the same rule. An acceptance reads these receipts
+as a test that writes the code does; `check` remembers a test or driver run under the same rule. The OS package's tests run or skip their Android
+journeys by a toolchain outside the repository, so Turbo runs them every time and their
+fingerprint also covers it: the selected SDK's pinned build tools and `android.jar`, or which
+of them is missing, and the JDKs of the configured `java`, `javac` and `keytool` and of the `java`
+that `apksigner` finds on `PATH`. An equipped run never reuses a portable run that skipped Android.
+With `CI=true`, a missing or incomplete SDK has no reusable receipt. An otherwise complete SDK with an
+unrunnable build tool has no reusable receipt either. The tests run and report the problem.
+An acceptance reads these receipts
 and the inner verification cache as a check does; the nightly check bypasses them. A package that declares a `link:`
 dependency, or reaches one through a workspace dependency, runs its inner tests, typecheck and
 drivers afresh. The linked checkout can supply compiled files and resources outside the

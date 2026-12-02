@@ -1,4 +1,5 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { createHash } from "node:crypto"
 import path from "node:path"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import { parseProfile } from "@elizaos/cloud"
@@ -280,11 +281,12 @@ function buildWorkerEnv(
   if (resolved.webOrigin) env.WEB_ORIGIN = resolved.webOrigin
   const managed = target.kind === "production" || target.kind === "staging"
   const profile = managed ? process.env.ELIZA_CLOUD_V4_PROFILE?.trim() : process.env.CLOUD_PROFILE?.trim()
-  if (profile) env.CLOUD_PROFILE = profile
+  if (profile && !managed) env.CLOUD_PROFILE = profile
   if (managed) {
     const publicLimits = process.env.PUBLIC_INFERENCE_EXPOSURE_LIMITS?.trim()
     if (publicLimits) env.PUBLIC_INFERENCE_EXPOSURE_LIMITS = publicLimits
     if (!profile) throw new Error("Managed releases require the reviewed Eliza Cloud profile")
+    env.CLOUD_PROFILE_DIGEST = createHash("sha256").update(profile).digest("hex")
     const releaseSha = process.env.GITHUB_SHA
     if (!releaseSha || !/^[a-f0-9]{40}$/.test(releaseSha)) throw new Error("Managed releases require their immutable Git revision")
     env.ELIZA_CLOUD_RELEASE_SHA = releaseSha
@@ -491,7 +493,7 @@ export default Alchemy.Stack(
       workerUrl: worker.url,
       versionId: worker.versionId,
       assetHash: pagesAssets.hash,
-      skip: privateBootstrap || process.env.ELIZA_CLOUD_SKIP_VERIFY === "1",
+      skip: privateBootstrap,
     })
 
     return {
