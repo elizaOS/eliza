@@ -329,7 +329,7 @@ effect function adoptNativePopup(raw: unknown): void!!(BrowserTabHost | BrowserP
   const opener = hostedTabNumber(host, popup.opener)
   let adopted = 0
   const tabs = try Tabs.Machine
-  const accepted = try contained(tabs.send({ type: "popup", opener }, (current) => {
+  const sent = try Effect.exit(tabs.send({ type: "popup", opener }, (current) => {
     if (!Tabs.steady(current) || current.open.length >= Tabs.maxTabs || current.selected !== opener ||
       hostedTabId(host, opener) !== popup.opener || host.session.pageBinding(popup.opener) === undefined ||
       current.privates.includes(opener) !== popup.private || host.session.isPrivate(popup.opener) !== popup.private) return false
@@ -338,11 +338,13 @@ effect function adoptNativePopup(raw: unknown): void!!(BrowserTabHost | BrowserP
     adopted = tab
     return true
   }))
-  if (accepted) {
+  if (Exit.isSuccess(sent)) {
     try tellPage(adopted, { type: "popupStarted" })
     return
   }
+  if (adopted !== 0) releaseNativePopup(host, adopted)
   try ignore(hosted("close", (plugin, session) => plugin.close({ session, id: popup.id })))
+  host.session.forget([popup.id])
 }
 
 // spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "A page can go on to another page by itself, through a link or a redirect"; spec/browser/screen/index.md, "A tab gets its native tab when it is the one shown and loads a page, and loses it if Android cannot make one"; spec/browser/screen/index.md, "A tab a page opens is as private as the page, is shown, and is closed again when eight are open or the tabs are not settled"
