@@ -317,14 +317,14 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
   const fiveToSix = turn("Change the 5pm calendar event today to be at 6pm")
   const named = turn("Change the “test event” time to be at 7pm")
   assert.deepStrictEqual([
-    try grounded(byTime, fiveToSix), try grounded(byTitle, named),
+    try grounded(byTime, fiveToSix), try grounded(byTitle, named), try grounded({ ...byTime, event: { ...byTime.event, title: "test event" } }, fiveToSix),
     try grounded({ ...byTitle, change: { time: "19:00", location: "Room 4", title: "test event" } }, named),
     try grounded({ ...byTime, change: { time: "19:00" } }, fiveToSix), try grounded({ ...byTime, event: { time: "16:00" } }, fiveToSix),
     try grounded({ ...byTitle, event: { title: "standup" } }, named), try grounded({ ...byTitle, event: {} }, named),
     try grounded({ ...byTitle, change: {} }, named), try grounded({ ...byTitle, change: { title: "Party" } }, named),
     try grounded({ ...byTime, change: { time: "6pm" } }, fiveToSix),
   ], [
-    byTime, byTitle, { ...byTitle, change: { time: "19:00", location: "", title: "test event" } },
+    byTime, byTitle, byTime, { ...byTitle, change: { time: "19:00", location: "", title: "test event" } },
     "CALENDAR_CLOCK_UNSAID", "CALENDAR_CLOCK_UNSAID", "CALENDAR_NAMED_NOT_REQUESTED", "CALENDAR_EVENT_NOT_POINTED_AT",
     "CALENDAR_CHANGE_NOT_STATED", "CALENDAR_TITLE_NOT_STATED", "DEVICE_OPERATION_INVALID",
   ])
