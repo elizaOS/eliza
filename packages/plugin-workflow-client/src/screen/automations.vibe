@@ -9,7 +9,7 @@ import { WorkflowHttpError } from "../client/workflow-client.vibe"
 import { WorkflowsScreenHost } from "./host.vibe"
 import { type WorkflowsJob, answerJob, declinedStatus } from "./jobs.vibe"
 import { type WorkflowRow, WorkflowRows } from "./list.vibe"
-import { type Prompt, type PromptTiming, TaskReply, TriggerReply, agentAsk, localTimeZone, readAgentFailure, readPromptRuns, readPrompts } from "./routes.vibe"
+import { type Prompt, type PromptTiming, TaskReply, TriggerReply, agentAsk, localTimeZone, readAgentFailure, readPrompts } from "./routes.vibe"
 import { shelf } from "./shelf.vibe"
 
 type EditSource =
@@ -168,7 +168,6 @@ const HeldAutomationChange = Schema.fromJsonString(Schema.Struct({
     Schema.Struct({ triggerType: Schema.Literal("event"), eventKind: Schema.NonEmptyString }),
   ])),
   existingIds: Schema.optionalKey(Schema.Array(Schema.String)),
-  startedAfter: Schema.optionalKey(Schema.Int),
   previousFiredAt: Schema.optionalKey(Schema.String),
   taskVerb: Schema.optionalKey(Schema.Struct({ idempotencyKey: Schema.NonEmptyString, minutes: Schema.optionalKey(Schema.Int) })),
 }))
@@ -274,6 +273,8 @@ function cron(when: When): string {
   return `${when.minute} ${when.hour} * * ${when.preset === "Daily" ? "*" : [...when.days].sort().join(",")}`
 }
 
+error AutomationNoLongerCurrent
+
 effect function change(id: number, wanted: Change, when: When, minutes: number): Event!!AutomationsNeeds {
   const machine = try Model.Machine
   const state = try machine.get()
@@ -283,15 +284,22 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
   const host = try WorkflowsScreenHost
   const scope = try host.owner()
   const failed: Event = { type: "changeAnswered", id, applied: false, fired: wanted === "Fire" ? "DispatchFailed" : "NotFired" }
-  if (!(try rows.sameOwner(scope, state.owner)) || (selected !== undefined && !rowOffers(selected, wanted))) return failed
+  const current = effect {
+    if ((try host.owner()) !== scope || !(try rows.sameOwner(scope, state.owner))) return false
+    const live = try machine.get()
+    return live.owner === state.owner && live.row === state.row && live.change.live && live.change.attempt.id === id
+  }
+  if (!(try current) || (selected !== undefined && !rowOffers(selected, wanted))) return failed
   const key = try host.attemptKey(id)
   const heldKey = automationChangeKey(host.keyPrefix, scope)
   const rawHeld = (store.get(heldKey) catch () => undefined)
   const previousHeld = rawHeld === undefined ? undefined : (Schema.decodeUnknownEffect(HeldAutomationChange)(rawHeld) catch () => undefined)
   let retained = state.change.again
   const persistHeld = effect (record: typeof HeldAutomationChange.Type) => {
+    if (!(try current)) throw new AutomationNoLongerCurrent()
     try store.set(heldKey, JSON.stringify(record))
     retained = true
+    if (!(try current)) throw new AutomationNoLongerCurrent()
   }
   const resolved = effect {
     if (wanted === "Create" || wanted === "Edit") {
@@ -345,12 +353,11 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
         return { ...failed, applied: true }
       }
       if (wanted === "Fire") {
-        const earlier = try readPromptRuns(selected.id)
-        const startedAfter = earlier.reduce((latest, run) => Math.max(latest, run.startedAt + 1), 0)
-        try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id, startedAfter })
+        if (state.change.again) return { type: "changeUnanswered" } as const
+        try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id })
         const run = try agentAsk(post(`${path}/execute`, {}), TriggerExecution)
-        const state: Fired = run.ok && run.result.status === "success" ? "Dispatched" : run.result.status === "skipped" ? "SkippedRun" : "DispatchFailed"
-        return { ...failed, fired: state, applied: state === "Dispatched" }
+        const outcome: Fired = run.ok && run.result.status === "success" ? "Dispatched" : run.result.status === "skipped" ? "SkippedRun" : "DispatchFailed"
+        return { ...failed, fired: outcome, applied: outcome === "Dispatched" }
       }
       return failed
     }
@@ -372,14 +379,13 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
     const taskVerb = state.change.again ? prior : { idempotencyKey: key, ...(duration === undefined ? {} : { minutes: duration }) }
     if (taskVerb === undefined || taskVerb.minutes !== duration) return { type: "changeUnanswered" } as const
     try persistHeld({ id, wanted, targetKind: "Task", targetId: selected.id, taskVerb })
-    if ((try host.owner()) !== scope) return { type: "changeUnanswered" } as const
     const { task } = try agentAsk(post(`${path}/${verb}`, taskVerb), TaskReply)
     return { ...failed, applied: task.taskId === selected.id }
   } catch (error) => !retained || (error instanceof WorkflowHttpError && declinedStatus(error.status)) ? failed : ({ type: "changeUnanswered" } as const)
-  if ((try host.owner()) !== scope) return { type: "changeUnanswered" }
+  if (!(try current)) return failed
   if (resolved.type === "changeAnswered") try ignore(store.remove(heldKey))
   try host.refresh()
-  return resolved
+  return (try current) ? resolved : failed
 }
 
 effect function checkAutomationChange(ticket: number, id: number): Event!!AutomationsNeeds {
@@ -406,11 +412,7 @@ effect function checkAutomationChange(ticket: number, id: number): Event!!Automa
           (held.timezone === undefined || prompt.timezone === held.timezone) &&
           (held.timing === undefined || sameTiming(prompt, held.timing)))
       }
-      if (held.wanted === "Fire") {
-        const runs = try readPromptRuns(held.targetId)
-        const after = held.startedAfter ?? 0
-        return runs.some((run) => run.startedAt >= after)
-      }
+      if (held.wanted === "Fire") return undefined
       const existing: Prompt | null | undefined = effect {
         const { trigger } = try agentAsk(HttpClientRequest.get(promptPath(held.targetId)), TriggerReply)
         return trigger

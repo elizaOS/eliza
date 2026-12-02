@@ -21,12 +21,13 @@ type RunResult = "running" | "finished" | "failed" | "interrupted"
 
 interface Agent {
   owner?: string
+  workflowHidden?: boolean
   approval?: WorkflowApproval
   snooze?: { applied: boolean; delivered: boolean }
   prompts?: Map<string, Prompt>
   promptWrites?: Record<string, unknown>[]
   waiting?: { readonly run: Record<string, unknown>; readonly review: unknown; cancelled: boolean }
-  prompt?: { readonly runs: { startedAt: number; finishedAt: number; status: string }[]; reaches: boolean }
+  prompt?: { readonly runs: { startedAt: number; finishedAt: number; status: string; source: "scheduler" | "manual" }[]; acknowledge: boolean }
   active: boolean
   readonly runs: Record<string, unknown>[]
   readonly submissions: Map<string, Record<string, unknown>>
@@ -53,7 +54,7 @@ effect function answered(agent: Agent, path: string, body: unknown): unknown!!(n
     return { engine: WORKFLOW_ENGINE, status: "ready", manualSubmissionProtocol: 1, approvalReceiptProtocol: 1, metadataMutationProtocol: 1,
       lifecycleMutationProtocol: 1, typedAuthoringProtocol: 1, typedScheduleProtocol: 1 }
   }
-  if (path === "/api/workflow/workflows") return { workflows: [definitionOf(agent)] }
+  if (path === "/api/workflow/workflows") return { workflows: agent.workflowHidden ? [] : [definitionOf(agent)] }
   if (path === "/api/workflow/removed-workflows") return { workflows: [] }
   const approval = agent.approval
   const execution = approval === undefined ? undefined : `/api/workflow/executions/${approval.runId}`
@@ -96,12 +97,19 @@ const promptPath = "/api/triggers"
 const promptRecord = { id: "prompt-1", displayName: "Summarize", instructions: "Summarize my inbox", enabled: true, revision: 1, timezone: "UTC",
   triggerType: "cron", cronExpression: "0 8 * * *" }
 
-function deviceStorage(full: { value: boolean }): KeyValueStore.KeyValueStore {
+function deviceStorage(full: { value: boolean; write?: { entered: Deferred.Deferred<void>; resume: Deferred.Deferred<void> } }): KeyValueStore.KeyValueStore {
   const items = new Map<string, string>()
   return KeyValueStore.makeStringOnly({
     get: (key) => sync(() => items.get(key)),
-    set: (key, value) => full.value ? Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "Storage is full", method: "set", key }))
-      : sync(() => { items.set(key, value) }),
+    set: effect (key, value) => {
+      if (full.value) throw new KeyValueStore.KeyValueStoreError({ message: "Storage is full", method: "set", key })
+      const write = full.write
+      if (write !== undefined) {
+        try Deferred.succeed(write.entered, undefined)
+        try Deferred.await(write.resume)
+      }
+      items.set(key, value)
+    },
     remove: (key) => sync(() => { items.delete(key) }),
     clear: sync(() => items.clear()),
     size: sync(() => items.size),
@@ -153,8 +161,9 @@ function agentHost(agent: Agent) {
         if (request.url === `${promptPath}/${promptRecord.id}`) return { trigger: promptRecord }
         if (request.url === `${promptPath}/${promptRecord.id}/runs`) return { runs: prompt.runs }
         if (request.url === `${promptPath}/${promptRecord.id}/execute`) {
-          if (prompt.reaches) prompt.runs.unshift({ startedAt: 9_000, finishedAt: 9_100, status: "success" })
-          throw workflowHttpError(0, {})
+          if (!prompt.acknowledge) throw workflowHttpError(0, {})
+          prompt.runs.unshift({ startedAt: 9_000, finishedAt: 9_100, status: "success", source: "manual" })
+          return { ok: true, result: { status: "success" } }
         }
       }
       if (request.url.startsWith("/api/triggers")) {
@@ -435,10 +444,10 @@ it.effect(`An unanswered Snooze is settled only from its own agent receipt (spec
   }
 })
 
-it.effect(`Run a prompt now only once it is kept, and settle a lost run from the agent's own runs (spec/workflow/screen/automations.md, "A recorded change is sent once, naming its number, what it does and exactly what was reviewed"; spec/workflow/screen/request.md, "A new request takes the next number and is recorded before anything is sent"; spec/workflow/screen/automations.md, "A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked")`, effect () => {
-  const prompt = { runs: [{ startedAt: 5_000, finishedAt: 5_100, status: "success" }], reaches: false }
+it.effect(`Send a kept Prompt Fire for its current owner and keep an uncorrelated reply unknown (spec/workflow/screen/automations.md, "A recorded change is sent once, naming its number, what it does and exactly what was reviewed"; spec/workflow/screen/request.md, "A new request takes the next number and is recorded before anything is sent"; spec/workflow/screen/automations.md, "A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked")`, effect () => {
+  const prompt: NonNullable<Agent["prompt"]> = { runs: [{ startedAt: 5_000, finishedAt: 5_100, status: "success", source: "scheduler" }], acknowledge: false }
   const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running", prompt }
-  const full = { value: true }
+  const full: Parameters<typeof deviceStorage>[0] = { value: true }
   provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords,
     Layer.succeed(KeyValueStore.KeyValueStore, deviceStorage(full))) {
     const automations = try WorkflowsAutomations.Machine
@@ -457,15 +466,46 @@ it.effect(`Run a prompt now only once it is kept, and settle a lost run from the
 
     full.value = false
     try fire()
+    const heldKey = "device/workflows/automation-change/owner-a"
+    const kept = try store.get(heldKey)
+    assert.isDefined(kept)
+    prompt.runs.unshift({ startedAt: 8_000, finishedAt: 8_100, status: "success", source: "scheduler" })
     try settle(try automations.send({ type: "checkChange" }))
     const missing = (try automations.get()).change
-    assert.deepStrictEqual({ outcome: missing.attempt.outcome, offered: missing.offered, executes: executes() }, { outcome: "Refused", offered: true, executes: 1 })
+    assert.deepStrictEqual({ outcome: missing.attempt.outcome, checked: missing.record.status, offered: missing.offered, executes: executes(), kept: try store.get(heldKey) },
+      { outcome: "Sent", checked: "Failed", offered: false, executes: 1, kept })
+    try automations.send({ type: "letGo" })
+    assert.strictEqual((try automations.get()).change.attempt.outcome, "Unknown")
 
-    prompt.reaches = true
-    try settle(try automations.send({ type: "resendChange" }))
-    try settle(try automations.send({ type: "checkChange" }))
-    assert.deepStrictEqual({ outcome: (try automations.get()).change.attempt.outcome, executes: executes(), held: try store.get("device/workflows/automation-change/owner-a") },
+    prompt.acknowledge = true
+    try fire()
+    assert.deepStrictEqual({ outcome: (try automations.get()).change.attempt.outcome, executes: executes(), held: try store.get(heldKey) },
       { outcome: "Confirmed", executes: 2, held: undefined })
+
+    const counts: number[] = []
+    for (const restore of [false, true]) {
+      if (restore) {
+        agent.owner = "owner-a"
+        try focusAutomation(promptRecord.id)
+      }
+      const entered = try Deferred.make<void>()
+      const resume = try Deferred.make<void>()
+      full.write = { entered, resume }
+      const oldFire = fork exit(fire())
+      try Deferred.await(entered)
+      const rows = try WorkflowRows
+      agent.owner = "owner-b"
+      try automations.send({ type: "ownerChanged", owner: try rows.owner("owner-b", "") })
+      if (restore) {
+        agent.owner = "owner-a"
+        try automations.send({ type: "ownerChanged", owner: try rows.owner("owner-a", "") })
+      }
+      try Deferred.succeed(resume, undefined)
+      join oldFire
+      full.write = undefined
+      counts.push(executes())
+    }
+    assert.deepStrictEqual(counts, [2, 2])
   }
 })
 
@@ -486,6 +526,7 @@ it.effect(`Open a run's approval from its notice, answer it, then confirm its de
   const offer = (id: string, text: string): WorkflowDeviceOffer => ({ id, digest: id, expiresAt: 60_000, target: phone,
     binding: { workflowId, versionId, runId: "run-approval", stepId: "speak", specDigest }, operation: { type: "speak_text", text } })
   let offered = [offer("offer-1", "Good morning")]
+  let reading: { entered: Deferred.Deferred<void>; resume: Deferred.Deferred<void> } | undefined
   let tap: NoticeTap = "Current"
   const settled: string[] = []
   const decisions: unknown[] = []
@@ -496,7 +537,14 @@ it.effect(`Open a run's approval from its notice, answer it, then confirm its de
       settled.push(approval.requestDigest)
       tap = "Untapped"
     }),
-    offers: () => sync(() => offered),
+    offers: effect () => {
+      const held = reading
+      if (held !== undefined) {
+        try Deferred.succeed(held.entered, undefined)
+        try Deferred.await(held.resume)
+      }
+      return offered
+    },
     decide: effect (shown, approved, current, authorized) => {
       decisions.push({ id: shown.id, approved, current: try current, authorized: try authorized })
       return true
@@ -524,6 +572,12 @@ it.effect(`Open a run's approval from its notice, answer it, then confirm its de
     }
 
     try open()
+    agent.workflowHidden = true
+    try refreshWorkflowList()
+    try followApprovalTap(approvalTapOf(try approvals.get()))
+    assert.deepStrictEqual(settled, [])
+    agent.workflowHidden = false
+    try refreshWorkflowList()
     try followApprovalTap(approvalTapOf(try approvals.get()))
     const asked = try approvals.get()
     assert.deepStrictEqual({ opened: asked.opened, approval: asked.approval, sheet: asked.sheet, settled, device: try shown() },
@@ -532,9 +586,32 @@ it.effect(`Open a run's approval from its notice, answer it, then confirm its de
     try approvals.send({ type: "decide", approve: true, now: 0 })
     assert.deepStrictEqual({ approval: (try approvals.get()).approval, agent: agent.approval?.status }, { approval: "Approved", agent: "approved" })
 
+    const entered = try Deferred.make<void>()
+    const resume = try Deferred.make<void>()
+    reading = { entered, resume }
+    const olderWatch = approvalsWatchOf(try sheet.get())
+    const oldRead = fork watchApprovals(olderWatch)
+    try Deferred.await(entered)
+    try sheet.send({ type: "closeRun" })
+    try sheet.send({ type: "openRun", runId: listed.number, status: listed.status, version: 1, newest: 1 })
+    try Deferred.succeed(resume, undefined)
+    join oldRead
+    reading = undefined
+    assert.deepStrictEqual(try shown(), { phase: "DeviceIdle", detail: undefined })
+
+    try open()
+    assert.deepStrictEqual(try shown(), { phase: "DeviceShown", detail: ["Good morning"] })
+    offered = [offer("offer-1", "Good morning"), offer("other", "Other speech")]
+    try open()
+    assert.deepStrictEqual(try shown(), { phase: "DeviceIdle", detail: undefined })
+    offered = [offer("offer-1", "Good morning")]
+    try open()
+    waiting.cancelled = true
+    try open()
+    assert.deepStrictEqual(try shown(), { phase: "DeviceIdle", detail: undefined })
+    waiting.cancelled = false
     try open()
     const first = try pending.device()
-    assert.deepStrictEqual(try shown(), { phase: "DeviceShown", detail: ["Good morning"] })
     waiting.cancelled = true
     try approvals.send({ type: "decideDevice", number: first?.number ?? 0, runNumber: listed.number, approved: true, now: 0 })
     assert.deepStrictEqual({ device: try shown(), decisions }, { device: { phase: "DeviceUnconfirmed", detail: ["Good morning"] }, decisions: [] })
