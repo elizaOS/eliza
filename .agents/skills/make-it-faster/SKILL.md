@@ -17,7 +17,7 @@ Optimization without measurement is guessing. Vet every baseline and speedup wit
    - **Feature / PR pass (default):** changed files (`git diff --name-only <base>...HEAD`), their owning `spec/` modules, direct callers, hot paths, emitted client chunks, and Turbo tasks they touch.
    - **Full pass (app finish or major milestone):** every active package, runtime entrypoint, production bundle, and workspace task.
 3. **Measure before editing.** Capture reproducible baselines for the affected dimensions (end-to-end latency/throughput, render frame cost, production bundle bytes, `pnpm build` / `pnpm check` / `pnpm test` wall time), write down the threshold that would justify a change, and identify the limiter from a real profile or build artifact per [benchmark-checklist](../benchmark-checklist/SKILL.md).
-   - If a benchmark will be rerun across edits or PRs, add it as a `pnpm cli <command> --json` subcommand in `packages/cli` ([principle-build-the-lever](../principle-build-the-lever/SKILL.md)) rather than an ad-hoc script.
+   - If a benchmark will be rerun across edits or PRs, add it as a typed `--json` script in the owning package's `package.json` ([principle-build-the-lever](../principle-build-the-lever/SKILL.md)) rather than an ad-hoc script.
 
 ## Phase 1: Profile and audit the four surfaces
 
