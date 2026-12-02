@@ -898,6 +898,15 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const namedToday = try said("slot-20j", "Rename today's huddle, I am back 3 days from tomorrow, just this one", { subaction: "update_event", query: "huddle", recurrenceScope: "instance", title: "Packing" })
   assert.deepStrictEqual([namedToday.success, at(namedToday.data, "event", "title"), ...span(namedToday)],
     [true, "Packing", "2030-03-01T21:00:00.000Z", "2030-03-01T21:15:00.000Z"])
+  try run("slot-20k", { subaction: "create_event", title: "Rounds", startAt: "2030-03-01T14:00", durationMinutes: 15, repeat: "daily" })
+  try TestClock.setTime(Date.parse("2030-03-02T07:30:00Z"))
+  const rounds = { subaction: "update_event", query: "rounds", recurrenceScope: "instance" }
+  const greeting = try said("slot-20l", "Today, please rename the rounds 3 days from tomorrow, just this one", { ...rounds, title: "Planning" })
+  const aside = try said("slot-20m", "Today’s weather is nice, please rename the rounds 4 days from tomorrow, just this one", { ...rounds, title: "Review" })
+  assert.deepStrictEqual([greeting, aside].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Planning", "2030-03-05T22:00:00.000Z", "2030-03-05T22:15:00.000Z"],
+    [true, "Review", "2030-03-06T22:00:00.000Z", "2030-03-06T22:15:00.000Z"],
+  ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }

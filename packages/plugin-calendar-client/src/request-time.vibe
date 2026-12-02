@@ -98,19 +98,21 @@ function spanDays(match: RegExpExecArray | null): number | undefined {
   return match === null || spanned === undefined ? undefined : match[2].startsWith("week") ? spanned * 7 : spanned
 }
 
-function relativeDayOffset(text: string): number | undefined {
+type DateReading = "standalone" | "event" | "eventWithPossessiveToday"
+
+function relativeDayOffset(text: string, use: DateReading): number | undefined {
   const clock = compiled(clockMentionSource, "i")
   const [clocked, other] = text.split(/[,;!?]|(?<!\b[ap]\.m)\.(?=\s|$)/).filter((clause) => clock.test(clause))
-  const clockedDay = clocked === undefined || other !== undefined ? undefined : dayOffsetIn(clocked)
-  return clockedDay ?? dayOffsetIn(text)
+  const clockedDay = clocked === undefined || other !== undefined ? undefined : dayOffsetIn(clocked, use)
+  return clockedDay ?? dayOffsetIn(text, use)
 }
 
-function dayOffsetIn(text: string): number | undefined {
+function dayOffsetIn(text: string, use: DateReading): number | undefined {
   if (/\bday after tomorrow\b/.test(text)) return 2
   if (/\bday before yesterday\b/.test(text)) return -2
   const statedSpan = spanAhead.exec(text) ?? spanFromToday.exec(text) ?? spanWithDayAnchor.exec(text)
   const anchor = statedSpan?.groups?.anchor
-  const namedDay = /\b(today|tomorrow|yesterday)\b/.exec(text)
+  const namedDay = (use === "event" ? /\b(tomorrow|yesterday)\b/ : /\b(tomorrow|yesterday|today(?=['’]s\b))\b/).exec(text)
   if (statedSpan !== null && anchor !== undefined && namedDay !== null && namedDay.index < statedSpan.index) return namedDay[1] === "tomorrow" ? 1 : namedDay[1] === "yesterday" ? -1 : 0
   const days = spanDays(statedSpan)
   if (days !== undefined) return (statedSpan?.groups?.relation === "before" ? -days : days) + (anchor === "tomorrow" ? 1 : anchor === "yesterday" ? -1 : 0)
@@ -161,7 +163,7 @@ const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
 const numericDatePattern = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/g
 const leadingClockSuffix = compiled(String.raw`^(?::\d{2})?\s*${meridiem}(?![a-z])`, "i")
 
-function explicitLocalDate(value: string, timeZone: string, now: Date, use: "event" | "standalone"): ParsedLocalDate {
+function explicitLocalDate(value: string, timeZone: string, now: Date, use: DateReading): ParsedLocalDate {
   const text = normalized(value)
   const today = getZonedDateParts(now, timeZone)
   if (today === undefined) return undefined
@@ -178,7 +180,7 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: "eve
     const date = { year, month: month + 1, day: Number(named[2]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
-  const hasDayWord = weekdayNamePattern.test(text) || relativeDayOffset(text) !== undefined
+  const hasDayWord = weekdayNamePattern.test(text) || relativeDayOffset(text, use) !== undefined
   for (const numeric of text.matchAll(numericDatePattern)) {
     const raw = numeric[4]
     const index = numeric.index ?? 0
@@ -192,8 +194,8 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: "eve
     if (realDay(date.year, date.month, date.day) && !timeRange) return date
   }
   const weekday = weekdayDate(text, today)
-  if (weekday !== undefined && (weekday !== "UnresolvedDate" || use === "event")) return weekday
-  const offset = relativeDayOffset(text)
+  if (weekday !== undefined && (weekday !== "UnresolvedDate" || use !== "standalone")) return weekday
+  const offset = relativeDayOffset(text, use)
   return offset === undefined ? undefined : addDaysToLocalDate(today, offset)
 }
 
@@ -222,12 +224,13 @@ interface EventDay {
 const nameIn = (name: string, text: string) => name.trim() === "" ? null : compiled(literal(name.trim()), "iu").exec(text)
 
 export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | "UnresolvedDate" | undefined {
-  const unnamed = asked.titles.reduce((left, title) => title.trim() === "" ? left : left.replace(compiled(literal(title.trim()), "giu"), " "), text)
+  const unnamed = asked.titles.reduce((left, title) => title.trim() === "" ? left : left.replace(compiled(literal(title.trim()), "giu"), (found) => " ".repeat(found.length)), text)
   const cut = asked.moving ? unnamed.search(destinationMarker) : -1
   const about = cut === -1 ? unnamed : unnamed.slice(0, cut)
-  const date = explicitLocalDate(about, asked.zone, asked.now, "event")
-  if (date === undefined || date === "UnresolvedDate") return date
   const named = [...asked.titles, asked.query].map((name) => nameIn(name, text)).find((found) => found !== null)
+  const namesToday = named !== undefined && named.index < about.length && /\btoday['’]s\s*$/i.test(text.slice(0, named.index))
+  const date = explicitLocalDate(about, asked.zone, asked.now, namesToday ? "eventWithPossessiveToday" : "event")
+  if (date === undefined || date === "UnresolvedDate") return date
   const followsName = named !== undefined && named !== null
     && parseExplicitLocalDate(text.slice(0, named.index), asked.zone, asked.now) === undefined
     && parseExplicitLocalDate(text.slice(named.index + named[0].length), asked.zone, asked.now) !== undefined
