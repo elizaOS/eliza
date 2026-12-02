@@ -4,6 +4,8 @@ import {
   slotAdmission, storageStatus as modelStatus,
   type Event, type KeyRead, type OpenEvidence, type Seal, type StoredTask, type TaskStore,
 } from "../../gen/agent__tasks__store.effect.vibe"
+import type { Sender } from "vibestack/machine"
+import { noAccount } from "./launch-owner.auth.vibe"
 import { createTaskSealer, type TaskKeys, type TaskSealer } from "./sealing.vibe"
 
 export error StorageUnavailable { reason: string; get code() { return "TASK_STORAGE_UNAVAILABLE" } }
@@ -307,13 +309,13 @@ export interface TaskStoreOptions {
 
 export interface TaskRecords {
   storageStatus(): TaskStorageStatus!!
-  open(account: string): void!StorageFailure
+  open(account: Sender<string>): void!StorageFailure
   current(): (TaskRecord | null)!(StorageFailure | Corrupt)
   get(taskId: string): (TaskRecord | null)!(StorageFailure | Corrupt | Unreadable)
   create(record: TaskRecord): void!(StorageFailure | Corrupt | Unreadable | SlotTaken)
   save(record: TaskRecord): void!(StorageFailure | Corrupt | Unreadable | NoTask | SlotTaken)
   unreadable(): readonly UnreadableTaskRecord[]!StorageUnavailable
-  acknowledgeUnreadable(by: string, taskId: string): UnreadableTaskRecord!(StorageFailure | Corrupt | NoTask | NotOwner | SlotTaken)
+  acknowledgeUnreadable(by: Sender<string>, taskId: string): UnreadableTaskRecord!(StorageFailure | Corrupt | NoTask | NotOwner | SlotTaken)
   close(): void!!
 }
 
@@ -347,7 +349,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
   const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const aside = new Map<string, UnreadableTaskRecord>()
   let writer: Writer | undefined
-  let owner = ""
+  let owner = noAccount
 
   effect function send(event: Event) {
     return try orDie(machine.send(event, owner))
@@ -428,7 +430,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
     return { seal: { account: unauthenticated, purpose: "TaskRecord" } }
   }
 
-  effect function refuse(account: string, evidence: OpenEvidence, keys: TaskKeys | undefined, lock: LockIdentity | undefined, reason: string) {
+  effect function refuse(account: Sender<string>, evidence: OpenEvidence, keys: TaskKeys | undefined, lock: LockIdentity | undefined, reason: string) {
     if (keys !== undefined) try orDie(host(() => keys.wipe(), "The task keys could not be wiped"))
     if (lock !== undefined) host(() => releaseLock(lock), "The task store lock could not be released") catch () => undefined
     try orDie(machine.send({ type: "openStore", account, evidence }, account))
@@ -474,7 +476,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
       }
     },
 
-    effect open(account: string) {
+    effect open(account: Sender<string>) {
       const state = try machine.get()
       if (holdsLock(state)) {
         if (state.account === account) return
@@ -563,7 +565,7 @@ export effect function createTaskStore(options: TaskStoreOptions) {
       return [...aside.values()]
     },
 
-    effect acknowledgeUnreadable(by: string, taskId: string) {
+    effect acknowledgeUnreadable(by: Sender<string>, taskId: string) {
       const state = try machine.get()
       if (!canAcknowledgeUnreadable(state, by, taskId)) {
         const read = readTask(state, taskId)

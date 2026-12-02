@@ -10,6 +10,8 @@ import {
 } from "../../gen/agent__tasks.effect.vibe"
 import { initial as emptyTask, ownedRevision, type Interactive, type Operation, type OperationStatus, type Owner } from "../../gen/core__interactiveTask.effect.vibe"
 import { runningTask, startReply } from "../../gen/agent__tasks__wire.effect.vibe"
+import type { Sender } from "vibestack/machine"
+import { holder, launchAccount, launchedBy, modelOwner } from "./launch-owner.auth.vibe"
 import type { PauseReason, TaskStart, TaskWrite } from "./routes.vibe"
 import type { TaskRecord, TaskRecords, UnreadableTaskRecord } from "./store.vibe"
 
@@ -96,10 +98,6 @@ const storageFailures: ReadonlySet<string> = new Set(["StorageUnavailable", "Out
 const lost: Reported = { result: "Unknown", evidenceRef: "" }
 
 const eventPageSize = 128
-
-export function modelOwner(owner: TaskOwner): Owner {
-  return { agentId: owner.agentId, actorId: owner.actorId, connector: `${owner.connector.source}:${owner.connector.accountId}` }
-}
 
 function modelOperation(operation: TaskOperation): Operation {
   const { proposal } = operation
@@ -230,7 +228,7 @@ effect function taskCustody(options: TaskHostOptions) {
     return serial.withPermits(1)(work)
   }
 
-  effect function send(event: Event, by: Owner, next?: TaskRecord | null) {
+  effect function send(event: Event, by: Sender<Owner>, next?: TaskRecord | null) {
     staged = next
     return machine.send(event, by) catch effect (rejected) => {
       staged = undefined
@@ -239,7 +237,7 @@ effect function taskCustody(options: TaskHostOptions) {
   }
 
   effect function commit(event: Event, next?: TaskRecord | null) {
-    return try send(event, custody.owner, next)
+    return try send(event, holder(custody), next)
   }
 
   effect function offer(event: Event) {
@@ -357,7 +355,7 @@ effect function taskCustody(options: TaskHostOptions) {
   effect function start(owner: TaskOwner) {
     return try locked(effect {
       if (custody.started) throw refused("TASK_CONFLICT", "The task host has already started")
-      try store.open(owner.connector.accountId)
+      try store.open(launchAccount(owner))
       const found = store.current() catch effect (error) => {
         try store.close()
         throw error
@@ -366,7 +364,7 @@ effect function taskCustody(options: TaskHostOptions) {
         try store.close()
         throw refused("TASK_ACCOUNT_CHANGED", "The stored task belongs to another account")
       }
-      const by = modelOwner(owner)
+      const by = launchedBy(owner)
       record = found
       if (found !== null && custody.owner.agentId === "") custody = { ...custody, owner: by }
       if (!enabled(project(), { type: "start" }, by)) {
@@ -706,7 +704,7 @@ export effect function createTaskHost(options: TaskHostOptions) {
 
   effect function acknowledgeUnreadable(taskId: string) {
     const owner = try host.serving()
-    return try host.guarded(store.acknowledgeUnreadable(owner.connector.accountId, taskId))
+    return try host.guarded(store.acknowledgeUnreadable(launchAccount(owner), taskId))
   }
 
   effect function unreadable() {

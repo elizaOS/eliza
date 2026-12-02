@@ -5,6 +5,7 @@ module node {
   import { canClaimCompletion, completionDeadline, followUpOffered, type DeviceRequest } from "../../gen/agent__deviceActions.effect.vibe"
   import { completableRead } from "../../gen/agent__deviceActions__operations.ts"
   import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
+  import type { Sender } from "vibestack/machine"
   import { type LocalRoute, type RouteInput, readTurnContext, capabilitiesHeader, negotiation, latestSenderReplyFor, readOperation, validate, type CheckedOperation } from "@elizaos/agent"
   import { recordOf, type ConversationOwner } from "../conversation/conversations.vibe"
   import { offerProposal } from "./proposal/offer.vibe"
@@ -15,7 +16,7 @@ module node {
   interface ReadCompletionContext {
     readonly runtime: AgentRuntime
     readonly owner: ConversationOwner
-    readonly sender: (input: RouteInput) => Effect.Effect<SessionOwner | undefined, DeviceStoreUnavailable>
+    readonly sender: (input: RouteInput) => Effect.Effect<Sender<SessionOwner> | undefined, DeviceStoreUnavailable>
   }
 
   const Hint = Schema.Struct({
@@ -60,7 +61,7 @@ module node {
   class CompletionFailed extends Error {}
   class CompletionClosed extends Error {}
 
-  async function send(machine: DeviceRequestRecord["machine"], event: RequestEvent, by: SessionOwner): Promise<DeviceRequest | undefined> {
+  async function send(machine: DeviceRequestRecord["machine"], event: RequestEvent, by: Sender<SessionOwner>): Promise<DeviceRequest | undefined> {
     const sent = await Effect.runPromise(Effect.result(machine.send(event, by)))
     return Result.isSuccess(sent) ? sent.success : undefined
   }
@@ -135,7 +136,7 @@ module node {
       }
     }
 
-    async function offerFollowUp(record: DeviceRequestRecord, next: unknown, original: Memory & { id: UUID }, hint: Hint, by: SessionOwner, header: string | undefined, delivered: boolean) {
+    async function offerFollowUp(record: DeviceRequestRecord, next: unknown, original: Memory & { id: UUID }, hint: Hint, by: Sender<SessionOwner>, header: string | undefined, delivered: boolean) {
       const read = readFamily(record)
       const checked = next === undefined ? undefined : validate(next, negotiation(true, header), "NoBinding")
       const ownType = checked !== undefined && read !== undefined && read.family.types.includes(checked.operation.type)
@@ -149,7 +150,7 @@ module node {
       }
     }
 
-    async function deliver(record: DeviceRequestRecord, { hint, version }: CompletionRequest, by: SessionOwner, header: string | undefined) {
+    async function deliver(record: DeviceRequestRecord, { hint, version }: CompletionRequest, by: Sender<SessionOwner>, header: string | undefined) {
       const kept = await runtime.getCache<Kept>(cacheKey(hint))
       if (kept === undefined) return failure(409, "completion_reply_missing")
       const original = await originalMessage(hint)
@@ -182,7 +183,7 @@ module node {
       } satisfies Reply } }
     }
 
-    async function complete(record: DeviceRequestRecord, request: CompletionRequest, by: SessionOwner, signal: AbortSignal, header: string | undefined) {
+    async function complete(record: DeviceRequestRecord, request: CompletionRequest, by: Sender<SessionOwner>, signal: AbortSignal, header: string | undefined) {
       const { hint } = request
       const claimed = await send(record.machine, { type: "claimCompletion", hint }, by)
       if (claimed === undefined) return failure(409, "completion_refused")
@@ -209,7 +210,7 @@ module node {
       }
     }
 
-    async function guarded(input: RouteInput, work: (record: DeviceRequestRecord, by: SessionOwner) => Promise<{ readonly status: number; readonly body: object }>) {
+    async function guarded(input: RouteInput, work: (record: DeviceRequestRecord, by: Sender<SessionOwner>) => Promise<{ readonly status: number; readonly body: object }>) {
       try {
         const by = await Effect.runPromise(sender(input))
         if (by === undefined) return failure(401, "device_unauthorized")

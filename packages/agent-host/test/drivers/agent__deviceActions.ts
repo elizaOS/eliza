@@ -6,12 +6,14 @@ import type { IDatabaseAdapter, UUID } from "@elizaos/core";
 import type { Driver, Options } from "../../gen/agent__deviceActions.conformance.ts";
 import type { DeviceRequest, Event, ReceiptOutcome } from "../../gen/agent__deviceActions.ts";
 import type { SessionOwner } from "../../gen/core__sessions.ts";
+import type { Sender } from "vibestack/machine";
 import {
   changeEnrollment, commitReadCompletion, deviceReviewRows, enrollment, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, recordRequestReview, requestSnapshot, retireRequest,
   type RequestTerms,
 } from "../../src/device-actions/store.vibe";
 import { openDeviceStorage } from "../../src/storage/index.vibe";
 import { scratchDirectory, type Scratch } from "../support/scratch.ts";
+import { tracedOwner } from "../support/traced-owner.auth.ts";
 
 interface Sql {
   query<R>(text: string, params?: unknown[]): Promise<{ rows: R[] }>;
@@ -108,7 +110,7 @@ async function currentState(adapter: IDatabaseAdapter): Promise<DeviceRequest> {
 async function sendToOpenRequest(
   adapter: IDatabaseAdapter,
   event: Exclude<Event, Extract<Event, { type: "receipt" | "claim" | "decide" }>>,
-  by: SessionOwner,
+  by: Sender<SessionOwner>,
 ): Promise<"accepted" | "refused"> {
   if (activeProposalId === undefined) return "refused";
   const record = await run(openRequest(adapter, activeProposalId));
@@ -119,7 +121,7 @@ async function sendToOpenRequest(
   ));
 }
 
-async function send(event: Event, by: SessionOwner): Promise<"accepted" | "refused"> {
+async function send(event: Event, by: Sender<SessionOwner>): Promise<"accepted" | "refused"> {
   const adapter = await store();
   switch (event.type) {
     case "registerDevice": {
@@ -268,7 +270,7 @@ export const driver: Driver<DeviceRequest> & { [Symbol.asyncDispose](): Promise<
     activeProposalId = undefined;
     claimBinding = undefined;
   },
-  dispatch: (_key, event, by) => send(event, asOwner(by)),
+  dispatch: (_key, event, by) => send(event, tracedOwner(asOwner(by))),
   observe: async () => await currentState(await store()),
   async [Symbol.asyncDispose]() {
     clockActive = false;

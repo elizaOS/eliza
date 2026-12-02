@@ -1,5 +1,5 @@
 // spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"; spec/cloud/billing/subscriptions.md, "Story: Change my plan one command at a time"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
-import { Rejected, apply, connectorOf, decodeState, elapse, initial, receiptStatus, staleAt, type Event, type LookupResult, type ProviderReply as Reply, type Receipt, type ReceiptStatus, type RefusalCause } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
+import { Rejected, apply, decodeState, elapse, initial, receiptStatus, staleAt, type Event, type LookupResult, type ProviderReply as Reply, type Receipt, type ReceiptStatus, type RefusalCause } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import { apply as applyReview, commandLifetime, commandStaleAfter, canConfirm as canConfirmReview, canFinish as canFinishReview, canReceiveReply as canReceiveReviewReply,
   alwaysCommandIsWellFormed, alwaysOutcomeFollowsTheReceipt, alwaysQuoteIsTheReviewedEstimate, alwaysReceiptIsSound, isStarted,
   canResolve as canResolveReview, isFinished as isReviewFinished, parseState as parsePlanState } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
@@ -9,8 +9,10 @@ import type { ProviderKind } from "../../gen/cloud__shared__types.ts"
 import { refused, type Refused } from "../http/refusal.vibe"
 import { json, jsonBody, owner, type CloudContext, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import { Deployment } from "@elizaos/cloud"
+import type { Sender } from "vibestack/machine"
 import { dispatchPlanUndo, failureReply, findUndoOutcome, type StripeUndoTerms } from "../providers/stripe.vibe"
 import { dispatchOnce, renderProviderKey, requestDigest, resolveUnknown, type ProviderReply } from "../shared/dispatch-once.vibe"
+import { receiptOwner, recordedOwner } from "../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../shared/sealing.vibe"
 import { loadRow, stepRow, type RowConflict, RowCorrupt, type MachineRows } from "../store/rows.vibe"
 import { Store, type Row, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
@@ -57,7 +59,7 @@ interface CommandRequest {
 
 interface Sent {
   readonly event: Event
-  readonly by: SessionOwner
+  readonly by: Sender<SessionOwner>
   readonly now: number
 }
 
@@ -109,10 +111,6 @@ function wireStatus(status: ReceiptStatus): WireCommandStatus {
 
 function subscriptionIdOf(receipt: Receipt): string {
   return receipt.providerKey.providerId.slice(0, receipt.providerKey.providerId.lastIndexOf(":"))
-}
-
-function senderOf(organizationId: string, userId: string, providerKind: ProviderKind): SessionOwner {
-  return { agentId: organizationId, actorId: userId, connector: connectorOf(providerKind) }
 }
 
 export effect function refuseRetainedCommandConflict(tx: Tx, organizationId: string, commandId: string) {
@@ -211,7 +209,7 @@ effect function settleReviewedUndo(store: Store.Shape, row: PlanCommandRecord, e
     if (current === undefined || current.command.kind !== "UndoCommand" || isReviewFinished(current.command)) return
     const now = try Clock.currentTimeMillis
     const command = commandAt(current.command, now)
-    const actor = command.receipt.session.owner
+    const actor = recordedOwner(command.receipt)
     const lookup = event.tag === "EffectSeen" || event.tag === "RefusalSeen" || event.tag === "NothingSeen"
     const next = lookup
       ? (canResolveReview(command, event) ? (try applyReview(command, { type: "resolve", lookup: event }, actor)).state : command)
@@ -252,7 +250,7 @@ effect function sendReviewedUndo(row: PlanCommandRecord) {
 effect function confirmReviewedUndo(request: CommandRequest, quoteId: string | undefined, authorization: string | undefined) {
   const store = try Store
   const commandId = commandIdOf(request.organizationId, request.userId, request.idempotencyKey)
-  const by = senderOf(request.organizationId, request.userId, undoCommand.providerKind)
+  const by = receiptOwner(request, undoCommand.providerKind)
   const digest = commandDigest("UndoCommand", request)
   const before = try freshOwner(authorization)
   const admitted = try store.transaction(effect (tx: Tx) => {
@@ -320,7 +318,7 @@ export function prepareCancellation(subscriptionId: string, commandId: string, d
     staleAfter: policy.staleAfter, expiresAt: now + commandLifetime }
 }
 
-effect function admit(spec: CommandSpec, request: CommandRequest, commandId: string, by: SessionOwner, now: number): void!(StoreFailure | RowCorrupt | RowConflict | Rejected | SubscriptionRejected | Refused | CommandReplayed)!Store {
+effect function admit(spec: CommandSpec, request: CommandRequest, commandId: string, by: Sender<SessionOwner>, now: number): void!(StoreFailure | RowCorrupt | RowConflict | Rejected | SubscriptionRejected | Refused | CommandReplayed)!Store {
   const store = try Store
   const digest = commandDigest(spec.kind, request)
   const prepare = prepareCancellation(request.subscriptionId, commandId, digest, now, spec)
@@ -346,7 +344,7 @@ effect function admit(spec: CommandSpec, request: CommandRequest, commandId: str
   })
 }
 
-effect function record(store: Store.Shape, row: CommandRow, by: SessionOwner, event: Event, now: number) {
+effect function record(store: Store.Shape, row: CommandRow, by: Sender<SessionOwner>, event: Event, now: number) {
   store.transaction((tx) => stepCommand(tx, row, { event, by, now })) catch effect (failure) => match (failure) {
     when Rejected: undefined;
     default: throw failure;
@@ -382,7 +380,7 @@ effect function settle(spec: CommandSpec, organizationId: string, commandId: str
   const row = try store.transaction((tx) => commandRow(tx, commandId, false))
   if (row === undefined) return
   if (statusAt(row.receipt, now) === "StatusUnknown") {
-    const by = row.receipt.session.owner
+    const by = recordedOwner(row.receipt)
     try resolveUnknown({
       lookup: spec.lookup(subscriptionIdOf(row.receipt), now + providerTimeout),
       record: (seen: ProviderReply<LookupResult>, at: number) => seen.kind === "applied" ? record(store, row, by, { type: "resolve", lookup: seen.value }, at) : Effect.void
@@ -396,7 +394,7 @@ effect function runCommand(spec: CommandSpec, request: CommandRequest) {
   const now = try Clock.currentTimeMillis
   if (!idempotencyKeyPattern.test(request.idempotencyKey)) throw refused("InvalidRequest")
   const commandId = commandIdOf(request.organizationId, request.userId, request.idempotencyKey)
-  const by = senderOf(request.organizationId, request.userId, spec.providerKind)
+  const by = receiptOwner(request, spec.providerKind)
   const replayed = admit(spec, request, commandId, by, now) catch effect (failure) => match (failure) {
     when CommandReplayed: true;
     default: throw failure;

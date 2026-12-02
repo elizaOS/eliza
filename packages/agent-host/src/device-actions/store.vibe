@@ -4,6 +4,7 @@ import { apply, enrollmentKeyMatches, initial, machineOver, noOwner, replacesEnr
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import type { DeviceView, RevisionRead, ViewProfile } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
 import { currentFiber, readFirst } from "../storage/transaction.vibe"
+import type { Sender } from "vibestack/machine"
 
 export error DeviceStoreUnavailable { step: string; cause: unknown }
 export error EnrollmentKeyChanged {}
@@ -489,7 +490,7 @@ type RequestMachine = Effect.Success<ReturnType<typeof machineOver>>
 export interface DeviceRequestRecord {
   readonly machine: {
     readonly get: RequestMachine["get"]
-    readonly send: (event: RequestEvent, by: SessionOwner) => ReturnType<RequestMachine["send"]>
+    readonly send: (event: RequestEvent, by: Sender<SessionOwner>) => ReturnType<RequestMachine["send"]>
   }
   readonly result: unknown
   readonly claim: ClaimBinding | undefined
@@ -521,7 +522,7 @@ export type EnrollmentChange = EnrollmentEvent
   | (Omit<Extract<EnrollmentEvent, { type: "registerDevice" }>, "type"> & { type: "replaceEnrollment" })
   | { type: "revokeEnrolledKey"; keyHash: string }
 
-export effect function changeEnrollment(adapter: IDatabaseAdapter, change: EnrollmentChange, by: SessionOwner) {
+export effect function changeEnrollment(adapter: IDatabaseAdapter, change: EnrollmentChange, by: Sender<SessionOwner>) {
   const revoke = { type: "revokeEnrollment" } as const
   const event: EnrollmentEvent = change.type === "replaceEnrollment" ? { ...change, type: "registerDevice" }
     : change.type === "revokeEnrolledKey" ? revoke : change
@@ -562,7 +563,7 @@ export effect function openRequest(adapter: IDatabaseAdapter, proposalId: string
   return { proposalId, machine, result: row.result, claim: row.claim, providerReceipt: row.providerReceipt, terms: row.terms, createdAt: row.createdAt }
 }
 
-export effect function offerRequest(adapter: IDatabaseAdapter, offer: OfferEvent, by: SessionOwner, terms: RequestTerms): DeviceRequestRecord!(DeviceStoreUnavailable | Rejected | ProposalIdTaken) {
+export effect function offerRequest(adapter: IDatabaseAdapter, offer: OfferEvent, by: Sender<SessionOwner>, terms: RequestTerms): DeviceRequestRecord!(DeviceStoreUnavailable | Rejected | ProposalIdTaken) {
   const enrolled = try currentEnrollment(adapter)
   const offered = try apply(enrolled.state, offer, by)
   const seeded = try stored("seed a device request", () => seedRequest(adapter, enrolled.revision, offered, terms))

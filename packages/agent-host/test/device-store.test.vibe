@@ -2,11 +2,11 @@
 import { assert, it } from "@effect/vitest"
 import type { IDatabaseAdapter } from "@elizaos/core"
 import { apply } from "../gen/agent__deviceActions.effect.vibe"
-import type { SessionOwner } from "../gen/core__sessions.effect.vibe"
 import {
   changeEnrollment, changeViewProfile, enrollment, listRequests, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, viewProfile,
   type AdmittedRequestReceipt, type OfferEvent, type RequestEvent, type RequestTerms,
 } from "../src/device-actions/store.vibe"
+import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
 import { openDeviceStorage } from "../src/storage/index.vibe"
 import { migrations } from "../src/storage/schema.vibe"
 import { host, scratch } from "./support/kernel.vibe"
@@ -40,7 +40,7 @@ module node {
 import { refuseRequestRetirement, seedLegacyWorkflow } from node
 
 const capability = "calendar.create.v1"
-const owner: SessionOwner = { agentId: "agent-1", actorId: "owner-1", connector: "agent-1" }
+const owner = deviceOwner("agent-1", "owner-1")
 const register: RequestEvent = { type: "registerDevice", keyHash: "key-hash-1", capabilities: [capability], workflowProtocol: 1 }
 const terms: RequestTerms = {
   operation: { type: "calendar.create.v1", title: "Dentist" }, binding: "NoBinding",

@@ -14,6 +14,7 @@ import { readSubscription } from "../../src/billing/subscriptions.vibe";
 import type { Tx } from "../../src/store/connection.vibe";
 import { ledger, within } from "../support/ledger.ts";
 import { catalogPrices, secrets, testProfile } from "../support/profile.ts";
+import { tracedOwner } from "../support/traced-owner.auth.ts";
 
 const sender = Schema.decodeUnknownSync(Schema.Struct({ agentId: Schema.String, actorId: Schema.String, connector: Schema.String }));
 const cloud = ledger();
@@ -97,7 +98,7 @@ function current(tx: Tx, position: Position): Effect.Effect<Command, unknown> {
 }
 
 async function dispatch(_key: string, event: Event, rawSender: unknown): Promise<"accepted" | "refused"> {
-  const by = sender(rawSender);
+  const by = tracedOwner(sender(rawSender));
   const done = await cloud.run(within((tx) => Effect.gen(function* () {
     yield* lockOrganization(tx, organizationId);
     const before = yield* current(tx, position);

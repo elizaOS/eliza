@@ -1,0 +1,39 @@
+// spec/agent/tasks/index.md, "Every task request comes from the launch account of a started host"; spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account"
+import { type Sender, authenticated } from "vibestack/machine"
+import { stringToUuid, type TaskOwner } from "@elizaos/core"
+import type { Owner } from "../../gen/core__interactiveTask.effect.vibe"
+import type { ModuleContext } from "../host/module.vibe"
+
+/** The owner a task host serves: the launch's account, read from a launch whose caller is the owner, and none for any other launch. */
+export function taskOwner(context: ModuleContext): TaskOwner | undefined {
+  const { account, callerRole } = context.launch
+  if (account === undefined || callerRole !== "owner") return undefined
+  return {
+    agentId: context.runtime.agentId,
+    actorId: context.ownerEntityId,
+    connector: { source: "device", accountId: stringToUuid(JSON.stringify(["task-account", account.organizationId, account.userId])) },
+  }
+}
+
+/** How the task machines name a task owner: its agent, its actor, and its connector as source and account. */
+export function modelOwner(owner: TaskOwner): Owner {
+  return { agentId: owner.agentId, actorId: owner.actorId, connector: `${owner.connector.source}:${owner.connector.accountId}` }
+}
+
+/** Who starts the task host: the owner `taskOwner` read from the launch, as the task machine names them. */
+export function launchedBy(owner: TaskOwner): Sender<Owner> {
+  return authenticated(modelOwner(owner))
+}
+
+/** Who holds the task host: the owner `launchedBy` named when it started, as the host's custody keeps them. */
+export function holder(custody: { readonly owner: Owner }): Sender<Owner> {
+  return authenticated(custody.owner)
+}
+
+/** The account the task store opens for and answers to: the launch owner's. */
+export function launchAccount(owner: TaskOwner): Sender<string> {
+  return authenticated(owner.connector.accountId)
+}
+
+/** The task store before a launch account opened it: no account, as the store starts. */
+export const noAccount: Sender<string> = authenticated("")

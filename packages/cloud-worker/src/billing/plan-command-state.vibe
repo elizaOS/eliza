@@ -1,7 +1,9 @@
 // spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"
 import { apply, attachmentReceipt, commandStatus, elapse, initial, parseState, type Command, type Event } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.ts"
+import type { Sender } from "vibestack/machine"
 import { StripePlanBinding, StripeScheduleBinding, StripeScheduleOrigin, type StripeUpgradeOrigin, type StripeUpgradeTerms } from "../providers/stripe.vibe"
+import { recordedOwner } from "../shared/receipt-owner.auth.vibe"
 import { toText, type Tx } from "../store/connection.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
 import { adjustForUpgrade } from "./allowance.vibe"
@@ -50,9 +52,8 @@ export function upgradeTerms(row: PlanCommandRecord): StripeUpgradeTerms {
   }
 }
 
-export function planCommandActor(command: Command) {
-  return command.schedule.tag === "Attaching" || command.schedule.tag === "ScheduleVerified"
-    ? attachmentReceipt(command).session.owner : command.receipt.session.owner
+export function planCommandActor(command: Command): Sender<SessionOwner> {
+  return recordedOwner(command.schedule.tag === "Attaching" || command.schedule.tag === "ScheduleVerified" ? attachmentReceipt(command) : command.receipt)
 }
 
 export effect function lockOrganization(tx: Tx, organizationId: string) {
@@ -120,7 +121,7 @@ export function newPlanReview(now: number) {
   return commandAt(initial, now)
 }
 
-export effect function stepPlanCommand(tx: Tx, organizationId: string, command: Command, event: Event, by: SessionOwner, now: number) {
+export effect function stepPlanCommand(tx: Tx, organizationId: string, command: Command, event: Event, by: Sender<SessionOwner>, now: number) {
   const stepped = try apply(command, event, by)
   for (const action of stepped.out) {
     switch (action.tag) {

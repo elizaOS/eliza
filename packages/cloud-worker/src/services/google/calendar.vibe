@@ -1,12 +1,14 @@
 // spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/services/google/calendar.md, "Story: Change an event only at the revision I read"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
-import { type Rejected, type NotAState, apply, decodeState, initial, isUnknown, canElapse, canReceiveReply, canResolve, connectorOf, receiptStatus, type Event, type LookupResult, type ProviderReply, type Receipt } from "../../../gen/cloud__shared__dispatchOnce.effect.vibe"
+import { type Rejected, type NotAState, apply, decodeState, initial, isUnknown, canElapse, canReceiveReply, canResolve, receiptStatus, type Event, type LookupResult, type ProviderReply, type Receipt } from "../../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import { calendarStaleAfter, feedByteLimit, requestFit, rowAccess, writeLifetime, type CalendarRole, type RecurrenceFit, type RevisionHeader, type WriteOp } from "../../../gen/cloud__services__google__calendar.effect.vibe"
 import { calendarListGranted, type GoogleScope } from "../../../gen/cloud__services__google__connection.effect.vibe"
 import { millisPerSecond, statusOf, type Refusal, type RefusalCode } from "../../../gen/cloud__shared__types.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
+import type { Sender } from "vibestack/machine"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
 import { baseType, json, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
 import { requestDigest } from "../../shared/dispatch-once.vibe"
+import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
@@ -188,11 +190,7 @@ function canonicalZone(name: string | undefined): string | undefined {
   }
 }
 
-function senderOf(owner: Owner): SessionOwner {
-  return { agentId: owner.organizationId, actorId: owner.userId, connector: connectorOf("CalendarEvent") }
-}
-
-function writeRows(by: SessionOwner) {
+function writeRows(by: Sender<SessionOwner>) {
   return machineRows<Receipt, Event, Rejected, NotAState>("calendar_writes", { initial, decodeState, apply: (state, event) => apply(state, event, by) })
 }
 
@@ -617,14 +615,14 @@ effect function readWrite(tx: Tx, key: string) {
   const row: Row | undefined = (try tx.query("SELECT organization_id, user_id, grant_id, idempotency_key, kind, calendar_id, event_id, if_match, request, etag, rejection FROM calendar_writes WHERE key = $1 FOR UPDATE", [key]))[0]
   if (row === undefined) return undefined
   const owner: Owner = { organizationId: toText(row.organization_id) ?? "", userId: toText(row.user_id) ?? "" }
-  const loaded = try loadRow(tx, writeRows(senderOf(owner)), key)
+  const loaded = try loadRow(tx, writeRows(receiptOwner(owner, "CalendarEvent")), key)
   const kind = toText(row.kind) as WriteKind
   const planned: Planned = { kind, key, idempotencyKey: toText(row.idempotency_key) ?? "", calendarId: toText(row.calendar_id) ?? "", eventId: toText(row.event_id) ?? "", ifMatch: toText(row.if_match) ?? null, body: try storedBody(row.request) }
   return { receipt: loaded.state, owner, grantId: toText(row.grant_id) ?? "", planned, etag: toText(row.etag) ?? null, rejection: (toText(row.rejection) ?? null) as RefusalCode | null } satisfies Write
 }
 
 effect function advance(tx: Tx, write: Omit<Write, "receipt">, events: ReadonlyArray<(receipt: Receipt) => Event | undefined>, now: number) {
-  const rows = writeRows(senderOf(write.owner))
+  const rows = writeRows(receiptOwner(write.owner, "CalendarEvent"))
   let receipt = (try loadRow(tx, rows, write.planned.key)).state
   for (const next of events) {
     const event = next(receipt)
@@ -667,7 +665,7 @@ effect function answer(grant: Grant, write: Write, event: Card | null) {
 effect function replay(grant: Grant, write: Write) {
   const now = try Clock.currentTimeMillis
   const event = at(write.receipt, now)
-  const viewed = event === undefined ? write.receipt : try apply(write.receipt, event, senderOf(write.owner))
+  const viewed = event === undefined ? write.receipt : try apply(write.receipt, event, receiptOwner(write.owner, "CalendarEvent"))
   if (!isUnknown(viewed)) return try answer(grant, write, null)
   const seen = try lookupWrite(grant, write.planned)
   const store = try Store

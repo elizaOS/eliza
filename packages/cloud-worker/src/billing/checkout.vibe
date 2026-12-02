@@ -12,11 +12,13 @@ import type { Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
 import { readClient } from "../native-clients/registry.vibe"
 import { Deployment } from "@elizaos/cloud"
+import type { Sender } from "vibestack/machine"
 import {
   createCheckoutSession, createCustomer, expireCheckoutSession, providerReply, retrieveCheckoutSession,
   type CheckoutReturns, type StripeCheckoutSession, type StripeContext
 } from "../providers/stripe.vibe"
-import { dispatchOnce, receiptOwner, renderProviderKey, replyOf, requestDigest, staleAt, type ProviderReply, type SessionOwner } from "../shared/dispatch-once.vibe"
+import { dispatchOnce, renderProviderKey, replyOf, requestDigest, staleAt, type ProviderReply, type SessionOwner } from "../shared/dispatch-once.vibe"
+import { receiptOwner, recordedOwner } from "../shared/receipt-owner.auth.vibe"
 import { sha256Hex } from "../shared/sealing.vibe"
 import { foreign, Store, toText, type StoreFailure, type Tx } from "../store/connection.vibe"
 import { loadRow, RowCorrupt, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
@@ -30,7 +32,7 @@ const retryAfterMs = 5_000
 
 export interface CheckoutSent {
   readonly event: Event
-  readonly by: SessionOwner
+  readonly by: Sender<SessionOwner>
   readonly now: number
 }
 
@@ -176,7 +178,7 @@ export effect function applyCheckoutEvent(tx: Tx, session: StripeCheckoutSession
   const stored = try loadCheckout(tx, commandId)
   const customerId = try pinnedCustomer(tx, organizationId)
   if (stored === undefined || stored.organizationId !== organizationId || session.customer !== customerId) return undefined
-  const by = stored.state.receipt.session.owner
+  const by = recordedOwner(stored.state.receipt)
   let state = stored.state
   if (state.phase === "Opening" && canResolve(checkoutAt(state, now), { tag: "EffectSeen" }, session.id)) {
     state = try stepCheckout(tx, organizationId, commandId, { event: { type: "resolve", lookup: { tag: "EffectSeen" }, sessionId: session.id }, by, now })
@@ -199,7 +201,7 @@ effect function billingReturnOf(tx: Tx, caller: Signed, presentation: Presentati
   return registration.billingReturn
 }
 
-effect function admit(tx: Tx, caller: Signed, commandId: string, by: SessionOwner, digest: string) {
+effect function admit(tx: Tx, caller: Signed, commandId: string, by: Sender<SessionOwner>, digest: string) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
   const existing = try loadCheckout(tx, commandId)
   if (existing !== undefined) {
@@ -340,10 +342,10 @@ effect function recordReply(tx: Tx, organizationId: string, commandId: string, r
   const verdict = replyOf(reply)
   const sessionId = reply.kind === "applied" ? reply.value.id : ""
   if (!canReceiveReply(checkoutAt(stored.state, now), verdict, sessionId)) return stored.state
-  return try stepCheckout(tx, organizationId, commandId, { event: { type: "receiveReply", reply: verdict, sessionId }, by: stored.state.receipt.session.owner, now })
+  return try stepCheckout(tx, organizationId, commandId, { event: { type: "receiveReply", reply: verdict, sessionId }, by: recordedOwner(stored.state.receipt), now })
 }
 
-effect function admitted(caller: Signed, commandId: string, by: SessionOwner, digest: string, request: StartRequest, billingReturn: ReturnUrl) {
+effect function admitted(caller: Signed, commandId: string, by: Sender<SessionOwner>, digest: string, request: StartRequest, billingReturn: ReturnUrl) {
   const store = try Store
   const first = try store.transaction((tx) => admit(tx, caller, commandId, by, digest))
   if (first.kind !== "live" || resumes(first.stored.state, request.planKey, request.presentation, billingReturn)) return first
@@ -364,7 +366,7 @@ effect function startCheckout(caller: Signed, request: StartRequest) {
   if (binding === undefined) throw refused("CapabilityUnavailable")
   const { organizationId, userId } = caller
   const commandId = checkoutIdOf(organizationId, request.idempotencyKey)
-  const by = receiptOwner(organizationId, userId, "CheckoutSession")
+  const by = receiptOwner(caller, "CheckoutSession")
   const priceId = binding.priceId
   const billingReturn = try store.transaction((tx) => billingReturnOf(tx, caller, request.presentation))
   const returns = returnFor(request.presentation, billingReturn)
