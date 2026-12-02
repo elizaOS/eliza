@@ -228,7 +228,7 @@ describe("WP5 Inference: chat admission", () => {
     const drain = () => promise(async () => {
       while (pending.length) await Promise.all(pending.splice(0).map((start) => start()))
     })
-    const reservedTotal = () => cloud.store.transaction((tx) => tx.query("SELECT COALESCE(SUM(reserved), 0)::integer AS total FROM public_inference_capacity WHERE scope='stage'"))
+    const reservedForFirst = () => cloud.store.transaction((tx) => tx.query("SELECT reserved::integer FROM public_inference_capacity WHERE scope='org/owner-0'"))
 
     const first = publicInferenceCapacity(env, "stage-bound-0", run)
     const active = publicInferenceCapacity(env, "stage-bound-active", run)
@@ -248,17 +248,24 @@ describe("WP5 Inference: chat admission", () => {
     }
     const stillWarm = publicInferenceCapacity(env, "stage-bound-0", run)?.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
     if (stillWarm && "id" in stillWarm) stillWarm.returnUnused()
+    const rotation: Array<() => Promise<void>> = []
     for (let index = 1; index <= 65; index++) {
-      publicInferenceCapacity(env, "stage-bound-active", run)
-      publicInferenceCapacity(env, `stage-active-${index}`, run)?.take(grantFor(`owner-${index}`), op, now, () => {})
+      const touch = publicInferenceCapacity(env, "stage-bound-active", run)?.take(grantFor("owner-active"), op, now, (start) => rotation.push(start))
+      if (touch && "id" in touch) touch.returnUnused()
+      publicInferenceCapacity(env, `stage-active-${index}`, run)?.take(grantFor(`owner-${index}`), op, now, (start) => rotation.push(start))
     }
     try promise(() => Promise.all(retiredRuns.splice(0)))
+    const beforeReply = try reservedForFirst()
+    pending.push(...rotation)
+    try drain()
+    const afterEviction = try reservedForFirst()
     const activeAfterRotation = publicInferenceCapacity(env, "stage-bound-active", run)
     const firstAfterRotation = publicInferenceCapacity(env, "stage-bound-0", run)
     if (!activeAfterRotation || !firstAfterRotation) throw new Error("Expected public inference capacity after rotation")
     const activeThird = activeAfterRotation.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
-    const evictedFirst = firstAfterRotation.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
-    const afterEviction = try reservedTotal()
+    const evictedFirst = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
+    try drain()
+    const sharedFirst = firstAfterRotation.take(grantFor("owner-0"), op, now, () => {})
     const lruStage = publicInferenceCapacity(env, "stage-slots-lru", run)
     if (!lruStage) throw new Error("Expected LRU stage")
     lruStage.take(grantFor("hot-user"), op, now, (start) => pending.push(start))
@@ -275,7 +282,10 @@ describe("WP5 Inference: chat admission", () => {
       assert.ok(stillWarm && "id" in stillWarm)
       assert.ok("id" in activeThird)
       assert.ok("_tag" in evictedFirst)
-      assert.strictEqual(afterEviction[0]?.total, 500)
+      assert.deepStrictEqual(
+        { beforeReply: beforeReply[0]?.reserved, afterEviction: afterEviction[0]?.reserved, sharedAfterOldHandleRefill: "id" in sharedFirst },
+        { beforeReply: 400, afterEviction: 100, sharedAfterOldHandleRefill: true }
+      )
       assert.ok("id" in hotSurvives)
     })
   }), 180_000)

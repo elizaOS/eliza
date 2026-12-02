@@ -150,15 +150,14 @@ interface StageState {
 const stages = new Map<string, StageState>()
 const parsedLimits = new WeakMap<object, typeof limitsSchema.Type | undefined>()
 
-function retireStage(stage: StageState) {
+function retireStage(stage: StageState, defer: DeferInference) {
   const unused: string[] = []
   for (const entry of stage.slots.values()) unused.push(...entry.available.splice(0))
   stage.slots.clear()
-  if (!unused.length) return
-  void stage.run(returnUnusedCapacity(unused)).catch(() => undefined)
+  if (unused.length) defer(() => stage.run(returnUnusedCapacity(unused)))
 }
 
-function stageFor(namespace: string, run: <A, E>(work: A!E!Store) => Promise<A>): StageState {
+function stageFor(namespace: string, run: StageState["run"], now: number, defer: DeferInference): StageState {
   const existing = stages.get(namespace)
   if (existing !== undefined) {
     existing.run = run
@@ -167,7 +166,6 @@ function stageFor(namespace: string, run: <A, E>(work: A!E!Store) => Promise<A>)
     return existing
   }
   if (stages.size >= maximumStages) {
-    const now = Date.now()
     for (const [name, entry] of stages) {
       if (stages.size < maximumStages) break
       let active = false
@@ -178,13 +176,13 @@ function stageFor(namespace: string, run: <A, E>(work: A!E!Store) => Promise<A>)
         }
       }
       if (!active) {
-        retireStage(entry)
+        retireStage(entry, defer)
         stages.delete(name)
       }
     }
     for (const [name, entry] of stages) {
       if (stages.size < maximumStages) break
-      retireStage(entry)
+      retireStage(entry, defer)
       stages.delete(name)
     }
   }
@@ -222,7 +220,6 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
   if (!parsedLimits.has(env)) parsedLimits.set(env, Option.getOrUndefined(readLimits(env.PUBLIC_INFERENCE_EXPOSURE_LIMITS)))
   const limits = parsedLimits.get(env)
   const namespace = deployment + "/" + (env.PUBLIC_INFERENCE_EXPOSURE_LIMITS ?? "")
-  const { slots } = stageFor(namespace, run)
   return { chatRoute: (baseUrl, operation) => permittedChatRoute(limits, baseUrl, operation), take(grant, operation, now, defer) {
     const daily = (Math.floor(now / day) + 1) * day
     const until = Math.min(cachedGrantExpiry(grant), grant.checkedAt + minute, daily)
@@ -234,6 +231,7 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     const cost = operation.maximumAudioSeconds === undefined || perSecond === undefined ? maximum :
       Math.pow(2, Math.ceil(Math.log2(operation.maximumAudioSeconds))) * perSecond
     if (!Number.isSafeInteger(cost) || cost < 1 || cost > maximum) return retry()
+    const { slots } = stageFor(namespace, run, now, defer)
     const owner = grant.caller
     const keyId = owner.kind === "deviceKey" ? owner.grantKey : owner.sessionKey
     const key = JSON.stringify([keyId, owner.userId, owner.organizationId, operation.provider, operation.operation, cost, grant.planKey, grant.complimentaryCompute === true])
@@ -283,7 +281,7 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
       }
       defer(async () => {
         try {
-          if (Date.now() >= slot.end) return
+          if (Date.now() >= slot.end || slots.get(key) !== slot) return
           const issued = await run(reserveCapacity(dimensions, slot.end, requested))
           if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(...issued)
           else if (issued.length) await run(returnUnusedCapacity(issued))
