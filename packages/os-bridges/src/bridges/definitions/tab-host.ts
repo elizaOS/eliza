@@ -114,7 +114,7 @@ export interface BrowserTabHostPlugin {
   clearBrowsingData(options: { session: string }): Promise<{ closed: string[] }>;
   clearSiteData(options: BrowserPageGuard): Promise<{ site?: string }>;
   readingSupport(): Promise<{ available: boolean }>;
-  reviewQuestion(options: BrowserPageGuard & Partial<BrowserReadingBinding>): Promise<{ text: string }>;
+  reviewQuestion(options: BrowserPageGuard & Partial<BrowserReadingBinding>): Promise<{ text: string; truncated?: boolean }>;
   reviewReading(options: BrowserPageGuard & BrowserReadingBinding): Promise<{ readingToken: string }>;
   cancelReading(options: { session: string }): Promise<void>;
   share(options: BrowserPageGuard): Promise<BrowserTabState>;

@@ -1,4 +1,4 @@
-// spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"; spec/browser/screen/reading.md, "An explicit reading starts from the current committed HTTPS page"; spec/browser/screen/reading.md, "Cancel, Back, the app going to the background and the page loading something else all end the reading, and sending nothing"
+// spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"; spec/browser/screen/reading.md, "An explicit reading starts from the current committed HTTPS page"; spec/browser/screen/reading.md, "Cancel, Back, the app going to the background and the page loading something else all end the reading, and sending nothing"; spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
 import { BrowserPage } from "@elizaos/agent"
 import { type BrowserPageBinding, type BrowserReadingBinding, type BrowserTabSelection, type ReadingSupport, createReadingSupport, pageQuestionReading, readPublicPageSource, sensitiveReadingText, sensitiveReadingUrl, SENSITIVE_PAGE } from "@elizaos/os-bridges"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
@@ -17,7 +17,7 @@ type BoundPage = {
   readonly source: string
   excerpt: string
 }
-type Question = BoundPage & { readonly purpose: "Ask"; readonly draft: ReviewedDraft; question: string }
+type Question = BoundPage & { readonly purpose: "Ask"; readonly draft: ReviewedDraft; question: string; truncated: boolean }
 type Aloud = BoundPage & { readonly purpose: "Aloud"; status?: string; edited: boolean }
 type OnPhone = BoundPage & { readonly purpose: "OnPhone"; approval?: { readonly owner: SpeechOwner; readonly speech: NativePageSpeech } }
 type Review = Question | Aloud | OnPhone
@@ -110,7 +110,7 @@ export effect function reviewPage(tab: number, purpose: Reader.Purpose): void!!R
   const label = title ? Array.from(title).filter((char) => char >= " " && char !== "\u007f").join("").slice(0, 120) || page.url : page.url
   const source = purpose === "Ask" && sensitiveReadingText(label) ? "Current page" : label
   const target = { page, tab, source, excerpt: "" }
-  const review: Review = draft !== undefined ? { ...target, purpose: "Ask", draft, question: proposed }
+  const review: Review = draft !== undefined ? { ...target, purpose: "Ask", draft, question: proposed, truncated: false }
     : purpose === "OnPhone" ? { ...target, purpose } : { ...target, purpose: "Aloud", edited: false }
   if (!(try current(review)) || (review.purpose === "Aloud" && !(try cover(review)))) return
   held.held = review
@@ -149,6 +149,7 @@ effect function excerpt(ticket: number): Reader.Event!!ReadingNeeds {
   const host = try BrowserTabHost
   const page = question.page
   let words: string | undefined
+  let truncated = false
   if ("load" in page) {
     const result = Option.getOrUndefined(try Effect.option(tryPromise((signal: AbortSignal) => readPublicPageSource(page.url, signal))))
     if (result?.blocked) return blocked(question, ticket)
@@ -173,6 +174,7 @@ effect function excerpt(ticket: number): Reader.Event!!ReadingNeeds {
       ))
       if (read.kind === "failed") return outcome(ticket, refusedAs(read.failure))
       words = read.result.text
+      truncated = read.result.truncated
       if (words.trim() !== "" || attempt >= 4) break
     }
   } else return outcome(ticket, "Failed")
@@ -180,6 +182,7 @@ effect function excerpt(ticket: number): Reader.Event!!ReadingNeeds {
   if (question.purpose === "Ask" && !(try cover(question))) return outcome(ticket, "Late")
   if (question.purpose === "Aloud" && question.edited) return outcome(ticket, question.excerpt.trim() === "" ? "Unreadable" : "Visible")
   question.excerpt = words?.slice(0, question.purpose === "Ask" ? 12000 : 5000) ?? ""
+  if (question.purpose === "Ask") question.truncated = truncated
   if (question.purpose === "Aloud" && question.excerpt.trim() === "") question.status = "Paste text"
   return outcome(ticket, question.excerpt.trim() === "" ? "Unreadable" : "Visible")
 }

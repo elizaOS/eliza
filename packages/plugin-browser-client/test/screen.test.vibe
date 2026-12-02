@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { normalizeBrowsing } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  BrowserLibrary, BrowserPages, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, Reviewing,
+  BrowserLibrary, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
   offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
   webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
@@ -26,7 +26,7 @@ module native {
     legacySession?: boolean
     clearFailure?: "BeforeSession" | "AfterSession"
     clearAck?: Promise<void>
-    questions: string[]
+    questions: { text: string; truncated?: boolean }[]
     pageContextAck?: Promise<void>
     pageContextUrl?: string
     emit: (event: string, raw: unknown) => void
@@ -154,7 +154,7 @@ module native {
       },
       async clearSiteData(options: unknown) { note("clearSiteData", options); return {} },
       async readingSupport() { return { available: true } },
-      async reviewQuestion(options: unknown) { note("reviewQuestion", options); return { text: native.questions.shift() ?? "" } },
+      async reviewQuestion(options: unknown) { note("reviewQuestion", options); return native.questions.shift() ?? { text: "" } },
       async reviewReading() { return { readingToken: "token" } },
       async cancelReading() {},
       async share(options: { session: string; id: string }) { note("share", options); return echo(options) },
@@ -844,9 +844,9 @@ it.live(`Copy the page's link, open it in another browser, and clear its site's 
   }
 }, 30_000)
 
-it.live(`Ask about the page I have open: an empty capture is read again, and the question takes the page's words (spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/reading.md, "An explicit reading starts from the current committed HTTPS page")`, effect () => {
+it.live(`Ask about the page I have open: an empty capture is read again, and the question takes the page's words (spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/reading.md, "An explicit reading starts from the current committed HTTPS page"; spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review")`, effect () => {
   const device = deviceOf()
-  device.questions = ["", "Page words"]
+  device.questions = [{ text: "" }, { text: "Page words", truncated: true }]
   provide Layer.provideMerge(running(device), KeyValueStore.layerMemory) {
     const first = (try until((s) => s.hydrated)).selected
     try shown(first, "example.com")
@@ -855,6 +855,9 @@ it.live(`Ask about the page I have open: an empty capture is read again, and the
     try reviewPage(first, "Ask")
     try eventually(() => calls(device, "reviewQuestion").length === 2)
     try until((s) => s.layer === "ReadingReview")
+    try reached((try BrowserReader.Machine).changes, (state) => state.phase === "Reviewing")
+    const review = (try PageReading).review.held
+    try checked(review?.purpose === "Ask" && "truncated" in review && review.truncated, true)
     try confirmQuestion()
     try eventually(() => device.drafts.length === 1)
     try checked(device.drafts, ["Summarize this excerpt.\n\nSource: Example\n\nPage words"])
