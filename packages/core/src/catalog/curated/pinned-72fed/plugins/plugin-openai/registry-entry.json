@@ -147,15 +147,6 @@
       "label": "Tts Instructions",
       "help": "Optional instructions to control the style or behavior of the text-to-speech request.",
       "advanced": false
-    },
-    "OPENAI_EXPERIMENTAL_TELEMETRY": {
-      "type": "boolean",
-      "required": false,
-      "sensitive": false,
-      "default": "False",
-      "label": "Experimental Telemetry",
-      "help": "Enable experimental telemetry features for enhanced debugging and usage analytics.",
-      "advanced": true
     }
   },
   "render": {

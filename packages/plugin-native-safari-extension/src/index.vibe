@@ -1,0 +1,30 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
+export type * from "./native-contract.vibe"
+export {
+  domainPermitted,
+  mayCaptureSafariPage,
+  mayExecuteSafariAction,
+  type SafariActionKind,
+  type SafariActionPhase,
+  type SafariActionState,
+} from "../gen/nativeSafariExtension.effect.vibe"
+export {
+  SafariActionRefused,
+  SafariExtension,
+  analyzeActiveSafariTab,
+  canCaptureSafariDomain,
+  canExecuteApprovedSafariAction,
+  domainMatchesPolicyList,
+  evaluateSafariDomainAccess,
+  normalizeSafariDomain,
+  proposeSafariAction,
+  queueSafariAction,
+  readSafariStatus,
+  searchSafariMemory,
+} from "./bridge.vibe"
+export {
+  createSafariExtensionActions,
+  createSafariExtensionPlugin,
+  createSafariMemoryProvider,
+  safariExtensionPlugin,
+} from "./agent.vibe"

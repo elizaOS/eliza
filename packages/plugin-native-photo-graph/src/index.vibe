@@ -1,0 +1,30 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
+export type * from "./native-contract.vibe"
+export {
+  geofenceBudgetCount,
+  maxGeofenceRegions,
+  mayRegisterGeofence,
+  mayScanPhotos,
+  needsAssetOCR,
+  type PhotoAccess,
+  type PhotoGraphIndex,
+} from "../gen/nativePhotoGraph.effect.vibe"
+export {
+  PhotoGraph,
+  PhotoGraphRefused,
+  armPhotoGraphGeofences,
+  askPhotoGraph,
+  filterUnindexedAssetIds,
+  listSavedPlaces,
+  listUpcomingDeadlines,
+  runPhotoGraphDemoOCR,
+  scanDeviceScreenshots,
+  searchPhotoGraph,
+  selectGeofenceCandidates,
+} from "./bridge.vibe"
+export {
+  createPhotoGraphActions,
+  createPhotoGraphPlugin,
+  createPhotoGraphProvider,
+  photoGraphPlugin,
+} from "./agent.vibe"
