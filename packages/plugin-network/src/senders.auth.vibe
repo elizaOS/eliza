@@ -1,0 +1,7 @@
+// spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"
+import { type Sender, authenticated } from "vibestack/machine"
+
+/** The host that bound this plugin to the member's turn, with the turn authority it was created with. */
+export const host: Sender<"NetworkHost"> = authenticated("NetworkHost")
+/** The Network service, answering a request this plugin signed with the service's secret. */
+export const service: Sender<"NetworkService"> = authenticated("NetworkService")

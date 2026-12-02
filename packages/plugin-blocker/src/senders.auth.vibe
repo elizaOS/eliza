@@ -1,0 +1,11 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { type Sender, authenticated } from "vibestack/machine"
+
+/** The device's focus policy, answering what it applied and cleared. */
+export const device: Sender<"device"> = authenticated("device")
+/** The host's scheduler, clearing a block whose deadline has passed. */
+export const scheduler: Sender<"scheduler"> = authenticated("scheduler")
+/** The owner the host's sign-in established, by the account id it signed in, never an id a request named. */
+export function owner(signedIn: string): Sender<string> {
+  return authenticated(signedIn)
+}
