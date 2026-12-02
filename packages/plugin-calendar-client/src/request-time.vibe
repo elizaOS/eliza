@@ -1,7 +1,7 @@
 // spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another"; spec/calendar/readClock.md, "The owner's words are read for a free-time window only to note one they seem to give otherwise"; spec/calendar/readClock.md, "A stated year wins, a wrong extracted year is corrected, and a past start asks first"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock"; spec/calendar/reviewedReads.md, "A selected target, a chosen calendar and a named event are the ones the owner gave"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "A change finds its one event from a year back to five years ahead, and never calls an unread calendar empty"
 import { nameSaid } from "../gen/calendar__reviewedReads.effect.vibe"
-import { noteClockHeld } from "../gen/calendar__readClock.effect.vibe"
-import { addDaysToLocalDate, getZonedDateParts, knownTimeZone, type LocalDate } from "./clock.vibe"
+import { nextMeansNextYear, noteClockHeld } from "../gen/calendar__readClock.effect.vibe"
+import { addDaysToLocalDate, getZonedDateParts, knownTimeZone, notLaterThanToday, type LocalDate } from "./clock.vibe"
 
 export interface StatedClockTime {
   readonly hour: number
@@ -135,19 +135,15 @@ function realDay(year: number, month: number, day: number): boolean {
 function leadingYear(before: string, thisYear: number): number | undefined {
   const explicit = /(?<!\p{N})(\d{4})[년年]\s*$/u.exec(before)
   if (explicit !== null) return Number(explicit[1])
-  if (/(?:(?<![\p{L}\p{M}\p{N}_])next\s+year|내년|明年)\s*$/u.test(before)) return thisYear + 1
-  if (/(?:(?<![\p{L}\p{M}\p{N}_])this\s+year|올해|今年)\s*$/u.test(before)) return thisYear
+  if (/(?:(?<![\p{L}\p{M}\p{N}_])(?:next\s+year|내년)|明年)\s*$/u.test(before)) return thisYear + 1
+  if (/(?:(?<![\p{L}\p{M}\p{N}_])(?:this\s+year|올해)|今年)\s*$/u.test(before)) return thisYear
   return undefined
 }
 
 const nextBeforeDate = /(?<![\p{L}\p{M}\p{N}_])next\s*$/u
 
-function notLaterThanToday(month: number, day: number, today: LocalDate): boolean {
-  return month < today.month || (month === today.month && day <= today.day)
-}
-
 function yearOfStatedDate(before: string, month: number, day: number, today: LocalDate): number {
-  return leadingYear(before, today.year) ?? (nextBeforeDate.test(before) && notLaterThanToday(month, day, today) ? today.year + 1 : today.year)
+  return leadingYear(before, today.year) ?? (nextMeansNextYear(false, nextBeforeDate.test(before), notLaterThanToday(month, day, today)) ? today.year + 1 : today.year)
 }
 
 type ParsedLocalDate = LocalDate | "UnresolvedDate" | undefined

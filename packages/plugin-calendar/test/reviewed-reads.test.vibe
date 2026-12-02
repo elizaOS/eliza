@@ -147,6 +147,35 @@ it.effect('See and create times in the zone I am asking about (spec/calendar/rea
   ])
 })
 
+it.effect(`Read the year of a stated date from the owner's words (spec/calendar/readClock.md, "A stated year wins, a wrong extracted year is corrected, and a past start asks first")`, effect () => {
+  const june = new Date("2026-06-15T16:00:00Z")
+  assert.deepStrictEqual([
+    parseExplicitLocalDate("next March 3", "America/New_York", june),
+    parseExplicitLocalDate("next 3/3", "America/New_York", june),
+    parseExplicitLocalDate("next year March 3", "America/New_York", june),
+    parseExplicitLocalDate("this year March 3", "America/New_York", june),
+    parseExplicitLocalDate("March 3 2027", "America/New_York", june),
+    parseExplicitLocalDate("next 11/25", "America/New_York", june),
+    parseExplicitLocalDate("next Friday on March 3", "America/New_York", june),
+    parseExplicitLocalDate("March 3", "America/New_York", june),
+    parseExplicitLocalDate("next March 3", "America/New_York", new Date("2026-02-15T16:00:00Z")),
+    parseExplicitLocalDate("내년 3월 3일", "America/New_York", june),
+    parseExplicitLocalDate("국내년 3월 3일", "America/New_York", june),
+  ], [
+    { year: 2027, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2026, month: 11, day: 25 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+  ])
+})
+
 const phoneCapabilities = ["calendar.local-event.v1", "calendar.draft.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "calendar.named-read.v1", "device.named-target.v1"]
 const turnStarted = Date.UTC(2026, 10, 22, 15, 0)
 
