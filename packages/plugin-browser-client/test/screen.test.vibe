@@ -4,7 +4,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   BrowserLibrary, BrowserPages, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
-  offerNativeHandoff, offerShare, openAgentPage, openFindFromMenu, pageInFront, reviewPage, siteShown, submitTyped, tellPage, toggleDesktopSite,
+  offerNativeHandoff, offerShare, openAgentPage, openFindFromMenu, pageInFront, pageOf, reviewPage, siteShown, submitTyped, tellPage, toggleDesktopSite,
   type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
 
@@ -116,6 +116,7 @@ interface Device extends Native {
   readonly copied: string[]
   readonly underlays: (PagePlace | undefined)[]
   readonly drafts: string[]
+  readonly searched: string[]
   stage: PageStage
   asksFirst: boolean
   restage: (stage: PageStage) => void
@@ -125,7 +126,7 @@ interface Device extends Native {
 function deviceOf(): Device {
   return {
     asked: [], saved: { history: [], tabs: [], cur: "" }, bookmarks: [], failSaves: 0, questions: [], emit: () => undefined,
-    said: [], lowered: [], copied: [], underlays: [], drafts: [],
+    said: [], lowered: [], copied: [], underlays: [], drafts: [], searched: [],
     stage: { clear: true, raised: false, place, over: chrome }, asksFirst: false, restage: () => undefined, intend: () => undefined,
   }
 }
@@ -156,7 +157,10 @@ function hostOf(device: Device) {
       underlay: (below: PagePlace | undefined) => sync(() => { device.underlays.push(below) }),
       asksBeforeActing: () => sync(() => device.asksFirst),
       showDownloads: () => Effect.void,
-      searchAddress: (query: string) => `https://search.example/?q=${encodeURIComponent(query)}`,
+      searchAddress: (query: string) => {
+        device.searched.push(query)
+        return `https://search.example/?q=${encodeURIComponent(query)}`
+      },
       viewIntents: Stream.fromQueue(intents),
     }
   })
@@ -220,7 +224,7 @@ const presented = (device: Device) => {
   return last === undefined ? undefined : Object.fromEntries(Object.entries(last).filter(([key]) => key !== "session"))
 }
 
-it.live(`Go where I typed, keep my tabs through a restart, and let the agent open the page I approved (spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "What was typed is classified by the device's address rule, assuming HTTPS where no scheme is typed"; spec/browser/screen/address.md, "Text that is too long to be an address is refused, never searched nor opened"; spec/browser/screen/address.md, "A query with a colon in it is still a query"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time")`, effect () => {
+it.live(`Go where I typed, keep my tabs through a restart, and let the agent open the page I approved (spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "What was typed is classified by the device's address rule, assuming HTTPS where no scheme is typed"; spec/browser/screen/address.md, "Submitting text opens it, searches for it or says why not, and blank text is not submitted"; spec/browser/screen/address.md, "Text that is too long to be an address is refused, never searched nor opened"; spec/browser/screen/address.md, "A query with a colon in it is still a query"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time")`, effect () => {
   const device = deviceOf()
   device.failSaves = 1
   provide KeyValueStore.layerMemory {
@@ -247,14 +251,24 @@ it.live(`Go where I typed, keep my tabs through a restart, and let the agent ope
     try checked(try submitTyped(second, "Re:hello"), true)
     try eventually(() => navigated(device).length === 3)
     try reached((try (try BrowserPages).of(second)).changes, (state) => state.phase === "Shown")
+    const shownQuery = try pageOf(second)
     try checked(try submitTyped(second, "x".repeat(8193)), true)
-    const tooLong = try (try (try BrowserPages).of(second)).get()
+    const tooLong = try pageOf(second)
+    try checked(tooLong.refusal, { tag: "AddressRefusalShown", reason: "InvalidAddressInput" })
+    try checked([tooLong.phase, tooLong.load], [shownQuery.phase, shownQuery.load])
     try Effect.orDie(tabs.send({ type: "openTab", kind: "Private" }))
     const privateTab = (try tabs.get()).selected
-    try checked(try submitTyped(privateTab, "bob@example.com"), true)
-    const refused = try (try (try BrowserPages).of(privateTab)).get()
-    try checked([navigated(device).slice(1), tooLong.refused, refused.refused, refused.phase, navigated(device).length],
-      [["https://search.example/?q=3.14", "https://search.example/?q=Re%3Ahello"], true, true, "Blank", 3])
+    for (const [input, reason] of [["http://[::1", "InvalidAddressUrl"], ["bob@example.com", "AddressCredentials"], ["demo://example.test/", "UnsupportedProtocol"]]) {
+      try checked(try submitTyped(privateTab, input), true)
+      const refused = try pageOf(privateTab)
+      try checked([refused.refusal, refused.phase, refused.load], [{ tag: "AddressRefusalShown", reason }, "Blank", 0])
+    }
+    const beforeBlank = try pageOf(privateTab)
+    try checked(try submitTyped(privateTab, "  "), false)
+    try checked(try pageOf(privateTab), beforeBlank)
+    try shown(privateTab, "https://example.test/")
+    try checked([(try pageOf(privateTab)).refusal, device.searched, navigated(device).slice(1)],
+      [{ tag: "NoAddressRefusal" }, ["3.14", "Re:hello"], ["https://search.example/?q=3.14", "https://search.example/?q=Re%3Ahello", "https://example.test/"]])
 
     try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://user:pw@example.org/" } as never, atOnce: false, current: succeed(true) }), false)
     try checked(try openAgentPage({ operation: { type: "browser_navigate", url: "https://example.org/" } as never, atOnce: false, current: succeed(true) }), true)

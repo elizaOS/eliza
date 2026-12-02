@@ -163,12 +163,14 @@ pure def lawANumberOrATimeIsSearched(facts: AddressFacts, fallback: DefaultProto
     isSearch(classifyAddress(facts, fallback))
 ```
 
-### A word before a colon that names no known scheme is searched, never refused
+### A clean colon query is searched
 
-"Re:hello", "weather:paris" and "isbn:978-0-306" are words to search for;
-"javascript:alert(1)" and "file:///etc/hosts" name schemes the platform
-knows and are refused, and so is "otpauth://totp/x": a word before `//` is
-a typed scheme, never words to search for.
+A clean colon query has no control character, backslash or at sign and
+stays within the length limit. "Re:hello", "weather:paris" and
+"isbn:978-0-306" are words to search for. "javascript:alert(1)" and
+"file:///etc/hosts" name schemes the platform knows and are refused.
+A word followed by `://` is a typed scheme, so "otpauth://totp/x" is
+also refused.
 
 ```quint
 pure def lawAColonQueryIsSearched(facts: AddressFacts, fallback: DefaultProtocol): bool =
