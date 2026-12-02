@@ -55,6 +55,14 @@ const nodeModules = (function find(dir: string): string {
   const here = path.join(dir, "node_modules");
   return fs.existsSync(here) ? here : dir === path.dirname(dir) ? assert.fail("no node_modules: run pnpm install") : find(path.dirname(dir));
 })(project);
+/** What a scratch project links as its node_modules: the root's, with these tools beside them as `vibestack`, as a project that installed them has, so that `vibestack/machine` resolves from gen/. */
+const scratchModules = (() => {
+  const modules = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "spec-selftest-modules-")));
+  roots.push(modules);
+  for (const entry of fs.readdirSync(nodeModules).filter((entry) => entry !== "vibestack")) fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
+  fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
+  return modules;
+})();
 const STORE = path.join(project, ".cache/selftest/.spec-cache");
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const SHARED_BACKDATE_MS = 25 * 60 * 60 * 1000;
@@ -98,7 +106,7 @@ function scratch(files: Record<string, string>): string {
   }
   if (Object.keys(files).some((f) => /^(src|test)\//.test(f)) && !files["tsconfig.json"]) {
     fs.writeFileSync(path.join(root, "tsconfig.json"), PACKAGE["tsconfig.json"]);
-    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
   }
   return root;
 }
@@ -156,17 +164,6 @@ function stockQuint(root: string, onLoad: string) {
   fs.writeFileSync(launcher, read(".bin/quint", nodeModules).replaceAll(originalStore, store).replaceAll(realStore, store), { mode: 0o755 });
   fs.appendFileSync(path.join(directory, "dist/src/cliCommands.js"), `\n{ const load = exports.load; exports.load = (args) => { ${onLoad}\n return load(args); }; }\n`);
   return { directory, manifest, cli };
-}
-/** `root` with node_modules of its own that also holds these tools as `vibestack`, as a project that installed them has. */
-function installed(root: string): string {
-  const modules = path.join(root, "node_modules");
-  fs.rmSync(modules, { force: true });
-  fs.mkdirSync(modules);
-  for (const entry of fs.readdirSync(nodeModules)) {
-    if (entry !== "vibestack") fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
-  }
-  fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
-  return root;
 }
 /** A line of a test that cites a story or rule, built so that the root's check does not read it as one of its own. */
 const citing = (spec: string, heading: string) => `// ${spec}, ${JSON.stringify(heading)}\n`;
@@ -245,7 +242,7 @@ const runCli = (script: string, root: string, ...args: string[]) => exec(process
 function linkReactModules(root: string) {
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(modules);
-  for (const dir of [path.join(project, "vibestack/studio/node_modules"), nodeModules])
+  for (const dir of [path.join(project, "vibestack/studio/node_modules"), scratchModules])
     for (const entry of fs.readdirSync(dir)) if (!fs.existsSync(path.join(modules, entry))) fs.symlinkSync(path.join(dir, entry), path.join(modules, entry));
 }
 /**
@@ -1242,9 +1239,9 @@ pure def alwaysValid(n: int): bool = n <= 2`);
   });
 
   test("the application's types and tests are checked, in VibeLang and in the TypeScript beside it, on a Node that loads both; test/ that nothing runs gets Vitest, as `spec init` sets it up", async () => {
-    const never = (wrong: object) => installed(fixtures(["door"], (f) => Object.assign(f, wrong, {
+    const never = (wrong: object) => fixtures(["door"], (f) => Object.assign(f, wrong, {
       "test/never.test.vibe": citing("spec/door.md", "Story: Use the door") + 'import { assert, it } from "@effect/vitest"\nit("never holds", () => { assert.strictEqual(1, 2) })\n',
-    })));
+    }));
     const failingRoot = copyOfProject("test/app.test.vibe", (s) => s + "\n" + citing("spec/index.md", "Story: Check out") + 'it("never holds", () => { assert.strictEqual(1, 2) })\n');
     const manifest = JSON.parse(read("package.json", failingRoot));
     manifest.scripts.test = `node --input-type=module -e "delete process.env.NO_COLOR; process.env.FORCE_COLOR='1'; process.argv=[process.argv[0],'vitest','run']; await import(new URL('vitest.mjs',import.meta.resolve('vitest/package.json')));"`;
@@ -1281,8 +1278,8 @@ pure def alwaysValid(n: int): bool = n <= 2`);
   });
 
   test("a test that reaches only generated code, which the spec proves, is caught: a file that imports nothing else, and a test that reaches nothing else through the helpers it calls; two test files of one runner and language are a note", async () => {
-    const root = installed(copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
-      + "\n" + citing("spec/index.md", "A new order is an empty draft") + 'it("a new order is a draft", () => { assert.strictEqual(initial.status, "Draft") })\n'));
+    const root = copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
+      + "\n" + citing("spec/index.md", "A new order is an empty draft") + 'it("a new order is a draft", () => { assert.strictEqual(initial.status, "Draft") })\n');
     fs.writeFileSync(path.join(root, "test/draft.test.vibe"), citing("spec/index.md", "A new order is an empty draft") + 'import { assert, it } from "@effect/vitest"\nimport { initial } from "../gen/index.effect.vibe"\nit("a new order is a draft", () => { assert.strictEqual(initial.units, 0) })\n');
     fs.writeFileSync(path.join(root, "test/mbt-only.test.ts"), citing("spec/index.md", "A new order is an empty draft") + 'import { it } from "vitest";\nimport { planModel } from "vibestack/testing";\nimport * as oracle from "../gen/index.ts";\nit("oracle only", () => { planModel(oracle, []); });\n');
     const { failed, said, text } = await run(root);
@@ -1819,7 +1816,7 @@ export const driver = {
 };`;
       const file = path.join(root, "test/drivers/counter.ts");
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+      fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
       const checkDriver = async (source: string) => {
         fs.writeFileSync(file, source);
         const kept: boolean[] = [];
@@ -2153,7 +2150,7 @@ it.effect("a till", effect () => {
 })
 `,
     }));
-    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
     const { failed, said, text } = await run(root);
     assert.deepEqual(failed, [], text);
     assert.ok(said("tests", /^pass/), text);
@@ -2561,7 +2558,7 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
       "apps/app/test/drivers/app.ts": 'import type { Driver } from "../../gen/app.conformance.ts";\nimport { counter } from "../../src/counter.ts";\nexport const driver: Driver = counter();\n',
       "apps/app/driver.mjs": 'import fs from "node:fs"; import readline from "node:readline"; let n=0; for await (const line of readline.createInterface({input:process.stdin})) { if (!JSON.parse(line).event) n=0; else if (n<2) n++; console.log(JSON.stringify({state:n+(fs.existsSync("offset")?1:0)})); }',
     });
-    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
     let mirrored: boolean | undefined;
     const first = await runIsolated(root, "reviews", (r) => { if (["always", "sometimes", "replay"].includes(r.stage)) mirrored ??= fs.existsSync(path.join(root, "apps/app/gen/app.ts")) && read("apps/app/gen/app.ts", root) === read("gen/app.ts", root); });
     assert.deepEqual(first.failed, [], first.text);
@@ -3183,7 +3180,7 @@ function eachCheck() {
   before(async () => {
     for (const file of ["spec/index.md", "src", "test"]) fs.cpSync(path.join(EXAMPLE, file), path.join(pristine, file), { recursive: true });
     for (const [file, text] of Object.entries(PACKAGE)) fs.writeFileSync(path.join(pristine, file), text);
-    fs.symlinkSync(nodeModules, path.join(pristine, "node_modules"), "dir");
+    fs.symlinkSync(scratchModules, path.join(pristine, "node_modules"), "dir");
     for (const spec of readSpecs(pristine)) acceptReviews(pristine, spec);
     acceptContracts(pristine);
     const began = Date.now() - 1000;
@@ -4722,7 +4719,7 @@ for (let i = 0; i < actions; i++) console.log("00:00.00" + i + " click");
     fs.writeFileSync(path.join(root, "pnpm-workspace.yaml"), "packages: [packages/*]\n");
     fs.mkdirSync(path.join(root, "packages/app"), { recursive: true });
     fs.writeFileSync(path.join(root, "packages/app/package.json"), JSON.stringify({ name: "app" }));
-    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+    fs.symlinkSync(scratchModules, path.join(root, "node_modules"), "dir");
     fs.symlinkSync(path.dirname(script), path.join(root, "vibestack"), "dir");
     const install = (env: NodeJS.ProcessEnv, ...tasks: string[]) => exec(process.execPath, [script, "gen", "--install", ...tasks], root, { ...process.env, TURBO_CACHE: "local:rw", TURBO_TOKEN: "", ...env });
     const prepare = (hosted: boolean, job = "verify", ...tasks: string[]) => install({ GITHUB_ACTIONS: String(hosted), GITHUB_JOB: job }, ...tasks);

@@ -70,6 +70,9 @@ if (import.meta.main) describe("the standalone examples", { concurrency: Math.mi
       const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
       const installed = await exec(pnpm, ["install", "--frozen-lockfile", "--ignore-workspace"], example);
       assert.equal(installed.status, 0, installed.stdout + installed.stderr);
+      // An example runs the tools of this checkout rather than installing them, so its gen/ finds `vibestack/machine` here.
+      const tools = path.join(example, "node_modules/vibestack");
+      if (!fs.lstatSync(tools, { throwIfNoEntry: false })) fs.symlinkSync(project, tools, "dir");
       const checked = await exec(pnpm, ["check", "--frozen"], example);
       assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`.trim().split("\n").slice(-80).join("\n"));
       if (receipt && key) completed.push({ name, key, memory, receipt });
