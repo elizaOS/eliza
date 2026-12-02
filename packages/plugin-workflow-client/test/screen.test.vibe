@@ -287,10 +287,9 @@ it.effect('Switching owners discards a queued approval notice for the previous o
   }
 })
 
-
 it.effect(`An unanswered Snooze is settled only from its own agent receipt (spec/workflow/screen/automations.md, "A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked")`, effect () => {
   const snooze = { applied: false, delivered: false }
-  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, snooze }
+  const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running", snooze }
   provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords, KeyValueStore.layerMemory) {
     const listing = try WorkflowsList.Machine
     const automations = try WorkflowsAutomations.Machine
