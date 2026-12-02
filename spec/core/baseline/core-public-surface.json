@@ -81661,9 +81661,9 @@
     },
     {
       "path": "packages/core/src/catalog/curated/plugins/nearai.json",
-      "bytes": 2137,
-      "lines": 78,
-      "sha256": "c72891fbe641400846941ac30e85663ff78bb3287ed9f72e600325bec8faa987",
+      "bytes": 1852,
+      "lines": 69,
+      "sha256": "d9ae43e7f9878ba7e8f96de1ff5efe506ee7abb5f87e9245dd76955d609d8524",
       "category": "source"
     },
     {
@@ -81731,9 +81731,9 @@
     },
     {
       "path": "packages/core/src/catalog/generated.json",
-      "bytes": 124523,
-      "lines": 4406,
-      "sha256": "7ec18d5c8e0ff9c38ceb99a49d1225d8490c248e7ade0c720d42ae2ee3f99b34",
+      "bytes": 124953,
+      "lines": 4415,
+      "sha256": "620f7dbcb44ec82019fd6c3dd63e8e53d005666cfb2fa5a6fa8a612d856981ee",
       "category": "source"
     },
     {
@@ -222121,9 +222121,9 @@
             },
             {
               "path": "packages/core/src/catalog/generated.json",
-              "sha256": "dc6c33548e7db99a40686ead1a09bf905b3fc9a3b6194f8ca43299eb282d7e09",
-              "bytes": 127172,
-              "lines": 4482
+              "sha256": "620f7dbcb44ec82019fd6c3dd63e8e53d005666cfb2fa5a6fa8a612d856981ee",
+              "bytes": 124953,
+              "lines": 4415
             },
             {
               "path": "packages/core/src/catalog/provider-plugin-map.json",
