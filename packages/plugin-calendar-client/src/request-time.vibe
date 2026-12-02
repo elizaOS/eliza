@@ -142,8 +142,15 @@ function leadingYear(before: string, thisYear: number): number | undefined {
 
 const nextBeforeDate = /(?<![\p{L}\p{M}\p{N}_])next\s*$/u
 
-function yearOfStatedDate(before: string, month: number, day: number, today: LocalDate): number {
-  return leadingYear(before, today.year) ?? (nextMeansNextYear(false, nextBeforeDate.test(before), notLaterThanToday(month, day, today)) ? today.year + 1 : today.year)
+function trailingYear(after: string, thisYear: number): number | undefined {
+  if (/^\s*(?:[일日]\s*)?(?:next\s+year|내년|明年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear + 1
+  if (/^\s*(?:[일日]\s*)?(?:this\s+year|올해|今年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear
+  return undefined
+}
+
+function yearOfStatedDate(before: string, after: string, month: number, day: number, today: LocalDate): number {
+  return leadingYear(before, today.year) ?? trailingYear(after, today.year)
+    ?? (nextMeansNextYear(false, nextBeforeDate.test(before), notLaterThanToday(month, day, today)) ? today.year + 1 : today.year)
 }
 
 type ParsedLocalDate = LocalDate | "UnresolvedDate" | undefined
@@ -187,14 +194,14 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
   if (named !== null && (dayFirst === null || named.index <= dayFirst.index)) {
     const month = monthMap[lookupKey(named[1] ?? "")]
     if (month === undefined) return undefined
-    const year = named[3] !== undefined ? Number(named[3]) : yearOfStatedDate(text.slice(0, named.index), month + 1, Number(named[2]), today)
+    const year = named[3] !== undefined ? Number(named[3]) : yearOfStatedDate(text.slice(0, named.index), text.slice(named.index + named[0].length), month + 1, Number(named[2]), today)
     const date = { year, month: month + 1, day: Number(named[2]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   if (dayFirst !== null) {
     const month = monthMap[lookupKey(dayFirst[2] ?? "")]
     if (month === undefined) return undefined
-    const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : yearOfStatedDate(text.slice(0, dayFirst.index), month + 1, Number(dayFirst[1]), today)
+    const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : yearOfStatedDate(text.slice(0, dayFirst.index), text.slice(dayFirst.index + dayFirst[0].length), month + 1, Number(dayFirst[1]), today)
     const date = { year, month: month + 1, day: Number(dayFirst[1]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
@@ -204,7 +211,7 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
     const index = numeric.index ?? 0
     const before = text.slice(0, index)
     if (/\d:$/.test(before)) continue
-    const year = raw === undefined ? yearOfStatedDate(before, Number(numeric[1]), Number(numeric[3]), today) : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
+    const year = raw === undefined ? yearOfStatedDate(before, text.slice(index + numeric[0].length), Number(numeric[1]), Number(numeric[3]), today) : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
     const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12
     const clockSuffix = leadingClockSuffix.test(text.slice(index + numeric[0].length))
