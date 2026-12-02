@@ -36,7 +36,7 @@ async function runOnBox(script: string, memoryBytes: number) {
   git("push", "-q", bare, "HEAD:refs/heads/main");
   const run: RunRequest = {
     agent: "test", repoKey: "r", key: "k", worktree: path.join(home, "wt"), cwd: "", origin: null, originToken: null,
-    state: git("rev-parse", "HEAD"), head: null, argv: ["sh", "-c", script], script: null, env: {},
+    state: git("rev-parse", "HEAD"), head: null, delivered: null, argv: ["sh", "-c", script], script: null, env: {},
     needs: { ...requirementsFor([{ setup: [], include: [] }], null), memoryBytes },
   };
   const child = spawn(process.execPath, [BOX, "run", "big-1", "new"], { env: { ...process.env, HOME: home, VS_LEASE_MS: "5000" }, stdio: ["pipe", "pipe", "pipe"] });
@@ -49,6 +49,7 @@ async function runOnBox(script: string, memoryBytes: number) {
   send({ t: "hello", seen: 0 });
   send({ t: "start", run }, 1);
   const exit = await until(() => frames().find((frame) => frame.t === "exit"), "the exit frame");
+  clearInterval(ping);
   send({ t: "bye" }, 2);
   await closed;
   const text = (t: "out" | "err") => frames().map((frame) => (frame.t === t ? Buffer.from(frame.data, "base64").toString() : "")).join("");

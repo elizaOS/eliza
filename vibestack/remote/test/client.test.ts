@@ -59,10 +59,10 @@ describe("command names", () => {
 });
 
 describe("default provision", () => {
-  it("installs Dafny for vibestack projects and Chromium where Playwright is locked", () => {
+  it("installs Dafny for vibestack projects, Chromium where Playwright is locked and Quint's evaluator where Quint is", () => {
     expect(defaultProvision(project("plain", { "package.json": "{}" }))).toEqual([]);
-    expect(defaultProvision(project("tools", { "vibestack/spec.ts": "", "pnpm-lock.yaml": "  '@playwright/test':\n" })))
-      .toEqual(["node vibestack/spec.ts doctor --install-dafny", "pnpm exec playwright install --with-deps chromium"]);
+    expect(defaultProvision(project("tools", { "vibestack/spec.ts": "", "pnpm-lock.yaml": "  '@playwright/test':\n  '@informalsystems/quint':\n" })))
+      .toEqual(["node vibestack/spec.ts doctor --install-dafny", "pnpm exec playwright install --with-deps chromium", expect.stringContaining("quint_evaluator-$(uname -m)-unknown-linux-gnu")]);
     expect(defaultProvision(project("app", { "package.json": JSON.stringify({ devDependencies: { vibestack: "^1.0.0" } }) })))
       .toEqual(["pnpm exec vibestack doctor --install-dafny"]);
   });

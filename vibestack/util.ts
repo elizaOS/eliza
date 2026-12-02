@@ -10,6 +10,7 @@ import { escapeRegex, formatStamp, writeWhole } from "./run.ts";
 import { androidToolchainIdentity, evaluatorIdentity } from "./installed.ts";
 import { badSpecName, heading, type Spec } from "./parse.ts";
 import type { Result } from "./pipeline.ts";
+import { REGISTRY } from "./skill-links.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 
 export { writeWhole };
@@ -583,14 +584,14 @@ export const UNREAD = /^(node_modules|dist|build|out|coverage|storybook-static|_
 
 /**
  * A package's files under `dir` that `keep` accepts, as paths from it: not gen/, build output, dependencies, hidden
- * directories (such as `.cache/`) or `.DS_Store`, nor the packages nested in it, which are checked on their own, except,
+ * directories (such as `.cache/`), `.DS_Store` or the worktree registry, nor the packages nested in it, which are checked on their own, except,
  * with `fixtures`, those under a test/ directory, which its tests read; and in no directory `enters` refuses.
  */
 export function packageFiles(root: string, keep: (file: string) => boolean,
   { dir = "", fixtures = false, enters = () => true }: { dir?: string; fixtures?: boolean; enters?: (dir: string) => boolean } = {}): string[] {
   return fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) => {
     const rel = dir ? `${dir}/${e.name}` : e.name;
-    if (e.name === ".git" || e.name === ".DS_Store") return [];
+    if (e.name === ".git" || e.name === ".DS_Store" || e.name.startsWith(REGISTRY)) return [];
     if (e.isFile()) return keep(rel) ? [rel] : [];
     if (!e.isDirectory() || UNREAD.test(e.name)) return [];
     const nested = fs.existsSync(path.join(root, rel, "package.json"));

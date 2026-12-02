@@ -39,14 +39,12 @@ if [ "$tool" = vsr ]; then
   exec "$@"
 fi
 IFS=:
-seen=: self=
+seen=:
 for dir in $PATH; do
   case $seen in *":$dir:"*) continue ;; esac
   seen=$seen$dir:
   [ -n "$dir" ] && [ -x "$dir/$tool" ] || continue
-  [ "$dir" = "$here" ] && continue
-  [ -n "$self" ] || self=$(cd "$here" && pwd -P)
-  [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$self" ] && continue
+  [ "$dir/$tool" -ef "$here/$tool" ] && continue
   unset IFS
   # shellcheck disable=SC2093 # the first real binary on PATH replaces this shim
   exec "$dir/$tool" "$@"

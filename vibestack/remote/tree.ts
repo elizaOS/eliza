@@ -28,7 +28,7 @@ export interface SnapshotOptions {
   readonly maxFileBytes: number;
 }
 
-const IDENTITY = {
+export const IDENTITY = {
   GIT_AUTHOR_NAME: "vibestack remote", GIT_AUTHOR_EMAIL: "remote@vibestack.invalid", GIT_AUTHOR_DATE: "1970-01-01T00:00:00Z",
   GIT_COMMITTER_NAME: "vibestack remote", GIT_COMMITTER_EMAIL: "remote@vibestack.invalid", GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z",
 };
@@ -52,16 +52,18 @@ const NUL = "\0";
  * Expands include globs over the files git sees: tracked, untracked and
  * ignored. Git does the walk, so it prunes by pattern prefix, never enters
  * node_modules, nested repositories, worktrees or submodules (which `git add`
- * would refuse), and stays fast in a big worktree; `matchesGlob` then keeps
+ * would refuse; `submodules` adds their tracked files, for reading), and stays fast in a big worktree; `matchesGlob` then keeps
  * the glob semantics exact (git's `**` also matches dot directories).
  * Brace patterns are not expanded.
  */
-export function expandInclude(worktree: string, include: readonly string[]): string[] {
+export function expandInclude(worktree: string, include: readonly string[], { submodules = false } = {}): string[] {
   if (include.length === 0) return [];
-  const listed = execFileSync("git", ["ls-files", "-z", "-c", "-o", "-x", "node_modules", "--", ...include.map((glob) => `:(glob)${glob}`)], {
+  const list = (flags: readonly string[]) => execFileSync("git", ["ls-files", "-z", ...flags, "--", ...include.map((glob) => `:(glob)${glob}`)], {
     cwd: worktree, encoding: "buffer", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"],
-  });
-  const found = new Set(listed.toString().split(NUL).filter((file) =>
+  }).toString();
+  // Files inside submodules are listed only when asked: a snapshot cannot add them, a digest must read them.
+  const listed = list(["-c", "-o", "-x", "node_modules"]) + (submodules && fs.existsSync(path.join(worktree, ".gitmodules")) ? NUL + list(["--recurse-submodules", "-c"]) : "");
+  const found = new Set(listed.split(NUL).filter((file) =>
     file && !file.endsWith("/") && !file.split("/").some((part) => part === "node_modules" || part === ".git")
     && include.some((glob) => path.matchesGlob(file, glob))));
   return [...found].filter((file) => {
@@ -100,6 +102,27 @@ export async function snapshot(repo: Repo, options: SnapshotOptions): Promise<Sn
     return { commit, tree, head, skipped };
   } finally {
     fs.rmSync(scratch, { force: true });
+  }
+}
+
+/** `base` plus the files `from` adds to it that `keep` accepts, as a commit on `base`; `base` itself when there are none. */
+export async function withAdded(repo: string, base: Sha, from: Sha, keep: (file: string) => boolean): Promise<{ readonly commit: Sha; readonly tree: Sha }> {
+  const tree = await text(repo, ["rev-parse", `${base}^{tree}`]);
+  const raw = (await git(repo, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--diff-filter=A", base, from])).toString().split(NUL);
+  const entries: string[] = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const [, mode, , blob] = raw[i]!.split(" ");
+    if (keep(raw[i + 1]!)) entries.push(`${mode} ${blob}\t${raw[i + 1]}`);
+  }
+  if (!entries.length) return { commit: base, tree };
+  const env = { GIT_INDEX_FILE: path.join(repo, `index.${process.pid}.${Math.random().toString(36).slice(2, 8)}`) };
+  try {
+    await git(repo, ["read-tree", base], { env });
+    await git(repo, ["update-index", "-z", "--index-info"], { env, input: entries.join(NUL) + NUL });
+    const added = await text(repo, ["write-tree"], env);
+    return { commit: await text(repo, ["commit-tree", added, "-p", base, "-m", "vibestack remote outputs"], { ...env, ...IDENTITY }), tree: added };
+  } finally {
+    fs.rmSync(env.GIT_INDEX_FILE, { force: true });
   }
 }
 

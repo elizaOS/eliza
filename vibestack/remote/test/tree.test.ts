@@ -46,9 +46,11 @@ describe("expandInclude", () => {
     ]);
   });
 
-  it("matches tracked and untracked inputs too, for the box's setup digest", () => {
+  it("matches tracked and untracked inputs too, for the box's setup digest, and reads tracked files inside submodules only when asked", () => {
     expect(expandInclude(wt, ["pnpm-lock.yaml", "package.json", "patches/**"])).toEqual(["package.json", "pnpm-lock.yaml"]);
     expect(expandInclude(wt, [])).toEqual([]);
+    expect(expandInclude(wt, ["package.json", "vendor/lib/*"])).toEqual(["package.json"]);
+    expect(expandInclude(wt, ["package.json", "vendor/lib/*"], { submodules: true })).toEqual(["package.json", "vendor/lib/index.ts"]);
   });
 
   it("feeds a snapshot that git add -f accepts", async () => {

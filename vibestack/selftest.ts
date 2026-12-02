@@ -1331,15 +1331,15 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const changed = changedBy(workspace, inputs);
     assert.deepEqual(Object.fromEntries(["src/a.ts", "test/a.test.ts", "test/drivers/a.ts", "test/traces/a.jsonl", "test/counterexamples/a.json", "test/bombadil.ts",
       "test/fixtures/p/a.ts", "apps/other/a.ts", "kit/a.ts", "kit/package.json", "kit/spec/a.md", "kit/nested/a.ts", "kit/README.md", "kit/fixtures/a.md", "kit/test/a.test.ts", "kit/gen/a.ts",
-      ".DS_Store", "notes.md", "README.md", "AGENTS.md", "style.css", "gen/a.qnt", "gen/traces/a.b.0/0.itf.json", "generated/stories/.cache/manifest.json", "spec/a.md", "spec/lock.json", "spec/a.proof.dfy", "src/a.proof.dfy"].map((f) => [f, changed(f)])), {
+      ".DS_Store", ".worktrees.json", "notes.md", "README.md", "AGENTS.md", "style.css", "gen/a.qnt", "gen/traces/a.b.0/0.itf.json", "generated/stories/.cache/manifest.json", "spec/a.md", "spec/lock.json", "spec/a.proof.dfy", "src/a.proof.dfy"].map((f) => [f, changed(f)])), {
       "src/a.ts": [true, true], "test/a.test.ts": [true, true], "test/drivers/a.ts": [true, true], "test/traces/a.jsonl": [true, false],
       "test/counterexamples/a.json": [true, false], "test/bombadil.ts": [true, true], "test/fixtures/p/a.ts": [true, true], "apps/other/a.ts": [false, false],
       "kit/a.ts": [true, true], "kit/package.json": [true, true], "kit/spec/a.md": [false, false], "kit/nested/a.ts": [false, false],
-      "kit/README.md": [false, false], "kit/fixtures/a.md": [true, false], "kit/test/a.test.ts": [false, false], "kit/gen/a.ts": [false, false], ".DS_Store": [false, false],
+      "kit/README.md": [false, false], "kit/fixtures/a.md": [true, false], "kit/test/a.test.ts": [false, false], "kit/gen/a.ts": [false, false], ".DS_Store": [false, false], ".worktrees.json": [false, false],
       "notes.md": [true, false], "README.md": [false, false], "AGENTS.md": [false, false], "style.css": [true, false], "gen/a.qnt": [false, false],
       "gen/traces/a.b.0/0.itf.json": [false, false], "generated/stories/.cache/manifest.json": [false, false], "spec/a.md": [false, false], "spec/lock.json": [false, false],
       "spec/a.proof.dfy": [true, false], "src/a.proof.dfy": [true, false],
-    }, "the tests read the package, its test fixtures, what its workspace dependencies ship to it and the fixtures they keep; the typecheck reads only scripts and JSON, and no traces or counterexamples; neither reads a spec's prose or its Quint copy, the review ledger a check may record, the prose kept for people and agents, the simulations' traces or the stories' bookkeeping");
+    }, "the tests read the package, its test fixtures, what its workspace dependencies ship to it and the fixtures they keep; the typecheck reads only scripts and JSON, and no traces or counterexamples; neither reads a spec's prose or its Quint copy, the review ledger a check may record, the worktree registry, the prose kept for people and agents, the simulations' traces or the stories' bookkeeping");
     fs.writeFileSync(path.join(workspace, "kit/a.ts"), 'export const fixture = `import "./gen/a.ts"; export * from "./gen/a.ts"`;\n');
     assert.deepEqual(changed("kit/gen/a.ts"), [false, false], "a dependency's fixture source does not import the generated module it describes");
     fs.writeFileSync(path.join(workspace, "kit/a.ts"), 'export * from "./gen/a.ts";\n');
@@ -3340,7 +3340,9 @@ function eachCheck() {
     init(workspace);
     assert.equal(read("package.json", workspace), templatePkgBefore, "workspace root init leaves template package.json intact");
     assert.equal(json(workspace, "package.json").scripts.build, undefined, "workspace root init does not add a root vibelang build script");
-    assert.equal(read(".agents/skills/bug-review/SKILL.md", workspace), read(".agents/skills/bug-review/SKILL.md"));
+    for (const file of [".agents/skills/bug-review/SKILL.md", ".agents/skills/make-it-secure/SKILL.md", ".agents/skills/make-it-faster/SKILL.md", ".agents/skills/make-it-better/SKILL.md", ".agents/skills/make-it-complete/SKILL.md"]) {
+      assert.equal(read(file, workspace), read(file));
+    }
     assert.deepEqual(init(workspace), []);
   });
 
@@ -4063,7 +4065,7 @@ function eachCheck() {
     const scaffold = scratch({});
     const initialized = await runCli(path.join(installed, "dist/spec.js"), scaffold, "init");
     assert.equal(initialized.status, 0, initialized.stdout + initialized.stderr);
-    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/bug-review/SKILL.md", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", ".agents/skills/typescript-best-practices/references/typereferences.md"]) {
+    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/bug-review/SKILL.md", ".agents/skills/make-it-secure/SKILL.md", ".agents/skills/make-it-faster/SKILL.md", ".agents/skills/make-it-better/SKILL.md", ".agents/skills/make-it-complete/SKILL.md", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", ".agents/skills/typescript-best-practices/references/typereferences.md"]) {
       assert.equal(read(file, scaffold), read(file));
     }
     for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(scaffold, alias)), path.join(scaffold, ".agents/skills"));
@@ -6181,7 +6183,7 @@ assert.equal((await other).status, 0);
     fs.rmSync(path.join(repo, ".git/worktrees/forgot"), { recursive: true });
     const admin = path.join(repo, ".git/worktrees");
     for (const name of fs.readdirSync(admin)) {
-      const ago = Date.now() - (name === "idle" ? 30 : 0.1) * 24 * 3_600_000;
+      const ago = Date.now() - (["idle", "release"].includes(name) ? 30 : 0.1) * 24 * 3_600_000;
       for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(admin, name, file), ago / 1000, ago / 1000));
     }
     git(repo, "worktree", "add", "-q", "-b", "recent", at("recent"), "main");
@@ -6202,7 +6204,7 @@ assert.equal((await other).status, 0);
       .map((w) => [path.basename(w.path), w.detail ? `${w.class} ${w.detail}` : w.class]));
     assert.deepEqual(await classes(at("here")), {
       repo: "main", merged: "integrated ancestor", squash: "integrated tree", cherry: "integrated cherry", dirty: "dirty", locked: "locked agent at work",
-      pruned: "prunable", gone: "gone", idle: "idle", active: "active", here: "current", recent: "recent", fresh: "active", release: "active",
+      pruned: "prunable", gone: "gone", idle: "idle", active: "active", here: "current", recent: "recent", fresh: "active", release: "active long-lived branch",
       stranded: `stranded \`git branch <name> ${strandedHead}\` keeps its 1 commit`,
     });
     const registryFile = path.join(repo, ".worktrees.json");
@@ -6234,7 +6236,7 @@ assert.equal((await other).status, 0);
 
     git(repo, "branch", "rescued", strandedHead);
     await vibestack(repo, "clean", "--apply", "--idle");
-    assert.equal(fs.existsSync(at("idle")), false);
+    assert.deepEqual([fs.existsSync(at("idle")), fs.existsSync(at("release"))], [false, true], "an idle worktree goes, one on a long-lived branch stays");
     assert.equal(git(repo, "worktree", "list", "--porcelain").includes(at("stranded")), false, "a stranded worktree goes once a branch holds its commits");
     assert.match(git(repo, "branch", "--list", "idle"), /idle/, "an idle worktree goes, its pushed branch stays");
 
@@ -6245,6 +6247,20 @@ assert.equal((await other).status, 0);
     await vibestack(moved, "clean", "--apply", "--orphans");
     assert.deepEqual([fs.readFileSync(path.join(moved, ".claude/worktrees/forgot/draft"), "utf8"), fs.readFileSync(path.join(moved, ".claude/worktrees/dirty/draft"), "utf8"), entries(path.join(moved, ".worktrees.json"))[path.join(moved, ".claude/worktrees/active")]?.purpose], ["unsaved\n", "unsaved\n", "finish the parser"]);
     assert.equal(git(moved, "worktree", "list", "--porcelain").includes(repo + path.sep), false);
+
+    const outer = path.join(moved, ".worktrees/outer");
+    const inner = path.join(outer, ".claude/worktrees/inner");
+    git(moved, "worktree", "add", "-q", "-b", "outer", outer, "main");
+    commit(outer, "outer");
+    git(moved, "merge", "-q", "--no-ff", "-m", "outer", "outer");
+    git(moved, "push", "-q", "origin", "main");
+    git(moved, "worktree", "add", "-q", "-b", "inner", inner, "main");
+    git(moved, "worktree", "lock", inner);
+    fs.writeFileSync(path.join(inner, "draft"), "unsaved\n");
+    const twoHoursAgo = (Date.now() - 2 * 3_600_000) / 1000;
+    for (const name of ["outer", "inner"]) for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees", name, file), twoHoursAgo, twoHoursAgo));
+    const nested = JSON.parse(await vibestack(moved, "clean", "--apply", "--json"));
+    assert.deepEqual([nested.worktrees.find((w: { path: string }) => path.basename(w.path) === "outer")?.class, fs.readFileSync(path.join(inner, "draft"), "utf8")], ["holds", "unsaved\n"], "a merged worktree that another worktree sits inside stays");
   });
 
   test("custom spec.dir accept/check round-trip with citations, -- separator for --timings, LPT flag validation, and watch no-loop on owner gen/", async () => {

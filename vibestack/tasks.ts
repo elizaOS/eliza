@@ -15,6 +15,7 @@ import { codeDirs, digest, owner, packageScripts, projectRoot, tsApi, writeWhole
 
 type GenerationLayout = { kind: "ordinary" | "proof-directory"; owners: [string, string | null][]; dirs: string[] } | { kind: "invalid" };
 const inProofDirectory = (file: string) => file.includes(".proof.dfy/");
+const ledgerInput = /^!(?:(?:apps|packages)\/\*\/)?spec\/lock\.json$/;
 
 function generationLayout(root: string): GenerationLayout {
   try {
@@ -82,7 +83,7 @@ function generationConfig(root: string, args: string[], env: NodeJS.ProcessEnv) 
   }
   const { config, tasks, gen } = selected;
   const inputs: unknown = gen.inputs;
-  if (!Array.isArray(inputs) || !inputs.includes("spec/**") || inputs.some((input) => typeof input !== "string" || input.startsWith("!") || input.includes(".cache"))) return;
+  if (!Array.isArray(inputs) || !inputs.includes("spec/**") || inputs.some((input) => typeof input !== "string" || (input.startsWith("!") && !ledgerInput.test(input)) || input.includes(".cache"))) return;
   const layout = generationLayout(root);
   const shape = JSON.stringify({ version: 1, layout });
   const layoutInput = ".cache/gen-layout-" + digest(shape) + ".json";

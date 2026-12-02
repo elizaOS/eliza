@@ -24,6 +24,8 @@ export interface RunRequest {
   readonly originToken: string | null;
   readonly state: Sha;
   readonly head: Sha | null;
+  /** The last result this worktree applied: its outputs are on the laptop though it never sends them. */
+  readonly delivered: Sha | null;
   readonly argv: readonly string[];
   readonly script: string | null;
   readonly env: Readonly<Record<string, string>>;

@@ -27,7 +27,7 @@ tool: run them as `pnpm exec vibestack …`, adding `--json` for a script.
 `vibestack clean` gives each worktree one class and removes only `prunable`
 and `integrated` by default: `idle` with `--idle`, and the agents' orphans
 with `--orphans`. It never removes the main worktree, the one it runs in, a
-locked one (an agent holds it), one with uncommitted or untracked changes
+locked one (an agent holds it), one that another worktree sits inside, one with uncommitted or untracked changes
 (whatever `status.showUntrackedFiles` says), one used in the last hour, or a
 long-lived branch (`main`, `master`, `develop`, `trunk`, `stable`,
 `release/*` and the base's own name). Removing a worktree deletes its ignored
@@ -36,6 +36,7 @@ files too: `node_modules`, builds and local environment files.
 | Class | Means | Removed |
 |---|---|---|
 | `moved` | its repository moved, so git's links to it broke | never: `--apply` relinks it with `git worktree repair` |
+| `holds` | another worktree of the repository is inside its directory, where removing it would delete that one's files | never |
 | `offline` | its directory is missing but may be on a disk that is not mounted | never |
 | `prunable` | its directory is gone for certain | by default, with `git worktree remove` |
 | `stranded` | its directory is gone, but its detached `HEAD` holds commits no branch, tag or remote has | never: `git branch <name> <head>` keeps them, and it is `prunable` after |

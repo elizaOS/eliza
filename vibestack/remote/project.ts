@@ -55,7 +55,7 @@ export const DEFAULTS = {
   outputs: ["gen/**", "**/gen/**"],
   setup: ["pnpm install --frozen-lockfile --prefer-offline"],
   setupInputs: ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc", "patches/**"],
-  timeoutMinutes: 120,
+  timeoutMinutes: 360,
 } as const;
 
 const WATCHED = /(?:^|:)(?:dev|start|serve|preview|studio|storybook|watch)(?::|$)/;
@@ -173,6 +173,8 @@ const PNPM_VALUE_FLAGS = new Set(["-C", "--dir", "--filter", "-F", "--workspace-
 
 /** vibestack commands about this machine: its remote runs, its worktrees and what fills its disk. */
 const LOCAL_COMMANDS = new Set(["remote", "worktrees", "clean"]);
+/** Project scripts about this machine, with their subcommand: `cli device` serves the app to phones on its network. */
+const LOCAL_SCRIPTS = new Set(["cli device"]);
 
 /** The first positional argument of a pnpm command line. */
 export function pnpmSubcommand(args: readonly string[]): { name: string | null; index: number } {
@@ -186,14 +188,21 @@ export function pnpmSubcommand(args: readonly string[]): { name: string | null; 
   return { name: null, index: -1 };
 }
 
+/** The script a pnpm command line runs, by name or through `run`, and its position. */
+function pnpmScript(args: readonly string[]): { name: string | null; index: number } {
+  const command = pnpmSubcommand(args);
+  if (command.name !== "run" && command.name !== "run-script") return command;
+  const script = pnpmSubcommand(args.slice(command.index + 1));
+  return { name: script.name, index: command.index + 1 + script.index };
+}
+
 /** The name `commands` overrides are looked up by. */
 export function scriptOf(tool: Tool, args: readonly string[]): string | null {
   if (tool === "vsr") return args[0]?.split("/").at(-1) ?? null;
   if (tool !== "pnpm") return args.find((arg) => !arg.startsWith("-")) ?? null;
   const { name, index } = pnpmSubcommand(args);
-  if (name === "run" || name === "run-script") return pnpmSubcommand(args.slice(index + 1)).name;
   if (name === "exec" || name === "dlx") return args.slice(index + 1).find((arg) => !arg.startsWith("-")) ?? null;
-  return name;
+  return pnpmScript(args).name;
 }
 
 /** Pure. Decides where one shimmed invocation runs, given the project's requirements lookup. */
@@ -201,6 +210,8 @@ export function route(tool: Tool, args: readonly string[], needsFor: (script: st
   if (tool === "pnpm") {
     const { name } = pnpmSubcommand(args);
     if (name === null || PNPM_LOCAL.has(name)) return { where: "local" };
+    const script = pnpmScript(args);
+    if (LOCAL_SCRIPTS.has(`${script.name} ${pnpmSubcommand(args.slice(script.index + 1)).name}`)) return { where: "local" };
   }
   if (tool === "vsr" && args.length === 0) return { where: "local" };
   // Managing remote runs (`pnpm exec vibestack remote enable`) and this machine's checkouts (`worktrees`, `clean`) always happens here.

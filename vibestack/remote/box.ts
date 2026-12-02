@@ -17,7 +17,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { withLock as lockAt } from "./lock.ts";
-import { applyDelta, expandInclude, git, snapshot } from "./tree.ts";
+import { applyDelta, expandInclude, git, IDENTITY, snapshot, withAdded } from "./tree.ts";
 import { decodeToBox, encode, LEASE_MS, lineReader, type FromBox, type Outcome, type RunRecord, type RunRequest, type Sha, type ToBox } from "./wire.ts";
 
 const HOME = os.homedir();
@@ -367,8 +367,13 @@ async function materialize(run: RunRequest, bare: string, wt: string, state: Sha
     await git(wt, ["reset", "-q", run.head]);
     if (fs.existsSync(path.join(wt, ".gitmodules"))) {
       send({ t: "phase", phase: "worktree", detail: "updating submodules" });
-      await git(wt, ["submodule", "update", "--init", "--recursive", "--depth", "1"], { env: { GIT_TERMINAL_PROMPT: "0", ...askpassEnv(run) } })
-        .catch((error: unknown) => say(`[remote] submodules: ${(error as Error).message.split("\n")[0]}\n`));
+      const update = (depth: string[]) => git(wt, ["submodule", "update", "--init", "--recursive", ...depth], { env: { GIT_TERMINAL_PROMPT: "0", ...askpassEnv(run) } });
+      const failure = await update(["--depth", "1"]).then(() => null, () => update([]).then(() => null, (error: unknown) => error as Error));
+      if (failure) {
+        const lines = failure.message.split("\n").filter((line) => line.trim());
+        say(`[remote] submodules not updated; the next run retries: ${lines.find((line) => /fatal|error/i.test(line)) ?? lines.at(-1)}\n`);
+        return;
+      }
     }
     fs.writeFileSync(headFile, run.head);
   }
@@ -386,7 +391,7 @@ function askpassEnv(run: RunRequest): Record<string, string> {
 
 function setupDigest(wt: string, commands: readonly string[], inputs: readonly string[]) {
   const hash = createHash("sha256").update(commands.join("\n"));
-  for (const file of expandInclude(wt, inputs)) hash.update(file).update(fs.readFileSync(path.join(wt, file)));
+  for (const file of expandInclude(wt, inputs, { submodules: true })) hash.update(file).update(fs.readFileSync(path.join(wt, file)));
   return hash.digest("hex").slice(0, 24);
 }
 
@@ -492,7 +497,7 @@ async function admit(session: Session, runId: string, reservation: Reservation, 
   const started = Date.now();
   const total = ceiling();
   let granted = limit;
-  let told = 0;
+  let told = "";
   for (;;) {
     if (session.cancelled) return { waitedMs: Date.now() - started, limit };
     const admitted = await withLock(ROOT, () => {
@@ -507,9 +512,10 @@ async function admit(session: Session, runId: string, reservation: Reservation, 
         fs.writeFileSync(path.join(reservations(), `${runId}.json`), JSON.stringify({ ...reservation, bytes: Math.min(reservation.bytes, granted) }));
         return true;
       }
-      if (Date.now() - told > 15_000) {
-        told = Date.now();
-        send({ t: "phase", phase: "waiting", detail: `need ${gb(reservation.bytes)} GB; ${gb(reserved)} of ${gb(total)} GB reserved by ${live.length} run(s)` });
+      const detail = `need ${gb(reservation.bytes)} GB; ${gb(reserved)} of ${gb(total)} GB reserved by ${live.length} run(s)`;
+      if (detail !== told) {
+        told = detail;
+        send({ t: "phase", phase: "waiting", detail });
       }
       return false;
     });
@@ -601,10 +607,10 @@ const inScope = (limit: number, argv: readonly string[], unit?: string) => [
   "-p", `MemoryMax=${limit}`, "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "--", ...argv,
 ];
 
-/** Keeps the newest `keep` refs under a prefix. */
-async function pruneRefs(bare: string, prefix: string, keep: number) {
-  const refs = (await git(bare, ["for-each-ref", "--sort=-creatordate", "--format=%(refname)", prefix])).toString().split("\n").filter(Boolean);
-  for (const ref of refs.slice(keep)) await git(bare, ["update-ref", "-d", ref]);
+/** Keeps `current` and the newest refs under a prefix, `keep` in all: ref names lead with their run's time, and snapshot commits all share one date. */
+async function pruneRefs(bare: string, prefix: string, keep: number, current: string) {
+  const refs = (await git(bare, ["for-each-ref", "--sort=-refname", "--format=%(refname)", prefix])).toString().split("\n").filter((ref) => ref && ref !== current);
+  for (const ref of refs.slice(keep - 1)) await git(bare, ["update-ref", "-d", ref]);
 }
 
 /**
@@ -748,7 +754,7 @@ async function serve(session: Session) {
   applyLive();
 
   // Dev servers run as long as they are wanted; everything else has a backstop.
-  const timeout = run.needs.watch ? null : setTimeout(() => { say(`[remote] timed out after ${run.needs.timeoutMs / 60_000} minutes\n`); session.cancel(); }, run.needs.timeoutMs);
+  const timeout = run.needs.watch ? null : setTimeout(() => { say(`[remote] timed out after ${run.needs.timeoutMs / 60_000} minutes; a longer limit is remote.commands.${run.script ?? "<script>"}.timeoutMinutes in vibestack.json\n`); session.cancel(); }, run.needs.timeoutMs);
   let peak = 0;
   let open = new Set<number>();
   const monitor = setInterval(() => {
@@ -784,14 +790,17 @@ async function serve(session: Session) {
   // Outputs: what the box worktree now holds beyond the last synced state.
   await withLock(stateDir, async () => {
     const result = await snapshot({ worktree: wt, indexFile: path.join(stateDir, "index") }, { include: [...run.needs.include, ...run.needs.outputs], maxFileBytes: MAX_FILE_BYTES });
-    const currentTree = (await git(bare, ["rev-parse", `${current}^{tree}`])).toString().trim();
-    if (result.tree === currentTree) return;
+    // The laptop holds its pushed state plus the outputs it last applied, which it never sends back.
+    const delivered = run.delivered && hasCommit(bare, run.delivered) ? run.delivered : current;
+    const laptop = await withAdded(bare, current, delivered, (file) => run.needs.outputs.some((glob) => path.matchesGlob(file, glob)));
+    if (result.tree === laptop.tree) return;
+    const commit = laptop.commit === current ? result.commit : (await git(bare, ["commit-tree", result.tree, "-p", laptop.commit, "-m", "vibestack remote outputs"], { env: IDENTITY })).toString().trim();
     const outRef = `refs/vs/${run.key}/out/${runId}`;
-    await git(bare, ["update-ref", outRef, result.commit]);
-    await pruneRefs(bare, `refs/vs/${run.key}/out/`, 20);
+    await git(bare, ["update-ref", outRef, commit]);
+    await pruneRefs(bare, `refs/vs/${run.key}/out/`, 20, outRef);
     // The box now assumes the laptop takes these outputs; a later revert there is real news.
-    await git(bare, ["update-ref", `refs/vs/${run.key}/in`, result.commit]);
-    send({ t: "result", base: current, result: result.commit, ref: outRef });
+    await git(bare, ["update-ref", `refs/vs/${run.key}/in`, commit]);
+    send({ t: "result", base: laptop.commit, result: commit, ref: outRef });
   });
 
   const final = record(outcome, outcome === "cancelled" ? 130 : exitCode, { waitedMs, setupMs, durationMs: Date.now() - startedRun, peakBytes: peak, cgroupPeakBytes: measured.peak });
@@ -877,8 +886,12 @@ async function relay(runId: string, fresh: boolean) {
   if (!socket && fresh) {
     fs.mkdirSync(runsDir(), { recursive: true, mode: 0o700 });
     const log = fs.openSync(logOf(runId), "a");
-    spawn(process.execPath, [import.meta.filename, "own", runId], { detached: true, cwd: HOME, stdio: ["ignore", "ignore", log] }).unref();
-    for (let tries = 0; tries < 100 && !socket; tries++) {
+    const owner = spawn(process.execPath, [import.meta.filename, "own", runId], { detached: true, cwd: HOME, stdio: ["ignore", "ignore", log] });
+    owner.unref();
+    let exited = false;
+    owner.on("exit", () => { exited = true; });
+    // A loaded box can take many seconds to start node; only an owner that died is a failure.
+    for (let tries = 0; tries < 600 && !socket && !exited; tries++) {
       await sleep(100);
       socket = await connectTo(socketOf(runId));
     }

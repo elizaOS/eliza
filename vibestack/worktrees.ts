@@ -42,6 +42,7 @@ const CLASSES = {
   current: { does: "keep", why: "this shell is in it" },
   moved: { does: "repair", why: "moved with its repository; `git worktree repair` relinks it" },
   locked: { does: "keep", why: "locked" },
+  holds: { does: "keep", why: "another worktree is inside it, and removing it would delete that one's files" },
   offline: { does: "keep", why: "on a disk that is not there now" },
   prunable: { does: "remove", why: "its directory is gone" },
   stranded: { does: "keep", why: "its directory is gone, but its HEAD holds commits no branch, tag or remote has" },
@@ -66,6 +67,7 @@ interface Facts {
   main: boolean;
   current: boolean;
   locked?: string;
+  holds?: string;
   relink?: string;
   missing: boolean;
   offline: boolean;
@@ -74,6 +76,7 @@ interface Facts {
   stranded: number;
   integrated?: Integration;
   gone: boolean;
+  longLived: boolean;
   createdAt: number;
   lastUsed: number;
 }
@@ -98,6 +101,7 @@ function classify(w: Facts, now: number, idleDays: number): { class: Class; deta
   if (w.current) return { class: "current" };
   if (w.relink) return { class: "moved", detail: w.relink === w.path ? undefined : `now at ${tilde(w.relink)}` };
   if (w.locked !== undefined) return { class: "locked", detail: w.locked || undefined };
+  if (w.holds) return { class: "holds", detail: tilde(w.holds) };
   if (w.missing && w.offline) return { class: "offline" };
   if (w.missing && w.stranded) return { class: "stranded", detail: `\`git branch <name> ${w.head}\` keeps its ${w.stranded} commit${w.stranded === 1 ? "" : "s"}` };
   if (w.missing) return { class: "prunable" };
@@ -105,6 +109,7 @@ function classify(w: Facts, now: number, idleDays: number): { class: Class; deta
   if (now - w.lastUsed < HOUR) return { class: "recent" };
   if (w.integrated) return { class: "integrated", detail: w.integrated };
   if (w.gone) return { class: "gone" };
+  if (w.longLived) return { class: "active", detail: "long-lived branch" };
   if (!w.unpushed && now - w.lastUsed >= idleDays * DAY) return { class: "idle" };
   return { class: "active" };
 }
@@ -354,8 +359,8 @@ async function inventory(cwd: string, options: { network: boolean; idleDays: num
     options.network && baseBranch ? mergedHeads(main, baseBranch) : Promise.resolve(new Set<string>()),
     base ? git(main, ["rev-parse", `${base}^{tree}`]).then(({ out }) => out.trim()) : Promise.resolve(""),
   ]);
-  const longLived = (branch: string | undefined) => Boolean(branch && (LONG_LIVED.test(branch) || branch === baseBranch));
   const now = Date.now();
+  const present = listed.filter((w) => fs.existsSync(w.path)).map((w) => real(w.path));
   const worktrees = await pool(listed, async (w): Promise<Worktree> => {
     const isMain = w.path === main;
     const admin = admins.get(real(w.path));
@@ -370,13 +375,14 @@ async function inventory(cwd: string, options: { network: boolean; idleDays: num
     ]);
     const facts: Facts = {
       path: w.path, head, branch: w.branch, main: isMain, current: !isMain && real(w.path) === current, locked: w.locked, relink,
-      missing, offline: missing && !confirmedMissing(w.path), dirty: status.trim() !== "", unpushed, stranded, gone: Boolean(w.branch && gone.has(w.branch)),
+      holds: present.find((inside) => within(real(w.path), inside)),
+      missing, offline: missing && !confirmedMissing(w.path), dirty: status.trim() !== "", unpushed, stranded, gone: Boolean(w.branch && gone.has(w.branch)), longLived: Boolean(w.branch && (LONG_LIVED.test(w.branch) || w.branch === baseBranch)),
       ...times(admin),
     };
     const entry = registry.worktrees[w.path];
     if (entry) facts.createdAt = Date.parse(entry.createdAt) || facts.createdAt;
     let verdict = classify(facts, now, options.idleDays);
-    if (head && base && UNPROTECTED.includes(verdict.class) && !longLived(w.branch) && await worked(main, w.path, w.branch)) {
+    if (head && base && UNPROTECTED.includes(verdict.class) && !facts.longLived && await worked(main, w.path, w.branch)) {
       facts.integrated = await integration(main, head, base, baseTree, merged);
       verdict = classify(facts, now, options.idleDays);
     }
