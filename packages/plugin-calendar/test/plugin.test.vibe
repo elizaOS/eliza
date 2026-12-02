@@ -934,6 +934,14 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Focus notes", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
     [true, "Focus review", "2030-03-06T00:00:00.000Z", "2030-03-06T00:15:00.000Z"],
   ])
+  try run("slot-20w", { subaction: "create_event", title: "Debrief", startAt: "2030-03-01T15:00", durationMinutes: 15, repeat: "daily" })
+  const rangeToday = try said("slot-20x", "Rename today's 3-4pm debrief, I am back at 4pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "debrief", recurrenceScope: "instance", title: "Debrief notes" })
+  try run("slot-20y", { subaction: "create_event", title: "Catchup", startAt: "2030-03-01T16:00", durationMinutes: 15, repeat: "daily" })
+  const rangeTodayBoth = try said("slot-20z", "Rename today's 4pm-5pm catchup, I am back at 3pm 3 days from tomorrow, just this one", { subaction: "update_event", query: "catchup", recurrenceScope: "instance", title: "Catchup notes" })
+  assert.deepStrictEqual([rangeToday, rangeTodayBoth].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Debrief notes", "2030-03-01T23:00:00.000Z", "2030-03-01T23:15:00.000Z"],
+    [true, "Catchup notes", "2030-03-02T00:00:00.000Z", "2030-03-02T00:15:00.000Z"],
+  ])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }
