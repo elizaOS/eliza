@@ -12,6 +12,7 @@ import {
   embeddingAdmission,
   machine,
   type EmbeddingAttempt,
+  type EmbeddingRun,
   type VectorObservation,
 } from "../gen/embeddings.effect.vibe"
 import {
@@ -357,7 +358,7 @@ effect function embed(
   const hasFallback = getEmbeddingFallbackBaseURL(runtime) !== undefined
   provide machine() {
     const run = try Machine
-    let snapshot = run.send({
+    let snapshot: EmbeddingRun = run.send({
       type: "beginEmbedding",
       inputCount: admitted.count,
       width: admitted.expectedWidth,

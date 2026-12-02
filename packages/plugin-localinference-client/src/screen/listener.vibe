@@ -1,5 +1,6 @@
 // spec/localInference/screen/listener.md, "Story: See and control the listener"; spec/localInference/screen/listener.md, "The screen reads the status when Privacy is opened or returns to the foreground, never during a stop, and shows only the newest answer"; spec/localInference/screen/listener.md, "The screen can pause the listener or turn it off, and never turns it on"
 import { Sense, type ListenerState, type ListenerStatus, type ListenerStopReceipt, type SensePlugin, parseListenerStatus, parseListenerStopReceipt } from "@elizaos/os-bridges"
+import type { Proven } from "vibestack/machine"
 import * as Listener from "../../gen/localInference__screen__listener.effect.vibe"
 
 export type ListenerStop = "pause" | "turnOff"
@@ -135,7 +136,7 @@ export const listenerRunning: Layer.Layer<Listener.Machine, never, ImageListener
     const told = Exit.isSuccess(ended) ? ended.value : job.lost
     try ignore(send(told))
   }
-  effect function send(event: Listener.Event, isCurrent?: (state: Listener.Listener) => boolean): Listener.Asked!Listener.Rejected {
+  effect function send<E extends Listener.Event>(event: E, isCurrent?: (state: Listener.Listener) => boolean): Proven<Listener.Asked, "localInference__screen__listener", E>!Listener.Rejected {
     return try Semaphore.withPermit(turn, effect {
       uninterruptible {
         const moved = try inner.send(event, isCurrent)
