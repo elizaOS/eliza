@@ -443,6 +443,8 @@ pure def closeEditor(a: Automations): Automations = { ...a, editing: false, revi
 
 ### The text has 1 to 2000 characters, a workflow automation names the workflow it runs, and the schedule is set as any schedule is
 
+A prompt's editable schedule uses a timed preset. Running a prompt now is
+a separate action. The Workflow Builder still offers Manual for a workflow.
 Every change voids the review.
 
 ```quint
@@ -456,7 +458,9 @@ pure def canSetTarget(a: Automations, workflow: int): bool = a.editing and a.kin
 
 pure def setTarget(a: Automations, workflow: int): Automations = { ...a, target: workflow, review: voided(a.review) }
 
-pure def canPickPreset(a: Automations, preset: S::Preset): bool = a.editing and a.timingEditable and S::canPickPreset(a.when, preset)
+pure def canPickPreset(a: Automations, preset: S::Preset): bool =
+  a.editing and a.timingEditable and (a.kind != PromptTask or preset != S::Manual)
+    and S::canPickPreset(a.when, preset)
 
 pure def pickPreset(a: Automations, preset: S::Preset): Automations = { ...a, when: S::pickPreset(a.when, preset), review: voided(a.review) }
 

@@ -7,7 +7,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalsJob, workflowPendingApproval,
-  WorkflowsAutomations, automationWords, automationsJob,
+  PromptSchema, type Prompt, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation,
 } from "../src/screen/index.vibe"
 
 const workflowId = "wf-1"
@@ -20,6 +20,8 @@ interface Agent {
   owner?: string
   approval?: WorkflowApproval
   snooze?: { applied: boolean; delivered: boolean }
+  prompts?: Map<string, Prompt>
+  promptWrites?: Record<string, unknown>[]
   active: boolean
   readonly runs: Record<string, unknown>[]
   readonly submissions: Map<string, Record<string, unknown>>
@@ -90,7 +92,27 @@ function agentHost(agent: Agent) {
     },
     call: effect (request: HttpClientRequest.HttpClientRequest) => {
       agent.asked.push(`${request.method} ${request.url}`)
-      if (request.url.startsWith("/api/triggers")) return { triggers: [] }
+      if (request.url.startsWith("/api/triggers")) {
+        const prompts = agent.prompts
+        if (prompts === undefined) return { triggers: [] }
+        const id = request.url.slice("/api/triggers/".length)
+        const existing = prompts.get(id)
+        if (request.method === "GET") return request.url === "/api/triggers" ? { triggers: [...prompts.values()] } : { trigger: existing }
+        if (request.body._tag !== "Uint8Array") throw workflowHttpError(400, {})
+        const sent = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(
+          new TextDecoder().decode(request.body.body),
+        )
+        if (Option.isNone(sent)) throw workflowHttpError(400, {})
+        agent.promptWrites?.push(sent.value)
+        const trigger = Schema.decodeUnknownOption(PromptSchema)({
+          ...existing, ...sent.value, id: existing?.id ?? "new-prompt", revision: (existing?.revision ?? 0) + 1,
+        })
+        if (Option.isNone(trigger) || (trigger.value.triggerType === "cron" && trigger.value.cronExpression.trim().split(/\s+/).length !== 5)) {
+          throw workflowHttpError(400, { error: "invalid_trigger" })
+        }
+        prompts.set(trigger.value.id, trigger.value)
+        return { trigger: trigger.value }
+      }
       const snooze = agent.snooze
       if (snooze !== undefined) {
         if (request.url === scheduledPath) return { task: scheduled }
@@ -336,5 +358,63 @@ it.effect(`An unanswered Snooze is settled only from its own agent receipt (spec
     assert.deepStrictEqual({ status: old.record.status, offered: old.offered, outcome: (try automations.get()).change.attempt.outcome,
       reads: agent.asked.filter((asked) => asked === `POST ${scheduledPath}/snooze/receipt`).length },
     { status: "Failed", offered: false, outcome: "Unknown", reads: 2 })
+  }
+})
+
+it.effect('Create a timed prompt and edit existing prompt text without changing its schedule (spec/workflow/screen/automations.md, "Story: Create or edit an automation on a schedule")', effect () => {
+  const common = { displayName: "Saved prompt", instructions: "Keep reading", enabled: true, revision: 3, timezone: "America/New_York" }
+  const originals: Prompt[] = [
+    { ...common, id: "once", triggerType: "once", scheduledAtIso: "2026-12-01T15:00:00.000Z" },
+    { ...common, id: "event", triggerType: "event", eventKind: "MESSAGE_SENT" },
+    { ...common, id: "advanced", triggerType: "cron", cronExpression: "0 8 1 * *" },
+  ]
+  const agent: Agent = {
+    active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running",
+    prompts: new Map(originals.map((prompt) => [prompt.id, prompt])), promptWrites: [],
+  }
+  provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords, KeyValueStore.layerMemory) {
+    const listing = try WorkflowsList.Machine
+    const automations = try WorkflowsAutomations.Machine
+    const rows = try WorkflowRows
+    try refreshWorkflowList()
+    const reading = try listing.get()
+    try listing.send(try readWorkflowList(reading.list.ticket, reading.owner))
+    const owner = reading.owner
+    try automations.send({ type: "ownerChanged", owner })
+    const follow = effect (moved: WorkflowsAutomations.Moved) => {
+      for (const command of moved.out) {
+        const job = automationsJob(command)
+        if (job.kind === "answer") try ignore(automations.send(try job.answered))
+      }
+    }
+    const save = effect (title: string, text: string) => {
+      try reviewAutomation(title, text)
+      try automations.send({ type: "confirmChange" })
+      try follow(try automations.send({ type: "sendChange" }))
+    }
+    try follow(try automations.send({ type: "readAutomations" }))
+    try editAutomation(owner, 0)
+    const manual = { type: "pickPreset", preset: "Manual" } as const
+    const manualOffered = WorkflowsAutomations.enabled(try automations.get(), manual)
+    if (manualOffered) try automations.send(manual)
+    else {
+      try automations.send({ type: "pickPreset", preset: "Custom" })
+      try automations.send({ type: "toggleDay", day: 3 })
+    }
+    try save("Morning journal", "Read today's garden notes")
+    assert.deepStrictEqual({
+      manualOffered, cron: agent.promptWrites?.[0]?.cronExpression, made: agent.prompts?.get("new-prompt")?.enabled,
+    }, { manualOffered: false, cron: "0 8 * * 1,3", made: false })
+
+    for (const original of originals) {
+      const row = (try rows.view(owner)).rows.find(({ id }) => id === original.id)
+      if (row === undefined) return assert.fail("Existing prompt was not listed")
+      try automations.send({ type: "focusRow", row: row.number })
+      try follow(try automations.send({ type: "readAutomations" }))
+      try editAutomation(owner, row.number)
+      assert.isFalse((try automations.get()).timingEditable)
+      try save(original.displayName, "Read another paragraph")
+      assert.deepStrictEqual(agent.prompts?.get(original.id), { ...original, instructions: "Read another paragraph", revision: 4 })
+    }
   }
 })
