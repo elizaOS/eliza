@@ -154,6 +154,7 @@ effect function excerpt(ticket: number): Reader.Event!!ReadingNeeds {
     const result = Option.getOrUndefined(try Effect.option(tryPromise((signal: AbortSignal) => readPublicPageSource(page.url, signal))))
     if (result?.blocked) return blocked(question, ticket)
     words = result?.text
+    truncated = result?.truncated ?? false
   } else if (Option.isSome(host.plugin)) {
     const plugin = host.plugin.value
     if (!(try presentForAction(page.id))) return outcome(ticket, "Late")
