@@ -1,6 +1,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import type { Event, Order } from "../gen/index.effect.vibe"
 import { OrderBook, OrderBookMemory, reason } from "./app.vibe"
+import { signedIn } from "./sign-in.auth.vibe"
 
 const events: Event[] = [
   { type: "submit" }, // the draft is empty
@@ -23,7 +24,7 @@ effect function main() {
     for (const event of events) {
       const shown = Object.values(event).join(" ").padEnd(10)
       const line = effect {
-        const order = try book.dispatch("A1", event, "Shopper")
+        const order = try book.dispatch("A1", event, signedIn("Shopper"))
         return `✓ ${shown} ${order.status.padEnd(9)} ${paidBar(order)}`
       } catch (error) => `✗ ${shown} ${reason(error)}`
       try Console.log(line)

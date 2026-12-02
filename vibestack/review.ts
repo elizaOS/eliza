@@ -3,7 +3,7 @@ import path from "node:path";
 import type * as TS from "typescript";
 import { loadConfig } from "./config.ts";
 import { readSpecs, isStd, bareQuint as bare, heading, type Import, type Spec, type Story, type Rule } from "./parse.ts";
-import { short, readSrc, indent, writeWhole, citations, tsApi, type Citation } from "./util.ts";
+import { short, readSrc, indent, writeWhole, citations, tsApi, type Citation, type SrcFile } from "./util.ts";
 import { DECLASSIFY } from "./gen/secrecy.ts";
 
 /**
@@ -36,12 +36,15 @@ export function readReviewLock(root: string): ReviewLock {
   return data as unknown as ReviewLock;
 }
 
-/** Publish all sections together; an interrupted write cannot leave half a ledger, and an unchanged one is left as it is. */
-function writeReviewLock(root: string, lock: ReviewLock): string {
+const lockText = (lock: ReviewLock) => JSON.stringify(lock, null, 2) + "\n";
+/** Whether writing this ledger would change the file on disk, which `check --frozen` refuses. */
+export function changesLedger(root: string, lock: ReviewLock): boolean {
   const file = ledgerFile(root);
-  const text = JSON.stringify(lock, null, 2) + "\n";
-  if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) writeWhole(file, text);
-  return text;
+  return !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== lockText(lock);
+}
+/** Publish all sections together; an interrupted write cannot leave half a ledger, and an unchanged one is left as it is. */
+function writeReviewLock(root: string, lock: ReviewLock) {
+  if (changesLedger(root, lock)) writeWhole(ledgerFile(root), lockText(lock));
 }
 /** Prose may be re-wrapped without becoming a different sentence. Code may not: a line break can end a comment. */
 const proseFingerprint = (prose: string) => short(prose.replace(/\s+/g, " ").trim());
@@ -352,19 +355,18 @@ export function pendingSpecs(root: string, specs: readonly ReviewSpec[], lock = 
 }
 
 /**
- * Atomically record the exact spec and source snapshot that `accept`, or a check that needs no sign-off, checked. Every spec, std/ libraries included, is what
+ * The ledger that records the exact spec and source snapshot a check checked. Every spec, std/ libraries included, is what
  * a rule's dependencies are fingerprinted against, as `pending` does; only the project's own specs are recorded.
  */
-export function acceptAllReviews(
-  root: string,
-  specs: Spec[],
-  src = readSrc(root),
-  lock = readReviewLock(root),
-  precomputed?: { specs?: Record<string, Lock>; contracts?: Map<string, string[]> },
-): string {
-  lock.specs = precomputed?.specs ?? Object.fromEntries(specs.filter((spec) => !isStd(spec.file)).map((spec) => [spec.file, reviewed(spec, specs)]));
-  lock.contracts = contractLedger(precomputed?.contracts ?? contracts(root, src));
-  return writeReviewLock(root, lock);
+export const reviewedLock = (root: string, specs: Spec[], src: SrcFile[], lock: ReviewLock): ReviewLock => ({
+  ...lock,
+  specs: Object.fromEntries(specs.filter((spec) => !isStd(spec.file)).map((spec) => [spec.file, reviewed(spec, specs)])),
+  contracts: contractLedger(contracts(root, src)),
+});
+
+/** Atomically record what `accept`, or a check that needs no sign-off, checked. */
+export function acceptAllReviews(root: string, specs: Spec[], src = readSrc(root), lock = readReviewLock(root)) {
+  writeReviewLock(root, reviewedLock(root, specs, src, lock));
 }
 
 // --- the contracts of hand-written verified code ------------------------------------

@@ -502,12 +502,14 @@ function discoverTokensFile(root: string, configured?: string): string | undefin
 /**
  * Watches `tokens.json` during `vite` dev and atomically regenerates `generated/{tokens,theme}.css`
  * via `buildTokenProject`, pushing CSS-only HMR updates without manual rebuilds.
+ * It rebuilds from `hotUpdate`, which Vite does not call under `experimental.bundledDev`:
+ * a token edit is not rebuilt in that mode.
  */
 export function designTokens(options: DesignTokensOptions = {}): Plugin {
   let root = process.cwd();
   let tokensFile: string | undefined;
   let tokensCanonical = new Set<string>();
-  let lastBuiltContent: string | undefined;
+  let errorShown = false;
 
   function resolveTokens(baseRoot: string): void {
     root = baseRoot;
@@ -567,17 +569,14 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
     }
   }
 
-  function rebuildTokens(server: ViteDevServer): boolean {
-    if (!tokensFile) return false;
+  function rebuildTokens(server: ViteDevServer): void {
+    if (!tokensFile) return;
     try {
-      const text = fs.readFileSync(tokensFile, "utf8");
-      if (text === lastBuiltContent) return false;
-      buildTokenProject(path.dirname(tokensFile));
-      lastBuiltContent = text;
-      invalidateGeneratedCss(server);
-      return true;
+      const restyled = buildTokenProject(path.dirname(tokensFile)).some((file) => file.endsWith(".css"));
+      if (restyled || errorShown) invalidateGeneratedCss(server);
+      errorShown = false;
     } catch (error) {
-      lastBuiltContent = undefined;
+      errorShown = true;
       const message = error instanceof Error ? error.message : String(error);
       server.config.logger.error(`[vibestack:design-tokens] ${message}`);
       const channel = server.environments?.client?.hot ?? server.ws;
@@ -590,7 +589,6 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
           id: tokensFile,
         },
       });
-      return false;
     }
   }
 
@@ -602,20 +600,10 @@ export function designTokens(options: DesignTokensOptions = {}): Plugin {
     },
     configureServer(server: ViteDevServer) {
       resolveTokens(server.config.root);
-      if (!tokensFile) return;
-      server.watcher.add(tokensFile);
-      const onChange = (file: string) => {
-        if (matchesTokens(file)) rebuildTokens(server);
-      };
-      server.watcher.on("change", onChange);
-      server.watcher.on("add", onChange);
-      server.httpServer?.once("close", () => {
-        server.watcher.off("change", onChange);
-        server.watcher.off("add", onChange);
-      });
+      if (tokensFile) server.watcher.add(tokensFile);
     },
     hotUpdate(context: HotUpdateOptions) {
-      if (!matchesTokens(context.file)) return undefined;
+      if (this.environment.name !== "client" || !matchesTokens(context.file)) return undefined;
       rebuildTokens(context.server);
       return context.modules.length === 0 ? [] : undefined;
     },

@@ -218,15 +218,31 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     ))
 
     // spec/index.md, "Story: Sign off": without sign-off the check records the review itself, and no sign-off is offered.
-    const unsigned = try scratch({ "spec/door.md": text, "vibestack.json": "{}" })
+    // Its specs are the tree the check reads, at the project's `spec.dir` and without what `spec.exclude` names: a change
+    // to an excluded file checks nothing, one to a read spec checks again (spec/index.md, "A change to the specs on disk
+    // is checked when no job runs and nothing is unpublished"), a spec's model is named from that tree and previewed, and a
+    // publish writes into it.
+    const model = try fs.readFileString(`${REPO_ROOT}/vibestack/fixtures/door.md`)
+    const unsigned = try scratch({ "requirements/door.md": model, "requirements/notes/idea.md": "# Idea\n", "vibestack.json": JSON.stringify({ spec: { dir: "requirements", exclude: ["notes"] } }) })
     const studio = try studioOn(unsigned)
     const recheck = (try studio.post("check", {})).status
     const recorded = try studio.settled()
     const refused = (try studio.post("accept", {})).status
-    const recordedLedger = try fs.exists(`${unsigned}/spec/lock.json`)
+    const recordedLedger = try fs.exists(`${unsigned}/requirements/lock.json`)
+    try fs.writeFileString(`${unsigned}/requirements/notes/idea.md`, "# Idea\n\nLater.\n")
+    try sleep("3 seconds")
+    const unread = try studio.settled()
+    try fs.writeFileString(`${unsigned}/requirements/door.md`, `${model}\nA door opens.\n`)
+    try until(studio.project, (p) => p.session.job === "Checking", (p) => p.session)
+    const reread = try studio.settled()
+    const door = reread.specs[0]
+    const previewed = (try studio.post("sim", { module: door.module })).body
+    const publishedHere = (try studio.post("publish", { files: [{ file: door.file, base: door.hash, text: model }], origins: (try Effect.try(() => nodesOf(door.file, model))).map((n) => [n.id, n.id]) })).status
     try check(() => assert.deepStrictEqual(
-      [recheck, recorded.signOff, recorded.session.verdict, recorded.review, recordedLedger, refused],
-      [200, false, "Green", [], true, 409],
+      [recheck, recorded.signOff, recorded.session.verdict, recorded.review, recordedLedger, refused,
+        unread.check!.finished === recorded.check!.finished, reread.check!.finished! > recorded.check!.finished!, reread.session.verdict,
+        door.module, reread.graphs[door.file].module, [previewed.available, previewed.activeNode], publishedHere],
+      [200, false, "Green", [], true, 409, true, true, "Green", "door", "door", [true, "Closed"], 200],
     ))
   }) } }, 7 * 120_000)
 
@@ -554,7 +570,9 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     }) }
     // startStudio builds the shared page on a cold checkout before the remaining CLI processes can reuse it.
     try opensProject(cases[0])
-    try Effect.forEach(cases.slice(1), opensProject, { concurrency: 3, discard: true })
+    const rest = cases.slice(1)
+    const opened = [...new Set(rest.map(([, , expected]) => expected))]
+    try Effect.forEach(opened, (project) => Effect.forEach(rest.filter(([, , expected]) => expected === project), opensProject, { discard: true }), { concurrency: 3, discard: true })
     const failures: unknown[] = []
     for (const args of [["missing"], ["spec/index.md"]]) failures.push(try Effect.flip(serve(repo, [...args, "--port", "0"])))
     const invalid = try scratch({ "plain.txt": "not a project", "file-spec/spec": "not a directory" })
@@ -563,25 +581,37 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       ["not an existing project directory", "not an existing project directory", "no spec/ directory; run `spec init` in the project first", "no spec/ directory; run `spec init` in the project first"]))
 
     // `spec studio --open`, as `pnpm dev` starts it where its output is no terminal: the browser opens on the project,
-    // and `.studio/serving.json` names the address while Studio serves.
+    // and `.studio/serving.json` names the address while Studio serves, in place of one a stopped Studio left. A second
+    // `spec studio`, as a second `pnpm dev`, shows and opens that address and stops, leaving the file to the first.
     const opener = "#!/bin/sh\nprintf '%s' \"$1\" > \"$(dirname \"$0\")/opened\"\n"
     const bin = try scratch({ "open": opener, "xdg-open": opener })
     for (const name of ["open", "xdg-open"]) try fs.chmod(path.join(bin, name), 0o755)
-    const opening = try scratch({ "spec/index.md": "# Opened\n" })
+    const opening = try scratch({ "spec/index.md": "# Opened\n", ".studio/serving.json": '{"url":"http://localhost:1/?project=."}\n' })
     const servingFile = path.join(opening, ".studio/serving.json")
     const searched = try Config.String("PATH")
+    const studioCommand = ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", "--open", "--port", "0"], {
+      cwd: opening, extendEnv: true, env: { PATH: `${bin}:${searched}` },
+    })
     const served = try scoped(effect {
-      const child = try spawner.spawn(ChildProcess.make(NODE, [`${TOOLS}/spec.ts`, "studio", "--open", "--port", "0"], {
-        cwd: opening, extendEnv: true, env: { PATH: `${bin}:${searched}` },
-      }))
+      const child = try spawner.spawn(studioCommand)
       const line = try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(child.stdout)), (l) => l.startsWith("studio: ")))
       const url = Option.getOrThrow(line).slice("studio: ".length)
       try until(() => fs.exists(path.join(bin, "opened")), (opened) => opened, (opened) => opened)
       const serving = try fs.readFileString(servingFile)
-      return { url, opened: try fs.readFileString(path.join(bin, "opened")), serving: try Effect.try(() => JSON.parse(serving)) }
+      const opened = try fs.readFileString(path.join(bin, "opened"))
+      try fs.remove(path.join(bin, "opened"))
+      const again = try spawner.lines(studioCommand)
+      try until(() => fs.exists(path.join(bin, "opened")), (opened) => opened, (opened) => opened)
+      const servingAfter = try fs.readFileString(servingFile)
+      return {
+        url, opened, serving: try Effect.try(() => JSON.parse(serving)), again: again[0],
+        reopened: try fs.readFileString(path.join(bin, "opened")), servingAfter: try Effect.try(() => JSON.parse(servingAfter)),
+      }
     })
     const left = try until(() => fs.exists(servingFile), (exists) => !exists, (exists) => exists)
-    try check(() => assert.deepStrictEqual({ opened: served.opened, serving: served.serving, left }, { opened: served.url, serving: { url: served.url }, left: false }))
+    const { url, ...shown } = served
+    try check(() => assert.deepStrictEqual({ ...shown, left },
+      { opened: url, serving: { url }, again: `studio: ${url}`, reopened: url, servingAfter: { url }, left: false }))
   }) } })
 
   it.live('prototypes appear live without rechecking specs, support click-to-comment notes, and sync in-frame navigation (spec/index.md, "Story: Preview the app"; spec/index.md, "A change to the specs on disk makes the last verdict unknown")', effect () => { provide services { try scoped(effect {

@@ -939,6 +939,10 @@ it.effect("Shell argument tokenization keeps PowerShell backslashes and honors P
     [splitShellArgs(raw), splitShellArgs(raw, "posix"), splitShellArgs(raw, "powershell")],
     [posix, posix, powershell],
   )
+  assert.deepStrictEqual(splitShellArgs("echo '' x"), ["echo", "", "x"])
+  assert.deepStrictEqual(splitShellArgs('echo "" x'), ["echo", "", "x"])
+  assert.deepStrictEqual(splitShellArgs("''"), [""])
+  assert.deepStrictEqual(splitShellArgs("echo a''b"), ["echo", "ab"])
 })
 
 it.effect('The forbidden-command list matches tokens through quoting, operators, subshells and wrappers, and power commands need confirmation (spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy")', effect () => {

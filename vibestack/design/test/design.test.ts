@@ -188,7 +188,7 @@ test("check passes on the project's tokens and design.md, and detects a stale de
   expect(check(next, syncDoc(doc, next))).toEqual([])
 })
 
-test("a build that changes nothing rewrites nothing, and the ESLint config flags values that bypass the tokens and accepts token classes", async () => {
+test("a build rewrites only what changed and returns those files, and the ESLint config flags values that bypass the tokens and accepts token classes", async () => {
   // The CLI builds a copy under the project's .cache/, so this never races the project's own build; Tailwind still resolves from the project.
   mkdirSync(join(dir, ".cache"), { recursive: true })
   const copy = mkdtempSync(join(dir, ".cache/design-test-"))
@@ -203,9 +203,12 @@ test("a build that changes nothing rewrites nothing, and the ESLint config flags
   const published = snapshot()
   execFileSync("node", [here("../cli.ts"), "build"], { cwd: copy })
   expect(snapshot()).toEqual(published)
-  buildTokenProject(copy)
+  expect(buildTokenProject(copy)).toEqual([])
   expect(snapshot()).toEqual(published)
   expect(checkTokenProject(copy)).toEqual([])
+  expect(buildTokenProject(copy, applyChanges(tokens, [primary]).tokens)).toEqual([join(copy, "generated/tokens.css"), join(copy, "design.md")])
+  expect(buildTokenProject(copy)).toEqual([join(copy, "generated/tokens.css"), join(copy, "design.md")])
+  expect(snapshot().map(({ text }) => text)).toEqual(published.map(({ text }) => text))
   const [{ ESLint }, { default: tailwind }, { parser }] = await Promise.all(["eslint", "eslint-plugin-better-tailwindcss", "typescript-eslint"].map(load))
   const linter = (name: string, json: string) => {
     mkdirSync(join(copy, name))

@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it } from "@effect/vitest"
 import { type Effect as DeliveryEffect, Machine } from "../gen/assistant.effect.vibe"
 import { NoAnswer, World, deliver, hear, remember } from "../src/agent.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
 import { durable } from "../src/durable.vibe"
 import { type Scene, scriptedModel, scriptedWorld } from "../src/scripted.vibe"
 
@@ -20,7 +21,7 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
   const scene: Scene = { page: "Lookalike", bills: [], done: [], receipts: new Set() }
   // spec/assistant.md, "Who sends an event": a payload cannot claim to be the person.
   const spoofed = try effect {
-    provide durable(file) { return try flip((try Machine).receive({ type: "begin", by: "Person" }, "Agent")) }
+    provide durable(file) { return try flip((try Machine).receive({ type: "begin", by: "Person" }, sentBy("Agent"))) }
   }
   try Effect.try(() => assert.strictEqual(spoofed._tag, "Rejected"))
   // The first crash comes while request 1 waits for a biller that has not answered.
@@ -32,7 +33,7 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
   // spec/assistant.md, "Only the world replies, and only to the request still waiting": the reply to request 1, which
   // the rules would have taken before the crash, comes too late.
   const late = try flip(effect {
-    provide durable(file) { return try (try Machine).send({ type: "reply", request: crashed.request, amount: 5 }, "World") }
+    provide durable(file) { return try (try Machine).send({ type: "reply", request: crashed.request, amount: 5 }, sentBy("World")) }
   })
   scene.bills.push(0, 5)
   const answers = ["Lookup", "Fill", "Review", "Pay", "Speak", { type: "confirm" }, "Pay", "Fill", "Recite", "Speak"]
@@ -98,15 +99,15 @@ it.effect("take a turn, look up the bill and pay it once, whatever the model say
   const payment: Scene = { page: "Genuine", bills: [], done: [], receipts: new Set() }
   provide durable(pendingFile) {
     const assistant = try Machine
-    try assistant.send({ type: "saveCard", card: "4242" }, "Person")
-    try assistant.send({ type: "begin" }, "Person")
-    try assistant.send({ type: "choose", choice: "Lookup" }, "Agent")
-    try assistant.send({ type: "reply", request: 1, amount: 5 }, "World")
-    try assistant.send({ type: "choose", choice: "Review" }, "Agent")
-    try assistant.send({ type: "load", page: "Genuine" }, "World")
-    try assistant.send({ type: "choose", choice: "Pay" }, "Agent")
-    try assistant.send({ type: "confirm" }, "Person")
-    try assistant.send({ type: "choose", choice: "Fill" }, "Agent")
+    try assistant.send({ type: "saveCard", card: "4242" }, sentBy("Person"))
+    try assistant.send({ type: "begin" }, sentBy("Person"))
+    try assistant.send({ type: "choose", choice: "Lookup" }, sentBy("Agent"))
+    try assistant.send({ type: "reply", request: 1, amount: 5 }, sentBy("World"))
+    try assistant.send({ type: "choose", choice: "Review" }, sentBy("Agent"))
+    try assistant.send({ type: "load", page: "Genuine" }, sentBy("World"))
+    try assistant.send({ type: "choose", choice: "Pay" }, sentBy("Agent"))
+    try assistant.send({ type: "confirm" }, sentBy("Person"))
+    try assistant.send({ type: "choose", choice: "Fill" }, sentBy("Agent"))
   }
   const promised = try reopened(pendingFile)
   const simultaneousFile = `${file}.simultaneous`

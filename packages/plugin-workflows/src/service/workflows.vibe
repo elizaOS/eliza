@@ -22,6 +22,7 @@ import type { GeneratedEntry, GeneratedWait } from "../worker/engine.vibe"
 import { workflowStore, type WorkflowStoreUnavailable, type ApprovalRow, type DefinitionRow, type ReceiptRow, type RunEvent, type RunRow, type StoredDefinition, type StoredRunEvent } from "./store.vibe"
 import type { WorkflowDraftOptions, WorkflowHost, WorkflowWorkerConnection } from "./host.vibe"
 import type { TokenUsage } from "@elizaos/core"
+import type { Sender } from "../../gen/_machine.ts"
 import { importEarlierWorkflows } from "./prior.vibe"
 
 export const PHONE_CATALOG_REVISION = "phone-workflow-catalog-6"
@@ -412,7 +413,7 @@ function workflowDrafts(host: WorkflowHost) {
 
 function workflowRows(
   store: ReturnType<typeof workflowStore>,
-  owner: string,
+  owner: Sender<string>,
   lock: ReturnType<Semaphore.Semaphore["withPermits"]>,
   now: typeof Clock.currentTimeMillis,
   ticks: SubscriptionRef.SubscriptionRef<number>,
@@ -1541,7 +1542,7 @@ function workflowConformance(
     return { read, row: { id, owner: "", ...state, revisions: [], name: spec.name, description: "", spec, specDigest, origin: "view", createdAt: at, updatedAt: at, armedVersion: 0 } }
   }
 
-  effect function admissionStep(id: string, change: A.Event, by: string): A.Workflow!(A.Rejected | WorkflowRefused) {
+  effect function admissionStep(id: string, change: A.Event, by: Sender<string>): A.Workflow!(A.Rejected | WorkflowRefused) {
     return try lock(effect {
       const { read, row } = try storedOrPlaceholder(id)
       const next = try A.apply(row.admission, change, by)
@@ -1556,7 +1557,7 @@ function workflowConformance(
     })
   }
 
-  effect function lifecycleStep(id: string, change: L.Event, by: string): L.Lifecycle!(L.Rejected | WorkflowRefused) {
+  effect function lifecycleStep(id: string, change: L.Event, by: Sender<string>): L.Lifecycle!(L.Rejected | WorkflowRefused) {
     return try lock(effect {
       const { read, row } = try storedOrPlaceholder(id)
       const next = try L.apply(row.lifecycleState, change, by)

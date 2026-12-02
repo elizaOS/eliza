@@ -1,0 +1,9 @@
+// spec/index.md, "Staff can put a pending order on hold and release it again"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+import type { Role } from "../gen/index.effect.vibe"
+
+/**
+ * Who a caller of the order book is: the one place this package makes a sender. The program that hosts the book
+ * names the caller from how they signed in, a session or a token, and never from what they sent.
+ */
+export function signedIn<const By extends Role>(by: By): Sender<By> { return authenticated(by) }

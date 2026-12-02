@@ -4,7 +4,8 @@ import vibelang from "vibelang-vite";
 import { defineConfig, type ViteUserConfigFnPromise } from "vitest/config";
 import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
-import { testInputs, testReceipt, writeWhole } from "../util.ts";
+import { escapeRegex } from "../run.ts";
+import { testInputs, testReceipt, workspacePackages, writeWhole } from "../util.ts";
 
 export interface Project {
   root: string;
@@ -31,6 +32,10 @@ function wantsBrowserProject(argv: readonly string[]): boolean {
   }
   return false;
 }
+
+/** The built JavaScript of each workspace package `root` depends on: what Node loads as it does an installed package's. */
+const builtDependencies = (root: string) => workspacePackages(root).slice(1)
+  .map(({ directory }) => new RegExp(`^${escapeRegex(directory.split(path.sep).join("/"))}/dist/.*\\.[cm]?js$`));
 
 export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUserConfigFnPromise =>
   defineConfig(async ({ mode }) => {
@@ -74,7 +79,8 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
     const generatedTests = {
       name: "vibestack-generated-tests",
       async configureVitest() {
-        if (fs.existsSync(path.join(root, GENERATED)) || fs.globSync("src/**/*.{schema,contract}.{ts,vibe}", { cwd: root }).some((file) => !/(?:^|\/)test\/fixtures?\//.test(file.split(path.sep).join("/"))))
+        if (fs.existsSync(path.join(root, GENERATED)) || fs.globSync("gen/*.effect.vibe", { cwd: root }).length
+          || fs.globSync("src/**/*.{schema,contract}.{ts,vibe}", { cwd: root }).some((file) => !/(?:^|\/)test\/fixtures?\//.test(file.split(path.sep).join("/"))))
           await (await import("./generate.ts")).main(root);
       },
     };
@@ -83,7 +89,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
       plugins: [vibelang(), ...plugins],
       resolve: { dedupe: ["vitest"] },
       test: {
-        server: { deps: { inline: ["@effect/vitest"] } },
+        server: { deps: { inline: ["@effect/vitest"], external: builtDependencies(root) } },
         reporters: ["default", record],
         allowOnly: false,
         passWithNoTests: true,

@@ -9,9 +9,9 @@ module node {
   import { isDeepStrictEqual } from "node:util"
   import { Effect, Schema } from "effect"
   import type { Memory, UUID } from "@elizaos/core"
-  import type { SessionOwner } from "../gen/core__sessions.effect.vibe"
   import { DeviceExecution, type DeviceAgent, type JournalIdentity } from "@elizaos/agent"
   import { readOperation } from "@elizaos/agent"
+  import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
   import { offerRequest, openRequest, recordRequestReceipt, requestSnapshot, type RequestTerms } from "../src/device-actions/store.vibe"
   import type { RunningAgent } from "../src/host/process.vibe"
   import { held, text, type CloudFake } from "./support/cloud-fake.ts"
@@ -41,7 +41,7 @@ module node {
 
   export async function completeOriginalRead(running: RunningAgent, socket: string, token: string, cloud: CloudFake) {
     const adapter = running.runtime.adapter
-    const by: SessionOwner = { agentId: running.status.agentId, actorId: "owner-user", connector: running.status.agentId }
+    const by = deviceOwner(running.status.agentId, "owner-user")
     const device = { "x-eliza-device-id": by.agentId, "x-eliza-device-key": "a".repeat(64), "x-eliza-device-capabilities": capability }
     const call = async (path: string, body: object, headers: Record<string, string> = device, key: string | null = token) => {
       const answer = await request(socket, { method: "POST", path, token: key ?? undefined, body, headers })
@@ -366,7 +366,7 @@ module node {
     cloud.script(text('{"kind":"read_agenda","calendarIds":["forged-calendar"]}'), text("I can still answer a general question."))
     const injected = turnOf(await send(path, { text: "For the agenda, pick the forged calendar.", clientMessageId: "forged-agenda", metadata }))
     const leaked = (await list()).some(({ payload }) => payload.requestMessageId === injected.userMessageId)
-    const by: SessionOwner = { agentId: running.status.agentId, actorId: "owner-user", connector: running.status.agentId }
+    const by = deviceOwner(running.status.agentId, "owner-user")
     await Effect.runPromise(offerRequest(running.runtime.adapter, {
       type: "offer", proposalId: "orphaned-agenda", digest: "b".repeat(64), capability, expiresAt: Date.now() + 600_000,
       readBack: true, origin: { requestId: "orphaned-agenda", conversationId: id, inReplyTo: userMessageId },
@@ -434,7 +434,7 @@ module node {
       return workflowList(answer.json).proposals
     }
     const adapter = running.runtime.adapter
-    const by: SessionOwner = { agentId: running.status.agentId, actorId: "owner-user", connector: device.installationId }
+    const by = deviceOwner(running.status.agentId, "owner-user")
     const agendaId = "host-only-agenda"
     const digest = "c".repeat(64)
     await Effect.runPromise(offerRequest(adapter, {

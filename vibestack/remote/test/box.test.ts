@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { requirementsFor } from "../project.ts";
-import { decodeFromBox, encode, lineReader, type FromBox, type Link, type Numbered, type RunRequest, type ToBox } from "../wire.ts";
+import { decodeFromBox, encode, isJobKey, lineReader, type FromBox, type Link, type Numbered, type RunRequest, type ToBox } from "../wire.ts";
 
 const BOX = path.join(import.meta.dirname, "..", "box.ts");
 const dirs: string[] = [];
@@ -34,10 +34,12 @@ async function runOnBox(script: string, memoryBytes: number) {
   const bare = path.join(home, ".vibestack", "repos", "r.git");
   execFileSync("git", ["init", "-q", "--bare", bare]);
   git("push", "-q", bare, "HEAD:refs/heads/main");
+  const job = "b".repeat(32);
+  if (!isJobKey(job)) throw new Error("not a job key");
   const run: RunRequest = {
-    agent: "test", repoKey: "r", key: "k", worktree: path.join(home, "wt"), cwd: "", origin: null, originToken: null,
-    state: git("rev-parse", "HEAD"), head: null, delivered: null, argv: ["sh", "-c", script], script: null, env: {},
-    needs: { ...requirementsFor([{ setup: [], include: [] }], null), memoryBytes },
+    agent: "test", repoKey: "r", key: "k", worktree: path.join(home, "wt"), home, cwd: "", origin: null, originToken: null, packs: null,
+    state: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}"), head: null, delivered: null, argv: ["sh", "-c", script], script: null, env: {},
+    needs: { ...requirementsFor([{ setup: [], include: [] }], null), memoryBytes, node: process.versions.node }, job, stayOn: null,
   };
   const child = spawn(process.execPath, [BOX, "run", "big-1", "new"], { env: { ...process.env, HOME: home, VS_LEASE_MS: "5000" }, stdio: ["pipe", "pipe", "pipe"] });
   const lines: (Numbered<FromBox> | Link)[] = [];
@@ -46,7 +48,7 @@ async function runOnBox(script: string, memoryBytes: number) {
   const frames = () => lines.filter((line): line is Numbered<FromBox> => "frame" in line).map((line) => line.frame);
   const ping = setInterval(() => send({ t: "ack", n: lines.filter((line) => "frame" in line).length }), 200);
   const closed = new Promise<void>((resolve) => child.on("close", () => { clearInterval(ping); resolve(); }));
-  send({ t: "hello", seen: 0 });
+  send({ t: "hello", seen: 0, client: "c1" });
   send({ t: "start", run }, 1);
   const exit = await until(() => frames().find((frame) => frame.t === "exit"), "the exit frame");
   clearInterval(ping);

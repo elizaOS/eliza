@@ -5,6 +5,7 @@ import { negotiatedHas, type Negotiation, type ViewProfile } from "../../../gen/
 import type { SessionOwner } from "../../../gen/core__sessions.effect.vibe"
 import { readTurnContext, type Observation, type CheckedOperation, type DeviceOperation, type DeviceOperationType } from "@elizaos/agent"
 import type { DeviceStoreUnavailable } from "../store.vibe"
+import type { Sender } from "../../../gen/_machine.ts"
 
 export type { ProposalGrounding }
 
@@ -31,7 +32,7 @@ export interface NegotiatedDevice {
 
 export interface DeviceTurn extends NegotiatedDevice {
   readonly runtime: IAgentRuntime
-  readonly by: SessionOwner
+  readonly by: Sender<SessionOwner>
   readonly message: Memory & { readonly id: UUID }
   readonly ownerText: string
   readonly observation: typeof Observation.Type | undefined

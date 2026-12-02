@@ -83,6 +83,88 @@ pure def lawANextWeekWeekdayIsInTheNextCalendarWeek(today: int, weekday: int): b
   (today >= 0 and weekday >= 0 and weekday <= 6) implies
     (statedNetworkWeekday(today, weekday, true) >= today + daysToNextMonday(today) and statedNetworkWeekday(today, weekday, true) < today + daysToNextMonday(today) + 7
       and networkWeekday(today + daysToNextMonday(today)) == 1 and networkWeekday(statedNetworkWeekday(today, weekday, true)) == weekday)
+type NetworkCivilDay = { year: int, month: int, day: int }
+type NetworkDayMonth = AnyMonth | InMonth({ month: int }) | InNextMonth
+pure val noNetworkCivilDay: NetworkCivilDay = { year: 0, month: 0, day: 0 }
+pure def networkLeapYear(year: int): bool = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+pure def networkLeapYearFrom(year: int): int = {
+  val fourth = year + (4 - year % 4) % 4
+  if (networkLeapYear(fourth)) fourth else fourth + 4
+}
+pure def networkLongestMonth(month: int): int = if (month == 2) 29 else if (month == 4 or month == 6 or month == 9 or month == 11) 30 else 31
+pure def networkDaysInMonth(year: int, month: int): int = if (month == 2 and not(networkLeapYear(year))) 28 else networkLongestMonth(month)
+pure def networkCivilDate(civil: NetworkCivilDay): bool = civil.month >= 1 and civil.month <= 12 and civil.day >= 1 and civil.day <= networkDaysInMonth(civil.year, civil.month)
+pure def networkCivilBefore(earlier: NetworkCivilDay, later: NetworkCivilDay): bool =
+  earlier.year < later.year or (earlier.year == later.year and (earlier.month < later.month or (earlier.month == later.month and earlier.day < later.day)))
+pure def networkMonthAfter(civil: NetworkCivilDay, dayOfMonth: int): NetworkCivilDay =
+  if (civil.month == 12) { year: civil.year + 1, month: 1, day: dayOfMonth } else { year: civil.year, month: civil.month + 1, day: dayOfMonth }
+pure def nextNetworkDayOfAnyMonth(now: NetworkCivilDay, dayOfMonth: int): NetworkCivilDay = {
+  val thisMonth = { ...now, day: dayOfMonth }
+  val monthAfter = networkMonthAfter(now, dayOfMonth)
+  if (dayOfMonth < 1 or dayOfMonth > 31) noNetworkCivilDay
+  else if (dayOfMonth >= now.day and networkCivilDate(thisMonth)) thisMonth
+  else if (networkCivilDate(monthAfter)) monthAfter
+  else networkMonthAfter(monthAfter, dayOfMonth)
+}
+pure def nextNetworkDayOfNamedMonth(now: NetworkCivilDay, dayOfMonth: int, namedMonth: int): NetworkCivilDay = {
+  val year = if (namedMonth > now.month or (namedMonth == now.month and dayOfMonth >= now.day)) now.year else now.year + 1
+  if (namedMonth < 1 or namedMonth > 12 or dayOfMonth < 1 or dayOfMonth > networkLongestMonth(namedMonth)) noNetworkCivilDay
+  else { year: if (namedMonth == 2 and dayOfMonth == 29) networkLeapYearFrom(year) else year, month: namedMonth, day: dayOfMonth }
+}
+pure def nextNetworkDayOfMonth(now: NetworkCivilDay, dayOfMonth: int, month: NetworkDayMonth): NetworkCivilDay = match month {
+  | AnyMonth => nextNetworkDayOfAnyMonth(now, dayOfMonth)
+  | InMonth(named) => nextNetworkDayOfNamedMonth(now, dayOfMonth, named.month)
+  | InNextMonth => if (networkCivilDate(networkMonthAfter(now, dayOfMonth))) networkMonthAfter(now, dayOfMonth) else noNetworkCivilDay
+}
+pure def civilOfNetworkDay(epochDay: int): NetworkCivilDay = {
+  val shifted = epochDay + 719468
+  val era = shifted / 146097
+  val dayOfEra = shifted - era * 146097
+  val yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365
+  val dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+  val monthFromMarch = (5 * dayOfYear + 2) / 153
+  val month = if (monthFromMarch < 10) monthFromMarch + 3 else monthFromMarch - 9
+  { year: yearOfEra + era * 400 + (if (month <= 2) 1 else 0), month: month, day: dayOfYear - (153 * monthFromMarch + 2) / 5 + 1 }
+}
+pure def networkDayOfCivil(civil: NetworkCivilDay): int = {
+  val marchYear = if (civil.month <= 2) civil.year - 1 else civil.year
+  val era = marchYear / 400
+  val yearOfEra = marchYear - era * 400
+  val monthFromMarch = if (civil.month > 2) civil.month - 3 else civil.month + 9
+  era * 146097 + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + (153 * monthFromMarch + 2) / 5 + civil.day - 1 - 719468
+}
+pure def statedNetworkDayOfMonth(today: int, dayOfMonth: int, month: NetworkDayMonth): int = {
+  val stated = nextNetworkDayOfMonth(civilOfNetworkDay(today), dayOfMonth, month)
+  if (today < 0 or not(networkCivilDate(stated))) absentDay else networkDayOfCivil(stated)
+}
+pure val nowValues = Set({ year: 2026, month: 10, day: 14 }, { year: 2026, month: 10, day: 31 }, { year: 2026, month: 12, day: 31 }, { year: 2027, month: 1, day: 31 }, { year: 2028, month: 2, day: 29 }, { year: 2097, month: 3, day: 1 }, { year: 2100, month: 2, day: 28 })
+pure val dayOfMonthValues = Set(0, 1, 13, 14, 28, 29, 30, 31, 32)
+pure val namedMonthValues = Set(0, 1, 2, 3, 4, 10, 11, 12, 13)
+pure def lawADayOfMonthIsItsNextOccurrenceCountingToday(now: NetworkCivilDay, dayOfMonth: int): bool = {
+  val stated = nextNetworkDayOfMonth(now, dayOfMonth, AnyMonth)
+  val monthAfter = networkMonthAfter(now, dayOfMonth)
+  (networkCivilDate(now) and dayOfMonth >= 1 and dayOfMonth <= 31) implies
+    (networkCivilDate(stated) and stated.day == dayOfMonth and not(networkCivilBefore(stated, now))
+      and (stated == { ...now, day: dayOfMonth }
+        or ((dayOfMonth < now.day or not(networkCivilDate({ ...now, day: dayOfMonth })))
+          and (stated == monthAfter or (not(networkCivilDate(monthAfter)) and stated == networkMonthAfter(monthAfter, dayOfMonth))))))
+}
+pure def lawANamedMonthDayIsItsNextOccurrence(now: NetworkCivilDay, dayOfMonth: int, namedMonth: int): bool = {
+  val stated = nextNetworkDayOfMonth(now, dayOfMonth, InMonth({ month: namedMonth }))
+  (networkCivilDate(now) and now.year >= 0 and namedMonth >= 1 and namedMonth <= 12) implies
+    ((stated == noNetworkCivilDay iff (dayOfMonth < 1 or dayOfMonth > networkLongestMonth(namedMonth)))
+      and (stated == noNetworkCivilDay
+        or (networkCivilDate(stated) and stated.month == namedMonth and stated.day == dayOfMonth and not(networkCivilBefore(stated, now)) and stated.year <= now.year + 8
+          and List(1, 2, 3, 4, 5, 6, 7, 8).every(sooner => stated.year - sooner < now.year
+            or not(networkCivilDate({ year: stated.year - sooner, month: namedMonth, day: dayOfMonth }))
+            or networkCivilBefore({ year: stated.year - sooner, month: namedMonth, day: dayOfMonth }, now)))))
+}
+pure def lawANextMonthDayIsInTheMonthAfterTodays(now: NetworkCivilDay, dayOfMonth: int): bool = {
+  val stated = nextNetworkDayOfMonth(now, dayOfMonth, InNextMonth)
+  networkCivilDate(now) implies
+    (if (networkCivilDate(networkMonthAfter(now, dayOfMonth))) stated == networkMonthAfter(now, dayOfMonth) and networkCivilBefore(now, stated)
+     else stated == noNetworkCivilDay)
+}
 ```
 
 ### Only the authenticated turn may request a state write or relay

@@ -1,0 +1,14 @@
+// spec/cloud/shared/dispatchOnce.md, "A receipt binds its owner, kind, request digest, provider key and stale duration once"; spec/core/sessions.md, "Only the committing owner may invoke and committed ambiguity cannot be reclaimed"
+import { type Sender, authenticated } from "../../gen/_machine.ts"
+import { connectorOf } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
+import type { ProviderKind } from "../../gen/cloud__shared__types.ts"
+import type { Session, SessionOwner } from "../../gen/core__sessions.ts"
+import type { Signed } from "../http/request-auth.vibe"
+
+export function receiptOwner(account: Pick<Signed, "organizationId" | "userId">, providerKind: ProviderKind): Sender<SessionOwner> {
+  return authenticated({ agentId: account.organizationId, actorId: account.userId, connector: connectorOf(providerKind) })
+}
+
+export function recordedOwner(receipt: { readonly session: Session }): Sender<SessionOwner> {
+  return authenticated(receipt.session.owner)
+}

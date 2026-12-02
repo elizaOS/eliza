@@ -14,7 +14,7 @@ import { filesProposalFamily } from "../src/device-proposals.vibe"
 module node {
   import { Effect } from "effect"
   import { AgentRuntime, stringToUuid } from "@elizaos/core"
-  import { negotiatedOwnerTurn, type DeviceTurn, type Grounding } from "@elizaos/agent-host"
+  import { deviceOwner, negotiatedOwnerTurn, type DeviceTurn, type Grounding } from "@elizaos/agent-host"
   import { readOperation } from "@elizaos/agent"
   import { filesProposalFamily } from "../src/device-proposals.vibe"
 
@@ -31,7 +31,7 @@ module node {
   function chatTurn(runtime: AgentRuntime, capabilities: readonly string[], screen: Screen): DeviceTurn {
     const id = stringToUuid(`files-chat:${capabilities.join(",")}`)
     return negotiatedOwnerTurn(capabilities, {
-      runtime, by: { agentId: runtime.agentId, actorId: "owner", connector: runtime.agentId },
+      runtime, by: deviceOwner(runtime.agentId, "owner"),
       message: { id, entityId: id, roomId: id, content: { text: asked, ...(screen.direct === undefined ? {} : { metadata: { voiceUi: { viewDelivery: "completed-action", uiClientId: "renderer-1", agentActionMode: screen.direct } } }) } }, ownerText: asked,
       observation: screen.observation, completedActionNavigation: screen.direct !== undefined, completesReads: false,
       conversationId: "files-chat", requestId: "files-chat-1", startedAt: 0, timeZone: undefined,

@@ -1,0 +1,4 @@
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const socket: Sender<"SlackSocket"> = authenticated("SlackSocket")

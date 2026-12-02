@@ -19,6 +19,8 @@ import { allCapabilities, capabilityName, distinctNames, isCapabilityName } from
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import { type LocalRoute, type RouteInput, capabilitiesHeader, negotiation, offeredViewNames, readViewProfileChange, viewProfileWire } from "@elizaos/agent"
 import type { ModuleContext } from "../host/module.vibe"
+import type { Sender } from "../../gen/_machine.ts"
+import { deviceOwner } from "./device-owner.auth.vibe"
 import { changeEnrollment, changeViewProfile, enrollment, viewProfile, DeviceStoreUnavailable, EnrollmentKeyChanged, type EnrollmentChange } from "./store.vibe"
 import { hashOf, sameHash } from node
 
@@ -41,7 +43,7 @@ type Answer = { readonly status: number; readonly body: object }
 const failure = (status: number, error: string): Answer => ({ status, body: { error } })
 
 export interface DeviceEnrollment {
-  readonly deviceSender: (input: Pick<RouteInput, "headers">) => Effect.Effect<SessionOwner | undefined, DeviceStoreUnavailable>
+  readonly deviceSender: (input: Pick<RouteInput, "headers">) => Effect.Effect<Sender<SessionOwner> | undefined, DeviceStoreUnavailable>
   readonly routes: LocalRoute[]
 }
 
@@ -58,7 +60,7 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
   const runtime: AgentRuntime = context.runtime
   const adapter = runtime.adapter
   const agentId = runtime.agentId
-  const owner: SessionOwner = { agentId, actorId: context.launch.account?.userId ?? context.ownerEntityId, connector: agentId }
+  const owner = deviceOwner(agentId, context.launch.account?.userId ?? context.ownerEntityId)
   const lock = Semaphore.makeUnsafe(1)
 
   function presentedKeyHash(input: Pick<RouteInput, "headers">): string | undefined {
@@ -70,13 +72,13 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
     return isEnrolled(state.enrollment) && sameOwner(enrolledOwner(state.enrollment), owner) && sameHash(keyHash, enrolledKey(state.enrollment))
   }
 
-  effect function deviceSender(input: Pick<RouteInput, "headers">): (SessionOwner | undefined)!DeviceStoreUnavailable {
+  effect function deviceSender(input: Pick<RouteInput, "headers">): (Sender<SessionOwner> | undefined)!DeviceStoreUnavailable {
     const keyHash = presentedKeyHash(input)
     if (keyHash === undefined) return undefined
     return liveFor(try enrollment(adapter), keyHash) ? owner : undefined
   }
 
-  effect function changed(event: EnrollmentChange, by: SessionOwner): (DeviceRequest | undefined)!(DeviceStoreUnavailable | EnrollmentKeyChanged) {
+  effect function changed(event: EnrollmentChange, by: Sender<SessionOwner>): (DeviceRequest | undefined)!(DeviceStoreUnavailable | EnrollmentKeyChanged) {
     return lock.withPermits(1)(changeEnrollment(adapter, event, by)) catch effect (error) => match (error) {
       when Rejected: undefined;
       default: throw error;
