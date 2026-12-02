@@ -5,9 +5,8 @@ import { slackConversationShade, slackNoticeOf, type SlackConversationEvent, typ
 import { decodeSlackText } from "../text.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackJson, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
-import { slackIsSystem, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
+import { OptString, slackIsSystem, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
 
-const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
 const Mailbox = Schema.Struct({
   cursor: Schema.Int,
   events: Schema.Array(Schema.Struct({

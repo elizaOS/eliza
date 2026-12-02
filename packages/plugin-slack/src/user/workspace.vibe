@@ -5,7 +5,7 @@ import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts
 import { decodeSlackText } from "../text.vibe"
 import { slackMethod, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
 
-const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
+export const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
 const Channel = Schema.Struct({
   id: Schema.String, name: OptString, is_im: Schema.optionalKey(Schema.Boolean), is_mpim: Schema.optionalKey(Schema.Boolean),
   is_private: Schema.optionalKey(Schema.Boolean), is_group: Schema.optionalKey(Schema.Boolean), user: OptString,
