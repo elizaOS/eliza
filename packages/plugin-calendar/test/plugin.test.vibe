@@ -1109,6 +1109,8 @@ it.effect(`Put an event on my phone's own calendar through the phone's review (s
   const noPhone = try runCalendarAction(host, { ...ask, id: "phone-2" }, { ...lunch, phoneCalendar: true })
   const unasked = try runCalendarAction(host, { ...ask, id: "phone-3", text: "Add lunch with Ana Saturday at noon", phoneCalendar: true }, { ...lunch, startAt: "2030-03-09T12:00" })
   assert.deepStrictEqual([noPhone.success, at(noPhone.data, "event", "startAt"), unasked.success, try lunches()], [true, "2030-03-08T20:00:00.000Z", true, 2])
+  const formed = try runCalendarAction(host, { ...ask, id: "phone-4", text: "Add lunch with Ana Sunday at noon", calendarDraft: true }, { ...lunch, startAt: "2030-03-10T12:00" })
+  assert.deepStrictEqual([formed.success, at(formed.data, "code"), formed.effectReceipts?.length ?? 0, try lunches()], [false, "CALENDAR_PHONE_FORM", 0, 2])
 })
 
 it.effect(`Attendees hear of a change only when the owner asked and the calendar can tell them (spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat")`, effect () => {

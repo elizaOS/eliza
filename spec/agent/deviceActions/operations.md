@@ -127,7 +127,8 @@ Contacts view, which needs `views.telephony.v1`; a phone keypad with a
 number filled in (`phone.keypad.v1`), showing a contact search
 (`contacts.show.v1`), opening the phone's new-contact form filled with what
 the owner gave (`contacts.draft.v1`), and reading the contact open in Contacts
-(`contacts.read.v1`); a Files share, move or trash that names `shown` positions in place of
+(`contacts.read.v1`); opening the phone's new-event form filled with what the
+owner gave (`calendar.draft.v1`); a Files share, move or trash that names `shown` positions in place of
 paths, which needs `files.shown-target.v1` beside `files.browser.v1`
 ([shown targets](../../files/shownTargets.md)); a typed address opened in a
 tab of its own (`newTab`), which needs `browser.open-new-tab.v1`; a tab
@@ -144,7 +145,7 @@ pure def needAll(a: Capability, b: Capability): Need = { required: Set(a).union(
 pure val anyButClock: Need = { required: Set(), oneOf: allCapabilities.exclude(Set(ClockHandoffV1, ClockHandoffV2)) }
 pure def operationNeed(t: OperationType, versionTwo: bool): Need = familyNeed(family(t), t, versionTwo)
 pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match f {
-  | CalendarFamily => if (t == CalendarCreateLocal) needOne(CalendarCreateV1) else if (t == CalendarReadNext) needOne(CalendarNextReadV1) else needOne(CalendarLocalEventV1)
+  | CalendarFamily => if (t == CalendarCreateLocal) needOne(CalendarDraftV1) else if (t == CalendarReadNext) needOne(CalendarNextReadV1) else needOne(CalendarLocalEventV1)
   | ReminderFamily => reminderRecordNeed(versionTwo)
   | ReminderCreateFamily => needOne(RemindersCreateV1)
   | CameraFamily => needOne(CameraCapturePhotoV1)
@@ -448,8 +449,8 @@ a Browser search, new tab, tab switch, find or history move, showing the
 Browser's own list of open tabs, taking a photo,
 selecting library photos, placing a reply draft in the open conversation or
 a Messages draft (which never sends), opening the Phone keypad (which never
-dials), opening Contacts' new-contact form filled in (which saves only on the
-owner's own Save) and reading the latest SMS sender may skip the separate review, and
+dials), opening Contacts' new-contact form or Calendar's new-event form filled
+in (which saves only on the owner's own Save) and reading the latest SMS sender may skip the separate review, and
 only when the host bound the proposal to the owner's own current message with
 no workflow or agenda binding; which of these a family binds to that message is the
 family's ([telephony](./telephony.md)). Every other operation is reviewed on
@@ -463,7 +464,7 @@ pure def directEligible(t: OperationType): bool =
   t == FilesFilter or t == FilesOpen or t == NotesFilter or t == NotesListFilter or t == NotesRecord or t == PhotosFilter or t == PhotosOpen
   or t == CreateNote or t == OpenView or t == BrowserNavigate or t == CameraCapturePhoto or t == PhotoLibrarySelect or t == SmsReplySelected
   or t == BrowserSearch or t == BrowserTabNew or t == BrowserTabSwitch or t == BrowserTabsShow or t == BrowserFind or t == BrowserHistory
-  or t == SmsDraft or t == PhoneKeypad or t == ContactCreate or t == SmsLatestSender
+  or t == SmsDraft or t == PhoneKeypad or t == ContactCreate or t == SmsLatestSender or t == CalendarCreateLocal
 pure def mayRunDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
   directEligible(prop.opType) and prop.binding == NoBinding and boundToCurrentMessage
 pure def sendsSharesOrDeletes(t: OperationType): bool =
@@ -667,7 +668,7 @@ agent records it as no effect, and a later turn never learns it as one
 ([device requests](./index.md)). So do the steps that change only what a
 screen shows (filtering or opening Photos or Files, searching, inspecting
 or selecting library photos, opening the Phone keypad, showing matching
-contacts and opening the new-contact form, which the owner saves there) and the album, share and library
+contacts and opening the new-contact or new-event form, which the owner saves there) and the album, share and library
 reviews, which only open a review in Photos that the owner confirms there.
 Every other applied operation is recorded as the change it made.
 
@@ -677,7 +678,7 @@ pure def changesNothing(t: OperationType): bool =
   or t == ReminderReadSelected or t == CalendarReadNext or t == CalendarReadSelected or t == CalendarNamedRead
   or t == ReadSelectedNotes or t == ReadCalendarRange or t == ReadSelectedReminders
   or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected
-  or t == PhoneKeypad or t == ContactShow or t == ContactCreate
+  or t == PhoneKeypad or t == ContactShow or t == ContactCreate or t == CalendarCreateLocal
   or t == PhotosFilter or t == PhotosOpen or t == PhotoLibrarySearch or t == PhotoLibraryInspect or t == PhotoLibrarySelect
   or t == FilesFilter or t == FilesOpen or t == PhotosAlbumCreate or t == PhotosShare or t == PhotoLibraryReview
 pure def lawEveryCompletableReadChangesNothing(t: OperationType, binding: ReadBinding): bool = completableRead(t, binding) implies changesNothing(t)
