@@ -177,8 +177,7 @@ function namespace(dir: string, name: unknown): string {
  * A spec that is not valid keeps the modules its last generation wrote (`keepLast`). This ends a generation and returns
  * the files it changed: what it did not write or keep, in the root's gen/ or an owner's, is removed, so that nothing
  * stale survives a rename; but for gen/traces, where this check's simulations write what they run (simulate.ts), still
- * running as this does, and which the next check begins by removing, and for gen/proof, which the proof stage keeps to
- * the units it proves (pipeline.ts, `proofStage`), so that a check that proves nothing again writes nothing there.
+ * running as this does, and which the next check begins by removing.
  */
 export function mirrorGen(root: string, specs: Spec[], scope?: { scratch: string; ownerDirs: string[] }, inMemory?: ReadonlyMap<string, string>): string[] {
   const output = scope?.scratch ?? root;
@@ -187,7 +186,6 @@ export function mirrorGen(root: string, specs: Spec[], scope?: { scratch: string
   const written = generations.get(output) ?? new Set<string>();
   generations.set(output, written);
   written.add(path.join(output, SIMULATIONS));
-  written.add(path.join(output, "gen/proof"));
   const sweep = (dir: string) => {
     if (!fs.existsSync(dir)) return;
     for (const f of fs.readdirSync(dir)) {
