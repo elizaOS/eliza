@@ -1851,8 +1851,23 @@ public enum OnDeviceIntelligence {
     // MARK: - Model Identity Leak Guard & History Scrubbing
 
     private static let leakedModelIdentityRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"apple\s+foundation\s*models?|foundationmodels|\bfoundation\s+model\b|\belizaos\b"#,
+        pattern: #"apple\s+foundation\s*models?|foundationmodels|\bfoundation\s+model\b|\belizaos\b|running\s+on(?:\s+the)?\s+gpt-5\b|\bgpt-5\s+model\b"#,
         options: [.caseInsensitive]
+    )
+
+    /// Legacy fallback or bogus model claims that are ALWAYS poisoned in prior history,
+    /// even when the user explicitly asked what model Alpha is using.
+    private static let alwaysPoisonedPriorAssistantRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"running\s+on(?:\s+the)?\s+gpt-5\b|\bgpt-5\s+model\b|running\s+on[- ]?device\s+elizaos\s+core|apple\s+foundation\s*models?\s+isn['’]?t\s+available|on[- ]?device\s+ai\s+isn['’]?t\s+available|^i\s+couldn['’]?t\s+answer\s+that\s+directly"#,
+        options: [.caseInsensitive]
+    )
+
+    /// One-line navigation confirmation turns (e.g. `"Going Home."`, `"Opening Notes."`, or
+    /// `[Called VIEWS(...)] Going Home.`) that should not stay in multi-turn LLM history where
+    /// they few-shot bias subsequent greetings like `"Hey"` into calling `VIEWS(home)`.
+    private static let staleNavigationConfirmationRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^(?:\[Called\s+VIEWS\([^\]]*\)\s*->\s*(?:ok|err)\]\s*)?(?:Going Home|Opening [A-Z][a-zA-Z ]+)\.?$"#,
+        options: []
     )
 
     private static let modelIdentityQueryRegex: NSRegularExpression? = try? NSRegularExpression(
@@ -1861,10 +1876,29 @@ public enum OnDeviceIntelligence {
     )
 
     /// Returns true if `text` leaks internal model/framework identity such as
-    /// `"Apple FoundationModels"`, `"FoundationModels"`, `"foundation model"`, or `"ElizaOS"`.
+    /// `"Apple FoundationModels"`, `"FoundationModels"`, `"foundation model"`, `"ElizaOS"`,
+    /// or legacy `"running on the GPT-5 model"` claims.
     public static func containsLeakedModelIdentity(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let regex = leakedModelIdentityRegex else { return false }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return regex.firstMatch(in: trimmed, options: [], range: range) != nil
+    }
+
+    /// Returns true if a prior assistant turn is an always-poisoned legacy fallback/hallucination
+    /// (e.g. `"I'm running on the GPT-5 model."` or `"Running on-device ElizaOS Core..."`).
+    public static func isAlwaysPoisonedPriorAssistantTurn(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let regex = alwaysPoisonedPriorAssistantRegex else { return false }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return regex.firstMatch(in: trimmed, options: [], range: range) != nil
+    }
+
+    /// Returns true if a prior assistant turn is a stale one-line navigation confirmation
+    /// (`"Going Home."`, `"Opening Notes."`, etc.) that should be excluded from LLM history.
+    public static func isStaleNavigationConfirmation(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let regex = staleNavigationConfirmationRegex else { return false }
         let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
         return regex.firstMatch(in: trimmed, options: [], range: range) != nil
     }
@@ -1901,10 +1935,13 @@ public enum OnDeviceIntelligence {
                 lastUserWasModelIdentityQuery = isModelIdentityQuery(text)
                 cleanTurns.append((true, truncatePreservingMeaning(text, maxChars: 260)))
             } else if (role == "assistant" || role == "model") && !text.isEmpty && !looksLikeRawJSONOrToolEnvelope(text) {
-                if containsLeakedModelIdentity(text) && !lastUserWasModelIdentityQuery {
-                    // Scrub poisoned assistant turns from prior history so persisted SQLite chats
-                    // recover immediately without deleting chat history. Drop its unpaired user
-                    // trigger as well so prior leaked turns do not leave dangling prompts.
+                let isPoisoned = isAlwaysPoisonedPriorAssistantTurn(text)
+                    || isStaleNavigationConfirmation(text)
+                    || (containsLeakedModelIdentity(text) && !lastUserWasModelIdentityQuery)
+                if isPoisoned {
+                    // Scrub poisoned assistant turns and stale nav confirmations from prior history
+                    // so persisted SQLite chats recover immediately without deleting chat history
+                    // and prior "Go home" turns never bias "Hey" into calling VIEWS(home).
                     if let last = cleanTurns.last, last.isUser {
                         cleanTurns.removeLast()
                     }

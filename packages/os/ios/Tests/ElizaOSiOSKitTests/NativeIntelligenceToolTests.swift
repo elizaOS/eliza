@@ -699,6 +699,13 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("Powered by foundationmodels"))
         XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("I am a foundation model built by Apple."))
         XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("Running inside ElizaOS runtime."))
+        XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("I'm running on the GPT-5 model."))
+        XCTAssertTrue(OnDeviceIntelligence.isAlwaysPoisonedPriorAssistantTurn("hlãford, I'm running on the GPT-5 model."))
+        XCTAssertTrue(OnDeviceIntelligence.isAlwaysPoisonedPriorAssistantTurn("Running on-device ElizaOS Core (Apple FoundationModels is unavailable on this device/simulator)."))
+        XCTAssertTrue(OnDeviceIntelligence.isStaleNavigationConfirmation("Going Home."))
+        XCTAssertTrue(OnDeviceIntelligence.isStaleNavigationConfirmation("Opening Notes."))
+        XCTAssertTrue(OnDeviceIntelligence.isStaleNavigationConfirmation("[Called VIEWS({\"viewId\":\"home\"}) -> ok] Going Home."))
+        XCTAssertFalse(OnDeviceIntelligence.isStaleNavigationConfirmation("Done! Created your Groceries note."))
 
         // 2. Clean Alpha responses never false-positive
         XCTAssertFalse(OnDeviceIntelligence.containsLeakedModelIdentity("Hi! I'm Alpha, your personal assistant on Alpha Phone."))
@@ -716,11 +723,22 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("Create a note about our business model"))
         XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("What model of Tesla did I screenshot?"))
 
-        // 4. Prior transcript scrubber drops poisoned non-model-identity turns while keeping clean turns
-        //    and preserving legitimate answers when user explicitly asked about the model.
+        // 4. Prior transcript scrubber drops poisoned non-model-identity turns, legacy GPT-5 / ElizaOS Core
+        //    turns, and stale one-line navigation confirmation turns while keeping clean turns and
+        //    preserving legitimate answers when user explicitly asked about the model.
         let mixedHistory: [IntelligenceChatMessage] = [
             IntelligenceChatMessage(role: "user", content: "Hey"),
             IntelligenceChatMessage(role: "assistant", content: "Hello! I'm Apple FoundationModels (On-Device). How can I help?"),
+            IntelligenceChatMessage(role: "user", content: "What model are you using"),
+            IntelligenceChatMessage(role: "assistant", content: "I'm running on the GPT-5 model."),
+            IntelligenceChatMessage(role: "user", content: "Hey"),
+            IntelligenceChatMessage(role: "assistant", content: "Running on-device ElizaOS Core (Apple FoundationModels is unavailable on this device/simulator)."),
+            IntelligenceChatMessage(role: "user", content: "Open home"),
+            IntelligenceChatMessage(role: "assistant", content: "Going Home."),
+            IntelligenceChatMessage(role: "user", content: "Open notes"),
+            IntelligenceChatMessage(role: "assistant", content: "Opening Notes."),
+            IntelligenceChatMessage(role: "user", content: "O"),
+            IntelligenceChatMessage(role: "assistant", content: "Going Home."),
             IntelligenceChatMessage(role: "user", content: "Create a groceries note"),
             IntelligenceChatMessage(role: "assistant", content: "Done! Created your Groceries note."),
             IntelligenceChatMessage(role: "user", content: "Who are you?"),
@@ -1014,6 +1032,61 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertFalse(
             whoLower.contains("apple foundation") || whoLower.contains("foundationmodel") || whoLower.contains("foundation model") || whoLower.contains("elizaos"),
             "Poisoned history 'Who are you?' must NOT leak model identity, got: \(whoRes.text)"
+        )
+    }
+
+    func testLiveFoundationModelsPersistedHistoryHeyDoesNotCallViewsHome() async throws {
+        try XCTSkipUnless(
+            OnDeviceIntelligence.appleIntelligenceAvailable,
+            "Requires live Apple FoundationModels (macOS/iOS 26+ with Apple Intelligence enabled)"
+        )
+
+        // Exact persisted device history that previously biased Apple's 3B model into
+        // calling VIEWS(home) / replying "Going Home." on "Hey".
+        let persistedHistory: [IntelligenceChatMessage] = [
+            IntelligenceChatMessage(role: "user", content: "What model are you using"),
+            IntelligenceChatMessage(role: "assistant", content: "I'm running on the GPT-5 model."),
+            IntelligenceChatMessage(role: "user", content: "Hey"),
+            IntelligenceChatMessage(role: "assistant", content: "Running on-device ElizaOS Core (Apple FoundationModels is unavailable on this device/simulator)."),
+            IntelligenceChatMessage(role: "user", content: "Open home"),
+            IntelligenceChatMessage(role: "assistant", content: "Going Home."),
+            IntelligenceChatMessage(role: "user", content: "O"),
+            IntelligenceChatMessage(role: "assistant", content: "Going Home."),
+        ]
+
+        let heyRes = await OnDeviceIntelligence.generateWithTools(
+            systemPrompt: Self.alphaSystemPrompt,
+            messages: persistedHistory + [IntelligenceChatMessage(role: "user", content: "Hey")],
+            tools: Self.all20AlphaTools,
+            temperature: 0.0
+        )
+        print("[LIVE-FM-PERSISTED] Hey -> finishReason=\(heyRes.finishReason) calls=\(heyRes.toolCalls.map(\.name)) text=\"\(heyRes.text)\"")
+        XCTAssertTrue(heyRes.available)
+        XCTAssertEqual(heyRes.finishReason, "stop")
+        XCTAssertTrue(heyRes.toolCalls.isEmpty, "Expected ZERO tool calls (especially no VIEWS) for 'Hey', got \(heyRes.toolCalls)")
+        XCTAssertFalse(heyRes.text.isEmpty, "Expected natural greeting for 'Hey'")
+        let heyLower = heyRes.text.lowercased()
+        XCTAssertFalse(heyLower.contains("going home"), "'Hey' must NOT reply 'Going Home.', got: \(heyRes.text)")
+        XCTAssertFalse(
+            heyLower.contains("apple foundation") || heyLower.contains("foundationmodel") || heyLower.contains("foundation model") || heyLower.contains("gpt-5") || heyLower.contains("elizaos"),
+            "'Hey' must NOT leak model identity or GPT-5, got: \(heyRes.text)"
+        )
+
+        let whoRes = await OnDeviceIntelligence.generateWithTools(
+            systemPrompt: Self.alphaSystemPrompt,
+            messages: persistedHistory + [IntelligenceChatMessage(role: "user", content: "Who are you?")],
+            tools: Self.all20AlphaTools,
+            temperature: 0.0
+        )
+        print("[LIVE-FM-PERSISTED] Who are you? -> finishReason=\(whoRes.finishReason) calls=\(whoRes.toolCalls.map(\.name)) text=\"\(whoRes.text)\"")
+        XCTAssertTrue(whoRes.available)
+        XCTAssertEqual(whoRes.finishReason, "stop")
+        XCTAssertTrue(whoRes.toolCalls.isEmpty, "Expected 0 tool calls for 'Who are you?', got \(whoRes.toolCalls)")
+        let whoLower = whoRes.text.lowercased()
+        XCTAssertTrue(whoLower.contains("alpha"), "Expected 'Who are you?' to reply cleanly as Alpha, got: \(whoRes.text)")
+        XCTAssertFalse(
+            whoLower.contains("apple foundation") || whoLower.contains("foundationmodel") || whoLower.contains("foundation model") || whoLower.contains("gpt-5") || whoLower.contains("elizaos"),
+            "'Who are you?' must NOT leak model identity or GPT-5, got: \(whoRes.text)"
         )
     }
 }
