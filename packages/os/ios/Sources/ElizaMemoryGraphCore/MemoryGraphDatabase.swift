@@ -673,13 +673,17 @@ public actor MemoryGraphDatabase {
             return Array(ftsResults.prefix(limit))
         }
 
+        let strongSimilarity: Float = 0.65
+        let keywordIDs = Set(ftsResults.map(\.id))
         let semanticHits = try semanticSearchIDs(
             handle: handle,
             queryEmbedding: queryVec,
             sources: sources,
             kind: kind,
             limit: max(limit, 30)
-        )
+        ).filter { hit in
+            keywordIDs.isEmpty || keywordIDs.contains(hit.id) || hit.score >= strongSimilarity
+        }
         guard !semanticHits.isEmpty else {
             return Array(ftsResults.prefix(limit))
         }
@@ -692,7 +696,7 @@ public actor MemoryGraphDatabase {
             rrfScores[rec.id, default: 0] += 1.5 / Float(rank + 10)
         }
         for (rank, hit) in semanticHits.enumerated() {
-            let weight: Float = hit.score >= 0.65 ? 1.35 : 0.95
+            let weight: Float = hit.score >= strongSimilarity ? 1.35 : 0.95
             rrfScores[hit.id, default: 0] += weight / Float(rank + 12)
         }
 
