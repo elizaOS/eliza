@@ -119,9 +119,10 @@ const GoogleMapsBaseUrl = GoogleMapsWireUrl.pipe(
   }),
 );
 
+const IncludedMapsFunding = Schema.optionalKey(Schema.Literal("included"));
 export const MapsSettings = Schema.Union([
-  Schema.Struct({ provider: Schema.Literal("google"), baseUrl: GoogleMapsBaseUrl, apiKeyEnv: SecretName, coverage: text(64), datasetRevision: text(64) }),
-  Schema.Struct({ provider: Schema.Literal("osm"), baseUrl: ProviderUrl, coverage: text(64), datasetRevision: text(64) }),
+  Schema.Struct({ provider: Schema.Literal("google"), baseUrl: GoogleMapsBaseUrl, apiKeyEnv: SecretName, coverage: text(64), datasetRevision: text(64), funding: IncludedMapsFunding }),
+  Schema.Struct({ provider: Schema.Literal("osm"), baseUrl: ProviderUrl, coverage: text(64), datasetRevision: text(64), funding: IncludedMapsFunding }),
   Schema.Struct({ provider: Schema.Literal("none") }),
 ]);
 
