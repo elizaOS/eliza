@@ -17,7 +17,7 @@ import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, 
 import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Calendar, CalendarUnavailable, Model, Scheduler, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
-import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
+import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
@@ -447,6 +447,16 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
     try deliverReminder(dentist)
     try deliverReminder(pills)
     try deliverRoutine(rowsOf(seen, routineKind)[0])
+    const [firstNudge] = rowsOf(seen, routineNudgeKind)
+    seen.now += 55 * 60_000
+    try changeRoutine({ op: "snooze", target: "stretch" }, "i12")
+    seen.now += 5 * 60_000
+    try deliverRoutineNudge(firstNudge)
+    seen.now += 5 * 60_000
+    try deliverRoutine(rowsOf(seen, routineKind)[0])
+    const secondNudge = rowsOf(seen, routineNudgeKind)[1]
+    seen.now += 60 * 60_000
+    if (secondNudge !== undefined) try deliverRoutineNudge(secondNudge)
     try answerReminder({ op: "complete", target: "call the dentist" }, "i11")
     seen.now += 4 * 86_400_000
     try deliverReminder(pills)
@@ -463,9 +473,9 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
         [true, 'Reminder intensity for the routine "Stretch" is now persistent.'],
       ],
       priorities: ["normal", "high"],
-      alerts: ["Call the dentist", "Take pills", "Stretch", "Take pills"],
+      alerts: ["Call the dentist", "Take pills", "Stretch", "Stretch", "Stretch is still waiting for you", "Take pills"],
       steps: [[pills.taskId, "in_app", once(firstFiring, 90)], [pills.taskId, "push", once(firstFiring, 30)], [pills.taskId, "push", once(seen.now, 30)]],
-      nudges: [once(firstFiring, 60)],
+      nudges: [once(firstFiring, 60), once(firstFiring, 125)],
     })
   }
 })
