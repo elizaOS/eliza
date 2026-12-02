@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@capacitor/core": "8.4.0",
+    "@capacitor/core": "8.5.2",
     "@elizaos/core": "workspace:*",
     "@elizaos/os": "workspace:*",
     "@elizaos/os-bridges": "workspace:*",

@@ -2230,8 +2230,8 @@ importers:
   packages/plugin-native-photo-graph:
     dependencies:
       '@capacitor/core':
-        specifier: 8.4.0
-        version: 8.4.0
+        specifier: 8.5.2
+        version: 8.5.2
       '@elizaos/core':
         specifier: workspace:*
         version: link:../core
@@ -2270,8 +2270,8 @@ importers:
   packages/plugin-native-safari-extension:
     dependencies:
       '@capacitor/core':
-        specifier: 8.4.0
-        version: 8.4.0
+        specifier: 8.5.2
+        version: 8.5.2
       '@elizaos/core':
         specifier: workspace:*
         version: link:../core

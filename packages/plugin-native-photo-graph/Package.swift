@@ -11,7 +11,7 @@ let package = Package(
     platforms: [.iOS(.v17)],
     products: [.library(name: "ElizaosCapacitorPhotoGraph", targets: ["PhotoGraphPlugin"])],
     dependencies: [
-        .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", exact: "8.4.0"),
+        .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", from: "8.5.2"),
         .package(name: "ElizaOSiOSKit", path: osPackage.path)
     ],
     targets: [
