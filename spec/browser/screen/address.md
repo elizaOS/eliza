@@ -226,7 +226,14 @@ pure def reload(p: Page): Step =
 
 ### A page can go on to another page by itself, through a link or a redirect
 
+A native pop-up starts its first load when the Browser adopts it. The host
+already started that load, so adopting it sends no additional navigation.
+
 ```quint
+pure def canPopupStarted(p: Page): bool = p.phase == Blank
+
+pure def popupStarted(p: Page): Page = started(p)
+
 pure def canFollowed(p: Page): bool = p.phase == Shown
 
 pure def followed(p: Page): Page = { ...started(p), behind: p.behind + 1, ahead: 0 }

@@ -4,8 +4,8 @@ import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import * as Share from "../../gen/browser__screen__share.effect.vibe"
 import type { FrameRequest } from "./frames.vibe"
 import { BrowserScreenHost, BrowserTabHost, hosted } from "./host.vibe"
-import { browserInFront, browserTabId, leaving, pageOf, presentForAction } from "./jobs.vibe"
-import { type BrowserJob, answer, contained, secure } from "./job.vibe"
+import { browserInFront, leaving, pageOf, presentForAction } from "./jobs.vibe"
+import { hostedTabId, type BrowserJob, answer, contained, secure } from "./job.vibe"
 import { type BrowserPages } from "./pages.vibe"
 
 type ViewedPage = BrowserPageBinding | FrameRequest
@@ -31,7 +31,7 @@ effect function foreground(): boolean!!BrowserScreenHost {
 effect function currentPage(binding: ViewedPage): boolean!!(BrowserScreenHost | Tabs.Machine | BrowserTabHost | BrowserPages) {
   const selector = try (try Tabs.Machine).get()
   const host = try BrowserTabHost
-  const id = browserTabId(selector.selected)
+  const id = hostedTabId(host, selector.selected)
   if (binding.id !== id || !(try foreground()) || !(try browserInFront())) return false
   if ("load" in binding) {
     const page = try pageOf(selector.selected)
