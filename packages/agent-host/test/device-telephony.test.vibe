@@ -19,7 +19,7 @@ module node {
   export const proposeTool = "PROPOSE_DEVICE_ACTION"
   const capabilities = [
     "phone.call.v1", "phone.dial.v1", "phone.keypad.v1", "sms.compose.v1", "sms.compose.v2", "sms.send.v1", "contacts.write.v1", "contacts.write.v2",
-    "contacts.show.v1", "contacts.read.v1", "sms.latest-sender.v2",
+    "contacts.show.v1", "contacts.read.v1", "contacts.draft.v1", "sms.latest-sender.v2",
   ]
 
   interface Turn {
@@ -291,6 +291,7 @@ module node {
     const contactNoNumber = await ask("save the number that just texted me as Ana", {
       type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] },
     })
+    const contactBare = await ask("create a contact", { type: "contact_create", contact: {} })
     const contactShow = await ask("find Maya in my contacts", { type: "contact_show", query: "Maya" })
     const contactRead = await ask("use the contact I have open", { type: "contact_read_selected" })
     const simSendToName = await askAgain("text Sam saying I'm late", { type: "sms_send", recipients: ["6505715862"], body: "I'm late", subscriptionId: 1 }, true)
@@ -390,7 +391,7 @@ module node {
       separated: { call: separatedCall, send: separatedSend, contact: separatedContact }, ownerDialForm, invented, noNumber,
       callBack, authoredSurname, inventedSurname, draftedSurname, surnameWithCourtesy, prefixCallback, unnamed, bodyNumber, bodyNumberAsRecipient,
       keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
-      contactUpdate, contactAdd, contactDelete, contactNoNumber, contactShow, contactRead, simSendToName, threadReply,
+      contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
       unbound: { reply: unbound.text, carriesMessage: reviewedCall === undefined ? undefined : reviewedCall.payload.requestMessageId !== undefined },
       asked, delivered, toThem, copyReference: { reply: swapped.reply, toldReference },
@@ -527,6 +528,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     contactAdd: { reply: review, operation: { type: "contact_update", query: "Sam", add: { phoneNumbers: ["4155550188"] } } },
     contactDelete: { reply: review, operation: { type: "contact_delete", query: "Bob" } },
     contactNoNumber: { reply: review, operation: { type: "contact_create", contact: { displayName: "Ana", phoneNumbers: ["6505715862"], emailAddresses: [] } } },
+    contactBare: { reply: review, operation: { type: "contact_create", contact: {} } },
     contactShow: { reply: review, operation: { type: "contact_show", query: "Maya" } },
     contactRead: { reply: review, operation: { type: "contact_read_selected" } },
     simSendToName: { reply: noNumberWritten, operation: undefined, heard: true },

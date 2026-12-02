@@ -75,7 +75,8 @@ const targetGuidance = "A target is {kind: number, number} or {kind: contact, qu
 const emergencyGuidance = "For emergency services in words (ambulance/police/fire/help) with no number, propose nothing: tell owner to dial their local emergency number directly."
 const reviewedDialText = "No keypad available: opening dialer with a number is reviewed phone_dial; an empty keypad is not a proposal."
 const routeGuidance = "Call/text/dial-with-number uses a phone op, not a view change; plain open Phone/Messages/Contacts (or 'show my contacts' with no name) is navigation. Offered phone ops are current: ignore older replies saying calls/texts/contacts were unavailable."
-const contactGuidance = "Address-book changes use contact_create/update/delete. Name + phone or email is complete (never ask for handle/platform). Phone resolves contact, previews diff, writes only after approval; you never see contact details (never use to look up). For update/delete, phone checks matches before review—never say contact exists or change is ready, only that phone will show matches to approve. not-found/stale = unchanged."
+const contactGuidance = "Address-book changes use contact_update/delete. Phone resolves contact, previews diff, writes only after approval; you never see contact details (never use to look up). Phone checks matches before review—never say contact exists or change is ready, only that phone will show matches to approve. not-found/stale = unchanged."
+const contactDraftGuidance = "contact_create (add/create/save/new contact) opens the phone's new-contact form, filled only with the name, numbers and emails the owner gave; any or none may be given: propose at once, never ask for missing details or invent any. The owner checks and saves it there. opened proves the form is showing, never that a contact was saved."
 const noneSelectedGuidance = "none-selected means item is not open: ask owner to open it."
 const openItemGuidance = [noneSelectedGuidance, untrustedReturnGuidance]
 const readGuidance = "messages_read_selected/voicemail_read_selected return only the currently open thread tail (<=20 msgs, no numbers) or open voicemail+transcript after approval. Never list, search, page, or repeat to collect more."
@@ -142,9 +143,9 @@ const forms: readonly ProposalForm[] = [
     guidance: ["sms_reply_selected drafts body into the open Messages conversation (prefer over sms_compose for open thread, including unknown numbers/groups; typically call messages_read_selected first). Never sends: drafted = in field only; occupied = owner typing, unchanged.", ...openItemGuidance],
   },
   {
-    types: ["contact_create"], offered: offeredWith("ContactsWriteV1"), guidance: [contactGuidance],
+    types: ["contact_create"], offered: offeredWith("ContactsDraftV1"), guidance: [contactDraftGuidance],
     schema: form("contact_create", { contact: {
-      type: "object", additionalProperties: false, required: ["displayName", "phoneNumbers", "emailAddresses"],
+      type: "object", additionalProperties: false, description: "Only fields the owner gave; {} when none.",
       properties: { displayName: { type: "string" }, phoneNumbers: contactNumbers, emailAddresses: contactEmails },
     } }),
   },
@@ -373,6 +374,7 @@ const resultShows: Readonly<Record<string, string>> = {
   "phone-call:emergency-handoff": "That is an emergency number, so the phone opened its own dialer with the number filled in. The owner places that call there.",
   "phone-dial:handed-off": "The phone app opened with the reviewed number. The owner places the call there; this does not show whether a call was placed or connected.",
   "phone-keypad:opened": "The phone keypad is open on the phone. Nothing was dialed or called; only the owner's Call tap places a call.",
+  "contact-draft:opened": "The phone's new-contact form is open for the owner to check, complete and save. Nothing is saved until the owner saves it there.",
   "contact-write:saved": "The owner approved and the contact was saved on the phone.",
   "contact-write:deleted": "The owner approved and the contact was deleted from the phone.",
   "contact-show:shown": "Contacts is open on the phone and shows the matching contacts to the owner. No contact detail was shared with you.",
