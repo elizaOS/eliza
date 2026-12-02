@@ -15,7 +15,7 @@ effect function text(value: unknown, maximum: number, empty = false): string!Wor
 const GENERATED_DRAFT_STATIC_PREFIX = `Write one TypeScript module for a workflow, or return {"unsupported":"brief reason"} when the request needs anything the engine below cannot do. Return exactly one JSON object {"name":"1–200 chars","description":"0–4000 chars","source":"the module"} and nothing else.
 The module may import only types from "eliza-workflow" and must export default an async function taking ctx: WorkflowContext. Its declarations are:
 ${GENERATED_ENGINE_DECLARATION}
-Rules: give every ctx call a unique literal id; do all computation that must not repeat inside ctx.step and keep it synchronous and deterministic; use ctx.generate for single model text (with fast:true for short classification/scoring/summaries), ctx.generateBatch to run independent prompts concurrently in one journaled batch, ctx.compact to bound oversized intermediate text, ctx.approval before anything the owner should confirm, ctx.signal to wait for a named signal and ctx.sleep to wait. Never use host globals, network, files, timers, dynamic imports, eval, reflection or casts to any. The workflow cannot message, notify or remind the owner; its output appears only in its run history.`
+Rules: give every ctx call a unique literal id; do all computation that must not repeat inside ctx.step and keep it synchronous and deterministic; use ctx.generate for single model text (with fast:true for short classification/scoring/summaries), ctx.generateBatch to run independent prompts concurrently in one journaled batch, ctx.compact to bound oversized intermediate text, ctx.approval before anything the owner should confirm, ctx.signal to wait for a named signal and ctx.sleep to wait. Never use host globals, network, files, timers, dynamic imports, eval, reflection or casts to any. Schedules (such as daily or weekly times) are configured separately in the Workflows view after review, so implement what a single run does and do not return unsupported just because the request mentions a schedule. The workflow cannot message, notify or remind the owner; its output appears only in its run history.`
 
 export function generatedDraftPrompt(request: string, existing?: { readonly name: string; readonly source: string }): string {
   return `${GENERATED_DRAFT_STATIC_PREFIX}\n---INPUT---\n${JSON.stringify({ request, existing: existing ?? null })}`
@@ -41,7 +41,9 @@ export function generatedWorkflows(service: WorkflowService) {
     const parsed: unknown = start < 0 || end < start ? undefined : (Effect.try({ try: () => JSON.parse(answer.slice(start, end + 1)) as unknown, catch: () => "unparsed" }) catch () => undefined)
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new WorkflowRefused({ status: 502, message: "The model did not return a workflow draft" })
     const draftBag = parsed as Bag
-    if (typeof draftBag.unsupported === "string" && draftBag.unsupported.trim() !== "") throw new WorkflowRefused({ status: 422, message: "Workflow needs clarification: " + draftBag.unsupported.slice(0, 1000) })
+    if (typeof draftBag.unsupported === "string" && draftBag.unsupported.trim() !== "") {
+      throw new WorkflowRefused({ status: 422, code: "WORKFLOW_NEEDS_CLARIFICATION", message: "Workflow needs clarification: " + draftBag.unsupported.trim().slice(0, 1000) })
+    }
     const source = try text(draftBag.source, 65_536)
     return { name: try text(draftBag.name ?? fallbackName, 200), description: try text(draftBag.description ?? "", 4000, true), source, result: try service.checkSource(source) }
   }
