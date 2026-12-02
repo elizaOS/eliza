@@ -215,8 +215,8 @@ export effect function createReminder(request: ReminderRequest) {
     try send({
       type: "proposeReminder", requested: asked.requested, plannedClock,
       extractedClock: check?.clock === "owner_local" ? "OwnerLocalClock" : "UtcClock",
-      plannedDestination: choiceOf(destinationChoice, plan.destination ?? null), extractedDestination: asked.destination,
-      plannedAlert: choiceOf(alertChoice, plan.alert ?? null), extractedAlert: asked.alert,
+      plannedDestination: kept?.destination ?? choiceOf(destinationChoice, plan.destination ?? null), extractedDestination: asked.destination,
+      plannedAlert: kept?.alert ?? choiceOf(alertChoice, plan.alert ?? null), extractedAlert: asked.alert,
       saidHigh: asked.important,
     })
     const checked = try send(verified ? { type: "checkRequest" } : { type: "checkUnavailable" })
