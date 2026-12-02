@@ -4,6 +4,7 @@ import type { AppBlockerPlugin, AppBlockerStatus, BlockAppsOptions, InstalledApp
 import type { WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { FocusBackend, clearFocus, createNativeFocusBackend, enableFocus } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
 
 interface Device {
   installed: readonly InstalledApp[] | undefined
@@ -42,13 +43,13 @@ function appPort(seen: Device): AppBlockerPlugin {
 const noWebsites = {} as WebsiteBlockerPlugin
 
 it.effect('A requested app is blocked under the id its device installed: a case-only difference takes the one installed id, which the device then reports back so the block can be cleared, and an unknown id, an id two installed apps share apart from case, or an unreadable app list keeps the id as given (spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case")', effect () => {
-  const request = (ownerId: string, targets: readonly string[]) => ({ ownerId, blockKind: "ApplicationBlock" as const, targets, deadline: 30 * 60_000 })
+  const request = (ownerId: string, targets: readonly string[]) => ({ ownerId: owner(ownerId), blockKind: "ApplicationBlock" as const, targets, deadline: 30 * 60_000 })
   const listed = device([app("com.Slack"), app("com.whatsapp"), app("com.Example"), app("com.example")])
   const unreadable = device(undefined)
   provide KeyValueStore.layerMemory {
     provide Layer.succeed(FocusBackend, createNativeFocusBackend(appPort(listed), noWebsites)) {
       const blocked = try enableFocus(request("owner-1", ["com.slack", " com.whatsapp ", "com.Slack"]))
-      const cleared = try clearFocus("owner-1", "ApplicationBlock", blocked.generation, false)
+      const cleared = try clearFocus(owner("owner-1"), "ApplicationBlock", blocked.generation, false)
       const kept = try enableFocus(request("owner-2", ["COM.EXAMPLE", "org.unknown.App"]))
       try equal({ blocked: [blocked.phase, blocked.targets], cleared: cleared.phase, kept: [kept.phase, kept.targets], sent: listed.blocked, listings: listed.listings }, {
         blocked: ["Blocking", ["com.Slack", "com.whatsapp"]],
@@ -74,7 +75,7 @@ it.effect('A website block lowercases its domains and never reads the installed 
     effect installedApps() { asked.push("installedApps"); return ["com.Slack"] },
   }
   provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
-    const block = try enableFocus({ ownerId: "owner-1", blockKind: "WebsiteBlock", targets: [" Social.Example ", "social.example"], deadline: 30 * 60_000 })
+    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" Social.Example ", "social.example"], deadline: 30 * 60_000 })
     try equal({ phase: block.phase, targets: block.targets, asked }, { phase: "Blocking", targets: ["social.example"], asked: ["apply:social.example"] })
   }
 })

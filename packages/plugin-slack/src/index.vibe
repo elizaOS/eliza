@@ -10,6 +10,7 @@ export { slackUserScopes } from "./user/accounts.vibe"
 export { slackContext, slackListActionName, slackReadActionName, slackSearchActionName, slackSendActionName, slackAccessProviderName } from "./user/agent.vibe"
 import { slackModuleWith } from "./user/module.vibe"
 import { enabled, initial, machineOver, slackReplyTarget, slackRetries, slackSendOutcome, type SlackAdmission, type SlackCallFailure, type SlackConversation, type SlackInbound, type SlackInstallation, type SlackPartReceipt } from "../gen/slack.effect.vibe"
+import * as From from "./senders.auth.vibe"
 
 const envelope = Schema.Struct({ team_id: Schema.optionalKey(Schema.String), enterprise_id: Schema.optionalKey(Schema.String) })
 const slackEvent = Schema.Struct({ type: Schema.Literals(["message", "app_mention"]), channel: Schema.String, ts: Schema.String, user: Schema.optionalKey(Schema.String), bot_id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), thread_ts: Schema.optionalKey(Schema.String), channel_type: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String) })
@@ -78,7 +79,7 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackC
   const { installation, active } = ports
   const state = try Ref.make(initial)
   const admission = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
-  try admission.send({ type: "bindSlack", installation }, "SlackSocket")
+  try admission.send({ type: "bindSlack", installation }, From.socket)
 
   return effect function inbound(input: unknown, requestBody: unknown) {
     if (!(try Ref.get(active))) return
@@ -99,7 +100,7 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackC
     if (pairing?.replyMessage) ports.send({ source: "slack", accountId: installation.accountId, channelId: raw.channel }, { text: pairing.replyMessage }) catch () => undefined
     const policy: SlackAdmission = { allowBots: config.allowBots, dmMode: config.dmMode, dmEnabled: config.dmMode !== "SlackDmDisabled", dmAllowlisted: config.directUsers.has(sender), dmPaired: pairing?.allowed === true, groupDmEnabled: config.groupDms, groupDmAllowed: config.channels.size === 0 || config.channels.has(raw.channel), channelAllowed: config.channels.size === 0 || config.channels.has(raw.channel), channelUserAllowed: true, requireMention: config.requireMention }
     const admit = { type: "claimSlack" as const, inbound: event, policy }
-    if (!enabled(try admission.get(), admit, "SlackSocket")) return
+    if (!enabled(try admission.get(), admit, From.socket)) return
     const target = slackReplyTarget(event)
     const scope = `slack:${installation.teamId}:${installation.accountId}`
     const id = try Effect.try(() => createUniqueUuid(runtime, `${scope}:message:${raw.channel}:${raw.ts}`))
@@ -113,7 +114,7 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackC
     try tryPromise(() => runtime.createMemory(memory, "messages"))
     const kept = try tryPromise(() => runtime.getMemoryById(id))
     if (kept?.metadata === undefined || !("slackClaimToken" in kept.metadata) || kept.metadata.slackClaimToken !== claimToken || !(try Ref.get(active))) return
-    const claimed = admission.send(admit, "SlackSocket") catch () => undefined
+    const claimed = admission.send(admit, From.socket) catch () => undefined
     if (claimed === undefined) return
     try tryPromise(() => messageService.handleMessage(runtime, memory, async reply => {
       requireConfirmedSendHandlerDelivery(await runPromise(ports.send({ source: "slack", accountId: target.targetAccount, channelId: target.targetChannel, ...(target.targetThread !== "" ? { threadId: target.targetThread } : {}) }, reply)))
