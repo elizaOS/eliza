@@ -485,8 +485,12 @@ The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
 refused. A control marked consequential (it sends, calls, pays, signs out
 or deletes) runs only after the owner approves a review card that names it;
-every other press or fill of a control on screen is bound to the owner's
-message and runs at once. A control inside a review or approval card, the
+every other press or fill of a control on screen runs at once only when the
+owner's own words name that control (half or more of its telling words) or,
+for a fill, hold the value it types, and otherwise after its review card as
+well, so words on the screen never stand in for the owner's. Calls, texts,
+emails and chat messages go only through their own operations: their Call and
+Send controls are withheld from the description. A control inside a review or approval card, the
 assistant's own chat, a password or other secret field and a withheld
 screen are never described, so never named, and the phone refuses them
 whatever label arrives. A fill never submits: sending what was typed is a
