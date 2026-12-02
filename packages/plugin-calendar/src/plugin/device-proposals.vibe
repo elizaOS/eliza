@@ -51,7 +51,7 @@ const draftSchema = { ...object(fieldsShape, []), description: "Only what the ow
 const clockSchema = (description: string) => ({ type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description }) satisfies ActionParameterSchema
 const daySchema = (description: string) => ({ type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", description }) satisfies ActionParameterSchema
 const askedEventSchema = { ...object({
-  title: { type: "string", description: "Event title in owner's words, if named." },
+  title: { type: "string", description: "Event title exactly as the owner said it; omit it when the owner pointed by day or time, never one read from the screen." },
   date: daySchema("Phone-local day it is on, YYYY-MM-DD, only if the owner said a day (today, tomorrow, a date)."),
   time: clockSchema("Its current start on the phone clock, 24h HH:MM, only if the owner said it."),
 }, []), description: "How the owner pointed at the event: at least one of title, date, time." } satisfies ActionParameterSchema
@@ -241,11 +241,14 @@ function clockHeld(time: string | undefined, text: string): boolean {
 function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Grounding {
   const text = turn.ownerText
   const { event, change } = operation
-  const named = event.title === undefined || eventNamedInWords(event.title, text) || wordsInWords(event.title, text)
-  const pointed = event.title !== undefined || event.date !== undefined || event.time !== undefined
+  const titled = event.title === undefined || eventNamedInWords(event.title, text) || wordsInWords(event.title, text)
+  const byClock: Op<"calendar_edit_local">["event"] = { ...(event.date === undefined ? {} : { date: event.date }), ...(event.time === undefined ? {} : { time: event.time }) }
+  const asked = titled || Object.keys(byClock).length === 0 ? event : byClock
+  const named = asked.title === undefined || titled
+  const pointed = asked.title !== undefined || asked.date !== undefined || asked.time !== undefined
   const changes = Object.keys(change).length > 0
   const retitled = change.title === undefined || wordsInWords(change.title, text)
-  const clocks = clockHeld(event.time, text) && clockHeld(change.time, text)
+  const clocks = clockHeld(asked.time, text) && clockHeld(change.time, text)
   switch (editAsked(pointed, named, changes, retitled, clocks)) {
     case "EventUnpointed": return unpointed
     case "EventUnnamed": return unnamed
@@ -255,7 +258,7 @@ function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Gro
     case "EditAsAsked": {
       const kept = (said: string | undefined) => said === undefined ? undefined : ownerWordsKept(wordsInWords(said, text), said)
       const location = kept(change.location), description = kept(change.description)
-      return { kind: "Grounded", operation: { ...operation, change: { ...change, ...(location === undefined ? {} : { location }), ...(description === undefined ? {} : { description }) } } }
+      return { kind: "Grounded", operation: { ...operation, event: asked, change: { ...change, ...(location === undefined ? {} : { location }), ...(description === undefined ? {} : { description }) } } }
     }
   }
 }
