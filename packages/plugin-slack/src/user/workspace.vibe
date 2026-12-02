@@ -73,6 +73,17 @@ interface UserDirectory {
   readonly byHandle: ReadonlyMap<string, DirectoryUser>
 }
 
+interface WorkspaceSnapshot<T> {
+  readonly at: number
+  readonly userId: string
+  readonly complete: boolean
+  readonly value: T
+}
+
+type ConversationSelection =
+  | { readonly kind: "matched"; readonly conversation: SlackConversation; readonly title: string }
+  | { readonly kind: "missing" | "ambiguous" | "unresolved" }
+
 interface Counted {
   readonly lastRead: string
   readonly unread: number
@@ -84,8 +95,8 @@ interface Counted {
 }
 
 interface Cache {
-  conversations?: { readonly at: number; readonly list: readonly SlackConversation[] }
-  users?: { readonly at: number; readonly directory: UserDirectory }
+  conversations?: WorkspaceSnapshot<readonly SlackConversation[]>
+  users?: WorkspaceSnapshot<UserDirectory>
   readonly counts: Map<string, Counted>
   readonly threadReplies: Map<string, number>
 }
@@ -278,6 +289,7 @@ export interface SlackWorkspaces {
   conversation(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount)
   info(accountId: string, channel: string): SlackConversationView!(SlackFailure | SlackNoAccount)
   recent(accountId: string, limit: number): readonly SlackConversation[]!(SlackFailure | SlackNoAccount)
+  selectConversation(owner: Pick<SlackAccount, "accountId" | "userId">, destination: string): ConversationSelection!(SlackFailure | SlackNoAccount)
   countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount)
   noteActivity(accountId: string, channel: string, ts: string, ownerThreadReply: boolean): void!!
   history(accountId: string, channel: string, cursor?: string, limit?: number): SlackMessagesPage!(SlackFailure | SlackNoAccount)
@@ -298,6 +310,47 @@ export interface SlackWorkspaces {
   forget(accountId: string): void!!
 }
 
+type WorkspaceRead<T> = (accountId: string, userId?: string) => WorkspaceSnapshot<T>!(SlackFailure | SlackNoAccount)
+
+function conversationSelector(
+  currentAccount: SlackUserAccounts["get"],
+  listed: WorkspaceRead<readonly SlackConversation[]>,
+  directory: WorkspaceRead<UserDirectory>,
+): SlackWorkspaces["selectConversation"] {
+  return effect (expected, destination) => {
+    const { accountId, userId } = expected
+    const owner = try currentAccount(accountId)
+    if (owner.userId !== userId) return { kind: "unresolved" }
+    const inventory = try listed(accountId, userId)
+    if (inventory.userId !== userId || (try currentAccount(accountId)).userId !== userId) return { kind: "unresolved" }
+    const lower = destination.toLowerCase()
+    const exactId = inventory.value.find((row) => row.id === destination)
+    const byName = exactId === undefined ? inventory.value.filter((row) => row.name.toLowerCase() === lower) : []
+    if (byName.length > 1) return { kind: "ambiguous" }
+    if (exactId === undefined && !inventory.complete) return { kind: "unresolved" }
+    const known = exactId ?? byName[0]
+    if (known !== undefined && (known.kind === "channel" || known.kind === "private")) {
+      return { kind: "matched", conversation: known, title: known.name }
+    }
+    const people = directory(accountId, userId) catch effect (failure) => {
+      if (failure._tag === "SlackNoAccount" || failure._tag === "SlackTokenEnded") throw failure
+      return undefined
+    }
+    if ((try currentAccount(accountId)).userId !== userId) return { kind: "unresolved" }
+    if (known !== undefined) {
+      const shown = people?.userId === userId ? people.value : emptyDirectory
+      return { kind: "matched", conversation: known, title: resolveConversationTitle(known, owner, shown) }
+    }
+    if (people?.userId !== userId || !people.complete) return { kind: "unresolved" }
+    const titled = inventory.value.flatMap((conversation) => {
+      const title = resolveConversationTitle(conversation, owner, people.value)
+      return title.toLowerCase() === lower ? [{ conversation, title }] : []
+    })
+    if (titled.length > 1) return { kind: "ambiguous" }
+    return titled[0] === undefined ? { kind: "missing" } : { kind: "matched", ...titled[0] }
+  }
+}
+
 export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
   const caches = new Map<string, Cache>()
   const counting = new Map<string, Semaphore.Semaphore>()
@@ -311,11 +364,12 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   const call = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
     slackMethod(web, method, fields, account.token, shape)
 
-  effect function listed(accountId: string): readonly SlackConversation[]!(SlackFailure | SlackNoAccount) {
+  effect function listed(accountId: string, userId?: string): WorkspaceSnapshot<readonly SlackConversation[]>!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
     const at = try Clock.currentTimeMillis
-    if (cache.conversations !== undefined && at - cache.conversations.at < listLife) return cache.conversations.list
-    const list = try accounts.withToken(accountId, effect (account) => {
+    const known = cache.conversations
+    if (known !== undefined && at - known.at < listLife && (userId === undefined || known.userId === userId)) return known
+    const inventory = try accounts.withToken(accountId, effect (account) => {
       const found: SlackConversation[] = []
       let cursor: string | undefined
       for (let page = 0; page < listPages; page++) {
@@ -324,17 +378,18 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         cursor = answer.response_metadata?.next_cursor ?? undefined
         if (cursor === undefined || cursor === "") break
       }
-      return found
+      return { at, userId: account.userId, complete: cursor === undefined || cursor === "", value: found }
     })
-    cache.conversations = { at, list }
-    return list
+    cache.conversations = inventory
+    return inventory
   }
 
-  effect function directory(accountId: string): UserDirectory!(SlackFailure | SlackNoAccount) {
+  effect function directory(accountId: string, userId?: string): WorkspaceSnapshot<UserDirectory>!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
     const at = try Clock.currentTimeMillis
-    if (cache.users !== undefined && at - cache.users.at < usersLife) return cache.users.directory
-    const entries = try accounts.withToken(accountId, effect (account) => {
+    const known = cache.users
+    if (known !== undefined && at - known.at < usersLife && (userId === undefined || known.userId === userId)) return known
+    const people = try accounts.withToken(accountId, effect (account) => {
       const found: DirectoryUser[] = []
       let cursor: string | undefined
       for (let page = 0; page < listPages; page++) {
@@ -343,22 +398,22 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         cursor = answer.response_metadata?.next_cursor ?? undefined
         if (cursor === undefined || cursor === "") break
       }
-      return found
+      return { at, userId: account.userId, complete: cursor === undefined || cursor === "", value: indexUsers(found) }
     })
-    const indexed = indexUsers(entries)
-    cache.users = { at, directory: indexed }
-    return indexed
+    cache.users = people
+    return people
   }
 
   effect function safeDirectory(accountId: string): UserDirectory!! {
-    return directory(accountId) catch () => emptyDirectory
+    return (directory(accountId) catch () => undefined)?.value ?? emptyDirectory
   }
+
   effect function safeOwner(accountId: string): (AccountOwner | undefined)!! {
     return accounts.get(accountId) catch () => undefined
   }
   effect function channelMap(accountId: string): ReadonlyMap<string, SlackConversation>!! {
-    const list = listed(accountId) catch () => [] as readonly SlackConversation[]
-    return new Map(list.map((conversation) => [conversation.id, conversation]))
+    const inventory = listed(accountId) catch () => undefined
+    return new Map((inventory?.value ?? []).map((conversation) => [conversation.id, conversation]))
   }
 
   const newerTs = (known: string, candidate: string) => slackTsMicros(candidate) > slackTsMicros(known) ? candidate : known
@@ -386,7 +441,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   effect function countDue(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
     const at = try Clock.currentTimeMillis
-    const listedNow = sorted(cache, try listed(accountId))
+    const listedNow = sorted(cache, (try listed(accountId)).value)
     const unsettled = listedNow.filter((conversation) => cache.counts.get(conversation.id)?.dirty !== false)
     const stale = listedNow
       .filter((conversation) => { const counted = cache.counts.get(conversation.id); return counted !== undefined && !counted.dirty && at - counted.at >= countLife })
@@ -429,7 +484,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   }
 
   effect function found(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount) {
-    const known = (try listed(accountId)).find((conversation) => conversation.id === channel)
+    const known = (try listed(accountId)).value.find((conversation) => conversation.id === channel)
     if (known !== undefined) return known
     const info = try accounts.withToken(accountId, (account) => call(account, "conversations.info", { channel }, ChannelInfo))
     return conversationOf(info.channel)
@@ -446,7 +501,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   return {
     conversations: effect (accountId, section, query, cursor) => {
       const cache = cacheOf(accountId)
-      const list = try listed(accountId)
+      const { value: list } = try listed(accountId)
       const owner = try safeOwner(accountId)
       const people = try safeDirectory(accountId)
       const wanted = query.trim().toLowerCase()
@@ -463,7 +518,8 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     },
     conversation: found,
     info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel), try safeOwner(accountId), try safeDirectory(accountId)),
-    recent: effect (accountId, limit) => sorted(cacheOf(accountId), try listed(accountId)).slice(0, limit),
+    recent: effect (accountId, limit) => sorted(cacheOf(accountId), (try listed(accountId)).value).slice(0, limit),
+    selectConversation: conversationSelector(accounts.get, listed, directory),
     countSome,
     noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
       const cache = cacheOf(accountId)
@@ -495,7 +551,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),
     users: effect (accountId, query) => {
       const wanted = query.trim().toLowerCase()
-      return [...(try directory(accountId)).byId.values()]
+      return [...(try directory(accountId)).value.byId.values()]
         .filter((entry) => !entry.deleted)
         .map((entry) => entry.view)
         .filter((user) => wanted === "" || user.id.toLowerCase() === wanted || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted))
@@ -505,7 +561,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     openDirect: effect (accountId, user) => {
       const id = try accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.open", { users: user }, Opened), (opened) => opened.channel.id))
       const cache = cacheOf(accountId)
-      if (cache.conversations !== undefined && !cache.conversations.list.some((conversation) => conversation.id === id)) cache.conversations = undefined
+      if (cache.conversations !== undefined && !cache.conversations.value.some((conversation) => conversation.id === id)) cache.conversations = undefined
       return id
     },
     send: (accountId, channel, text, threadTs, broadcast) => settle(

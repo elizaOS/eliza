@@ -62,15 +62,15 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
   const thread = textOf(parameters.thread)
   const threaded = thread === "" ? {} : { threadTs: thread }
   if (channel !== "") {
-    const lowered = channel.toLowerCase()
-    const found = (try workspaces.recent(account.accountId, 1000)).find((conversation) => conversation.id === channel || conversation.name.toLowerCase() === lowered)
-    if (found !== undefined) {
-      const shown = found.kind === "channel" || found.kind === "private" ? undefined : workspaces.info(account.accountId, found.id) catch () => undefined
-      return { channel: found.id, label: found.kind === "channel" || found.kind === "private" ? `#${found.name}` : shown?.title ?? found.name, ...threaded }
+    const selection = try workspaces.selectConversation(account, channel)
+    if (selection.kind === "matched") {
+      const { conversation, title } = selection
+      const label = conversation.kind === "channel" || conversation.kind === "private" ? `#${conversation.name}` : title
+      return { channel: conversation.id, label, ...threaded }
     }
-    const byTitle = (try workspaces.conversations(account.accountId, "all", channel)).conversations.find((conversation) => conversation.title.toLowerCase() === lowered)
-    if (byTitle === undefined) throw new SlackAsked({ text: `No Slack conversation named "${channel}" in ${account.teamName} that you are a member of.`, reason: "unknown-channel" })
-    return { channel: byTitle.id, label: byTitle.kind === "channel" || byTitle.kind === "private" ? `#${byTitle.name}` : byTitle.title, ...threaded }
+    if (selection.kind === "ambiguous") throw new SlackAsked({ text: `Several Slack conversations match "${channel}" in ${account.teamName}. Say which conversation ID.`, reason: "several-conversations" })
+    if (selection.kind === "unresolved") throw new SlackAsked({ text: `Slack could not verify "${channel}" in ${account.teamName}. Give its conversation ID or try again.`, reason: "unresolved-conversation" })
+    throw new SlackAsked({ text: `No Slack conversation named "${channel}" in ${account.teamName} that you are a member of.`, reason: "unknown-channel" })
   }
   if (person !== "") {
     const people = try workspaces.users(account.accountId, person)
