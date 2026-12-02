@@ -78,10 +78,13 @@ public final class BrowserReviewedReading {
     String source=android.net.Uri.parse(web.getUrl()).getHost();
     // On-device speech: nothing leaves the phone and the menu tap is the request, so the token is issued without a review.
     if(!question&&"device".equals(call.getString("execution"))){if(!valid())throw new IllegalStateException();approved=true;PluginCall accepted=pending;pending=null;JSObject response=new JSObject();response.put("readingToken",token);accepted.resolve(response);return;}
-    TextView preview=new TextView(activity);preview.setText(question?"Source: "+source+"\n\nReview question opens this excerpt in the editor. Nothing is shared until you tap Send.\n\n"+text:"Source: "+source+"\nSpeech: "+call.getString("origin")+"\n\nRead with selected agent sends exactly the following text for speech.\n"+text.length()+" characters"+(result.optBoolean("truncated")?" (truncated; no further text will be sent)":"")+"\n\n"+text);preview.setTextIsSelectable(true);int padding=(int)(20*activity.getResources().getDisplayMetrics().density);preview.setPadding(padding,padding,padding,padding);
+    boolean truncated=Boolean.TRUE.equals(result.opt("truncated"));
+    TextView preview=new TextView(activity);
+    preview.setText(question?"Source: "+source+"\n\nReview question opens this excerpt in the editor. Nothing is shared until you tap Send."+(truncated?"\n\nExcerpt shortened.":"")+"\n\n"+text:"Source: "+source+"\nSpeech: "+call.getString("origin")+"\n\nRead with selected agent sends exactly the following text for speech.\n"+text.length()+" characters"+(result.optBoolean("truncated")?" (truncated; no further text will be sent)":"")+"\n\n"+text);
+    preview.setTextIsSelectable(true);int padding=(int)(20*activity.getResources().getDisplayMetrics().density);preview.setPadding(padding,padding,padding,padding);
     ScrollView scroll=new ScrollView(activity);scroll.addView(preview);
     dialog=new AlertDialog.Builder(activity).setTitle(question?"Ask about this page?":"Read this page aloud?").setView(scroll).setNegativeButton("Cancel",(d,w)->cancel()).setPositiveButton(question?"Review question":"Read with selected agent",(d,w)->{
-     if(expected!=generation||!valid()){cancel();return;}if(question){PluginCall accepted=pending;pending=null;JSObject response=new JSObject();response.put("text",text);cancel();accepted.resolve(response);return;}approved=true;PluginCall accepted=pending;pending=null;dialog=null;JSObject response=new JSObject();response.put("readingToken",token);accepted.resolve(response);
+     if(expected!=generation||!valid()){cancel();return;}if(question){PluginCall accepted=pending;pending=null;JSObject response=new JSObject();response.put("text",text);response.put("truncated",truncated);cancel();accepted.resolve(response);return;}approved=true;PluginCall accepted=pending;pending=null;dialog=null;JSObject response=new JSObject();response.put("readingToken",token);accepted.resolve(response);
     }).setOnCancelListener(d->cancel()).create();dialog.show();
    }catch(Exception error){cancel();}
   },()->{
