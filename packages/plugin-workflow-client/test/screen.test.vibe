@@ -10,7 +10,7 @@ import {
   WorkflowsScreenHost, WorkflowsSheet, WorkflowsVoice, backWorkflowList, followListedRuns, followListedWorkflow, readWorkflowList, refreshWorkflowList, runsJob, sheetJob, toggleListRow, workflowDefinitions,
   workflowHistory, workflowJob, workflowRows, workflowRunRefs,
   type WorkflowDeviceOffer, WorkflowApprovalDevice, WorkflowPendingApproval, WorkflowsApprovals, approvalTapOf, approvalsJob, approvalsWatchOf, followApprovalTap, followListedHistory, type NoticeTap, watchApprovals, workflowPendingApproval,
-  PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation,
+  PromptSchema, type Prompt, type AutomationWords, WorkflowsAutomations, automationWords, automationsJob, editAutomation, reviewAutomation, cadence, nextClock,
 } from "../src/screen/index.vibe"
 
 const workflowId = "wf-1"
@@ -735,4 +735,16 @@ it.effect('Create a timed prompt and edit existing prompt text without changing 
       assert.deepStrictEqual(agent.prompts?.get(original.id), { ...original, instructions: "Read another paragraph", revision: 4 })
     }
   }
+})
+
+it.effect(`A schedule with an impossible clock field is shown as written, not as a time that cannot happen (spec/workflow/screen/list.md, "Story: Find a workflow")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    ["99 99 * * *", "60 24 * * *", "0 24 * * 1", "30 9 * * 7", "30 9 * * 1"].map(cadence),
+    [undefined, undefined, undefined, "Every Sunday at 9:30am", "Every Monday at 9:30am"],
+  ))
+    const now = Date.parse("2026-10-14T00:00:00Z")
+  try Effect.try(() => assert.deepStrictEqual(
+    ["99 9 * * *", "30 9 * * 8", "30 9 * * 1 extra"].map((expression) => nextClock(expression, "UTC", now)),
+    [undefined, undefined, undefined],
+  ))
 })
