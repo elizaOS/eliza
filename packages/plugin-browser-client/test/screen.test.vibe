@@ -20,7 +20,6 @@ module native {
     saved: BrowserSavedState
     bookmarks: string[]
     failReads: number
-    readAck?: Promise<void>
     failSaves: number
     saveAck?: Promise<void>
     legacySession?: boolean
@@ -87,7 +86,6 @@ module native {
           throw new Error("Saved Browser session unavailable")
         }
         await native.beforeRead?.()
-        if (native.readAck !== undefined) await native.readAck
         return native.saved
       },
       async saveBrowsingState(options: { session: string } & BrowserSavedState) {
@@ -449,7 +447,7 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
   provide Layer.provideMerge(running(late), KeyValueStore.layerMemory) {
     const active = (try until((s) => s.restore.status === "Failed")).selected
     try shown(active, current)
-    late.readAck = reading.promise
+    late.beforeRead = () => reading.promise
     try Effect.orDie((try BrowserTabs.Machine).send({ type: "askRestore" }))
     try eventually(() => calls(late, "browsingState").length === 2)
     try checked(saves(late), 0)
