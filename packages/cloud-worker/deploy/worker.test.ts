@@ -47,6 +47,7 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   let pauseDispatch: { readonly seen: (key: string) => void; readonly release: Promise<void> } | undefined
   let connected = true
   const peers = new Set<Socket>()
+  let observeDatabase: ((client: Socket, server: Socket) => void) | undefined
   let drained: (() => void) | undefined
   const notifyDrained = () => {
     if (peers.size === 0) {
@@ -60,6 +61,7 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   const proxy = createServer((client) => {
     if (!connected) { client.destroy(); return }
     const server = createConnection({ host: upstream.hostname, port: upstreamPort })
+    observeDatabase?.(client, server)
     peers.add(client)
     client.on("close", () => { peers.delete(client); server.destroy(); notifyDrained() })
     server.on("close", () => client.destroy())
@@ -195,6 +197,34 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     async reservations() {
       const result = await database.db.query("SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits WHERE $1=ANY(scopes) GROUP BY maximum ORDER BY maximum", ["org/" + organizationId])
       return Object.fromEntries(result.rows.map((row) => [row.maximum, row.issued]))
+    },
+    observeRefill() {
+      type Connection = {
+        readonly client: Socket
+        readonly server: Socket
+        upstreamConnected: boolean
+      }
+      const connections: Connection[] = []
+      let accepted = 0
+      const phases = (socket: Socket) => ({
+        sent: socket.bytesRead > 0, ended: socket.readableEnded, closed: socket.closed, error: socket.errored !== null,
+      })
+      observeDatabase = (client, server) => {
+        accepted += 1
+        if (connections.length >= 4) return
+        const connection: Connection = { client, server, upstreamConnected: false }
+        connections.push(connection)
+        server.once("connect", () => { connection.upstreamConnected = true })
+      }
+      return {
+        snapshot: () => ({
+          accepted,
+          connections: connections.map(({ client, server, upstreamConnected }) => ({
+            upstreamConnected, worker: phases(client), upstream: phases(server),
+          })),
+        }),
+        stop: () => { observeDatabase = undefined },
+      }
     },
     async disconnectDatabase() {
       connected = false
@@ -415,12 +445,17 @@ test('records chat and speech before provider dispatch, and starts live speech w
         await expect.poll(speech.reservations, { timeout: 10_000 }).toHaveProperty(String([200, 300, 400, 400][index]), index === 3 ? 8 : 4)
       }
       const cold = await open({ consent: true })
+      const refill = speech.observeRefill()
       try {
-        cold.relay.send({ t: "hello", token: cold.token, errorReasons: true, extend: true })
-        await cold.relay.until((frame) => frame.kind === "close")
-        expect(speech.voice.connections).toHaveLength(0)
-      } finally { cold.relay.close() }
-      await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 8, 500: 4 })
+        try {
+          cold.relay.send({ t: "hello", token: cold.token, errorReasons: true, extend: true })
+          await cold.relay.until((frame) => frame.kind === "close")
+          expect(speech.voice.connections).toHaveLength(0)
+        } finally { cold.relay.close() }
+        await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 8, 500: 4 })
+      } catch (cause) {
+        throw new Error(`Cold speech refill database phases: ${JSON.stringify(refill.snapshot())}`, { cause })
+      } finally { refill.stop() }
       await speech.disconnectDatabase()
       const { relay, token } = await open({ consent: true })
       const liveCutoff = await speech.observeNextCutoff()
