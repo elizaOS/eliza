@@ -40,15 +40,17 @@ export function slackNoticeBody(text: string): string {
 
 effect function slackNamed(workspaces: SlackWorkspaces, accountId: string, text: string): string!! {
   const names = new Map<string, string>()
+  let named = ""
+  let from = 0
   for (const match of text.matchAll(slackMemberMention)) {
-    if (match.index >= noticeLength) break
-    const member = match[1] ?? ""
-    if (member !== "" && !names.has(member)) names.set(member, try workspaces.userName(accountId, member))
-  }
-  return text.replace(slackMemberMention, (_whole, member: string, label: string | undefined) => {
+    named += text.slice(from, match.index)
+    from = match.index + match[0].length
+    const [, member = "", label] = match
+    if (!names.has(member) && decodeSlackText(named).length < noticeLength) names.set(member, try workspaces.userName(accountId, member))
     const name = names.get(member)
-    return `@${name !== undefined && name !== member ? name : label?.trim() || "member"}`
-  })
+    named += `@${name !== undefined && name !== member ? name : label?.trim() || "member"}`
+  }
+  return named + text.slice(from)
 }
 
 export interface SlackActivity {
