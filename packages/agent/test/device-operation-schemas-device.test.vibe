@@ -50,6 +50,8 @@ const samples: Record<string, unknown> = {
   PhoneKeypad: { type: "phone_keypad", number: "+15550100" },
   ContactShow: { type: "contact_show", query: "Sam" },
   ContactReadSelected: { type: "contact_read_selected" },
+  MessagesReadRecent: { type: "messages_read_recent", window: "today" },
+  CallsReadRecent: { type: "calls_read_recent", window: "today" },
   ReadSelectedNotes: { type: "read_selected_notes", notes: [{ id: "note-1", revision: noteRevision }] },
   ReadCalendarRange: range,
   ReadSelectedReminders: { type: "read_selected_reminders", window: "open_and_completed_today", day: "2026-11-21", timeZone: "UTC", maximumItems: 20 },
@@ -66,6 +68,8 @@ const samples: Record<string, unknown> = {
   BrowserTabsShow: { type: "browser_tabs_show" },
   BrowserFind: { type: "browser_find", text: "opening hours" },
   BrowserHistory: { type: "browser_history", action: "back" },
+  ScreenPress: { type: "screen_press", label: " Flash " },
+  ScreenFill: { type: "screen_fill", label: "Title", value: "test input" },
 }
 
 function checked(input: unknown): CheckedOperation {
@@ -357,6 +361,24 @@ it("Learn exactly what the device did: phone results are evidence, and only a dr
   const thread = { participant: "Sam", messages: [{ direction: "in", date: 1, body: "Dinner?" }], truncated: false }
   assert.strictEqual(outcome(samples.MessagesReadSelected, { outcome: "applied", operationId: "n1", result: { kind: "messages-read", status: "read", ...thread } }), "ReportedApplied")
   assert.strictEqual(outcome(samples.MessagesReadSelected, { outcome: "applied", operationId: "n1", result: { kind: "messages-read", status: "read", ...thread, messages: [{ ...thread.messages[0], direction: "received" }] } }), "refused")
+  const recent = { kind: "messages-recent", status: "read", now: "2026-12-02 14:05", since: "2026-12-02 00:00", more: false,
+    conversations: [{ participant: "Sam", more: false, texts: [{ direction: "in", at: "2026-12-02 09:30", unread: true, body: "Dinner?" }] }] }
+  assert.strictEqual(outcome(samples.MessagesReadRecent, { outcome: "applied", operationId: "n1", result: recent }), "ReportedApplied")
+  assert.strictEqual(outcome(samples.MessagesReadRecent, { outcome: "applied", operationId: "n1", result: { ...recent, conversations: [] } }), "ReportedApplied")
+  assert.strictEqual(outcome(samples.MessagesReadRecent, { outcome: "applied", operationId: "n1", result: { kind: "messages-recent", status: "not-found" } }), "refused")
+  assert.strictEqual(outcome({ type: "messages_read_recent", window: "today", person: "Sam" }, { outcome: "applied", operationId: "n1", result: { kind: "messages-recent", status: "not-found" } }), "ReportedApplied")
+  assert.strictEqual(outcome(samples.MessagesReadRecent, { outcome: "failed", operationId: "n1", result: { kind: "messages-recent", status: "unavailable" } }), "ReportedUnknown")
+  const missed = { direction: "missed", name: "Sam", number: null, date: 2, at: "2026-12-02 09:30", durationSeconds: 0 }
+  const spoke = { direction: "outgoing", name: null, number: "+15550100", date: 1, at: "2026-12-02 08:02", durationSeconds: 240 }
+  const missedCalls = { type: "calls_read_recent", window: "today", missedOnly: true }
+  const calls = { kind: "calls-recent", status: "read", readAt: "2026-12-02 14:05", calls: [missed, spoke], truncated: false }
+  assert.strictEqual(outcome(samples.CallsReadRecent, { outcome: "applied", operationId: "n1", result: calls }), "ReportedApplied")
+  assert.strictEqual(outcome(samples.CallsReadRecent, { outcome: "applied", operationId: "n1", result: { ...calls, calls: [] } }), "ReportedApplied")
+  assert.strictEqual(outcome(samples.CallsReadRecent, { outcome: "applied", operationId: "n1", result: { ...calls, calls: [spoke, missed] } }), "refused")
+  assert.strictEqual(outcome(missedCalls, { outcome: "applied", operationId: "n1", result: calls }), "refused")
+  assert.strictEqual(outcome(missedCalls, { outcome: "applied", operationId: "n1", result: { ...calls, calls: [missed] } }), "ReportedApplied")
+  assert.strictEqual(outcome(samples.CallsReadRecent, { outcome: "applied", operationId: "n1", result: { kind: "calls-recent", status: "denied" } }), "refused")
+  assert.strictEqual(outcome(samples.ContactUpdate, { outcome: "applied", operationId: "n1", result: { kind: "contact-write", status: "unchanged" } }), "refused")
   assert.strictEqual(outcome(samples.VoicemailReadSelected, { outcome: "applied", operationId: "n1",
     result: { kind: "voicemail-read", status: "read", caller: null, date: 1, durationSeconds: 3, transcriptState: "ready", engine: null, transcript: "Hi" } }), "refused")
   const suffix = samples.SmsLatestSender, whole = { type: "sms_latest_sender", includeAddress: true }

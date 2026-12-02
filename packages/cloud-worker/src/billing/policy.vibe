@@ -1,5 +1,6 @@
-// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"; spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
-import { accountServiceLane, effectivePolicy, serviceFundingLane, type HeldGrant, type PlanSource as SpecPlanSource, type Policy, type PolicyRead } from "../../gen/cloud__billing__entitlements.effect.vibe"
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"; spec/cloud/billing/entitlements.md, "Included Maps uses deployment funding for every readable plan"; spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { accountServiceLane, effectivePolicy, mapsFundingLane, serviceFundingLane, type HeldGrant, type MapsFunding, type PlanSource as SpecPlanSource, type Policy, type PolicyRead } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import type { EnvironmentProfile } from "@elizaos/cloud"
 import { initial as unopenedPeriod, type Period } from "../../gen/cloud__billing__allowance.effect.vibe"
 import type { FundingLane } from "../../gen/cloud__shared__metering.effect.vibe"
 import type { MeteredService } from "../../gen/cloud__shared__types.ts"
@@ -9,7 +10,7 @@ import { type StoreFailure, toInt, toText, type Tx } from "../store/connection.v
 import { parsePlanKey, wirePlanKey } from "./plans.vibe"
 import { readSubscription } from "./subscriptions.vibe"
 
-export type { FundingLane, MeteredService, Policy }
+export type { FundingLane, MapsFunding, MeteredService, Policy }
 
 export type PlanSource = "subscription" | "grant" | "free"
 
@@ -70,9 +71,14 @@ export effect function hasAccountCompute(tx: Tx, caller: { readonly userId: stri
   return active !== undefined
 }
 
-export effect function laneFor(tx: Tx, organizationId: string, serviceKind: MeteredService, now: number, userId?: string): FundingLane!StoreFailure {
+export function mapsFundingOf(maps: EnvironmentProfile["maps"]): MapsFunding {
+  return maps !== undefined && maps.provider !== "none" && maps.funding === "included" ? "MapsIncluded" : "MapsFromAccount"
+}
+
+export effect function laneFor(tx: Tx, organizationId: string, serviceKind: MeteredService, now: number, userId?: string, mapsFunding: MapsFunding = "MapsFromAccount"): FundingLane!StoreFailure {
   const choice = effectivePolicy(try readPolicyRead(tx, organizationId), now)
-  if (choice.tag === "PolicyOf" && serviceKind !== "MeteredMaps" && userId !== undefined) {
+  if (serviceKind === "MeteredMaps") return mapsFundingLane(choice, mapsFunding)
+  if (choice.tag === "PolicyOf" && userId !== undefined) {
     return accountServiceLane(choice.policy, serviceKind, try hasAccountCompute(tx, { organizationId, userId }, now))
   }
   return serviceFundingLane(choice, serviceKind)

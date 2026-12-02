@@ -1,7 +1,8 @@
 // spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/outgoing.md, "A send keeps the request identity of the owner turn that asked for it"
-import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Memory } from "@elizaos/core"
+import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { composeAnswer } from "../../gen/inbox__handoff.effect.vibe"
 import { admitEmailDraft, canonicalUuid, inboxComposeActionName } from "@elizaos/plugin-inbox-client"
+import { agentGmailClient, observeManagedReadGrant } from "./cloud.vibe"
 
 const richerFields = ["accountId", "connectorAccountId", "from", "cc", "bcc", "attachments", "sendAt", "sendAtMs", "at"] as const
 const threadFields = ["thread", "threadId", "inReplyToId", "channelId", "worldId"] as const
@@ -13,14 +14,24 @@ function given(options: unknown): Readonly<Record<string, unknown>> {
 
 const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "" && value !== false
 
-const decodeRecipients = Schema.decodeUnknownOption(Schema.Array(Schema.String))
+const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
-const draftOpened = "The draft opens in the requesting phone's Inbox composer for the owner to review, change and send. Nothing was sent, and no provider draft was made."
+function namesOf(value: unknown): readonly string[] | undefined {
+  if (value === undefined || value === null || value === "") return []
+  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+}
+
+const draftOpened = "The phone opens this as a new draft in its Inbox composer for the owner to review, change and send. Nothing was sent, and no provider draft was made."
+const draftWaits = "Gmail is not connected for reading on this phone, so no draft opened: the phone shows this email as a card that offers Inbox, where the owner connects Gmail first. Nothing was sent, and no provider draft was made."
+const draftHanded = "The draft goes to the phone's Inbox composer, which opens it only while Gmail is connected there; the card under this reply shows whether it opened or what Inbox needs first. Tell the owner it is opening in Inbox, never that it is open or what it now holds. Nothing was sent, and no provider draft was made."
+const contactsLookedUp = " A person named in place of an address is looked up in the phone's own contacts, which this conversation cannot see: tell the owner the draft is opening for them, never that an address was found or filled."
 
 export function emailDraftAnswer(message: Memory, options: unknown): ActionResult | undefined {
   const parameters = given(options)
-  const rawRecipients = typeof parameters.to === "string" ? parameters.to.split(",") : parameters.to
-  const to = Option.getOrUndefined(decodeRecipients(rawRecipients))
+  const recipients = namesOf(parameters.to)
+  const people = namesOf(parameters.toContacts)
+  const to = recipients?.filter((entry) => entry.includes("@"))
+  const contacts = recipients === undefined || people === undefined ? undefined : [...recipients.filter((entry) => !entry.includes("@")), ...people]
   const body = typeof parameters.body === "string" ? parameters.body : ""
   const answer = composeAnswer({
     ownerTurn: typeof message.id === "string" && canonicalUuid(message.id),
@@ -33,28 +44,46 @@ export function emailDraftAnswer(message: Memory, options: unknown): ActionResul
     case "ComposeNotOffered": return undefined
     case "ComposeInInbox": return { success: false, text: "Open Inbox to prepare this email with those details.", data: { handoff: "inbox" } }
     case "ComposeOnPhone": {
-      const emailDraft = to === undefined ? undefined : admitEmailDraft({
-        requestMessageId: (message.id ?? "").toLowerCase(), to, subject: typeof parameters.subject === "string" ? parameters.subject : "", body,
+      const emailDraft = to === undefined || contacts === undefined ? undefined : admitEmailDraft({
+        requestMessageId: (message.id ?? "").toLowerCase(), to, contacts, subject: typeof parameters.subject === "string" ? parameters.subject : "", body,
       })
-      if (emailDraft === undefined) return { success: false, text: "Say who the email is to and what it should say.", data: { handoff: "incomplete" } }
-      const values = { mode: "local-compose", targetId: "inbox", emailDraft: { ...emailDraft, to: [...emailDraft.to] } }
-      return { success: true, text: draftOpened, values, data: { actionName: inboxComposeActionName, values } }
+      if (emailDraft === undefined) return { success: false, text: "That is not an email this phone can open as a draft: give each recipient as a full email address or as a contact's name, and a one-line subject.", data: { handoff: "incomplete" } }
+      const values = { mode: "local-compose", targetId: "inbox", emailDraft: { ...emailDraft, to: [...emailDraft.to], ...(emailDraft.contacts === undefined ? {} : { contacts: [...emailDraft.contacts] }) } }
+      return { success: true, text: draftOpened + (emailDraft.contacts === undefined ? "" : contactsLookedUp), values, data: { actionName: inboxComposeActionName, values } }
     }
   }
 }
 
+type GmailSeen = "Readable" | "Unconnected" | "Unknown"
+
+effect function gmailSeen(runtime: IAgentRuntime): GmailSeen!! {
+  const client = try agentGmailClient(runtime)
+  if (client === undefined) return "Unknown"
+  const access = observeManagedReadGrant(client) catch () => null
+  if (access === null) return "Unknown"
+  return access.grant.tag === "NoReadableGrant" ? "Unconnected" : "Readable"
+}
+
 export const inboxComposeAction: Action = {
   name: inboxComposeActionName,
-  description: "Open a new email draft in phone's Inbox composer for owner review; never sends. Replies, CC/BCC, attachments & scheduled sends happen in Inbox.",
-  similes: ["DRAFT_EMAIL", "WRITE_EMAIL", "COMPOSE_EMAIL"],
+  description: "Open a new email (create/new/write/draft/compose an email) in phone's Inbox composer, filled only with what owner gave: any or none of recipients, subject, body. Call at once, never ask for missing details; never sends. Replies, CC/BCC, attachments & scheduled sends happen in Inbox.",
+  similes: ["DRAFT_EMAIL", "WRITE_EMAIL", "COMPOSE_EMAIL", "NEW_EMAIL", "CREATE_EMAIL"],
   parameters: [
-    { name: "to", required: true, schema: { type: "array", items: { type: "string" } }, description: "Explicit recipient emails." },
-    { name: "subject", required: false, schema: { type: "string" }, description: "" },
-    { name: "body", required: true, schema: { type: "string" }, description: "Body written as owner." },
+    { name: "to", required: false, schema: { type: "array", items: { type: "string" } }, description: "Recipient email addresses the owner wrote; never invented or guessed from a name." },
+    { name: "toContacts", required: false, schema: { type: "array", items: { type: "string" } }, description: "Recipients the owner named without an address (e.g. my contact Sam Lee), as said; the phone looks them up." },
+    { name: "subject", required: false, schema: { type: "string" }, description: "Subject if given." },
+    { name: "body", required: false, schema: { type: "string" }, description: "Body written as owner, if any was asked for." },
   ],
   roleGate: { minRole: "OWNER" },
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   validate: async (_runtime, message) => message.content.source === "device",
-  handler: async (_runtime, message, _state, options) =>
-    emailDraftAnswer(message, options) ?? { success: false, text: "Open Inbox on the phone to write this email.", data: { handoff: "none" } },
+  handler: async (runtime, message, _state, options) => {
+    const answer = emailDraftAnswer(message, options) ?? { success: false, text: "Open Inbox on the phone to write this email.", data: { handoff: "none" } }
+    if (!answer.success) return answer
+    switch (await runPromise(gmailSeen(runtime))) {
+      case "Readable": return answer
+      case "Unconnected": return { ...answer, text: draftWaits }
+      case "Unknown": return { ...answer, text: (answer.text ?? "").replace(draftOpened, draftHanded) }
+    }
+  },
 }

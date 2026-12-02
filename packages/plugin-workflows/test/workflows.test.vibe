@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
-import { activityLabel, parseLaunch, startAgent } from "@elizaos/agent-host"
+import { activityLabel, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTaskView, type TriggerDraft } from "@elizaos/agent-host"
 import { assertModelOutputComplete, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
@@ -595,7 +595,7 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
   try check(() => assert.deepStrictEqual({
     codes: [renamed, partial, descriptive, mispaired, twins, taken, created, unknown, exactName, removedId, currentId, again, dossier].map(code),
     quoted: quoted.map(code),
-    listed: { ...(listed.data as { readonly total: number; readonly truncated: boolean }), workflows: namesOf(listed.data).length },
+    listed: { total: (listed.data as { readonly total: number }).total, truncated: (listed.data as { readonly truncated: boolean }).truncated, workflows: namesOf(listed.data).length },
     found: namesOf(found.data).sort(),
     cards: [widget(created)?.type, widget(ran)?.type, widget(ran)?.workflowId],
     context: { matching: namesOf(matching.data).slice(0, 4).sort(), twin: namesOf(matching.data).includes("Twin"), unmatched: [unmatched.values?.hasWorkflows, namesOf(unmatched.data)] },
@@ -654,6 +654,71 @@ it.live(`Change only the workflow the planner's name and ID agree on (spec/workf
   try check(() => assert.deepStrictEqual(
     [(mispaired.data as { readonly code?: string } | undefined)?.code, renamed.success, first.name, second.name, second.removed],
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
+})
+
+it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
+  const rig = try harness()
+  try saved(rig, manual("Weekday note", greeting.steps, { trigger: { kind: "time", localTime: "07:30", timeZone: "Asia/Tokyo", days: [0, 1, 2, 3, 4, 5, 6] } }))
+  const checkin: ScheduledTaskView = {
+    taskId: "task-1", kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions: "Morning check-in",
+    trigger: { kind: "cron", expression: "0 8 * * *", tz: "Asia/Tokyo" }, metadata: {}, status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
+  }
+  const fired: string[] = []
+  const started: string[] = []
+  const prompts: SavedTrigger[] = []
+  const save = (draft: TriggerDraft) => {
+    const trigger: SavedTrigger = { id: `prompt-${prompts.length + 1}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone, timing: draft.timing, enabled: false, revision: 1, deliveryConversationId: "room" }
+    prompts.push(trigger)
+    return trigger
+  }
+  const switchOn = (id: string) => {
+    const at = prompts.findIndex((prompt) => prompt.id === id)
+    prompts[at] = { ...prompts[at], enabled: true, revision: 2 }
+    return prompts[at]
+  }
+  const schedulers: Readonly<Record<string, unknown>> = {
+    [scheduledTasksServiceType]: {
+      list: () => Promise.resolve([checkin]),
+      fire: (taskId: string) => { fired.push(taskId); return Promise.resolve({ kind: "answered", outcome: "FireDelivered", task: checkin }) },
+    },
+    [promptTriggersServiceType]: {
+      list: () => Promise.resolve([...prompts]),
+      create: (draft: TriggerDraft) => Promise.resolve({ kind: "saved", trigger: save(draft) }),
+      setEnabled: (id: string) => Promise.resolve({ kind: "saved", trigger: switchOn(id) }),
+      runNow: (id: string) => { started.push(id); return Promise.resolve("started") },
+    },
+  }
+  const runtime = { getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null, getService: (name: string) => schedulers[name] ?? null } as unknown as IAgentRuntime
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const act = (parameters: JsonObject) => promise(() => workflowAction.handler(runtime, { content: { text: "" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
+  const listed = try act({ action: "list" })
+  const ran = try act({ action: "run", workflowName: "the morning check in workflow" })
+  const unknown = try act({ action: "run", workflowName: "evening wind down" })
+  const badCron = try act({ action: "create", name: "Broken", instruction: "Say hello", cron: "every day at ten" })
+  const created = try act({ action: "create", name: "Daily summary", instruction: "Summarize everything that happened in Slack, Telegram, email and messages today", cron: "0 22 * * *" })
+  const sameName = try act({ action: "create", name: "Daily summary", instruction: "Again", cron: "0 21 * * *" })
+  const after = try act({ action: "list" })
+  const startedPrompt = try act({ action: "run", workflowName: "daily summary" })
+  const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
+  try check(() => assert.deepStrictEqual({
+    listed: [listed.success, scheduledOf(listed), (listed.text ?? "").includes('Morning check-in (scheduled task, has not run yet; on; cron "0 8 * * *" on Asia/Tokyo time')],
+    ran: [ran.success, fired, ran.effectReceipts?.length],
+    unknown: [unknown.success, (unknown.data as { readonly code?: string }).code, (unknown.text ?? "").includes("“Morning check-in”")],
+    badCron: [badCron.success, (badCron.data as { readonly code?: string }).code],
+    created: [created.success, prompts.map(({ displayName, enabled, timezone, timing }) => ({ displayName, enabled, timezone, timing }))],
+    sameName: (sameName.data as { readonly code?: string }).code,
+    after: scheduledOf(after),
+    startedPrompt: [startedPrompt.success, started],
+  }, {
+    listed: [true, [{ name: "Morning check-in", times: ["8:00 AM"] }], true],
+    ran: [true, ["task-1"], 1],
+    unknown: [false, "WORKFLOW_NOT_FOUND", true],
+    badCron: [false, "AUTOMATION_SCHEDULE_INVALID"],
+    created: [true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" } }]],
+    sameName: "WORKFLOW_NAME_TAKEN",
+    after: [{ name: "Daily summary", times: ["10:00 PM"] }, { name: "Morning check-in", times: ["8:00 AM"] }],
+    startedPrompt: [true, ["prompt-1"]],
+  }))
 })
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {

@@ -4,7 +4,7 @@ import { decodeBrowserPage, type BrowserPage, type CheckedOperation, type Device
 import type { DeviceProposalFamily, DeviceTurn, Grounding, NegotiatedDevice, ProposalForm, ProposalText } from "@elizaos/agent-host"
 import { refusalReply, type BrowserRefusal, type RefusalReply } from "../gen/browser__control.effect.vibe"
 import { openBound, opensInNewTab } from "../gen/browser__requestGrounding.effect.vibe"
-import { BROWSER_HISTORY_ACTIONS, BROWSER_RELOAD_WITHHELD_REFUSAL, browserCloseAnswer, browserControlBound, browserControlCapabilityAvailable, browserHistoryHome, browserWithheldReload, browserNavigationAvailable, browserReopenRefused, type BrowserControlOperation, type BrowserControlType, browserDestinationMatches, browserSearchQueryMatches, containsWebAddress, directBrowserDestination, directBrowserSearchQuery, groundBrowserDestination, groundBrowserSearchQuery, reviewableBrowserDestination, spokenBrowserOpen, typedBrowserWords } from "@elizaos/plugin-browser-client"
+import { BROWSER_HISTORY_ACTIONS, BROWSER_RELOAD_WITHHELD_REFUSAL, browserCloseAnswer, browserControlBound, browserControlCapabilityAvailable, browserHistoryHome, besideBrowserOpen, browserWithheldReload, browserNavigationAvailable, browserReopenRefused, type BrowserControlOperation, type BrowserControlType, browserDestinationMatches, browserSearchQueryMatches, containsWebAddress, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, reviewableBrowserDestination, spokenBrowserOpen, typedBrowserWords } from "@elizaos/plugin-browser-client"
 import { browserContext } from "./native-browser.vibe"
 
 type BrowserProposalType = "browser_navigate" | BrowserControlType
@@ -14,8 +14,9 @@ export const BROWSER_PROPOSAL_TYPES: readonly BrowserProposalType[] = [
 ]
 
 const NAVIGATE_GUIDANCE = 'browser_navigate: open an https URL now when owner asks to open/visit a typed address (spoken "dot" -> "."), an exact carried browserPage link url, or a named site\'s known https URL (links & untyped URLs require review). Use this, not open_view browser/VIEWS/browser_tab_new. Never for deferred, hypothetical, questioned, past, reported, or negated mentions; never claim page loaded or content.'
-const NEW_TAB_GUIDANCE = "Open a URL in a new tab with browser_navigate newTab=true, not browser_tab_new."
+const NEW_TAB_GUIDANCE = 'Open a URL in a new tab ("make a new tab and go to example.com") with one browser_navigate newTab=true, never browser_tab_new before it.'
 const SEARCH_GUIDANCE = "browser_search: open a web search in phone Browser now. Copy owner's exact search words in query (runs directly; reworded queries require review). No results or page content return; never claim search results."
+const SITE_SEARCH_GUIDANCE = 'To search one site the owner names ("go to example.com and search for cats", "search example.com for cats"), send one browser_search with site = that address as the owner typed it and query = their words; never browser_navigate plus a search, and never a made-up search URL. The phone opens the site and searches it there.'
 const TABS_GUIDANCE = "Tabs: browser_tab_new opens empty tab only; browser_tab_switch focuses a tab; browser_tab_close closes one or all=true (always reviewed; never narrow multi/all-tab close to current tab). Never claim which tabs are open (no tab list/titles/URLs returned)."
 const TABS_SHOW_GUIDANCE = "browser_tabs_show: show the phone's open tabs list on-device. You receive no tabs, titles, URLs, or count; say you are opening the list."
 const FIND_GUIDANCE = "browser_find: highlight text on the open page (no match count or content returned)."
@@ -63,8 +64,10 @@ const FORMS: readonly ProposalForm[] = [
   form("browser_navigate", { url: address }, ["url"], (device) => !opensInItsOwnTab(device) && opensAddresses(device), [NAVIGATE_GUIDANCE]),
   form("browser_navigate", { url: address, newTab: { type: "boolean", description: "True to open in a new tab." } }, ["url"],
     (device) => opensInItsOwnTab(device) && opensAddresses(device), [NAVIGATE_GUIDANCE, NEW_TAB_GUIDANCE]),
-  form("browser_search", { query: { type: "string", description: "Exact search words owner typed." } }, ["query"],
-    negotiated("browser_search"), [SEARCH_GUIDANCE]),
+  form("browser_search", {
+    query: { type: "string", description: "Exact search words owner typed." },
+    site: { type: "string", description: "Only to search one site the owner named: its address as typed (e.g. example.com)." },
+  }, ["query"], negotiated("browser_search"), [SEARCH_GUIDANCE, SITE_SEARCH_GUIDANCE]),
   form("browser_tab_new", { private: { type: "boolean", description: "True only if owner asked for a private tab." } }, [], negotiated("browser_tab_new")),
   form("browser_tab_switch", { target: { type: "string", description: `${tabWord} (e.g. example.com, bbc).` } }, ["target"], negotiated("browser_tab_switch")),
   form("browser_tab_close", {
@@ -114,7 +117,8 @@ export effect function groundOpen(asked: OpenAsked, url: string): OpenGrounding!
   const exactOpen = browserDestinationMatches({ type: "browser_navigate", url: destination }, directBrowserDestination(asked.ownerText, asked.assistantName) ?? spokenBrowserOpen(asked.ownerText, asked.assistantName)?.href)
   if (browserReopenRefused(page, destination, exactOpen)) return { kind: "Refused", refusal: "ReloadNotRequested" }
   const pageLink = groundBrowserDestination(asked.ownerText, url, asked.assistantName) === undefined
-  const bound = openBound(pageLink, browserDestinationMatches({ type: "browser_navigate", url: destination }, directBrowserDestination(asked.ownerText, asked.assistantName)))
+  const wholeMessage = directBrowserDestination(asked.ownerText, asked.assistantName) ?? besideBrowserOpen(asked.ownerText, asked.assistantName)?.href
+  const bound = openBound(pageLink, browserDestinationMatches({ type: "browser_navigate", url: destination }, wholeMessage))
   return { kind: "Grounded", url: destination, bound }
 }
 
@@ -144,12 +148,19 @@ function controlled(operation: Extract<DeviceOperation, { readonly type: Browser
 effect function ground(proposed: CheckedOperation, turn: DeviceTurn): Grounding!! {
   const operation = proposed.operation
   switch (operation.type) {
-    case "browser_navigate":
+    case "browser_navigate": {
+      const siteSearch = directBrowserSiteSearch(turn.ownerText, turn.assistantName)
+      if (siteSearch !== undefined && browserControlCapabilityAvailable("browser_search", turn.capabilities)) return controlled({ type: "browser_search", query: siteSearch.query, site: siteSearch.href }, turn, true)
       return try opened(turn, operation.url, operation.newTab === true)
+    }
     case "browser_search": {
       const query = groundBrowserSearchQuery(turn.ownerText, operation.query)
       if (query === undefined) return refused("SearchWordsMissing", turn)
-      return controlled({ type: "browser_search", query }, turn, browserSearchQueryMatches(query, directBrowserSearchQuery(turn.ownerText, turn.assistantName)))
+      if (operation.site === undefined) return controlled({ type: "browser_search", query }, turn, browserSearchQueryMatches(query, directBrowserSearchQuery(turn.ownerText, turn.assistantName)))
+      const site = groundBrowserDestination(turn.ownerText, operation.site, turn.assistantName) ?? reviewableBrowserDestination(turn.ownerText, operation.site, turn.assistantName)
+      if (site === undefined) return refused("DestinationNotRequested", turn)
+      const asked = directBrowserSiteSearch(turn.ownerText, turn.assistantName)
+      return controlled({ type: "browser_search", query, site }, turn, browserSearchQueryMatches(query, asked?.query) && browserDestinationMatches({ type: "browser_navigate", url: site }, asked?.href))
     }
     case "browser_tab_close":
       return browserCloseAnswer(operation, turn.capabilities) === "CloseEveryRefused" ? refused("CloseEveryUnavailable", turn) : controlled(operation, turn, false)
@@ -175,7 +186,7 @@ const CONTROLLING = "The requesting phone runs this requested Browser control ri
 function directText(operation: DeviceOperation): ProposalText | undefined {
   switch (operation.type) {
     case "browser_navigate": return { forOwner: `Opening ${URL.parse(operation.url)?.host ?? operation.url}.`, forModel: OPENING }
-    case "browser_search": return { forOwner: `Searching the web for “${operation.query}”.`, forModel: CONTROLLING }
+    case "browser_search": return { forOwner: `Searching ${operation.site === undefined ? "the web" : URL.parse(operation.site)?.host ?? operation.site} for “${operation.query}”.`, forModel: CONTROLLING }
     case "browser_tab_new":
     case "browser_tab_switch":
     case "browser_tabs_show":

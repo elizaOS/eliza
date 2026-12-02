@@ -19,9 +19,13 @@ device sent.
 A voice note can be started or stopped when the device advertised
 `notes.record.v1` alone, which needs no folders and no local Notes record,
 or when it advertised both `notes.organize.v1` and `notes.local-record.v1`
-as before. The canonical list filter needs `notes.list-filter.v1`. Every
-other organize operation needs both `notes.organize.v1` and
-`notes.local-record.v1`; recording alone never offers them.
+as before. The canonical list filter needs `notes.list-filter.v1`. A new
+folder needs `notes.organize.v1` alone: the device keeps the folder list
+whether its notes are its own records or the agent's saved ones, and a
+saved note is moved into a listed folder by the agent's own Notes action.
+Filtering, moving and restoring the device's own notes need both
+`notes.organize.v1` and `notes.local-record.v1`; recording alone never
+offers any of them.
 
 ```quint
 type OrganizeKind = FilterNotes | FilterCanonicalList | MoveNote | CreateFolder | RestoreNote | RecordVoice
@@ -30,6 +34,7 @@ pure def recordingOffered(caps: Advertised): bool = caps.recordCap or (caps.orga
 pure def organizeOffered(kind: OrganizeKind, caps: Advertised): bool =
   if (kind == RecordVoice) recordingOffered(caps)
   else if (kind == FilterCanonicalList) caps.listFilterCap
+  else if (kind == CreateFolder) caps.organizeCap
   else caps.organizeCap and caps.localRecordCap
 pure val recordOnly: Advertised = { recordCap: true, organizeCap: false, localRecordCap: false, listFilterCap: false }
 pure val legacyPair: Advertised = { recordCap: false, organizeCap: true, localRecordCap: true, listFilterCap: false }
@@ -38,8 +43,10 @@ pure def lawRecordCapabilityAloneOffersOnlyRecording(kind: OrganizeKind): bool =
   organizeOffered(kind, recordOnly) iff kind == RecordVoice
 pure def lawLegacyPairStillOffersRecording(caps: Advertised): bool =
   caps.organizeCap and caps.localRecordCap implies organizeOffered(RecordVoice, caps)
-pure def lawOrganizeWithoutLocalRecordOffersNoChange(caps: Advertised): bool =
-  not(caps.localRecordCap) implies not(organizeOffered(MoveNote, caps) or organizeOffered(CreateFolder, caps) or organizeOffered(RestoreNote, caps))
+pure def lawOrganizeWithoutLocalRecordChangesNoDeviceNote(caps: Advertised): bool =
+  not(caps.localRecordCap) implies not(organizeOffered(MoveNote, caps) or organizeOffered(RestoreNote, caps) or organizeOffered(FilterNotes, caps))
+pure def lawAFolderNeedsOnlyTheOrganizeCapability(caps: Advertised): bool =
+  organizeOffered(CreateFolder, caps) iff caps.organizeCap
 ```
 
 ### A proposal is reviewed or run only on the unlocked phone in Home or Notes, and recording only in Notes

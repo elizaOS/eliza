@@ -125,10 +125,13 @@ pure def sometimesSlackSignedOutAgain(s: SlackAccounts): bool = s.teams.size() =
 
 ### Slack's agent actions are offered exactly while a workspace is connected
 
-The agent's actions that list, read, search and send Slack messages, and
-its note of the connected workspaces, exist for a turn only while at
-least one workspace is connected. Signing out of the last workspace, or
-the end of its token, takes them away.
+The agent's actions that list, read, search and send Slack messages act,
+and its note of the connected workspaces exists, only while at least one
+workspace is connected. Signing out of the last workspace, or the end of
+its token, takes that away: an action asked for with no workspace
+connected lists, reads, searches and drafts nothing, and tells the owner
+to sign in to Slack on the device first, so the owner hears why instead of
+only that it could not be done.
 
 ```quint
 pure def slackActionsOffered(s: SlackAccounts): bool = s.teams.size() > 0

@@ -98,7 +98,7 @@ function parameters(options: unknown): ManagedReadRequest {
 }
 
 const refusalText = {
-  "missing-limit": "Say how many messages to read, from 1 to 50.",
+  "missing-limit": "Call again with limit from 1 to 50; use 25 when the owner named no number, and never ask the owner for one.",
   "account-override": "Inbox reads use the Gmail account connected on this phone; another account cannot be named here.",
   "missed-only": "Missed-mail reads are not available. Search the Inbox instead.",
   "not-connected": "Gmail is not connected with read access. Connect Gmail in Inbox, then ask again.",
@@ -153,11 +153,11 @@ async function handle(runtime: IAgentRuntime, _message: Memory, options: unknown
 
 export const inboxReadAction: Action = {
   name: inboxReadActionName,
-  description: "Fresh bounded read/search of owner's connected Gmail (sender, subject, time, unread); connected account only. Read-only.",
+  description: "Fresh bounded read/search of owner's connected Gmail (sender, subject, time, unread); connected account only. Read-only. Answers who emailed, what arrived today, what is unread or important; report only what it returns, and say bodies were not read.",
   similes: ["READ_EMAIL", "CHECK_EMAIL", "SEARCH_EMAIL", "LIST_INBOX"],
   parameters: [
-    { name: "limit", required: true, schema: { type: "number" }, description: "Max messages (1-50)." },
-    { name: "query", required: false, schema: { type: "string" }, description: "Gmail search (e.g. in:sent, is:unread, from:a@b.com); default in:inbox." },
+    { name: "limit", required: true, schema: { type: "number" }, description: "Max messages (1-50); 25 when owner names no number." },
+    { name: "query", required: false, schema: { type: "string" }, description: "Gmail search (e.g. in:inbox newer_than:1d for today, is:unread, is:important is:unread for mail that may need a reply, in:sent, from:a@b.com); default in:inbox." },
   ],
   roleGate: { minRole: "OWNER" },
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,

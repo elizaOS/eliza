@@ -47,7 +47,7 @@ effect function workspaceOf(accounts: SlackUserAccounts, parameters: Given): Sla
   const all = try accounts.list()
   const named = textOf(parameters.workspace).toLowerCase()
   const chosen = named === "" ? all : all.filter((account) => account.teamName.toLowerCase() === named || account.teamId.toLowerCase() === named)
-  if (all.length === 0) throw new SlackAsked({ text: "No Slack account is connected. Sign in to Slack on the device first.", reason: "not-connected" })
+  if (all.length === 0) throw new SlackAsked({ text: "No Slack account is connected on this device. Open Slack on the device and sign in there first, then ask again.", reason: "not-connected" })
   const [one, ...others] = chosen
   if (one === undefined) throw new SlackAsked({ text: `No connected Slack workspace is named "${textOf(parameters.workspace)}". Connected: ${all.map((account) => account.teamName).join(", ")}.`, reason: "unknown-workspace" })
   if (others.length > 0) throw new SlackAsked({ text: `Say which Slack workspace: ${all.map((account) => account.teamName).join(", ")}.`, reason: "several-workspaces" })
@@ -86,9 +86,14 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
   throw new SlackAsked({ text: "Say which Slack channel or person.", reason: "no-destination" })
 }
 
+function timeOf(ts: string): string {
+  const micros = slackTsMicros(ts)
+  return micros > 0 ? new Date(Math.floor(micros / 1000)).toISOString() : ""
+}
+
 function line(message: SlackMessageView): string {
   const thread = message.replyCount > 0 ? ` [thread ${message.ts}, ${message.replyCount} replies]` : ""
-  return `${message.userName}: ${redactSensitiveLogText(message.text)} (ts ${message.ts})${thread}`
+  return `${message.userName}: ${redactSensitiveLogText(message.text)} (ts ${message.ts}, sent ${timeOf(message.ts)})${thread}`
 }
 
 function settle<A>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), shown: (value: A) => ActionResult): Promise<ActionResult> {
@@ -107,7 +112,6 @@ function settle<A>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), shown: 
   }))
 }
 
-const connected = (accounts: SlackUserAccounts) => async () => (await runPromise(accounts.list())).length > 0
 const owned = { roleGate: { minRole: "OWNER" as const }, disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE }
 
 const workspaceParameter = { name: "workspace", required: false, schema: { type: "string" as const }, description: "Workspace name when several are connected." }
@@ -123,10 +127,10 @@ function slackAction<A>(shape: Pick<Action, "name" | "description" | "similes" |
 
 export function slackActions(ports: SlackAgentPorts): Action[] {
   const { accounts, workspaces, drafts } = ports
-  const validate = connected(accounts)
+  const validate = async () => true
   const list = slackAction({
     name: slackListActionName,
-    description: "List the owner's Slack conversations in a connected workspace, newest activity first, with unread and mention counts. Read-only.",
+    description: "List the owner's Slack conversations in a connected workspace, newest activity first, with unread and mention counts and the time of each one's newest message: what is unread, and where someone wrote today. Read-only.",
     similes: ["SLACK_UNREAD", "CHECK_SLACK", "LIST_SLACK_CHANNELS"],
     parameters: [
       limitParameter("conversations"),
@@ -140,12 +144,16 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       const chosen: Section = section._tag === "Some" ? section.value : "unread"
       Effect.timeoutOption(workspaces.countSome(account.accountId, 20), "5 seconds") catch () => undefined
       const page = try workspaces.conversations(account.accountId, chosen, "")
-      return { account, conversations: page.conversations.slice(0, limit) }
-    }, ({ account, conversations }) => ({
+      const uncounted = chosen === "all" || chosen === "channels" || chosen === "direct" ? 0 : (try workspaces.conversations(account.accountId, "all", "")).conversations.filter((conversation) => !conversation.counted).length
+      return { account, conversations: page.conversations.slice(0, limit), uncounted }
+    }, ({ account, conversations, uncounted }) => ({
       success: true,
-      text: conversations.length === 0 ? `Nothing in ${account.teamName} for that.` : [`${account.teamName}:`, ...conversations.map((conversation) =>
-        `${conversation.kind === "channel" || conversation.kind === "private" ? "#" : ""}${conversation.title}${conversation.counted ? ` — ${conversation.unread}${conversation.unreadAtLeast ? "+" : ""} unread, ${conversation.mentions} mentions` : " — not counted yet"} [${conversation.id}]`)].join("\n"),
-      data: { workspace: account.teamName, conversations: conversations.map((conversation) => ({ ...conversation })) },
+      text: [
+        ...(conversations.length === 0 ? [`Nothing in ${account.teamName} for that.`] : [`${account.teamName}:`, ...conversations.map((conversation) =>
+          `${conversation.kind === "channel" || conversation.kind === "private" ? "#" : ""}${conversation.title}${conversation.counted ? ` — ${conversation.unread}${conversation.unreadAtLeast ? "+" : ""} unread, ${conversation.mentions} mentions` : " — not counted yet"}${conversation.latestTs === "" ? "" : `, newest message ${timeOf(conversation.latestTs)}`} [${conversation.id}]`)]),
+        ...(uncounted === 0 ? [] : [`${uncounted} conversations in ${account.teamName} are not counted yet, so this may be missing some: say so, and that asking again shortly shows the rest.`]),
+      ].join("\n"),
+      data: { workspace: account.teamName, uncounted, conversations: conversations.map((conversation) => ({ ...conversation })) },
     }))
   const read = slackAction({
     name: slackReadActionName,
@@ -176,7 +184,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
     description: `Search the owner's Slack messages in a connected workspace with Slack's search syntax. Read-only. ${untrusted}`,
     similes: ["FIND_IN_SLACK", "SLACK_FIND"],
     parameters: [
-      { name: "query", required: true, schema: { type: "string" }, description: "Slack search, e.g. 'budget in:#finance from:@ana'." },
+      { name: "query", required: true, schema: { type: "string" }, description: "Slack search, e.g. 'budget in:#finance from:@ana'; from:me is what the owner wrote, to:me what was sent to the owner, on:today or after:2026-01-31 bounds the day." },
       limitParameter("matches"),
       workspaceParameter,
     ],
@@ -189,7 +197,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       return { account, matches: found.matches.slice(0, limit), total: found.total }
     }, ({ account, matches, total }) => ({
       success: true,
-      text: matches.length === 0 ? "No Slack messages match." : [untrusted, `${total} matches in ${account.teamName}:`, ...matches.map((match) => `#${match.channelName} ${match.userName}: ${redactSensitiveLogText(match.text)} (ts ${match.ts})`)].join("\n"),
+      text: matches.length === 0 ? "No Slack messages match." : [untrusted, `${total} matches in ${account.teamName}:`, ...matches.map((match) => `#${match.channelName} ${match.userName}: ${redactSensitiveLogText(match.text)} (ts ${match.ts}, sent ${timeOf(match.ts)})`)].join("\n"),
       data: { workspace: account.teamName, matches: matches.map((match) => ({ ...match, text: redactSensitiveLogText(match.text) })) },
     }))
   const send = slackAction({
@@ -213,7 +221,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       return draft
     }, (draft) => ({
       success: true,
-      text: `Ready for your review, not sent: ${draft.teamName} ${draft.destination}${draft.threadTs === undefined ? "" : " (thread)"}: "${draft.text}". It is posted only when you approve it.`,
+      text: `Ready for your review, not sent: ${draft.teamName} ${draft.destination}${draft.threadTs === undefined ? "" : " (thread)"}: "${draft.text}". It is posted only when you approve it. The review is in the owner's Slack view: where a view can be shown, show Slack now, so the owner sees it.`,
       values: { mode: "slack-review", slackDraft: { ...draft } },
       data: { actionName: slackSendActionName, draftId: draft.id, revision: draft.revision },
     }))
