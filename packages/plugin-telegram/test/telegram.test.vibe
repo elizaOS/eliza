@@ -190,7 +190,10 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const fake = fakeTelegram()
     const agent = await startAgent(dir, fake)
     const phone = agent.phone
-    const photo = new Uint8Array([0xff, 0xd8, 0xff, 0xff, 0xd9])
+    const encodedPhoto = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAWEAADAAAAAAAAAAAAAAAAAAAAFWL/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/EABURAQEAAAAAAAAAAAAAAAAAAAAT/9oADAMBAAIRAxEAPwClTSE0lymkJpKK4Sb/2Q=="
+    const decodedPhoto = Base64.decode(encodedPhoto)
+    if (Result.isFailure(decodedPhoto)) throw new Error("Invalid Telegram photo fixture")
+    const photo = decodedPhoto.success
     fake.setPhoto("user:1001", 901, photo)
     fake.setPhoto("user:2001", 902, photo)
     fake.setPhoto("chat:3001", 903, photo)
@@ -210,7 +213,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([agent.connectors.get("1001:personal")?.capabilities, agent.connectors.get("1001:personal")?.sendHandler], [["read_messages", "search_messages"], undefined])
     assert.deepStrictEqual(await agent.offered(), [true, true, true, true])
 
-    const jpeg = { mime: "image/jpeg", base64: "/9j//9k=" } as const
+    const jpeg = { mime: "image/jpeg", base64: encodedPhoto } as const
     assert.deepStrictEqual([signed.user?.photoVersion, await run(phone.chatPhoto("user:1001", "901"))], ["901", jpeg])
     const allChats = await run(phone.chats({}))
     assert.deepStrictEqual(allChats.chats.filter((chat) => chat.photoVersion !== undefined).map((chat) => [chat.chat, chat.photoVersion]).sort(), [
@@ -224,7 +227,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([newPhotoPage.chats.find((chat) => chat.chat === "user:2001")?.photoVersion, await run(phone.chatPhoto("user:2001", "902")), await run(phone.chatPhoto("user:2001", "905"))], ["905", undefined, jpeg])
     const oversized = new Uint8Array(65_537)
     oversized.set(photo)
-    oversized.set(photo.subarray(3), oversized.length - 2)
+    oversized.set(photo.subarray(-2), oversized.length - 2)
     fake.setPhoto("chat:3001", 906, oversized)
     fake.setPhoto("channel:4001", 907, new Uint8Array([1, 2, 3, 4, 5]))
     await run(phone.chats({}))
