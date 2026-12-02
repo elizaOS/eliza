@@ -311,8 +311,8 @@ pure def lawALiveKeyOnAMailRouteIsToldItIsNotAllowed(window: R::Window, lookup: 
 
 ### Inference reads one cached decision and refreshes it outside the request
 
-Chat, models, speech and Clef share the account decision for a credential
-and deployment. One cache operation admits against the applicable ingress,
+Chat, models, speech, Clef and map tiles share the account decision for a
+credential and deployment. One cache operation admits against the applicable ingress,
 credential and organization rates and reads that decision. A cached
 decision carries complimentary approval only for the verified account that
 owns the direct grant. That approval skips the organization plan counter

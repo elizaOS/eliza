@@ -471,7 +471,7 @@ module cachedJourney {
       }
       const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
       if (readOnly) {
-        const calls = () => llm.bodies.length + speech.synthesized.length + speech.transcribed.length + clefModels.length
+        const calls = () => llm.bodies.length + speech.synthesized.length + speech.transcribed.length + clefModels.length + maps.count("tile")
         const withBlockedWrites = async (expectedReads: number, expectedCalls: number, run: () => Promise<void>) => {
           await drain()
           const gate = Promise.withResolvers<void>()
@@ -553,9 +553,17 @@ module cachedJourney {
           assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
           assert.match(await decision.text(), /"kind":"mode"/)
         })
+        await withBlockedWrites(1, 1, async () => {
+          const tile = await call("maps/tiles/3/4/2", { headers: bearer })
+          const phases = (tile.headers.get("server-timing") ?? "").replace(/;dur=\d+/g, "")
+          assert.deepEqual([tile.status, tile.headers.get("cache-control"), phases], [200, "no-store", "maps_auth, maps_admission, maps_provider"])
+          assert.ok((await tile.arrayBuffer()).byteLength > 0)
+        })
         await worker.scheduled({ scheduledTime: Date.now() }, env)
         const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
-        assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"speech", calls:5}])
+        assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:5}])
+        const tiles = await database.db.query("SELECT quote::integer, charged::integer, outcome FROM usage_records WHERE service = 'maps'")
+        assert.deepEqual(tiles.rows, [{ quote: 600, charged: 600, outcome: "known" }])
         const repeats = await database.db.query<{charged: number; sponsored: number}>(
           "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service='speech' AND sponsored_cost IS NOT NULL"
         )
@@ -1481,6 +1489,16 @@ module cachedJourney {
         [[...batchReceipts.keys()].map((key) => key.slice((ledger.prefix + "usage:call:").length))])
       assert.equal(batchUsage.rows.filter((row) => row.charged === 0 && Number(row.sponsored_cost) > 0).length, 1)
       assert.equal(batchUsage.rows.filter((row) => Number(row.charged) > 0).length, 2)
+      await durableRuntime.lookup(credential, true)
+      await drain()
+      const tilesBefore = maps.count("tile")
+      const tile = await call("maps/tiles/3/4/2", { headers: bearer })
+      assert.deepEqual([tile.status, tile.headers.get("cache-control"), maps.count("tile") - tilesBefore], [200, "no-store", 1], await tile.clone().text())
+      assert.ok((await tile.arrayBuffer()).byteLength > 0)
+      await drain()
+      await worker.scheduled({ scheduledTime: Date.now() }, env)
+      const tileUsage = await database.db.query("SELECT quote::integer, charged::integer, outcome FROM usage_records WHERE service = 'maps' AND quote = 600")
+      assert.deepEqual(tileUsage.rows, [{ quote: 600, charged: 600, outcome: "known" }])
     } finally {
       await drain()
       await resources.disposeAsync()
@@ -1489,8 +1507,8 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model")', () => tryPromise(() => useCachedServices("durable")), 300_000)
+it.live('Chat, speech and map tiles use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/maps.md, "On a Worker with the deployment\'s cache, a tile is admitted on one cached decision and settled after its answer"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model")', () => tryPromise(() => useCachedServices("durable")), 300_000)
 
-it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices("readOnly")), 180_000)
+it.live('Chat, batch speech and a map tile deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/services/maps.md, "On a Worker with the deployment\'s cache, a tile is admitted on one cached decision and settled after its answer"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices("readOnly")), 180_000)
 
 it.live('Realtime sends with a lost Redis reply leave no customer debit (spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices("speechRecovery")), 100_000)

@@ -112,8 +112,10 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   let synthesis: PreparedSynthesis | undefined
   let replay: string | undefined
   if (compute !== undefined && route.auth !== "Public") {
-    const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
-    const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && inferenceCredential(authorization) !== undefined
+    const credential = inferenceCredential(authorization)
+    const ingress = route.ingressPerMinute !== undefined ? { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
+      : route.credentialPerMinute !== undefined && credential !== undefined ? { subject: `${route.path} ${credential.digest}`, limit: route.credentialPerMinute } : undefined
+    const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && credential !== undefined
       ? try exit(provideService(prepareSynthesis({ request }), HttpServerRequest.MaxBodySize, ByteSize.bytes(limit))) : undefined
     if (preparation && Exit.isSuccess(preparation)) synthesis = preparation.value
     const receipt: InferenceRate["replay"] = !compute.readOnly ? undefined : synthesis ? { service: "speech", requestId: synthesis.requestId }

@@ -1,13 +1,13 @@
 // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
 import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
-import { inferenceFundingEnd, accountServiceLane, laneOf, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { inferenceFundingEnd, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { creditAvailable, readFunds } from "../billing/funds.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { isPaid, planRpm, type RateClass } from "../billing/plans.vibe"
-import { hasAccountCompute, readLatestPeriod, readPolicy, type Policy } from "../billing/policy.vibe"
+import { hasAccountCompute, mapsFundingOf, readLatestPeriod, readPolicy, type Policy } from "../billing/policy.vibe"
 import { Refused, refused, type Refusal } from "../http/refusal.vibe"
 import { authenticateCredential, deviceKeyPerMinute, inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
 import { minute, windowEndOf } from "../shared/rate-limit.vibe"
@@ -29,6 +29,7 @@ const clef = Schema.Union([Schema.Struct({ tag: Schema.Literals(["BaseDecisionFu
 const grantSchema = Schema.Struct({
   caller, prices: Schema.Array(price), planKey: Schema.Literals(["Free", "PlusMonthly", "ProMonthly"]),
   inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]), complimentaryCompute: Schema.optionalKey(Schema.Boolean),
+  maps: Schema.optionalKey(Schema.Literals(["SponsoredMaps", "AllowanceThenCredits", "CreditsOnly"])),
   expiresAt: nonnegative,
   allowanceAvailable: Schema.optionalKey(nonnegative), creditAvailable: Schema.optionalKey(nonnegative), speechUsedToday: Schema.optionalKey(nonnegative),
   fundingLeaseId: Schema.optionalKey(Schema.NonEmptyString),
@@ -100,6 +101,7 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential, re
     return {
       caller: signed, prices: try readPriceRows(tx), planKey: policy.planKey,
       inference: accountServiceLane(policy, "MeteredInference", complimentary), speech: accountServiceLane(policy, "MeteredSpeech", complimentary),
+      maps: mapsFundingLane({ tag: "PolicyOf", policy }, mapsFundingOf(deployment.settings.maps)),
       ...(complimentary ? { complimentaryCompute: true } : {}),
       ...balances,
       deviceClientId: toText(counters?.client) || null, clefFunding: decisionFundingOf(subscribedRpm, toInt(counters?.added)), speechUsageDay: day,

@@ -24,13 +24,19 @@ operation but tiles) with `limitOf` in one store transaction, the body,
 `providerQuote`, the hold (`M::admission`, then `courseOf`), `mayDispatch`,
 `M::markDispatched`, the provider, and one `settlementOf`. For a tile, the
 provider's tile session is started as soon as the tile address is read,
-beside the hold rather than after it. Wire shapes and string formats are the
+beside the hold rather than after it. A Worker with the deployment's cache
+serves a tile as it serves inference instead, reading no database while the
+tile runs: one cache operation authenticates the credential, counts its
+limits and reads its cached decision, then `cachedTileAdmitted`, the
+provider, and one `settlementOf` on the tile's cache receipt, which the
+database records outside the request. Wire shapes and string formats are the
 Effect Schemas of `src/services/maps.schema.ts`. Every maps answer is sent
 `Cache-Control: no-store`. A metered answer also reports in `Server-Timing`
 how long the request spent in each phase, by name and duration only:
-`maps_auth` (request authentication), `maps_admission` (the limits and the
-hold, through `M::markDispatched`) and, for a dispatched request,
-`maps_provider`.
+`maps_auth` (request authentication, with the cache operation for a cached
+tile), `maps_admission` (the limits and the hold, through
+`M::markDispatched`, or a cached tile's admission and receipt) and, for a
+dispatched request, `maps_provider`.
 
 ## Story: Answer a maps request once and pay for it once
 
@@ -77,26 +83,32 @@ pure def supportsMode(provider: MapsProvider, mode: TravelMode): bool = serves(p
 pure def lawMapsOffServesOnlyCapabilities(op: MapsOperation): bool = serves(NoMaps, op) iff op == Capabilities
 ```
 
-### Every operation except capabilities and viewport needs an idempotency key and runs over one hold of the calling credential
+### Every metered operation runs over one hold of its own, and every one but a tile needs an idempotency key
 
 Capabilities and viewport (the copyright text of the visible tiles) cost the
 provider nothing: they hold nothing, are charged nothing, and a key sent with
-them is ignored. Any other operation without a well-formed `Idempotency-Key`
-is refused `400 invalid_request`. The hold's caller is the calling credential
-(a device key or a session), so two credentials of one organization never
+them is ignored. A tile is metered but keyed by the cloud: its hold is named
+by a fresh request id the cloud draws for it, so no two tiles share a hold
+and none is ever a repeat, and a key sent with a tile is ignored. Any other
+operation without a well-formed `Idempotency-Key` is refused
+`400 invalid_request`. That hold's caller is the calling credential (a
+device key or a session), so two credentials of one organization never
 share a maps hold.
 
 ```quint
 type MapsEntry = EnterUnmetered | EnterMetered | RefuseEntry({ code: RefusalCode })
-pure def idempotencyRequired(op: MapsOperation): bool = op != Capabilities and op != Viewport
+pure def metered(op: MapsOperation): bool = op != Capabilities and op != Viewport
+pure def idempotencyRequired(op: MapsOperation): bool = metered(op) and op != Tile
 pure def entryOf(provider: MapsProvider, op: MapsOperation, hasKey: bool): MapsEntry =
   if (not(serves(provider, op))) RefuseEntry({ code: CapabilityUnavailable })
-  else if (not(idempotencyRequired(op))) EnterUnmetered
-  else if (hasKey) EnterMetered
+  else if (not(metered(op))) EnterUnmetered
+  else if (hasKey or not(idempotencyRequired(op))) EnterMetered
   else RefuseEntry({ code: InvalidRequest })
 pure def mapsHoldKey(caller: str, requestId: IdempotencyKey): HoldKey = { service: MeteredMaps, caller: caller, requestId: requestId, part: WholeRequest }
 pure def lawCredentialsNeverShareAHold(caller: str, other: str, requestId: IdempotencyKey): bool =
   mapsHoldKey(caller, requestId) == mapsHoldKey(other, requestId) implies caller == other
+pure def lawATileIsMeteredWithOrWithoutAKey(provider: MapsProvider, hasKey: bool): bool =
+  serves(provider, Tile) implies entryOf(provider, Tile, hasKey) == EnterMetered
 ```
 
 ### A credential makes at most 300 tile requests and 60 other maps requests a minute
@@ -108,7 +120,10 @@ other operations nor the plan's standard request limit of
 and are standard requests. A device key's requests, tiles included, first
 pass the per-key ingress limit of [request auth](../identity/requestAuth.md).
 A request over a limit is refused `429 rate_limited` by
-[the rate limiter](../shared/rateLimit.md).
+[the rate limiter](../shared/rateLimit.md). A Worker with the deployment's
+cache counts a tile against the tile limit in the cache operation that
+reads its decision, beside the device key's limit, and never in the
+database.
 
 ```quint
 pure val operationsLimit: R::RateLimit = R::perMinute("maps-operations", 60)
@@ -148,8 +163,8 @@ pure def quoteOf(op: MapsOperation, preferPlace: bool, mode: TravelMode, traffic
   else 0
 pure def providerQuote(provider: MapsProvider, op: MapsOperation, preferPlace: bool, mode: TravelMode): Micros =
   if (provider == GoogleMaps) quoteOf(op, preferPlace and offerOf(provider).placeLookup, mode, offerOf(provider).liveTraffic) else 0
-pure def lawPricedExactlyWhenKeyed(op: MapsOperation, preferPlace: bool, mode: TravelMode, traffic: bool): bool =
-  quoteOf(op, preferPlace, mode, traffic) > 0 iff idempotencyRequired(op)
+pure def lawPricedExactlyWhenMetered(op: MapsOperation, preferPlace: bool, mode: TravelMode, traffic: bool): bool =
+  quoteOf(op, preferPlace, mode, traffic) > 0 iff metered(op)
 pure def lawNoProviderQuotesAboveTheTable(provider: MapsProvider, op: MapsOperation, preferPlace: bool, mode: TravelMode): bool =
   providerQuote(provider, op, preferPlace, mode) >= 0 and providerQuote(provider, op, preferPlace, mode) <= quoteOf(op, preferPlace, mode, true)
 ```
@@ -160,13 +175,65 @@ Just before `M::markDispatched` the shell checks again that the credential
 is live, the account is active and the funding lane is the one the hold was
 reserved under. A lost credential or account answers what `requestAuth`
 answers now, a changed lane answers `409 billing_state_conflict`, and either
-way the hold is released. Each provider call ends after 10 seconds, and a
-body over 2 MiB ends it as `503 provider_unavailable`.
+way the hold is released. A tile on a Worker with the deployment's cache
+has no store standing to check: the cached decision that admitted it is its
+standing, checked again at the provider boundary (below). Each provider
+call ends after 10 seconds, and a body over 2 MiB ends it as
+`503 provider_unavailable`.
 
 ```quint
 pure val upstreamTimeout: Millis = 10 * millisPerSecond
 pure val upstreamBodyCap: int = 2 * 1024 * 1024
 pure def mayDispatch(credentialLive: bool, accountActive: bool, laneUnchanged: bool): bool = credentialLive and accountActive and laneUnchanged
+```
+
+### On a Worker with the deployment's cache, a tile is admitted on one cached decision and settled after its answer
+
+A Worker with the deployment's cache serves tiles beside inference. The one
+cache operation of
+[request auth](../identity/requestAuth.md#inference-reads-one-cached-decision-and-refreshes-it-outside-the-request)
+counts the tile against the device key's and the tile limits and reads the
+credential's cached decision, which names the account's Maps lane
+(`mapsFundingLane` of [entitlements](../billing/entitlements.md)). A
+decision that does not name one yet asks for a retry while it is
+refreshed. The tile is admitted only while that decision authorizes a call
+and its lane funds the tile's quote from what the cache offers: the
+allowance and credits the decision observed on a read-only Worker, the
+organization's open funding lease on a Worker with durable reservations.
+Sponsored Maps needs only the decision. The decision is checked again at
+the provider boundary, and a tile whose decision no longer authorizes a
+call is refused what the decision answers and charged nothing. The provider's
+answer is settled once on the tile's cache receipt by `settlementOf`: a
+read-only Worker writes that receipt after the answer is sent, a durable
+one closes the receipt it reserved as soon as the provider answers, and
+the database records it outside the request.
+
+A read-only Worker admits tiles against one observation of the account's
+funds until the next, and an observation authorizes calls for under 60
+seconds, so across at most two minute windows. What one credential's tiles
+can spend beyond that observation is therefore at most
+`cachedTileOverspendCap`, twice the tile limit at the tile price (0.36 USD),
+besides tiles already in flight together when the limit is reached. A
+charge the account cannot pay is recorded uncollected.
+
+```quint
+import requestAuth as RA from "../identity/requestAuth"
+pure def cachedTileAdmitted(checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  RA::cachedProviderStartAllowed(checkedAt, expiresAt, now) and M::fundable(lane, quote, allowanceAvailable, creditAvailable)
+pure val tilesPerObservation: int = 2 * tilesLimit.limit
+pure val cachedTileOverspendCap: Micros = tilesPerObservation * tilePrice
+pure val admittedValues = Set(0, 1, 600, 601)
+pure def lawNoCachedTilePastItsDecision(checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  cachedTileAdmitted(checkedAt, expiresAt, now, lane, quote, allowanceAvailable, creditAvailable) implies
+    (checkedAt <= now and now - checkedAt < RA::cacheMaxAgeMs and now < expiresAt)
+pure def lawASponsoredTileNeedsOnlyItsDecision(checkedAt: Millis, expiresAt: Millis, now: Millis, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  M::validAmounts(quote, allowanceAvailable, creditAvailable) implies
+    (cachedTileAdmitted(checkedAt, expiresAt, now, M::SponsoredMaps, quote, allowanceAvailable, creditAvailable) iff RA::cachedProviderStartAllowed(checkedAt, expiresAt, now))
+pure def lawAnAccountFundedTileIsCoveredByWhatTheCacheOffers(checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  (cachedTileAdmitted(checkedAt, expiresAt, now, lane, quote, allowanceAvailable, creditAvailable) and not(M::deploymentFunded(lane))) implies
+    (lane != M::Refused and M::laneOffers(lane, allowanceAvailable, creditAvailable) >= quote)
+pure def lawCachedTileOverspendIsBounded(admitted: int): bool =
+  (admitted >= 0 and admitted <= tilesPerObservation) implies admitted * tilePrice <= cachedTileOverspendCap
 ```
 
 ### A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing
@@ -322,8 +389,9 @@ refusal. That copy is the only provider content the cloud holds, it is
 readable only under the same credential and key, and it is deleted 15
 minutes after it was kept. Nothing is kept for a tile or for a lost reply.
 A replay with nothing kept (the first request still runs, its reply was
-lost, the copy was deleted, or it is a tile) is refused
-`409 idempotency_conflict`. A device sends a fresh key for each attempt.
+lost, or the copy was deleted) is refused `409 idempotency_conflict`. A
+tile has no key of the caller's, so it is never a replay. A device sends a
+fresh key for each attempt.
 
 ```quint
 type MapsCourse = RunFresh | RepeatKept | RefuseRepeat
@@ -387,12 +455,13 @@ pure def lawLookupCallsEachAtMostOnceWithinItsQuote(prefer: bool, cancelled: boo
 }
 ```
 
-### A tile is never stored, and none is sent without a freshly admitted hold
+### A tile is never stored, and none is sent except as the provider's answer to a freshly admitted request
 
 The provider's tiles may not be kept. The cloud keeps no tile for any
-outcome, so a repeated tile key has nothing to repeat and is refused, and a
-tile leaves the cloud only as the provider's answer to a request whose hold
-was admitted for it.
+outcome and has none to repeat: a tile is never a replay, and it leaves the
+cloud only as the provider's answer to the request admitted for it, over
+its hold or, on a Worker with the deployment's cache, over its cached
+admission.
 
 ```quint
 pure def tileStored(reply: MapsOutcome): bool = keepsAnswer(Tile, reply)
@@ -402,7 +471,7 @@ pure def answerSent(op: MapsOperation, replayed: bool, sameRequest: bool, earlie
 }
 pure val earlierValues = replyValues
 pure def lawTileIsNeverStored(reply: MapsOutcome): bool = not(tileStored(reply))
-pure def lawNoTileWithoutAnAdmittedHold(replayed: bool, sameRequest: bool, earlier: MapsOutcome, reply: MapsOutcome): bool =
+pure def lawATileIsOnlyAFreshAnswer(replayed: bool, sameRequest: bool, earlier: MapsOutcome, reply: MapsOutcome): bool =
   answerSent(Tile, replayed, sameRequest, earlier, reply) implies (not(replayed) and reply == MapsAnswered)
 ```
 

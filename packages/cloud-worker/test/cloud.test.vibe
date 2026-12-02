@@ -2340,6 +2340,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     const tileOneBytes = new Uint8Array(try promise(() => tileOne.arrayBuffer()))
     const tileAgain = try tile("tile-2")
     const tileRepeated = try tile("tile-1")
+    const tileUnkeyed = try cloud.call("/api/v1/maps/tiles/3/4/2", { headers: caller.headers })
     const tilesFetched = maps.count("tile")
 
     const nearbyFound = try post("reverse", "rev-1", { coordinate: berlin, preferPlace: true })
@@ -2392,7 +2393,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         conflicting: [conflicting.status, errorOf(conflicting)],
         unkeyed: [unkeyed.status, errorOf(unkeyed)],
         noRoute: [noRoute.status, errorOf(noRoute)],
-        tiles: [tileOne.status, tileOne.headers.get("cache-control"), tileOne.headers.get("content-type"), tileOneBytes, tileAgain.status, tileAgain.headers["cache-control"], tileRepeated.status, errorOf(tileRepeated), tilesFetched],
+        tiles: [tileOne.status, tileOne.headers.get("cache-control"), tileOne.headers.get("content-type"), tileOneBytes, tileAgain.status, tileAgain.headers["cache-control"], tileRepeated.status, tileUnkeyed.status, tilesFetched],
         reverse: [nearbyFound.status, lookupsWithPlace, nearbyEmpty.status, (nearbyEmpty.body as { readonly place: unknown }).place !== null, lookupsWithoutPlace],
         timing: [tileOne.headers.get("server-timing"), repeated.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
         broke: [broke.status, errorOf(broke), callsAfterBroke - callsBeforeBroke],
@@ -2408,15 +2409,17 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         conflicting: [409, "idempotency_conflict"],
         unkeyed: [400, "invalid_request"],
         noRoute: [422, "no_route"],
-        tiles: [200, "no-store", "image/png", tilePng, 200, "no-store", 409, "idempotency_conflict", 2],
+        tiles: [200, "no-store", "image/png", tilePng, 200, "no-store", 200, 200, 4],
         reverse: [200, [1, 2], 200, true, [2, 3]],
         timing: [["maps_auth", "maps_admission", "maps_provider"], ["maps_auth", "maps_admission"]],
         broke: [402, "insufficient_credits", 0],
-        rollback: [503, 0, 7, 200, 1, 8, 95_200],
+        rollback: [503, 0, 9, 200, 1, 10, 96_400],
         usage: [
           ["geocode", "lost", true, 5_000, 5_000, "unknown"],
           ["geocode", "answered", false, 5_000, 5_000, "known"],
           ["routes", "refused", false, 10_000, 10_000, "known"],
+          ["tile", "answered", true, 600, 600, "known"],
+          ["tile", "answered", true, 600, 600, "known"],
           ["tile", "answered", true, 600, 600, "known"],
           ["tile", "answered", true, 600, 600, "known"],
           ["reverse", "answered", false, 37_000, 32_000, "known"],
