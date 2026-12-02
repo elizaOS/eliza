@@ -401,6 +401,7 @@ export effect function pageInFront(onBrowser: boolean, allowed: boolean): (PageI
   const now = try Clock.currentTimeMillis
   const page = typeof reply === "object" && reply !== null ? Option.getOrUndefined(readPage({ ...reply, tabId: selection.id, revision: selection.revision, capturedAt: Math.trunc(now) })) : undefined
   const found: Found = Option.isNone(read) ? "Late" : foundOf(page)
-  if (page === undefined || handed(onBrowser, allowed, front, found) === "NoPage") return undefined
+  if (page === undefined || page.url !== binding.url || handed(onBrowser, allowed, front, found) === "NoPage") return undefined
+  if (!host.session.current(binding, host.presented())) return undefined
   return { selection, page }
 }

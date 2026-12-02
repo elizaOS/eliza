@@ -13,7 +13,7 @@ import { ownerClockAt } from "./timezone.vibe"
 
 export const checkinKind = "personal-assistant.checkin"
 
-import { civilDate, hhmm, longDate, minuteOf } from "./time.vibe"
+import { civilDate, dayStart, hhmm, longDate, minuteOf, nextDate } from "./time.vibe"
 
 const recentWindow = 86_400_000
 const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
@@ -47,11 +47,25 @@ function clockOf(at: string | number | undefined, now: number): ChangeClock {
   return now - instant <= recentWindow ? "ClockRecent" : "ClockOld"
 }
 
-function eventClocks(event: CalendarEventFacts, now: number, zone: string): EventClocks {
+interface CheckinDay {
+  readonly date: string
+  readonly zone: string
+  readonly start: number | undefined
+  readonly end: number | undefined
+}
+
+function happensToday(event: CalendarEventFacts, day: CheckinDay): boolean {
+  if (event.allDay !== undefined) return event.allDay.first <= day.date && day.date < event.allDay.until
+  if (day.start === undefined || day.end === undefined) return civilDate(event.startAt, day.zone) === day.date
+  const eventEnd = event.endAt ?? event.startAt
+  return eventEnd === event.startAt ? event.startAt >= day.start && event.startAt < day.end : event.startAt < day.end && eventEnd > day.start
+}
+
+function eventClocks(event: CalendarEventFacts, now: number, day: CheckinDay): EventClocks {
   return {
     synced: event.synced, malformed: !event.metadataValid,
     editedClock: clockOf(event.providerEditedAt, now), createdClock: clockOf(event.providerCreatedAt, now),
-    copyClock: clockOf(event.copyUpdatedAt, now), today: civilDate(event.startAt, zone) === civilDate(now, zone),
+    copyClock: clockOf(event.copyUpdatedAt, now), today: happensToday(event, day),
   }
 }
 
@@ -59,8 +73,13 @@ export effect function collectFacts(at: number, zone: string) {
   const todos = (try currentTodos()).todos
   const goals = try listGoals()
   const reminders = try liveReminders()
-  const events = (try Calendar).events({ startAt: at - recentWindow, endAt: at + 86_400_000 }) catch () => undefined
-  const projected = (events ?? []).map((event) => ({ event, change: projectChange(eventClocks(event, at, zone)) }))
+  const date = civilDate(at, zone)
+  const tomorrow = nextDate(date, 1)
+  const today = { date, zone, start: dayStart(date, zone), end: dayStart(tomorrow, zone) }
+  const events = (try Calendar).events({ startAt: at - recentWindow, endAt: at + recentWindow,
+    civilDays: { first: date, until: tomorrow, includeInstantOverlap: true },
+  }) catch () => undefined
+  const projected = (events ?? []).map((event) => ({ event, change: projectChange(eventClocks(event, at, today)) }))
   const kept = projected.filter(({ change }) => change.included)
   const partial = events === undefined || projected.some(({ change }) => change.partial)
   const facts = [

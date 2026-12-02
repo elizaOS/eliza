@@ -68,7 +68,7 @@ effect function load(ticket: number): Library.Event!!(BrowserTabHost | BrowserWe
     const visits = try (try BrowserPages).history()
     if (Library.canLoaded(try (try Library.Machine).get(), ticket, bookmarks.length, visits.length)) try (try LibraryRows).keep(bookmarks)
     return { type: "loaded", ticket, ok: true, damaged: false, count: bookmarks.length, entries: visits.length }
-  } catch (cause) => ({ type: "loaded", ticket, ok: false, damaged: /recovery|damaged/i.test(String(cause)), count: 0, entries: 0 })
+  } catch (cause) => ({ type: "loaded", ticket, ok: false, damaged: /recovery|damaged/i.test(String(cause.cause)), count: 0, entries: 0 })
 }
 
 effect function setMarkInside(entry: Bookmark, saved: boolean): boolean!!(LibraryRows | Library.Machine) {
