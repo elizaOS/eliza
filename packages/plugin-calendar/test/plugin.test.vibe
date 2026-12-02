@@ -905,7 +905,8 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const afterMonday = try said("slot-32", "Rename the stretch 2 days after Monday to Midweek, just this one", { ...occurrence, query: "stretch", title: "Midweek" })
   const afterMondayWeek = try said("slot-33", "Rename the stretch a week after Monday to Weekly stretch, just this one", { ...occurrence, query: "stretch", title: "Weekly stretch" })
   const afterYesterday = try said("slot-34", "Rename the stretch a week after yesterday to Saturday wind-down, just this one", { ...occurrence, query: "stretch", title: "Saturday wind-down" })
-  assert.deepStrictEqual([nextWeek, duration, fromYesterday, inDaysFromTomorrow, namedFirst, afterMonday, afterMondayWeek, afterYesterday].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+  const lastSaturday = try said("slot-35", "Rename last Saturday's gear check to Gear review, just this one", { subaction: "update_event", query: "gear check", title: "Gear review" })
+  assert.deepStrictEqual([nextWeek, duration, fromYesterday, inDaysFromTomorrow, namedFirst, afterMonday, afterMondayWeek, afterYesterday, lastSaturday].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
     [true, "Spring planning", "2030-03-11T15:00:00.000Z", "2030-03-11T15:15:00.000Z"],
     [true, "Trail walk", "2030-03-04T15:00:00.000Z", "2030-03-04T15:15:00.000Z"],
     [true, "Recovery", "2030-03-05T15:00:00.000Z", "2030-03-05T15:15:00.000Z"],
@@ -914,6 +915,7 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
     [true, "Midweek", "2030-03-06T15:00:00.000Z", "2030-03-06T15:15:00.000Z"],
     [true, "Weekly stretch", "2030-03-11T14:00:00.000Z", "2030-03-11T14:15:00.000Z"],
     [true, "Saturday wind-down", "2030-03-09T15:00:00.000Z", "2030-03-09T15:15:00.000Z"],
+    [true, "Gear review", "2030-03-03T00:00:00.000Z", "2030-03-03T00:30:00.000Z"],
   ])
   try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
 
