@@ -186,6 +186,7 @@ pure def mapsFundingLane(a: PolicyAnswer, funding: MapsFunding): M::FundingLane 
   | PolicyOf(x) => if (funding == MapsIncluded) M::SponsoredMaps else laneOf(x.policy)
   | PolicyUnavailable => M::Refused
 }
+pure val aValues: Set[PolicyAnswer] = Set(PolicyUnavailable).union(pValues.map(p => PolicyOf({ policy: p })))
 pure def lawEveryReadablePlanIncludesMapsWhenTheDeploymentDoes(a: PolicyAnswer): bool =
   (mapsFundingLane(a, MapsIncluded) == M::SponsoredMaps) iff (a != PolicyUnavailable)
 pure def lawAccountFundedMapsKeepsTheRegularLane(a: PolicyAnswer): bool =
