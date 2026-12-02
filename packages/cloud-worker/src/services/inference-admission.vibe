@@ -293,6 +293,10 @@ async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">,
 
 const planLimits = (rate: RateClass) => ({ Free: planRpm("Free", rate), PlusMonthly: planRpm("PlusMonthly", rate), ProMonthly: planRpm("ProMonthly", rate) })
 const rates = { StandardRequests: planLimits("StandardRequests"), CompletionsRequests: planLimits("CompletionsRequests") }
+const rateLimitsJson = {
+  StandardRequests: JSON.stringify(rates.StandardRequests),
+  CompletionsRequests: JSON.stringify(rates.CompletionsRequests),
+}
 
 export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInferenceDecision> {
   const credential = input.credential ?? inferenceCredential(input.authorization)
@@ -309,7 +313,7 @@ export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInfe
       await input.cache.command(["EVAL", readGrantAndCountRates, 3, key,
         prefix + "ingress:" + (ingress ? tokenDigest(ingress.subject) : ""), prefix + "key:" + digest,
         end - input.now, ingress?.limit ?? 0, credential?.kind === "deviceKey" || credential?.kind === "lease" ? deviceKeyPerMinute : 0,
-        rate ?? "", input.now, rate === undefined ? "{}" : JSON.stringify(rates[rate]), prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? "", input.rate.complimentaryComputeRoute ? "compute" : "ordinary"])
+        rate ?? "", input.now, rate === undefined ? "{}" : rateLimitsJson[rate], prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? "", input.rate.complimentaryComputeRoute ? "compute" : "ordinary"])
   } catch { return warming(input.now) }
   if (raw === -1) return denial(limitedUntil(end))
   if (credential === undefined) return unknownCredential()

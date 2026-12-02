@@ -5,7 +5,8 @@ import { json, type Route } from "../../src/http/routes.vibe"
 import { listening, respond } from "../../src/http/server.vibe"
 import { deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { chatBody, chatIngressPerMinute, hasImage, quote } from "../../src/services/chat-request.vibe"
-import { countInferenceRate, readInferenceGrant, loadInferenceGrant, type InferenceDecision } from "../../src/services/inference-admission.vibe"
+import { countInferenceRate, readInferenceGrant, loadInferenceGrant, type InferenceDecision, type ObservedInferenceGrant } from "../../src/services/inference-admission.vibe"
+import { publicInferenceCapacity, requirePublicInferenceCapacity } from "../../src/services/public-inference-capacity.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
 import { serveInferenceCache } from "../support/database.ts"
 import { tokenDigest } from "../../src/shared/credential-crypto.vibe"
@@ -198,5 +199,94 @@ describe("WP5 Inference: chat admission", () => {
       [statuses.every((status) => status === 401), over.status, overBody.error, overBody.retryAt, over.headers["retry-after"] !== undefined, reached.length, overBody.reason],
       [true, 429, "rate_limited", Math.floor(startedAt / minuteMs) * minuteMs + minuteMs, true, 0, "cloud_gate_rate_limited"]
     ))
+  }), 180_000)
+
+  it.live("Bound public inference capacity warm memos and keep active slots via LRU (spec/cloud/shared/metering.md, \"Public provider work consumes one locally held permit from a bounded shared reservation\")", () => scoped(effect {
+    const cloud = try testCloud()
+    const env = {
+      PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
+        globalMicros: 5_000_000, accountMicros: 5_000_000, providers: { cartesia: 5_000_000 },
+        maximumPerCallMicros: { cartesia: { "realtime-window": 100 } }
+      })
+    }
+    requirePublicInferenceCapacity(env)
+    const pending: Array<() => Promise<void>> = []
+    const retiredRuns: Array<Promise<unknown>> = []
+    const run = <A, E>(work: A!E!Store) => {
+      const task = runPromise(Effect.provideService(work, Store, cloud.store))
+      retiredRuns.push(task)
+      return task
+    }
+    const now = try Clock.currentTimeMillis
+    const expiresAt = now + 60_000
+    const grantFor = (owner: string): ObservedInferenceGrant => ({
+      caller: { kind: "deviceKey", userId: owner, organizationId: owner, grantKey: owner, credentialScope: "test", expiresAt },
+      checkedAt: now, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
+      clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0,
+    })
+    const op = { provider: "cartesia", operation: "realtime-window" }
+    const drain = () => promise(async () => {
+      while (pending.length) await Promise.all(pending.splice(0).map((start) => start()))
+    })
+    const reservedForFirst = () => cloud.store.transaction((tx) => tx.query("SELECT reserved::integer FROM public_inference_capacity WHERE scope='org/owner-0'"))
+
+    const first = publicInferenceCapacity(env, "stage-bound-0", run)
+    const active = publicInferenceCapacity(env, "stage-bound-active", run)
+    if (!first || !active) throw new Error("Expected public inference capacity")
+    const warmFirst = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
+    const warmActive = active.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
+    try drain()
+    const firstPermit = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
+    const activePermit = active.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
+    const activeSecond = active.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
+    try check(() => {
+      assert.ok("_tag" in warmFirst && "_tag" in warmActive)
+      assert.ok("id" in firstPermit && "id" in activePermit && "id" in activeSecond)
+    })
+    for (let index = 1; index <= 70; index++) {
+      publicInferenceCapacity(env, `stage-idle-${index}`, run)
+    }
+    const stillWarm = publicInferenceCapacity(env, "stage-bound-0", run)?.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
+    if (stillWarm && "id" in stillWarm) stillWarm.returnUnused()
+    const rotation: Array<() => Promise<void>> = []
+    for (let index = 1; index <= 65; index++) {
+      const touch = publicInferenceCapacity(env, "stage-bound-active", run)?.take(grantFor("owner-active"), op, now, (start) => rotation.push(start))
+      if (touch && "id" in touch) touch.returnUnused()
+      publicInferenceCapacity(env, `stage-active-${index}`, run)?.take(grantFor(`owner-${index}`), op, now, (start) => rotation.push(start))
+    }
+    try promise(() => Promise.all(retiredRuns.splice(0)))
+    const beforeReply = try reservedForFirst()
+    pending.push(...rotation)
+    try drain()
+    const afterEviction = try reservedForFirst()
+    const activeAfterRotation = publicInferenceCapacity(env, "stage-bound-active", run)
+    const firstAfterRotation = publicInferenceCapacity(env, "stage-bound-0", run)
+    if (!activeAfterRotation || !firstAfterRotation) throw new Error("Expected public inference capacity after rotation")
+    const activeThird = activeAfterRotation.take(grantFor("owner-active"), op, now, (start) => pending.push(start))
+    const evictedFirst = first.take(grantFor("owner-0"), op, now, (start) => pending.push(start))
+    try drain()
+    const sharedFirst = firstAfterRotation.take(grantFor("owner-0"), op, now, () => {})
+    const lruStage = publicInferenceCapacity(env, "stage-slots-lru", run)
+    if (!lruStage) throw new Error("Expected LRU stage")
+    lruStage.take(grantFor("hot-user"), op, now, (start) => pending.push(start))
+    try drain()
+    for (let index = 0; index < 512; index++) {
+      if (index === 256) {
+        const touch = lruStage.take(grantFor("hot-user"), op, now, (start) => pending.push(start))
+        if ("id" in touch) touch.returnUnused()
+      }
+      lruStage.take(grantFor(`one-off-${index}`), op, now, () => {})
+    }
+    const hotSurvives = lruStage.take(grantFor("hot-user"), op, now, () => {})
+    try check(() => {
+      assert.ok(stillWarm && "id" in stillWarm)
+      assert.ok("id" in activeThird)
+      assert.ok("_tag" in evictedFirst)
+      assert.deepStrictEqual(
+        { beforeReply: beforeReply[0]?.reserved, afterEviction: afterEviction[0]?.reserved, sharedAfterOldHandleRefill: "id" in sharedFirst },
+        { beforeReply: 400, afterEviction: 100, sharedAfterOldHandleRefill: true }
+      )
+      assert.ok("id" in hotSurvives)
+    })
   }), 180_000)
 })
