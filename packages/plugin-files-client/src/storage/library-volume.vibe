@@ -142,6 +142,19 @@ function trashDataOf(all: readonly LibraryRow[]) {
   return trashId === undefined ? [] : childrenOf(all, trashId).filter((row) => !row.name.endsWith(".json"))
 }
 
+effect function readTrashRecord(all: readonly LibraryRow[], id: string) {
+  const trashId = folderIdAt(all, TRASH)
+  const found = trashId === undefined ? undefined : childrenOf(all, trashId).find((row) => row.name === `${id}.json`)
+  const kept = found?.bytes === undefined ? undefined : (decodeRecord(new TextDecoder().decode(found.bytes)) catch () => undefined)
+  return { found, kept, read: recordRead(found !== undefined, kept) }
+}
+
+function volumeState(estimate: { readonly free: number; readonly total: number } | undefined, all: readonly LibraryRow[]) {
+  const kept = all.filter((row) => !row.directory)
+  return { access: "granted" as const, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: estimate?.free ?? 0, total: estimate?.total ?? 0,
+    ...(estimate === undefined ? { usage: { bytes: kept.reduce((sum, row) => sum + (row.bytes?.byteLength ?? row.size), 0), files: kept.length } } : {}) }] }
+}
+
 function placeWithTrashReceipt(move: ReturnType<typeof placePlan>, journal: LibraryRow, record: typeof TrashRecord.Type, at: number) {
   const bytes = new TextEncoder().encode(JSON.stringify(record))
   return (all: readonly LibraryRow[]) => {
@@ -193,13 +206,7 @@ export function libraryVolume(archiveName = "Files.zip") {
       if (row.directory) for (const child of childrenOf(try rows(), row.id)) try copyInto(child, id, child.name)
     }
 
-    effect function recordRow(id: string) {
-      const all = try rows()
-      const trashId = folderIdAt(all, TRASH)
-      const found = trashId === undefined ? undefined : childrenOf(all, trashId).find((row) => row.name === `${id}.json`)
-      const kept = found?.bytes === undefined ? undefined : (decodeRecord(new TextDecoder().decode(found.bytes)) catch () => undefined)
-      return { found, kept, read: recordRead(found !== undefined, kept) }
-    }
+    effect function recordRow(id: string) { return try readTrashRecord(try rows(), id) }
 
     effect function journalOf(id: string, trashId: string, base: Omit<typeof TrashRecord.Type, "row">) {
       return try machineOver(effect () => (recordRow(id) catch () => ({ kept: undefined })).kept?.row ?? fresh, (row: TrashRow) => effect {
@@ -272,11 +279,7 @@ export function libraryVolume(archiveName = "Files.zip") {
 
     return {
       effect state() {
-        const estimate = (tryPromise(() => storageEstimate()) catch () => undefined)
-        const all = (rows() catch () => [] as readonly LibraryRow[])
-        const kept = all.filter((row) => !row.directory)
-        return { access: "granted" as const, volumes: [{ id: "primary", name: "Internal storage", primary: true, free: estimate?.free ?? 0, total: estimate?.total ?? 0,
-          ...(estimate === undefined ? { usage: { bytes: kept.reduce((sum, row) => sum + (row.bytes?.byteLength ?? row.size), 0), files: kept.length } } : {}) }] }
+        return volumeState(tryPromise(() => storageEstimate()) catch () => undefined, rows() catch () => [] as readonly LibraryRow[])
       },
       effect requestAccess() { return "granted" as const },
       effect list(path) {
