@@ -26,6 +26,10 @@ import java.util.UUID
     ])],
 )
 class LocationPlugin : Plugin() {
+    companion object {
+        private const val WATCH_INITIAL_MAX_AGE_MS = 30_000L
+    }
+
     private val reader by lazy { LocationFixReader(context) }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val watches = mutableMapOf<String, LocationFixReader.RequestHandle>()
@@ -78,13 +82,26 @@ class LocationPlugin : Plugin() {
         require(distance.isFinite() && distance >= 0 && distance <= Float.MAX_VALUE) {
             "minDistance must be non-negative and finite"
         }
+        val accuracy = call.getString("accuracy") ?: "high"
         val watchId = UUID.randomUUID().toString()
-        val request = reader.watchPosition(call.getString("accuracy") ?: "high", interval, distance.toFloat(),
-            { location -> notifyListeners("locationChange", buildLocationResult(location, false)) },
+        var liveDelivered = false
+        val request = reader.watchPosition(accuracy, interval, distance.toFloat(),
+            { location ->
+                liveDelivered = true
+                notifyListeners("locationChange", buildLocationResult(location, false))
+            },
             { message -> notifyListeners("error", buildErrorEvent("POSITION_UNAVAILABLE", message)) },
         )
         watches[watchId] = request
         call.resolve(JSObject().apply { put("watchId", watchId) })
+        val initialFix = reader.lastFreshLocation(accuracy, WATCH_INITIAL_MAX_AGE_MS)
+        if (initialFix != null) {
+            mainHandler.post {
+                if (!destroyed && !liveDelivered && watchId in watches) {
+                    notifyListeners("locationChange", buildLocationResult(initialFix, true))
+                }
+            }
+        }
     }
 
     @PluginMethod

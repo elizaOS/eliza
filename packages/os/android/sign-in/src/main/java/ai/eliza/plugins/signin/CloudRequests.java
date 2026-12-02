@@ -192,6 +192,7 @@ public final class CloudRequests {
       case CloudRequestPolicy.Bare b -> null;
     };
     HttpURLConnection connection = null;
+    boolean reusable = false;
     try {
       if (expected != null && !expected.equals(custody.mailAuthority())) return new Failed(Failure.SIGN_IN_REQUIRED);
       if (expectedCredentialId != null && !keepsCredential(key, store.state(), expectedCredentialId)) return new Failed(Failure.SIGN_IN_REQUIRED);
@@ -217,6 +218,7 @@ public final class CloudRequests {
       Answered answered = answer(connection, status, expected == null && !billingSession);
       if (expected != null && !expected.equals(custody.mailAuthority())) return new Failed(Failure.SIGN_IN_REQUIRED);
       if (billingSession && !keepsCredential(key, store.state(), expectedCredentialId)) return new Failed(Failure.SIGN_IN_REQUIRED);
+      reusable = !call.cancelled;
       if (status == UNAUTHORIZED) {
         String text = answered.body() == null ? null : new String(answered.body(), StandardCharsets.UTF_8);
         switch (CloudRequestPolicy.reportOf(attach, planned.route(), status, CloudRequestPolicy.reasonOf(text))) {
@@ -234,7 +236,8 @@ public final class CloudRequests {
     } catch (IOException unanswered) {
       return new Failed(Failure.NETWORK);
     } finally {
-      if (connection != null) connection.disconnect();
+      call.connection = null;
+      if (connection != null && (!reusable || call.cancelled)) connection.disconnect();
     }
   }
 

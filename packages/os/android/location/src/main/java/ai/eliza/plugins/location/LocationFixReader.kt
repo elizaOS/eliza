@@ -138,22 +138,38 @@ class LocationFixReader(private val context: Context) {
         }
     }
 
-    private fun selectProvider(accuracy: String): String {
+    private fun candidateProviders(accuracy: String): List<String> {
         require(accuracy in setOf("best", "high", "medium", "low", "passive")) {
             "accuracy must be best, high, medium, low, or passive"
         }
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-        val candidates = when {
+        return when {
             accuracy == "passive" -> listOf(LocationManager.PASSIVE_PROVIDER)
             !fine -> listOf(LocationManager.NETWORK_PROVIDER, "fused")
             accuracy == "best" || accuracy == "high" ->
                 listOf(LocationManager.GPS_PROVIDER, "fused", LocationManager.NETWORK_PROVIDER)
             else -> listOf(LocationManager.NETWORK_PROVIDER, "fused", LocationManager.GPS_PROVIDER)
         }
+    }
+
+    private fun selectProvider(accuracy: String): String {
         val enabled = manager.getProviders(true)
-        return candidates.firstOrNull { it in enabled }
+        return candidateProviders(accuracy).firstOrNull { it in enabled }
             ?: throw IllegalStateException("No enabled location provider supports the requested accuracy and permission")
+    }
+
+    fun lastFreshLocation(accuracy: String, maxAgeMs: Long): Location? {
+        if (maxAgeMs <= 0) return null
+        val enabled = manager.getProviders(true)
+        val nowNanos = SystemClock.elapsedRealtimeNanos()
+        for (provider in candidateProviders(accuracy)) {
+            if (provider !in enabled) continue
+            val cached = manager.getLastKnownLocation(provider) ?: continue
+            val ageNanos = nowNanos - cached.elapsedRealtimeNanos
+            if (ageNanos >= 0 && ageNanos / 1_000_000 <= maxAgeMs) return cached
+        }
+        return null
     }
 
     fun watchPosition(
@@ -196,15 +212,12 @@ class LocationFixReader(private val context: Context) {
         check(Looper.myLooper() == Looper.getMainLooper())
         require(timeoutMs > 0) { "timeout must be positive" }
         require(maxAgeMs >= 0) { "maxAge must be non-negative" }
-        val provider = selectProvider(accuracy)
+        selectProvider(accuracy)
         if (maxAgeMs > 0) {
-            val cached = manager.getLastKnownLocation(provider)
+            val cached = lastFreshLocation(accuracy, maxAgeMs)
             if (cached != null) {
-                val ageNanos = SystemClock.elapsedRealtimeNanos() - cached.elapsedRealtimeNanos
-                if (ageNanos >= 0 && ageNanos / 1_000_000 <= maxAgeMs) {
-                    onLocation(cached, true)
-                    return RequestHandle { }
-                }
+                onLocation(cached, true)
+                return RequestHandle { }
             }
         }
         var settled = false

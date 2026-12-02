@@ -78,7 +78,8 @@ public final class DeviceKeyJourney {
     final List<Family> families = new CopyOnWriteArrayList<>();
     final Map<String, Renewal> renewals = new ConcurrentHashMap<>();
     final List<String> mailBearers = new CopyOnWriteArrayList<>(), modelBearers = new CopyOnWriteArrayList<>(), brokerBearers = new CopyOnWriteArrayList<>();
-    volatile boolean offline, leases, dropNextRotation;
+    final List<Integer> modelPorts = new CopyOnWriteArrayList<>();
+    volatile boolean offline, leases, dropNextRotation, failNextModel;
     volatile Account tokenOwner = ACCOUNT;
     volatile Account nativeGoogleOwner = ACCOUNT;
     volatile int dropAcks;
@@ -269,7 +270,9 @@ public final class DeviceKeyJourney {
         }
         case "GET /api/v1/models" -> {
           if (!live.containsKey(bearer(x))) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          if (failNextModel) { failNextModel = false; answer(x, 503, "{\"error\":\"service_unavailable\"}"); return; }
           modelBearers.add("key");
+          modelPorts.add(x.getRemoteAddress().getPort());
           answer(x, 200, "{\"data\":[]}");
         }
         case "GET " + DeviceKeyClient.USER -> {
@@ -801,10 +804,40 @@ public final class DeviceKeyJourney {
     }
   }
 
+  private String keepAliveJourney() throws IOException {
+    Path cache = Files.createTempDirectory("device-keepalive-requests-");
+    try {
+      CloudRequests requests = new CloudRequests(new CloudRequestPolicy(MAIL_TABLE), new LargeBodyGrant(cache.toFile()));
+      CloudRequests.Custody custody = new CloudRequests.Custody(store, new AccountSession(store, client), lease);
+      String origin = cloud.origin().toString();
+      if (!"SIGNED_IN".equals(signIn())) throw new IllegalStateException("The keep-alive account did not sign in");
+      String models = "/api/v1/models";
+      String first = outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      String second = outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      boolean reusedSocket = cloud.modelPorts.size() == 2 && cloud.modelPorts.get(0).equals(cloud.modelPorts.get(1));
+      cloud.failNextModel = true;
+      outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      String afterError = outcome(requests.send(origin, custody, "GET", models, Map.of(), null));
+      List<String> seen = List.of(
+        take("first", first),
+        take("second", second),
+        take("reusedSocket", reusedSocket),
+        take("afterError", afterError)
+      );
+      return "{" + String.join(",", seen) + "}";
+    } finally {
+      cloud.server.stop(0);
+      try (var files = Files.walk(cache)) {
+        for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length == 1 && args[0].equals("browser")) System.out.println(browserReturn());
     else if (args.length == 1 && args[0].equals("cloud")) System.out.println(new DeviceKeyJourney().cloudJourney());
     else if (args.length == 1 && args[0].equals("billing")) System.out.println(new DeviceKeyJourney().billingJourney());
+    else if (args.length == 1 && args[0].equals("keepalive")) System.out.println(new DeviceKeyJourney().keepAliveJourney());
     else System.out.println(new DeviceKeyJourney().run());
     System.exit(0);
   }
