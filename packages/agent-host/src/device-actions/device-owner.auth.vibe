@@ -1,5 +1,5 @@
 // spec/agent/deviceActions/index.md, "A device enrolls under its own key as the agent's installation"; spec/agent/deviceActions/index.md, "An offer goes only to the enrolled device, for a capability it declared"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../../gen/_machine.ts"
 import { enrolledOwner, type Enrollment } from "../../gen/agent__deviceActions.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 

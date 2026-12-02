@@ -12,7 +12,7 @@ import type { Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
 import { readClient } from "../native-clients/registry.vibe"
 import { Deployment } from "@elizaos/cloud"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import {
   createCheckoutSession, createCustomer, expireCheckoutSession, providerReply, retrieveCheckoutSession,
   type CheckoutReturns, type StripeCheckoutSession, type StripeContext

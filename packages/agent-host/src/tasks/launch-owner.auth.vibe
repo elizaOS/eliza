@@ -1,5 +1,5 @@
 // spec/agent/tasks/index.md, "Every task request comes from the launch account of a started host"; spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../../gen/_machine.ts"
 import { stringToUuid, type TaskOwner } from "@elizaos/core"
 import type { Owner } from "../../gen/core__interactiveTask.effect.vibe"
 import type { ModuleContext } from "../host/module.vibe"

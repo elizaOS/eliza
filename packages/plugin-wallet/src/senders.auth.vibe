@@ -1,5 +1,5 @@
 // spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../gen/_machine.ts"
 
 /** The device's owner, as the host's check that the owner is present established them. */
 export const owner: Sender<"Owner"> = authenticated("Owner")

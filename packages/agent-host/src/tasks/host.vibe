@@ -10,7 +10,7 @@ import {
 } from "../../gen/agent__tasks.effect.vibe"
 import { initial as emptyTask, ownedRevision, type Interactive, type Operation, type OperationStatus, type Owner } from "../../gen/core__interactiveTask.effect.vibe"
 import { runningTask, startReply } from "../../gen/agent__tasks__wire.effect.vibe"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import { holder, launchAccount, launchedBy, modelOwner } from "./launch-owner.auth.vibe"
 import type { PauseReason, TaskStart, TaskWrite } from "./routes.vibe"
 import type { TaskRecord, TaskRecords, UnreadableTaskRecord } from "./store.vibe"

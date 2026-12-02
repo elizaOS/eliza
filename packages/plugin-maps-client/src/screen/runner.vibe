@@ -1,5 +1,5 @@
 // spec/maps/screen/index.md, "What the phone is asked to do outside"; spec/core/read.md, "Only the newest ticket's answer is taken, once"; spec/maps/screen/index.md, "Typing searches once the owner pauses for 350 milliseconds, and Enter searches at once"; spec/maps/screen/index.md, "A finger held still on the map for half a second drops a pin there, never during guidance"; spec/maps/screen/index.md, "Cloud's wait holds the screen's requests until it ends, and its end lets them go again"
-import type { Accepted } from "vibestack/machine"
+import type { Accepted } from "../../gen/_machine.ts"
 import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Screen from "../../gen/maps__screen.effect.vibe"
 import * as Credits from "../../gen/maps__screen__credits.effect.vibe"

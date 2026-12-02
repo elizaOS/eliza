@@ -2,7 +2,7 @@
 import { Machine, installedAppId, stored, type BlockKind, type FocusBlock } from "../gen/blocker.effect.vibe"
 import { AppBlocker, applyAppBlock, type AppBlockerPlugin } from "@elizaos/capacitor-appblocker"
 import { WebsiteBlocker, applyWebsiteBlock, type WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../gen/_machine.ts"
 import * as From from "./senders.auth.vibe"
 
 export error FocusBackendFailed { operation: "apply" | "read" | "clear"; reason: string }

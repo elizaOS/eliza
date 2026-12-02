@@ -22,7 +22,7 @@ import type { GeneratedEntry, GeneratedWait } from "../worker/engine.vibe"
 import { workflowStore, type WorkflowStoreUnavailable, type ApprovalRow, type DefinitionRow, type ReceiptRow, type RunEvent, type RunRow, type StoredDefinition, type StoredRunEvent } from "./store.vibe"
 import type { WorkflowDraftOptions, WorkflowHost, WorkflowWorkerConnection } from "./host.vibe"
 import type { TokenUsage } from "@elizaos/core"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import { importEarlierWorkflows } from "./prior.vibe"
 
 export const PHONE_CATALOG_REVISION = "phone-workflow-catalog-6"

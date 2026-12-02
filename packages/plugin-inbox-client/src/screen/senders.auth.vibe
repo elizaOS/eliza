@@ -1,5 +1,5 @@
 // spec/inbox/screen/access.md, "Story: Do only what the grant allows"; spec/inbox/screen/drafts.md, "Story: Write a message"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../../gen/_machine.ts"
 
 /** The person at the unlocked phone: only they reach a control of the Inbox screen. */
 export const owner: Sender<"Owner"> = authenticated("Owner")

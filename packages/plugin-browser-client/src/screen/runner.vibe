@@ -1,5 +1,5 @@
 // spec/browser/screen/index.md, "The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page"; spec/core/read.md, "Only the newest ticket's answer is taken, once"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "A restart ends every private tab and every native tab, and starts from one new tab"
-import type { Accepted } from "vibestack/machine"
+import type { Accepted } from "../../gen/_machine.ts"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import * as Page from "../../gen/browser__screen__address.effect.vibe"

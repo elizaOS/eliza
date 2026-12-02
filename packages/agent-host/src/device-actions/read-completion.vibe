@@ -5,7 +5,7 @@ module node {
   import { canClaimCompletion, completionDeadline, followUpOffered, type DeviceRequest } from "../../gen/agent__deviceActions.effect.vibe"
   import { completableRead } from "../../gen/agent__deviceActions__operations.ts"
   import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
-  import type { Sender } from "vibestack/machine"
+  import type { Sender } from "../../gen/_machine.ts"
   import { type LocalRoute, type RouteInput, readTurnContext, capabilitiesHeader, negotiation, latestSenderReplyFor, readOperation, validate, type CheckedOperation } from "@elizaos/agent"
   import { recordOf, type ConversationOwner } from "../conversation/conversations.vibe"
   import { offerProposal } from "./proposal/offer.vibe"

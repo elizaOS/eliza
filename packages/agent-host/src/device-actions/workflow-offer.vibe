@@ -4,7 +4,7 @@ import { beforeDeadline, canExpire, Rejected, settledApplied, type DeviceRequest
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import { declaredNegotiation } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
 import { capabilityNamesOf, validate } from "@elizaos/agent"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import { enrolledAs } from "./device-owner.auth.vibe"
 import { enrollmentId } from "./enrollment.vibe"
 import { devicePayload, type WorkflowScope } from "./proposal-review.vibe"

@@ -4,7 +4,7 @@ import {
   slotAdmission, storageStatus as modelStatus,
   type Event, type KeyRead, type OpenEvidence, type Seal, type StoredTask, type TaskStore,
 } from "../../gen/agent__tasks__store.effect.vibe"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import { noAccount } from "./launch-owner.auth.vibe"
 import { createTaskSealer, type TaskKeys, type TaskSealer } from "./sealing.vibe"
 

@@ -19,7 +19,7 @@ import { allCapabilities, capabilityName, distinctNames, isCapabilityName } from
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import { type LocalRoute, type RouteInput, capabilitiesHeader, negotiation, offeredViewNames, readViewProfileChange, viewProfileWire } from "@elizaos/agent"
 import type { ModuleContext } from "../host/module.vibe"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import { deviceOwner } from "./device-owner.auth.vibe"
 import { changeEnrollment, changeViewProfile, enrollment, viewProfile, DeviceStoreUnavailable, EnrollmentKeyChanged, type EnrollmentChange } from "./store.vibe"
 import { hashOf, sameHash } from node

@@ -2,7 +2,7 @@
 import { type NotAState, type Rejected, apply, initial, canReceiveReply, canResolve, conflictRefusal, decodeState, elapse, isConflict, isUnknown, mayFollowWith, receiptStatus, staleAt, type Event, type LookupResult, type ProviderReply as Reply, type Receipt, type ReceiptStatus, type RefusalCause } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import type { ProviderKey } from "../../gen/cloud__shared__types.ts"
 import type { SessionOwner } from "../../gen/core__sessions.ts"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import { Refused, wireName } from "../http/refusal.vibe"
 import { Store, type StoreFailure, type Tx } from "../store/connection.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows, type RowConflict, type RowCorrupt } from "../store/rows.vibe"

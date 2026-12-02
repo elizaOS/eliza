@@ -1,5 +1,5 @@
 // spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../gen/_machine.ts"
 
 /** The owner of every workflow this plugin keeps: the agent whose runtime opened the store, named by that runtime's own id and never by what a request carried. */
 export function workflowOwner(agentId: string): Sender<string> {

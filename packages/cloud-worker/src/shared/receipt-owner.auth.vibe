@@ -1,5 +1,5 @@
 // spec/cloud/shared/dispatchOnce.md, "A receipt binds its owner, kind, request digest, provider key and stale duration once"; spec/core/sessions.md, "Only the committing owner may invoke and committed ambiguity cannot be reclaimed"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../../gen/_machine.ts"
 import { connectorOf } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
 import type { ProviderKind } from "../../gen/cloud__shared__types.ts"
 import type { Session, SessionOwner } from "../../gen/core__sessions.ts"

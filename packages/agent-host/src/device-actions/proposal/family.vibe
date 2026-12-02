@@ -5,7 +5,7 @@ import { negotiatedHas, type Negotiation, type ViewProfile } from "../../../gen/
 import type { SessionOwner } from "../../../gen/core__sessions.effect.vibe"
 import { readTurnContext, type Observation, type CheckedOperation, type DeviceOperation, type DeviceOperationType } from "@elizaos/agent"
 import type { DeviceStoreUnavailable } from "../store.vibe"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../../gen/_machine.ts"
 
 export type { ProposalGrounding }
 

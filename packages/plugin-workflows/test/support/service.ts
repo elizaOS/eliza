@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { openWorkflows, type WorkflowService } from "../../src/service/workflows.vibe";
 import type { WorkflowHost } from "../../src/service/host.vibe";
 import { workflowOwner } from "../../src/owner.auth.vibe";
-import type { Sender } from "vibestack/machine";
+import type { Sender } from "../../gen/_machine.ts";
 
 interface OpenedService {
   readonly service: WorkflowService;

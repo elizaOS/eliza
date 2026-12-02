@@ -4,7 +4,7 @@ import { calendarStaleAfter, feedByteLimit, requestFit, rowAccess, writeLifetime
 import { calendarListGranted, type GoogleScope } from "../../../gen/cloud__services__google__connection.effect.vibe"
 import { millisPerSecond, statusOf, type Refusal, type RefusalCode } from "../../../gen/cloud__shared__types.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../../gen/_machine.ts"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
 import { baseType, json, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
 import { requestDigest } from "../../shared/dispatch-once.vibe"

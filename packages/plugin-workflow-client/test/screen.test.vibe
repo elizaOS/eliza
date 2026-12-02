@@ -1,7 +1,7 @@
 // spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "Story: Ask the agent once"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import type { Accepted } from "vibestack/machine"
+import type { Accepted } from "../gen/_machine.ts"
 import {
   WORKFLOW_ENGINE, validatePhoneWorkflowSpec, workflowCalendarRead, workflowHttpError, workflowNotesRead, workflowRemindersRead, workflowSha,
   type WorkflowApproval, type WorkflowCalendarReadOperation, type WorkflowNoteSource, type WorkflowNotesReadOperation, type WorkflowReminderReadOperation, type WorkflowRun,

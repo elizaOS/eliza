@@ -1,5 +1,5 @@
 // spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../gen/_machine.ts"
 
 /** The owner, through their own confirmation of the exact preview, as `requireConfirmation` settled it for the signature shown. */
 export const owner: Sender<"GitHubOwner"> = authenticated("GitHubOwner")

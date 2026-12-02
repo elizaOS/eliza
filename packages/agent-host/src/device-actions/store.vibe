@@ -4,7 +4,7 @@ import { apply, enrollmentKeyMatches, initial, machineOver, noOwner, replacesEnr
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import type { DeviceView, RevisionRead, ViewProfile } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
 import { currentFiber, readFirst } from "../storage/transaction.vibe"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 
 export error DeviceStoreUnavailable { step: string; cause: unknown }
 export error EnrollmentKeyChanged {}

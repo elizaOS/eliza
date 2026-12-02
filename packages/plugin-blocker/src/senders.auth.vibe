@@ -1,5 +1,5 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"
-import { type Sender, authenticated } from "vibestack/machine"
+import { type Sender, authenticated } from "../gen/_machine.ts"
 
 /** The device's focus policy, answering what it applied and cleared. */
 export const device: Sender<"device"> = authenticated("device")

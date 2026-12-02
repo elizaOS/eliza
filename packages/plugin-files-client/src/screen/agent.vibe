@@ -5,7 +5,7 @@ import { type Place, nowhere } from "../../gen/files__screen__change.effect.vibe
 import * as Shown from "../../gen/files__screen__preview.effect.vibe"
 import { type Filter, type Where, everything } from "../../gen/files__screen__search.effect.vibe"
 import type { Item, Kind } from "../../gen/files__screen__shared.effect.vibe"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 import type { FilesAgentOperation } from "../contract.vibe"
 import { filterTime, parentOf, type FilterKind } from "../storage/model.vibe"
 import { FilesAnswers, type FileReview, type FilesReceipt, type FilesTold, type ReviewedTarget } from "./answers.vibe"

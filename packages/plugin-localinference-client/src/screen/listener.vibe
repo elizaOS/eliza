@@ -1,6 +1,6 @@
 // spec/localInference/screen/listener.md, "Story: See and control the listener"; spec/localInference/screen/listener.md, "The screen reads the status when Privacy is opened or returns to the foreground, never during a stop, and shows only the newest answer"; spec/localInference/screen/listener.md, "The screen can pause the listener or turn it off, and never turns it on"
 import { Sense, type ListenerState, type ListenerStatus, type ListenerStopReceipt, type SensePlugin, parseListenerStatus, parseListenerStopReceipt } from "@elizaos/os-bridges"
-import type { Proven } from "vibestack/machine"
+import type { Proven } from "../../gen/_machine.ts"
 import * as Listener from "../../gen/localInference__screen__listener.effect.vibe"
 
 export type ListenerStop = "pause" | "turnOff"

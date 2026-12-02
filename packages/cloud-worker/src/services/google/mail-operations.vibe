@@ -3,7 +3,7 @@ import { type Rejected, type NotAState, apply, decodeState, elapse, initial, isU
 import { millisPerDay, millisPerSecond } from "../../../gen/cloud__shared__types.effect.vibe"
 import { draftBytesMatch } from "../../../gen/cloud__services__google__mailOperations.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../../gen/_machine.ts"
 import { refused, type Refused } from "../../http/refusal.vibe"
 import { json, jsonBody, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
 import { requestDigest } from "../../shared/dispatch-once.vibe"

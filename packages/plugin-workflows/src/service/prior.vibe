@@ -9,7 +9,7 @@ import {
 import type {
   DefinitionRow, EarlierExecutionRow, EarlierImportReceipt, EarlierRows, EarlierSourceRow, EarlierWorkflowRow, Revision, RunEvent, RunRow, workflowStore,
 } from "./store.vibe"
-import type { Sender } from "vibestack/machine"
+import type { Sender } from "../../gen/_machine.ts"
 
 export const EARLIER_RUN_STOPPED_TEXT = "The update to this version stopped this run before it finished. It will not run later."
 const NOT_CARRIED = {

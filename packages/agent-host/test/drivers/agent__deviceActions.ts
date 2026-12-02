@@ -6,7 +6,7 @@ import type { IDatabaseAdapter, UUID } from "@elizaos/core";
 import type { Driver, Options } from "../../gen/agent__deviceActions.conformance.ts";
 import type { DeviceRequest, Event, ReceiptOutcome } from "../../gen/agent__deviceActions.ts";
 import type { SessionOwner } from "../../gen/core__sessions.ts";
-import type { Sender } from "vibestack/machine";
+import type { Sender } from "../../gen/_machine.ts";
 import {
   changeEnrollment, commitReadCompletion, deviceReviewRows, enrollment, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, recordRequestReview, requestSnapshot, retireRequest,
   type RequestTerms,
