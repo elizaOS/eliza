@@ -383,7 +383,9 @@ An eligible call dispatches without reserving funds. Concurrent requests can bot
 dispatch, and a Worker that terminates before saving the outcome can lose its charge.
 The caller can consume every provider byte while all cache writes and SQL are pending.
 A missing decision asks for a retry while credentials and funding are verified.
-A verified account can return after idle time after a new observation. A
+A verified account can return after idle time after a new observation: its
+request waits for that fenced check and is answered from it, and is asked to
+retry only when the check cannot finish. A
 retained decision is usable only while its verified credential and funding
 are current and its observation is less than 60 seconds old. A successful
 fenced check replaces the observation. A cache that cannot accept writes
