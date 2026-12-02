@@ -130,8 +130,10 @@ pure def lawSnapshotOffersAtMostEightNormalTabs(rows: List[SavedTab], row: Saved
 The version-one membership records the normal tab numbers, their selection,
 and the last issued number. A normal tab without an address has a number in
 the membership and no address row. A private tab contributes no member,
-address row, or selection. Decode the membership and its address rows before
-sealing them together. An older record without membership is still readable.
+address row, or selection. Every address row the native codec keeps must
+name a member by its canonical tab number. Decode and check the whole
+record before sealing it or choosing which of its tabs to restore. An
+older record without membership is still readable.
 
 ```quint
 type NormalTabs = { members: Set[int], chosen: int, issued: int }
@@ -141,8 +143,16 @@ pure def validNormalTabs(membership: NormalTabs): bool =
     and membership.members.forall(tab => tab > 0 and tab <= membership.issued)
     and (if (membership.members.size() == 0) membership.chosen == 0 else membership.members.contains(membership.chosen))
 
+pure def validNormalTabAddresses(membership: NormalTabs, addressed: Set[int]): bool =
+  validNormalTabs(membership) and addressed.subseteq(membership.members)
+pure val addressedValues = Set(Set(), Set(2), Set(2, 3), Set(0), Set(2, 4))
+
 pure def lawNormalTabSelectionIsAMember(membership: NormalTabs): bool =
   validNormalTabs(membership) and membership.chosen != 0 implies membership.members.contains(membership.chosen)
+pure def lawASelectedBlankTabNeedsNoAddress(membership: NormalTabs): bool =
+  validNormalTabAddresses(membership, Set()) == validNormalTabs(membership)
+pure def lawEachSavedAddressNamesAnExactMember(membership: NormalTabs, addressed: Set[int]): bool =
+  validNormalTabAddresses(membership, addressed) implies addressed.forall(tab => tab > 0 and membership.members.contains(tab))
 ```
 
 ### Only the bridge session that first used the store may use it
