@@ -1075,3 +1075,33 @@ it.effect('Apply color updates alongside textEdit and authoredEdit and require e
     "\n- oat milk\n- bread",
   ])
 })
+
+it.effect('NOTES_RESTORE uses tiered lookup so an exact title beats a substring match and checklist items are searchable (spec/notes/trash.md, "Story: Recover a deleted note")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const plugin = notesPlugin(notes)
+  const restore = action(plugin, "NOTES_RESTORE")
+  const milk = (try notes.create({ content: "Milk\nBuy 2%" })).value.note
+  const almond = (try notes.create({ content: "Almond milk\nUnsweetened" })).value.note
+  const camp = (try notes.create({ content: "Camp", checklist: ["headlamp", "compass"] })).value.note
+  const dupA = (try notes.create({ content: "Packing\nTent", forceNew: true })).value.note
+  const dupB = (try notes.create({ content: "Packing\nStove", forceNew: true })).value.note
+  for (const id of [milk.id, almond.id, camp.id, dupA.id, dupB.id]) try notes.delete({ id })
+  const restoredMilk = try restore(message("restore my Milk note"), { content: "Milk" })
+  const restoredCamp = try restore(message("restore the note with headlamp"), { content: "headlamp" })
+  const ambiguous = try restore(message("restore Packing"), { content: "Packing" })
+  const after = try notes.snapshot()
+  assert.deepEqual([
+    [restoredMilk.success, restoredMilk.data?.noteId],
+    [restoredCamp.success, restoredCamp.data?.noteId],
+    [ambiguous.success, ambiguous.data?.code, ambiguous.data?.candidateIds],
+    after.notes.map((note) => note.id).sort(),
+    (after.trash ?? []).map((entry) => entry.note.id).sort(),
+  ], [
+    [true, milk.id],
+    [true, camp.id],
+    [false, "NOTES_AMBIGUOUS_NOTE", [dupA.id, dupB.id]],
+    [camp.id, milk.id].sort(),
+    [almond.id, dupA.id, dupB.id].sort(),
+  ])
+})
