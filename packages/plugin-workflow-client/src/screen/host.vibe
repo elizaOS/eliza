@@ -1,0 +1,32 @@
+// spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"
+import type { WorkflowHttpError, WorkflowRequest, WorkflowRun } from "../client/workflow-client.vibe"
+
+export service WorkflowsScreenHost {
+  owner(): string!!
+  verifiedOwner(key: string): string!!
+  readonly request: WorkflowRequest
+  call(request: HttpClientRequest.HttpClientRequest): unknown!WorkflowHttpError
+  readonly keyPrefix: string
+  attemptKey(id: number): string!!
+  refresh(): void!!
+  showing(): boolean!!
+  uncovered(): boolean!!
+  tappedRun(workflowId: string): (WorkflowRun | undefined)!!
+}
+
+export interface AssistantAttachment {
+  readonly id: string
+  readonly name: string
+  readonly mimeType: string
+  readonly data: string
+}
+
+export service WorkflowsAssistant {
+  attach(file: AssistantAttachment): boolean!!
+  tell(text: string): void!!
+}
+
+export service WorkflowsVoice {
+  read(item: number, words: string, current: () => boolean!!): boolean!!
+  silence(): void!!
+}

@@ -1,0 +1,275 @@
+// spec/workflow/screen/sheet.md, "Story: See a workflow's history"; spec/workflow/screen/sheet.md, "Story: Read a run's sheet"; spec/workflow/screen/sheet.md, "Story: Keep the sheet to its owner"; spec/workflow/screen/sheet.md, "Story: Open a finished workflow from its notification"
+import * as Listing from "../../gen/workflow__screen__list.effect.vibe"
+import type { Status } from "../../gen/workflow__screen__runs.effect.vibe"
+import * as Sheet from "../../gen/workflow__screen__sheet.effect.vibe"
+import type { Effect as Out, Event, Output } from "../../gen/workflow__screen__sheet.effect.vibe"
+import { type RemoteWorkflow, type WorkflowApproval, type WorkflowRun, parseWorkflowRun, workflowClient } from "../client/workflow-client.vibe"
+import { WorkflowsAssistant, WorkflowsScreenHost, WorkflowsVoice } from "./host.vibe"
+import { type WorkflowsJob, answerJob, runJob } from "./jobs.vibe"
+import { WorkflowDefinitions, selectedRow } from "./lifecycle.vibe"
+import { WorkflowRows } from "./list.vibe"
+import { type PromptRun, readPromptRuns } from "./routes.vibe"
+import { statusOf } from "./runs.vibe"
+import { shelf } from "./shelf.vibe"
+
+export interface RunWords {
+  readonly number: number
+  readonly id: string
+  readonly startedAt: number
+  readonly status: Status
+  readonly raw?: WorkflowRun
+  readonly error?: string
+}
+
+export interface OpenedRun {
+  readonly number: number
+  readonly raw: WorkflowRun
+  readonly approvals: readonly WorkflowApproval[]
+}
+
+export interface HistoryWords {
+  readonly owner: number
+  readonly row: number
+  readonly workflow?: RemoteWorkflow
+  readonly all: readonly RunWords[]
+  readonly opened?: OpenedRun
+}
+
+const empty: HistoryWords = { owner: 0, row: 0, all: [] }
+
+export service WorkflowHistory {
+  view(owner: number, row: number): HistoryWords!!
+  snapshot(this: void): HistoryWords
+  subscribe(this: void, listener: () => void): () => void
+  store(owner: number, row: number, newest: RemoteWorkflow | undefined, runs: readonly Omit<RunWords, "number">[]): readonly RunWords[]!!
+  output(owner: number, row: number, opened: OpenedRun): void!!
+  clear(): void!!
+}
+
+export const workflowHistory = Layer.sync(WorkflowHistory, () => {
+  const kept = shelf(empty)
+  let next = 0
+  const numbers = new Map<string, number>()
+  return {
+    view: (owner: number, row: number) => sync(() => {
+      const words = kept.snapshot()
+      return words.owner === owner && words.row === row ? words : empty
+    }),
+    snapshot: kept.snapshot,
+    subscribe: kept.subscribe,
+    store: (owner: number, row: number, newest: RemoteWorkflow | undefined, runs: readonly Omit<RunWords, "number">[]) => sync(() => {
+      const words = kept.snapshot()
+      if (owner !== words.owner || row !== words.row) numbers.clear()
+      const all = runs.map((run) => {
+        const number = numbers.get(run.id) ?? ++next
+        numbers.set(run.id, number)
+        return { ...run, number }
+      })
+      kept.set({ owner, row, all, ...(newest === undefined ? {} : { workflow: newest }), ...(words.owner === owner && words.row === row && words.opened ? { opened: words.opened } : {}) })
+      return all
+    }),
+    output: (owner: number, row: number, opened: OpenedRun) => sync(() => {
+      const words = kept.snapshot()
+      if (words.owner === owner && words.row === row) kept.set({ ...words, opened })
+    }),
+    clear: () => sync(() => { kept.set(empty); numbers.clear() }),
+  }
+})
+
+function workflowRun(raw: WorkflowRun): Omit<RunWords, "number"> {
+  return { id: raw.id, startedAt: Date.parse(raw.startedAt), status: statusOf(raw), raw, ...(raw.error === undefined ? {} : { error: raw.error }) }
+}
+
+function promptRun(record: PromptRun, index: number): Omit<RunWords, "number"> {
+  const status = record.status === "success" ? "Done" : record.status === "skipped" ? "Skipped" : "Failed"
+  return { id: `${record.startedAt}/${record.finishedAt}/${index}`, startedAt: record.startedAt, status, ...(record.error === undefined ? {} : { error: record.error }) }
+}
+
+module handoff {
+  import { Base64 } from "effect/encoding"
+  import type { WorkflowRun } from "../client/workflow-client.vibe"
+
+  /** @throws {never} */
+  export function runReference(run: WorkflowRun): string {
+    const reference = { workflowId: run.workflowId, runId: run.id, versionId: run.versionId, status: run.status, startedAt: run.startedAt }
+    return Base64.encode(JSON.stringify(reference))
+  }
+}
+import { runReference } from handoff
+export { runReference }
+
+export type SheetNeeds = WorkflowsScreenHost | WorkflowRows | WorkflowHistory | Listing.Machine | Sheet.Machine
+
+effect function reading(ticket: number, owner: number, after: number): Event!!SheetNeeds {
+  const failed: Event = { type: "runsRead", ticket, ok: false, count: 0, more: false }
+  const host = try WorkflowsScreenHost
+  const listing = try Listing.Machine
+  const sheet = try Sheet.Machine
+  const held = try WorkflowRows
+  const history = try WorkflowHistory
+  const workflow = workflowClient(host.request)
+  const current = try listing.get()
+  const row = selectedRow(current.place)
+  const selected = try held.row(owner, row)
+  if (current.owner !== owner || selected === undefined || selected.kind === "Reminder" || selected.kind === "Schedule") return failed
+  const scope = try host.owner()
+  if (!(try held.sameOwner(scope, owner))) return failed
+  const fetched = effect {
+    if (after > 0) return { all: (try history.view(owner, row)).all, newest: undefined }
+    if (selected.kind === "Routine") {
+      const { detail, executions } = try all({ detail: workflow.detail(selected.id), executions: workflow.executions(selected.id) }, { concurrency: 2 })
+      const tapped = detail.removed ? undefined : try host.tappedRun(detail.id)
+      const requested = tapped !== undefined && !executions.some((run) => run.id === tapped.id) ? [tapped, ...executions] : executions
+      return { newest: detail, all: requested.map(workflowRun) }
+    }
+    return { newest: undefined, all: (try readPromptRuns(selected.id)).map(promptRun) }
+  } catch () => undefined
+  if (fetched === undefined) return failed
+  const confirmed = try host.owner()
+  const final = try listing.get()
+  if (scope !== confirmed || final.owner !== owner || selectedRow(final.place) !== row || !Sheet.canRunsRead(try sheet.get(), ticket, 0)) return failed
+  if (after === 0) try history.store(owner, row, fetched.newest, fetched.all)
+  const remaining = Math.max(0, fetched.all.length - after)
+  return { type: "runsRead", ticket, ok: true, count: Math.min(Sheet.maxPage, remaining), more: remaining > Sheet.maxPage }
+}
+
+function rawExecution(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const nested = (value as Record<string, unknown>).execution
+  return typeof nested === "object" && nested !== null && !Array.isArray(nested) ? nested as Record<string, unknown> : undefined
+}
+
+function outputTruncated(raw: Record<string, unknown>, parsed: WorkflowRun): boolean {
+  if (typeof raw.truncated === "boolean") return raw.truncated
+  if (typeof raw.outputTruncated === "boolean") return raw.outputTruncated
+  if (typeof raw.output === "string") return raw.output.length > 4000
+  if (Array.isArray(raw.output) && raw.output.length === 1) {
+    const first = raw.output[0]
+    if (typeof first === "object" && first !== null && "text" in first && typeof (first as { text?: unknown }).text === "string") {
+      return ((first as { text: string }).text).length > 4000
+    }
+  }
+  return "truncated" in parsed && (parsed as { truncated?: unknown }).truncated === true
+}
+
+effect function output(ticket: number, number: number): Event!!SheetNeeds {
+  const failed: Event = { type: "outputRead", ticket, ok: false, text: "Empty", status: "NoRun" }
+  const host = try WorkflowsScreenHost
+  const listing = try Listing.Machine
+  const sheet = try Sheet.Machine
+  const held = try WorkflowRows
+  const history = try WorkflowHistory
+  const reading = try sheet.get()
+  const owner = reading.owner
+  const current = try listing.get()
+  const row = selectedRow(current.place)
+  const shown = try history.view(owner, row)
+  const selected = shown.opened?.number === number ? shown.opened.raw : shown.all.find((item) => item.number === number)?.raw
+  if (current.owner !== owner || reading.runId !== number || selected === undefined) return failed
+  const before = try host.owner()
+  if (!(try held.sameOwner(before, owner)) || !(try host.showing())) return failed
+  const payload = (host.request(`/api/workflow/executions/${encodeURIComponent(selected.id)}`, undefined) catch () => undefined)
+  const exec = rawExecution(payload)
+  const receipt = exec === undefined ? undefined : (parseWorkflowRun(exec) catch () => undefined)
+  if (receipt === undefined || receipt.id !== selected.id || receipt.workflowId !== selected.workflowId || receipt.versionId !== selected.versionId) return failed
+  const approvalRead = !receipt.finished && receipt.status === "waiting-approval" ? (workflowClient(host.request).approvals(receipt) catch () => undefined) : null
+  if (approvalRead === undefined) return failed
+  const after = try host.owner()
+  const final = try listing.get()
+  const truncated = exec !== undefined && outputTruncated(exec, receipt)
+  const text: Output = receipt.output === undefined || receipt.output.trim() === "" ? "Empty" : truncated ? "Truncated" : "Text"
+  const live = try sheet.get()
+  if (after !== before || final.owner !== owner || selectedRow(final.place) !== row ||
+    live.owner !== owner || live.runId !== number || !Sheet.canOutputRead(live, ticket, text) || !(try host.showing())) return failed
+  try history.output(owner, row, { number, raw: receipt, approvals: approvalRead?.finished === false && !approvalRead.cancellationRequested ? approvalRead.approvals : [] })
+  return { type: "outputRead", ticket, ok: true, text, status: statusOf(receipt) }
+}
+
+type SpeechNeeds = SheetNeeds | WorkflowsVoice | WorkflowsAssistant
+
+effect function speak(id: number, runId: number): Event!!SpeechNeeds {
+  const done: Event = { type: "speechEnded", id }
+  const host = try WorkflowsScreenHost
+  const listing = try Listing.Machine
+  const sheet = try Sheet.Machine
+  const history = try WorkflowHistory
+  const rows = try WorkflowRows
+  const view = try listing.get()
+  const row = selectedRow(view.place)
+  const opened = (try history.view(view.owner, row)).opened
+  const text = opened?.raw.output
+  if (opened?.number !== runId || !opened.raw.finished || text === undefined || text.trim() === "") return done
+  const context = try Effect.context<SpeechNeeds>()
+  const current = effect () => try Effect.provideContext(effect {
+    const read = try sheet.get()
+    const shown = try listing.get()
+    const run = (try history.view(view.owner, row)).opened?.raw
+    if (read.owner !== view.owner || read.runId !== runId || read.speech.id !== id || !Sheet.canStopSpeech(read)
+      || shown.owner !== view.owner || selectedRow(shown.place) !== row ||
+      run?.id !== opened.raw.id || run.versionId !== opened.raw.versionId || run.output !== text ||
+      !(try host.uncovered()) || !(try host.showing())) return false
+    return try rows.sameOwner(try host.owner(), view.owner)
+  }, context)
+  if (!(try current())) return done
+  if (!(try (try WorkflowsVoice).read(id, text, current)) && (try current())) try (try WorkflowsAssistant).tell("Couldn’t read this run aloud.")
+  return done
+}
+
+effect function askAboutRun(runId: number): void!!(SheetNeeds | WorkflowsAssistant) {
+  const host = try WorkflowsScreenHost
+  const listing = try (try Listing.Machine).get()
+  const current = try (try WorkflowHistory).view(listing.owner, selectedRow(listing.place))
+  const run = current.opened
+  if (run?.number !== runId || !(try (try WorkflowRows).sameOwner(try host.owner(), listing.owner))) return
+  const live = try (try Listing.Machine).get()
+  if (live.owner !== listing.owner || selectedRow(live.place) !== current.row) return
+  const assistant = try WorkflowsAssistant
+  const added = try assistant.attach({
+    id: `workflow-run:${run.raw.id}:${run.raw.versionId}`, name: "Workflow run.json", mimeType: "application/json", data: runReference(run.raw),
+  })
+  if (!added) try assistant.tell("The assistant couldn’t add this run to the chat.")
+}
+
+export function sheetJob(fx: Out): WorkflowsJob<Event, SpeechNeeds> {
+  return match (fx) {
+    when { tag: "ReadRuns", let ticket, let owner, let after }: answerJob("workflow history", reading(ticket, owner, after), { type: "runsRead", ticket, ok: false, count: 0, more: false });
+    when { tag: "ReadOutput", let ticket, let runId }: answerJob("workflow output", output(ticket, runId), { type: "outputRead", ticket, ok: false, text: "Empty", status: "NoRun" });
+    when { tag: "Speak", let id, let runId }: answerJob("workflow speech", speak(id, runId), { type: "speechEnded", id });
+    when { tag: "Silence" }: runJob("workflow speech", effect { try (try WorkflowsVoice).silence() });
+    when { tag: "AskAssistant", let runId }: runJob("workflow question", askAboutRun(runId));
+  }
+}
+
+export effect function backRunSheet(): boolean!!Sheet.Machine {
+  const sheet = try Sheet.Machine
+  if (!Sheet.canCloseRun(try sheet.get())) return false
+  try ignore(sheet.send({ type: "closeRun" }))
+  return true
+}
+
+export effect function followListedHistory(owner: number, row: number): void!!(WorkflowRows | WorkflowHistory | Sheet.Machine | WorkflowsVoice) {
+  const sheet = try Sheet.Machine
+  try (try WorkflowsVoice).silence()
+  try ignore(sheet.send({ type: "closeRun" }))
+  try ignore(sheet.send({ type: "restart" }))
+  try ignore(sheet.send({ type: "ownerChanged", owner }))
+  try (try WorkflowHistory).clear()
+  const selected = try (try WorkflowRows).row(owner, row)
+  if (selected?.kind === "Routine" || selected?.kind === "Prompt") try ignore(sheet.send({ type: "readHistory", removed: selected.removed }))
+}
+
+export effect function followWorkflowVersion(owner: number, target: number, version: number): void!!(WorkflowHistory | WorkflowDefinitions | Listing.Machine | Sheet.Machine) {
+  if (target <= 0 || version <= 0) return
+  const sheet = try Sheet.Machine
+  const live = try sheet.get()
+  if (live.runId <= 0 || live.owner !== owner) return
+  const listing = try (try Listing.Machine).get()
+  if (listing.owner !== owner || selectedRow(listing.place) !== target) return
+  const opened = (try (try WorkflowHistory).view(owner, target)).opened
+  const latest = try (try WorkflowDefinitions).read(target)
+  if (opened?.number !== live.runId || latest === undefined) return
+  if (latest.workflow.versionId !== opened.raw.versionId && live.newest <= live.version) {
+    const next = live.newest + 1
+    if (Sheet.canWorkflowChanged(live, next)) try ignore(sheet.send({ type: "workflowChanged", newest: next }))
+  }
+}
