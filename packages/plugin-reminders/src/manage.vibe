@@ -296,9 +296,11 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       const id = text(params, "subtaskId")
       const title = text(params, "subtaskTitle")?.toLowerCase()
       if (id === undefined && title === undefined) return refused("Please specify a subtask to toggle.")
-      const matches = (sub: ReminderSubtask) => sub.id === id || (title !== undefined && sub.title.toLowerCase().includes(title))
-      if (!target.subtasks.some(matches)) return refused("No matching subtask found.")
-      return done(`Updated subtask on "${target.title}".`, try patchItem(book, target.id, { subtasks: target.subtasks.map((sub) => matches(sub) ? { ...sub, done: !sub.done } : sub) }))
+      const chosen = id !== undefined ? target.subtasks.find((sub) => sub.id === id)
+        : target.subtasks.find((sub) => sub.title.toLowerCase() === title)
+        ?? target.subtasks.find((sub) => sub.title.toLowerCase().includes(title ?? ""))
+      if (chosen === undefined) return refused("No matching subtask found.")
+      return done(`Updated subtask on "${target.title}".`, try patchItem(book, target.id, { subtasks: target.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }
     default: {
       const named = params.listId !== undefined || params.listName !== undefined || params.list !== undefined
@@ -339,7 +341,9 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
     if (dueMinute === "invalid") return refused(invalidDueTime)
     const dueDate = dueDateOf(params, now, book.timeZone)
     if (dueDate === "invalid") return refused(invalidDueDate)
-    const list = listNamed(try book.store.read(), params)
+    const named = text(params, "listId") !== undefined || text(params, "listName") !== undefined || text(params, "list") !== undefined
+    const list = named ? listNamed(try book.store.read(), params) : undefined
+    if (named && list === undefined) return refused("Reminder list not found.")
     const created = try book.store.change((document, at) => createItem(document, at, {
       id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDate ?? null,
       dueMinute: dueMinute ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),

@@ -147,6 +147,35 @@ it.effect('See and create times in the zone I am asking about (spec/calendar/rea
   ])
 })
 
+it.effect(`Read the year of a stated date from the owner's words (spec/calendar/readClock.md, "A stated year wins, a wrong extracted year is corrected, and a past start asks first")`, effect () => {
+  const june = new Date("2026-06-15T16:00:00Z")
+  assert.deepStrictEqual([
+    parseExplicitLocalDate("next March 3", "America/New_York", june),
+    parseExplicitLocalDate("next 3/3", "America/New_York", june),
+    parseExplicitLocalDate("next year March 3", "America/New_York", june),
+    parseExplicitLocalDate("this year March 3", "America/New_York", june),
+    parseExplicitLocalDate("March 3 2027", "America/New_York", june),
+    parseExplicitLocalDate("next 11/25", "America/New_York", june),
+    parseExplicitLocalDate("next Friday on March 3", "America/New_York", june),
+    parseExplicitLocalDate("March 3", "America/New_York", june),
+    parseExplicitLocalDate("next March 3", "America/New_York", new Date("2026-02-15T16:00:00Z")),
+    parseExplicitLocalDate("내년 3월 3일", "America/New_York", june),
+    parseExplicitLocalDate("국내년 3월 3일", "America/New_York", june),
+  ], [
+    { year: 2027, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2026, month: 11, day: 25 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+    { year: 2027, month: 3, day: 3 },
+    { year: 2026, month: 3, day: 3 },
+  ])
+})
+
 const phoneCapabilities = ["calendar.local-event.v1", "calendar.draft.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "calendar.named-read.v1", "device.named-target.v1"]
 const turnStarted = Date.UTC(2026, 10, 22, 15, 0)
 
@@ -422,6 +451,13 @@ it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges fo
     parseStatedClockTimes("Sync 9:00am-101"),
     parseStatedClockTimes("Sync 9:00am-10:300"),
     parseStatedClockTimes("Sync 9:00am-10feet"),
+    parseStatedClockTimes("Sync 9-10:30"),
+    parseStatedClockTimes("Shift 23-01:30"),
+    parseStatedClockTimes("Call 9-10:30 or 10-11:30"),
+    parseStatedClockTimes("Deploy 2026-06-15"),
+    parseStatedClockTimes("Standup 12/3-10:30"),
+    parseStatedClockTimes("Release v1.3-10:30 notes"),
+    parseStatedClockTimes("Deploy 2026-06-15 from 9-10:30"),
   ], [
     { kind: "one", start: { hour: 11, minute: 0 }, end: { hour: 13, minute: 0 } },
     { kind: "one", start: { hour: 11, minute: 30 }, end: { hour: 12, minute: 30 } },
@@ -460,5 +496,12 @@ it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges fo
     { kind: "one", start: { hour: 9, minute: 0 } },
     { kind: "one", start: { hour: 9, minute: 0 } },
     { kind: "one", start: { hour: 9, minute: 0 } },
+    { kind: "one", start: { hour: 9, minute: 0 }, end: { hour: 10, minute: 30 } },
+    { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 1, minute: 30 } },
+    { kind: "several" },
+    { kind: "none" },
+    { kind: "one", start: { hour: 10, minute: 30 } },
+    { kind: "one", start: { hour: 10, minute: 30 } },
+    { kind: "one", start: { hour: 9, minute: 0 }, end: { hour: 10, minute: 30 } },
   ])
 })

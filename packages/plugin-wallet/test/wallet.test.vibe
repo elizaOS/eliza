@@ -973,3 +973,32 @@ it.live('Find a Solana transfer by its signature after its broadcast answer was 
     sends: 2,
   }))
 })
+
+it.live('Read holdings and quote an EVM token whose symbol returns bytes32, and deduplicate repeated token addresses regardless of hex case (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    chain.symbolEncoding = "bytes32"
+    const wallet = try openWallet(hostOver(files, chain, { WALLET_EVM_TOKENS: `${chain.token},${chain.token.toLowerCase()}` }))
+    const routes = walletPlugin(wallet, OWNER).routes ?? []
+    const made = try called<WalletStatus>(routes, "POST", "/api/wallet")
+    const account = made.body.accounts.find((held) => held.family === "evm")?.address ?? ""
+    chain.fund(account, 10n ** 19n)
+    chain.grant(account, 50_000_000n)
+    const holdings = (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).body
+    const quoted = try acted(wallet, OWNER, { subaction: "quote", chain: "evm", token: chain.token, recipient: chain.recipient, amount: "2.5" })
+    try Effect.try(() => assert.deepStrictEqual({
+      holdings,
+      quoted: [quoted.success, quoted.data?.atomicUnits, quoted.data?.symbol],
+    }, {
+      holdings: {
+        holdings: [
+          { family: "evm", chainId: "31337", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "10000000000000000000" },
+          { family: "evm", chainId: "31337", asset: chain.token, symbol: "MKR", decimals: 6, atomicUnits: "50000000" },
+        ],
+        unread: [],
+      },
+      quoted: [true, "2500000", "MKR"],
+    }))
+  }
+}, 60_000)

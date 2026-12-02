@@ -274,6 +274,28 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
   }
 })
 
+it.effect('A non-directory Download path is treated as an absent Downloads folder, and restore falls back to root when its original folder is replaced by a file (spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, fs, at } = try storage({ Download: "not a folder", "Archive/report.txt": "q1" })
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const downloads = try volume.category("downloads")
+        const [trashed] = try volume.trash({ paths: ["Archive/report.txt"] })
+        try fs.remove(at("Archive"), { recursive: true })
+        try fs.writeFileString(at("Archive"), "now a file")
+        const restored = try volume.restore([trashed.to ?? ""])
+        const body = try fs.readFileString(at("report.txt"))
+        try check(() => {
+          assert.deepEqual({ complete: downloads.complete, empty: downloads.empty, count: downloads.count }, { complete: true, empty: true, count: 0 })
+          assert.deepEqual(restored, [{ path: trashed.to ?? "", status: "restored", to: "report.txt" }])
+          assert.equal(body, "q1")
+        })
+      }
+    })
+  }
+})
+
 it.effect('Keep every batch outcome, including the ones I cannot be sure of (spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"; spec/files/reviewedOperations.md, "A retired batch dispatches nothing new, and an unknown chunk is never confirmed")', effect () => {
   const paths = Array.from({ length: 120 }, (_, index) => `Download/${index}.txt`)
   const device = fakeDevice((chunk, call) => call === 0 ? chunk.map((path) => ({ path, status: "trashed", to: `id-${path.slice(9, -4)}` }))
