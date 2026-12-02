@@ -364,7 +364,7 @@ The shell sends `stableRun` after `H::stableRunMs` in `Running`.
 pure def canStableRun(s: AgentService): bool = s.phase == Running and s.attempt > 0
 pure def stableRun(s: AgentService): AgentService = { ...s, attempt: 0 }
 pure def stepRestartDelayResetOnlyByStartOrStableRun(before: AgentService, via: str, after: AgentService): bool =
-  (after.attempt < before.attempt) implies (after.attempt == 0 and (via == "stableRun" or after.epoch > before.epoch))
+  (after.attempt < before.attempt) implies (after.attempt == 0 and (via == "stableRun" or after.epoch == nextEpoch(before)))
 ```
 
 ## Story: Start the agent when I sign in and stop it when I sign out
