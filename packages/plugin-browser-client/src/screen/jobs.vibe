@@ -495,7 +495,7 @@ effect function told(): void!!(BrowserTabHost | BrowserPages | BrowserScreenHost
   })
 }
 
-// spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "A page can go on to another page by itself, through a link or a redirect"
+// spec/browser/screen/address.md, "Only the latest load of the page commits it or fails it"; spec/browser/screen/address.md, "A page can go on to another page by itself, through a link or a redirect"; spec/browser/screen/address.md, "A page that replaces its own address at its own origin, without loading another document, is still the same load"
 effect function observedNativePage(raw: unknown): void!!(BrowserTabHost | BrowserPages | Tabs.Machine) {
   const host = try BrowserTabHost
   const observed = Option.getOrUndefined(nativeIdentity(raw))
@@ -521,8 +521,9 @@ effect function observedNativePage(raw: unknown): void!!(BrowserTabHost | Browse
   try (try BrowserPages).notify()
   const { info } = change
   let load = page.load
-  if (change.revisionChanged && !change.documentChanged && Page.canReaddressed(page, load, true, true)) {
-    try tellPage(tab, { type: "readdressed", load, sameOrigin: true, sameDocument: true })
+  if (change.readdressed && Page.canReaddressed(page, load, true, true)) {
+    const kept = try tellPage(tab, { type: "readdressed", load, sameOrigin: true, sameDocument: true })
+    if (kept && page.phase === "Shown" && Tabs.canTouch(try (try Tabs.Machine).get(), tab)) try tellTabs({ type: "touch", tab })
   }
   if (page.phase === "Shown" && navigation > 0 && info.loading === true && change.documentChanged && (try tellPage(tab, { type: "followed" }))) {
     load += 1
@@ -538,11 +539,6 @@ effect function observedNativePage(raw: unknown): void!!(BrowserTabHost | Browse
     if (try tellPage(tab, { type: "failed", load })) try tellShare(tab, { type: "pageFailed", failure: failedAt === "" ? "Refused" : "Unreachable", https: secure(failedAt === "" ? (info.url ?? "") : failedAt) })
   }
   else if (info.loading !== true && (try sync(() => host.session.pageBinding(change.id))) !== undefined) {
-    const before = URL.parse(change.previous?.url ?? "")
-    const after = URL.parse(info.url ?? "")
-    if (before !== null && after !== null && before.href !== after.href && info.committed === true && change.previous?.loading !== true) {
-      try tellPage(tab, { type: "readdressed", load, sameOrigin: before.origin === after.origin, sameDocument: true })
-    }
     try tellPage(tab, { type: "committed", load, secure: secure(info.url ?? "") })
   }
 }
