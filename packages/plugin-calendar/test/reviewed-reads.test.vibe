@@ -350,6 +350,8 @@ it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges fo
     parseStatedClockTimes("Lunch 12-1pm"),
     parseStatedClockTimes("Call 2-3pm"),
     parseStatedClockTimes("Shift 11pm-1pm"),
+    parseStatedClockTimes("Sync 15:00-16:00"),
+    parseStatedClockTimes("Sync 23:00-23:30"),
   ], [
     { kind: "one", start: { hour: 11, minute: 0 }, end: { hour: 13, minute: 0 } },
     { kind: "one", start: { hour: 11, minute: 30 }, end: { hour: 12, minute: 30 } },
@@ -358,5 +360,7 @@ it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges fo
     { kind: "one", start: { hour: 12, minute: 0 }, end: { hour: 13, minute: 0 } },
     { kind: "one", start: { hour: 14, minute: 0 }, end: { hour: 15, minute: 0 } },
     { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 13, minute: 0 } },
+    { kind: "one", start: { hour: 15, minute: 0 }, end: { hour: 16, minute: 0 } },
+    { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 23, minute: 30 } },
   ])
 })
