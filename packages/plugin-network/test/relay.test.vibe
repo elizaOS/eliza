@@ -62,7 +62,7 @@ it.live(`Set my availability using the dates in my own message (spec/network/ind
   const year = new Date(now).getUTCFullYear() + 1
   const apply = (messageId: string, text: string, until: string) => effect {
     const plugin = createNetworkEdgePlugin({ service, authority: {
-      turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
+      turn: { memberId: "local-member", appId: "ntwrk", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
       channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
     } })
     const action = plugin.actions?.find(({ name }) => name === "SET_STATE")

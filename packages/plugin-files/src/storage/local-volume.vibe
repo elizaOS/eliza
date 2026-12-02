@@ -159,9 +159,13 @@ export function localVolume(root: string, name = "Internal storage") {
       fs.makeDirectory(paths.join(root, TRASH, "info"), { recursive: true }) catch () => undefined
       const journal = try journalOf(id, { name: origin.name, origin: origin.path, directory: origin.directory, size: origin.size, mimeType: origin.mimeType })
       try orDie(journal.send({ type: "journal", op: "Trash", row, at: try Clock.currentTimeMillis }))
-      const moved = try succeeded(fs.rename(at(path), trashFile(id)))
-      try orDie(journal.send({ type: "moveToTrash", acknowledged: moved }))
-      if (moved) return { path, status: "trashed", to: id }
+      const moveOutcome = try Effect.match(fs.rename(at(path), trashFile(id)), {
+        onSuccess: () => "MoveSucceeded" as const,
+        onFailure: (failure) => failure.reason._tag === "Unknown" ? "MoveUnknownOutcome" as const : "MoveFailedOutcome" as const,
+      })
+      try orDie(journal.send({ type: "moveToTrash", moveOutcome }))
+      if (moveOutcome === "MoveSucceeded") return { path, status: "trashed", to: id }
+      if (moveOutcome === "MoveUnknownOutcome") return { path, status: "unknown" }
       try orDie(journal.send({ type: "undoFailedJournal" }))
       fs.remove(trashInfo(id)) catch () => undefined
       return { path, status: "failed" }
@@ -240,7 +244,8 @@ export function localVolume(root: string, name = "Internal storage") {
           if (read === undefined || resident === undefined) throw refused("unavailable", "The Trash item could not be read")
           if (listUnreadable(items, id, read, resident) || kept === undefined) continue
           if (!resident) {
-            fs.remove(trashInfo(id)) catch () => undefined
+            if (kept.row.phase === "Expiring") try orDie(apply(kept.row, { type: "completePrune", writeAcknowledged: try succeeded(fs.remove(trashInfo(id))) }))
+            else if (kept.row.phase !== "MoveUnknown") (fs.remove(trashInfo(id)) catch () => undefined)
             continue
           }
           if (canPrune(kept.row, now)) {
@@ -265,7 +270,11 @@ export function localVolume(root: string, name = "Internal storage") {
           fs.makeDirectory(at(folder), { recursive: true }) catch () => undefined
           const target = (placed(folder, kept.name, kept.directory) catch () => undefined)
           const moved = target !== undefined && (try succeeded(fs.rename(trashFile(id), at(target))))
-          if (moved) (fs.remove(trashInfo(id)) catch () => undefined)
+          if (moved) {
+            const { row: _row, ...base } = kept
+            try orDie((try journalOf(id, base)).send({ type: "restoreFromTrash" }))
+            fs.remove(trashInfo(id)) catch () => undefined
+          }
           outcomes.push(moved && target !== undefined ? { path: id, status: "restored", to: target } : { path: id, status: "failed" })
         }
         return outcomes
