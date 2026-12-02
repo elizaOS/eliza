@@ -228,6 +228,25 @@ pure def sometimesCalendarsAreRefused(b: Builder): bool = b.access.grant == P::D
 pure def sometimesCalendarsAreLimited(b: Builder): bool = b.access.grant == P::Limited and b.choices.status == R::Loaded
 
 pure def sometimesNotesAreChosen(b: Builder): bool = b.steps.some(s => s.op == T::SelectedNotes and s.items >= 1)
+
+pure val eval_witness_sometimesNotesAreChosen = (
+  ("ownerChanged", 1),
+  ("openBuilder", 0, 0, false),
+  ("offerRead", 1, true, true, true, true, true, true, List(), 0, S::daily(0)),
+  ("listChoices", T::SelectedNotes),
+  ("choicesListed", 1, true),
+  ("addStep", T::SelectedNotes, 0, 0, 2, T::FixedDates, 1),
+)
+
+pure val eval_witness_sometimesCalendarsAreLimited = (
+  ("ownerChanged", 1),
+  ("openBuilder", 0, 0, false),
+  ("offerRead", 1, true, true, true, true, true, true, List(), 0, S::daily(0)),
+  "askCalendarAccess",
+  ("calendarAccess", P::Limited),
+  ("listChoices", T::CalendarRange),
+  ("choicesListed", 1, true),
+)
 ```
 
 ## Story: Choose when a workflow runs
