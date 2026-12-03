@@ -7,6 +7,7 @@ module node {
   import { messageView } from "../conversation/history.vibe"
   import { hostNoteMark } from "../conversation/reply-text.vibe"
   import { processTurn } from "../conversation/turns.vibe"
+  import type { RecapWindow } from "./communications-recap.vibe"
   import type { ConversationNews } from "../host/module.vibe"
 
   export type ResolvedRoom =
@@ -26,6 +27,7 @@ module node {
     readonly displayName: string
     readonly instructions: string
     readonly calendar?: { readonly timezone: string; readonly cutoff: number }
+    readonly program?: "communications-recap-v1"
   }
 
   export interface TriggerDelivery {
@@ -71,13 +73,18 @@ module node {
     }
   }
 
-  function describePrompt({ calendar, displayName, instructions }: FiredPrompt): string {
-    const command = `Scheduled trigger "${displayName}" fired. Do this now: ${instructions.trim()}`
-    if (calendar === undefined || !knownZone(calendar.timezone)) return command
+  function windowOf(calendar: FiredPrompt["calendar"]): (RecapWindow & { readonly day: string; readonly timezone: string }) | undefined {
+    if (calendar === undefined || !knownZone(calendar.timezone)) return undefined
     const through = new Date(calendar.cutoff)
     const day = through.toLocaleDateString("en-CA", { timeZone: calendar.timezone })
     const start = new Date(firstOfLocalDay(Date.parse(day), calendar.timezone))
-    return `${command}\n${hostNoteMark}: The schedule's local date is ${day} in ${calendar.timezone}. For today up to this occurrence, use [${start.toISOString()}, ${through.toISOString()}) as the time window.`
+    return { day, timezone: calendar.timezone, startAt: start.toISOString(), endAt: through.toISOString() }
+  }
+
+  function describePrompt({ displayName, instructions }: FiredPrompt, window: ReturnType<typeof windowOf>): string {
+    const command = `Scheduled trigger "${displayName}" fired. Do this now: ${instructions.trim()}`
+    if (window === undefined) return command
+    return `${command}\n${hostNoteMark}: The schedule's local date is ${window.day} in ${window.timezone}. For today up to this occurrence, use [${window.startAt}, ${window.endAt}) as the time window.`
   }
 
   export function triggerDelivery(runtime: AgentRuntime, owner: ConversationOwner, news: ConversationNews): TriggerDelivery {
@@ -104,8 +111,13 @@ module node {
         const conversation = await store.find(conversationId)
         if (conversation === undefined) return { kind: "RoomGone" }
         try {
-          const told = describePrompt(prompt)
-          const result = await processTurn(runtime, owner, conversation, told, signal, { metadata: { type: "custom", triggerId }, input: { source: MESSAGE_SOURCE_TRIGGER_PROMPT } })
+          const window = windowOf(prompt.calendar)
+          if (prompt.program !== undefined && window === undefined) return { kind: "Turn", turn: "Denied", reason: "The recap's local time window was unavailable" }
+          const told = describePrompt(prompt, window)
+          const result = await processTurn(runtime, owner, conversation, told, signal, {
+            metadata: { type: "custom", triggerId }, input: { source: MESSAGE_SOURCE_TRIGGER_PROMPT },
+            ...(prompt.program === undefined || window === undefined ? {} : { scheduledRecap: { startAt: window.startAt, endAt: window.endAt } }),
+          })
           await announce(conversation, result.responseMessages).catch((cause: unknown) => runtime.reportError("triggers.announce", cause, { triggerId, conversationId }))
           return turnOf(result)
         } catch (cause) {

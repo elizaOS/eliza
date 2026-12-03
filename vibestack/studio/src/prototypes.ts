@@ -733,7 +733,8 @@ window.addEventListener("message",function(ev){
     theme=msg.theme==="dark"?"dark":"light";
     pins=Array.isArray(msg.pins)?msg.pins:[];
     setMode(msg.mode);
-    scheduleRender();
+    if(raf){window.cancelAnimationFrame(raf);raf=0;}
+    renderPins();
     return;
   }
   if(msg.type==="vs-proto:focus"&&msg.token===token){

@@ -1,6 +1,7 @@
 // What a project needs from a box: the committed `remote` key of
 // vibestack.json. It never says where commands run; that is machine config.
 // Pure: parsing, defaults, per-command requirements and routing.
+import path from "node:path";
 import type { Lifetime } from "./job.ts";
 
 export interface CommandOverride {
@@ -25,13 +26,17 @@ export interface RemoteProject {
   include?: string[];
   /** Ignored paths that only come back from the box: generated files the laptop never sends. */
   outputs?: string[];
-  /** Names of environment variables copied from the invoking shell. */
+  /** Ignored or generated paths that stay on the box when a run ends, until `vsr pull` asks for them. */
+  lazyOutputs?: string[];
+  /** Environment for the command: a name is copied from the invoking shell, `NAME=value` sets it whatever the shell holds. */
   env?: string[];
   /** Run in the box worktree before a command when `setupInputs` changed. */
   setup?: string[];
   setupInputs?: string[];
-  /** Run when this list or a lockfile among `setupInputs` changes, or a tool it installed is gone: what the box needs installed. */
+  /** Run when this list, a lockfile among `setupInputs` or a file among `provisionInputs` changes, or a tool it installed is gone: what the box needs installed. */
   provision?: string[];
+  /** Files beside the lockfiles that decide what `provision` installs, such as a vendored tool's own list of versions. */
+  provisionInputs?: string[];
   /** Run once per boot of the box in each worktree, after setup and provision: what a command needs running, such as a local database. */
   start?: string[];
   /** The most a command that is not watched may run, whoever is connected. */
@@ -56,10 +61,15 @@ export interface Requirements {
   readonly lifetime: Lifetime;
   readonly include: readonly string[];
   readonly outputs: readonly string[];
+  readonly lazyOutputs: readonly string[];
+  /** Variables copied from the invoking shell. */
   readonly envNames: readonly string[];
+  /** Variables the project sets itself; they win over the shell's. */
+  readonly envValues: Readonly<Record<string, string>>;
   readonly setup: readonly string[];
   readonly setupInputs: readonly string[];
   readonly provision: readonly string[];
+  readonly provisionInputs: readonly string[];
   readonly start: readonly string[];
   /** The exact Node version commands run with on the box: "26.13.1". */
   readonly node: string;
@@ -70,8 +80,11 @@ export const DEFAULTS = {
   cpus: 4,
   include: ["**/.env", "**/.env.*", "**/.dev.vars", "**/.dev.vars.*"],
   outputs: ["gen/**", "**/gen/**"],
+  lazyOutputs: ["gen/traces/**", "**/gen/traces/**"],
   setup: ["pnpm install --frozen-lockfile --prefer-offline"],
   setupInputs: ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc", "patches/**"],
+  /** A vendored vibestack names the Dafny its doctor installs in its own source, not in a lockfile. */
+  provisionInputs: ["**/vibestack/doctor.ts"],
   timeoutMinutes: 1440,
   stallMinutes: 45,
   detachHours: 12,
@@ -85,11 +98,12 @@ const WATCHED = /(?:^|:)(?:dev|start|serve|preview|studio|storybook|watch)(?::|$
 const GB = 1024 ** 3;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const KEYS = new Set(["memoryGb", "cpus", "commands", "include", "outputs", "env", "setup", "setupInputs", "provision", "start", "timeoutMinutes", "stallMinutes", "detachHours", "node"]);
+const KEYS = new Set(["memoryGb", "cpus", "commands", "include", "outputs", "lazyOutputs", "env", "setup", "setupInputs", "provision", "provisionInputs", "start", "timeoutMinutes", "stallMinutes", "detachHours", "node"]);
 /** The numbers a project sets, for every command or for one, and the most each may be. */
 const LIMITS = { memoryGb: 4096, cpus: 512, timeoutMinutes: 7 * 24 * 60, stallMinutes: 7 * 24 * 60 } as const;
 const isLimit = (key: string): key is keyof typeof LIMITS => Object.hasOwn(LIMITS, key);
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A variable's name, or `NAME=value`. */
+const ENV_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s;
 
 function positive(value: unknown, field: string, source: string, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > max) throw new Error(`${source}.${field} must be a number between 0 and ${max}`);
@@ -120,8 +134,8 @@ export function parseRemoteProject(raw: unknown, source: string, mode: "strict" 
     switch (key) {
       case "memoryGb": case "cpus": case "timeoutMinutes": case "stallMinutes": out[key] = positive(value, key, source, LIMITS[key]); break;
       case "detachHours": out.detachHours = positive(value, key, source, 7 * 24); break;
-      case "include": case "outputs": case "setupInputs": out[key] = strings(value, key, source, relativeGlob); break;
-      case "env": out.env = strings(value, key, source, (name) => ENV_NAME.test(name)); break;
+      case "include": case "outputs": case "lazyOutputs": case "setupInputs": case "provisionInputs": out[key] = strings(value, key, source, relativeGlob); break;
+      case "env": out.env = strings(value, key, source, (entry) => ENV_ENTRY.test(entry)); break;
       case "setup": case "provision": case "start": out[key] = strings(value, key, source); break;
       case "node":
         if (typeof value !== "string" || !NODE_VERSION.test(value)) throw new Error(`${source}.node must be an exact version such as "${BOX_NODE}"`);
@@ -156,6 +170,7 @@ export function requirementsFor(layers: readonly RemoteProject[], script: string
   const override: CommandOverride = Object.assign({}, ...overrides);
   const memoryBytes = Math.round((override.memoryGb ?? merged.memoryGb ?? DEFAULTS.memoryGb) * GB);
   const watch = override.watch ?? (script !== null && WATCHED.test(script));
+  const env = (merged.env ?? []).map((entry) => ENV_ENTRY.exec(entry)!);
   return {
     memoryBytes,
     // Most runs peak well below their limit; reserving all of it would admit few at a time.
@@ -172,14 +187,29 @@ export function requirementsFor(layers: readonly RemoteProject[], script: string
       },
     include: merged.include ?? DEFAULTS.include,
     outputs: merged.outputs ?? DEFAULTS.outputs,
-    envNames: merged.env ?? [],
+    lazyOutputs: merged.lazyOutputs ?? DEFAULTS.lazyOutputs,
+    envNames: env.flatMap(([, name, value]) => (value === undefined ? [name!] : [])),
+    envValues: Object.fromEntries(env.flatMap(([, name, value]) => (value === undefined ? [] : [[name!, value]]))),
     setup: merged.setup ?? DEFAULTS.setup,
     setupInputs: merged.setupInputs ?? DEFAULTS.setupInputs,
     provision: merged.provision ?? [],
+    provisionInputs: merged.provisionInputs ?? DEFAULTS.provisionInputs,
     start: merged.start ?? [],
     node: merged.node ?? BOX_NODE,
   };
 }
+
+const matches = (globs: readonly string[], file: string) => globs.some((glob) => path.matchesGlob(file, glob));
+
+/** Pure. Whether the laptop never sends `file` and only takes it back: an ignored file among `outputs`. */
+export const isOutput = (needs: Pick<Requirements, "outputs">, file: string): boolean => matches(needs.outputs, file);
+
+/**
+ * Pure. Whether a file a run left on the box comes back to the laptop when the run ends: every file but
+ * a lazy output, which stays on the box until `vsr pull` asks for it. The box's result tree and the
+ * state it takes the laptop to hold are both built with it.
+ */
+export const returnsToLaptop = (needs: Pick<Requirements, "lazyOutputs">, file: string): boolean => !matches(needs.lazyOutputs, file);
 
 /** The box this project needs: room for its largest remote command, so the box is sized once, not per command. */
 export function boxRequirements(layers: readonly RemoteProject[]): { memoryBytes: number; cpus: number } {
@@ -195,8 +225,8 @@ export function boxRequirements(layers: readonly RemoteProject[]): { memoryBytes
 export const SHIMMED = ["pnpm", "npx", "pnpx", "vsr"] as const;
 export type Tool = (typeof SHIMMED)[number];
 
-/** What `vsr` answers itself, about this worktree's runs on its box, instead of running a program of that name there. */
-const RUNNER_COMMANDS = ["runs", "attach", "cancel"] as const;
+/** What `vsr` answers itself, about this worktree's runs and files on its box, instead of running a program of that name there. */
+const RUNNER_COMMANDS = ["runs", "attach", "cancel", "pull"] as const;
 type RunnerCommand = (typeof RUNNER_COMMANDS)[number];
 const isRunnerCommand = (name: string | undefined): name is RunnerCommand => RUNNER_COMMANDS.some((command) => command === name);
 

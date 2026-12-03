@@ -3,10 +3,36 @@ import fs from "node:fs";
 import path from "node:path";
 import { executableDigest, InstallationChanged, lasting } from "./installed.ts";
 import { exec, findDafny, formatStamp, NEEDS_DAFNY, onPath, stamp } from "./run.ts";
-import { sha } from "./util.ts";
 
 type Stamps = Iterable<readonly [string, string]>;
 export type ParsedStamp = readonly [file: string, empty: boolean, dev: bigint, ino: bigint, size: bigint, mtimeNs: bigint, ctimeNs: bigint];
+export type GroupedStamps = [dir: string, entries: [name: string, stamp: string][]][];
+
+export function encodeStamps(entries: Stamps): GroupedStamps {
+  const byDir = new Map<string, [string, string][]>();
+  for (const [file, value] of entries) {
+    const dir = path.dirname(file);
+    const name = path.basename(file);
+    const list = byDir.get(dir);
+    if (list) list.push([name, value]);
+    else byDir.set(dir, [[name, value]]);
+  }
+  return [...byDir.entries()];
+}
+
+export function decodeStamps(value: unknown): [string, string][] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: [string, string][] = [];
+  for (const group of value) {
+    if (!Array.isArray(group) || group.length !== 2 || typeof group[0] !== "string" || !Array.isArray(group[1])) return undefined;
+    const [dir, entries] = group;
+    for (const item of entries) {
+      if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || typeof item[1] !== "string") return undefined;
+      out.push([path.join(dir, item[0]), item[1]]);
+    }
+  }
+  return out;
+}
 
 export function fileStamp(file: string, follow = true): string {
   try {
@@ -120,37 +146,60 @@ function treeFiles(directory: string, layout?: Map<string, ParsedStamp>, layoutH
 }
 
 function treeDigest(directory: string, files = treeFiles(directory), stamps?: ReadonlyMap<string, string>, onCompute?: () => void) {
-  const combined = sha(...files.map((file) => {
+  const stampHash = createHash("sha256");
+  for (const file of files) {
     const full = path.join(directory, file);
-    return `${file}\0${stamps?.get(full) ?? fileStamp(full)}`;
-  }));
+    stampHash.update(`${file}\0${stamps?.get(full) ?? fileStamp(full)}\0`);
+  }
+  const combined = stampHash.digest("hex");
   const { value, keep } = lasting(`tree-digest ${directory}`, [directory], combined);
   if (value !== undefined) return value;
   onCompute?.();
-  return keep(sha(...files.map((file) => {
+  const contentHash = createHash("sha256");
+  for (const file of files) {
     const full = path.join(directory, file);
-    return `${file}\0${createHash("sha256").update(fs.readFileSync(full)).digest("hex")}`;
-  })));
+    contentHash.update(`${file}\0${createHash("sha256").update(fs.readFileSync(full)).digest("hex")}\0`);
+  }
+  return keep(contentHash.digest("hex"));
 }
 
-function dafnyInstallation() {
-  const launcher = findDafny();
-  if (!launcher) throw new Error("Dafny is not on PATH or in ~/.cache/vibestack/dafny/4.11; the task cache needs its toolchain fingerprint");
-  const real = fs.realpathSync(launcher);
-  const locations = [path.dirname(real), path.resolve(path.dirname(real), "../libexec")];
-  const selectedFiles = [launcher, ...locations.map((dir) => path.join(dir, "Dafny.dll"))];
-  const assemblies = locations.find((dir) => fs.existsSync(path.join(dir, "Dafny.dll")));
-  if (!assemblies) throw new Error("Dafny.dll is not beside Dafny or in ../libexec; the task cache cannot fingerprint this installation");
+function readShebangHead(file: string): string | undefined {
+  const fd = fs.openSync(file, "r");
+  try {
+    const magic = Buffer.allocUnsafe(2);
+    if (fs.readSync(fd, magic, 0, 2, 0) < 2 || magic[0] !== 0x23 || magic[1] !== 0x21) return undefined;
+    const chunk = Buffer.allocUnsafe(4094);
+    const read = fs.readSync(fd, chunk, 0, chunk.byteLength, 2);
+    if (read < chunk.byteLength) return `#!${chunk.subarray(0, read).toString("utf8")}`;
+  } finally {
+    fs.closeSync(fd);
+  }
+  return fs.readFileSync(file, "utf8");
+}
+
+function followLauncherChain(real: string, selectedFiles: string[]): string[] {
   const launchers = [real];
   for (;;) {
-    const bytes = fs.readFileSync(launchers[launchers.length - 1]);
-    const next = bytes.subarray(0, 2).toString() === "#!" ? bytes.toString().match(/\bexec\s+"([^"\n]*[\\/]dotnet(?:\.exe)?)"/)?.[1] : undefined;
+    const head = readShebangHead(launchers[launchers.length - 1]);
+    const next = head ? head.match(/\bexec\s+"([^"\n]*[\\/]dotnet(?:\.exe)?)"/)?.[1] : undefined;
     if (!next) break;
     selectedFiles.push(next);
     launchers.push(fs.realpathSync(next));
     fs.accessSync(launchers[launchers.length - 1], fs.constants.X_OK);
     if (launchers.length > 5) throw new Error("Dafny's runtime launcher chain does not terminate");
   }
+  return launchers;
+}
+
+function dafnyInstallation(knownLauncher = findDafny()) {
+  const launcher = knownLauncher;
+  if (!launcher) throw new Error("Dafny is not on PATH or in ~/.cache/vibestack/dafny/4.11; the task cache needs its toolchain fingerprint");
+  const real = fs.realpathSync(launcher);
+  const locations = [path.dirname(real), path.resolve(path.dirname(real), "../libexec")];
+  const selectedFiles = [launcher, ...locations.map((dir) => path.join(dir, "Dafny.dll"))];
+  const assemblies = locations.find((dir) => fs.existsSync(path.join(dir, "Dafny.dll")));
+  if (!assemblies) throw new Error("Dafny.dll is not beside Dafny or in ../libexec; the task cache cannot fingerprint this installation");
+  const launchers = followLauncherChain(real, selectedFiles);
   const runtimeDirs = ["host", "shared"].map((dir) => path.join(path.dirname(launchers[launchers.length - 1]), dir));
   selectedFiles.push(...runtimeDirs);
   const runtime = runtimeDirs.filter((dir) => fs.existsSync(dir));
@@ -215,15 +264,48 @@ export function readDafnyInstallation(): DafnyInstall | { at: string; files?: un
   }
 }
 
+async function queryDafnyVersion(executable: string, installed: ReturnType<typeof lasting> | undefined, onCompute?: () => void): Promise<{ version?: string; problem?: string }> {
+  if (installed?.value) return dafnySaid(installed.value);
+  onCompute?.();
+  const r = await exec(executable, ["--version"], process.cwd());
+  const version = r.status === 0 ? r.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
+  if (version && !r.stopped) installed?.keep(version);
+  return dafnySaid(version, r.stopped, `${r.stdout}${r.stderr}`);
+}
+
 export async function readDafnyVersion(inst: DafnyInstall | undefined, onCompute?: () => void): Promise<{ version?: string; problem?: string }> {
   try {
-    const installed = inst && lasting(`dafny --version ${inst.files[0]}`, [inst.files[0]], sha(...inst.files.map((f) => inst.stamps.get(f)!)));
-    if (installed?.value) return dafnySaid(installed.value);
-    onCompute?.();
-    const r = await exec(inst?.launchers[0] ?? findDafny() ?? "dafny", ["--version"], process.cwd());
-    const version = r.status === 0 ? r.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
-    if (version && !r.stopped) installed?.keep(version);
-    return dafnySaid(version, r.stopped, `${r.stdout}${r.stderr}`);
+    let installed: ReturnType<typeof lasting> | undefined;
+    if (inst) {
+      const hash = createHash("sha256");
+      for (const f of inst.files) hash.update(`${inst.stamps.get(f)!}\0`);
+      installed = lasting(`dafny --version ${inst.files[0]}`, [inst.files[0]], hash.digest("hex"));
+    }
+    return await queryDafnyVersion(inst?.launchers[0] ?? findDafny() ?? "dafny", installed, onCompute);
+  } catch (e) {
+    return { problem: `Dafny could not be run (${(e as Error).message}): ${NEEDS_DAFNY}` };
+  }
+}
+
+export async function readDafnyVersionFast(): Promise<{ version?: string; problem?: string }> {
+  try {
+    const launcher = findDafny();
+    if (!launcher) return dafnySaid(undefined, undefined, "not found on PATH");
+    const real = fs.realpathSync(launcher);
+    const locations = [path.dirname(real), path.resolve(path.dirname(real), "../libexec")];
+    const dll = locations.map((dir) => path.join(dir, "Dafny.dll")).find((file) => fs.existsSync(file));
+    const watched = dll ? [launcher, real, dll] : [launcher, real];
+    const chain = followLauncherChain(real, watched);
+    for (const target of chain.slice(1)) watched.push(target);
+    if (dll && chain.length === 1) {
+      const dotnet = onPath("dotnet");
+      if (dotnet) {
+        watched.push(dotnet);
+        try { watched.push(fs.realpathSync(dotnet)); } catch { /* ignore */ }
+      }
+    }
+    const installed = lasting(`dafny --version-fast ${real}`, [real], stamp(watched));
+    return await queryDafnyVersion(real, installed);
   } catch (e) {
     return { problem: `Dafny could not be run (${(e as Error).message}): ${NEEDS_DAFNY}` };
   }
@@ -247,8 +329,8 @@ class SolverUnavailable extends Error {}
  * the one installed beside Dafny's launcher, as a package manager installs Dafny's solver with it; and last the one the
  * PATH finds. The first is taken, and its version and bytes are part of every proof's key (cache.ts, `verifierIdentity`).
  */
-export function solverCandidates(): string[] {
-  const dafny = findDafny();
+export function solverCandidates(knownDafny?: string | null): string[] {
+  const dafny = knownDafny === undefined ? findDafny() : knownDafny ?? undefined;
   const fromPath = onPath("z3");
   if (!dafny) return fromPath ? [fromPath] : [];
   const real = fs.realpathSync(dafny);
@@ -266,14 +348,15 @@ export const solverStamp = (candidates: string[]) => JSON.stringify(candidates.m
  * The solver a proof runs: the first of `solverCandidates`, by where it is alone. One that cannot say its version, as a
  * busy machine can make it, stops the proof stage for this check rather than proving with the next one under another identity.
  */
-export async function resolveSolver(onCandidates?: (stampText: string) => void): Promise<{ path: string; version: string }> {
-  const candidates = solverCandidates();
+export async function resolveSolver(onCandidates?: (stampText: string) => void, onCompute?: () => void, knownDafny?: string | null): Promise<{ path: string; version: string }> {
+  const candidates = solverCandidates(knownDafny);
   onCandidates?.(solverStamp(candidates));
   const [chosen] = candidates;
-  if (!chosen) throw new SolverUnavailable(`the proof stage needs a Z3 solver: none is bundled with ${findDafny() ?? "Dafny"}, beside it or on the PATH; run \`vibestack doctor --install-dafny\``);
+  if (!chosen) throw new SolverUnavailable(`the proof stage needs a Z3 solver: none is bundled with ${knownDafny ?? findDafny() ?? "Dafny"}, beside it or on the PATH; run \`vibestack doctor --install-dafny\``);
   const real = fs.realpathSync(chosen);
   const { value, keep } = lasting(`z3 --version ${chosen}`, [chosen, real]);
   if (value) return { path: real, version: value };
+  onCompute?.();
   const result = await exec(chosen, ["--version"], path.dirname(chosen)).catch((error: Error) => ({ status: -1, stdout: "", stderr: error.message, stopped: undefined }));
   const version = result.status === 0 && !result.stopped && result.stdout.match(/Z3 version (\d+\.\d+\.\d+)/)?.[1];
   if (!version) throw new SolverUnavailable(`${chosen} did not say its version (${(result.stopped ?? result.stderr.trim()) || result.stdout.trim() || `status ${result.status}`}); check again`);
@@ -296,11 +379,13 @@ export interface ToolchainFingerprintOptions {
 
 export async function toolchainFingerprint(options?: ToolchainFingerprintOptions) {
   const includeFormal = options?.formal !== false;
+  const dafnyBin = includeFormal ? (findDafny() ?? null) : null;
   let installed: DafnyInstall | { at: string; files?: undefined } | undefined;
   let solverAt: string | undefined;
+  let computedSolver = false;
   const [z3, compiler] = await Promise.all([
     includeFormal
-      ? resolveSolver((at) => { solverAt = at; }).catch((error: unknown) => {
+      ? resolveSolver((at) => { solverAt = at; }, () => { computedSolver = true; }, dafnyBin).catch((error: unknown) => {
         if (error instanceof SolverUnavailable) return null;
         throw error;
       })
@@ -311,11 +396,11 @@ export async function toolchainFingerprint(options?: ToolchainFingerprintOptions
   if (compiler) fs.accessSync(compiler, fs.constants.X_OK);
   if (z3) fs.accessSync(z3.path, fs.constants.X_OK);
   let computedDafny = false;
-  const dafny = includeFormal && findDafny()
+  const dafny = includeFormal && dafnyBin
     ? await readDafnyIdentity((installed = readDafnyInstallation()).files ? installed : undefined, () => { computedDafny = true; })
     : null;
   if (includeFormal && ((installed && (computedDafny || !installed.files) && (installed.files ? !installed.unchanged() : readDafnyInstallation().at !== installed.at))
-    || (solverAt !== undefined && solverStamp(solverCandidates()) !== solverAt))) {
+    || (solverAt !== undefined && (computedSolver || computedDafny || !installed?.files) && solverStamp(solverCandidates()) !== solverAt))) {
     throw new InstallationChanged();
   }
   return {

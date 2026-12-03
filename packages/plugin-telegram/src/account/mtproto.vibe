@@ -396,7 +396,7 @@ module mtproto {
           if (keep(item)) pinned.push(item)
         }
         page.push(...pinned.slice(skip, skip + limit))
-        if (skip + limit < pinned.length) next = `pinned/${skip + limit}`
+        if (page.length === limit) next = `pinned/${skip + limit}`
       }
       if (next === "" && page.length < limit) {
         const after = cursor?.kind === "after" ? cursor : undefined

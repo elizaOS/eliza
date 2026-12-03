@@ -9,6 +9,8 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import { chromium, type Browser } from "playwright"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { ExperimentalNodeProcess } from "vibelang-runtime/experimental/platform-node"
+import { EXPOSURE, accepts, lanAddresses } from "../../device.ts"
 import { acceptReviews, readSpecs, type Result } from "../../pipeline.ts"
 import { manifestOf, nodesOf } from "../src/doc.ts"
 import { NODE, REPO_ROOT, STUDIO_ROOT, TOOLS, type Snapshot } from "../src/project.ts"
@@ -17,7 +19,7 @@ import type { ComponentIndex } from "../../stories/emit.ts"
 import { serve, startStudio } from "../src/server.vibe"
 import { agents, scratch } from "./served.vibe"
 
-const services = Layer.merge(NodeServices.layer, NodeHttpClient.layerNodeHttp)
+const services = Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp, ExperimentalNodeProcess.layer)
 const check = (f: () => void) => Effect.try(f)
 
 /** How a page talks to a studio at `url`: an answer's status and body. */
@@ -79,8 +81,26 @@ effect function browse(url: string) {
   return { page, on: <A>(f: () => Promise<A>) => tryPromise(f) }
 }
 
-/** An app at its boundary: a development server that says where it serves, as Vite does, and answers every request. */
-const APP = `require("node:http").createServer((_, res) => res.end("door app")).listen(0, "127.0.0.1", function () { console.log("  Local: http://localhost:" + this.address().port + "/") })`
+/**
+ * An app at its boundary: a development server that says where it serves and which folder, as Vite with `vibestack/vite`
+ * does, and answers every other request. It serves this computer alone on a free port, or the address and port it is
+ * given, over https with the certificate in its folder when it is told to.
+ */
+const APP = `const answer = (req, res) => res.end(req.url === "/__vibestack/app-dir" ? process.cwd() : "door app"); const tls = process.argv[4] === "https"; (tls ? require("node:https").createServer({ key: require("node:fs").readFileSync("key.pem"), cert: require("node:fs").readFileSync("cert.pem") }, answer) : require("node:http").createServer(answer)).listen(Number(process.argv[3] ?? 0), process.argv[2] ?? "127.0.0.1", function () { console.log("  Local: " + (tls ? "https" : "http") + "://localhost:" + this.address().port + "/") })`
+
+/** A project whose app is `APP`, started by its `start` script, with a `pnpm cli` and a build. */
+const DOOR = { "spec/index.md": "# Door\n", "app.js": APP, "package.json": JSON.stringify({
+  name: "door", scripts: { start: "node app.js", cli: "node -e 0", build: "node -e \"require('node:fs').writeFileSync('built.txt', 'door')\"" },
+}) }
+
+/** What `/api/device` answered, with only the first network address, and whether a QR code of it was drawn. */
+const firstOnNetwork = (found: any) => ({ ...found, network: { urls: found.network?.urls.slice(0, 1), warning: found.network?.warning, drawn: found.network?.qr.size > 0 && found.network?.qr.modules !== "" } })
+
+/** The first of Vite's ports 5173 to 5192 that nothing on this computer accepts on. */
+const freeVitePort = () => tryPromise(async () => {
+  for (const at of Array.from({ length: 20 }, (_, offset) => 5173 + offset)) if (!(await accepts("localhost", at))) return at
+  throw new Error("Vite's ports 5173 to 5192 are all taken")
+})
 
 describe.concurrent("Studio through its server, its files and a browser", () => {
   it.live('a spec is published with its origins, checked, and synced by an agent (spec/index.md, "Story: Edit, then publish"; spec/index.md, "Story: Sync with an agent")', effect () => { provide services { try scoped(effect {
@@ -248,15 +268,26 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
 
   it.live('the app runs beside a check, can be built, and a running check can be stopped (spec/index.md, "Story: Preview the app"; spec/index.md, "Story: Build the app"; spec/index.md, "Story: Check")', effect () => { provide services { try scoped(effect {
     const fs = try FileSystem.FileSystem
-    const root = try scratch({ "spec/index.md": "# Door\n", "app.js": APP, "package.json": JSON.stringify({
-      name: "door", scripts: { start: "node app.js", build: "node -e \"require('node:fs').writeFileSync('built.txt', 'door')\"" },
-    }) })
-    const { send, post, project, settled } = try studioOn(root)
+    const root = try scratch(DOOR)
+    const { get, send, post, project, settled } = try studioOn(root)
     // spec/index.md, "The app can be started and stopped whenever, beside any job": the project's start script runs,
     // says where it serves, and keeps serving while a check runs.
+    // spec/index.md, "Story: Preview the app": with no app of the project answering, and none at apps/app, the studio
+    // offers no command, since the project's command would refuse it.
+    const unnamed = (try get("/api/device")).body
     const startedApp = (try post("app", { start: true })).status
     const serving = try until(project, (p) => Boolean(p.app.url), (p) => p.app)
     const page = try send(HttpClientRequest.get(serving.app.url!))
+    // spec/index.md, "Story: Preview the app": the studio finds the app on this computer alone, and offers the project's
+    // commands that serve it to a phone or open it in a simulator or an emulator.
+    const device = (try get("/api/device")).body
+    const opens = (flags: string) => `pnpm cli device${flags} --app .`
+    const onMac = (try (try Experimental.Process.Process).platform) === "darwin"
+    try check(() => assert.deepStrictEqual({ unnamed, device }, { unnamed: { commands: [] }, device: { local: serving.app.url, commands: [
+      { device: "phone", command: opens("") },
+      ...(onMac ? [{ device: "ios", command: opens(" --ios --host 127.0.0.1") }] : []),
+      { device: "android", command: opens(" --android --host 127.0.0.1") },
+    ] } }))
     const checkBeside = (try post("check", {})).status
     // spec/index.md, "Running the app changes nothing else"
     const beside = try project()
@@ -277,7 +308,62 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const stops = [(try post("check", {})).status, (try post("stop", {})).status, (try post("stop", {})).status]
     const halted = try project()
     try check(() => assert.deepStrictEqual([stops, halted.session.job, halted.session.verdict, halted.jobs.check!.status], [[200, 200, 409], "Idle", "Unknown", "stopped"]))
-  }) } })
+  }) } }, 120_000)
+
+  // spec/index.md, "Story: Preview the app": while an app of the project answers on this computer's networks, the
+  // studio shows its address there with the warning and its QR code, and no phone's command: over http, the commands
+  // that open that same server in a simulator or an emulator, and over https, which those commands refuse, the ones
+  // that start a server of their own on 127.0.0.1. Its App drawer shows the same. A computer on no network has no
+  // address to check, and the test says it skipped.
+  it.live.skipIf(lanAddresses().length === 0)('the App drawer shows the app on the network and how a simulator or an emulator opens it (spec/index.md, "Story: Preview the app")', effect () => { provide services { try scoped(effect {
+    const root = try scratch(DOOR)
+    const { url, get } = try studioOn(root)
+    const [firstAddress] = try Effect.try(() => lanAddresses())
+    const onMac = (try (try Experimental.Process.Process).platform) === "darwin"
+    const spawner = try ChildProcessSpawner
+    effect function onNetwork(protocol: "http" | "https", host = "0.0.0.0") {
+      const port = try freeVitePort()
+      const app = try spawner.spawn(ChildProcess.make(NODE, ["app.js", host, String(port), protocol], { cwd: root }))
+      try Stream.runHead(Stream.filter(Stream.splitLines(Stream.decodeText(app.stdout)), (l) => l.startsWith("  Local: ")))
+      return { port, found: (try get("/api/device")).body }
+    }
+    const simulators = (flags: string) => [...(onMac ? [{ device: "ios", command: `pnpm cli device --ios${flags}` }] : []), { device: "android", command: `pnpm cli device --android${flags}` }]
+
+    const plain = try scoped(effect {
+      const { port, found } = try onNetwork("http")
+      const { page, on } = try browse(`${url}/?project=.`)
+      try on(() => page.getByRole("button", { name: "App", exact: true }).click())
+      const group = () => page.getByRole("group", { name: "On a device" })
+      try on(() => group().waitFor())
+      const drawer = {
+        link: try on(() => group().getByRole("link").first().textContent()),
+        qr: try on(() => group().getByRole("img").getAttribute("aria-label")),
+        commands: try on(() => group().locator("code").allTextContents()),
+      }
+      return { port, found, drawer }
+    })
+    const plainUrl = `http://${firstAddress}:${String(plain.port)}/`
+    const plainCommands = simulators(` --app . --port ${String(plain.port)}`)
+    try check(() => assert.deepStrictEqual({ found: firstOnNetwork(plain.found), drawer: plain.drawer }, {
+      found: { local: `http://localhost:${String(plain.port)}/`, network: { urls: [plainUrl], warning: EXPOSURE, drawn: true }, commands: plainCommands },
+      drawer: { link: plainUrl, qr: `QR code for ${plainUrl}`, commands: plainCommands.map(({ command }) => command) },
+    }))
+
+    const networkOnly = try scoped(onNetwork("http", firstAddress))
+    try check(() => assert.deepStrictEqual(firstOnNetwork(networkOnly.found), {
+      network: { urls: [`http://${firstAddress}:${String(networkOnly.port)}/`], warning: EXPOSURE, drawn: true },
+      commands: simulators(" --host 127.0.0.1 --app ."),
+    }))
+
+    const certified = try spawner.exitCode(ChildProcess.make("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-days", "1", "-subj", "/CN=localhost"], { cwd: root }))
+    const secure = try scoped(onNetwork("https"))
+    try check(() => assert.deepStrictEqual({ certified, ...firstOnNetwork(secure.found) }, {
+      certified: 0,
+      local: `https://localhost:${String(secure.port)}/`,
+      network: { urls: [`https://${firstAddress}:${String(secure.port)}/`], warning: EXPOSURE, drawn: true },
+      commands: simulators(" --host 127.0.0.1 --app ."),
+    }))
+  }) } }, 120_000)
 
   // spec/index.md, "Story: Edit, then publish"; spec/outline.md, "Story: Group rules under stories"
   it.live("a rule is edited, a story added and both published from the page", () => effect { provide services { try scoped(effect {
@@ -583,7 +669,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     // `spec studio --open`, as `pnpm dev` starts it where its output is no terminal: the browser opens on the project,
     // and `.studio/serving.json` names the address while Studio serves, in place of one a stopped Studio left. A second
     // `spec studio`, as a second `pnpm dev`, shows and opens that address and stops, leaving the file to the first.
-    const opener = "#!/bin/sh\nprintf '%s' \"$1\" > \"$(dirname \"$0\")/opened\"\n"
+    const opener = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nprintf '%s' \"$1\" > \"$d/opened.tmp\" && mv \"$d/opened.tmp\" \"$d/opened\"\n"
     const bin = try scratch({ "open": opener, "xdg-open": opener })
     for (const name of ["open", "xdg-open"]) try fs.chmod(path.join(bin, name), 0o755)
     const opening = try scratch({ "spec/index.md": "# Opened\n", ".studio/serving.json": '{"url":"http://localhost:1/?project=."}\n' })
@@ -712,6 +798,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
 
     try on(() => noteCard().getByRole("button", { name: "Resolve note", exact: true }).click())
     try on(() => notesAside().getByText("No notes").waitFor())
+    try on(() => frame().getByRole("button", { name: "Note 1", exact: true }).waitFor({ state: "detached" }))
     const unlinkedAfterDelete = try fs.exists(notesPath)
     const pinsAfterDelete = try on(() => shadowHost().evaluate((host) => host.shadowRoot?.querySelectorAll("button.pin").length ?? -1))
 

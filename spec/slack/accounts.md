@@ -138,3 +138,36 @@ pure def slackActionsOffered(s: SlackAccounts): bool = s.teams.size() > 0
 pure def stepSlackActionsLeaveWithTheLastWorkspace(before: SlackAccounts, after: SlackAccounts): bool = after.teams.size() == 0 implies not(slackActionsOffered(after))
 pure def sometimesSlackActionsOffered(s: SlackAccounts): bool = slackActionsOffered(s)
 ```
+
+### Slack search reports partial coverage when matching rows or message text are missing
+
+The search action reports how many matches Slack counted and how many
+are shown. Coverage is complete when every reported match is present and
+its text fits in the result. A provider page, a requested maximum, text
+that is unavailable or redacted, or the model's result size can make
+coverage partial. This describes the matches Slack reported for the query.
+Slack search may group nearby
+matches and apply the account's search filters.
+
+For a recap, both UTC bounds name an interval of up to 26 hours ending
+by now. The search adds padded Slack date filters to collect candidates
+when the query has no unquoted date filter.
+A match belongs to the interval when its provider timestamp is at or
+after the start and before the end. A search result reports how many
+returned matches fell in the interval and keeps the provider's broader
+count separate. A short provider page, an unusable timestamp or a
+result limit makes coverage partial. Coverage describes indexed search
+evidence for the query.
+
+```quint
+pure def slackSearchComplete(reported: int, received: int, shown: int, incompleteBodies: int): bool =
+  shown == reported and shown == received and incompleteBodies == 0
+pure def slackSearchOmitted(reported: int, received: int, shown: int): int = {
+  val total = if (reported > received) reported else received
+  if (total > shown) total - shown else 0
+}
+pure def slackSearchWindow(first: int, until: int, now: int): bool =
+  first >= 0 and until > first and until <= now and until - first <= 93600000
+pure def slackSearchInWindow(messageMicros: int, first: int, until: int): bool =
+  messageMicros >= first * 1000 and messageMicros < until * 1000
+```

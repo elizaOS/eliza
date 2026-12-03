@@ -130,7 +130,7 @@ module node {
       reviewed: [
         await ask("Tap that button", "camera", flash),
         await ask("Tap Delete event", "calendar", { role: "button", label: "Delete event", consequence: "destructive" }),
-        await ask("Delete this event", "calendar", { role: "button", label: "Delete event", consequence: "destructive" }),
+        await ask("Delete this event", "calendar", { role: "button", label: "Remove event", consequence: "destructive" }),
         await ask("Hit Search", "inbox", { role: "button", label: "Search" }),
       ],
       refusals: refusals.slice(),
@@ -582,7 +582,7 @@ it.live(`One device conversation sends the same tools on every message, whatever
     sensitive: { noteNotHere: true, viewsNotHere: true },
     photo: {
       lead: false, ranFirst: false, captured: [{ operation: { type: "camera_capture_photo" }, bound: true }], viewsRefused: false, switched: false, otherRefused: false,
-      reply: "Okay.", toldThePhoneWords: true,
+      reply: "Opening Camera to take the photo.", toldThePhoneWords: true,
     },
     lenses: {
       offered: true,

@@ -44,7 +44,7 @@ schema Done {
 }
 const Found = Schema.Struct({
   messages: Schema.Struct({
-    total: Schema.Number,
+    total: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     matches: Schema.Array(Schema.Struct({
       ts: Schema.String, user: OptString, username: OptString, text: OptString,
       channel: Schema.Struct({ id: Schema.String, name: OptString }), permalink: OptString, thread_ts: Schema.optionalKey(Schema.String),

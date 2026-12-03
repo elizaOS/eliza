@@ -196,10 +196,22 @@ words name a day, never which; a start comes with its end after it and its zone.
 form opens with no repeat, guests or all-day time, which the owner sets
 there before saving. A description or location is kept only when its
 words are among the owner's, and is otherwise left empty. A start or end
-the model wrote with its offset ("2026-11-27T12:00:00-08:00") is that same
-instant, written in UTC before the operation is checked, for a new event
-and for an availability window alike; a time with no offset names no
-instant and is checked as sent.
+in a new-event form is read from the owner's request as a civil date and
+wall-clock time (`YYYY-MM-DDTHH:mm`) with the phone's IANA time zone.
+Calendar converts it to the unique instant in that zone before checking the
+operation. A nonexistent or ambiguous local time does not open a form.
+A stated end is resolved on its own. When the planner sends only a start
+or also sends the owner's requested duration in minutes, the form derives
+its end by adding the duration or a default hour to the resolved start.
+The elapsed length holds across a daylight saving transition, using
+[Calendar's duration rule](./actions.md#a-new-event-with-a-start-and-no-end-lasts-the-asked-minutes-else-one-hour).
+An invalid duration cannot fill the form. The resulting operation holds
+start and end as instants and has no duration field.
+If the proposed clock contradicts the owner's wording, the model can try
+the explicit local clock again without dispatching the contradicted draft.
+A start or end already written with its offset is still that same instant,
+normalized to UTC before the operation is checked. Availability windows and
+direct calendar writes still use instants.
 
 ```quint
 pure def newEventStated(phoneZoneKnown: bool, onPhoneZone: bool, startUncontradicted: bool, startAhead: bool, titleInOwnerWords: bool): bool =
@@ -231,8 +243,23 @@ overlap those days in its own zone, whether it could read every calendar,
 or that Calendar has no access to the phone's calendar yet. That answer
 completes the owner's message in fixed words built from the result, with
 every time in the phone's zone: the events in order, that nothing is on
-those days, or how to give Calendar access. The model writes none of it and
-says nothing about the calendar before the phone answers.
+those days when the read is complete, or how to give Calendar access.
+When an incomplete read finds nothing, the answer says that the phone
+found no events in the calendars it could read and that there may be
+more. The model writes none of it and says nothing about the calendar
+before the phone answers.
+
+```quint
+type CalendarDayAnswer = CalendarDayPermissionRequired | CalendarDayCompleteEmpty | CalendarDayPartialEmpty | CalendarDayCompleteEvents | CalendarDayPartialEvents
+pure def calendarDayAnswer(hasPermission: bool, complete: bool, hasEvents: bool): CalendarDayAnswer =
+  if (not(hasPermission)) CalendarDayPermissionRequired
+  else if (hasEvents and complete) CalendarDayCompleteEvents
+  else if (hasEvents) CalendarDayPartialEvents
+  else if (complete) CalendarDayCompleteEmpty
+  else CalendarDayPartialEmpty
+pure def lawOnlyACompleteAuthorizedDayReadCanSayThereAreNoEvents(hasPermission: bool, complete: bool, hasEvents: bool): bool =
+  (calendarDayAnswer(hasPermission, complete, hasEvents) == CalendarDayCompleteEmpty) == (hasPermission and complete and not(hasEvents))
+```
 
 ### A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for
 

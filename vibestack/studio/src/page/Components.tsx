@@ -13,7 +13,7 @@ import {
   S, graphOf, isDarkTheme, openComponent, openStateFocus, reveal, select, useStudio,
 } from "./studio.ts";
 import {
-  breadcrumbOf, buildHierarchy, buildStageArgs, catalog, descendantsOf, dispatchPreviewAction, isLayoutComponent,
+  breadcrumbOf, buildHierarchy, buildStageArgs, descendantsOf, dispatchPreviewAction, getCatalog, isLayoutComponent,
   useModelSim, usePreviewHost, type Arg, type Hierarchy, type PreviewInfo,
 } from "./componentsModel.ts";
 import { CollapsibleSection, Dot, Icon, IconButton, InlineMarkdown, InspectorToggle, Tooltip } from "./text.tsx";
@@ -991,6 +991,7 @@ function PrimitiveViewer({
 export function Components({ index }: { index: ComponentIndex }) {
   useStudio();
   const [query, setQuery] = useState("");
+  const catalog = useMemo(() => getCatalog(), []);
   const { state: selection = initial, can, send } = useMachine(catalog);
   const preview = usePreviewHost();
   const hierarchy = useMemo(() => buildHierarchy(index), [index]);
@@ -1013,11 +1014,15 @@ export function Components({ index }: { index: ComponentIndex }) {
   };
 
   // spec/components.md, "Loading a catalog selects its first component and that component's first story"
-  const key = JSON.stringify(index.components.map((c) => [c.id, c.stories.map((s) => s.id)]));
+  const catalogLoad = useMemo(() => {
+    const counts = index.components.map((c) => c.stories.length);
+    const key = index.components.map((c) => `${c.id}\0${c.stories.map((s) => s.id).join("\x1f")}`).join("\x1e");
+    return { key, counts };
+  }, [index]);
+  const { key, counts } = catalogLoad;
   useEffect(() => {
-    const counts = (JSON.parse(key) as [string, string[]][]).map(([, stories]) => stories.length);
     void catalog.runPromiseExit(Effect.flatMap(Effect.service(Machine), (m) => m.send({ type: "load", counts, key })));
-  }, [key]);
+  }, [catalog, key, counts]);
 
   const selectedId = S.selectedComponentId;
   useEffect(() => {
@@ -1026,7 +1031,7 @@ export function Components({ index }: { index: ComponentIndex }) {
     if (at >= 0 && at !== selection.component) {
       void catalog.runPromiseExit(Effect.flatMap(Effect.service(Machine), (m) => m.send({ type: "chooseComponent", at })));
     }
-  }, [selectedId, index, key, selection.key, selection.component]);
+  }, [catalog, selectedId, index, key, selection.key, selection.component]);
 
   const selectByName = (name: string) => {
     const at = index.components.findIndex((c) => c.name === name || c.id === name);

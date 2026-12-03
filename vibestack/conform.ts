@@ -5,13 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
-import { canonical, check, compareObservation, ConformanceError, departure, planModel, replay, transition, type Found, type Line, type Oracle, type Sent } from "./conformance.ts";
+import { withTracesTools } from "./cache.ts";
+import { canonical, compareObservation, departure, planModel, transition, type Found, type Line, type Oracle, type Sent } from "./conformance.ts";
 import type { Model } from "./gen.ts";
 import { heading, type Spec } from "./parse.ts";
 import { exec, startGroup } from "./run.ts";
 import type { Step } from "./simulate.ts";
-import { profile, type TestProfile } from "./testing/profile.ts";
-import { cachedFileData, COUNTEREXAMPLES, DRIVERS, fileDigest, filesUnder, indent, invalidateCheckInputs, packageCode, sha, testInputs, TRACES, workspacePackages, type Remember, type Reported } from "./util.ts";
+import { type TestProfile } from "./testing/profile.ts";
+import { cachedFileData, COUNTEREXAMPLES, DRIVERS, fileDigest, filesUnder, indent, invalidateCheckInputs, packageRunsFormalTools, sha, testInputs, TRACES, workspacePackages, type Remember, type Reported } from "./util.ts";
 
 export type Simulated = Found<any> & { traces: Sent<any>[][] };
 export interface Machine { domain: Oracle<any, any>; model: Model; found: Simulated }
@@ -141,8 +142,19 @@ async function drive(root: string, machine: Machine, command: string): Promise<s
     if (list) list.push(req);
     else eventsByType.set(type, [req]);
   }
-  const modeKeyOf = (state: unknown) => transitionNames.map((name) =>
-    (eventsByType.get(name) ?? []).some((req) => domain.enabled(state, req.event, req.by)) ? "1" : "0").join("");
+  const modeCache = new WeakMap<object, string>();
+  const modeKeyOf = (state: unknown) => {
+    if (state !== null && typeof state === "object") {
+      const cached = modeCache.get(state);
+      if (cached !== undefined) return cached;
+      const computed = transitionNames.map((name) =>
+        (eventsByType.get(name) ?? []).some((req) => domain.enabled(state, req.event, req.by)) ? "1" : "0").join("");
+      modeCache.set(state, computed);
+      return computed;
+    }
+    return transitionNames.map((name) =>
+      (eventsByType.get(name) ?? []).some((req) => domain.enabled(state, req.event, req.by)) ? "1" : "0").join("");
+  };
   let totalRefusals = 0;
   let refusalOffset = 0;
   try {
@@ -242,35 +254,11 @@ export const driver: Driver = {
 
 type DriverVerdict = { summary: string; problem?: never } | { problem: string; summary?: never };
 
+const WORKER_SCRIPT = path.join(import.meta.dirname, `conform-worker${path.extname(import.meta.filename)}`);
+const VIBE_SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".spec-cache", ".cache", ".turbo", ".alchemy", ".studio"]);
+
 function problemText(text: string): string {
   return text.trim() ? text : "the driver failed without an error message";
-}
-
-function errorDetail(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  try {
-    const text = JSON.stringify(value);
-    return text && text.length <= 160 ? text : `${(text ?? String(value)).slice(0, 157)}...`;
-  } catch {
-    return String(value);
-  }
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) {
-    if (error.message.trim()) return error.message;
-    const tag = "_tag" in error && typeof error._tag === "string" && error._tag.trim() ? error._tag.trim() : "";
-    const label = tag || (error.name && error.name !== "Error" ? error.name : "");
-    if (!label) return "";
-    const details = Object.entries(error)
-      .filter(([key, value]) => key !== "_tag" && key !== "message" && !(key === "name" && (!tag || value === tag || value === "Error")) && value !== undefined)
-      .slice(0, 4)
-      .map(([key, value]) => `${key}=${errorDetail(value)}`)
-      .join(", ");
-    return details ? `${label}: ${details}` : label;
-  }
-  return String(error);
 }
 
 function readDriverVerdict(stdout: string): DriverVerdict | undefined {
@@ -293,9 +281,19 @@ function resolveVibeRegister(root: string): string | undefined {
   }
 }
 
+function hasVibeFile(dir: string): boolean {
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
+  for (const entry of entries) {
+    if (entry.isFile() && /\.vibex?$/.test(entry.name)) return true;
+    if (entry.isDirectory() && !VIBE_SKIP_DIRS.has(entry.name) && hasVibeFile(path.join(dir, entry.name))) return true;
+  }
+  return false;
+}
+
 function packageUsesVibe(root: string): boolean {
   for (const { directory } of workspacePackages(root)) {
-    if (packageCode(directory).some((f) => /\.vibex?$/.test(f))) return true;
+    if (hasVibeFile(directory)) return true;
   }
   return false;
 }
@@ -312,63 +310,16 @@ function counterexamplesDigest(root: string, name: string): string {
   return hash.digest("hex");
 }
 
-async function driven(root: string, name: string, machine: Machine, mode: TestProfile, wrote: Map<string, string>, vibeRegister: string | undefined): Promise<DriverVerdict> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spec-driver-")), found = path.join(dir, "found.json"), saved = `${COUNTEREXAMPLES}/${name}`;
+async function driven(root: string, name: string, foundJson: string, mode: TestProfile, wrote: Map<string, string>, vibeRegister: string | undefined): Promise<DriverVerdict> {
+  const saved = `${COUNTEREXAMPLES}/${name}`;
   const before = new Set(filesUnder(root, saved));
-  let r: Awaited<ReturnType<typeof exec>>;
-  try {
-    fs.writeFileSync(found, JSON.stringify(machine.found));
-    const nodeArgs = [...(vibeRegister ? ["--import", pathToFileURL(vibeRegister).href] : []), import.meta.filename, name, found, mode];
-    r = await exec(process.execPath, nodeArgs, root, { ...process.env, NODE_COMPILE_CACHE: driverCompileCacheDir() });
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const nodeArgs = [...(vibeRegister ? ["--import", pathToFileURL(vibeRegister).href] : []), WORKER_SCRIPT, name, "-", mode];
+  const r = await exec(process.execPath, nodeArgs, root, { ...process.env, NODE_COMPILE_CACHE: driverCompileCacheDir() }, foundJson);
   for (const file of filesUnder(root, saved).filter((file) => !before.has(file))) wrote.set(path.join(root, file), fs.readFileSync(path.join(root, file), "utf8"));
   const verdict = r.stopped ? undefined : readDriverVerdict(r.stdout);
   if (verdict && (verdict.problem !== undefined || r.status === 0)) return verdict;
   const reason = r.stopped ?? (r.status !== 0 ? `exited with status ${r.status}` : "invalid or missing terminal verdict");
   return { problem: `${DRIVERS}/${name}.ts did not finish: ${reason}\n${`${r.stdout}${r.stderr}`.trim().split("\n").slice(-40).join("\n")}` };
-}
-
-/** In the driver's own Node, in its package: replay what was saved, then check; a new disagreement is saved. */
-async function main(name: string, foundFile: string, mode: TestProfile) {
-  const root = process.cwd(), saved = `${COUNTEREXAMPLES}/${name}`;
-  const found: Found<any> = JSON.parse(fs.readFileSync(foundFile, "utf8"));
-  const oracle: Oracle<any, any> = await import(pathToFileURL(path.join(root, "gen", `${name}.ts`)).href);
-  const { driver, options = {} } = await import(pathToFileURL(path.join(root, DRIVERS, `${name}.ts`)).href);
-  if (!driver) throw new Error(`${DRIVERS}/${name}.ts exports no \`driver\``);
-  const { seed, runs } = profile(mode), walks = Math.min(options.walks ?? Infinity, runs);
-  try {
-    const files = fs.existsSync(path.join(root, saved)) ? fs.readdirSync(path.join(root, saved)).filter((f) => f.endsWith(".json")).sort() : [];
-    for (const file of files) await replay(oracle, found, driver, JSON.parse(fs.readFileSync(path.join(root, saved, file), "utf8")).trace, options, `${saved}/${file}`);
-    const { plans, journeys, probes, coverage } = await check(oracle, found, driver, { ...options, seed, walks });
-    const parts = [
-      [files.length, "saved counterexamples"],
-      [plans, plans === 1 ? "model path" : "model paths"],
-      [journeys, "journeys"],
-      [probes, "malformed inputs"],
-      [walks, `walks of seed ${seed}`],
-    ].filter(([n]) => n).map((p) => p.join(" "));
-    const cov = coverage.total
-      ? `(${coverage.accepted.length}/${coverage.total} transitions accepted, ${coverage.refused.length}/${coverage.total} refused${coverage.uncovered.length ? `; uncovered: ${coverage.uncovered.join(", ")}` : ""})`
-      : "";
-    return [parts.join(", "), cov].filter(Boolean).join(" ") || "driver comparisons";
-  } catch (error) {
-    if (!(error instanceof ConformanceError) || error.origin === "replay") throw error;
-    const file = `${saved}/${createHash("sha256").update(JSON.stringify(error.trace)).digest("hex").slice(0, 12)}.json`;
-    fs.mkdirSync(path.join(root, saved), { recursive: true });
-    fs.writeFileSync(path.join(root, file), `${JSON.stringify({ origin: error.origin, seed, trace: error.trace }, null, 2)}\n`);
-    throw new Error(`${error.message}\nSeed: ${seed}\nSaved as ${file}, which is replayed first from now on.`, { cause: error });
-  } finally {
-    await driver[Symbol.asyncDispose]?.();
-  }
-}
-
-if (import.meta.main) {
-  const verdict = await main(process.argv[2], process.argv[3], process.argv[4] === "nightly" ? "nightly" : "normal").then((summary) => ({ summary }), (error) => ({ problem: problemText(errorText(error)) }));
-  if ("problem" in verdict) process.exitCode ||= 1;
-  // The last line is the verdict, whatever the driver wrote; a driver may leave a server or a timer running.
-  process.stdout.write(`\n${JSON.stringify(verdict)}\n`, () => process.exit());
 }
 
 /**
@@ -393,6 +344,7 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
   }
   const drivers = filesUnder(root, DRIVERS).filter((f) => /^test\/drivers\/\w+\.ts$/.test(f));
   const inputs = drivers.length ? testInputs(root, mode, "driver") : undefined;
+  const runsTools = drivers.length ? packageRunsFormalTools(root, "traces") : false;
   let vibeRegisterResolved = false;
   let cachedVibeRegister: string | undefined;
   const getVibeRegister = () => {
@@ -413,6 +365,7 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
     const name = path.basename(file, ".ts"), machine = machines.get(name);
     if (!machine) return { file, machine: undefined, problem: "no state-machine spec has this name", summary: "" };
     const beforeCe = counterexamplesDigest(root, name);
+    const foundJson = JSON.stringify(machine.found);
     let driverWave: DriverWave | undefined;
     const run = async () => {
       if (!activeWave) {
@@ -425,11 +378,11 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
       wave.inFlight++;
       let verdict: DriverVerdict;
       try {
-        verdict = await driven(root, name, machine, mode, wrote, getVibeRegister());
+        verdict = await driven(root, name, foundJson, mode, wrote, getVibeRegister());
       } finally {
         wave.inFlight--;
         if (wave.inFlight === 0) {
-          invalidateCheckInputs();
+          invalidateCheckInputs(root);
           wave.afterInputs = inputs === undefined ? undefined : testInputs(root, mode, "driver", { fresh: true });
           if (activeWave === wave) activeWave = undefined;
           wave.resolve();
@@ -440,11 +393,11 @@ export async function conformance(root: string, machines: Map<string, Machine>, 
     };
     const { problem, summary } = await (inputs === undefined
       ? run()
-      : remember(
-        JSON.stringify([name, inputs, beforeCe, sha(JSON.stringify(machine.found))]),
+      : withTracesTools(runsTools, () => remember(
+        JSON.stringify([name, inputs, beforeCe, sha(foundJson)]),
         run,
         (r) => !r.problem && driverWave?.afterInputs === inputs && counterexamplesDigest(root, name) === beforeCe,
-      ));
+      )));
     return { file, machine, problem, summary: summary ?? "" };
   }));
   for (const { file, machine, problem, summary } of driverOutcomes) add(file, machine, problem, summary);

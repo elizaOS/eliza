@@ -1,12 +1,15 @@
 // spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
+// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type Provider, type ProviderResult } from "@elizaos/core"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
-import { canRunRead, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, type Effect as AgentEffect, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
+import { canRunRead, dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, type Effect as AgentEffect, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
 import * as From from "../senders.auth.vibe"
+import type { DayHistory } from "./day-history.vibe"
 import type { TelegramAccount, TelegramAccountRefused } from "./service.vibe"
 
 export const telegramListChatsActionName = "TELEGRAM_LIST_CHATS"
 export const telegramReadMessagesActionName = "TELEGRAM_READ_MESSAGES"
+export const telegramReadDayActionName = "TELEGRAM_READ_DAY"
 export const telegramSearchMessagesActionName = "TELEGRAM_SEARCH_MESSAGES"
 export const telegramSendMessageActionName = "TELEGRAM_SEND_MESSAGE"
 export const telegramAccountProviderName = "TELEGRAM_ACCOUNT"
@@ -36,6 +39,7 @@ export interface TelegramAgent {
   approve(id: number, revision: number): Decision!ProposalRefused
   decline(id: number): Decision!ProposalRefused
   read(tool: ReadTool, chat: string, limit: number, query: string): boolean!!
+  readDay(first: number, until: number, now: number): boolean!!
   withdrawStaleNotice(): void!!
 }
 
@@ -151,6 +155,9 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
     effect read(tool, chat, limit, query) {
       return canRunRead(try agent.get(), tool, chat, limit, query, "Agent")
     },
+    effect readDay(first, until, now) {
+      return dayReadAdmitted(try agent.get(), first, until, now, "Agent")
+    },
     effect withdrawStaleNotice() {
       if ((try Ref.get(noticed)) === 0) tryPromise(() => notices.withdraw()) catch () => undefined
     },
@@ -175,6 +182,16 @@ function limitOf(params: Params): number {
   return Number.isSafeInteger(number) ? number : 0
 }
 
+const utcInstant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/))
+const decodeDayRange = Schema.decodeUnknownOption(Schema.Struct({ startAt: utcInstant, endAt: utcInstant }))
+
+function utcTime(value: string): number {
+  const time = Date.parse(value)
+  if (!Number.isFinite(time)) return -1
+  const printed = new Date(time).toISOString()
+  return value === printed || value === printed.replace(".000Z", "Z") ? time : -1
+}
+
 const toldOwner = (text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> => ({ userFacingText: text, verifiedUserFacing: true })
 
 const refused = (text: string, code: string): ActionResult => ({ success: false, text, ...toldOwner(text), data: { refusal: code } })
@@ -191,6 +208,27 @@ function chatLine(chat: TelegramChat): string {
 function messageLine(message: TelegramMessage): string {
   const shown = scrubbed(message)
   return `${shown.out ? "Owner" : shown.fromName ?? shown.from ?? "Someone"} (${new Date(shown.date * 1000).toISOString()}) [message ${shown.id}]: ${shown.text === "" ? "(no text)" : shown.text}`
+}
+
+function dayResult(found: DayHistory): ActionResult {
+  const messages = []
+  let chars = 2
+  let bodiesComplete = true
+  for (const { title, message } of found.messages) {
+    const shown = scrubbed(message)
+    const text = shown.text.slice(0, dayReadTextLimit)
+    bodiesComplete &&= text.length === shown.text.length
+    const row = { chat: shown.chat, title: title.slice(0, 120), id: shown.id, from: (shown.fromName ?? shown.from ?? "").slice(0, 120),
+      out: shown.out, date: shown.date, text }
+    chars += JSON.stringify(row).length + 1
+    if (chars > dayReadOutputLimit) break
+    messages.push(row)
+  }
+  const complete = found.complete && bodiesComplete && messages.length === found.messages.length
+  const text = complete
+    ? messages.length === 0 ? "No Telegram messages in the specified time range." : "Complete Telegram read for the specified time range."
+    : "Partial Telegram read. Some history could not be checked or did not fit."
+  return { success: true, text, data: { complete, messages } }
 }
 
 const peerKey = /^(?:user|chat|channel):[1-9][0-9]{0,15}$/
@@ -221,6 +259,7 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
 
 function unavailableText(code: string): string {
   if (code === "TELEGRAM_SIGNED_OUT") return "Telegram is not signed in on this phone. Open Telegram on the phone and sign in there, then ask again."
+  if (code === "TELEGRAM_ACCOUNT_CHANGED") return "Your Telegram sign-in changed during the recap. Ask again to read the current account."
   if (code === "TELEGRAM_NOT_CONFIGURED") return "Telegram sign-in is not available on this phone, so there is no Telegram account to read or send from and nothing to connect, in Settings or anywhere else."
   if (code === "UNREACHABLE" || code === "TELEGRAM_FLOOD_WAIT") return "Telegram could not be reached right now. Try again shortly."
   return "Telegram refused that request."
@@ -337,6 +376,28 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
       } satisfies ActionResult
     }),
   }
+  const readDay: Action = {
+    ...common,
+    name: telegramReadDayActionName,
+    description: "Read the owner's Telegram history for a daily recap, including sent and received text excerpts in regular and archived chats. Use the requested local day's UTC start and exclusive end, through the scheduled run when given. Use the returned coverage: say when the read is partial or unavailable. Never marks messages as read.",
+    tags: ["capability:read"],
+    parameters: [
+      { name: "startAt", required: true, schema: { type: "string" }, description: "Start inclusive, an exact UTC ISO timestamp such as 2026-12-02T05:00:00Z." },
+      { name: "endAt", required: true, schema: { type: "string" }, description: "End exclusive, an exact UTC ISO timestamp at or before now. The interval is at most 26 hours." },
+    ],
+    handler: async (_runtime, _message, _state, options) => runPromise(effect {
+      const closed = try signedOut()
+      if (closed !== undefined) return closed
+      const window = Option.getOrUndefined(decodeDayRange(paramsOf(options)))
+      const first = window === undefined ? -1 : utcTime(window.startAt)
+      const until = window === undefined ? -1 : utcTime(window.endAt)
+      if (!(try agent.readDay(first, until, try Clock.currentTimeMillis))) return refused("Give the Telegram recap a valid start and end in UTC, up to 26 hours and ending by now.", "day-bounds")
+      const found = account.dayHistory({ first, until }) catch (failure) => ({ failed: failure.code })
+      if (found === undefined) return unavailable("UNREACHABLE")
+      if ("failed" in found) return unavailable(found.failed)
+      return dayResult(found)
+    }, options?.abortSignal instanceof AbortSignal ? { signal: options.abortSignal } : undefined),
+  }
   const sendMessage: Action = {
     ...common,
     name: telegramSendMessageActionName,
@@ -361,7 +422,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
       return { success: true, text: `${said} ${reviewedInTelegram}`, ...toldOwner(said), data: { proposal: { id: shown.id, chat: shown.chat, title: shown.title, text: shown.text, revision: shown.revision } } } satisfies ActionResult
     }),
   }
-  return [listChats, readMessages, searchMessages, sendMessage]
+  return [listChats, readMessages, searchMessages, readDay, sendMessage]
 }
 
 export function telegramAccountProvider(account: TelegramAccount): Provider {

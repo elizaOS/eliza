@@ -5,17 +5,23 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentDigest, agentFiles } from "./agent.ts";
-import { BOAT_TYPES, boatPlan, findKey, jsonValues, type BoatPlan } from "./boat.ts";
-import { acquireBox, attachJob, boxJobs, cancelJob, note, projectLayers, runLocal, runRemote, saveTemplateOnce } from "./client.ts";
+import type { BoatPlan } from "./boat.ts";
+import type { NoBox } from "./client.ts";
 import {
-  cacheDir, EXIT_UNAVAILABLE, findWorktree, loadMachine, readMarker, readState, saveMachine, writeMarker,
+  BOAT_TYPES, cacheDir, EXIT_UNAVAILABLE, findWorktree, loadMachine, readMarker, readProject, readState, runLocal, saveMachine, withLocalLock, writeMarker,
   type BoatType, type MachineConfig, type ProviderConfig, type RepoMarker, type Worktree,
 } from "./machine.ts";
-import { boxRequirements, parseRemoteProject, requirementsFor, route, SHIMMED, type Tool } from "./project.ts";
-import { providerFor } from "./provider.ts";
-import { destination, shellQuote, sshOptions, sshRun } from "./ssh.ts";
+import { boxRequirements, parseRemoteProject, requirementsFor, route, SHIMMED, type RemoteProject, type Tool } from "./project.ts";
 import type { RunRecord } from "./wire.ts";
+
+const dim = (text: string) => (process.stderr.isTTY ? `\u001b[2m${text}\u001b[0m` : text);
+const note = (text: string): void => { process.stderr.write(dim(`[remote] ${text}`) + "\n"); };
+const readProjectLayers = (worktree: Worktree): RemoteProject[] => {
+  const marker = readMarker(worktree);
+  return [marker?.project, readProject(worktree.path)].filter((layer): layer is RemoteProject => Boolean(layer));
+};
+const quote = (arg: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`);
+const shellQuote = (args: readonly string[]) => args.map(quote).join(" ");
 
 const HERE = import.meta.dirname;
 const shareDir = () => path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "vibestack", "remote");
@@ -36,16 +42,21 @@ its box; files the command writes come back; ports are forwarded to localhost.
                             run this repository's commands remotely (all its worktrees);
                             --config stores FILE's remote block for branches without one
   disable                   run this repository's commands locally again
-  status                    this worktree's box and plan; never starts a sandbox
+  status                    this worktree's box, plan and image; never starts a sandbox
   stats [--write]           peak memory per command; --write records limits in vibestack.json
   doctor                    check the client, shims, provider and box end to end
   shell                     open a shell in this worktree on its box
-  runs                      this worktree's runs on its box: live ones and finished ones not yet collected
+  runs                      this worktree's runs on its box: live ones and finished ones not yet collected;
+                            never starts or resumes a sandbox
   attach [run] [--tail N]   follow a run to its end, files and exit code included (default: the newest
-                            live one); --tail N starts from its last N output lines
-  cancel [run]              stop a run on the box (default: the newest live one); naming a finished one drops it
-                            (in an enabled repository also \`vsr runs\`, \`vsr attach\` and \`vsr cancel\`)
-  template                  boat: save this worktree's warmed sandbox as the repository's template
+                            live one); --tail N starts from its last N output lines; resumes a stopped sandbox
+  cancel [run]              stop a run on the box (default: the newest live one); naming a finished one drops it;
+                            never starts or resumes a sandbox
+  pull [glob...]            bring back the files a run left on the box (remote.lazyOutputs, by default
+                            gen/traces): all of them, or the ones the globs match; resumes a stopped sandbox
+                            (in an enabled repository also \`vsr runs\`, \`vsr attach\`, \`vsr cancel\` and \`vsr pull\`)
+  template --refresh        boat: save this worktree's sandbox as the repository's image now. New sandboxes
+                            start from the image; it is saved by itself after a green run when it is behind
   stop | destroy            boat: stop or delete this worktree's sandbox
   gc [--yes]                boat: delete sandboxes whose local worktree is gone; --yes also
                             deletes "vs ..." sandboxes this machine has no record of
@@ -74,7 +85,10 @@ export function largestBoat(available: readonly BoatType[], maxType: BoatType = 
   return BOAT_TYPES.slice(0, BOAT_TYPES.findIndex((t) => t.type === maxType) + 1).filter((t) => available.includes(t.type)).at(-1) ?? null;
 }
 
-const providerConfig = (machine: MachineConfig, marker: RepoMarker | null): ProviderConfig => machine.providers[providerFor(machine, marker).name]!;
+async function providerConfig(machine: MachineConfig, marker: RepoMarker | null): Promise<ProviderConfig> {
+  const { providerFor } = await import("./provider.ts");
+  return machine.providers[providerFor(machine, marker).name]!;
+}
 
 function requireWorktree(cwd: string): Worktree {
   const worktree = findWorktree(cwd);
@@ -84,15 +98,28 @@ function requireWorktree(cwd: string): Worktree {
 
 // ------------------------------------------------------------- exec (shims)
 
+const NEEDS_PROJECT = new Error("needs-project");
+
 async function exec(tool: Tool, args: string[], cwd: string): Promise<number> {
-  const worktree = findWorktree(cwd);
   const off = /^(?:off|0|false|no)$/.test(process.env.VIBESTACK_REMOTE ?? "") || Boolean(process.env.VIBESTACK_REMOTE_SIDE);
   const local = () => (tool === "vsr" ? runLocal(args, cwd) : runLocal([tool === "pnpx" ? "pnpx" : tool, ...args], cwd));
+  let builtin: ReturnType<typeof route> | null = null;
+  try {
+    builtin = route(tool, args, () => { throw NEEDS_PROJECT; });
+  } catch (error) {
+    if (error !== NEEDS_PROJECT) throw error;
+  }
+  if (builtin?.where === "local" || (off && builtin?.where !== "runner")) return local();
+  const common = process.env.VIBESTACK_REMOTE_COMMON;
+  if (common && !readMarker({ commonDir: common })) return local();
+  const worktree = findWorktree(cwd);
   if (!worktree || !readMarker(worktree)) return local();
-  const layers = projectLayers(worktree);
-  const decision = route(tool, args, (script) => requirementsFor(layers, script));
+  if (builtin?.where === "runner") return main([builtin.command, ...builtin.args], cwd);
+  const layers = readProjectLayers(worktree);
+  const decision = builtin ?? route(tool, args, (script) => requirementsFor(layers, script));
   if (decision.where === "runner") return main([decision.command, ...decision.args], cwd);
   if (off || decision.where === "local") return local();
+  const { runRemote } = await import("./client.ts");
   return runRemote({ argv: decision.argv, script: decision.script, worktree, cwd, env: process.env });
 }
 
@@ -110,7 +137,8 @@ const clientFiles = (dir: string) => [
   ...fs.readdirSync(dir).filter((name) => /\.(?:ts|js|sh)$/.test(name) && !name.endsWith(".d.ts") && name !== "shim.sh").sort(), "shim.sh",
 ].map((name) => path.join(dir, name));
 
-function setup(): number {
+async function setup(): Promise<number> {
+  const { agentDigest } = await import("./agent.ts");
   // The installed client reinstalls from the checkout it came from, so `vibestack-remote setup` picks up an updated vibestack.
   const installed = readInstall();
   const source = HERE.startsWith(shareDir()) && installed && fs.existsSync(installed.source) ? installed.source : HERE;
@@ -170,8 +198,8 @@ function run(command: string, args: string[], options: { shell?: boolean } = {})
 
 async function add(args: string[]): Promise<number> {
   const kind = args.shift();
-  const machine = loadMachine();
   if (kind === "boat") {
+    const { boatPlan } = await import("./boat.ts");
     const maxType = option(args, "--max-type") as BoatType | undefined;
     const idle = option(args, "--idle-minutes");
     const name = option(args, "--name") ?? "boat";
@@ -188,31 +216,38 @@ async function add(args: string[]): Promise<number> {
     if (maxType && !BOAT_TYPES.some((t) => t.type === maxType)) throw new Error("--max-type is small, default, large or xlarge");
     const plan = await boatPlan();
     const chosen = BOAT_TYPES.find((t) => t.type === maxType) ?? largestBoat(plan.available);
-    const previous = machine.providers[name];
-    machine.providers[name] = {
-      kind: "boat",
-      ...(previous?.kind === "boat" ? previous : {}),
-      ...(chosen ? { maxType: chosen.type } : {}),
-      ...(idle ? { idleMinutes: Number(idle) } : {}),
-    };
-    machine.defaultProvider ||= name;
-    saveMachine(machine);
+    await withLocalLock("machine-config", () => {
+      const machine = loadMachine();
+      const previous = machine.providers[name];
+      machine.providers[name] = {
+        kind: "boat",
+        ...(previous?.kind === "boat" ? previous : {}),
+        ...(chosen ? { maxType: chosen.type } : {}),
+        ...(idle ? { idleMinutes: Number(idle) } : {}),
+      };
+      machine.defaultProvider ||= name;
+      saveMachine(machine);
+    });
     console.log(`provider ${name}: boat.dev sandboxes, one per worktree${chosen ? `, up to ${chosen.type} (${chosen.cpus} vCPU, ${chosen.memoryGb} GB)` : ""}`);
     console.log(`plan: ${planLine(plan)}`);
     return 0;
   }
   if (kind === "ssh") {
+    const { sshRun } = await import("./ssh.ts");
     const host = args.shift();
     if (!host) throw new Error("usage: vibestack-remote add ssh <host> [--name N] [--user U] [--port P] [--identity FILE] [--provider NAME]");
     const providerName = option(args, "--provider") ?? "pool";
     const name = option(args, "--name") ?? host.replace(/[^A-Za-z0-9._-]/g, "-");
     const user = option(args, "--user"), port = option(args, "--port"), identityFile = option(args, "--identity");
-    const existing = machine.providers[providerName];
-    const boxes = existing?.kind === "ssh" ? existing.boxes.filter((box) => box.name !== name) : [];
-    boxes.push({ name, host, ...(user ? { user } : {}), ...(port ? { port: Number(port) } : {}), ...(identityFile ? { identityFile: path.resolve(identityFile) } : {}) });
-    machine.providers[providerName] = { kind: "ssh", boxes };
-    machine.defaultProvider ||= providerName;
-    saveMachine(machine);
+    await withLocalLock("machine-config", () => {
+      const machine = loadMachine();
+      const existing = machine.providers[providerName];
+      const boxes = existing?.kind === "ssh" ? existing.boxes.filter((box) => box.name !== name) : [];
+      boxes.push({ name, host, ...(user ? { user } : {}), ...(port ? { port: Number(port) } : {}), ...(identityFile ? { identityFile: path.resolve(identityFile) } : {}) });
+      machine.providers[providerName] = { kind: "ssh", boxes };
+      machine.defaultProvider ||= providerName;
+      saveMachine(machine);
+    });
     const probe = await sshRun({ host, port: port ? Number(port) : null, user: user ?? null, identityFile: identityFile ? path.resolve(identityFile) : null, hostKeyAlias: null, knownHostsFile: null }, "uname -m && nproc && awk '/MemTotal/ {print int($2/1048576)\" GB\"}' /proc/meminfo", { timeoutMs: 30_000 });
     console.log(probe.code === 0 ? `box ${name}: ${probe.stdout.toString().trim().split("\n").join(", ")}` : `box ${name} added, but ssh failed: ${probe.stderr.trim()}`);
     return 0;
@@ -262,10 +297,20 @@ async function status(cwd: string): Promise<number> {
   console.log(`worktree  ${worktree.path}`);
   console.log(`remote    ${marker ? `enabled (${marker.provider ?? "default provider"})` : "disabled"}`);
   if (!marker) return 0;
+  const [{ agentDigest, agentFiles }, { boatPlan, findKey, jsonValues }, { acquireBox }, { destination, sshRun }] = await Promise.all([
+    import("./agent.ts"),
+    import("./boat.ts"),
+    import("./client.ts"),
+    import("./ssh.ts"),
+  ]);
   const agentCommand = `node=.vibestack/node/bin/node; d=.vibestack/agent/${agentDigest(agentFiles())}; test -f $d/box.ts && exec $node $d/box.ts status || test -f $d/box.js && exec $node $d/box.js status || echo missing`;
   let out: { code: number; stdout: string; stderr: string };
-  if (providerConfig(loadMachine(), marker).kind === "boat") {
+  if ((await providerConfig(loadMachine(), marker)).kind === "boat") {
     console.log(`plan      ${planLine(await boatPlan())}`);
+    const [{ providerFor }, { describeImage }] = await Promise.all([import("./provider.ts"), import("./image.ts")]);
+    const image = describeImage(providerFor(loadMachine(), marker).name, worktree);
+    console.log(`image     ${image.line}`);
+    if (image.failure) console.log(`          ${image.failure}`);
     const known = readState<{ id: string; type?: BoatType }>("boat", worktree.key);
     if (!known) { console.log("sandbox   no sandbox yet (created on the first command)"); return 0; }
     const info = jsonValues(boatSync(["info", known.id, "--json"]).stdout)[0];
@@ -327,8 +372,9 @@ export function suggestLimit(runs: readonly Pick<RunRecord, "outcome" | "peakByt
 
 /** The memory of the largest box this repository's provider can supply; for SSH boxes, the largest one a run has seen. */
 async function largestBox(worktree: Worktree | null, runs: readonly RunRecord[]): Promise<{ bytes: number; name: string } | null> {
-  const config = worktree ? providerConfig(loadMachine(), readMarker(worktree)) : null;
+  const config = worktree ? await providerConfig(loadMachine(), readMarker(worktree)) : null;
   if (config?.kind === "boat") {
+    const { boatPlan } = await import("./boat.ts");
     const top = largestBoat((await boatPlan()).available, config.maxType);
     return top && { bytes: top.memoryGb * GB, name: `boat ${top.type}` };
   }
@@ -377,6 +423,12 @@ async function stats(args: string[], cwd: string): Promise<number> {
 }
 
 async function doctor(cwd: string): Promise<number> {
+  const [{ agentDigest }, { boatPlan }, { acquireBox }, { destination, sshRun }] = await Promise.all([
+    import("./agent.ts"),
+    import("./boat.ts"),
+    import("./client.ts"),
+    import("./ssh.ts"),
+  ]);
   let failed = 0;
   const check = (ok: boolean, label: string, detail = "") => {
     if (!ok) failed++;
@@ -401,17 +453,20 @@ async function doctor(cwd: string): Promise<number> {
   } catch (error) {
     check(false, "vibestack.json remote", (error as Error).message);
   }
-  const layers = projectLayers(worktree);
+  const layers = readProjectLayers(worktree);
   const needs = requirementsFor(layers, null);
   const largestNeed = boxRequirements(layers);
-  check(true, "project requirements", `${gb(needs.memoryBytes)} per run, ${gb(largestNeed.memoryBytes)} for the largest command, include ${needs.include.join(" ")}${needs.envNames.length ? `, env ${needs.envNames.join(" ")}` : ""}`);
-  const config = providerConfig(machine, marker);
+  check(true, "project requirements", `${gb(needs.memoryBytes)} per run, ${gb(largestNeed.memoryBytes)} for the largest command, include ${needs.include.join(" ")}${needs.envNames.length ? `, env ${needs.envNames.join(" ")}` : ""}${Object.keys(needs.envValues).length ? `, sets ${Object.keys(needs.envValues).join(" ")}` : ""}`);
+  const config = await providerConfig(machine, marker);
   if (config.kind === "boat") {
     const plan = await boatPlan();
     check(plan.maxActiveSandboxes !== null, "boat plan", plan.maxActiveSandboxes !== null ? planLine(plan) : "`boat limits` failed; run `boat login`");
     const top = largestBoat(plan.available, config.maxType);
     const fits = top !== null && largestNeed.memoryBytes <= top.memoryGb * GB * FIT;
     check(fits, "largest box", `${top ? `${top.type} (${top.memoryGb} GB)` : "none available"} for a largest need of ${gb(largestNeed.memoryBytes)}${fits ? "" : `; lower remote.commands memoryGb to ${top ? Math.floor(top.memoryGb * FIT) : 0} or move to a bigger boat plan`}`);
+    const [{ providerFor }, { describeImage }] = await Promise.all([import("./provider.ts"), import("./image.ts")]);
+    const image = describeImage(providerFor(machine, marker).name, worktree);
+    check(image.failure === null, "image for new sandboxes", image.failure ? `${image.failure}; \`vibestack-remote template --refresh\` saves now. In use: ${image.line}` : image.line);
   }
   let acquired;
   try { acquired = await acquireBox(worktree); } catch (error) { check(false, "box", (error as Error).message); return 1; }
@@ -424,11 +479,12 @@ async function doctor(cwd: string): Promise<number> {
   const limits = linger !== "linger" ? "off (no linger)" : scope === "scoped" ? "systemd user scopes" : "off (no systemd user manager)";
   check(limits === "systemd user scopes" || node === "no-node", "per-run memory limits", node === "no-node" && linger !== "linger" ? `${limits} until the first command bootstraps the box` : limits);
   const token = spawnSync("gh", ["auth", "token"], { encoding: "utf8" });
-  console.log(token.status === 0 ? "✓ GitHub token for seeding the box: gh auth token" : "- note: no GitHub token (`gh auth login`); the first sync uploads history over ssh instead");
+  console.log(token.status === 0 ? "✓ GitHub token for the box's fetches from origin: gh auth token" : "- note: no GitHub token (`gh auth login`): a box cannot fetch a private repository's history from GitHub, and this machine uploads at most 50 MB of it (VSR_UPLOAD_HISTORY=1 for more)");
   return failed ? 1 : 0;
 }
 
 async function shell(cwd: string): Promise<number> {
+  const [{ acquireBox }, { destination, sshOptions }] = await Promise.all([import("./client.ts"), import("./ssh.ts")]);
   const worktree = requireWorktree(cwd);
   const { box } = await acquireBox(worktree);
   const rel = path.relative(worktree.path, cwd);
@@ -437,16 +493,18 @@ async function shell(cwd: string): Promise<number> {
 }
 
 async function boatAction(action: "stop" | "destroy" | "template", cwd: string, args: readonly string[]): Promise<number> {
+  const [{ providerFor }, { sealBox }, { saveImage }] = await Promise.all([import("./provider.ts"), import("./client.ts"), import("./image.ts")]);
   const worktree = requireWorktree(cwd);
   const machine = loadMachine();
   const provider = providerFor(machine, readMarker(worktree));
   if (action === "template") {
-    const code = await runRemote({ argv: ["true"], script: null, worktree, cwd: worktree.path, env: process.env });
-    if (code !== 0) return code;
-    const { box } = await acquireBox(worktree);
-    // --if-missing: the background save after a repository's first setup.
-    const name = args.includes("--if-missing") ? await saveTemplateOnce(provider, box, worktree) : await provider.saveTemplate(box, worktree);
-    console.log(name ? `saved template ${name}; new worktrees of this repository start from it` : `${provider.name} boxes stay warm; no template needed`);
+    // --if-stale: the detached save after a green run.
+    const saved = await saveImage({ provider, worktree, seal: () => sealBox(worktree), force: !args.includes("--if-stale") });
+    if (saved.kind === "busy") console.log(`not saved: ${saved.jobs} run${saved.jobs === 1 ? " is" : "s are"} still writing on the box; save again when ${saved.jobs === 1 ? "it ends" : "they end"}`);
+    else if (saved.kind === "fresh") console.log(`image ${saved.image.name} is up to date with this worktree's box`);
+    else {
+      console.log(`saved image ${saved.image.name} in ${Math.round(saved.snapshotMs / 1000)}s (${saved.image.specResults} spec results, Node ${saved.image.node})${saved.replaced ? `, replacing ${saved.replaced}` : ""}; new worktrees of this repository start from it`);
+    }
     return 0;
   }
   const known = readState<{ id: string }>("boat", worktree.key);
@@ -459,6 +517,7 @@ async function boatAction(action: "stop" | "destroy" | "template", cwd: string, 
 
 /** Local state is removed only once its sandbox is deleted, so a failed delete is retried by the next gc. */
 async function gc(args: string[]): Promise<number> {
+  const { providerFor } = await import("./provider.ts");
   const machine = loadMachine();
   const boat = Object.entries(machine.providers).find(([, config]) => config.kind === "boat");
   if (!boat) return 0;
@@ -495,20 +554,44 @@ const age = (since: number) => {
   return minutes < 120 ? `${minutes}m` : `${Math.round(minutes / 60)}h`;
 };
 
-async function runs(cwd: string): Promise<number> {
-  const jobs = await boxJobs(requireWorktree(cwd));
-  if (!jobs.length) { console.log("no runs on the box for this worktree"); return 0; }
-  console.log(`${"run".padEnd(22)} ${"age".padStart(5)}  ${"state".padEnd(12)} command`);
-  for (const job of jobs) {
-    const state = job.phase === "finished" ? `exit ${job.exitCode ?? "?"}` : job.phase;
-    console.log(`${job.runId.padEnd(22)} ${age(job.startedAt).padStart(5)}  ${state.padEnd(12)} ${job.argv.join(" ")}`);
-  }
-  return 0;
+/** The worktree a question about runs on a box is asked in: one of a repository that runs remotely. */
+function remoteWorktree(cwd: string): Worktree {
+  const worktree = requireWorktree(cwd);
+  if (!readMarker(worktree)) throw new Error("remote is not enabled for this repository (`vibestack-remote enable`): nothing of it runs on a box");
+  return worktree;
 }
 
-/** The run `id` names, else the newest live run, else (to follow one, never to drop one) the newest finished run. */
-async function pickJob(worktree: Worktree, id: string | undefined, orFinished: boolean) {
-  const jobs = await boxJobs(worktree);
+/** A worktree with no sandbox, or a stopped one, has nothing running: for a question about what runs, that is the answer, and `say` adds the rest. */
+async function answered(ask: () => Promise<number>, say: (why: NoBox["why"]) => string): Promise<number> {
+  const { NoBox: Missing } = await import("./client.ts");
+  try {
+    return await ask();
+  } catch (error) {
+    if (!(error instanceof Missing)) throw error;
+    console.log(`${error.message}${say(error.why)}`);
+    return 0;
+  }
+}
+
+async function runs(cwd: string): Promise<number> {
+  const worktree = remoteWorktree(cwd);
+  const { boxJobs } = await import("./client.ts");
+  return answered(async () => {
+    const jobs = await boxJobs(worktree);
+    if (!jobs.length) { console.log("no runs on the box for this worktree"); return 0; }
+    console.log(`${"run".padEnd(22)} ${"age".padStart(5)}  ${"state".padEnd(12)} command`);
+    for (const job of jobs) {
+      const state = job.phase === "finished" ? `exit ${job.exitCode ?? "?"}` : job.phase;
+      console.log(`${job.runId.padEnd(22)} ${age(job.startedAt).padStart(5)}  ${state.padEnd(12)} ${job.argv.join(" ")}`);
+    }
+    return 0;
+  }, (why) => (why === "stopped" ? " (`vibestack-remote attach` resumes it and collects the newest)" : ""));
+}
+
+/** The run `id` names, else the newest live run, else (to follow one, never to drop one) the newest finished run. `resume`: wake a stopped sandbox to look. */
+async function pickJob(worktree: Worktree, id: string | undefined, orFinished: boolean, resume: boolean) {
+  const { boxJobs } = await import("./client.ts");
+  const jobs = await boxJobs(worktree, resume);
   const job = id ? jobs.find((candidate) => candidate.runId === id) : jobs.findLast((candidate) => candidate.phase !== "finished") ?? (orFinished ? jobs.at(-1) : undefined);
   if (job) return job;
   if (id) throw new Error(`the box has no run ${id} for this worktree; \`vibestack-remote runs\` lists them`);
@@ -516,18 +599,30 @@ async function pickJob(worktree: Worktree, id: string | undefined, orFinished: b
 }
 
 async function attach(args: string[], cwd: string): Promise<number> {
-  const worktree = requireWorktree(cwd);
+  const { attachJob } = await import("./client.ts");
+  const worktree = remoteWorktree(cwd);
   const tail = option(args, "--tail");
   if (tail !== undefined && !/^\d+$/.test(tail)) throw new Error("--tail takes a number of lines");
-  return attachJob(worktree, await pickJob(worktree, args[0], true), tail === undefined ? undefined : Number(tail));
+  return attachJob(worktree, await pickJob(worktree, args[0], true, true), tail === undefined ? undefined : Number(tail));
 }
 
 async function cancel(args: string[], cwd: string): Promise<number> {
-  const worktree = requireWorktree(cwd);
-  const job = await pickJob(worktree, args[0], false);
-  const stopped = await cancelJob(worktree, job.runId);
-  console.log(stopped ? `${job.phase === "finished" ? "dropped" : "stopping"} ${job.runId} (${job.argv.join(" ")})` : `${job.runId} had already ended`);
-  return 0;
+  const { cancelJob } = await import("./client.ts");
+  const worktree = remoteWorktree(cwd);
+  return answered(async () => {
+    const job = await pickJob(worktree, args[0], false, false);
+    const stopped = await cancelJob(worktree, job.runId);
+    console.log(stopped ? `${job.phase === "finished" ? "dropped" : "stopping"} ${job.runId} (${job.argv.join(" ")})` : `${job.runId} had already ended`);
+    return 0;
+  }, () => "; there is nothing to cancel");
+}
+
+async function pull(args: string[], cwd: string): Promise<number> {
+  const worktree = remoteWorktree(cwd);
+  const bad = args.find((glob) => glob.startsWith("/") || glob.split("/").includes(".."));
+  if (bad) throw new Error(`pull takes globs relative to the worktree, not ${bad}`);
+  const { pullOutputs } = await import("./client.ts");
+  return pullOutputs(worktree, args);
 }
 
 // ------------------------------------------------------------- main
@@ -543,7 +638,7 @@ export async function main(argv: readonly string[], cwd = process.cwd()): Promis
         return await exec(tool, args, cwd);
       }
       case "run": return await exec("vsr", args[0] === "--" ? args.slice(1) : args, cwd);
-      case "setup": return setup();
+      case "setup": return await setup();
       case "add": return await add(args);
       case "enable": return enable(args, cwd);
       case "disable": return disable(cwd);
@@ -551,9 +646,10 @@ export async function main(argv: readonly string[], cwd = process.cwd()): Promis
       case "stats": return await stats(args, cwd);
       case "doctor": return await doctor(cwd);
       case "shell": return await shell(cwd);
-      case "runs": return await runs(cwd);
-      case "attach": return await attach(args, cwd);
-      case "cancel": return await cancel(args, cwd);
+      case "runs": case "attach": case "cancel": case "pull": {
+        if (args.some((arg) => arg === "--help" || arg === "-h")) { console.log(USAGE); return 0; }
+        return await { runs: () => runs(cwd), attach: () => attach(args, cwd), cancel: () => cancel(args, cwd), pull: () => pull(args, cwd) }[command]();
+      }
       case "stop": case "destroy": case "template": return await boatAction(command, cwd, args);
       case "gc": return await gc(args);
       case undefined: case "help": case "--help": case "-h": console.log(USAGE); return 0;

@@ -167,3 +167,23 @@ pure def stepNoToDoIsForgotten(before: Server, after: Server): bool =
 ```quint
 pure def sometimesATombstone(s: Server): bool = s.todos.some(t => t.deleted)
 ```
+
+## Story: Reach the server over HTTP
+
+> As the page, the program around it or a tool that speaks to the server, I
+> want one address for each thing the server does, so that what is sent where
+> is written once.
+
+### Each change to the list is posted to one address
+
+```quint
+import endpoint.* from "./kinds/endpoint"
+pure val eventsRoute: Endpoint = { method: Post, path: "/api/events", does: "request", as: "", machine: reflected }
+```
+
+### The list is read, and followed as it changes, at addresses of their own
+
+```quint
+pure val snapshotRoute: Endpoint = { method: Get, path: "/api/snapshot", does: "", as: "", machine: reflected }
+pure val streamRoute: Endpoint = { method: Get, path: "/api/stream", does: "", as: "", machine: reflected }
+```
