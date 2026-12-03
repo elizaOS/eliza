@@ -440,7 +440,7 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     const registered = (action: Action) => ({ ...action, contexts: resolveActionContexts(action) })
     const runsOnTurn = (action: Action) => canActionRun(registered(action), { userRoles: ["OWNER"], activeContexts: ["general"] })
     const runsForUser = (action: Action) => canActionRun(registered(action), { userRoles: ["USER"], activeContexts: ["general"] })
-    assert.deepStrictEqual([browserAction.contexts, registered(browserAction).contexts, runsOnTurn(browserAction), runsForUser(browserAction)], [undefined, ["browser", "general"], true, false])
+    assert.deepStrictEqual([browserAction.contexts, registered(browserAction).contexts, runsOnTurn(browserAction), runsForUser(browserAction)], [["browser", "general"], ["browser", "general"], true, false])
   })
 })
 

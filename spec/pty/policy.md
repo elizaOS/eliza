@@ -37,11 +37,15 @@ The route gate authenticates the operator who holds the terminal token, not an
 individual client, so every caller that passes it may list, read, write to,
 resize and stop every store session. A client identifier sent by the caller is
 never treated as ownership. From chat, only the owner may drive store sessions,
-because they can run vendor CLIs under the operator's own credentials.
+because they can run vendor CLIs under the operator's own credentials: an
+owner in chat drives them as `ChatOwner`, an administrator as `ChatAdmin`, and
+any other caller as `ChatUser`.
 
 ```quint
+import roles as Z from "../core/roles"
 type PtyCaller = RouteOperator | ChatOwner | ChatAdmin | ChatUser
 pure def mayDriveStoreSession(caller: PtyCaller): bool = caller == RouteOperator or caller == ChatOwner
+pure def chatCaller(role: Z::Role): PtyCaller = if (role == Z::Owner) ChatOwner else if (role == Z::Admin) ChatAdmin else ChatUser
 pure def lawOnlyTheOwnerDrivesFromChat(caller: PtyCaller): bool =
   (caller == ChatAdmin or caller == ChatUser) implies not(mayDriveStoreSession(caller))
 ```
@@ -153,6 +157,29 @@ pure def lawWaitNeverExceedsThirtySeconds(requested: int): bool =
   clampWaitMs(requested) >= 10 and clampWaitMs(requested) <= 30000
 ```
 
+### PTY_SESSION drives store sessions from chat for the owner alone
+
+`PTY_SESSION` is offered in the code and terminal contexts to the owner. It
+lists the sessions, reads one, sends input to one and waits, resizes one, or
+stops one. Stopping drives the store's stop as the caller, and a stopped
+session is gone for good; sending input and resizing drive the store's write
+and resize as the caller, and the session takes them once its process has
+them. A read or a list changes nothing. The cursor, the output cap, the wait
+pattern and the wait may each be left out.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type PtySessionInput = ListSessions | Read({ sessionId: str, cursor: O::MaybeInt, maxChars: O::MaybeInt })
+  | SendWait({ sessionId: str, input: str, pattern: O::MaybeText, waitMs: O::MaybeInt, maxChars: O::MaybeInt })
+  | Resize({ sessionId: str, cols: int, rows: int }) | Stop({ sessionId: str })
+pure val ptySession: Action = { name: "PTY_SESSION", contexts: Set(C::Code, C::Terminal), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => senderName(chatCaller(r))), machine: reflected, effects: [
+    { name: "pty.stop", on: "Stop", resource: "pty.session", binding: Step("stopPoolSession"), commit: Durable },
+    { name: "pty.input", on: "SendWait", resource: "pty.session", binding: Step("writePoolSession"), commit: ProviderAccepted },
+    { name: "pty.resize", on: "Resize", resource: "pty.session", binding: Step("resizePoolSession"), commit: ProviderAccepted } ] }
+```
+
 ### Scrollback and default limits are fixed, and lost scrollback is reported
 
 A store holds at most 24 sessions unless configured otherwise, reaps an exited
@@ -192,7 +219,9 @@ forces the kill; the kill succeeds only when the process's exit is observed.
 Stopping removes the session only after a successful kill; a failed kill
 leaves the live session tracked, observable and counted against capacity.
 Stopping, writing to or resizing an unknown session, and writing to or
-resizing an exited one, is reported as a failure, never as done.
+resizing an exited one, is reported as a failure, never as done. Stopping,
+writing and resizing are driven by a caller who may drive store sessions;
+writing and resizing leave the pool as it was.
 
 ```quint
 type PoolStatus = PoolLive | PoolExited
@@ -210,10 +239,14 @@ pure def startPoolSession(pool: PtyPool, sessionId: str, cwdConfined: bool): Pty
 pure def canExitPoolSession(pool: PtyPool, sessionId: str): bool = isLiveEntry(pool.entries, sessionId)
 pure def exitPoolSession(pool: PtyPool, sessionId: str): PtyPool =
   { ...pool, entries: pool.entries.listMap(e => if (e.sessionId == sessionId) { ...e, status: PoolExited } else e) }
-pure def canStopPoolSession(pool: PtyPool, sessionId: str, killSucceeded: bool): bool =
-  isExitedEntry(pool.entries, sessionId) or (isLiveEntry(pool.entries, sessionId) and killSucceeded)
-pure def stopPoolSession(pool: PtyPool, sessionId: str, killSucceeded: bool): PtyPool =
+pure def canStopPoolSession(pool: PtyPool, sessionId: str, killSucceeded: bool, by: PtyCaller): bool =
+  mayDriveStoreSession(by) and (isExitedEntry(pool.entries, sessionId) or (isLiveEntry(pool.entries, sessionId) and killSucceeded))
+pure def stopPoolSession(pool: PtyPool, sessionId: str, killSucceeded: bool, by: PtyCaller): PtyPool =
   { ...pool, entries: pool.entries.select(e => e.sessionId != sessionId) }
+pure def canWritePoolSession(pool: PtyPool, sessionId: str, by: PtyCaller): bool = mayDriveStoreSession(by) and isLiveEntry(pool.entries, sessionId)
+pure def writePoolSession(pool: PtyPool, sessionId: str, by: PtyCaller): PtyPool = pool
+pure def canResizePoolSession(pool: PtyPool, sessionId: str, by: PtyCaller): bool = mayDriveStoreSession(by) and isLiveEntry(pool.entries, sessionId)
+pure def resizePoolSession(pool: PtyPool, sessionId: str, by: PtyCaller): PtyPool = pool
 pure def canReapPoolSession(pool: PtyPool, sessionId: str): bool = isExitedEntry(pool.entries, sessionId)
 pure def reapPoolSession(pool: PtyPool, sessionId: str): PtyPool =
   { ...pool, entries: pool.entries.select(e => e.sessionId != sessionId) }
@@ -224,10 +257,10 @@ pure def alwaysPoolIdsUnique(pool: PtyPool): bool =
 pure def stepPoolEpochMonotonic(before: PtyPool, after: PtyPool): bool =
   after.nextEpoch >= before.nextEpoch and after.maxSessions == before.maxSessions
 pure def lawFailedKillCannotRemoveLive(pool: PtyPool, sessionId: str): bool =
-  isLiveEntry(pool.entries, sessionId) and not(isExitedEntry(pool.entries, sessionId)) implies not(canStopPoolSession(pool, sessionId, false))
+  isLiveEntry(pool.entries, sessionId) and not(isExitedEntry(pool.entries, sessionId)) implies not(canStopPoolSession(pool, sessionId, false, RouteOperator))
 pure def sometimesPoolAtCapacity(pool: PtyPool): bool = pool.entries.length() == pool.maxSessions
-pure val eval_witness_sometimesPoolAtCapacity = (("startPoolSession", "s1", true), ("startPoolSession", "s2", true))
+pure val eval_witness_sometimesPoolAtCapacity = (("startPoolSession", "s1", true, RouteOperator), ("startPoolSession", "s2", true, RouteOperator))
 pure def sometimesPoolExitedReaped(pool: PtyPool): bool = pool.nextEpoch > 1 and pool.entries.length() == 0
-pure val eval_witness_sometimesPoolExitedReaped = (("startPoolSession", "s1", true), ("exitPoolSession", "s1"), ("reapPoolSession", "s1"))
+pure val eval_witness_sometimesPoolExitedReaped = (("startPoolSession", "s1", true, RouteOperator), ("exitPoolSession", "s1", RouteOperator), ("reapPoolSession", "s1", RouteOperator))
 pure val poolValues = Set(initial, { entries: List({ sessionId: "s1", epoch: 1, status: PoolLive }), maxSessions: 2, nextEpoch: 2 })
 ```
