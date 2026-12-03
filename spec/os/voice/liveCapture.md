@@ -170,8 +170,8 @@ pure def lawNoAskBeforeTheFirstVoicedWindows(c: SoFarClock, speaking: bool, voic
 pure def lawTheBucketIsNeverOverdrawn(c: SoFarClock, speaking: bool, voiced: bool): bool =
   soFarClockAdmitted(c) implies soFarClockAdmitted(soFarTaken(soFarWindow(c, speaking, voiced)))
 pure def lawAnAskWaitsTwelveMoreVoicedWindows(c: SoFarClock, voiced: bool): bool = {
-  val step = soFarWindow(c, true, voiced)
-  step.ask implies not(soFarWindow(soFarTaken(step), true, true).ask)
+  val asked = soFarWindow(c, true, voiced)
+  asked.ask implies not(soFarWindow(soFarTaken(asked), true, true).ask)
 }
 pure def lawNoAskWhileNoReplyPlays(c: SoFarClock, speaking: bool, voiced: bool, bargeIn: bool): bool =
   not(soFarAsked(bargeIn, false, soFarWindow(c, speaking, voiced)))
