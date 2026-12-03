@@ -396,9 +396,10 @@ effect function selfRevoke(context: RouteContext) {
     const row = try grantBy(tx, "key", caller.grantKey)
     if (row === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
     const now = try Clock.currentTimeMillis
-    const reason = try endKey(tx, row, now)
-    if (reason !== "NoReason") throw refused("AuthenticationRequired", reason)
+    const revoked = try endKey(tx, row, now)
+    if (revoked.reason !== "NoReason") throw refused("AuthenticationRequired", revoked.reason)
     try endLease(tx, caller.grantKey, now)
+    if (revoked.ended !== undefined) fileCarried(revoked.ended, ["EndLease"])
     try endLegacyRenewals(tx, row, named ?? "", now)
   })
   return HttpServerResponse.empty({ status: 204, headers: { "cache-control": "no-store" } })

@@ -105,7 +105,7 @@ export effect function stepGrant(tx: Tx, key: string, event: Event, columns: (gr
 
 export effect function endKey(tx: Tx, row: Row, now: number) {
   const key = try inspectKey(row, now)
-  if (key.reason !== "NoReason") return key.reason
+  if (key.reason !== "NoReason") return { reason: key.reason, ended: undefined }
   if (key.authority.tag === "GrantAuthority") {
     const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(KeyRow)(row))
     if (parsed === undefined) throw new NotAState({ input: row })
@@ -117,11 +117,11 @@ export effect function endKey(tx: Tx, row: Row, now: number) {
       if (reason === "NoReason") throw failure
       return reason
     }
-    if (typeof ended === "string") return ended
-  } else {
-    try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', 'SelfRevoked'), sealed_copy = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1", [row.key, now])
+    if (typeof ended === "string") return { reason: ended, ended: undefined }
+    return { reason: "NoReason" as const, ended: ended.out }
   }
-  return "NoReason" as const
+  try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', 'SelfRevoked'), sealed_copy = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1", [row.key, now])
+  return { reason: "NoReason" as const, ended: undefined }
 }
 
 effect function endByLease(tx: Tx, key: string, event: { readonly type: "endForLeaseTheft" | "supersede" }) {
