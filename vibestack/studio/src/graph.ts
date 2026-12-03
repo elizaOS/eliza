@@ -877,7 +877,7 @@ function enrichMeta(
       role,
       defs: block.defs,
       ...(firstEdge ? { transition: { name: firstEdge.name, from: firstEdge.from, to: firstEdge.to, sender: firstEdge.sender, guard: firstEdge.guard } } : {}),
-      ...(firstLine ? { exprPreview: firstLine.slice(0, 120) } : {}),
+      ...(firstLine ? { exprPreview: Array.from(firstLine).slice(0, 120).join("") } : {}),
       components: linkedComps,
       tests: testFilesFor(block.heading),
     };

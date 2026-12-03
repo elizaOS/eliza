@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { largestBoat, suggestLimit, withShellBlock } from "../cli.ts";
+import { AGENT_GUIDANCE, largestBoat, suggestLimit, withAgentBlock, withShellBlock } from "../cli.ts";
 import type { RunRecord } from "../wire.ts";
 
 const GB = 1024 ** 3;
@@ -30,6 +30,38 @@ describe("largestBoat", () => {
     expect(largestBoat(["small", "default", "large"])?.type).toBe("large");
     expect(largestBoat(["small", "default", "large", "xlarge"], "default")?.type).toBe("default");
     expect(largestBoat([], "large")).toBeNull();
+  });
+});
+
+describe("the shim", () => {
+  it("keeps a command that turned remote runs off here, and the pnpm it starts through a task runner that drops VIBESTACK_REMOTE", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-shim-"));
+    try {
+      const shims = path.join(home, "shims");
+      const real = path.join(home, "real");
+      const repo = path.join(home, "repo");
+      for (const dir of [shims, real, path.join(repo, ".git")]) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(repo, ".git", "vibestack-remote.json"), "{}");
+      fs.writeFileSync(path.join(home, "cli.sh"), "echo remote \"$@\"\n");
+      const shim = fs.readFileSync(path.join(import.meta.dirname, "..", "shim.sh"), "utf8").replaceAll("__NODE__", "/bin/sh").replaceAll("__CLI__", path.join(home, "cli.sh"));
+      fs.writeFileSync(path.join(shims, "pnpm"), shim, { mode: 0o755 });
+      fs.writeFileSync(path.join(real, "pnpm"), `#!/bin/sh\nif [ "$1" = outer ]; then exec env -u VIBESTACK_REMOTE pnpm inner; fi\necho here "$@"\n`, { mode: 0o755 });
+      const pnpm = (env: Record<string, string>) => spawnSync(path.join(shims, "pnpm"), ["outer"], { cwd: repo, env: { HOME: home, PATH: `${shims}:${real}:/usr/bin:/bin`, ...env }, encoding: "utf8" }).stdout.trim();
+      const marked = { PATH: `/vibestack-remote-off:${shims}:${real}:/usr/bin:/bin` };
+      expect([pnpm({ VIBESTACK_REMOTE: "off" }), pnpm({}), pnpm(marked), pnpm({ ...marked, VIBESTACK_REMOTE: "on" })])
+        .toEqual(["here inner", "remote exec pnpm outer", "here inner", "remote exec pnpm outer"]);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("withAgentBlock", () => {
+  it("tells every agent once, after its own instructions, never to turn the boxes off, and replaces what an older client told it", () => {
+    const once = withAgentBlock("# my rules\n");
+    const older = once.replace(AGENT_GUIDANCE, AGENT_GUIDANCE.replace(/\n- [\s\S]*\n<!--/, "\n- older advice\n<!--"));
+    expect([once.startsWith("# my rules\n<!-- >>> vibestack remote >>> -->"), withAgentBlock(once), withAgentBlock(older), once.includes("Never set `VIBESTACK_REMOTE=off`")])
+      .toEqual([true, once, once, true]);
   });
 });
 

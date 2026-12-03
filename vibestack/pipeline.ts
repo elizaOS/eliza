@@ -25,6 +25,7 @@ import { citationLookup, pending, pendingKey, pendingContracts, changesLedger, r
 import { dafnyVersion, entry, installedProgram, isUnsure, otherToolBuild, recall, remembered, store, certifyInstallation, collectGarbage, explainMisses, isActionEntry, openCache, withStableInstallation, type Memory } from "./cache.ts";
 import { generated, instantiated, keepLast, mirrorGen, publishGen, typecheckAll, unstaged, proofUnits, proofFiles, strayProofFiles } from "./units.ts";
 import { simulation, type Simulation } from "./simulate.ts";
+import { vibestackCommand } from "./skill-links.ts";
 import { runTasks } from "./tasks.ts";
 import { tests } from "./testing/check.ts";
 import { sha, digest, indent, packageScripts, pruneSidecars, configuredSnapshot, watchStamp, testInputs, readSrc, codeDirs, codeDirOf, owner, areaDirs, specOwnerPaths, specCompanionPaths, projectRoot, allDone, UNREAD, workspacePackages, fileDigestIfExists, filesUnder, withSpecDir, SIMULATIONS, TRACES, type Citation, type Reported, type SrcFile, type WatchedPath } from "./util.ts";
@@ -959,7 +960,7 @@ async function checkLocked(root: string, accept: false | "frozen" | "reviews" | 
           }
           else {
             const code = ["src", "test"].filter((d) => fs.existsSync(path.join(root, dir, d)));
-            types(!code.length, code.length ? `${code.join(" and ")} exist but there is no tsconfig.json, so nothing checks them against the generated contract; run \`spec init\` to add one` : "skipped: there is no tsconfig.json and no src/ or test/");
+            types(!code.length, code.length ? `${code.join(" and ")} exist but there is no tsconfig.json, so nothing checks them against the generated contract; run \`${vibestackCommand("init")}\` to add one` : "skipped: there is no tsconfig.json and no src/ or test/");
           }
         }
       }
@@ -1302,9 +1303,9 @@ const COMMANDS = [
   ["accept", "[<directory>] [unproved] [--timings]", "sign off what was reviewed (with \"signOff\": true), or record the obligations that are simulated only; reruns only what changed since the last check; --timings prints phase durations"],
   ["new", "[<path>]", "fill an empty spec/index.md, or write a starter spec/<path>/index.md"],
   ["init", "[<directory>] [--mode vibelang|typescript|specs-only] [--exclude <dirs>] [--yes]", "set up Vibestack in a project"],
-  ["link", "[<directory>]", "create or refresh gitignored agent skill symlinks and the git hook that registers worktrees (postinstall-safe)"],
+  ["link", "[<directory>]", "create or refresh gitignored agent skill symlinks and the git hook that registers worktrees (postinstall-safe); a workspace root a release before 0.3.3 made gains the template's overrides it lacks, then one pnpm install"],
   ["upgrade", "[version] [--dry-run] [--from <path>] [--force]", "upgrade Vibestack, managed assets, and aligned toolchain pins"],
-  ["doctor", "[<directory>] [--install-dafny]", "check Node, pnpm, Dafny 4.11 and its Z3, Quint, Chromium, skills, and manifest"],
+  ["doctor", "[<directory>] [--install-dafny | --install]", "check Node, pnpm, Dafny 4.11 and its Z3, Quint, Chromium, skills, and manifest; install Dafny, or every tool check runs"],
   ["cache why", "[<directory>] [--json]", "say which part of each key changed where a result was produced again"],
   ["conformance", "[<module>] [--nightly]", "run conformance drivers and traces for one or all modules"],
   ["explore", "[<directory>] [--nightly]", "run Bombadil page exploration"],
@@ -1715,7 +1716,7 @@ export async function main(argv = process.argv.slice(2)) {
       accept: ["unproved", "--timings"],
       watch: [],
       link: [],
-      doctor: ["--install-dafny"],
+      doctor: ["--install-dafny", "--install"],
       cache: ["why", "--json"],
       explore: ["--nightly"],
     };
@@ -1771,8 +1772,8 @@ export async function main(argv = process.argv.slice(2)) {
       const summary = await upgradeProject(root, upgradeOpts);
       console.log(formatUpgradeResult(summary));
       if (summary.doctor && !summary.doctor.ok) process.exitCode = 1;
-    } else if (command === "doctor" && args.every((arg) => arg === "--install-dafny")) {
-      const report = await doctor(root, { installDafny: args.includes("--install-dafny") });
+    } else if (command === "doctor" && takes([], ["--install-dafny"], ["--install"])) {
+      const report = await doctor(root, { install: args.includes("--install") ? "all" : args.includes("--install-dafny") ? "dafny" : "none" });
       console.log(formatDoctorReport(report));
       process.exitCode = report.ok ? 0 : 1;
     } else if (command === "cache" && args[0] === "why" && args.slice(1).every((arg) => arg === "--json")) {

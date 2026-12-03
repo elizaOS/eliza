@@ -7,8 +7,12 @@
 tool=${0##*/}
 case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
 export VIBESTACK_SHIM_DIR="$here"
-case "${VIBESTACK_REMOTE:-on}" in off|0|false|no) remote=0 ;; *) remote=1 ;; esac
+# Turning remote runs off reaches what the command starts through PATH, which task runners (turbo) pass on
+# when they drop other variables: /vibestack-remote-off, a directory that does not exist, marks it. A
+# VIBESTACK_REMOTE that is set wins over it.
+case "${VIBESTACK_REMOTE-unset}::$PATH:" in off:*|0:*|false:*|no:*) remote=0 ;; unset:*:/vibestack-remote-off:*) remote=0 ;; *) remote=1 ;; esac
 [ -n "${VIBESTACK_REMOTE_SIDE:-}" ] && remote=0
+[ "$remote" = 1 ] || case ":$PATH:" in *:/vibestack-remote-off:*) ;; *) PATH=/vibestack-remote-off:$PATH; export PATH ;; esac
 if [ "$remote" = 1 ]; then
   # What `git rev-parse --git-common-dir` answers: .git, or a worktree's or
   # submodule's "gitdir:" file whose commondir points at the shared one.
@@ -36,7 +40,10 @@ if [ "$remote" = 1 ]; then
   fi
 fi
 if [ "$tool" = vsr ]; then
-  [ "$#" -gt 0 ] || { echo "usage: vsr <command...>  (runs on this repository's box)" >&2; exit 2; }
+  case "${1-}" in
+    ""|-h|--help|help) echo "usage: vsr <command...>  (runs on this repository's box once \`vibestack-remote enable\` has run in it)" >&2; [ "$#" -gt 0 ] && exit 0; exit 2 ;;
+    status|runs|attach|cancel|pull) [ "$remote" = 1 ] && { echo "vsr $1: this repository does not run its commands on a box (vibestack-remote enable)" >&2; exit 2; } ;;
+  esac
   exec "$@"
 fi
 IFS=:

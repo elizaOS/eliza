@@ -2,11 +2,12 @@
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto, TelegramMediaData } from "@elizaos/plugin-telegram-client"
-import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, declassifyCodeToTelegram, declassifyPasswordToTelegram, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, type SendOutcome, Schemas as AccountSchemas } from "../../gen/telegram__account.effect.vibe"
+import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, Schemas as AccountSchemas, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Event as NoticeEvent, type Incoming, type Noticed } from "../../gen/telegram__notices.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { revokedCodes, type AccountUpdate, type IncomingUpdate, type ObserveSendReceipt, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 import { telegramDayHistory, type DayHistory, type DayWindow } from "./day-history.vibe"
+import { checkCloudPassword, signInWithCode } from "./sign-in.egress.vibe"
 
 module files {
   import { createHash, randomUUID } from "node:crypto"
@@ -589,6 +590,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: sent.resendAfterSeconds * 1000 }
           if (!("failed" in sent)) try Ref.set(lobby, { code: { delivery: sent.delivery, length: sent.length, phone: effect.phone } })
           account.send({ type: "codeSent", ticket: effect.ticket, sendOutcome: outcome, now: try Clock.currentTimeMillis }) catch () => undefined
+          if ("failed" in sent) continue
           break
         }
         case "ResendPhoneCode": {
@@ -596,16 +598,19 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: sent.resendAfterSeconds * 1000 }
           if (!("failed" in sent)) try Ref.update(lobby, (shown) => ({ code: { delivery: sent.delivery, length: sent.length, phone: shown.code?.phone ?? "" } }))
           account.send({ type: "codeSent", ticket: effect.ticket, sendOutcome: outcome, now: try Clock.currentTimeMillis }) catch () => undefined
+          if ("failed" in sent) continue
           break
         }
         case "VerifyPhoneCode": {
-          const answer = call((api, signal) => api.signIn(declassifyCodeToTelegram(effect.code), signal)) catch (failure) => ({ failed: failure })
+          const answer = call((api, signal) => signInWithCode(api, effect.code, signal)) catch (failure) => ({ failed: failure })
           if (!(try answered(answer, { type: "codeVerified", ticket: effect.ticket }))) local = "session-not-stored"
+          if ("failed" in answer) continue
           break
         }
         case "CheckCloudPassword": {
-          const answer = call((api, signal) => api.checkPassword(declassifyPasswordToTelegram(effect.password), signal)) catch (failure) => ({ failed: failure })
+          const answer = call((api, signal) => checkCloudPassword(api, effect.password, signal)) catch (failure) => ({ failed: failure })
           if (!(try answered(answer, { type: "passwordChecked", ticket: effect.ticket }))) local = "session-not-stored"
+          if ("failed" in answer) continue
           break
         }
         case "StartQrLogin": {
@@ -625,12 +630,13 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
             } else if (offered !== undefined) try Ref.set(lobby, {})
           } else {
             if (!(try answered(answer, { type: "qrAnswered", ticket: effect.ticket }))) local = "session-not-stored"
+            if ("failed" in answer) continue
           }
           break
         }
         case "StopLogin":
           try Ref.set(lobby, {})
-          call((api) => api.cancelLogin()) catch () => undefined
+          if (!(map(call((api) => api.cancelLogin()), () => true) catch () => false)) continue
           break
         case "CheckStoredSession": {
           const stored = try sessions.read()
@@ -641,6 +647,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           if (!("failed" in answer) && answer.kind === "user") try Ref.set(user, answer.user)
           const moved = account.send({ type: "restored", ticket: effect.ticket, authOutcome: outcome }) catch () => undefined
           if (moved !== undefined) try carry(moved)
+          if ("failed" in answer) continue
           break
         }
         case "LogOutRemote": {

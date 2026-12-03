@@ -66,9 +66,9 @@ if (command === "stories" || command === "tokens") {
 } else if (command === "link" && rest.length <= 1 && !rest[0]?.startsWith("-")) {
   if (!needsNode26()) {
     try {
-      const { linkProjectAgents } = await import("./skill-links.ts");
+      const { linkAgents } = await import("./upgrade.ts");
       const target = rest[0] ? (await import("./util.ts")).projectRoot(rest[0]) : process.cwd();
-      const linked = linkProjectAgents(target, (message) => console.warn(`note: ${message}`));
+      const linked = linkAgents(target, (message) => console.warn(`note: ${message}`));
       console.log(linked.length ? `linked: ${linked.join(", ")}` : "links are already up to date");
     } catch (e) {
       console.error((e as Error).message);

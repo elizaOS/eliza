@@ -108,7 +108,8 @@ module node {
       } finally {
         outgoing.delete(data)
       }
-      fileReceipt("agent__conversation__events", frame.tag, step)
+      if (ready === undefined) fileReceipt("agent__conversation__events", frame.tag, step)
+      else void ready.then((durable) => { if (durable) fileReceipt("agent__conversation__events", frame.tag, step) })
     }
 
     function publish(source: Source, news: FeedEvent, stream: string, payload: unknown): boolean {

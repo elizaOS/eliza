@@ -17,7 +17,11 @@ agent's link and what each change did. It is never published or deployed.
 
 Each report from the agent goes first in the log; the oldest beyond 50 is
 dropped. A report holds only names, enumerations and numbers, never text the
-agent or a plugin wrote.
+agent or a plugin wrote. When the agent comes up, the console shows it as
+serving, with its instance, epoch and plugins, and its count of exits in a
+row goes back to zero. The console takes a report of a swap, or of a plugin
+that did not load, only while the agent is serving. The page can focus only
+on a plugin that the serving agent loaded.
 
 ```quint
 import profile as P from "../agent/plugins/profile"
@@ -174,8 +178,10 @@ pure def lawAWriteNamesTheConsole(call: ProxyCall): bool = (bearerAdded(call) an
 
 The console mints the token in memory for each agent it spawns and writes it
 only in the launch frame on the agent's standard input; it is never in a
-file, an argument, the environment, a report or a page.
+file, an argument, the environment, a report or a page. The proxy lets it out
+whole only to the `Authorization` header of the request it forwards to the
+agent, through `declassifyToAuthorization`.
 
 ```quint
-pure def declassifyBearer(t: L::SecretLaunchToken): str = t
+pure def declassifyToAuthorization(t: L::SecretLaunchToken): str = t
 ```
