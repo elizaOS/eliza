@@ -792,10 +792,6 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const offState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
   const removed = try act({ action: "remove", workflowName: "the Daily summary workflow" })
   const removedAgain = try act({ action: "remove", workflowName: "Daily summary" })
-  const promptsAfterRemoval = prompts.length
-  const directRecap = try act(recap, requestingRoom.id, "Create a new scheduled communications recap every day at 10pm to summarize Slack, Telegram, email and phone messages from the day.")
-  const directSaved = prompts.find(({ displayName }) => displayName === recap.name)
-  try act({ action: "remove", workflowName: "Daily summary" })
   const code = (result: ActionResult) => (result.data as { readonly code?: string }).code
   const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
   try check(() => assert.deepStrictEqual({
@@ -813,9 +809,8 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     taskRemoved: [taskRemoved.success, code(taskRemoved), fired.length],
     partRemoved: [partRemoved.success, code(partRemoved), (partRemoved.text ?? "").includes("“Daily summary”")],
     switchedOff: [switchedOff.success, offState, switchedOff.effectReceipts?.length],
-    removed: [removed.success, promptsAfterRemoval, removed.effectReceipts?.length],
+    removed: [removed.success, prompts.length, removed.effectReceipts?.length],
     removedAgain: [removedAgain.success, code(removedAgain), removedAgain.userFacingText],
-    directRecap: [directRecap.success, directSaved?.program, directSaved?.deliveryConversationId],
   }, {
     listed: [true, [{ name: "Morning check-in", times: ["8:00 AM"] }], true],
     ran: [true, true, [checkin.taskId], 1, "Fired"],
@@ -833,7 +828,6 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     switchedOff: [true, [{ enabled: false, revision: 3 }], 1],
     removed: [true, 0, 1],
     removedAgain: [false, "WORKFLOW_NOT_FOUND", "I couldn't find that in your Workflows. You have: “Weekday note”, “Morning check-in”."],
-    directRecap: [true, "communications-recap-v1", requestingConversation],
   }))
   const answers: ActionResult[] = []
   const previousWrites = activationWrites.length
@@ -862,6 +856,10 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     assert.include(answers[5].userFacingText, "couldn’t verify whether")
     assert.deepStrictEqual(activationWrites.slice(previousWrites), activationCases.map((_, index) => ({ id: `prompt-${index + 2}`, revision: 1 })))
   })
+  const directRecap = try act(recap, requestingRoom.id, "Create a new scheduled communications recap every day at 10pm to summarize Slack, Telegram, email and phone messages from the day.")
+  const directSaved = prompts.find(({ displayName }) => displayName === recap.name)
+  try check(() => assert.deepStrictEqual([directRecap.success, directSaved?.program, directSaved?.deliveryConversationId],
+    [true, "communications-recap-v1", requestingConversation]))
 }, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
