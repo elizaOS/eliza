@@ -14,6 +14,7 @@ import {
   lunchChoices,
   lunchFor,
   recordAdmitted,
+  sourceProduct,
   type BootArchive,
   type BuildSettings,
   type CompositionCall,
@@ -685,7 +686,7 @@ export effect function composeProduct(request: ComposeRequest) {
   const entries = try mapError(files.readDirectory(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
   const existing = ALL_OUTPUTS.filter((output) => entries.includes(outputName(d, output)))
   const brandToken = d.brand.toLowerCase()
-  const named = productName(d.productName)
+  const named = sourceProduct(d, productName(d.productName))
   const checked = try verifySource(request.source)
   const checkout = try mapError(files.realPath(request.source.sourceRoot), (cause) => new ProductInputUnreadable({ place: request.source.sourceRoot, message: cause.message }))
   const output = try mapError(files.realPath(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
