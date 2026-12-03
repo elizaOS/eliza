@@ -278,8 +278,9 @@ pure def lawWhatTheOwnerSaidIsShown(fromAgent: bool): bool = historyShows(fromAg
 
 When the owner explicitly asks Workflows to schedule a Slack, Telegram and
 email recap, the trigger saves that program for its named conversation.
-The ordinary trigger and chat routes cannot select this program. It stays
-with that conversation when edited. Each run attempts those three reads
+The ordinary trigger and chat request bodies cannot supply this program.
+An edit can change its title and cron while keeping its existing
+instructions and conversation. Each run attempts those three reads
 through the current owner's existing action gates, using the local day's
 start and the admitted run's cutoff. The model writes the briefing from
 the returned evidence. The host accounts for each source in the reply even
@@ -291,6 +292,8 @@ can read from a current reviewed native source.
 ```quint
 type RecapCoverage = RecapRead | RecapPartial | RecapUnavailable
 pure def recapTriggerAdmitted(cron: bool, conversationNamed: bool): bool = cron and conversationNamed
+pure def recapEditAdmitted(cron: bool, sameConversation: bool, sameInstructions: bool): bool =
+  recapTriggerAdmitted(cron, sameConversation) and sameInstructions
 pure def recapCoverage(readSucceeded: bool, allReportedEvidence: bool): RecapCoverage =
   if (not(readSucceeded)) RecapUnavailable else if (allReportedEvidence) RecapRead else RecapPartial
 pure def lawAnUnreadRecapSourceIsUnavailable(allReportedEvidence: bool): bool =

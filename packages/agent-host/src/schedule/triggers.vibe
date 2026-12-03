@@ -1,7 +1,7 @@
 // spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "An edit, enable or removal is refused when it names a revision that has moved on"; spec/agent/schedule/triggers.md, "Enabling is refused past 100 active triggers, for a passed one-time trigger, and for an unsupported event"; spec/agent/schedule/triggers.md, "Run now starts one run of the saved trigger, even a disabled one, after any run in progress"; spec/agent/schedule/triggers.md, "An occurrence fires once, and one missed while the agent was not running is recorded and never run"; spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"; spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"; spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"; spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"
 import { Service, agentProcessStartedAtMs, computeNextCronRunAtMs, type AgentRuntime, type IAgentRuntime, type IDatabaseAdapter, type ServiceClass, type Task, type TaskWorker, type UUID } from "@elizaos/core"
 import {
-  enabled, eventSupported, finishRun as finished, machineOver, maxActiveTriggers, recapTriggerAdmitted, revisionMatches, runningScheduledOnce, runStatus, step,
+  enabled, eventSupported, finishRun as finished, machineOver, maxActiveTriggers, recapEditAdmitted, recapTriggerAdmitted, revisionMatches, runningScheduledOnce, runStatus, step,
   type Event, type RevisionCheck, type RunRecord, type Trigger, type TriggerType,
 } from "../../gen/agent__schedule__triggers.effect.vibe"
 import type { ConversationOwner } from "../conversation/conversations.vibe"
@@ -331,7 +331,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
       if (row === undefined) return { kind: "notFound" } satisfies TriggerWrite
       const requested = draft.deliveryConversationId
       const program = row.details.program
-      if (program !== undefined && !recapTriggerAdmitted(draft.timing.kind === "cron", requested === undefined || requested === row.state.room)) return refusal("Invalid")
+      if (program !== undefined && !recapEditAdmitted(draft.timing.kind === "cron", requested === undefined || requested === row.state.room, draft.instructions === row.details.instructions)) return refusal("Invalid")
       const resolved = requested === undefined ? undefined : try promise(() => delivery.resolveRoom(requested))
       const now = try Clock.currentTimeMillis
       const details = detailsOf(draft, program)
