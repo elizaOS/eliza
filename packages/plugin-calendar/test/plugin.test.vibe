@@ -651,6 +651,11 @@ it.effect(`Create a repeating event through the reviewed create (spec/calendar/a
   const named = try runCalendarAction(host, { ...ask, id: "message-5a" },
     { subaction: "update_event", query: "piano lesson", title: "Piano", recurrenceScope: "series", timeMin: "2030-03-01T00:00:00Z", timeMax: "2030-04-01T00:00:00Z" })
   assert.deepStrictEqual([named.success, at(named.data, "event", "title")], [true, "Piano"])
+  const redaily = try runCalendarAction(host, { ...ask, id: "message-5b", text: "Make the whole series daily" },
+    { subaction: "update_event", eventId: lesson, repeat: "daily", recurrenceScope: "series" })
+  const stillWeekly = try runCalendarAction(host, ask, { subaction: "search_events", query: "piano", timeMin: "2030-03-01T00:00:00Z", timeMax: "2030-04-01T00:00:00Z" })
+  assert.deepStrictEqual([redaily.success, (at(stillWeekly.data, "events") as CalendarEvent[]).map((event) => event.startAt)],
+    [false, ["2030-03-04T17:00:00.000Z", "2030-03-18T17:00:00.000Z", "2030-03-25T17:00:00.000Z"]])
   const lessons = effect () => (at((try runCalendarAction(host, ask, { subaction: "search_events", query: "piano", timeMin: "2030-03-01T00:00:00Z", timeMax: "2030-04-01T00:00:00Z" })).data, "events") as CalendarEvent[]).map((event) => event.startAt)
   const deleting = (id: string, text: string, recurrenceScope?: string, selected?: string, ownerAnswer?: string) =>
     runCalendarAction(host, { ...ask, id, text, ...(selected === undefined ? {} : { selected }) },

@@ -858,6 +858,10 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
         const result = host.change({ kind: "delete", target: found, scope, notifyAttendees, askedBy, askId }) catch () => undefined
         return result === undefined ? notDone(subaction, ledgerDown) : changeResult(subaction, result, zone)
       }
+      if (parameters.repeat !== undefined || parameters.repeatUntil !== undefined || parameters.skipStarts !== undefined) {
+        return failed(subaction, "Nothing was changed: a change can't set an event's repeat rule, last repeat or skipped starts. Those are set when the event is created.",
+          { code: "CALENDAR_RECURRENCE_UNSUPPORTED" })
+      }
       const guests = changedGuests(found.event, parameters, text)
       if (guests.kind === "refused") return failed(subaction, guests.text, { code: "CALENDAR_GUEST_NOT_GROUNDED" })
       const allDay = parameters.isAllDay ?? found.event.isAllDay
