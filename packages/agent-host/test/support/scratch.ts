@@ -19,8 +19,8 @@ export const messagesReviewTestKey = Buffer.alloc(32, 6).toString("base64url");
 
 export function signMessagesPreparation(terms: NativeMessagesPreparationTerms, epoch: number) {
   const content = [
-    "eliza.native.scheduled-messages-review-prepare.v1", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
-    terms.enrollmentId, terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
+    "eliza.native.scheduled-messages-review-prepare.v2", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
+    terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
     terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt,
   ].join("\n");
   return createHmac("sha256", Buffer.from(messagesReviewTestKey, "base64url")).update(content).digest("hex");

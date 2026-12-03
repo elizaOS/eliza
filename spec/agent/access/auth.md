@@ -208,14 +208,16 @@ changing the grant. A launch token alone carries no native approval.
 The verifier compares the owner generation to the one in the private
 launch frame, even if an older generation carries a correct signature.
 To prepare what the owner will see, a different native signature names the
-same launch, enrollment, trigger, revision, original conversation and
+same launch, device, trigger, revision, original conversation and
 decision, together with the review ID and proof expiry. The proposed grant
-expiry is included on authorize. Preparation uses the saved expiry on
-revoke. A preparation proof cannot approve or revoke a grant.
+expiry is included on authorize. On preparation the host reads the
+enrollment under the saved trigger's lock and adds its current private
+incarnation to the terms to display and sign. It uses the saved expiry
+on revoke. A preparation proof cannot approve or revoke a grant.
 
 ```quint
 pure val nativeMessagesReviewPurpose = "eliza.native.scheduled-messages-review.v1"
-pure val nativeMessagesReviewPreparePurpose = "eliza.native.scheduled-messages-review-prepare.v1"
+pure val nativeMessagesReviewPreparePurpose = "eliza.native.scheduled-messages-review-prepare.v2"
 pure def observeNativeMessagesReviewTime(observedAt: int, now: int): int =
   if (now > observedAt) now else observedAt
 pure def nativeMessagesReviewFresh(observedAt: int, expiresAt: int): bool =
