@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NativeMessagesReviewTerms } from "../../src/access/auth.vibe";
+import type { NativeMessagesPreparationTerms, NativeMessagesReviewTerms } from "../../src/access/auth.vibe";
 
 export function signMessagesReview(terms: NativeMessagesReviewTerms, epoch: number) {
   const key = Buffer.from(messagesReviewTestKey, "base64url");
@@ -16,6 +16,15 @@ export function signMessagesReview(terms: NativeMessagesReviewTerms, epoch: numb
 }
 
 export const messagesReviewTestKey = Buffer.alloc(32, 6).toString("base64url");
+
+export function signMessagesPreparation(terms: NativeMessagesPreparationTerms, epoch: number) {
+  const content = [
+    "eliza.native.scheduled-messages-review-prepare.v1", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
+    terms.enrollmentId, terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
+    terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt,
+  ].join("\n");
+  return createHmac("sha256", Buffer.from(messagesReviewTestKey, "base64url")).update(content).digest("hex");
+}
 
 export interface Scratch {
   readonly path: string;

@@ -1,7 +1,8 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
 import { firstOfLocalDay, knownZone, type LocalRoute } from "@elizaos/agent"
 import type { IDatabaseAdapter } from "@elizaos/core"
-import type { nativeMessagesReviewAuthorizations, VerifiedMessagesReview } from "../access/auth.vibe"
+import type { NativeMessagesReviews, VerifiedMessagesReview } from "../access/auth.vibe"
+import type { ConversationStore } from "../conversation/conversations.vibe"
 import {
   admitsScheduledMessages, type ScheduledCommunicationsSource, type ScheduledMessagesAuthority, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence,
 } from "../../gen/agent__schedule__triggers.effect.vibe"
@@ -12,7 +13,7 @@ module node {
   import { Schema } from "effect"
   import type { IDatabaseAdapter } from "@elizaos/core"
   import { admitsScheduledMessages, scheduledMessagesReviewFor, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence } from "../../gen/agent__schedule__triggers.ts"
-  import type { VerifiedMessagesReview } from "../access/auth.vibe"
+  import type { NativeMessagesReviewTerms, VerifiedMessagesPreparation, VerifiedMessagesReview } from "../access/auth.vibe"
   import { enrollmentIncarnationIn } from "../device-actions/store.vibe"
   import { withinTransaction, type Sql } from "../storage/transaction.vibe"
   import { triggerIn, type StoredTrigger } from "./store.vibe"
@@ -72,6 +73,24 @@ module node {
     })
   }
 
+  export function prepareMessagesReview(adapter: IDatabaseAdapter, prepare: VerifiedMessagesPreparation, deviceId: string): Promise<{
+    readonly terms: NativeMessagesReviewTerms; readonly name: string; readonly cron: string; readonly timeZone: string;
+  } | undefined> {
+    return withinTransaction(adapter, "prepare scheduled Messages review", async (sql) => {
+      const trigger = await triggerIn(sql, prepare.triggerId, true)
+      if (trigger === undefined || trigger.details.program !== "communications-recap-v1" || trigger.details.cronExpression === undefined ||
+          !scheduledMessagesReviewFor(trigger.state, prepare.revision, prepare.conversationId)) return undefined
+      if (await deviceEnrollmentId(sql, deviceId, prepare.ownerId) !== prepare.enrollmentId) return undefined
+      const previous = await grantIn(sql, prepare.triggerId)
+      const grantExpiresAt = prepare.decision === "authorize" ? prepare.grantExpiresAt : previous?.expiresAt
+      if (grantExpiresAt === undefined) return undefined
+      return {
+        terms: { ...prepare, grantExpiresAt, digest: scheduledMessagesReviewDigest(trigger, previous?.grantId) },
+        name: trigger.details.displayName, cron: trigger.details.cronExpression, timeZone: trigger.details.timezone,
+      }
+    })
+  }
+
   export function commitMessagesReview(
     adapter: IDatabaseAdapter, review: VerifiedMessagesReview, scope: () => MessagesReviewScope | undefined, time: () => number,
     nativeDevice?: string,
@@ -115,22 +134,56 @@ module node {
   }
 }
 
-import { commitMessagesReview, readMessagesGrant, reviewedOccurrence, type MessagesReaderOwner, type MessagesReviewScope, type MessagesReviewWrite, type ScheduledMessagesRead } from node
+import { commitMessagesReview, prepareMessagesReview, readMessagesGrant, reviewedOccurrence, type MessagesReaderOwner, type MessagesReviewScope, type MessagesReviewWrite, type ScheduledMessagesRead } from node
 export { scheduledMessagesReviewDigest } from node
 
-const NativeReview = Schema.Struct({
-  terms: Schema.Struct({
-    id: Schema.String, ownerId: Schema.String, organizationId: Schema.String, deviceId: Schema.String, enrollmentId: Schema.String,
-    ownerGeneration: Schema.Int, triggerId: Schema.String, revision: Schema.Int, conversationId: Schema.String, digest: Schema.String,
-    decision: Schema.Literals(["authorize", "revoke"]), grantExpiresAt: Schema.Int, expiresAt: Schema.Int,
-  }),
-  proof: Schema.String,
-})
+const NativeScope = {
+  id: Schema.String, ownerId: Schema.String, organizationId: Schema.String, deviceId: Schema.String, enrollmentId: Schema.String,
+  ownerGeneration: Schema.Int, triggerId: Schema.String, revision: Schema.Int, conversationId: Schema.String,
+  decision: Schema.Literals(["authorize", "revoke"]), grantExpiresAt: Schema.Int, expiresAt: Schema.Int,
+}
+const NativeReview = Schema.Struct({ terms: Schema.Struct({ ...NativeScope, digest: Schema.String }), proof: Schema.String })
+const NativePrepare = Schema.Struct({ terms: Schema.Struct(NativeScope), proof: Schema.String })
 const decodeNativeReview = Schema.decodeUnknownOption(NativeReview, { onExcessProperty: "error" })
+const decodeNativePrepare = Schema.decodeUnknownOption(NativePrepare, { onExcessProperty: "error" })
+
+export function nativeMessagesReviewPrepareRoute(
+  adapter: IDatabaseAdapter, deviceId: string, verify: NativeMessagesReviews["prepare"], serving: () => boolean,
+  findConversation: ConversationStore["find"],
+): LocalRoute {
+  return {
+    method: "POST", path: "/api/host/scheduled-messages-review/prepare", maxBodyBytes: 4096,
+    async handler(input) {
+      const claim = Option.getOrUndefined(decodeNativePrepare(input.body))
+      if (claim === undefined) return { status: 400, body: { error: "invalid_native_review" } }
+      const active = () => serving() && !input.signal.aborted
+      const verified = active() && claim.terms.deviceId === deviceId ? verify(claim.terms, claim.proof, Date.now()) : undefined
+      if (verified === undefined) return { status: 403, body: { error: "native_review_refused" } }
+      try {
+        const prepared = await prepareMessagesReview(adapter, verified, deviceId)
+        const conversation = prepared === undefined ? undefined : await findConversation(prepared.terms.conversationId)
+        if (prepared === undefined || conversation === undefined || !knownZone(prepared.timeZone) ||
+            !active() || verify(claim.terms, claim.proof, Date.now()) === undefined)
+          return { status: 409, body: { error: "native_review_stale" } }
+        return { status: 200, body: {
+          terms: prepared.terms,
+          display: {
+            workflowName: prepared.name, cronExpression: prepared.cron, timeZone: prepared.timeZone,
+            conversation: { id: conversation.id, title: conversation.title },
+            source: "sent-and-received-phone-sms-and-mms", window: "local-midnight-to-scheduled-time",
+            processing: "configured-ai-writes-recap-from-message-text", delivery: "originating-conversation",
+          },
+        } }
+      } catch {
+        return { status: 503, body: { error: "native_review_unavailable" } }
+      }
+    },
+  }
+}
 
 export function nativeMessagesReviewRoute(
   adapter: IDatabaseAdapter, deviceId: string,
-  verify: NonNullable<ReturnType<typeof nativeMessagesReviewAuthorizations>>, serving: () => boolean,
+  verify: NativeMessagesReviews["commit"], serving: () => boolean,
 ): LocalRoute {
   return {
     method: "POST", path: "/api/host/scheduled-messages-review",

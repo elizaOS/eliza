@@ -106,6 +106,16 @@ public final class LaunchEpochTest {
     assertTrue(frame.signMessagesReview(review, current, 35_000).isEmpty());
     assertThrows(IllegalArgumentException.class, () -> new NativeMessagesReview("phone\nrole", "enrollment", "daily",
       3, "origin", "a".repeat(64), NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000));
+
+    var prepare = new NativeMessagesReview.Preparation("phone", "enrollment", "daily", 3, "origin",
+      NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000);
+    var prepareBytes = new String(prepare.canonical(4, owner, 2), StandardCharsets.UTF_8);
+    assertEquals("74688de32cdadee93788360aac0ec28f7140efbeacd53d3dd851e582bbb96678", proof(encodedFixture, prepareBytes));
+    var preparationProof = frame.signMessagesReviewPreparation(prepare, current, 5_000).orElseThrow();
+    assertEquals(proof(key, prepareBytes), preparationProof);
+    assertNotEquals(signature, preparationProof);
+    assertTrue(frame.signMessagesReviewPreparation(prepare, active(owner, 3), 5_000).isEmpty());
+    assertTrue(frame.signMessagesReviewPreparation(prepare, current, 35_000).isEmpty());
   }
 
   @Test public void theMessagesKeyIsIndependentOfWalletAndStaysInTheCurrentPrivateFrame() throws Exception {

@@ -14,7 +14,7 @@ module node {
   import { vi } from "vitest"
   import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, stringToUuid, validateUuid, type UUID } from "@elizaos/core"
   import type { RunningAgent } from "../src/host/process.vibe"
-  import { nativeMessagesReviewAuthorizations, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
+  import { nativeMessagesReviewAuthorizations, type NativeMessagesPreparationTerms, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
   import { enrollmentIncarnationIn } from "../src/device-actions/store.vibe"
   import { withinTransaction } from "../src/storage/transaction.vibe"
   import { authorizeScheduledMessagesRead, commitScheduledMessagesReview, readScheduledMessagesOccurrence, savedScheduledMessagesSource, scheduledMessagesReviewDigest } from "../src/schedule/reviewed-messages.vibe"
@@ -23,7 +23,7 @@ module node {
   import { getTrigger, triggerKeeping } from "../src/schedule/store.vibe"
   import type { ScheduledCommunicationsSource, ScheduledMessagesAuthority } from "../gen/agent__schedule__triggers.effect.vibe"
   import { held, text, type CloudFake } from "./support/cloud-fake.ts"
-  import { account, signMessagesReview, type LaunchFrame } from "./support/scratch.ts"
+  import { account, signMessagesPreparation, signMessagesReview, type LaunchFrame } from "./support/scratch.ts"
   import { request, type LocalRequest } from "./support/socket-client.ts"
 
   export interface Bench {
@@ -56,6 +56,14 @@ module node {
     readonly runs: { readonly runs: readonly WireRun[] }
     readonly execute: { readonly ok: true; readonly result: { readonly status: string; readonly error?: string } }
     readonly conversation: { readonly conversation: { readonly id: string } }
+    readonly prepared: {
+      readonly terms: NativeMessagesReviewTerms
+      readonly display: {
+        readonly workflowName: string; readonly cronExpression: string; readonly timeZone: string
+        readonly conversation: { readonly id: string; readonly title: string }
+        readonly source: string; readonly window: string; readonly processing: string; readonly delivery: string
+      }
+    }
     readonly any: { readonly error?: string; readonly ok?: boolean }
   }
 
@@ -160,21 +168,51 @@ module node {
     const incarnation = await withinTransaction(runtime.adapter, "Messages fixture enrollment", enrollmentIncarnationIn)
     const row = await Effect.runPromise(getTrigger(runtime.adapter, id))
     if (incarnation === undefined || row === undefined) throw new Error("The fixture could not read the enrolled recap")
-    const terms: NativeMessagesReviewTerms = {
-      id: "5eac28ab-ec6d-4042-923b-67c8f35595de", ownerId: account.userId, organizationId: account.organizationId,
-      deviceId, enrollmentId: incarnation.id, ownerGeneration: 5, triggerId: id, revision: enabled.trigger.revision, conversationId,
-      digest: scheduledMessagesReviewDigest(row, undefined), decision: "authorize", grantExpiresAt: due.getTime() + 60_000,
+    const intended = (reviewId: string, revision: number): NativeMessagesPreparationTerms => ({
+      id: reviewId, ownerId: account.userId, organizationId: account.organizationId,
+      deviceId, enrollmentId: incarnation.id, ownerGeneration: 5, triggerId: id, revision, conversationId,
+      decision: "authorize", grantExpiresAt: due.getTime() + 60_000,
       expiresAt: Date.now() + 25_000,
-    }
+    })
     const native = (review: NativeMessagesReviewTerms, proof: string) =>
       ask<Replies["any"]>(bench, "POST", "/api/host/scheduled-messages-review", { terms: review, proof })
+    const prepare = (intent: NativeMessagesPreparationTerms, proof = signMessagesPreparation(intent, bench.frame.epoch)) =>
+      ask<Replies["prepared"]>(bench, "POST", "/api/host/scheduled-messages-review/prepare", { terms: intent, proof })
+    const intent = intended("5eac28ab-ec6d-4042-923b-67c8f35595de", enabled.trigger.revision)
+    const bare = await prepare(intent, "0".repeat(64))
+    const previousLaunch = await prepare(intent, signMessagesPreparation(intent, bench.frame.epoch + 1))
+    const changedOrigin = await ask<Replies["conversation"]>(bench, "POST", "/api/conversations", { title: "Other chat" })
+    const wrongOrigin = await prepare({ ...intent, conversationId: changedOrigin.body.conversation.id })
+    const prepared = await prepare(intent)
+    if (prepared.status !== 200) throw new Error("The owner could not prepare the Messages review")
+    const preparedNoGrant = (await Effect.runPromise(savedScheduledMessagesSource(runtime.adapter, id))).tag === "OrdinaryPrompt"
+    const wrongPurpose = await native(prepared.body.terms, signMessagesPreparation(intent, bench.frame.epoch))
+    const beforeRevision = prepared.body.terms.revision === enabled.trigger.revision &&
+      prepared.body.terms.conversationId === conversationId && prepared.body.terms.grantExpiresAt === intent.grantExpiresAt
+    const changeTime = (expectedRevision: number, expression: string) => ask<Replies["trigger"]>(bench, "PUT", `/api/triggers/${id}`, {
+      kind: "prompt", displayName: "Nightly recap", instructions: row.details.instructions, timezone: "UTC",
+      triggerType: "cron", cronExpression: expression, expectedRevision,
+    })
+    const changed = await changeTime(enabled.trigger.revision, `${(due.getUTCMinutes() + 1) % 60} ${due.getUTCHours()} * * *`)
+    if (changed.status !== 200) throw new Error("The owner could not edit the recap time")
+    const staleDuringApproval = await native(prepared.body.terms, signMessagesReview(prepared.body.terms, bench.frame.epoch).proof)
+    const staleAtPreparation = await prepare(intent)
+    const restored = await changeTime(changed.body.trigger.revision, cronExpression)
+    if (restored.status !== 200) throw new Error("The owner could not restore the recap time")
+    const currentIntent = intended("971f52e1-6308-4d76-9de3-8c8679972e60", restored.body.trigger.revision)
+    const currentPrepared = await prepare(currentIntent)
+    if (currentPrepared.status !== 200) throw new Error("The owner could not prepare the revised recap")
+    const terms = currentPrepared.body.terms
     const forged = await native(terms, "0".repeat(64))
     const previousTenure = { ...terms, ownerGeneration: 4 }
     const older = await native(previousTenure, signMessagesReview(previousTenure, bench.frame.epoch).proof)
     const trusted = await native(terms, signMessagesReview(terms, bench.frame.epoch).proof)
+    const revokePreview = await prepare({ ...currentIntent, id: "ae42f503-d004-4e06-a488-c84c6c416524", decision: "revoke", grantExpiresAt: 0 })
     const revoked = await deviceCall("revoke")
     const reenrolled = await deviceCall("register")
-    const stale = { ...terms, id: "40c8c562-23ff-4b36-8996-b9ab100b5374", digest: scheduledMessagesReviewDigest(row, terms.id) }
+    const currentTrigger = await Effect.runPromise(getTrigger(runtime.adapter, id))
+    if (currentTrigger === undefined) throw new Error("The revised recap was not kept")
+    const stale = { ...terms, id: "40c8c562-23ff-4b36-8996-b9ab100b5374", digest: scheduledMessagesReviewDigest(currentTrigger, terms.id) }
     const superseded = await native(stale, signMessagesReview(stale, bench.frame.epoch).proof)
     const before = inferences(bench.cloud)
     vi.setSystemTime(due.getTime() + 1_000)
@@ -186,7 +224,9 @@ module node {
     const current = await withinTransaction(runtime.adapter, "Messages fixture enrollment", enrollmentIncarnationIn)
     if (current === undefined || current.id === incarnation.id) throw new Error("The fixture did not create a new enrollment")
     const next = due.getTime() + 24 * 3_600_000
-    const renewed = { ...stale, enrollmentId: current.id, grantExpiresAt: next + 60_000, expiresAt: Date.now() + 25_000 }
+    const renewal = await prepare({ ...currentIntent, id: stale.id, enrollmentId: current.id, grantExpiresAt: next + 60_000, expiresAt: Date.now() + 25_000 })
+    if (renewal.status !== 200) throw new Error("The owner could not prepare a review for the new enrollment")
+    const renewed = renewal.body.terms
     const fresh = await native(renewed, signMessagesReview(renewed, bench.frame.epoch).proof)
     const manual = await ask<Replies["execute"]>(bench, "POST", `/api/triggers/${id}/execute`, {})
     const manualRead = windows.length
@@ -199,6 +239,13 @@ module node {
     return {
       forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status, changedReads: changedReads.status,
       reviewed: [registered, forged.status, older.status, trusted.status, revoked, reenrolled, superseded.status, fresh.status],
+      prepared: {
+        refusals: [bare.status, previousLaunch.status, wrongOrigin.status, wrongPurpose.status, staleDuringApproval.status, staleAtPreparation.status],
+        readOnly: preparedNoGrant, exactTerms: beforeRevision,
+        revokeUsesStoredExpiry: revokePreview.status === 200 && revokePreview.body.terms.grantExpiresAt === terms.grantExpiresAt,
+        facts: { ...prepared.body.display, conversation: prepared.body.display.conversation.id === conversationId &&
+          prepared.body.display.conversation.title === "Nightly recap", cronExpression: prepared.body.display.cronExpression === cronExpression },
+      },
       runs: shape(run.body.runs), storedProgram: (await prompts.list()).find((trigger) => trigger.id === id)?.program,
       withoutFreshReview, manual: { status: manual.status, reads: manualRead },
       ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text, reviewedReply: reviewedReply?.text,
@@ -249,7 +296,7 @@ module node {
     const writeReview = (terms: NativeMessagesReviewTerms, scope = () => liveScope) => {
       const { key, proof } = signMessagesReview(terms, bench.frame.epoch)
       const check = nativeMessagesReviewAuthorizations(Redacted.make(key), bench.frame.epoch, liveScope.ownerId, liveScope.organizationId, liveScope.ownerGeneration)
-      const verified = check?.(terms, proof, Date.now())
+      const verified = check?.commit(terms, proof, Date.now())
       if (verified === undefined) throw new Error("The supervisor signature is not current")
       return Effect.runPromise(commitScheduledMessagesReview(adapter, verified, scope))
     }
@@ -453,13 +500,14 @@ module node {
     try {
       const refused = await refusals(bench, start)
       const unknown = (await ask<Replies["any"]>(bench, "GET", "/api/triggers/no-such-trigger")).status
+      const prepareAsUser = (await ask<Replies["any"]>(bench, "POST", "/api/host/scheduled-messages-review/prepare", {})).status
       const cron = await cronFiresOnceAndEditsStand(bench, start)
       const runNow = await runNowWhileDisabled(bench, cron.id)
       const event = await eventRunsOnce(bench)
       const gone = await goneConversationAndCappedHistory(bench)
       const limit = await activeLimit(bench)
       const removed = await removal(bench, cron.id)
-      return { refused, unknown, cron: cron.observed, runNow, event, gone, limit, removed }
+      return { refused, unknown, prepareAsUser, cron: cron.observed, runNow, event, gone, limit, removed }
     } finally {
       realClock()
     }
@@ -553,6 +601,14 @@ it.effect('A scheduled communications recap accounts for each read when the mode
   try Effect.try(() => assert.deepStrictEqual(observed, {
     forgedTrigger: 400, forgedTurn: 400, ordinary: 200, changedReads: 400,
     reviewed: [200, 403, 403, 200, 200, 200, 409, 200],
+    prepared: {
+      refusals: [403, 403, 409, 403, 409, 409], readOnly: true, exactTerms: true, revokeUsesStoredExpiry: true,
+      facts: {
+        workflowName: "Nightly recap", cronExpression: true, timeZone: "UTC", conversation: true,
+        source: "sent-and-received-phone-sms-and-mms", window: "local-midnight-to-scheduled-time",
+        processing: "configured-ai-writes-recap-from-message-text", delivery: "originating-conversation",
+      },
+    },
     runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
     withoutFreshReview: { inferences: 0, reads: 0 }, manual: { status: 200, reads: 0 },
     ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
@@ -564,7 +620,7 @@ it.effect('A scheduled communications recap accounts for each read when the mode
 it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messages grant scoped to that occurrence (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence")`, effect () => {
   const state = try scratch("schedule-triggers")
   const cloud = try cloudFake(deviceKey)
-  const bench = try agent(state, cloud, "agent.sock", "user")
+  const bench = try agent(state, cloud, "agent.sock", "user", true)
   const observed = try host("trigger journey", () => triggerJourney(bench))
   try Effect.try(() => assert.deepStrictEqual(observed, {
     refused: [
@@ -572,6 +628,7 @@ it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messag
       "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "409 conversation_missing",
     ],
     unknown: 404,
+    prepareAsUser: 404,
     cron: {
       created: { status: 201, enabled: false, revision: 1, triggerType: "cron", conversation: "string" },
       listed: [true],
