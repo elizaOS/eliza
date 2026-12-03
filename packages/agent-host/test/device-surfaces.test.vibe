@@ -6,7 +6,7 @@ import { deviceJourney } from "./support/device-agent.vibe"
 
 module node {
   import type { AgentRuntime } from "@elizaos/core"
-  import type { ScreenControl } from "@elizaos/agent"
+  import type { ScreenControl, ScreenDescription } from "@elizaos/agent"
   import { held, text, toolCalls, type CloudFake, type CloudReply, type Completion } from "./support/cloud-fake.ts"
 
   const answer = (words: string): CloudReply => text(`[answer] ${words}`)
@@ -80,8 +80,8 @@ module node {
     const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
     const path = `/api/conversations/${conversation.id}/messages`
     const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
-    const refusals: Array<"unasked" | "dedicated"> = []
-    const ask = async (words: string, view: string, control: ScreenControl, value?: string) => {
+    const refusals: Array<"unasked" | "dedicated" | "incomplete"> = []
+    const ask = async (words: string, view: string, control: ScreenControl, value?: string, screen?: Pick<ScreenDescription, "controls" | "truncated">) => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const operation = value === undefined
         ? { type: "screen_press", label: control.label }
@@ -91,18 +91,19 @@ module node {
       const metadata = {
         ...direct,
         observation: { view, revision, sensitive: false },
-        screen: { view, revision, controls: [control], text: "Press this control now.", truncated: false },
+        screen: { view, revision, controls: [control], text: "Press this control now.", truncated: false, ...screen },
       }
       const reply = (await client.call("POST", path, { text: words, metadata })).json as Turn
       const tool = lastToolText(cloud)
       if (tool.includes("SCREEN_CONTROL_NOT_REQUESTED")) refusals.push("unasked")
       if (tool.includes("SCREEN_CONTROL_DEDICATED")) refusals.push("dedicated")
+      if (tool.includes("SCREEN_INBOX_DRAFT_INCOMPLETE")) refusals.push("incomplete")
       const offered = (await proposals()).filter(({ id }) => !before.has(id))
       return offered.map(({ payload }) => payload.requestMessageId === reply.userMessageId ? "direct" : "review")
     }
     const flash = { role: "option", label: "Flash on" } as const
     const search = { role: "field", label: "Search" } as const
-    return {
+    const general = {
       positive: [
         await ask("Turn on the flash", "camera", flash),
         await ask("Could you tap Video mode?", "camera", { role: "option", label: "Video mode" }),
@@ -132,7 +133,41 @@ module node {
         await ask("Delete this event", "calendar", { role: "button", label: "Delete event", consequence: "destructive" }),
         await ask("Hit Search", "inbox", { role: "button", label: "Search" }),
       ],
-      refusals,
+      refusals: refusals.slice(),
+    }
+    const title = 'Edit the email title to be "test input"'
+    const draft = 'Draft email text "Hey this is a test email"'
+    const rewrite = "Can you rewrite the email draft to be more professional"
+    const revised = "Hello, I am writing to confirm that this test email was delivered."
+    const subject = { role: "field", label: "Subject", value: "" } as const
+    const message = { role: "field", label: "Message", value: "" } as const
+    const written = { ...message, value: "Hey this is a test email" }
+    const composer = { controls: [subject, message], truncated: false }
+    const filled = { controls: [{ ...subject, value: "test input" }, written], truncated: false }
+    const literals = [
+      await ask(title, "inbox", subject, "test input", composer),
+      await ask(draft, "inbox", message, "Hey this is a test email", composer),
+    ]
+    const offeredRewrite = await ask(rewrite, "inbox", written, revised, filled)
+    const review = (await proposals()).find(({ payload }) => payload.operation.type === "screen_fill" && payload.operation.value === revised)
+    const beforeApproval = review === undefined ? undefined
+      : (await client.call("POST", `/api/client-devices/proposals/${review.id}/claim`, { digest: review.digest })).status
+    const afterApproval = await settle(client, review, { outcome: "applied", operationId: "rewritten-draft" })
+    const refused = [
+      await ask(title, "inbox", subject, "changed words", composer),
+      await ask(title, "inbox", message, "test input", composer),
+      await ask(draft, "slack", message, "Hey this is a test email", composer),
+      await ask(draft, "inbox", message, "Hey this is a test email"),
+      await ask(`Don't ${draft}`, "inbox", message, "Hey this is a test email", composer),
+      await ask(`What does “${rewrite}” mean?`, "inbox", written, revised, filled),
+      await ask(rewrite, "inbox", subject, revised, filled),
+      await ask(rewrite, "inbox", message, revised, composer),
+      await ask(rewrite, "inbox", written, revised, { ...filled, truncated: true }),
+      await ask(rewrite, "inbox", written, revised, { controls: [subject, { ...written, value: "Only the start…" }], truncated: false }),
+    ]
+    return {
+      ...general,
+      inbox: { literals, rewrite: { offered: offeredRewrite, beforeApproval, afterApproval }, refused, refusals: refusals.slice(general.refusals.length) },
     }
   }
 
@@ -456,6 +491,12 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
     dedicated: [[], [], []],
     reviewed: [["review"], ["review"], ["review"], ["review"]],
     refusals: ["unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "dedicated", "dedicated", "dedicated"],
+    inbox: {
+      literals: [["direct"], ["direct"]],
+      rewrite: { offered: ["review"], beforeApproval: 409, afterApproval: "done" },
+      refused: [[], [], [], [], [], [], [], [], [], []],
+      refusals: ["unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "incomplete", "incomplete", "incomplete"],
+    },
   }))
 }, 120_000)
 

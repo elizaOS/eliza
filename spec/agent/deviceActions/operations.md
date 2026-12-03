@@ -487,9 +487,15 @@ refused. A control marked consequential (it sends, calls, pays, signs out
 or deletes) runs only after the owner approves a review card that names it;
 every other press or fill of a control on screen runs at once only for a
 whole affirmative instruction that names the same control, using its
-screen label or a known phrase for that view. A fill also names the same
-field and gives the exact value to write. A description, quotation or
-negated instruction results in no proposal. An affirmative press whose
+screen label or a known phrase for that view. A direct fill also names the
+same field and gives the exact value to write. In an Inbox draft showing
+both editable Subject and Message fields, "edit the email title to be"
+and "draft email text" name Subject and Message respectively, with their
+quoted value copied exactly. An affirmative request to rewrite that email
+draft more professionally can propose replacement text for Message only
+while its current text is visible, nonempty and uncut. The owner reviews
+the replacement before it can go in. A description, quotation or negated
+instruction results in no proposal. An affirmative press whose
 control cannot be matched to the owner's words waits for review. Calls,
 texts, emails and chat messages go only through their own operations: the
 agent refuses a generic press of a Call or Send control for those apps,
