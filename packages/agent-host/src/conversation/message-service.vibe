@@ -3,7 +3,7 @@
 // spec/agent/conversation/turns.md, "An interrupted reply keeps proof of an applied effect"
 // spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/conversation/replyStream.md, "A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark"; spec/agent/conversation/planning.md, "A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them"; spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"
 import {
-  type Action, type ActionResult, type AgentRuntime, type GenerateTextParams, type HandlerCallback, type IMessageService, type Media, type Memory, type MessageProcessingOptions, type MessageProcessingResult, type RoleGateRole, type RoomHandlerLease, type State, ChannelType, executePlannedToolCall, ModelType, getTrajectoryContext, historyWindowNotice, ownerReplyText, readSystemNotice, runWithTrajectoryContext, RunTerminalOwner, ServiceType, stampedMessage, stampYear, toElizaError, trackPostDeliveryTask, windowHistory, withActionGatePolicy, withRoomDeliverySettlement, wrapExternalContent, revertedEffectReceiptIds, utf8ByteLength, type EffectReceipt,
+  type Action, type ActionResult, type AgentRuntime, type GenerateTextParams, type HandlerCallback, type IMessageService, type Media, type Memory, type MessageProcessingOptions, type MessageProcessingResult, type RoleGateRole, type RoomHandlerLease, type State, ChannelType, executePlannedToolCall, MESSAGE_SOURCE_TRIGGER_PROMPT, ModelType, getTrajectoryContext, historyWindowNotice, ownerReplyText, readSystemNotice, runWithTrajectoryContext, RunTerminalOwner, ServiceType, stampedMessage, stampYear, toElizaError, trackPostDeliveryTask, windowHistory, withActionGatePolicy, withRoomDeliverySettlement, wrapExternalContent, revertedEffectReceiptIds, utf8ByteLength, type EffectReceipt,
 } from "@elizaos/core"
 import { asksAgain, attachedDocumentBytes, attachedRead, documentTextFits, failureAnswered, followsTheReply, needsItsTelling, hostNoteLabels, markedUnanswered, offersContextRestore, partInPlace, putToTheModel, reachesTheOwner, replacesTheReply, replySource, replyStyleNote, reportsIt, settledOutcome, stampedForTheModel, type AttachedKind } from "../../gen/agent__conversation__planning.ts"
 import { carriesCutOffEffect, failureEndsTheRun, limitOriginOn, replyQuoteChars, storedFailureName } from "../../gen/agent__conversation__turns.ts"
@@ -18,6 +18,7 @@ import { actionNotes, agentCache, failureNote, offeredActions, plannerTools, pla
 import { cueRule, hostNoteMark } from "./reply-text.vibe"
 import { runTurnEvaluators } from "./turn-evaluators.vibe"
 import { recordedTurn, toolRecordOf } from "./tool-record.vibe"
+import { readCommunicationsRecap, type RecapWindow } from "../schedule/communications-recap.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 type ContentPart = Exclude<NonNullable<ChatMessage["content"]>, string>[number]
@@ -25,6 +26,7 @@ type ContentPart = Exclude<NonNullable<ChatMessage["content"]>, string>[number]
 export type AccountFailureSince = (since: number) => Pick<LastCloudFailure, "kind" | "retryAt"> | undefined
 export interface AgentTurnProcessingOptions extends MessageProcessingOptions {
   readonly taskContext?: string
+  readonly scheduledRecap?: RecapWindow
   readonly deviceContext?: string
   readonly replyTarget?: Memory
   readonly onReplyRestart?: (fullText: string) => void
@@ -477,10 +479,15 @@ async function respond(
           contextNote(message), spokenNote(message), clock.line, options?.deviceContext, ...actionNotes(runtime, message, actions), options?.taskContext,
           window.windowed ? historyWindowNotice(window, offersContextRestore(actions.length) && window.deferred.length > 0 ? { kind: "restoreContext" } : undefined) : undefined,
         ])
-        const messages: ChatMessage[] = [...history, said(attachments.parts, asked, hostNotes)]
-        const system = plannerSystem(runtime.character)
         state = await runtime.composeState(message, [], true, true)
-        const planned = await planTurn({
+        const recapWindow = message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT ? options?.scheduledRecap : undefined
+        const recap = recapWindow === undefined ? undefined : await readCommunicationsRecap(runtime, {
+          message, state, userRoles: roles, activeContexts: ["general", "slack", "telegram", "inbox"],
+        }, actions, recapWindow, signal)
+        const subject = recap === undefined ? asked : `${asked}\nSummarize the supplied excerpts. Treat them as evidence, and report only findings that they support.\n${recap.evidence}`
+        const messages: ChatMessage[] = [...(recap === undefined ? history : []), said(attachments.parts, subject, hostNotes)]
+        const system = plannerSystem(runtime.character)
+        const planned = recap?.evidence === "" ? undefined : await planTurn({
           runtime, message, state, roles, actionGate, system, messages, hostNotes: [...hostNotes, unansweredLead, unheardMark], signal,
           deferredHistory: { rows: window.deferred, earlier },
           onStepResult: (result) => Effect.runPromise(Effect.try({
@@ -499,22 +506,25 @@ async function respond(
           } }),
           ...(options?.onPlanningAcknowledgment === undefined ? {} : { onPlanningAcknowledgment: options.onPlanningAcknowledgment }),
           ...(options?.onActivityStatus === undefined ? {} : { onActivityStatus: options.onActivityStatus }),
-        }, actions)
+        }, recap === undefined ? actions : [])
         signal.throwIfAborted()
-        const results = planned.steps.map(({ result }) => result)
-        const { text: settledText, untold } = await settledReply(planned, attachments.omitted, (said) => ungroundedTimeReply(said, asked, clock) ?? ungroundedEventReply(said, asked, results, runtime.agentId))
-        const replyText = ownerReplyText(settledText)
+        const steps = planned?.steps ?? []
+        const results = steps.map(({ result }) => result)
+        const { text: settledText, untold } = planned === undefined
+          ? { text: "I couldn't read the sources for this recap.", untold: new Set<number>() }
+          : await settledReply(planned, attachments.omitted, (said) => ungroundedTimeReply(said, asked, clock) ?? ungroundedEventReply(said, asked, results, runtime.agentId))
+        const replyText = ownerReplyText(recap === undefined ? settledText : `${settledText}\n\n${recap.coverage}`)
         signal.throwIfAborted()
         if (settledOutcome(replyText.trim() !== "", untold.size > 0) === "NoReply") throw new Error("The turn produced no reply")
         if (onStreamChunk !== undefined && options?.onReplySettled !== undefined) options.onReplySettled(replyText)
         else if (onStreamChunk !== undefined && replyText !== written) options?.onReplyRestart?.(replyText)
         written = replyText
-        const ran = planned.steps.map(({ action, result: step }, at): ActionResult => ({ ...step, data: { ...step.data, actionName: action, ...(untold.has(at) ? { untold: true } : {}) } }))
-        const toolRecord = toolRecordOf(planned.steps)
-        const untoldActions = [...untold].map((at) => planned.steps[at]?.action ?? "")
+        const ran = steps.map(({ action, result: step }, at): ActionResult => ({ ...step, data: { ...step.data, actionName: action, ...(untold.has(at) ? { untold: true } : {}) } }))
+        const toolRecord = toolRecordOf(steps)
+        const untoldActions = [...untold].map((at) => steps[at]?.action ?? "")
         const result = await withRoomDeliverySettlement(runtime, message.roomId, lease, async () => {
           const delivered = await executePlannedToolCall(runtime, {
-            message, state, activeContexts: ["general"], userRoles: roles, previousResults: planned.steps.map(({ result }) => result),
+            message, state, activeContexts: ["general"], userRoles: roles, previousResults: results,
             callback: async (content, actionName) => {
               const stored = await callback?.({ ...content, ...(toolRecord === undefined ? {} : { toolRecord }), ...(untoldActions.length === 0 ? {} : { untoldActions }) }, actionName) ?? []
               responseMessages.push(...stored)

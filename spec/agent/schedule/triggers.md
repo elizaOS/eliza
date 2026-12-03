@@ -257,7 +257,12 @@ The run stores its prompt as the message its turn answers, worded
 `Scheduled trigger "<displayName>" fired. Do this now: <instructions>`,
 with the source `trigger-prompt` and the trigger's id, so the model reads
 it as a saved prompt that fired, never as something the owner just said,
-in this turn and in the history of later ones. It is stored for the owner,
+in this turn and in the history of later ones. A cron run appends the
+saved schedule's zone and local date as a note from the agent host. Its window
+for today begins at the start of that civil date, inclusive, and ends at
+the scheduled occurrence, exclusive. Run now uses the instant it began
+instead. The window uses the saved revision that started the run, even
+when the prompt is edited during delivery. It is stored for the owner,
 so the turn keeps the owner's authority. The conversation's history pages,
 jumps and search leave it out: the owner sees the reply the run stored,
 shown as any reply is, and never a message they did not write.
@@ -267,6 +272,37 @@ type TurnInput = SaidByOwner | FiredByTrigger
 pure def historyShows(fromAgent: bool, origin: TurnInput): bool = fromAgent or origin == SaidByOwner
 pure def lawAFiredPromptIsNeverShownAsTheOwners(fromAgent: bool): bool = historyShows(fromAgent, FiredByTrigger) iff fromAgent
 pure def lawWhatTheOwnerSaidIsShown(fromAgent: bool): bool = historyShows(fromAgent, SaidByOwner)
+```
+
+### A communications recap accounts for its three owner-scoped reads
+
+When the owner's request positively lists Slack, Telegram and email for a
+scheduled recap, the trigger saves that program for its named
+conversation. The workflow action recognizes a list directly after the
+summary verb or introduced by a preposition, including a day qualifier.
+It applies the program after the planner proposes creating the schedule,
+even when the proposed arguments leave the program unspecified. An
+explicitly proposed program with an exclusion or ambiguous list is refused.
+The ordinary trigger and chat request bodies cannot supply this program.
+An edit can change its title and cron while keeping its existing
+instructions and conversation. Each run attempts those three reads
+through the current owner's existing action gates, using the local day's
+start and the admitted run's cutoff. The model writes the briefing from
+the returned evidence. The host accounts for each source in the reply even
+when the model omits it. A refused or missing read is unavailable and a
+bounded response with omissions is partial.
+Phone Messages is listed as unavailable in the recap until the program
+can read from a current reviewed native source.
+
+```quint
+type RecapCoverage = RecapRead | RecapPartial | RecapUnavailable
+pure def recapTriggerAdmitted(cron: bool, conversationNamed: bool): bool = cron and conversationNamed
+pure def recapEditAdmitted(cron: bool, sameConversation: bool, sameInstructions: bool): bool =
+  recapTriggerAdmitted(cron, sameConversation) and sameInstructions
+pure def recapCoverage(readSucceeded: bool, allReportedEvidence: bool): RecapCoverage =
+  if (not(readSucceeded)) RecapUnavailable else if (allReportedEvidence) RecapRead else RecapPartial
+pure def lawAnUnreadRecapSourceIsUnavailable(allReportedEvidence: bool): bool =
+  recapCoverage(false, allReportedEvidence) == RecapUnavailable
 ```
 
 ### A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing

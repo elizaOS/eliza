@@ -582,7 +582,7 @@ it.live(`One device conversation sends the same tools on every message, whatever
     sensitive: { noteNotHere: true, viewsNotHere: true },
     photo: {
       lead: false, ranFirst: false, captured: [{ operation: { type: "camera_capture_photo" }, bound: true }], viewsRefused: false, switched: false, otherRefused: false,
-      reply: "Okay.", toldThePhoneWords: true,
+      reply: "Opening Camera to take the photo.", toldThePhoneWords: true,
     },
     lenses: {
       offered: true,

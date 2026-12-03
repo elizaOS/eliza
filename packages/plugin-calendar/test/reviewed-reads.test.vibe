@@ -381,6 +381,8 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
   const editResult = { version: 1, kind: "calendar_edit_local", timeZone: "Europe/Berlin" }
   assert.deepStrictEqual([
     try after(today, { ...dayResult, events: [event] }), try after(today, { ...dayResult, events: [] }),
+    try after(today, { ...dayResult, complete: false, events: [] }),
+    try after(today, { ...dayResult, complete: false, events: [event] }),
     try after(today, { ...dayResult, status: "permission-required", complete: false, events: [] }),
     try after(byTime, { ...editResult, status: "opened", events: [event], shown: moved }),
     try after(byTime, { ...editResult, status: "no-match", events: [] }),
@@ -389,6 +391,8 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
   ], [
     "Your phone's calendar has 1 event on Sunday, November 22:\n• “test event”, 5:00 PM – 6:00 PM",
     "Nothing is on your phone's calendar on Sunday, November 22.",
+    "Your phone found no events on Sunday, November 22 in the calendars it could read. There may be more.",
+    "Your phone's calendar has 1 event on Sunday, November 22:\n• “test event”, 5:00 PM – 6:00 PM Your phone could not read every calendar, so there may be more.",
     "Calendar can't read your phone's calendar yet. Open Calendar on your phone and allow calendar access, then ask again.",
     "I found “test event”, 5:00 PM – 6:00 PM on Sunday, November 22 and opened it in Calendar as “test event”, 6:00 PM – 7:00 PM on Sunday, November 22. Check it and tap Save there; nothing has changed yet.",
     "I couldn't find that event on your phone's calendar. Nothing was changed.",

@@ -21,7 +21,7 @@ connected grant has Gmail read access, make one search naming that
 grant. If none or several are readable, refuse without searching.
 
 ```quint
-type ManagedReadKind = BoundedRead | MissingLimitRead | AccountOverrideRead | MissedOnlyRead
+type ManagedReadKind = BoundedRead | MissingLimitRead | AccountOverrideRead | MissedOnlyRead | InvalidDayRead
 type ManagedReadPhase = ReadIdle | ReadPending | ReadDone | ReadFailed
 type ManagedReadGrant = NoReadableGrant | SeveralReadableGrants | OneReadableGrant({ grantId: str })
 type ManagedInboxRead = { owner: int, pendingOwner: int, pendingGrant: str, returnedOwner: int, phase: ManagedReadPhase,
@@ -45,6 +45,33 @@ pure def alwaysUnsupportedReadNeverDispatches(s: ManagedInboxRead): bool =
 pure def alwaysSearchNamesAReadableGrant(s: ManagedInboxRead): bool =
   s.calls == 1 implies s.pendingGrant != ""
 pure def sometimesUnsupportedRefused(s: ManagedInboxRead): bool = s.phase == ReadFailed and s.kind != BoundedRead
+```
+
+### A day recap reads one bounded Gmail page for sent and received mail and reports omissions
+
+The owner can give both UTC cutoffs for a recap of up to 26 hours, ending
+by now, in place of a free-form query. Missing, invalid, reversed or
+combined cutoffs are refused before any Cloud request. The search covers
+sent, incoming and archived mail. Drafts, spam and trash stay outside
+the recap. Only records at or after the first cutoff and before the
+last appear, even when Gmail searches in whole seconds.
+
+The recap carries message headers and snippets from the one managed
+search page. Gmail identifies sent mail by its Sent label. The recap
+says it is partial when the provider gives a next page, a result cannot
+be placed in the window, or the requested count or response size omits
+a record or shortens its subject or snippet.
+
+```quint
+pure val maxRecapSpanMs = 93600000
+pure val recapEvidenceLimit = 3000
+pure val recapSubjectLimit = 250
+pure val recapSnippetLimit = 500
+pure def recapWindowAdmitted(first: int, until: int, now: int, hasQuery: bool): bool =
+  not(hasQuery) and 0 <= first and first < until and until <= now and until - first <= maxRecapSpanMs
+pure def inRecapWindow(at: int, first: int, until: int): bool = first <= at and at < until
+pure def recapPageComplete(nextPage: bool, omittedEvidence: bool): bool = not(nextPage or omittedEvidence)
+pure def lawRecapEndIsExclusive(first: int, until: int): bool = not(inRecapWindow(until, first, until))
 ```
 
 ### A read returns mail only for the current owner while permission holds

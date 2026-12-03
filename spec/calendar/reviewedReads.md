@@ -243,8 +243,23 @@ overlap those days in its own zone, whether it could read every calendar,
 or that Calendar has no access to the phone's calendar yet. That answer
 completes the owner's message in fixed words built from the result, with
 every time in the phone's zone: the events in order, that nothing is on
-those days, or how to give Calendar access. The model writes none of it and
-says nothing about the calendar before the phone answers.
+those days when the read is complete, or how to give Calendar access.
+When an incomplete read finds nothing, the answer says that the phone
+found no events in the calendars it could read and that there may be
+more. The model writes none of it and says nothing about the calendar
+before the phone answers.
+
+```quint
+type CalendarDayAnswer = CalendarDayPermissionRequired | CalendarDayCompleteEmpty | CalendarDayPartialEmpty | CalendarDayCompleteEvents | CalendarDayPartialEvents
+pure def calendarDayAnswer(hasPermission: bool, complete: bool, hasEvents: bool): CalendarDayAnswer =
+  if (not(hasPermission)) CalendarDayPermissionRequired
+  else if (hasEvents and complete) CalendarDayCompleteEvents
+  else if (hasEvents) CalendarDayPartialEvents
+  else if (complete) CalendarDayCompleteEmpty
+  else CalendarDayPartialEmpty
+pure def lawOnlyACompleteAuthorizedDayReadCanSayThereAreNoEvents(hasPermission: bool, complete: bool, hasEvents: bool): bool =
+  (calendarDayAnswer(hasPermission, complete, hasEvents) == CalendarDayCompleteEmpty) == (hasPermission and complete and not(hasEvents))
+```
 
 ### A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for
 

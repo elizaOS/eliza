@@ -8,7 +8,7 @@ import { createEndMs, createLength, longestLengthMinutes } from "../../gen/calen
 import { availabilityWindowed } from "../../gen/calendar__availability.effect.vibe"
 import { statedClockCheck } from "../../gen/calendar__readClock.effect.vibe"
 import {
-  calendarProposalAdmitted, changeReadAdmitted, editAsked, formStartAdmitted, namedGrounded, newEventStated, ownerWordsKept, preparedEdit, recordSource, targetGrounded,
+  calendarDayAnswer, calendarProposalAdmitted, changeReadAdmitted, editAsked, formStartAdmitted, namedGrounded, newEventStated, ownerWordsKept, preparedEdit, recordSource, targetGrounded,
   type CalendarView, type EditPrepared, type EditRead, type ProposalReach,
 } from "../../gen/calendar__reviewedReads.effect.vibe"
 import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
@@ -420,16 +420,18 @@ function eventLine(event: DayEvent, zone: string): string {
 const needsAccess = "Calendar can't read your phone's calendar yet. Open Calendar on your phone and allow calendar access, then ask again."
 
 function dayAnswer(result: NonNullable<ReturnType<typeof readResult<"calendar_read_day">>>): string {
-  if (result.status === "permission-required") return needsAccess
+  const answer = calendarDayAnswer(result.status === "read", result.complete, result.events.length > 0)
+  if (answer === "CalendarDayPermissionRequired") return needsAccess
   const zone = result.timeZone
   const first = Date.parse(`${result.date}T12:00:00.000Z`)
   const civil = (ahead: number) => dayStamp("UTC", { weekday: "long", month: "long", day: "numeric" }).format(first + ahead * 86_400_000)
-  const span = result.days === 1 ? civil(0) : `${civil(0)} to ${civil(result.days - 1)}`
-  const partial = result.complete ? "" : " Your phone could not read every calendar, so there may be more."
-  if (result.events.length === 0) return `Nothing is on your phone's calendar ${result.days === 1 ? "on" : "from"} ${span}.${partial}`
+  const span = result.days === 1 ? `on ${civil(0)}` : `from ${civil(0)} to ${civil(result.days - 1)}`
+  if (answer === "CalendarDayCompleteEmpty") return `Nothing is on your phone's calendar ${span}.`
+  if (answer === "CalendarDayPartialEmpty") return `Your phone found no events ${span} in the calendars it could read. There may be more.`
   const lines = result.events.map((event) => result.days === 1 ? `• ${eventLine(event, zone)}` : `• ${dayName(Date.parse(event.start), zone)}: ${eventLine(event, zone)}`)
   const count = result.events.length === 1 ? "1 event" : `${result.events.length} events`
-  return [`Your phone's calendar has ${count} ${result.days === 1 ? "on" : "from"} ${span}:`, ...lines].join("\n") + partial
+  const partial = answer === "CalendarDayPartialEvents" ? " Your phone could not read every calendar, so there may be more." : ""
+  return [`Your phone's calendar has ${count} ${span}:`, ...lines].join("\n") + partial
 }
 
 function editAnswer(result: NonNullable<ReturnType<typeof readResult<"calendar_edit_local">>>): string {
