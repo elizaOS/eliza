@@ -178,7 +178,8 @@ A new event (`calendar_create_local`) opens Calendar's new-event form on the
 phone filled with only the title, start and end the model read from the
 owner's request, any of them or none, so a bare "create an event" is
 proposed at once; the owner checks and saves it there, and the agent learns
-only that the form opened, never that an event was saved. Code reads no day
+only that the form opened, or that another unsaved event held Calendar so
+it did not, never that an event was saved: that answer follows the reply. Code reads no day
 or time from the words. A start is proposed only when the phone reported its zone for the turn and the model
 placed the event on that zone (a time in another zone the owner named,
 "3pm Tokyo time", offers nothing and asks for the phone's clock), its

@@ -640,7 +640,10 @@ voicemail, open contact, latest SMS sender, recent Messages conversations or rec
 applied result answers the message that asked for it. So does the search
 for the event the owner asked to change on the phone's calendar
 (`calendar_edit_local`): its result says that the event's form opened with
-the change, that no event matched, or that several did. The calendar range
+the change, that no event matched, or that several did. So does opening
+Calendar's new-event form (`calendar_create_local`): its result says that
+the form opened, or that another unsaved event held Calendar, so the owner
+hears which before anything else. The calendar range
 read completes only as the standalone agenda read of the owner's message
 or a proposal with no binding. No edit, send or presentation does, and
 neither does any read a workflow bound, which answers its workflow.
@@ -648,7 +651,7 @@ neither does any read a workflow bound, which answers its workflow.
 ```quint
 pure def completableRead(t: OperationType, binding: ReadBinding): bool =
   binding != WorkflowBinding and (
-    t == CalendarNamedRead or t == CalendarReadDay or t == CalendarEditLocal or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
+    t == CalendarNamedRead or t == CalendarReadDay or t == CalendarCreateLocal or t == CalendarEditLocal or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
     or t == CalendarReadSelected or t == CalendarReadNext or t == ReminderReadSelected or t == MapsReadSelected
     or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected
     or t == MessagesReadRecent or t == CallsReadRecent)
