@@ -1,9 +1,11 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
+// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto } from "@elizaos/plugin-telegram-client"
 import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Effect as AccountEffect, type Machine as AccountMachine, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Effect as NoticeEffect, type Incoming } from "../../gen/telegram__notices.effect.vibe"
 import { revokedCodes, type AccountUpdate, type IncomingUpdate, type ObserveSendReceipt, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
+import { telegramDayHistory, type DayHistory, type DayWindow } from "./day-history.vibe"
 
 module files {
   import { createHash, randomUUID } from "node:crypto"
@@ -231,6 +233,7 @@ export interface TelegramAccount {
   chat(chat: string): (TelegramChat | undefined)!TelegramAccountRefused
   chatPhoto(chat: string, revision: string, request: AbortSignal): (TelegramChatPhoto | undefined)!TelegramAccountRefused
   history(chat: string, cursor: string, limit: number): MessagePage!TelegramAccountRefused
+  dayHistory(window: DayWindow): (DayHistory | undefined)!TelegramAccountRefused
   search(text: string, chat: string, cursor: string, limit: number): SearchPage!TelegramAccountRefused
   send(chat: string, text: string, key: string, replyTo: number, observeReceipt?: ObserveSendReceipt): Change!TelegramAccountRefused
   edit(chat: string, message: number, text: string): Change!TelegramAccountRefused
@@ -638,9 +641,9 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     if (moved !== undefined) try carry(moved.out)
   }
 
-  effect function guarded<A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>): A!TelegramAccountRefused {
+  effect function guarded<A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>, credential?: number): A!TelegramAccountRefused {
     const state = try account.get()
-    if (state.stage !== "Authenticated") throw notSignedIn
+    if (state.stage !== "Authenticated" || (credential !== undefined && state.credentialRev !== credential)) throw notSignedIn
     return (call(run) catch effect (failure) => {
       if (revokedCodes.has(failure.code)) {
         try revoke(state.credentialRev)
@@ -729,6 +732,19 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       return photo.value
     },
     history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal)),
+    effect dayHistory(window) {
+      const state = try account.get()
+      if (state.stage !== "Authenticated") throw notSignedIn
+      const credential = state.credentialRev
+      const found = try telegramDayHistory({
+        chats: (query) => guarded((api, signal) => api.chats(query, signal), credential),
+        history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal), credential),
+      }, window)
+      if (!(try currentCredential(credential))) {
+        throw new TelegramAccountRefused({ status: 409, code: "TELEGRAM_ACCOUNT_CHANGED", message: "The Telegram sign-in changed during the recap." })
+      }
+      return found
+    },
     search: (text, chat, cursor, limit) => guarded((api, signal) => api.search(text, chat, cursor, limit, signal)),
     effect send(chat, text, key, replyTo, observeReceipt) {
       const target = try guarded((api, signal) => api.chat(chat, signal))
