@@ -1,16 +1,13 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
 
-/** When a row of the Workflows list runs: on a cron in its own zone, once, on a runtime event, or only when started. */
 export type Schedule =
   | { readonly kind: "cron"; readonly expression: string; readonly timeZone: string }
   | { readonly kind: "once"; readonly at: number }
   | { readonly kind: "event"; readonly name: string }
   | { readonly kind: "manual" };
 
-/** The next instant of a cron expression in a zone after an instant, as the agent's scheduler computes it. */
 export type NextCron = (expression: string, after: number, timeZone: string) => number | undefined;
 
-/** The occurrences of a schedule on one day, and whether more came than were kept. */
 export interface DayOccurrences {
   readonly times: readonly number[];
   readonly more: boolean;
@@ -29,7 +26,7 @@ function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOpt
   }
 }
 
-/** The calendar day of an instant on a zone's clock as YYYY-MM-DD, or undefined for a zone or instant that has none. @throws {never} */
+/** @throws {never} */
 export function localDay(at: number, timeZone: string): string | undefined {
   try {
     const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
@@ -41,7 +38,7 @@ export function localDay(at: number, timeZone: string): string | undefined {
   }
 }
 
-/** A day the planner named as YYYY-MM-DD when it is a real calendar day, else the day of `now` on the owner's clock. @throws {never} */
+/** @throws {never} */
 export function askedDay(named: string | undefined, now: number, timeZone: string): string {
   const today = localDay(now, timeZone) ?? new Date(now).toISOString().slice(0, 10);
   if (named === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(named)) return today;
@@ -49,17 +46,17 @@ export function askedDay(named: string | undefined, now: number, timeZone: strin
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === named ? named : today;
 }
 
-/** A clock time in a zone, such as "10:00 PM". @throws {never} */
+/** @throws {never} */
 export function clockWords(at: number, timeZone: string): string {
   return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString();
 }
 
-/** A day and clock time in a zone, such as "Thu, Dec 3, 10:00 PM". @throws {never} */
+/** @throws {never} */
 export function instantWords(at: number, timeZone: string): string {
   return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString();
 }
 
-/** A calendar day in words, such as "Wed, Dec 2". @throws {never} */
+/** @throws {never} */
 export function dayWords(day: string): string {
   const at = Date.parse(`${day}T12:00:00Z`);
   return Number.isFinite(at) ? formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? day : day;
@@ -74,7 +71,7 @@ function following(nextCron: NextCron, expression: string, after: number, timeZo
   }
 }
 
-/** The first occurrence of a schedule after `now`, when it has one. @throws {never} */
+/** @throws {never} */
 export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCron): number | undefined {
   switch (schedule.kind) {
     case "cron": return following(nextCron, schedule.expression, now, schedule.timeZone);
@@ -84,7 +81,7 @@ export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCr
   }
 }
 
-/** The occurrences of a schedule that fall on `day` of the owner's clock, at most twelve of them. @throws {never} */
+/** @throws {never} */
 export function occurrencesOn(schedule: Schedule, day: string, ownerZone: string, nextCron: NextCron): DayOccurrences {
   if (schedule.kind === "once") return { times: localDay(schedule.at, ownerZone) === day ? [schedule.at] : [], more: false };
   if (schedule.kind !== "cron") return { times: [], more: false };
@@ -104,7 +101,7 @@ export function occurrencesOn(schedule: Schedule, day: string, ownerZone: string
   return { times, more: true };
 }
 
-/** A name as the owner may say it: NFKC folded, lowercased, quotes dropped, every other mark read as a space. @throws {never} */
+/** @throws {never} */
 export function spokenName(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }

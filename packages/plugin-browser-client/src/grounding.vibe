@@ -524,7 +524,6 @@ export interface BrowserOpenBeside extends BrowserOpen {
 }
 
 // spec/browser/requestGrounding.md, "An open runs without my review only when my whole message asked to open that address"
-/** The open the owner's whole message asked for beside one other Browser step: a new tab made for it first, or a search of the site it opens after. */
 export function besideBrowserOpen(text: string, assistantName: string = DEFAULT_ASSISTANT_NAME): BrowserOpenBeside | undefined {
   if (unreadable(text)) return undefined
   const request = text.trim()
@@ -542,7 +541,6 @@ export function besideBrowserOpen(text: string, assistantName: string = DEFAULT_
 }
 
 // spec/browser/control.md, "A search, tab switch or find runs without my review only on words I typed for it, and a search only as my whole message"
-/** The site and the words the owner's whole message asked to search it for: "go to example.com and search for cats", "search example.com for cats" or "search for cats on example.com". */
 export function directBrowserSiteSearch(text: string, assistantName: string = DEFAULT_ASSISTANT_NAME): { readonly href: string; readonly query: string } | undefined {
   const beside = besideBrowserOpen(text, assistantName)
   if (beside?.query !== undefined) return { href: beside.href, query: beside.query }
