@@ -160,7 +160,6 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   }
 }
 
-/** The contexts the agent host runs an owner's conversation turn in. */
 const ownerConversation = ["general"]
 const signedOutRefusals: ReadonlySet<string> = new Set(["TELEGRAM_SIGNED_OUT", "TELEGRAM_NOT_CONFIGURED"])
 const run = <A>(work: A!TelegramAccountFailure) => runPromise(work)
