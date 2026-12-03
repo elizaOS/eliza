@@ -554,7 +554,7 @@ effect function sharePlace(service: MapsService, runtime: IAgentRuntime, message
       { value: `Yes, share the location of ${target.name}.`, label: "Share location" },
       { value: "No, do not share it.", label: "Don't share" },
     ] }
-    return { success: false, text: prompt, userFacingText: appendInteractionBlock(prompt, choice), verifiedUserFacing: true, data: { state: "confirmation-required", place: target } }
+    return { success: true, text: prompt, userFacingText: appendInteractionBlock(prompt, choice), verifiedUserFacing: true, data: { state: "confirmation-required", place: target } }
   }
   if (!sharesLocation(decided)) {
     return { success: false, text: `The owner declined, so the location of ${target.name} was not shared.`, data: { state: "cancelled" } }

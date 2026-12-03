@@ -19,6 +19,7 @@ schema WalletAsk {
 const walletAsk = Schema.decodeUnknownOption(WalletAsk)
 
 const unreachable = "The wallet could not reach its network. Nothing was sent."
+const noneWaits = "No transfer waits for the owner's decision."
 const outcomes: Record<WalletOperation["status"], string> = {
   notSent: "not sent", pending: "sent, awaiting a final receipt", confirmed: "confirmed", failed: "failed on chain",
 }
@@ -49,6 +50,17 @@ function operationLine(operation: WalletOperation): string {
   return `- ${amount} to ${operation.recipient}: ${outcomes[operation.status]}${operation.operationRef === "" ? "" : ` (${operation.operationRef})`}`
 }
 
+function unserved(status: WalletStatus): string | undefined {
+  switch (status.custody) {
+    case "ready": return undefined
+    case "none": return status.canHold
+      ? "There is no wallet on this device yet. Only the owner makes one, with Make wallet on the wallet screen; you cannot make it. Nothing was read or sent."
+      : "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."
+    case "off": return "The wallet is off. Only the owner switches it on, on the wallet screen. Nothing was read or sent."
+    case "unavailable": return "The wallet's keys cannot be opened on this device right now. Nothing was read or sent."
+  }
+}
+
 effect function transferOf(asked: WalletAsk) {
   const family = familyOf(asked.chain ?? "")
   if (family === undefined) throw new WalletRefused({ reason: "Name the chain: evm or solana." })
@@ -59,14 +71,16 @@ effect function transferOf(asked: WalletAsk) {
 effect function act(wallet: Wallet, input: unknown): ActionResult!(WalletRefused | WalletUnreachable) {
   const asked = Option.getOrUndefined(walletAsk(input))
   if (asked === undefined) throw new WalletRefused({ reason: `Name a wallet subaction: ${subactions.join(", ")}.` })
+  const status = try wallet.status()
+  const refusal = unserved(status)
+  if (refusal !== undefined) throw new WalletRefused({ reason: refusal })
   switch (asked.subaction) {
     case "accounts": {
-      const status = try wallet.status()
       return { success: true, text: ["Wallet accounts:", ...accountLines(status)].join("\n"), data: { accounts: [...status.accounts] } }
     }
     case "holdings": {
       const held = try wallet.holdings()
-      const lines = holdingLines(held, try wallet.status())
+      const lines = holdingLines(held, status)
       return { success: true, text: ["Wallet holdings:", ...lines].join("\n"), data: { holdings: [...held.holdings], unread: [...held.unread] } }
     }
     case "quote": {
@@ -85,7 +99,7 @@ effect function act(wallet: Wallet, input: unknown): ActionResult!(WalletRefused
     }
     case "requests": {
       const waiting = try wallet.requests()
-      return { success: true, text: waiting.length === 0 ? "No transfer waits for the owner's decision." : ["Waiting for the owner's decision:", ...waiting.map(requestLine)].join("\n"), data: { requests: [...waiting] } }
+      return { success: true, text: waiting.length === 0 ? noneWaits : ["Waiting for the owner's decision:", ...waiting.map(requestLine)].join("\n"), data: { requests: [...waiting] } }
     }
     case "activity": {
       const operations = try wallet.activity()
@@ -108,13 +122,14 @@ effect function answered(wallet: Wallet, options: unknown): ActionResult!! {
 }
 
 effect function serves(wallet: Wallet) {
-  return (try wallet.status()).custody === "ready"
+  const { custody } = try wallet.status()
+  return custody === "ready" || custody === "none"
 }
 
 export function walletAction(wallet: Wallet, ownerId: string): Action {
   return {
     name: walletActionName,
-    description: "The owner's own wallet, with one EVM and one Solana account. accounts gives the addresses; holdings the balances of the native coin and known tokens; quote previews a transfer and its largest network fee without sending; request puts a transfer up for the owner's decision on the wallet screen, which is the only way anything is sent; requests lists what waits there; activity lists past transfers and their outcomes; reconcile checks one transfer's receipt by its intentId. Amounts are written in the asset's own units (0.5 for half an ETH), never in wei or lamports. You cannot approve, decline or send: say that the owner decides in the wallet.",
+    description: "The owner's own wallet, once the owner has made it on the wallet screen: one EVM and one Solana account. Only the owner makes the wallet; with none made yet, every subaction says so. accounts gives the addresses; holdings the balances of the native coin and known tokens; quote previews a transfer and its largest network fee without sending; request puts a transfer up for the owner's decision on the wallet screen, which is the only way anything is sent; requests lists what waits there; activity lists past transfers and their outcomes; reconcile checks one transfer's receipt by its intentId. Amounts are written in the asset's own units (0.5 for half an ETH), never in wei or lamports. You cannot approve, decline or send: say that the owner decides in the wallet. Say a transfer waits only when requests lists it, never because the owner says so; when none waits, say so.",
     similes: ["WALLET_BALANCE", "WALLET_TRANSFER", "SEND_TOKENS", "CHECK_WALLET"],
     tags: ["domain:wallet", "capability:read", "capability:write", "effect:receipt-required"],
     contexts: ["wallet", "finance", "crypto"],
@@ -144,7 +159,7 @@ effect function described(wallet: Wallet): ProviderResult!! {
       "The owner's wallet is on.",
       ...accountLines(context.status),
       "Holdings:", ...held,
-      ...(context.requests.length === 0 ? [] : ["Waiting for the owner's decision in the wallet:", ...context.requests.map(requestLine)]),
+      ...(context.requests.length === 0 ? [noneWaits] : ["Waiting for the owner's decision in the wallet:", ...context.requests.map(requestLine)]),
       ...(operations.length === 0 ? [] : ["Recent transfers:", ...operations]),
     ].join("\n"),
     values: { walletOn: true, evmAddress: context.status.accounts.find((account) => account.family === "evm")?.address ?? "", solanaAddress: context.status.accounts.find((account) => account.family === "solana")?.address ?? "" },
