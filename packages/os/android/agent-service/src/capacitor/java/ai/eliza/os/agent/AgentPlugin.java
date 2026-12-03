@@ -12,6 +12,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.json.JSONException;
@@ -47,6 +48,23 @@ public class AgentPlugin extends Plugin {
       if (result.address() != null) reply.put("family", result.family()).put("address", result.address());
       call.resolve(reply);
     });
+  }
+
+  @PluginMethod public void reviewScheduledMessages(PluginCall call) {
+    String decision = call.getString("decision", "");
+    Long revision = call.getLong("revision");
+    Long grantExpiresAt = call.getLong("grantExpiresAt");
+    AgentService.ScheduledMessagesReviewDecision chosen = "authorize".equals(decision)
+      ? AgentService.ScheduledMessagesReviewDecision.AUTHORIZE
+      : "revoke".equals(decision) ? AgentService.ScheduledMessagesReviewDecision.REVOKE : null;
+    if (chosen == null || revision == null || grantExpiresAt == null || getActivity() == null) {
+      call.resolve(new JSObject().put("kind", "unavailable"));
+      return;
+    }
+    var selection = new AgentService.ScheduledMessagesReviewSelection(call.getString("triggerId", ""), revision,
+      call.getString("conversationId", ""), chosen, grantExpiresAt);
+    AgentService.presentScheduledMessagesReview(getActivity(), selection,
+      result -> call.resolve(new JSObject().put("kind", result.name().toLowerCase(Locale.ROOT))));
   }
 
   @PluginMethod public void request(PluginCall call) {

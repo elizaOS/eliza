@@ -26,7 +26,7 @@ const WORKFLOW_OPS = ["list", "search", "get", "create", "modify", "rename", "ac
 type WorkflowOp = (typeof WORKFLOW_OPS)[number]
 const READ_OPS: readonly WorkflowOp[] = ["list", "search", "get", "executions", "revisions", "eval_samples"]
 const NO_NOTIFICATION = " It cannot notify, message or remind the owner: when it is on, each run's output appears only in its run history. If the owner asked to be notified or reminded, say so and offer a phone reminder instead."
-const RECAP_REVIEW = "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. On a supported phone, review and approve Phone Messages in Workflows to include them."
+const RECAP_REVIEW = "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. On a supported phone, review and approve Phone Messages in Workflows to include them. Until you approve them, the recap reports Phone Messages as unavailable."
 const WORKFLOW_CARD = /(?:^|\n)\[WORKFLOW\]\n\{[^\n]*\}\n\[\/WORKFLOW\](?=\n|$)/gu
 
 type Bag = Record<string, unknown>

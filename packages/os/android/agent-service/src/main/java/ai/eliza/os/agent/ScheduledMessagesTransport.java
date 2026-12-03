@@ -13,6 +13,8 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.GeneralSecurityException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -58,6 +60,8 @@ public final class ScheduledMessagesTransport implements AutoCloseable {
   private static final int DEADLINE_MS = 10_000;
   private static final int MAX_REQUEST_BYTES = 512;
   private static final int MAX_REPLY_BYTES = 16_384;
+  private static final int MAX_TEXTS = 50;
+  private static final int MAX_BODY = 500;
   private static final String UNAVAILABLE = "{\"kind\":\"Unavailable\"}";
 
   private final ServerSocket server;
@@ -270,15 +274,29 @@ public final class ScheduledMessagesTransport implements AutoCloseable {
   }
 
   private static String encode(Result result, Window window) throws JSONException {
-    if (!(result instanceof Read read) || read.texts().size() > 50) return UNAVAILABLE;
-    var texts = new JSONArray();
-    for (Text text : read.texts()) {
-      if (text.kind() == null || text.direction() == null || !window.contains(text.date()) || text.body() == null || text.body().length() > 500)
+    if (!(result instanceof Read read)) return UNAVAILABLE;
+    var newestFirst = new ArrayList<Text>(read.texts());
+    for (Text text : newestFirst) {
+      if (text.kind() == null || text.direction() == null || !window.contains(text.date()) || text.body() == null || text.body().length() > MAX_BODY)
         return UNAVAILABLE;
-      texts.put(new JSONObject().put("kind", text.kind().name()).put("direction", text.direction().name())
-        .put("date", text.date()).put("body", text.body()));
     }
-    var body = new JSONObject().put("kind", "Read").put("texts", texts).put("partial", read.partial()).toString();
-    return body.getBytes(StandardCharsets.UTF_8).length <= MAX_REPLY_BYTES ? body : UNAVAILABLE;
+    newestFirst.sort(Comparator.comparingLong(Text::date).reversed());
+    var texts = new JSONArray();
+    int bytes = reply(new JSONArray(), false).length;
+    for (Text text : newestFirst) {
+      if (texts.length() == MAX_TEXTS) break;
+      var encoded = new JSONObject().put("kind", text.kind().name()).put("direction", text.direction().name())
+        .put("date", text.date()).put("body", text.body());
+      int added = encoded.toString().getBytes(StandardCharsets.UTF_8).length + (texts.length() == 0 ? 0 : 1);
+      if (bytes + added > MAX_REPLY_BYTES) break;
+      texts.put(encoded);
+      bytes += added;
+    }
+    var body = reply(texts, read.partial() || texts.length() < newestFirst.size());
+    return body.length <= MAX_REPLY_BYTES ? new String(body, StandardCharsets.UTF_8) : UNAVAILABLE;
+  }
+
+  private static byte[] reply(JSONArray texts, boolean partial) throws JSONException {
+    return new JSONObject().put("kind", "Read").put("texts", texts).put("partial", partial).toString().getBytes(StandardCharsets.UTF_8);
   }
 }

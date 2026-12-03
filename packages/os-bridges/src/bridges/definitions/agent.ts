@@ -88,6 +88,19 @@ export type WalletPrivateKeyImport =
   | { readonly kind: "added" | "alreadyHeld"; readonly family: WalletKeyFamily; readonly address: string }
   | { readonly kind: "cancelled" | "unavailable" };
 
+/** The saved communications recap the owner reviews, as `GET /api/triggers` lists it; a revocation asks no expiry (0). */
+export interface ScheduledMessagesReviewSelection {
+  readonly triggerId: string;
+  readonly revision: number;
+  readonly conversationId: string;
+  readonly decision: "authorize" | "revoke";
+  readonly grantExpiresAt: number;
+}
+
+export interface ScheduledMessagesReviewOutcome {
+  readonly kind: "authorized" | "revoked" | "stale" | "unavailable" | "dismissed";
+}
+
 export interface AgentEvents {
   status: AgentStatus;
   streamData: AgentStreamData;
@@ -109,6 +122,7 @@ export interface ElizaAgentPlugin {
   archiveRecovery(options: { reviewToken: string }): Promise<AgentRecoveryArchive>;
   revealWalletPrivateKey(options: WalletPrivateKeyTarget): Promise<WalletPrivateKeyReveal>;
   importWalletPrivateKey(options: Pick<WalletPrivateKeyTarget, "family">): Promise<WalletPrivateKeyImport>;
+  reviewScheduledMessages(options: ScheduledMessagesReviewSelection): Promise<ScheduledMessagesReviewOutcome>;
   addListener<Name extends keyof AgentEvents>(
     eventName: Name,
     listener: (event: AgentEvents[Name]) => void,
