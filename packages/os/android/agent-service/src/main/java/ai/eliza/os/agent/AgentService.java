@@ -766,7 +766,7 @@ public class AgentService extends Service {
     LaunchFrame readyFrame;
     try {
       LaunchFrame initial = config.initialFrame(launchToken, epoch, framed, storageKey);
-      if (active != null) initial = initial.withNativeMessagesReviews(active.account());
+      if (active != null) initial = initial.withNativeMessagesReviews(active);
       readyFrame = nativeWallet == null ? initial : initial.withNativeWalletKey(nativeWallet.key());
     } catch (AgentConfig.Refused refused) {
       step(new AgentPolicy.Refuse(AgentPolicy.Cause.CONFIG, refused.getMessage()));

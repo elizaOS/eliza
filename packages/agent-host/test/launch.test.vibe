@@ -17,11 +17,11 @@ effect function refusal(document: Record<string, unknown>, frame: unknown = laun
 const mutate = (options: LaunchOptions, change: (document: Record<string, unknown>) => Record<string, unknown>) => change(launchDocument(options))
 
 it.effect('A whole document is admitted and secrets stay Redacted (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole"; spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key")', effect () => {
-  const frame = { ...launchFrame(keyed), nativeWalletKey: "A".repeat(43), nativeMessagesReviewKey: "E".repeat(43) }
+  const frame = { ...launchFrame(keyed), nativeWalletKey: "A".repeat(43), nativeMessagesReviewKey: "E".repeat(43), nativeMessagesReviewOwnerGeneration: 2 }
   const parsed = try parseLaunch(JSON.stringify(launchDocument({ backend: cloudBackend, callerRole: "owner", productPlugin: "@product/plugin", load: ["a", "b"], hostContextRevision: 3 })), JSON.stringify(frame))
   try Effect.try(() => assert.deepStrictEqual(
-    [parsed.launch.callerRole, parsed.launch.policy.plugins.product, parsed.launch.hostContextRevision, String(parsed.authority.credential?.value), String(parsed.authority.nativeWalletKey), String(parsed.authority.nativeMessagesReviewKey)],
-    ["owner", "@product/plugin", 3, "<redacted>", "<redacted>", "<redacted>"]))
+    [parsed.launch.callerRole, parsed.launch.policy.plugins.product, parsed.launch.hostContextRevision, String(parsed.authority.credential?.value), String(parsed.authority.nativeWalletKey), String(parsed.authority.nativeMessagesReviewKey), parsed.authority.nativeMessagesReviewOwnerGeneration],
+    ["owner", "@product/plugin", 3, "<redacted>", "<redacted>", "<redacted>", 2]))
 })
 
 it.effect('A document with any bad part is refused whole (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole")', effect () => {
@@ -103,9 +103,12 @@ it.effect('A malformed frame, version 2 or epoch 0 is a Config refusal whatever 
     JSON.stringify({ ...launchFrame(keyed), extra: 1 }),
     JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: "A".repeat(42) }),
     JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: `${"A".repeat(42)}B` }),
-    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: "A".repeat(42) }),
-    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: `${"E".repeat(42)}B` }),
-    JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: "A".repeat(43), nativeMessagesReviewKey: "A".repeat(43) })]
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: "A".repeat(42), nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: `${"E".repeat(42)}B`, nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeWalletKey: "A".repeat(43), nativeMessagesReviewKey: "A".repeat(43), nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: "E".repeat(43) }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewOwnerGeneration: 2 }),
+    JSON.stringify({ ...launchFrame(keyed), nativeMessagesReviewKey: "E".repeat(43), nativeMessagesReviewOwnerGeneration: 0 })]
   const refused = try Effect.forEach(frames, (frame) => Effect.map(Effect.flip(parseLaunch(document, frame)), (failed) => failed._tag))
   try Effect.try(() => assert.deepStrictEqual(refused, frames.map(() => "LaunchFrameRejected")))
 })
@@ -157,14 +160,14 @@ it.effect('The argv is exactly serve --launch --state and one endpoint (spec/age
 
 it.effect('A launch with a declared view serves health without leaking the token or storage key (spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"; spec/agent/host/launch.md, "Only the epoch and the credential version of a frame may be shown, never the token, the credential or the storage key")', effect () => {
   const nativeMessagesReviewKey = "E".repeat(43)
-  const booted = try boot({ launch: { views: [{ id: "notes", label: "Notes", path: "/notes" }] }, frame: { storageKey: "storage-key-material-1", epoch: 7, nativeMessagesReviewKey } })
+  const booted = try boot({ launch: { views: [{ id: "notes", label: "Notes", path: "/notes" }] }, frame: { storageKey: "storage-key-material-1", epoch: 7, nativeMessagesReviewKey, nativeMessagesReviewOwnerGeneration: 2 } })
   const health = try ready(booted)
   const status = try host("status", () => booted.child.health())
   const secrets = [booted.frame.token, "storage-key-material-1", nativeMessagesReviewKey]
   const surfaces = [JSON.stringify(health), JSON.stringify(status), booted.child.output().stdout, booted.child.output().stderr]
   const exited = try host("stop", () => booted.child.stop())
   try Effect.try(() => assert.deepStrictEqual(
-    [surfaces.concat([exited.stdout, exited.stderr]).some((text) => secrets.some((secret) => text.includes(secret))), health.status],
+    [surfaces.concat([exited.stdout, exited.stderr]).some((text) => text.includes("nativeMessagesReviewOwnerGeneration") || secrets.some((secret) => text.includes(secret))), health.status],
     [false, 200]))
 }, 180_000)
 

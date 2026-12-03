@@ -186,7 +186,7 @@ module node {
     }
     const writeReview = (terms: NativeMessagesReviewTerms, scope = () => liveScope) => {
       const { key, proof } = signMessagesReview(terms, bench.frame.epoch)
-      const check = nativeMessagesReviewAuthorizations(Redacted.make(key), bench.frame.epoch, liveScope.ownerId, liveScope.organizationId)
+      const check = nativeMessagesReviewAuthorizations(Redacted.make(key), bench.frame.epoch, liveScope.ownerId, liveScope.organizationId, liveScope.ownerGeneration)
       const verified = check?.(terms, proof, Date.now())
       if (verified === undefined) throw new Error("The supervisor signature is not current")
       return Effect.runPromise(commitScheduledMessagesReview(adapter, verified, scope))

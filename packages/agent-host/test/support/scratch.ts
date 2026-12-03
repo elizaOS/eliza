@@ -105,6 +105,7 @@ export interface FrameOptions {
   readonly credential?: { readonly version: number; readonly value: string };
   readonly storageKey?: string;
   readonly nativeMessagesReviewKey?: string;
+  readonly nativeMessagesReviewOwnerGeneration?: number;
 }
 
 export interface LaunchFrame {
@@ -114,6 +115,7 @@ export interface LaunchFrame {
   readonly credential?: { readonly version: number; readonly value: string };
   readonly storageKey?: string;
   readonly nativeMessagesReviewKey?: string;
+  readonly nativeMessagesReviewOwnerGeneration?: number;
 }
 
 /** @throws {never} */
@@ -125,5 +127,6 @@ export function launchFrame(options: FrameOptions = {}): LaunchFrame {
     ...(options.credential === undefined ? {} : { credential: options.credential }),
     ...(options.storageKey === undefined ? {} : { storageKey: options.storageKey }),
     ...(options.nativeMessagesReviewKey === undefined ? {} : { nativeMessagesReviewKey: options.nativeMessagesReviewKey }),
+    ...(options.nativeMessagesReviewOwnerGeneration === undefined ? {} : { nativeMessagesReviewOwnerGeneration: options.nativeMessagesReviewOwnerGeneration }),
   };
 }

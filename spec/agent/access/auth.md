@@ -201,6 +201,8 @@ of the displayed review, the decision, the grant's expiry, and the review
 ID and proof expiry. The proof is current for up to 30 seconds by the last observed time of that
 launch. A valid signature verifies those fields for the grant store, which
 alone consumes the review ID and changes the approved grant.
+The verifier compares the owner generation to the one in the private
+launch frame, even if an older generation carries a correct signature.
 
 ```quint
 pure val nativeMessagesReviewPurpose = "eliza.native.scheduled-messages-review.v1"

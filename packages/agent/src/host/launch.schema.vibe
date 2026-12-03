@@ -91,8 +91,10 @@ export const LaunchFrame = Schema.Struct({
   storageKey: Schema.optionalKey(Secret),
   nativeWalletKey: Schema.optionalKey(NativeApprovalKey),
   nativeMessagesReviewKey: Schema.optionalKey(NativeApprovalKey),
-}).check(Schema.makeFilter(({ nativeWalletKey, nativeMessagesReviewKey }) =>
-  nativeWalletKey === undefined || nativeMessagesReviewKey === undefined || Redacted.value(nativeWalletKey) !== Redacted.value(nativeMessagesReviewKey)))
+  nativeMessagesReviewOwnerGeneration: Schema.optionalKey(PositiveInteger.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
+}).check(Schema.makeFilter(({ nativeWalletKey, nativeMessagesReviewKey, nativeMessagesReviewOwnerGeneration }) =>
+  (nativeMessagesReviewKey === undefined) === (nativeMessagesReviewOwnerGeneration === undefined)
+  && (nativeWalletKey === undefined || nativeMessagesReviewKey === undefined || Redacted.value(nativeWalletKey) !== Redacted.value(nativeMessagesReviewKey))))
 
 export type LaunchDocument = typeof LaunchDocument.Type
 export type LaunchFrame = typeof LaunchFrame.Type
