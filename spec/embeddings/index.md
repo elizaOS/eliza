@@ -51,6 +51,22 @@ pure def lawAutoEnableRequiresPrimarySetting(hasBaseUrl: bool, hasApiKey: bool):
   (not(hasBaseUrl) and not(hasApiKey)) implies not(autoEnableEmbedding(hasBaseUrl, hasApiKey))
 ```
 
+### An endpoint's API key leaves only as the bearer of that endpoint's request
+
+`EMBEDDING_API_KEY` and `EMBEDDING_FALLBACK_API_KEY` are secret settings the
+plugin owns, which the process environment may supply. The runtime never reads
+either as text; the plugin takes each in through `SecretEmbeddingApiKey` and
+lets it out only as the bearer of a request to the endpoint it belongs to,
+the primary's or the fallback's, through `declassifyToEmbeddingAuthorization`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretEmbeddingApiKey = str
+pure val embeddingApiKey: Setting = { key: "EMBEDDING_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val embeddingFallbackApiKey: Setting = { key: "EMBEDDING_FALLBACK_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToEmbeddingAuthorization(k: SecretEmbeddingApiKey): str = k
+```
+
 ### Vectors cover every index exactly once and share one width
 
 The response uses provider indices to recover original order. Send only

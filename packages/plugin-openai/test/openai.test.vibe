@@ -6,10 +6,13 @@ import {
   EventType,
   ModelType,
   MODEL_USAGE_RESULT,
+  readSecretSetting,
   runWithStreamingContext,
   type GenerateTextResult,
   type IAgentRuntime,
   type JSONSchema,
+  type SecretSettingInput,
+  type SettingInstance,
   type TextStreamResult,
 } from "@elizaos/core"
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
@@ -127,6 +130,7 @@ function makeRuntime(
 ): IAgentRuntime {
   return {
     getSetting: (key: string) => (key in settings ? settings[key] : MEDIA_REGISTRATION_DEFAULTS[key]),
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
     emitEvent: async (event: string, payload: Record<string, unknown>) => {
       events.push({ event, payload })
     },
@@ -155,6 +159,7 @@ it('Return the OpenAI token report from one workflow request and preserve an exp
       "Done.", "Done.", { promptTokens: 7, completionTokens: 11, totalTokens: 18 }, 2,
     ])
     assert.strictEqual(countedRequest?.max_completion_tokens ?? countedRequest?.max_tokens, 37)
+    assert.deepStrictEqual(server.requests.map((request) => request.headers.authorization), ["Bearer k", "Bearer k"])
     assert.isFalse("includeUsage" in (countedRequest ?? {}))
   } finally {
     await server.stop()
@@ -438,11 +443,11 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   assert.strictEqual(shouldEnable({ EVOLINK_API_KEY: "ev-1" }), true)
 
   assert.strictEqual(
-    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://api.openai.com/v1" }[k])),
+    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://api.openai.com/v1" }[k]), () => false),
     "https://api.cerebras.ai/v1",
   )
   assert.strictEqual(
-    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k])),
+    resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k]), () => false),
     "https://proxy.example.com/v1",
   )
 

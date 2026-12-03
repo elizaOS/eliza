@@ -33,7 +33,7 @@ The spec format, naming rules and everything the tools accept are in
   to build and maintain an interactive HTML prototype in `prototype/` in sync
   with stories and specs, apply any feedback in `prototype/.notes.json` to both
   the prototype and specs (clearing addressed entries), and show it to the user
-  in Vibe Studio.
+  in Vibestack Studio.
 - **Just do it.** Use any available MCP tool within its permissions. Reversible
   work and authorized external actions (team chat, ticket updates, kicking off
   evals) proceed without asking for confirmation.
@@ -52,7 +52,7 @@ The spec format, naming rules and everything the tools accept are in
   neither needs an install there. After a merge and at the end of a session
   run `node vibestack/spec.ts clean` and report what it can reclaim
   ([`worktrees` skill](.agents/skills/worktrees/SKILL.md)).
-- **Vibe Studio and review links** → during development in a project with a
+- **Vibestack Studio and review links** → during development in a project with a
   `spec/` tree, check `.studio/serving.json` (`curl -sf <url>`). At the start
   of a chat (skip for pure read-only questions or headless/remote environments
   without a browser) and after finishing a request, if Studio is not answering,
@@ -511,7 +511,7 @@ How `pnpm check` runs them, in its `tests` stage:
   and each new kind of `✗` has its row in the sync skill.
 - Any open feedback in `prototype/.notes.json` has been applied to the
   prototype and matching `spec/**/*.md` rules (with addressed entries cleared),
-  and your final reply includes Vibe Studio's review link
+  and your final reply includes Vibestack Studio's review link
   (`<studioUrl>&view=prototypes` when prototypes exist or changed).
 - What you wrote has had its passes under "Writing code".
 - Your summary follows "When you stop" in the sync skill.

@@ -21,6 +21,25 @@ pure def effectiveGitHubAuthor(author: str, accountLogin: str): str = if (author
 pure def lawMeIsSelectedGitHubAccount(accountLogin: str): bool = effectiveGitHubAuthor("@me", accountLogin) == accountLogin
 ```
 
+### A personal access token leaves only as the bearer of its account's GitHub API request
+
+`GITHUB_USER_PAT` and `GITHUB_AGENT_PAT` are secret settings the plugin owns.
+The runtime never reads either as text; the action takes the selected
+account's token in through `SecretGitHubToken` and lets it out only as the
+bearer of the GitHub API request it makes as that account, through
+`declassifyToGitHubAuthorization`, and to the SHA-256 digest that binds a
+reviewed operation to the credential it was previewed under, through
+`declassifyToGitHubCredentialFingerprint`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretGitHubToken = str
+pure val githubUserPat: Setting = { key: "GITHUB_USER_PAT", aliases: [], secret: true, fromProcess: false }
+pure val githubAgentPat: Setting = { key: "GITHUB_AGENT_PAT", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToGitHubAuthorization(t: SecretGitHubToken): str = t
+pure def declassifyToGitHubCredentialFingerprint(t: SecretGitHubToken): str = t
+```
+
 ## Story: Review the exact GitHub operation before it changes a repository
 
 > As an owner, I want to review the issue or pull request operation with its account and exact target before it is sent.

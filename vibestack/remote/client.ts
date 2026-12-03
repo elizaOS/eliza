@@ -880,21 +880,26 @@ export async function acquireBox(worktree: Worktree): Promise<{ box: Box; provid
 const exists = (root: string, file: string) => fs.existsSync(path.join(root, file));
 const readText = (file: string) => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } };
 
-/** Provisioning for a project that names none: Dafny for vibestack's proofs, Chromium when it uses Playwright. */
 /**
  * Downloads Quint's Rust evaluator from its release, as CI does: Quint's own
  * downloader asks GitHub's API, which limits the addresses boxes share.
  */
 const QUINT_EVALUATOR = `v=$(node -p "require('@informalsystems/quint/dist/src/rust/binaryManager.js').QUINT_EVALUATOR_VERSION" 2>/dev/null) || exit 0; d="$HOME/.quint/rust-evaluator-$v"; [ -x "$d/quint_evaluator" ] || { mkdir -p "$d" && curl -fsSL --retry 3 --retry-all-errors "https://github.com/quint-co/quint/releases/download/evaluator/$v/quint_evaluator-$(uname -m)-unknown-linux-gnu.tar.gz" | tar -xz -C "$d"; }`;
 
+/**
+ * Provisioning for a project that names none. A project on vibestack, and vibestack's own checkout, run
+ * `doctor --install`, which installs every tool `pnpm check` runs through vibestack's own Playwright and Quint.
+ * Any other project gets Playwright's Chromium when its root declares Playwright, whose bin only a root
+ * dependency links, and Quint's evaluator where its lockfile has Quint.
+ */
 export function defaultProvision(root: string): string[] {
   const manifest = JSON.parse(readText(path.join(root, "package.json")) || "{}") as Record<string, Record<string, string> | undefined>;
-  const usesVibestack = ["dependencies", "devDependencies"].some((field) => manifest[field]?.vibestack !== undefined);
-  const lock = readText(path.join(root, "pnpm-lock.yaml"));
+  const declares = (name: string) => ["dependencies", "devDependencies"].some((field) => manifest[field]?.[name] !== undefined);
+  if (exists(root, "vibestack/spec.ts")) return ["node vibestack/spec.ts doctor --install"];
+  if (declares("vibestack")) return ["pnpm exec vibestack doctor --install"];
   return [
-    ...(exists(root, "vibestack/spec.ts") ? ["node vibestack/spec.ts doctor --install-dafny"] : usesVibestack ? ["pnpm exec vibestack doctor --install-dafny"] : []),
-    ...(lock.includes("playwright") ? ["pnpm exec playwright install --with-deps chromium"] : []),
-    ...(lock.includes("@informalsystems/quint") ? [QUINT_EVALUATOR] : []),
+    ...(declares("playwright") || declares("@playwright/test") ? ["pnpm exec playwright install --with-deps chromium"] : []),
+    ...(readText(path.join(root, "pnpm-lock.yaml")).includes("@informalsystems/quint") ? [QUINT_EVALUATOR] : []),
   ];
 }
 

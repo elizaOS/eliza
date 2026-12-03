@@ -29,7 +29,9 @@ async function show(runtime: ConsoleRuntime) {
 void show(latest);
 
 import.meta.hot?.on("eliza:agent", (event: unknown) => void latest.runPromiseExit(receive(event)));
-import.meta.hot?.send("eliza:console");
+const synchronize = () => import.meta.hot?.send("eliza:console");
+import.meta.hot?.on("vite:ws:connect", synchronize);
+synchronize();
 
 import.meta.hot?.accept("./agent.vibe", (saved) => {
   if (saved === undefined) return;

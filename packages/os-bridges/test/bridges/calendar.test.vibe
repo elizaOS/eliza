@@ -8,12 +8,12 @@ module android {
   import type {
     AndroidCalendarEvent,
     AndroidCalendarPlugin,
-    AndroidCalendarReadback,
     AndroidCalendarRecurrence,
     AndroidCalendarRow,
     CalendarPick,
   } from "../../src/bridges/definitions/calendar.ts"
   import type { AndroidReminderRecord, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+  import type { Readback } from "../../gen/os__android__calendar.ts"
 
   export const T0 = Date.UTC(2026, 10, 20, 9)
   export const DAY = 86400000
@@ -148,7 +148,7 @@ module android {
         if (!phone.granted) return { status: "permission-required" }
         const one = find(id)
         if (one === undefined || revisionOf(one) !== revision) return { status: "conflict" }
-        const kept: AndroidCalendarReadback = { parentAfter: "ParentLive", fieldsMatch: false, exclusionExact: false, cancelledAtStart: 0, instanceRemains: false }
+        const kept: Readback = { parentAfter: "ParentLive", fieldsMatch: false, exclusionExact: false, cancelledAtStart: 0, instanceRemains: false }
         if (change === "DeleteRow") {
           phone.rows = phone.rows.filter((other) => other !== one)
           return { status: "committed", readback: { ...kept, parentAfter: "ParentGone" } }

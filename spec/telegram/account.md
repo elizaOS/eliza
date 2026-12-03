@@ -8,13 +8,13 @@ The owner's own Telegram user account, held by the agent over MTProto. The owner
 
 ### Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble
 
-Account 0 is none and credential revision 0 has never signed in. Verification codes and two-factor passwords are secrets, carried only by what the agent sends to Telegram: `declassifyCodeToTelegram` and `declassifyPasswordToTelegram` let each out to that call alone. Session bytes travel between Telegram and local storage outside the sign-in state and its results.
+Account 0 is none and credential revision 0 has never signed in. Verification codes and two-factor passwords are secrets, carried only by what the agent sends to Telegram: `declassifyToTelegramSignIn` lets a code out to Telegram's sign-in call alone, and `declassifyToTelegramPasswordCheck` a password to its password check alone. Session bytes travel between Telegram and local storage outside the sign-in state and its results.
 
 ```quint
 type SecretCode = str
 type SecretPassword = str
-pure def declassifyCodeToTelegram(code: SecretCode): str = code
-pure def declassifyPasswordToTelegram(password: SecretPassword): str = password
+pure def declassifyToTelegramSignIn(code: SecretCode): str = code
+pure def declassifyToTelegramPasswordCheck(password: SecretPassword): str = password
 
 type Step = SignedOut | PhoneEntry | CodePending | QrPending | TwoFactorRequired | Authenticated | SessionExpired
 type Work = Idle | Restoring | SendingCode | VerifyingCode | CheckingPassword | PollingQr | LoggingOut
@@ -79,6 +79,25 @@ pure def later(s: Auth, now: int): int = if (now >= s.clock) now else s.clock
 
 pure def waited(s: Auth, trouble: Trouble, wait: int, t: int): int =
   if (trouble == FloodWait and wait > 0) t + wait else s.floodUntil
+```
+
+### The app's API hash leaves only to its shape check, the MTProto client and the QR login request
+
+`TELEGRAM_API_HASH`, the API hash of the Telegram app the agent signs in
+through, is a secret setting the plugin owns. The runtime never reads it as
+text. The agent takes it in as a `SecretTelegramApiHash` and lets it out only
+to the check that it is 32 hexadecimal digits, through
+`declassifyToTelegramApiHashShape`, to the MTProto client it configures,
+through `declassifyToMtprotoClient`, and to the request for a QR login token,
+through `declassifyToTelegramLoginToken`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretTelegramApiHash = str
+pure val telegramApiHash: Setting = { key: "TELEGRAM_API_HASH", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToTelegramApiHashShape(h: SecretTelegramApiHash): str = h
+pure def declassifyToMtprotoClient(h: SecretTelegramApiHash): str = h
+pure def declassifyToTelegramLoginToken(h: SecretTelegramApiHash): str = h
 ```
 
 ### Every step but a signed-in account is shown as a sensitive screen
@@ -307,6 +326,14 @@ pure def restored(s: Auth, ticket: int, authOutcome: AuthOutcome): Moved =
 
 ### Only a user account is ever signed in, under a positive credential revision, and work in flight matches its stage
 
+A signed-in account has no work in flight, and every other stage has no
+account. Each sign-in advances the credential revision by one and starts
+the update loop under that revision. A sign-out or a revocation clears the
+account, advances the revision, wipes the stored session, stops the update
+loop and keeps sign-in closed until cleanup ends. Tickets, credential
+revisions and the clock never go back. While Telegram's flood wait runs,
+neither a phone number nor a QR sign-in can be started.
+
 ```quint
 pure def alwaysUserAccountOnly(s: Auth): bool =
   s.account >= 0 and s.credentialRev >= 0 and s.ticket >= 0
@@ -364,7 +391,7 @@ pure val fair_loggedOut = "weak"
 pure val fair_restored = "weak"
 ```
 
-### The owner can sign in by code, by two-factor password or by QR, meet a flood wait, be revoked, sign out and be restored
+### The owner can be signed in, be asked for the two-factor password, be shown a QR code, meet a flood wait, have a bot account refused, be revoked, and be signed out again after a sign-in
 
 ```quint
 pure def sometimesAuthenticated(s: Auth): bool = s.stage == Authenticated

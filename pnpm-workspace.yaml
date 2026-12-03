@@ -69,10 +69,12 @@ peerDependencyRules:
   allowedVersions:
     "madge>typescript": "6"
 
-allowBuilds:
-  esbuild: true
-  protobufjs: false
-  workerd: true
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+
+ignoredBuiltDependencies:
+  - protobufjs
 
 patchedDependencies:
   "@alchemy.run/cloudflare@2.0.0-beta.85": vibestack/patches/@alchemy.run__cloudflare@2.0.0-beta.85.patch

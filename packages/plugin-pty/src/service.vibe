@@ -6,16 +6,18 @@ module node {
   import {
     PtyConsoleBridge,
     PtySessionStore,
+    type PoolProof,
     type PtySessionStoreOptions,
     type PtySpawnResolver,
+    type SentAndWaited,
   } from "./session-store.vibe"
+  import type { StoreDriver } from "./senders.auth.vibe"
   import type {
     BoundedOutputOptions,
     BoundedOutputResult,
     PtySessionInfo,
     PtySpawnSpec,
     SendAndWaitOptions,
-    SendAndWaitResult,
   } from "./types.vibe"
 
   const MAX_TIMER_DELAY_MS = 2_147_483_647
@@ -94,13 +96,13 @@ module node {
       return this.store.start(spec)
     }
 
-    async stopSession(sessionId: string): Promise<void> {
-      return this.store.stop(sessionId)
+    async stopSession(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
+      return this.store.stop(sessionId, by)
     }
 
     /** @throws {ElizaError} */
-    resizeSession(sessionId: string, cols: number, rows: number): void {
-      this.store.resize(sessionId, cols, rows)
+    resizeSession(sessionId: string, cols: number, rows: number, by: StoreDriver): PoolProof<"resizePoolSession"> {
+      return this.store.resize(sessionId, cols, rows, by)
     }
 
     /** @throws {never} */
@@ -123,8 +125,8 @@ module node {
       return this.store.readBoundedOutput(sessionId, opts)
     }
 
-    async sendAndWait(sessionId: string, input: string, opts?: SendAndWaitOptions): Promise<SendAndWaitResult | undefined> {
-      return this.store.sendAndWait(sessionId, input, opts)
+    async sendAndWait(sessionId: string, input: string, by: StoreDriver, opts?: SendAndWaitOptions): Promise<SentAndWaited | undefined> {
+      return this.store.sendAndWait(sessionId, input, by, opts)
     }
 
     async stop(): Promise<void> {

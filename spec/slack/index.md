@@ -82,6 +82,21 @@ pure val nameValues = Set("amp", "lt", "gt", "quot", "amp;lt", "")
 pure def lawSlackDecodesOnlyItsThreeEntities(name: str): bool = (slackEntityText(name) != "") iff (name == "amp" or name == "lt" or name == "gt")
 ```
 
+### The bot and app tokens leave only to the Slack clients the connector opens
+
+`SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are secret settings the plugin owns.
+The runtime never reads either as text; the connector takes each in through
+`SecretSlackToken` and lets it out only to the Bolt app and the Web API client
+it opens for that installation, through `declassifyToSlackClient`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretSlackToken = str
+pure val slackBotToken: Setting = { key: "SLACK_BOT_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure val slackAppToken: Setting = { key: "SLACK_APP_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToSlackClient(t: SecretSlackToken): str = t
+```
+
 ## Story: Know how much of a Slack send reached the provider
 
 > As an owner, I want a send with text or attachments to show the actual outcome when a part is refused or uncertain.

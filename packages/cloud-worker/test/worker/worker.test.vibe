@@ -130,6 +130,7 @@ module cachedJourney {
   import { openRelay } from "../support/relay-socket.ts"
   import { deploymentLayer, parseProfile } from "@elizaos/cloud"
   import { windowLength } from "../../gen/cloud__services__speechRelay.effect.vibe"
+  import type { SpeechDirection } from "../../gen/cloud__shared__types.effect.vibe"
   import { realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
   import { operate } from "../../src/operator/admin.vibe"
   import { SecureRandom } from "effect/crypto"
@@ -1451,7 +1452,7 @@ module cachedJourney {
       await grantRuntime.lookup(publicCredential, true)
       const split = await publicSpeechTicket()
       const beforeSplit = speech.connections.length
-      const splitHold = (direction: "Transcribe" | "Synthesize") => grantRuntime.cache.prefix + "usage:call:" + renderHoldKey({ organizationId: org }, {
+      const splitHold = (direction: SpeechDirection) => grantRuntime.cache.prefix + "usage:call:" + renderHoldKey({ organizationId: org }, {
         service: "MeteredSpeech", caller: org, requestId: split.sessionId, part: { tag: "SpeechWindow", direction, window: 1 },
       })
       const dialClock = vi.spyOn(Date, "now")

@@ -105,7 +105,7 @@ export async function holding(memory: Memory, spec: Spec, specs: Spec[], model: 
   // Every instance of each type together, for a program that serves them all: a list it need not write, and cannot shorten.
   const byType = new Map<string, Evaluated[]>();
   for (const e of evaluatedAll) byType.set(e.instance.type.split("::").pop()!, [...byType.get(e.instance.type.split("::").pop()!) ?? [], e]);
-  ts.push(``, `/** Every instance this spec declares, by the name of its kind's type. */`,
+  ts.push(``, `/** Every instance this spec declares, by the name of its kind's type. */`, `//@ skip`,
     `export const instances: { ${[...byType].map(([type, of]) => `readonly ${type}: readonly [${of.map((e) => instanceType(e.instance.name)).join(", ")}]`).join("; ")} } = { ${[...byType].map(([type, of]) => `${type}: [${of.map((e) => e.instance.name).join(", ")}]`).join(", ")} };`);
   return { spec, reflect: text, ts, evaluated: evaluatedAll };
 }

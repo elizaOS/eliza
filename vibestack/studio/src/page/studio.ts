@@ -597,6 +597,11 @@ export const can = (event: SessionEvent) => !!S.snap && allowed(session(), event
 export const current = () => S.specs.find((s) => s.file === S.sel);
 /** A spec's name in the rail: its path below spec/, and its directory for an index. */
 export const specLabel = (file: string) => file.slice(5, -3).replace(/(^|\/)index$/, "") || "index";
+/** `text` cut to at most `max` characters, the last an ellipsis, and never between the halves of a surrogate pair. */
+export function clip(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
+}
 
 /** The state-machine and story-link graph of one spec, preferring a live draft graph for dirty specs. */
 export function graphOf(file: string): SpecModelGraph | undefined {

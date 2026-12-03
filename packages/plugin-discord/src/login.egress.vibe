@@ -1,0 +1,7 @@
+// spec/discord/index.md, "The bot token leaves only to Discord's gateway login"
+import type { Client } from "discord.js"
+import { declassifyToDiscordLogin, type SecretDiscordToken } from "../gen/discord.effect.vibe"
+
+export function login(client: Client, token: Redacted.Redacted<SecretDiscordToken>): Promise<string> {
+  return client.login(declassifyToDiscordLogin(Redacted.value(token)))
+}

@@ -12,7 +12,8 @@ import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
   import { once } from "node:events"
-  import { Redacted } from "effect"
+  import { Redacted, Schema } from "effect"
+  import { Schemas, type SecretSlackToken } from "../gen/slack.effect.vibe"
 
   export type FirstAnswer = "502" | "reset" | "429"
   export interface SlackApi { readonly apiUrl: string; readonly kept: string[]; close(): void }
@@ -58,11 +59,11 @@ module node {
     return work().then(() => "accepted" as const, () => "failed" as const)
   }
 
-  export function secret(value: string): Redacted.Redacted<string> {
-    return Redacted.make(value)
+  export function slackToken(value: string): Redacted.Redacted<SecretSlackToken> {
+    return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretSlackToken)(value))
   }
 }
-import { noteBytes, outcome, secret, slackApi, type FirstAnswer } from node
+import { noteBytes, outcome, slackApi, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
@@ -87,8 +88,8 @@ function slackRuntime(handled: Memory[]): IAgentRuntime {
 function baseConfig(overrides: Partial<SlackConnection> = {}): SlackConnection {
   return {
     accountId: "acct-1",
-    botToken: secret("xoxb-test"),
-    appToken: secret("xapp-test"),
+    botToken: slackToken("xoxb-test"),
+    appToken: slackToken("xapp-test"),
     channels: new Set(),
     directUsers: new Set(),
     allowBots: false,

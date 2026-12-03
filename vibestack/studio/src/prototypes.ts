@@ -168,7 +168,7 @@ function extractTitle(realFile: string, relPosix: string): string {
     const start = openMatch.index + openMatch[0].length;
     const closeRel = chunk.slice(start).search(/<\/title\s*>/i);
     if (closeRel < 0) return fallback;
-    const cleaned = decodeHtmlEntities(chunk.slice(start, start + closeRel)).replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_LEN);
+    const cleaned = Array.from(decodeHtmlEntities(chunk.slice(start, start + closeRel)).replace(/\s+/g, " ").trim()).slice(0, MAX_TITLE_LEN).join("");
     return cleaned || fallback;
   } catch {
     return fallback;
@@ -616,7 +616,7 @@ function buildSelector(target){
 function extractTxt(el){
   if(!el)return undefined;
   var raw=(typeof el.innerText==="string"&&el.innerText)||el.getAttribute("aria-label")||el.getAttribute("alt")||el.getAttribute("placeholder")||el.getAttribute("title")||"";
-  var clean=raw.replace(/\\s+/g," ").trim().slice(0,80);
+  var clean=Array.from(raw.replace(/\\s+/g," ").trim()).slice(0,80).join("");
   return clean||undefined;
 }
 function pinCoords(pin){

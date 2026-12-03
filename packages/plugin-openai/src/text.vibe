@@ -31,7 +31,10 @@ import {
 } from "../gen/openai.effect.vibe"
 import {
   getActionPlannerModel,
+  credentialSlot,
   getApiKey,
+  getOpenRouterApiKey,
+  type OpenAiCredential,
   getBaseURL,
   getBooleanSetting,
   getLargeModel,
@@ -258,7 +261,7 @@ function observed<T>(promise: Promise<T>): Promise<T> {
 
 interface EndpointTarget {
   readonly specEndpoint: OpenAiEndpoint
-  readonly apiKey: string | undefined
+  readonly apiKey: OpenAiCredential | undefined
   readonly allowKeyless: boolean
   readonly provider: OpenAiUsageProvider
   readonly isOpenRouter: boolean
@@ -748,7 +751,7 @@ effect function runEndpointWithRetries(args: {
     selectedPrimaryModel, configuredFallbackModel, normalizedTools, preparedFormat,
     wantsStream, needsSchema, cerebras, maxRetries, lease, noteWireStart, model,
   } = args
-  const targetCooldowns = runtimeRateLimitCooldowns(runtime, target.specEndpoint.address, target.apiKey)
+  const targetCooldowns = runtimeRateLimitCooldowns(runtime, target.specEndpoint.address, credentialSlot(target.apiKey))
   const heldFallback = runAttempt === "PrimaryOpenAi"
       && configuredFallbackModel !== undefined
       && selectedPrimaryModel === requestedModel
@@ -893,11 +896,11 @@ effect function executeTextRequest(
   const needsSchema = params.responseSchema !== undefined
   const baseAddress = getBaseURL(runtime)
   const primaryKey = getApiKey(runtime)
-  const primaryCooldowns = runtimeRateLimitCooldowns(runtime, baseAddress, primaryKey)
+  const primaryCooldowns = runtimeRateLimitCooldowns(runtime, baseAddress, credentialSlot(primaryKey))
   const requestedModel = openAiModelId((params.model ?? "").trim(), resolveTierModel(runtime), "gpt-5.6-luna")
   const configuredFallbackModel = resolveFallbackModelName(runtime, requestedModel)
   const selectedPrimaryModel = selectRequestModelName(primaryCooldowns, requestedModel, configuredFallbackModel)
-  const openRouterKey = getTrimmedSetting(runtime, "OPENROUTER_API_KEY")
+  const openRouterKey = getOpenRouterApiKey(runtime)
   const openRouterModel = getTrimmedSetting(runtime, "OPENROUTER_FALLBACK_MODEL")
   const openRouterBase = getTrimmedSetting(runtime, "OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1"
   const openRouterConfidential = getBooleanSetting(runtime, "OPENROUTER_CONFIDENTIAL", false)
@@ -929,7 +932,7 @@ effect function executeTextRequest(
 
   const primaryTarget = buildPrimaryEndpointTarget(selectedPrimaryModel)
 
-  const fallbackTarget: EndpointTarget | undefined = cerebras && openRouterKey !== "" && openRouterModel !== ""
+  const fallbackTarget: EndpointTarget | undefined = cerebras && openRouterKey !== undefined && openRouterModel !== ""
     ? {
       specEndpoint: {
         address: openRouterBase,

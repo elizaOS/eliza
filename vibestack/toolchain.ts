@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { executableDigest, InstallationChanged, lasting } from "./installed.ts";
 import { exec, findDafny, formatStamp, NEEDS_DAFNY, onPath, stamp } from "./run.ts";
+import { vibestackCommand } from "./skill-links.ts";
 
 type Stamps = Iterable<readonly [string, string]>;
 export type ParsedStamp = readonly [file: string, empty: boolean, dev: bigint, ino: bigint, size: bigint, mtimeNs: bigint, ctimeNs: bigint];
@@ -352,7 +353,7 @@ export async function resolveSolver(onCandidates?: (stampText: string) => void, 
   const candidates = solverCandidates(knownDafny);
   onCandidates?.(solverStamp(candidates));
   const [chosen] = candidates;
-  if (!chosen) throw new SolverUnavailable(`the proof stage needs a Z3 solver: none is bundled with ${knownDafny ?? findDafny() ?? "Dafny"}, beside it or on the PATH; run \`vibestack doctor --install-dafny\``);
+  if (!chosen) throw new SolverUnavailable(`the proof stage needs a Z3 solver: none is bundled with ${knownDafny ?? findDafny() ?? "Dafny"}, beside it or on the PATH; run \`${vibestackCommand("doctor --install-dafny")}\``);
   const real = fs.realpathSync(chosen);
   const { value, keep } = lasting(`z3 --version ${chosen}`, [chosen, real]);
   if (value) return { path: real, version: value };
