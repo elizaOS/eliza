@@ -40,6 +40,9 @@ function nearMisses(list: Todos, target: string): readonly Todo[] {
 function namedTexts(list: Todos, words: string, requestKey: string): readonly string[] {
   if (list.mutations.some(({ key }) => key === requestKey)) return [words]
   const asked = plain(words)
+  const prefix = words === "" ? "" : requestKey.slice(0, requestKey.length - words.length)
+  const recorded = prefix === "" ? undefined : list.mutations.map(({ key }) => key).find((key) => key.startsWith(prefix) && plain(key.slice(prefix.length)) === asked)
+  if (recorded !== undefined) return [recorded.slice(prefix.length)]
   const loose = [...new Set(list.todos.filter((todo) => plain(todo.content) === asked).map((todo) => todo.content))]
   return loose.length === 0 ? [words] : loose
 }
