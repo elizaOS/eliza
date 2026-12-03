@@ -100,6 +100,26 @@ public final class ScheduledMessagesTransportTest {
     }
   }
 
+  @Test public void concurrentNativeChecksCannotReopenARefusedGrant() throws Exception {
+    var receipt = new CompletableFuture<List<Boolean>>();
+    try (var transport = ScheduledMessagesTransport.open(() -> true, (window, current, canceled) -> {
+      var binder = CompletableFuture.supplyAsync(current::getAsBoolean);
+      var provider = CompletableFuture.supplyAsync(current::getAsBoolean);
+      return binder.thenCombine(provider, (first, second) -> {
+        receipt.complete(List.of(first, second));
+        return new ScheduledMessagesTransport.Read(List.of(SAMPLE), false);
+      });
+    }); var peer = new ResidentPeer(transport.endpoint().port())) {
+      peer.request(transport.endpoint().token(), START, END);
+      peer.confirm(1, true);
+      peer.confirm(2, false);
+      var result = peer.receive();
+      assertEquals("Unavailable", result.getString("kind"));
+      assertFalse(result.has("texts"));
+      assertEquals(List.of(false, false), receipt.get(3, TimeUnit.SECONDS));
+    }
+  }
+
   @Test public void losingLaunchOrPeerCancelsTheResidentRead() throws Exception {
     for (boolean retireLaunch : List.of(true, false)) {
       var launchLive = new AtomicBoolean(true);
