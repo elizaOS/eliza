@@ -746,7 +746,8 @@
         "@elizaos/plugin-wallet#typecheck",
         "@elizaos/plugin-wallet-client#typecheck",
         "@elizaos/plugin-web-search#typecheck",
-        "@elizaos/plugin-x#typecheck"
+        "@elizaos/plugin-x#typecheck",
+        "@repo/console#typecheck"
       ],
       "inputs": [
         "apps/**",
