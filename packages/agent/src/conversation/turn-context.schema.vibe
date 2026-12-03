@@ -89,13 +89,16 @@ export const ReviewedEmail = Schema.Struct({
 })
 export type ReviewedEmail = typeof ReviewedEmail.Type
 
-const ScreenControl = Schema.Struct({
-  role: Schema.Literals(["button", "field", "toggle", "tab", "link", "option"]),
+const screenControlFields = {
   label: line(120).check(Schema.makeFilter((value: string) => value.trim() !== "")),
   value: Schema.optionalKey(line(200)),
   disabled: Schema.optionalKey(Schema.Literal(true)),
   consequence: Schema.optionalKey(Schema.Literals(["outward", "destructive"])),
-})
+}
+const ScreenControl = Schema.Union([
+  Schema.Struct({ role: Schema.Literal("field"), ...screenControlFields, opensOptions: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ role: Schema.Literals(["button", "toggle", "tab", "link", "option"]), ...screenControlFields, opensOptions: Schema.optionalKey(Schema.Never) }),
+])
 export const ScreenDescription = Schema.Struct({
   view: Name,
   revision: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxSafeInteger })),
@@ -328,12 +331,15 @@ function canonicalScreen(screen: ScreenDescription): ScreenDescription {
     revision: screen.revision,
     ...(screen.tab === undefined ? {} : { tab: screen.tab }),
     ...(screen.layer === undefined ? {} : { layer: screen.layer }),
-    controls: screen.controls.map(({ role, label, value, disabled, consequence }) => ({
-      role, label,
-      ...(value === undefined ? {} : { value }),
-      ...(disabled === undefined ? {} : { disabled }),
-      ...(consequence === undefined ? {} : { consequence }),
-    })),
+    controls: screen.controls.map(({ role, label, value, disabled, consequence, opensOptions }): ScreenControl => {
+      const fields = {
+        label,
+        ...(value === undefined ? {} : { value }),
+        ...(disabled === undefined ? {} : { disabled }),
+        ...(consequence === undefined ? {} : { consequence }),
+      }
+      return role === "field" && opensOptions === true ? { role, ...fields, opensOptions } : { role, ...fields }
+    }),
     text: screen.text,
     truncated: screen.truncated,
   }

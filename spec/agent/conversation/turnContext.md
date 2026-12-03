@@ -283,7 +283,7 @@ to fit: the client drops what is least useful first and says so in
 | `view`, `revision` | as the observation's |
 | `tab` | optional, the selected tab of the view, text of at most 120 characters, no control character |
 | `layer` | optional, the title of the dialog, sheet or menu in front of the view, as `tab`; the controls and text are then that layer's |
-| `controls` | at most 80 `{role, label, value?, disabled?, consequence?}` in screen order: `role` one of `button`, `field`, `toggle`, `tab`, `link`, `option`; `label` not blank, at most 120 characters, no control character; `value` at most 200 characters, what a field holds, `on` or `off` for a toggle, `selected` for the chosen tab or option; `disabled` only `true`; `consequence` `outward` or `destructive` for a control that sends, calls, pays, signs out or deletes |
+| `controls` | at most 80 `{role, label, value?, disabled?, consequence?, opensOptions?}` in screen order: `role` one of `button`, `field`, `toggle`, `tab`, `link`, `option`; `label` not blank, at most 120 characters, no control character; `value` at most 200 characters, what a field holds, `on` or `off` for a toggle, `selected` for the chosen tab or option; `disabled` only `true`; `consequence` `outward` or `destructive` for a control that sends, calls, pays, signs out or deletes; `opensOptions` only `true` and only for a field the phone can press to open its choices |
 | `text` | the visible text beside the controls, at most 2,000 characters; line breaks and tabs are its only control characters |
 | `truncated` | a boolean: whether the client left out controls or text to fit |
 

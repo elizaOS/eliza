@@ -1,7 +1,7 @@
 // spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more"; spec/agent/conversation/turnContext.md, "A location is kept on any screen only when each coordinate, its accuracy and its time are in range, and it counts within the 2,048 bytes"; spec/agent/conversation/turnContext.md, "A chat height is kept on any screen only when it names a valid overlay height, and it counts within the 2,048 bytes"; spec/agent/conversation/turnContext.md, "A Browser page is kept only when every field is valid, it is the Browser tab the kept observation selects at that revision on a screen not sensitive, and it fits 16,384 bytes"; spec/agent/conversation/turnContext.md, "A reviewed email is kept only when every field is valid and it fits 48,000 bytes"; spec/agent/conversation/turnContext.md, "A voice-note transcript flag is kept only when true and bound to a selected canonical note on a non-sensitive screen"
 import { assert, it } from "@effect/vitest"
 import {
-  decodeBrowserPage, decodeObservation, decodeReviewedEmail, decodeSelectedVoiceNoteTranscript, decodeVoiceUiContext, encodeTurnContext, readTurnContext, type ChatHeight, type Observation, type ReviewedEmail, type TurnContext, comparePeer, learnPeer, notLearned, sendsOptionalFields, statusRead, statusReadFailed, type PeerSupport,
+  decodeBrowserPage, decodeObservation, decodeReviewedEmail, decodeScreen, decodeSelectedVoiceNoteTranscript, decodeVoiceUiContext, encodeTurnContext, readTurnContext, type ChatHeight, type Observation, type ReviewedEmail, type ScreenDescription, type TurnContext, comparePeer, learnPeer, notLearned, sendsOptionalFields, statusRead, statusReadFailed, type PeerSupport,
 } from "@elizaos/agent"
 import type { UUID } from "@elizaos/core"
 import { ownerWords } from "../src/device-actions/proposal/turn.vibe"
@@ -35,26 +35,33 @@ effect function turn(support: PeerSupport, agent: InProcess, context: TurnContex
 
 const outcomeOf = (outcome: unknown!({ readonly _tag: string })) => Effect.match(outcome, { onFailure: (error) => error._tag, onSuccess: () => "carried" })
 
-it.effect('A screen reaches the agent whole, only as the process instance the client compared allows, and nothing else does (spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more")', effect () => {
+it.effect('A screen reaches the agent whole, only as the process instance the client compared allows, and nothing else does (spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more"; spec/agent/conversation/turnContext.md, "A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes")', effect () => {
   const first = try startInProcess()
   const learned = learnPeer(learnPeer(notLearned, statusReadFailed), try readStatus(first))
-  const sent = try turn(learned, first, { observation: calendar, voiceUi })
+  const month = { role: "field", label: "Month", value: "November", opensOptions: true } as const
+  const screen: ScreenDescription = { view: calendar.view, revision: calendar.revision, controls: [month], text: "Select a month", truncated: false }
+  const sent = try turn(learned, first, { observation: calendar, voiceUi, screen })
   const decoded = try decodeObservation(sent.metadata.observation)
   const bound = try decodeVoiceUiContext(sent.metadata.voiceUi, "renderer-1")
   const stored = readTurnContext({ content: { text: "what is on this day?", metadata: { ...sent.metadata, voiceUi: bound, draft: "kept, never decoded" } } })
+  const badMarkers = try Effect.forEach([
+    { ...month, opensOptions: false },
+    { ...month, role: "link" },
+  ], (control) => outcomeOf(decodeScreen({ ...screen, controls: [control] }, calendar)))
 
   const second = try startInProcess()
-  const restarted = try turn(sent.support, second, { observation: calendar })
+  const restarted = try turn(sent.support, second, { observation: calendar, screen })
   const reread = try readStatus(second)
   const relearned = learnPeer(restarted.support, reread)
   const ordinary = try decodeObservation(restarted.metadata.observation)
 
   const { calendarDay: _day, ...withoutDay } = calendar
   try Effect.try(() => assert.deepStrictEqual({
-    learned: learned.tag, decoded, bound, stored, restarted: restarted.support, relearnedSends: sendsOptionalFields(relearned, reread), ordinary,
+    learned: learned.tag, decoded, bound, stored, badMarkers, restarted: restarted.support, restartedScreen: restarted.metadata.screen, relearnedSends: sendsOptionalFields(relearned, reread), ordinary,
   }, {
-    learned: "SamePeer", decoded: calendar, bound: voiceUi, stored: { observation: calendar, voiceUi },
-    restarted: { tag: "OrdinaryOnly" }, relearnedSends: false, ordinary: withoutDay,
+    learned: "SamePeer", decoded: calendar, bound: voiceUi, stored: { observation: calendar, voiceUi, screen },
+    badMarkers: ["ScreenDropped", "ScreenDropped"],
+    restarted: { tag: "OrdinaryOnly" }, restartedScreen: undefined, relearnedSends: false, ordinary: withoutDay,
   }))
 
   const observations = [
