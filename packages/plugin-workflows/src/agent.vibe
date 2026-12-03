@@ -245,8 +245,8 @@ effect function perform(
       }
       if (cron !== undefined) {
         const room = (tryPromise(() => runtime.getRoom(message.roomId)) catch () => null)
-        const conversation = room === null ? undefined : deviceConversation(room)
-        if (room === null || (message.content.source === "device" && conversation?.publication !== "Published")) {
+        const conversation = room === null ? null : (Effect.try(() => deviceConversation(room)) catch () => null)
+        if (conversation === null || (message.content.source === "device" && conversation?.publication !== "Published")) {
           return notApplied("AUTOMATION_CONVERSATION_UNAVAILABLE", "The conversation of this turn could not be read. Nothing was created.")
         }
         const made = try schedulePrompt(runtime, {
