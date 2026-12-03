@@ -17,7 +17,11 @@ agent's link and what each change did. It is never published or deployed.
 
 Each report from the agent goes first in the log; the oldest beyond 50 is
 dropped. A report holds only names, enumerations and numbers, never text the
-agent or a plugin wrote.
+agent or a plugin wrote. When the agent comes up, the console shows it as
+serving, with its instance, epoch and plugins, and its count of exits in a
+row goes back to zero. The console takes a report of a swap, or of a plugin
+that did not load, only while the agent is serving. The page can focus only
+on a plugin that the serving agent loaded.
 
 ```quint
 import profile as P from "../agent/plugins/profile"
