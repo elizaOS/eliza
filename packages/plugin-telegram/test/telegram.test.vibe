@@ -308,6 +308,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.isTrue((await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "On my way" })).success)
     const lookups = fake.asked.get("contacts.resolveUsername")
     assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "mom", text: "hi" })).success)
+    assert.deepStrictEqual(await Promise.all(["cyp", "bochen"].map(async (chat) => (await agent.act(telegramReadMessagesActionName, { chat, limit: 5 })).text?.split("\n")[0])), ["Cy:", "Bo Chen:"])
     const bare = await agent.act(telegramSendMessageActionName, { to: "bochen_elsewhere", text: "hi" })
     assert.deepStrictEqual([bare.success, bare.userFacingText], [false, 'No Telegram chat or person matches "bochen_elsewhere". If that is a username, say it with @, as in @bochen_elsewhere.'])
     assert.strictEqual(fake.asked.get("contacts.resolveUsername"), lookups)
@@ -434,6 +435,8 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     await until(() => heard("user:2001") > bo)
     assert.strictEqual(agent.posted.length, 1)
 
+    const today = await agent.act(telegramReadDayActionName, {})
+    assert.deepStrictEqual([today.success, recapRows(today.data?.messages).some(({ out, text }) => !out && text === "Hello?")], [true, true])
     const recent = Date.now() - 60_000
     const recentRecap = () => agent.act(telegramReadDayActionName, { startAt: new Date(recent).toISOString(), endAt: new Date().toISOString() })
     const beforeLong = await recentRecap()

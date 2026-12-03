@@ -106,7 +106,7 @@ export function telegramAccountModuleWith(options: TelegramAccountOptions = {}):
       Effect.try(() => registerTelegramAccountConnector(runtime, account, accountId)) catch () => undefined
       try Ref.set(registered, accountId)
     })
-    const actions = telegramActions(account, agent)
+    const actions = telegramActions(account, agent, context.timeZone)
     for (const action of actions) showsApp(action, telegramContext.id)
     return {
       name: telegramAccountModuleName,

@@ -72,12 +72,15 @@ pure def sessionChanged(s: AgentTelegram, signedIn: bool, by: Actor): AgentTeleg
 ### A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing
 
 The list of chats names, for each chat, its unread and mention counts and
-when and by whom its newest message was sent, so the agent can say who
-wrote today; it carries no message text, which only a read or a search of
-a chat does. A chat is named by its title, its `@username`, a
-phone number or its peer key; a bare word is matched against the owner's
-chats only and never looked up as a username, and when it matches none the
-owner is told to say a username with `@`.
+when and by whom its newest message was sent; it carries no message text,
+which only a read or a search of a chat does. Who wrote today is the day
+read's, below, since a chat's newest message may be the owner's own reply.
+A chat is named by its title, its `@username`, a phone number or its peer
+key; a bare word is matched against the titles and usernames of the owner's
+own chats, regular and archived, and never looked up as a username; the
+agent passes a name as the owner said it, adding no `@`, so a stranger's
+public username never stands in for a chat the owner named, and
+when it matches none the owner is told to say a username with `@`.
 
 ```quint
 pure def canRunRead(s: AgentTelegram, tool: ReadTool, chat: str, limit: int, query: str, by: Actor): bool =
@@ -95,7 +98,10 @@ pure def stepReadsChangeNothing(before: AgentTelegram, via: str, after: AgentTel
 
 In a conversation only the owner can read, a recap can read the owner's
 regular and archived Telegram chats for a half-open time range no longer
-than 26 hours. This includes messages both received and sent in that range.
+than 26 hours. Asked for no range, it reads today so far: from the start of
+the day on the phone's clock (the zone the turn names, else the agent's
+launch zone, else the host's) until now, which answers who wrote today,
+read or not. This includes messages both received and sent in that range.
 It shows up to 50 text excerpts of up to 640 characters each, never Telegram
 service codes, and changes nothing in Telegram. It sets aside up to 3,000
 characters of serialized message records so the agent sees the result without

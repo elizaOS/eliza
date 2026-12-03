@@ -195,7 +195,9 @@ nothing and asks which day, and so does any past start of an event the
 phone would save at once (`calendar_create`). Code reads only whether the
 words name a day, never which; a start comes with its end after it and its zone. The
 form opens with no repeat, guests or all-day time, which the owner sets
-there before saving. A description or location is kept only when its
+there before saving, so a person the request names ("lunch with Sam")
+stays in the title and the model asks for no guest, email or contact
+before proposing. A description or location is kept only when its
 words are among the owner's, and is otherwise left empty. A start or end
 in a new-event form is read from the owner's request as a civil date and
 wall-clock time (`YYYY-MM-DDTHH:mm`) with the phone's IANA time zone.
@@ -275,7 +277,10 @@ instants. A title not among the owner's words, read from the screen
 instead, is dropped where the owner pointed by day or time, so the phone
 finds the event by those alone. It is proposed only when the title left
 is among the owner's words, each clock time is one the owner's words do not contradict, and a new title
-is among the owner's words; a new place or notes not among them is left
+is among the owner's words; the start the event is pointed at by may
+also come from earlier in the conversation, when the only clock the
+words give is the new one ("move it to 8pm" after "cancel my 6pm
+event"); a new place or notes not among them is left
 out. Grounded as asked, it runs with no card: the phone finds the event on
 its own calendar (on the day given, else on the first day from today that
 has a match), and

@@ -695,9 +695,11 @@ answer: the conversations it found in the asked window, none, or that the
 named contact matched no one or several, each an applied read; only a read
 the phone could not run reports failed. A Messages draft never reports a send, and
 only a text or draft to a contact can report that no contact matched. A
-keypad that opened, contacts that were shown and an open contact that was
-shared are applied; a keypad that could not open, a search that matched no
-contact and a contact read with nothing open report failed. A keypad
+keypad that opened, contacts that were shown, an open contact that was
+shared and a new-contact form that opened, or that another unsaved contact
+the owner was filling in held, are applied; a keypad or new-contact form
+that could not open, a search that matched no contact and a contact read
+with nothing open report failed. A keypad
 result never says that a number was dialed or called, and a contact search
 result names no contact, number or count.
 

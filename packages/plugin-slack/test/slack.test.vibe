@@ -248,8 +248,14 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const kept = keptAccounts(host)
       assert.ok(kept.startsWith("sealed:v1:") && !kept.includes("xoxp"))
 
+      slack.refuseIn("conversations.info", "CDESIGN", "channel_not_found")
       const unread = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(unread.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 2, 1]])
+      const countReads = () => slack.calls.filter((method) => method === "conversations.info").length
+      const readsBeforeRelist = countReads()
+      const relisted = await run(agent.conversations("T1", "all", ""))
+      assert.deepEqual([countReads() - readsBeforeRelist, relisted.conversations.find((c) => c.id === "CDESIGN")?.counted], [0, false])
+      slack.refuseIn("conversations.info", "CDESIGN", undefined)
       await run(agent.markRead("T1", "CGENERAL", "1700000200.000000"))
       const afterPartialMark = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(afterPartialMark.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 1, 1]])

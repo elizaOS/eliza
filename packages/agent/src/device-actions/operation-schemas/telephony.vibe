@@ -130,7 +130,7 @@ const ContactCreate = Schema.Struct({
     displayName: Schema.optionalKey(Query), phoneNumbers: Schema.optionalKey(PhoneNumbers), emailAddresses: Schema.optionalKey(Emails)
   }),
 })
-const ContactDrafted = Schema.Struct({ kind: Schema.Literal("contact-draft"), status: Schema.Literals(["opened", "unavailable"]) })
+const ContactDrafted = Schema.Struct({ kind: Schema.Literal("contact-draft"), status: Schema.Literals(["opened", "draft-open", "unavailable"]) })
 const ContactChanges = Schema.Struct({
   displayName: Schema.optionalKey(Query), phoneNumbers: Schema.optionalKey(PhoneNumbers), emailAddresses: Schema.optionalKey(Emails)
 }).check(Schema.makeFilter((value) => Object.keys(value).length > 0))
@@ -337,7 +337,7 @@ export const telephonyOperations = {
   phone_call: outcome(PhoneCall, Called, "PhoneCall", (result, operation) =>
     operation.target.kind !== "contact" && (result.contact || result.status === "not-found") ? undefined :
     result.status === "placed" || result.status === "emergency-handoff" ? applied : failed),
-  contact_create: outcome(ContactCreate, ContactDrafted, "ContactCreate", appliedWhen("opened")),
+  contact_create: outcome(ContactCreate, ContactDrafted, "ContactCreate", (result) => result.status === "unavailable" ? failed : applied),
   contact_update: outcome(ContactUpdate, ContactWritten, (operation) => ({
     opType: "ContactUpdate", versionTwo: operation.add !== undefined || operation.remove !== undefined,
   }), contactEvidence),

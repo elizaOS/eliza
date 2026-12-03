@@ -146,6 +146,9 @@ free-time reader knows (next section), such as "1230", "14.30", "14h30",
 "ten past 4", "at twenty to five" or "at quarter of five". Written with
 am or pm, it is that half of the day only, except a time from 13:00 on
 written with its own hour ("13:10 am") and noon, midday or midnight.
+Every spelling is read with the written dates set aside first (next
+section), so the day of a date is never an hour alone: "5pm on December
+15" gives 5 PM, never 3 PM.
 
 A stated time the words give is kept, whatever else they give ("move my
 3pm to 4"). A stated time the words do not give is kept too when they

@@ -11,7 +11,7 @@ import {
   calendarDayAnswer, calendarProposalAdmitted, changeReadAdmitted, editAsked, formStartAdmitted, namedGrounded, newEventStated, ownerWordsKept, preparedEdit, recordSource, targetGrounded,
   type CalendarView, type EditPrepared, type EditRead, type ProposalReach,
 } from "../../gen/calendar__reviewedReads.effect.vibe"
-import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
+import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, clocksInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
 import { calendarContext } from "./actions.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
@@ -156,7 +156,7 @@ const forms: readonly ProposalForm[] = [
   form("next", object({ type: typed("calendar_read_next") }), "calendar_read_next",
     "calendar_read_next: next event in 30 local days via phone review; never infer from screen."),
   form("createLocal", object({ type: typed("calendar_create_local"), fields: draftSchema }), "calendar_create_local",
-    "calendar_create_local (add/create/new event): opens Calendar's new-event form, filled only with what the owner gave. Write start and end as YYYY-MM-DDTHH:mm on the phone's own calendar date and wall clock. Calendar does the conversion. Preserve an explicit date such as today even after its time passed. Send end only for a stated end clock, or durationMinutes for an elapsed length. Omit both for the default hour. Any or none may be given: propose at once with no invented details. The owner checks and saves it there. opened confirms only that the form is showing, so say it is ready to save."),
+    "calendar_create_local (add/create/new event): opens Calendar's new-event form, filled only with what the owner gave. Write start and end as YYYY-MM-DDTHH:mm on the phone's own calendar date and wall clock. Calendar does the conversion. Preserve an explicit date such as today even after its time passed. Send end only for a stated end clock, or durationMinutes for an elapsed length. Omit both for the default hour. Any or none may be given: propose at once with no invented details. A person named ('lunch with Sam') stays in the title: the form needs no guest, email or contact, so never ask for one first. The owner checks and saves it there. opened confirms only that the form is showing, so say it is ready to save."),
   form("readDay", object({
     type: typed("calendar_read_day"),
     date: daySchema("First phone-local day asked about, YYYY-MM-DD (today if no day was said; a day said without a year is its next occurrence)."),
@@ -242,10 +242,20 @@ function groundedFields<Fields extends DraftFields>(fields: Fields, turn: Device
 
 const isRefusal = (value: DraftFields | Refusal): value is Refusal => "kind" in value
 
-function clockHeld(time: string | undefined, text: string): boolean {
-  if (time === undefined) return true
+function clockOfTime(time: string): { readonly hour: number; readonly minute: number } {
   const [hour = 0, minute = 0] = time.split(":").map(Number)
-  return statedClockCheck(true, true, clockSpelledInWords({ hour, minute }, text), wordsGiveAClock(text)) === "ClockAsSent"
+  return { hour, minute }
+}
+
+function clockHeld(time: string | undefined, text: string): boolean {
+  return time === undefined || statedClockCheck(true, true, clockSpelledInWords(clockOfTime(time), text), wordsGiveAClock(text)) === "ClockAsSent"
+}
+
+function onlyTheNewClockSaid(time: string | undefined, text: string): boolean {
+  if (time === undefined) return false
+  const { hour, minute } = clockOfTime(time)
+  const said = clocksInWords(text)
+  return said.length > 0 && said.every((clock) => clock.minute === minute && clock.hour % 12 === hour % 12)
 }
 
 function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Grounding {
@@ -258,7 +268,7 @@ function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Gro
   const pointed = asked.title !== undefined || asked.date !== undefined || asked.time !== undefined
   const changes = Object.keys(change).length > 0
   const retitled = change.title === undefined || wordsInWords(change.title, text)
-  const clocks = clockHeld(asked.time, text) && clockHeld(change.time, text)
+  const clocks = (clockHeld(asked.time, text) || onlyTheNewClockSaid(change.time, text)) && clockHeld(change.time, text)
   switch (editAsked(pointed, named, changes, retitled, clocks)) {
     case "EventUnpointed": return unpointed
     case "EventUnnamed": return unnamed
@@ -587,7 +597,7 @@ export function calendarProposalFamily(runtime: IAgentRuntime): DeviceProposalFa
     forms,
     guidance: (device) => [
       has(device, draftCapability)
-        ? "Phone Calendar: every new event (any calendar) is calendar_create_local, which opens the new-event form; next-event works anywhere; named/availability work from Home or Calendar; exact event/calendar ops require phone selection. Other requests (incl. app Calendar selections) use CALENDAR."
+        ? "Phone Calendar: every new event (any calendar, whoever it is with) is calendar_create_local, never CALENDAR create_event, which opens the new-event form; next-event works anywhere; named/availability work from Home or Calendar; exact event/calendar ops require phone selection. Other requests (incl. app Calendar selections) use CALENDAR."
         : "Phone-native Calendar device reviews: next-event works anywhere; named/availability work from Home or Calendar; exact event/calendar ops require phone selection. Other requests (incl. non-phone new events or app Calendar selections) use CALENDAR.",
       ...(has(device, dayRead) ? ["What is on the owner's calendar, agenda or schedule on a day or days is calendar_read_day from any screen, never CALENDAR search_events and never a guess from the screen."] : []),
       ...(has(device, editDraftCapability) ? ["Moving, rescheduling, renaming or changing an event the owner points at by its title or its time, with nothing selected, is calendar_edit_local from any screen, never CALENDAR update_event and never calendar_named."] : []),

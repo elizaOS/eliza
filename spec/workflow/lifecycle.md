@@ -68,7 +68,7 @@ preserves active state. Typed workflows use full-spec save.
 
 > As the owner, I want a chat request that names a workflow to create,
 > rename or remove exactly the one I named, and to be asked first when my
-> words name it only in part.
+> words name it only in part or not at all.
 
 ### A workflow change runs as the planner proposed it, which is the model's reading of the owner's request
 
@@ -78,8 +78,9 @@ re-reads the owner's words to replace them, refuse them or route the
 request before the model has seen it. Whether "show my workflows" means the
 list or the Workflows view is the model's choice too. A name the planner
 passes is still held to the owner's workflows by the reference rule below,
-so a remove or rename never acts on part of a name, and a create never
-shares a name.
+so a remove or rename never acts on part of a name, and to the owner's own
+words by the rule after it, so a remove or rename never acts on a name the
+owner did not say; a create never shares a name.
 
 ```quint
 type PlannerSource = ModelProposed | PreModelOverride
@@ -147,6 +148,31 @@ pure def lawARemovedWorkflowIsOnlyReadOrRestored(op: ReferenceOp): bool =
 pure def lawOnlyARemovedWorkflowIsRestored(removed: bool): bool = referenceAnswer(RestoreReference, removed) == ActOnWorkflow iff removed
 ```
 
+### A remove or rename acts only on what the owner's own words name
+
+The planner's name or ID is the model's reading, and a model may read
+"the daily wrap-up" as a prompt called "Daily 10pm recap". So a remove or
+a rename, of a workflow, a scheduled prompt or a scheduled task, acts only
+on one the owner's own words in the turn name: every word of its name,
+once the, my, workflow(s) and automation(s) are set aside and compared as
+names are above, is a whole word of what the owner said, or the owner
+answers yes to the agent's own question about exactly that one. When what
+the planner found is not named so, nothing changes: the agent asks whether
+the owner means it, by its name, says that a yes or its name does it, and
+keeps that question for the conversation it was asked in. A yes counts
+only for that one and that change, in that conversation, within ten
+minutes of the question, and only as the owner's whole answer: a yes that
+also says no, not, don't, cancel, stop, wait or never, or that runs past
+eight words, is not one. A done change forgets the question. Every other
+operation acts as the planner read it.
+
+```quint
+pure def ownerConfirmed(strict: bool, ownerNamed: bool, answeredYes: bool): bool = not(strict) or ownerNamed or answeredYes
+pure def lawARemoveOrRenameActsOnlyOnWhatTheOwnerNamedOrConfirmed(ownerNamed: bool, answeredYes: bool): bool =
+  ownerConfirmed(true, ownerNamed, answeredYes) iff (ownerNamed or answeredYes)
+pure def lawOtherOperationsActAsThePlannerRead(ownerNamed: bool, answeredYes: bool): bool = ownerConfirmed(false, ownerNamed, answeredYes)
+```
+
 ### A workflow the owner names never shares its name
 
 A create that carries the owner's own name for it is refused with nothing
@@ -200,8 +226,9 @@ pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) 
 
 > As the owner, I want chat to answer for every row my Workflows list
 > shows, not only the workflows: to name the scheduled prompts and tasks
-> too, to tell me what runs on a day, to run, switch off or remove the one
-> I name, and to save a prompt on the schedule I said.
+> too, to tell me what runs on a day and what one did, to run, switch off,
+> switch back on, move, rename or remove the one I name, and to save a
+> prompt on the schedule I said.
 
 The Workflows list holds three kinds of row: workflows, the prompt
 triggers of `@elizaos/agent/triggers`, and the owner's scheduled tasks
@@ -229,20 +256,31 @@ A run whose name matches no workflow looks among the prompts and tasks: a
 name that is a row's name as spoken, else whole words of it. One match
 runs; several ask which; none lists every row. A prompt starts as its own
 turn without waiting for it, and the result says its reply appears in the
-conversation it posts to; a task is fired as its Run now is, and the
-result says what the scheduler answered: ran, deferred with its next
-attempt, skipped, failed, or an occurrence that was already handled or
-had changed. A busy prompt says it is already running. Only a run that
-started carries a receipt.
+conversation it posts to, where it lands with a notice that opens it; a
+task is fired as its Run now is, an extra run that leaves its schedule
+alone, and the result says what the scheduler answered: ran, skipped for a
+dismissed task, failed with why, or changed while it was started. A busy
+prompt says it is already running. Only a run that started carries a
+receipt.
 
-A remove or a switch off whose name matches no workflow looks among them
-the same way, but only a row's whole name will do, as for a workflow. A
-prompt is removed, or switched off, at the revision the list read, and the
-result says what its triggers answered: done, already gone, or changed
-since it was read; a task is neither removed nor switched off from chat,
-and the result says to dismiss or skip it in Workflows. Only a change that
-applied carries a receipt. A name that matches no row of any kind is
-answered with every row the list holds, so a remove never says the list is
+A remove, a switch off or on, a modify, a rename, a read of one row or of
+its runs whose name matches no workflow looks among them the same way, but
+for a remove or a rename only a row's whole name will do, as for a
+workflow, and only one the owner's own words name. A prompt is removed,
+switched off or on, or edited at the revision the list read, and the
+result says what its triggers answered: done, already gone, refused with
+why, or changed since it was read. A modify of a prompt moves it to the
+planner's cron on the prompt's own zone or gives it a new instruction, and
+a rename gives it the owner's new name, which no other workflow or prompt
+has; a communications recap keeps what it reads. A switch on of a prompt
+that is on says so and changes nothing. A task is neither removed,
+switched, edited nor renamed from chat: the result says so and names
+Workflows, where it is. A read of a row names its kind, its on state, its
+schedule and, for a task, when it last ran; a read of a prompt's runs lists
+when each recent run started and how it ended, and says its replies are in
+the conversation it posts to, or that it has not run yet. Only a change
+that applied carries a receipt. A name that matches no row of any kind is
+answered with every row the list holds, so a change never says the list is
 empty while a prompt or a task is in it.
 
 A create that carries a cron saves a prompt trigger named as the owner

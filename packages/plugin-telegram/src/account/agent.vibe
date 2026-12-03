@@ -1,6 +1,8 @@
 // spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
-import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type Provider, type ProviderResult } from "@elizaos/core"
+import { readTurnContext } from "@elizaos/agent-host"
+import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type Memory, type Provider, type ProviderResult } from "@elizaos/core"
+import { DateTime } from "effect"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
 import { canRunRead, dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, type Effect as AgentEffect, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
 import * as From from "../senders.auth.vibe"
@@ -187,6 +189,19 @@ function limitOf(params: Params): number {
 const utcInstant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/))
 const decodeDayRange = Schema.decodeUnknownOption(Schema.Struct({ startAt: utcInstant, endAt: utcInstant }))
 
+function askedWindow(params: Params): readonly [number, number] | undefined {
+  if (textOf(params, "startAt") === "" && textOf(params, "endAt") === "") return undefined
+  const window = Option.getOrUndefined(decodeDayRange(params))
+  return window === undefined ? [-1, -1] : [utcTime(window.startAt), utcTime(window.endAt)]
+}
+
+function startOfLocalDay(message: Memory, now: number, launchZone: string | undefined): number {
+  const { observation, voiceUi } = readTurnContext(message)
+  const local = [voiceUi?.uiTimeZone, observation?.timeZone, launchZone, Intl.DateTimeFormat().resolvedOptions().timeZone]
+    .flatMap((timeZone) => timeZone === undefined || timeZone === "" ? [] : Option.toArray(DateTime.makeZoned(now, { timeZone })))[0]
+  return local === undefined ? now - (now % 86_400_000) : DateTime.toEpochMillis(DateTime.startOf(local, "day"))
+}
+
 function utcTime(value: string): number {
   const time = Date.parse(value)
   if (!Number.isFinite(time)) return -1
@@ -249,13 +264,15 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
     }
     return known === undefined ? { kind: "none" } : { kind: "found", chat: known }
   }
-  const asked = name.replace(/^@/, "").toLowerCase()
-  const page = try account.chats({ filter: "all", folderId: 0, query: name.replace(/^@/, ""), cursor: "", limit: 20 })
-  const exact = page.chats.filter((chat) => chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked)
+  const query = name.replace(/^@/, "")
+  const asked = query.toLowerCase()
+  const pages = try Effect.forEach(["all", "archived"] as const, (filter) => account.chats({ filter, folderId: 0, query, cursor: "", limit: 20 }))
+  const chats = pages.flatMap((page) => page.chats)
+  const exact = chats.filter((chat) => chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked)
   if (exact.length === 1) return { kind: "found", chat: exact[0] }
   if (exact.length > 1) return { kind: "several", titles: exact.map((chat) => chat.title) }
-  if (page.chats.length === 1) return { kind: "found", chat: page.chats[0] }
-  if (page.chats.length > 1) return { kind: "several", titles: page.chats.slice(0, 5).map((chat) => chat.title) }
+  if (chats.length === 1) return { kind: "found", chat: chats[0] }
+  if (chats.length > 1) return { kind: "several", titles: chats.slice(0, 5).map((chat) => chat.title) }
   if (!addressed.test(name)) return { kind: "none" }
   const person = try account.resolve(name)
   return person === undefined ? { kind: "none" } : { kind: "found", chat: { chat: person.chat, title: [person.person.firstName, person.person.lastName].filter(Boolean).join(" "), canPost: true } }
@@ -285,7 +302,7 @@ effect function findOrRefuse(account: TelegramAccount, name: string): ({ readonl
 const boundsText = `Say how many to read, from 1 to ${maxReadLimit}.`
 const reviewedInTelegram = "The review is in the owner's Telegram view: where a view can be shown, show Telegram now, so the owner sees it."
 
-export function telegramActions(account: TelegramAccount, agent: TelegramAgent): readonly Action[] {
+export function telegramActions(account: TelegramAccount, agent: TelegramAgent, launchZone?: string): readonly Action[] {
   const common = {
     roleGate: { minRole: "OWNER" as const },
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
@@ -299,7 +316,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
   const listChats: Action = {
     ...common,
     name: telegramListChatsActionName,
-    description: "List the owner's Telegram chats, newest first, each with its unread and mention counts and when and by whom its newest message was sent: who wrote today, and what is unread; read-only. Filter: all, unread, personal, groups, channels or archived.",
+    description: "List the owner's Telegram chats, newest first, each with its unread and mention counts and when and by whom its newest message was sent, and what is unread; read-only. For who wrote today, use TELEGRAM_READ_DAY, which also finds senders the owner already answered or read. Filter: all, unread, personal, groups, channels or archived.",
     similes: ["LIST_TELEGRAM_CHATS", "TELEGRAM_UNREAD"],
     parameters: [
       { name: "limit", required: true, schema: { type: "number" }, description: `Max chats (1-${maxReadLimit}).` },
@@ -324,10 +341,10 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
   const readMessages: Action = {
     ...common,
     name: telegramReadMessagesActionName,
-    description: "Read the newest messages of one of the owner's Telegram chats, named by its title, @username or peer key; read-only.",
+    description: "Read the newest messages of one of the owner's Telegram chats, named by its title, @username or peer key, both those the owner sent and those they received, to summarize a conversation; read-only.",
     similes: ["READ_TELEGRAM", "TELEGRAM_HISTORY"],
     parameters: [
-      { name: "chat", required: true, schema: { type: "string" }, description: "Chat title, @username (a one-word Telegram handle the owner names, such as janedoe42, is given as @janedoe42) or peer key such as user:42." },
+      { name: "chat", required: true, schema: { type: "string" }, description: "Chat title, @username (only when the owner wrote the @; a name or handle said without @ is passed exactly as said, never with @ added) or peer key such as user:42." },
       { name: "limit", required: true, schema: { type: "number" }, description: `Max messages (1-${maxReadLimit}).` },
     ],
     handler: async (_runtime, _message, _state, options) => runPromise(effect {
@@ -357,7 +374,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
     parameters: [
       { name: "query", required: true, schema: { type: "string" }, description: "Words to search for." },
       { name: "limit", required: true, schema: { type: "number" }, description: `Max messages (1-${maxReadLimit}).` },
-      { name: "chat", required: false, schema: { type: "string" }, description: "Only this chat: title, @username (a one-word Telegram handle the owner names, such as janedoe42, is given as @janedoe42) or peer key." },
+      { name: "chat", required: false, schema: { type: "string" }, description: "Only this chat: title, @username (only when the owner wrote the @; a name or handle said without @ is passed exactly as said, never with @ added) or peer key." },
     ],
     handler: async (_runtime, _message, _state, options) => runPromise(effect {
       const closed = try signedOut()
@@ -383,19 +400,18 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
   const readDay: Action = {
     ...common,
     name: telegramReadDayActionName,
-    description: "Read the owner's Telegram history for a daily recap, including sent and received text excerpts in regular and archived chats. Use the requested local day's UTC start and exclusive end, through the scheduled run when given. Use the returned coverage: say when the read is partial or unavailable. Never marks messages as read.",
+    description: "Read the owner's Telegram history for a day, including sent and received text excerpts in regular and archived chats, read or unread: who messaged the owner today, or a daily recap. Leave out startAt and endAt for today so far on the phone's clock; otherwise give the requested local day's UTC start and exclusive end, through the scheduled run when given. Incoming messages are those with out false, and from names their sender. Use the returned coverage: say when the read is partial or unavailable. Never marks messages as read.",
     tags: ["capability:read"],
     parameters: [
-      { name: "startAt", required: true, schema: { type: "string" }, description: "Start inclusive, an exact UTC ISO timestamp such as 2026-12-02T05:00:00Z." },
-      { name: "endAt", required: true, schema: { type: "string" }, description: "End exclusive, an exact UTC ISO timestamp at or before now. The interval is at most 26 hours." },
+      { name: "startAt", required: false, schema: { type: "string" }, description: "Start inclusive, an exact UTC ISO timestamp such as 2026-12-02T05:00:00Z; leave out for today." },
+      { name: "endAt", required: false, schema: { type: "string" }, description: "End exclusive, an exact UTC ISO timestamp at or before now. The interval is at most 26 hours; leave out for today." },
     ],
-    handler: async (_runtime, _message, _state, options) => runPromise(effect {
+    handler: async (_runtime, message, _state, options) => runPromise(effect {
       const closed = try signedOut()
       if (closed !== undefined) return closed
-      const window = Option.getOrUndefined(decodeDayRange(paramsOf(options)))
-      const first = window === undefined ? -1 : utcTime(window.startAt)
-      const until = window === undefined ? -1 : utcTime(window.endAt)
-      if (!(try agent.readDay(first, until, try Clock.currentTimeMillis))) return refused("Give the Telegram recap a valid start and end in UTC, up to 26 hours and ending by now.", "day-bounds")
+      const now = try Clock.currentTimeMillis
+      const [first, until] = askedWindow(paramsOf(options)) ?? [startOfLocalDay(message, now, launchZone), now]
+      if (!(try agent.readDay(first, until, now))) return refused("Give the Telegram recap a valid start and end in UTC, up to 26 hours and ending by now.", "day-bounds")
       const found = account.dayHistory({ first, until }) catch (failure) => ({ failed: failure.code })
       if (found === undefined) return unavailable("UNREACHABLE")
       if ("failed" in found) return unavailable(found.failed)
@@ -408,8 +424,8 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
     description: "Propose a Telegram message to a chat or person; the owner reviews the destination and exact text on the phone and it is sent only on approval. Never sends by itself.",
     similes: ["SEND_TELEGRAM", "TELEGRAM_MESSAGE", "MESSAGE_ON_TELEGRAM"],
     parameters: [
-      { name: "to", required: true, schema: { type: "string" }, description: "Chat title, @username (a one-word Telegram handle the owner names, such as janedoe42, is given as @janedoe42), phone number or peer key." },
-      { name: "text", required: true, schema: { type: "string" }, description: "The exact message, written as the owner." },
+      { name: "to", required: true, schema: { type: "string" }, description: "Chat title, @username (only when the owner wrote the @; a name or handle said without @ is passed exactly as said, never with @ added), phone number or peer key." },
+      { name: "text", required: true, schema: { type: "string" }, description: "The exact message, written as the owner. Telegram has no subject line: a message the owner only titles is sent as that title." },
     ],
     handler: async (_runtime, _message, _state, options) => runPromise(effect {
       const closed = try signedOut()
