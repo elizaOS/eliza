@@ -900,8 +900,8 @@ under `src/`.
   `dev` when that is not the studio, and explores the first
   `http://localhost` or `127.0.0.1` address it prints within 300 s. A page
   with neither script fails.
-- **In Chromium.** Playwright's Chromium (`pnpm exec playwright install
-  chromium`), or the browser `CHROME` names. Bombadil runs on Linux x64 and
+- **In Chromium.** Playwright's Chromium (`pnpm exec vibestack doctor
+  --install` installs it), or the browser `CHROME` names. Bombadil runs on Linux x64 and
   arm64 and on Apple silicon; elsewhere the stage prints a `-` line and CI
   explores the page.
 - **For a fixed time, from no seed.** The fixed profile's seconds, Chrome's

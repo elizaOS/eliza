@@ -224,7 +224,10 @@ instead. `useMachine` never shows a runtime's state before that runtime has
 one: a component handed a runtime nothing readied reads `undefined` until its
 machine gives a state. Readied, nothing under a loading gate unmounts and `can`
 answers from the new state at once, so the app keeps what its components hold
-and focus stays where it was. Send what the page was opened with once, from
+and focus stays where it was. The machine's own state is the new layer's: it
+carries over only as far as that layer keeps it, as `stored` does in the
+browser's storage, and a layer that keeps nothing starts again from `initial`
+on each save. Send what the page was opened with once, from
 the entry on its first runtime, never from an effect that a new runtime runs
 again. A module that failed to evaluate reaches the callback as `undefined`:
 keep the page, since Vite has said why; one that loaded without the layer

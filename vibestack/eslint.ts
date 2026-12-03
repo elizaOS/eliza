@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { dirname, join, matchesGlob, posix, resolve, sep } from "node:path"
 import { designSystem } from "./design/eslint.ts"
 import { parseTokens } from "./design/tokens.ts"
-import { TOOL_IGNORE_DIRS } from "./skill-links.ts"
+import { IN_REPO_WORKTREES, TOOL_IGNORE_DIRS } from "./skill-links.ts"
 
 interface SourcePos {
   readonly line: number
@@ -1194,6 +1194,7 @@ const DEFAULT_IGNORES = [
   "**/storybook-static/",
   "**/test/fixtures/",
   ".claude/",
+  `${IN_REPO_WORKTREES.muse}/`,
   ".lemmascript/",
   "_apalache-out/",
 ]

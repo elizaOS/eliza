@@ -173,8 +173,8 @@ const coreUnused = { ...unused, ignoreRestSiblings: true }
 const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"].map((rule) => [`@typescript-eslint/${rule}`, "off"]))
 
 export default withWorkspaceBarrels(defineConfig(
-  // Generated or disposable, .claude/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
-  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
+  // Generated or disposable, .claude/worktrees, .muse/worktrees and .worktrees hold other checkouts of this repository, and os ships the Android, AOSP, browser and Go trees it copies as files.
+  globalIgnores(["**/gen/", "!vibestack/gen/", "**/.vibe/", "**/dist/", "**/.cache/", "**/.spec-cache/", "**/.alchemy/", "**/.wrangler/", "**/generated/", "**/storybook-static/", "**/test/fixtures/", "packages/os/{android,aosp,browser,ios,native}/", "packages/os/.cli-test-*/", "packages/plugin-native-safari-extension/extension/", "vibestack/examples/", "vibestack/fixtures/", ".claude/", ".muse/worktrees/", ".worktrees/", ".lemmascript/", ".studio/", ".turbo/", "_apalache-out/"]),
   { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,

@@ -34,9 +34,9 @@ agents keep running here. pnpm, npx and pnpx in an enabled repository run on
 its box; files the command writes come back; ports are forwarded to localhost.
 
   setup                     install the client and the pnpm/npx/pnpx/vsr shims in ~/.local/bin
-  add boat [--max-type T] [--idle-minutes N]
+  add boat [--max-type T] [--idle-minutes N] [--name N]
                             use boat.dev sandboxes (installs the CLI and logs in if needed)
-  add ssh <host> [--name N] [--user U] [--port P] [--identity FILE]
+  add ssh <host> [--name N] [--user U] [--port P] [--identity FILE] [--provider NAME]
                             add an always-on box you reach over SSH (Hetzner, exe.dev, any VM)
   enable [--provider NAME] [--box NAME] [--config FILE]
                             run this repository's commands remotely (all its worktrees);
@@ -171,23 +171,11 @@ const AGENT_BLOCK_END = "<!-- <<< vibestack remote <<< -->";
 export const AGENT_GUIDANCE = `${AGENT_BLOCK_START}
 ## Remote boxes (vibestack-remote)
 
-In a repository where \`vibestack-remote status\` says \`remote    enabled\`, \`pnpm\`, \`npx\`, \`pnpx\` and \`vsr\`
-run installs, builds, tests, Quint and Dafny on a remote box, because this machine cannot take them.
-
-- Never set \`VIBESTACK_REMOTE=off\`, take \`~/.local/bin\` off PATH, \`unset -f pnpm\`, or call pnpm or a
-  \`node_modules/.bin\` tool by its path to build, test, check or prove here, and never write such a
-  workaround into a prompt, brief or note for other agents. Prepend to PATH; never replace it.
-- \`[remote]\` lines are the runner's. Exit 75 after \`[remote] detached\` or \`reconnecting\` means the run
-  goes on: run the same command again (or \`vsr attach\`) until it returns the command's own exit code.
-  Exit 75 after \`no box available\` or another error means it did not run: wait a minute, retry once,
-  then report it with its \`[remote]\` lines (\`vibestack-remote doctor\` says what is wrong).
-- \`[remote] setup step … failed\`, \`setup/provision/start failed\`, \`out of memory\` and \`timed out\` name
-  the command or limit to fix in the repository's remote config; report them rather than run here.
-  A box still starting or restoring its disk is slow once, not broken.
-- \`vsr status\`, \`vsr runs\`, \`vsr attach\`, \`vsr cancel\`, \`vsr pull\`; \`vsr <command>\` runs any other
-  command on the box. A dev server prints \`[remote] http://localhost:PORT\`: open that URL.
-- What needs this machine (a device, an emulator, a deploy) is marked \`local\` in that config and
-  runs here by itself.
+Where \`vibestack-remote status\` says \`enabled\`, \`pnpm\`/\`npx\`/\`pnpx\`/\`vsr\` run builds, tests and proofs on a box; this machine cannot take them.
+- Never set \`VIBESTACK_REMOTE=off\`, drop \`~/.local/bin\` from PATH or call pnpm by path for them, nor tell other agents to.
+- Exit 75 after \`[remote] detached\`: rerun the same command until it returns its own code. After \`no box available\`: retry once, then report.
+- \`[remote] … failed\`, \`out of memory\`, \`timed out\` name the config to fix: report them. A slow first run is a box starting.
+- \`vsr status|runs|attach|cancel|pull\`; dev servers print \`[remote] http://localhost:PORT\`.
 ${AGENT_BLOCK_END}`;
 
 export const withAgentBlock = (text: string): string => withBlock(text, AGENT_BLOCK_START, AGENT_BLOCK_END, AGENT_GUIDANCE);

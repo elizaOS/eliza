@@ -10,6 +10,7 @@ import { trusted } from "vibelang-runtime";
 import { isExcludedSpecPath, loadConfig } from "../../config.ts";
 import type { Result } from "../../pipeline.ts";
 import { escapeRegex } from "../../run.ts";
+import { vibestackCommand } from "../../skill-links.ts";
 import { isStd, parseSpec, readSpecs, specFiles, specName } from "../../parse.ts";
 import { citationLookup, ledgerFile, pending, pendingContracts, pendingKey, pendingSpecs, type Lock, type Pending, type ReviewSpec } from "../../review.ts";
 import { appScript as scriptOfApp, citations, codeDirs, filesUnder, packageCode, packageScripts, projectRoot, servedAt, short, writeWhole, type Citation } from "../../util.ts";
@@ -276,7 +277,7 @@ export { servedAt };
 export const studioRoot = trusted(function studioRoot(cwd: string, directory: string): string {
   const root = projectRoot(directory, cwd);
   const dir = specDirOf(root);
-  if (!fs.statSync(path.join(root, dir), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${root}: no ${dir}/ directory; run \`spec init\` in the project first`);
+  if (!fs.statSync(path.join(root, dir), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${root}: no ${dir}/ directory; run \`${vibestackCommand("init")}\` in the project first`);
   return root;
 }, [Error]);
 

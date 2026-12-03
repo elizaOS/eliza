@@ -113,7 +113,7 @@ Give up and report after five rounds on the same failure.
 | `explore` … **no start or dev script that serves it** | The package has an `index.html` that nothing serves. Add a `start` or `dev` script, not the studio, that serves it and prints its `http://localhost` address. |
 | `explore` … **printed no http://localhost address** | The script ended, or said nothing within 300 s; its last lines are printed. Make it serve the page and print where. |
 | `explore` … **took no action** | Chrome took the whole budget to start, or the page never settled between actions. Run again on a less busy machine; if it persists, find what keeps the page busy. |
-| `explore` … **found no Chromium**, **could not explore the page**, **the browser stalled**, **bombadil used more than**, **bombadil ran for more than** | Bombadil or its browser could not run. For no Chromium, `pnpm exec playwright install chromium`, or set `CHROME`. Otherwise read the printed output. Tell the user; do not work around it. |
+| `explore` … **found no Chromium**, **could not explore the page**, **the browser stalled**, **bombadil used more than**, **bombadil ran for more than** | Bombadil or its browser could not run. For no Chromium, `pnpm exec vibestack doctor --install`, or set `CHROME`. Otherwise read the printed output. Tell the user; do not work around it. |
 | `-` `explore` … **Bombadil runs on** | Not a failure: Bombadil has no executable for this platform, and CI explores the page. |
 | "another check or accept is running" | Wait for that process and run again. If it no longer exists, delete the lock file the message names. |
 

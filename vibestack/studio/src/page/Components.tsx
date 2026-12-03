@@ -10,7 +10,7 @@ import { initial, type Event } from "../../gen/components.ts";
 import type { RuleMeta, RuleRole, SimResult, SpecModelGraph } from "../graph.ts";
 import type { Component, ComponentIndex, Prop, Story } from "../../../stories/emit.ts";
 import {
-  S, graphOf, isDarkTheme, openComponent, openStateFocus, reveal, select, useStudio,
+  S, clip, graphOf, isDarkTheme, openComponent, openStateFocus, reveal, select, useStudio,
 } from "./studio.ts";
 import {
   breadcrumbOf, buildHierarchy, buildStageArgs, descendantsOf, dispatchPreviewAction, getCatalog, isLayoutComponent,
@@ -51,7 +51,7 @@ const isArg = (v: unknown): v is Arg => typeof v === "string" || typeof v === "n
 function formatStateValue(value: unknown): string {
   if (value === null || value === undefined) return String(value);
   if (typeof value === "boolean" || typeof value === "number") return String(value);
-  if (typeof value === "string") return value.length > 24 ? `${value.slice(0, 24)}…` : value;
+  if (typeof value === "string") return clip(value, 25);
   if (Array.isArray(value)) return `${value.length} item${value.length === 1 ? "" : "s"}`;
   return "{…}";
 }

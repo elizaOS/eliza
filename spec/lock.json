@@ -519,7 +519,7 @@
         "f96a394ff5b9"
       ],
       "Story: Read what one model call sent and what it cost / A model-call log row records the request parts its prompt omits and only the token counts the provider reported": [
-        "e94480bc910b",
+        "be67b71f93a5",
         "23f4eeae9b75"
       ],
       "## Story: Get a whole answer from a busy provider": [
@@ -2544,23 +2544,23 @@
       ],
       "Story: Load only the plugins my product lists / A load list names only plugins the bundle carries or the agent's own modules": [
         "7b9fc67ced80",
-        "83dc72355411",
+        "c4cb16f73fa3",
         "b6ed4443d17f"
       ],
       "Story: Load only the plugins my product lists / Storage, the cloud link and the privacy service are reserved and cannot be listed": [
         "d8eafb1f7c64",
         "ea44a3ef70a2",
-        "1d95959502b2"
+        "8473ea5e053f"
       ],
       "Story: Load only the plugins my product lists / Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last": [
         "5fc1c0431f58",
         "3286f3c5a56c",
-        "f0cca24afeed"
+        "c79c7aad9d6e"
       ],
       "Story: Load only the plugins my product lists / A refused plan loads nothing more": [
         "e3b0c44298fc",
         "b9da8809418b",
-        "f0cca24afeed"
+        "c79c7aad9d6e"
       ],
       "## Story: Register my product's own actions and routes": [
         "595ee5fc790b"
@@ -2568,17 +2568,17 @@
       "Story: Register my product's own actions and routes / The product plugin must be in the bundle": [
         "e3b0c44298fc",
         "5bc3a79c4e64",
-        "f0cca24afeed"
+        "c79c7aad9d6e"
       ],
       "Story: Register my product's own actions and routes / A product route never claims a route prefix an agent module owns": [
         "dbf2dcf09259",
         "7633f0f32c0e",
-        "e4ea95241ee4"
+        "29ee5cbbb756"
       ],
       "Story: Register my product's own actions and routes / The agent is ready only when every allowed action is registered": [
         "22f9d97ab5bf",
         "26cc9749b504",
-        "e4ea95241ee4"
+        "29ee5cbbb756"
       ],
       "## Story: Run my workflows only in the pinned worker": [
         "a0be171ed9e4"
@@ -2586,40 +2586,40 @@
       "Story: Run my workflows only in the pinned worker / The worker is installed only after its executable digest matches the launch": [
         "4a5eceeb4203",
         "50873445f847",
-        "d54afc55fd96"
+        "95eeff381b1b"
       ],
       "Story: Run my workflows only in the pinned worker / The worker never receives the credential, the launch token or the storage key": [
         "17f2c3cc7e1c",
-        "f7ff2d2c3ace",
-        "f0cca24afeed"
+        "76a88d2aca4f",
+        "c79c7aad9d6e"
       ],
       "Story: Run my workflows only in the pinned worker / Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service": [
         "a772ea4f3a2e",
         "351e7cb23341",
-        "e4ea95241ee4"
+        "29ee5cbbb756"
       ],
       "## Story: Swap a listed plugin's code while the agent runs": [
         "25a7d9b5bacd"
       ],
       "Story: Swap a listed plugin's code while the agent runs / Only a loaded plugin that is not reserved is swapped, one at a time, while the agent is ready": [
         "a35994a20167",
-        "d8a833e9d167",
-        "f0cca24afeed"
+        "c70ca0fbf7dd",
+        "c79c7aad9d6e"
       ],
       "Story: Swap a listed plugin's code while the agent runs / A swap that claims another owner's route or action, or leaves the allowlist stale, restores the plugin it replaced": [
-        "5208e4b794dc",
-        "38da94b77441",
-        "ee1ea297944a"
+        "c8c13ac6f847",
+        "aeedbc691918",
+        "b4aa74b78547"
       ],
       "Story: Swap a listed plugin's code while the agent runs / Between swaps a ready agent serves its whole allowlist": [
         "e3b0c44298fc",
         "07d0e73909c5",
-        "ba9198f18b04"
+        "8b2a90e19ba1"
       ],
       "Story: Swap a listed plugin's code while the agent runs / A change the host reaches restarts the agent; any other swaps exactly the plugins that reach it": [
         "44ed54646fb8",
         "e67f8cf1551d",
-        "67d5fc58bdae"
+        "ab9d16e00414"
       ]
     },
     "spec/core/occurrenceWindow.md": {
@@ -3262,8 +3262,12 @@
         "044a4744e11c"
       ],
       "Story: Have my words recognised on this device while I speak / A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open": [
-        "e7466e66c278",
+        "bc216add9deb",
         "42e9acff3fdf"
+      ],
+      "Story: Have my words recognised on this device while I speak / A live session recognises the newest three seconds of its open segment on request, at most every 250 ms, without ending it": [
+        "185fe450ead7",
+        "3a93c7210eaf"
       ]
     },
     "spec/agent/voice/session.md": {
@@ -3307,7 +3311,7 @@
         "9485fffca51a"
       ],
       "Story: Send only what I meant / Filler, sound annotations and the assistant's own echo are never a turn": [
-        "c9b00fb6ace7",
+        "a5dfd241734d",
         "0f57a9901ad3",
         "04e6c010f330"
       ],
@@ -7020,42 +7024,42 @@
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / Setup holds the owner it runs for, what the account read last said of Google, the grant it started from, the control revision it wrote and the one it reviewed, the writes it planned and made, and how it ended": [
         "5884e4be9ed6",
-        "168beb8d716d"
+        "9707918bbbb5"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / Setup starts only from a write grant, for the owner signed in; a read-only grant goes on to consent for more access, and a missing one sends nothing": [
         "4f4ca13abe8a",
         "02f0a2485e51",
-        "8c9566aae8c7"
+        "11bf8ec3a892"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / The account area's read says what Google allows now; a grant that no longer writes stops a setup under way": [
         "e3b0c44298fc",
         "95bb64819910",
-        "8c9566aae8c7"
+        "11bf8ec3a892"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / Setup waits while Calendar reads or writes, and makes at most three control reviews, two writes and one link read": [
         "2a29dd2f974b",
         "02b6508b8c94",
-        "2f58d3b2b552"
+        "53b9314de8c3"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / Each control review is checked against the revision this setup wrote, and its destination against the owner's writable calendars": [
         "c7b31f73a55d",
         "72c4c0b6cf04",
-        "8c9566aae8c7"
+        "11bf8ec3a892"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / A write is sent only while the owner and the reviewed revision still hold, and its answer starts another review": [
         "2ba37d270ad4",
         "43c5a449cde6",
-        "8c9566aae8c7"
+        "11bf8ec3a892"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / Synced needs a clean read back of the linked events; held or many conflicts are named": [
         "e3b0c44298fc",
         "12a77ba2ae55",
-        "2f58d3b2b552"
+        "53b9314de8c3"
       ],
       "Story: Link a Google calendar I can write to, and be told it is synced only when it is / The owner can cancel setup, and an answer still out then links nothing": [
         "e3b0c44298fc",
         "e9e80a63aa59",
-        "8c9566aae8c7"
+        "11bf8ec3a892"
       ],
       "## Story: See whether my agent's Calendar reaches Google": [
         "644187a26323"
@@ -7063,12 +7067,12 @@
       "Story: See whether my agent's Calendar reaches Google / The row says Connected, Finish setup, Not connected or Couldn't check from the account read alone": [
         "8e740f513b9a",
         "90b4ffa62e8e",
-        "2f58d3b2b552"
+        "53b9314de8c3"
       ],
       "Story: See whether my agent's Calendar reaches Google / A result shows only for the owner it ran for; another owner signing in ends setup and refuses its late answers": [
         "e3b0c44298fc",
         "1204b4540b3d",
-        "b200c2218691"
+        "a8c0e2bcf5d0"
       ],
       "Story: See whether my agent's Calendar reaches Google / Cloud overload is unavailable and retryable, never a changed account": [
         "e3b0c44298fc",
@@ -7080,17 +7084,17 @@
       "Story: Disconnect Google from Calendar without leaving sync running / A linked, unpaused destination is paused first at the revision just reviewed; the revoke never waits on it": [
         "cbc8c23c70e9",
         "c3818f01d4d1",
-        "2f58d3b2b552"
+        "53b9314de8c3"
       ],
       "Story: Disconnect Google from Calendar without leaving sync running / A pause is confirmed only when the control answered paused at a revision past the one reviewed": [
         "e3b0c44298fc",
         "fb637908a07a",
-        "2f58d3b2b552"
+        "53b9314de8c3"
       ],
       "Story: Disconnect Google from Calendar without leaving sync running / While setup is running it has no ending or pause yet, its counters never go negative, and its reviewed revision starts at none": [
         "e3b0c44298fc",
         "5759e08b2a64",
-        "2f58d3b2b552"
+        "53b9314de8c3"
       ]
     },
     "spec/calendar/screen/reminderReopen.md": {
@@ -7955,8 +7959,8 @@
         "4fc963c87d17"
       ],
       "Story: Redeem a membership code once / A code is 16 Crockford base32 characters, read without case, spaces or hyphens, with I and L read as 1 and O as 0": [
-        "7aace3271cd8",
-        "4e11ccc8424b",
+        "fe4869bc9f89",
+        "553b8541b381",
         "035e6b2771d0"
       ],
       "Story: Redeem a membership code once / A minted code names a family, a paid plan, a term of whole days or life, a redemption limit and an optional expiry": [
@@ -9958,12 +9962,12 @@
       "Story: See each saved change reach my running agent / The log keeps the newest 50 reports": [
         "f11cdd4e401a",
         "015eb875c10e",
-        "f0cca24afeed"
+        "c79c7aad9d6e"
       ],
       "Story: See each saved change reach my running agent / Restarting leads to Serving or Down": [
-        "8c101c107415",
-        "d55526e54a38",
-        "46f725463421"
+        "dbfdf8029e91",
+        "62cb84bf8cc5",
+        "9628d459ea2c"
       ],
       "Story: See each saved change reach my running agent / The dev agent never loads a plugin that writes files": [
         "4a12f08fad04",
@@ -17183,6 +17187,10 @@
         "0f799218230e",
         "434d9562b88b"
       ],
+      "Story: Talk to my agent on the device without the renderer hearing my audio / Over a playing reply, sustained voice asks the owner's agent for the words heard so far, and only those words are reported": [
+        "feef0eb1ab59",
+        "a1517430e89e"
+      ],
       "Story: Talk to my agent on the device without the renderer hearing my audio / An availability probe keeps at most one idle detector, which the next capture takes": [
         "704f1e96a414",
         "7234cabef555"
@@ -20038,7 +20046,7 @@
     },
     "spec/os/agentService/config.md": {
       "@document": [
-        "f7bb9e42b3ce"
+        "33b78202e1f8"
       ],
       "## Story: Start my agent with my character, policy and model": [
         "60dc48ec04f1"
@@ -23479,35 +23487,35 @@
       "Story: Read the update channel / A version name is shown only when it has 1 to 64 characters, and notes only when they have at most 500": [
         "b39eb3bb34fc",
         "6284b006e5a6",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "## Story: Keep the offer that fits this phone": [
         "c6cde5fbd8cd"
       ],
       "Story: Keep the offer that fits this phone / The launcher holds what the phone reports, the owner's activity, the check, the saved offer and whether an install is under way": [
         "82c335b4f260",
-        "bbb766ee8f58",
+        "4567b60454c3",
         "092e6df8e067"
       ],
       "Story: Keep the offer that fits this phone / An offer applies only while its version is above the installed one": [
         "e3b0c44298fc",
         "bdb4e20fae8d",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Keep the offer that fits this phone / The installed version never goes down, the signing root never changes, and a phone past its first 30 seconds is never starting again": [
         "1d72d99bae65",
         "f109a35ac02a",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Keep the offer that fits this phone / The saved offer is always the launcher signed by this phone's root": [
         "e3b0c44298fc",
         "c29428e67fb7",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Keep the offer that fits this phone / An offer can apply": [
         "e3b0c44298fc",
         "b4de61f6d9f8",
-        "312d20415826"
+        "3866321e5c8d"
       ],
       "## Story: Start again where the launcher left off": [
         "84fa5ff5587f"
@@ -23515,12 +23523,12 @@
       "Story: Start again where the launcher left off / A restart keeps the installed version, the signing root, the saved offer, the last check, the failed checks and the deferrals, and forgets the permission, the owner's activity, a check or install under way, and the note": [
         "c805e68b8da5",
         "84e06bae7bfd",
-        "8e4700ac94ae"
+        "d00e2e25eec5"
       ],
       "Story: Start again where the launcher left off / An offer kept across a restart can wait for a check": [
         "e3b0c44298fc",
         "947fcd0b1425",
-        "312d20415826"
+        "3866321e5c8d"
       ],
       "## Story: Check for updates": [
         "7f73b649ea4e"
@@ -23528,67 +23536,67 @@
       "Story: Check for updates / The launcher knows whether it is on screen and what the owner is doing": [
         "e3b0c44298fc",
         "8dd92f6f132b",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Check for updates / A check is due fifteen minutes after one that was answered, a minute after one that failed, and at once before the first or when the clock went back": [
         "eeaf7e1a04ae",
-        "37773e643789",
-        "2240de4090aa"
+        "6b9f57970f4e",
+        "ddcb7f0cca61"
       ],
       "Story: Check for updates / An answered check is not repeated within fifteen minutes": [
         "e3b0c44298fc",
         "14abd385c180",
-        "e841b0ff8648"
+        "8270b4fe8427"
       ],
       "Story: Check for updates / A failed check is tried again after one minute, not before": [
         "e3b0c44298fc",
         "8da4f9dbd33f",
-        "e841b0ff8648"
+        "8270b4fe8427"
       ],
       "Story: Check for updates / Checks that keep failing are tried again after a minute, then two, four and eight, and then every fifteen": [
         "e3b0c44298fc",
         "68eecc54ecb0",
-        "e841b0ff8648"
+        "8270b4fe8427"
       ],
       "Story: Check for updates / A check can fail twice in a row": [
         "e3b0c44298fc",
         "659fba1bceb1",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Check for updates / The launcher checks on its own only while on screen, when a check is due, and never during another check or an install": [
         "e3b0c44298fc",
         "08328e41e069",
-        "f488ae5706ba"
+        "389435fe30d2"
       ],
       "Story: Check for updates / Check for updates checks at once, unless a check or an install is under way": [
         "e3b0c44298fc",
         "92e886fb89ae",
-        "2177c3fc84de"
+        "9aca4b3cdada"
       ],
       "Story: Check for updates / Only one check is ever under way, and never during an install": [
         "e3b0c44298fc",
         "633971b539bd",
-        "2177c3fc84de"
+        "9aca4b3cdada"
       ],
       "Story: Check for updates / Only the answer to the newest check is taken: a complete manifest replaces the offer, a withdrawn one removes it, and anything else keeps it": [
         "720cb69837cc",
         "8626c168d07e",
-        "78a61a8f4de1"
+        "f0bcf822d903"
       ],
       "Story: Check for updates / A check that fails never replaces the saved offer": [
         "ccba1f27c2c8",
         "dee413b12c8d",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Check for updates / A failed check can leave the saved offer in place": [
         "e3b0c44298fc",
         "44cb45b5f675",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Check for updates / Settings can say that no compatible update was offered, or that the check failed": [
         "e3b0c44298fc",
         "53fb2971057b",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "## Story: Install an update": [
         "a87890c4750d"
@@ -23596,67 +23604,67 @@
       "Story: Install an update / The owner is idle only on Home with nothing open, not typing, no voice, no dialog and the connection not busy, and the phone is quiet only with the launcher in front, no call and normal audio": [
         "bd8494a0b1a2",
         "ff3e98385a68",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Install an update / A signed-out phone resting on its untouched sign-in card is idle; a card touched in any way is an open screen": [
         "485d578a334b",
         "9eecd76f8165",
-        "7d1d56530770"
+        "e5b7d819206b"
       ],
       "Story: Install an update / Any one activity keeps an automatic update from starting": [
         "e3b0c44298fc",
         "1087a0fd41a8",
-        "7d1d56530770"
+        "e5b7d819206b"
       ],
       "Story: Install an update / Install update installs the offer that applies, unless Android's install permission is missing or the launcher is busy": [
         "e3b0c44298fc",
         "d0c2d8e2a473",
-        "d5f2a4d615f8"
+        "f78930cfd891"
       ],
       "Story: Install an update / An automatic update starts only on screen, with the owner idle, the phone quiet, Android's permission, and an offer from a check that succeeded": [
         "90e9b12a86e5",
         "407d9ab3c188",
-        "206fe36dd073"
+        "30e764339d91"
       ],
       "Story: Install an update / An install is only ever of the offer that applies, never while a check or another install is under way": [
         "e3b0c44298fc",
         "db242a3a18c1",
-        "d5f2a4d615f8"
+        "f78930cfd891"
       ],
       "Story: Install an update / An automatic install starts only while the owner is idle, the phone quiet and Android allows it": [
         "e3b0c44298fc",
         "66882fba6b05",
-        "b2aa79d1f10b"
+        "3cc390b89cd0"
       ],
       "Story: Install an update / When the install ends, is put off, or finds its offer changed or withdrawn, the launcher is free again": [
         "5a2d0d4f5793",
         "9615da373cef",
-        "a5a17f69c48c"
+        "ec945866a129"
       ],
       "Story: Install an update / An install Android took is not started again automatically before a new check": [
         "e3b0c44298fc",
         "13a6f604786e",
-        "f83c2a8dcd0a"
+        "2f436b67e89c"
       ],
       "Story: Install an update / After Install update, Settings says whether Android took the update, the offer is gone, Android's permission is missing, or it could not start": [
         "e3b0c44298fc",
         "a2e94306911e",
-        "2c7e43fd02db"
+        "19eab42240b7"
       ],
       "Story: Install an update / An install Android refused for its permission offers Allow automatic updates at once": [
         "e3b0c44298fc",
         "a3d8eb327d32",
-        "d0734bdf4c65"
+        "8c1d9ab2e60c"
       ],
       "Story: Install an update / An automatic update Android put off is tried again after a minute, then two, four and eight, and then every fifteen": [
         "103384f3672c",
         "d13cffd8a834",
-        "723a8f70e204"
+        "61dd9bd39e06"
       ],
       "Story: Install an update / An automatic update can wait to be tried again": [
         "e3b0c44298fc",
         "4880f06f3aa6",
-        "78c79b30198d"
+        "d5759ba113d3"
       ],
       "Story: Install an update / A background update commits only on Android 12 or newer after startup, while the phone is unlocked, asleep, quiet and silently updatable": [
         "81b65377a7a4",
@@ -23665,22 +23673,22 @@
       "Story: Install an update / Background updates skip a release after three install failures, while a manual install still tries it": [
         "acb7a6460898",
         "0b8675d24223",
-        "51925d964aa3"
+        "86092a9c8a4d"
       ],
       "Story: Install an update / Every check and every install ends, so Settings never waits on one for ever": [
         "ffe0187f12be",
         "fffc0d2c9b6b",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Install an update / An automatic install can start": [
         "e3b0c44298fc",
         "f2866fcf0327",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Install an update / Install update can be under way": [
         "e3b0c44298fc",
         "821997846bd3",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "## Story: Allow automatic updates": [
         "06b46d2e4b19"
@@ -23688,22 +23696,22 @@
       "Story: Allow automatic updates / Android's install permission is unsupported, required, starting or supported": [
         "bf79ac0d0d68",
         "b2ef1eadd10d",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Allow automatic updates / Allow automatic updates is offered only while the permission is required, and opens Android's setting": [
         "e3b0c44298fc",
         "a7db3c956b54",
-        "2177c3fc84de"
+        "9aca4b3cdada"
       ],
       "Story: Allow automatic updates / Android's setting is opened only when the permission is required": [
         "e3b0c44298fc",
         "ebe83d869d39",
-        "2177c3fc84de"
+        "9aca4b3cdada"
       ],
       "Story: Allow automatic updates / Allow automatic updates can be offered beside an update": [
         "e3b0c44298fc",
         "63af0a7c7b46",
-        "312d20415826"
+        "3866321e5c8d"
       ],
       "## Story: Settings rows": [
         "7ae0254806f8"
@@ -23711,22 +23719,22 @@
       "Story: Settings rows / Settings shows Install update with the offered version while an offer applies, and says when it is downloading": [
         "7e846f4de5b5",
         "06ee8738bfdf",
-        "312d20415826"
+        "3866321e5c8d"
       ],
       "Story: Settings rows / Check for updates says when it is checking": [
         "e3b0c44298fc",
         "9f96af39578b",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Settings rows / After a check from Settings, the status row says what it found": [
         "9b456a4ae0f4",
         "b99ab57eb7aa",
-        "d0b608345edf"
+        "f3df4162c915"
       ],
       "Story: Settings rows / What the simulator tries": [
         "e3b0c44298fc",
         "7f3077a16e41",
-        "3be1cf75d2d0"
+        "271766b2b2ec"
       ]
     },
     "spec/os/launcherUpdate/page.md": {
@@ -25303,63 +25311,63 @@
         "be4cf2f19d71"
       ],
       "Story: Sign in to my Telegram user account / Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble": [
-        "6b3e9f5b429f",
-        "c4bfe022cb54"
+        "44e9f7fc2ae2",
+        "f246042767b6"
       ],
       "Story: Sign in to my Telegram user account / Every step but a signed-in account is shown as a sensitive screen": [
         "e3b0c44298fc",
         "549c9ea96547",
-        "a837a0e60477"
+        "726f2e69ea92"
       ],
       "Story: Sign in to my Telegram user account / Opening sign-in moves to phone entry; a phone number is sent under the next ticket once Telegram's flood wait has passed, and a delivered code may be sent again after Telegram's resend delay": [
         "e3b0c44298fc",
         "71a641747f04",
-        "a837a0e60477"
+        "726f2e69ea92"
       ],
       "Story: Sign in to my Telegram user account / A code is checked as a secret and may sign in a user account, ask for the two-factor password, expire or meet a flood wait; a bot account is refused": [
         "4d7010f0ed23",
         "9179b23054c9",
-        "a837a0e60477"
+        "726f2e69ea92"
       ],
       "Story: Sign in to my Telegram user account / The two-factor cloud password is checked as a secret and signs in only a user account": [
         "e3b0c44298fc",
         "f3d94a9c20e7",
-        "1db725989cde"
+        "208225260881"
       ],
       "Story: Sign in to my Telegram user account / A QR code signs in a user account from another signed-in Telegram app, is checked every two seconds until it expires, and is renewed at its expiry": [
         "0b8be05a60f2",
         "219ff4c01290",
-        "1db725989cde"
+        "208225260881"
       ],
       "Story: Sign in to my Telegram user account / A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop": [
         "67b2bea7ba59",
         "86bdfa926aee",
-        "a837a0e60477"
+        "726f2e69ea92"
       ],
       "Story: Sign in to my Telegram user account / A restart of the agent restores only a stored session that Telegram confirms is a user account's; a revoked or bot session is wiped, and an unreachable Telegram keeps it for a later try": [
         "e3b0c44298fc",
         "b98e8048964c",
-        "1db725989cde"
+        "208225260881"
       ],
       "Story: Sign in to my Telegram user account / Only a user account is ever signed in, under a positive credential revision, and work in flight matches its stage": [
         "e3b0c44298fc",
         "39db60ba9483",
-        "c041fd1e031c"
+        "973ee1a31c70"
       ],
       "Story: Sign in to my Telegram user account / A Telegram photo is returned only while the credential under which it was requested still holds": [
         "26577e1d7676",
         "206c5f137a74",
-        "a837a0e60477"
+        "726f2e69ea92"
       ],
       "Story: Sign in to my Telegram user account / Every sign-in request ends": [
         "e3b0c44298fc",
         "d55e0affac92",
-        "a837a0e60477"
+        "726f2e69ea92"
       ],
       "Story: Sign in to my Telegram user account / The owner can sign in by code, by two-factor password or by QR, meet a flood wait, be revoked, sign out and be restored": [
         "e3b0c44298fc",
         "2a856511843c",
-        "a837a0e60477"
+        "726f2e69ea92"
       ]
     },
     "spec/telegram/outside.md": {

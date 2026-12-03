@@ -269,12 +269,6 @@ module node {
             response.end()
           })
         })
-        devServer.httpServer?.once("close", () => {
-          closing = true
-          child?.kill("SIGTERM")
-          void consoleState.dispose()
-          rmSync(directory, { recursive: true, force: true })
-        })
         void Promise.all(plugins.map(async (name) => {
           const resolved = await devServer.environments.agent.pluginContainer.resolveId(name, options.launch)
           if (resolved === null) throw new Error(`${name} does not resolve from ${options.launch}`)
@@ -283,6 +277,17 @@ module node {
           modules = resolved
           spawnAgent()
         })
+      },
+      async closeServer() {
+        closing = true
+        const running = child
+        if (running !== undefined) {
+          const exited = new Promise((done) => running.once("exit", done))
+          running.kill("SIGTERM")
+          await exited
+        }
+        await consoleState.dispose()
+        rmSync(directory, { recursive: true, force: true })
       },
       hotUpdate(update) {
         if (this.environment.name !== "agent") return

@@ -143,12 +143,17 @@ describe("job key", () => {
 });
 
 describe("default provision", () => {
-  it("installs Dafny for vibestack projects, Chromium where Playwright is locked and Quint's evaluator where Quint is", () => {
+  it("runs doctor --install for vibestack and the projects on it, and otherwise Chromium where the root declares Playwright and Quint's evaluator where Quint is locked", () => {
+    const tools = "  playwright:\n  '@informalsystems/quint':\n";
     expect(defaultProvision(project("plain", { "package.json": "{}" }))).toEqual([]);
-    expect(defaultProvision(project("tools", { "vibestack/spec.ts": "", "pnpm-lock.yaml": "  '@playwright/test':\n  '@informalsystems/quint':\n" })))
-      .toEqual(["node vibestack/spec.ts doctor --install-dafny", "pnpm exec playwright install --with-deps chromium", expect.stringContaining("quint_evaluator-$(uname -m)-unknown-linux-gnu")]);
-    expect(defaultProvision(project("app", { "package.json": JSON.stringify({ devDependencies: { vibestack: "^1.0.0" } }) })))
-      .toEqual(["pnpm exec vibestack doctor --install-dafny"]);
+    expect(defaultProvision(project("checkout", { "vibestack/spec.ts": "", "package.json": JSON.stringify({ devDependencies: { playwright: "1.65.0" } }), "pnpm-lock.yaml": tools })))
+      .toEqual(["node vibestack/spec.ts doctor --install"]);
+    expect(defaultProvision(project("template", { "package.json": JSON.stringify({ devDependencies: { vibestack: "^1.0.0", "@vitest/browser-playwright": "5.1.0" } }), "pnpm-lock.yaml": tools, "packages/ui/package.json": JSON.stringify({ devDependencies: { playwright: "1.65.0" } }) })))
+      .toEqual(["pnpm exec vibestack doctor --install"]);
+    expect(defaultProvision(project("nested", { "package.json": "{}", "pnpm-lock.yaml": tools })))
+      .toEqual([expect.stringContaining("quint_evaluator-$(uname -m)-unknown-linux-gnu")]);
+    expect(defaultProvision(project("browser", { "package.json": JSON.stringify({ devDependencies: { "@playwright/test": "1.65.0" } }), "pnpm-lock.yaml": "  '@playwright/test':\n" })))
+      .toEqual(["pnpm exec playwright install --with-deps chromium"]);
   });
 });
 
