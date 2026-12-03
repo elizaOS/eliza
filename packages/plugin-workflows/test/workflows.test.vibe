@@ -689,25 +689,57 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const newerRoom = chatRoom(newerConversation, 2)
   const started: { id: string; conversation: string }[] = []
   const prompts: SavedTrigger[] = []
+  const activationCases = ["committed", "untouched", "refused", "erased", "retargeted", "unread"] as const
+  let nextActivation: typeof activationCases[number] | undefined
+  let loseReadBack = false
+  let nextPrompt = 0
+  const activationWrites: { readonly id: string; readonly revision: number }[] = []
   const save = (draft: TriggerDraft) => {
     const trigger: SavedTrigger = {
-      id: `prompt-${prompts.length + 1}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone,
+      id: `prompt-${++nextPrompt}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone,
       timing: draft.timing, enabled: false, revision: 1, deliveryConversationId: draft.deliveryConversationId ?? newerConversation,
     }
     prompts.push(trigger)
     return trigger
   }
-  const switchOn = (id: string) => {
+  const switchTo = (id: string, enabled: boolean) => {
     const at = prompts.findIndex((prompt) => prompt.id === id)
-    prompts[at] = { ...prompts[at], enabled: true, revision: 2 }
+    prompts[at] = { ...prompts[at], enabled, revision: prompts[at].revision + 1 }
     return prompts[at]
   }
   const schedulers: Readonly<Record<string, unknown>> = {
     [scheduledTasksServiceType]: tasks,
     [promptTriggersServiceType]: {
-      list: () => Promise.resolve([...prompts]),
+      list: () => {
+        if (!loseReadBack) return Promise.resolve([...prompts])
+        loseReadBack = false
+        return Promise.reject(new Error("Prompt list unavailable"))
+      },
       create: (draft: TriggerDraft) => Promise.resolve({ kind: "saved", trigger: save(draft) }),
-      setEnabled: (id: string) => Promise.resolve({ kind: "saved", trigger: switchOn(id) }),
+      setEnabled: (id: string, enabled: boolean, expected: { readonly revision: number }) => {
+        if (!enabled) return Promise.resolve({ kind: "saved", trigger: switchTo(id, false) })
+        activationWrites.push({ id, revision: expected.revision })
+        const outcome = nextActivation
+        nextActivation = undefined
+        switch (outcome) {
+          case undefined: return Promise.resolve({ kind: "saved", trigger: switchTo(id, true) })
+          case "refused": return Promise.resolve({ kind: "refused", reason: "ActiveLimit" })
+          case "committed": switchTo(id, true); break
+          case "unread": switchTo(id, true); loseReadBack = true; break
+          case "untouched": break
+          case "erased": {
+            const index = prompts.findIndex((prompt) => prompt.id === id)
+            prompts[index] = { ...prompts[index], id: "unrelated-trigger", deliveryConversationId: newerConversation, enabled: true }
+            break
+          }
+          case "retargeted": {
+            const index = prompts.findIndex((prompt) => prompt.id === id)
+            prompts[index] = { ...switchTo(id, true), deliveryConversationId: newerConversation }
+            break
+          }
+        }
+        return Promise.reject(new Error("Activation response lost"))
+      },
       runNow: (id: string) => {
         const found = prompts.find((prompt) => prompt.id === id)
         if (found === undefined) return Promise.resolve("gone")
@@ -762,6 +794,33 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     after: [{ name: "Daily summary", times: ["10:00 PM"] }, { name: "Morning check-in", times: ["8:00 AM"] }],
     startedPrompt: [true, [{ id: "prompt-1", conversation: requestingConversation }]],
   }))
+  const answers: ActionResult[] = []
+  const previousWrites = activationWrites.length
+  for (const outcome of activationCases) {
+    nextActivation = outcome
+    answers.push(try act({ action: "create", name: `Activation ${outcome}`, instruction: "Summarize today", cron: "0 22 * * *" }))
+  }
+  const outcomeOf = (answer: ActionResult) => {
+    const data = answer.data as { readonly automation?: { readonly on: boolean }; readonly code?: string; readonly retryable?: boolean }
+    return [answer.success, data.automation?.on, data.code, data.retryable, answer.effectReceipts?.map((receipt) => receipt.resource.version)]
+  }
+  try check(() => {
+    assert.deepStrictEqual(answers.map(outcomeOf), [
+      [true, true, undefined, undefined, ["2"]],
+      [true, false, undefined, undefined, ["1"]],
+      [true, false, undefined, undefined, ["1"]],
+      [false, undefined, "AUTOMATION_NOT_FOUND", false, undefined],
+      [false, undefined, "AUTOMATION_ACTIVATION_UNKNOWN", false, undefined],
+      [false, undefined, "AUTOMATION_ACTIVATION_UNKNOWN", false, undefined],
+    ])
+    assert.include(answers[0].text, "It is on.")
+    assert.include(answers[1].text, "It was saved and is off.")
+    assert.include(answers[2].text, "the limit of 100 active prompts is reached")
+    assert.include(answers[3].userFacingText, "is no longer in Workflows")
+    assert.include(answers[4].userFacingText, "changed while it was being switched on")
+    assert.include(answers[5].userFacingText, "couldn’t verify whether")
+    assert.deepStrictEqual(activationWrites.slice(previousWrites), activationCases.map((_, index) => ({ id: `prompt-${index + 2}`, revision: 1 })))
+  })
 }, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
