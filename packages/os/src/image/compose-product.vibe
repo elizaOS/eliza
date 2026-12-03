@@ -637,14 +637,69 @@ effect function readBootAnimation(input: BootAnimationInput) {
   return read
 }
 
-effect function consumerMakefiles(output: string, d: ProductDescriptor) {
-  const files = try FileSystem.FileSystem
+const INHERIT_PRODUCT = /\$\(\s*call\s+inherit-product(?:-if-exists)?\s*,([^)\n]+)/g
+const MAKEFILE_DIR = "$(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))"
+const DIR_INCLUDE = new RegExp(`${MAKEFILE_DIR.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/([^\\s)]+)`, "g")
+const INCLUDE = /^[ \t]*(?:-include|sinclude|include)[ \t]+([^\n]+)$/gm
+
+function normalizedPath(path: string): string | undefined {
+  const parts: string[] = []
+  for (const segment of path.split("/")) {
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") {
+      if (parts.length === 0) return undefined
+      parts.pop()
+    } else parts.push(segment)
+  }
+  return parts.join("/")
+}
+
+function makefileTargets(text: string, directory: string): string[] {
+  const live = text.replace(/#[^\n]*/g, "")
+  const targets: string[] = []
+  for (const found of live.matchAll(INHERIT_PRODUCT)) {
+    const target = normalizedPath((found[1] ?? "").trim())
+    if (target !== undefined && target !== "") targets.push(target)
+  }
+  for (const found of live.matchAll(INCLUDE)) {
+    const line = found[1] ?? ""
+    for (const dirInclude of line.matchAll(DIR_INCLUDE)) {
+      const target = normalizedPath(`${directory}/${dirInclude[1] ?? ""}`)
+      if (target !== undefined && target !== "") targets.push(target)
+    }
+    for (const token of line.replace(DIR_INCLUDE, " ").trim().split(/\s+/)) {
+      if (token === "" || token.startsWith("/") || token.includes("$")) continue
+      const relative = normalizedPath(`${directory}/${token}`)
+      const absolute = normalizedPath(token)
+      if (relative !== undefined && relative !== "") targets.push(relative)
+      if (absolute !== undefined && absolute !== "") targets.push(absolute)
+    }
+  }
+  return targets
+}
+
+effect function consumerMakefiles(output: string, d: ProductDescriptor, product: string) {
   const path = try Path.Path
+  const prefix = `vendor/${d.vendorDirectory}/`
+  const seed = `${prefix}${d.productName}.mk`
   const ours = new Set(ALL_OUTPUTS.map((name) => outputName(d, name)))
+  const owned = (place: string): boolean => place.startsWith(prefix) && ours.has(place.slice(prefix.length).split("/")[0] ?? "")
   const makefiles: string[] = []
-  for (const name of (try mapError(files.readDirectory(output), (cause) => new ProductInputUnreadable({ place: output, message: cause.message }))).sort()) {
-    if (!name.endsWith(".mk") || ours.has(name)) continue
-    makefiles.push(textOf(try readBytes(path.join(output, name))))
+  const seen = new Set<string>([seed])
+  const pending: { place: string; directory: string; text: string }[] = [{ place: seed, directory: prefix.slice(0, -1), text: product }]
+  for (let index = 0; index < pending.length; index++) {
+    const current = pending[index]
+    if (current === undefined) break
+    if (current.place !== seed) makefiles.push(current.text)
+    for (const target of makefileTargets(current.text, current.directory)) {
+      if (seen.has(target) || !target.startsWith(prefix) || owned(target)) continue
+      seen.add(target)
+      const relative = target.slice(prefix.length)
+      if (relative === "") continue
+      const bytes = readBytes(path.join(output, ...relative.split("/"))) catch (): Uint8Array | undefined => undefined
+      if (bytes === undefined) continue
+      pending.push({ place: target, directory: target.slice(0, target.lastIndexOf("/")), text: textOf(bytes) })
+    }
   }
   if (makefiles.length === 0) throw new ProductInputUnreadable({ place: output, message: "No staged launcher makefile; stage the launcher into this overlay first" })
   return makefiles
@@ -694,7 +749,7 @@ export effect function composeProduct(request: ComposeRequest) {
   if (request.purpose === "Production" && staged.call.stagingMode !== "StageProduction")
     throw new ProductRefused({ product: d.productName, problems: ["LauncherDiffers"], message: `${d.productName} needs a production launcher staging record` })
   const launcher = staged.call.descriptor
-  const consumer = try consumerMakefiles(request.output, d)
+  const consumer = try consumerMakefiles(request.output, d, productMakefile(d, { bootAnimation: false, clock: false, features: request.contribution !== undefined }))
   const boot = try readBootAnimation(request.bootAnimation ?? { kind: "stock" })
   const updater = d.systemUpdater ? try readSourceTree(path.join(aosp, "system-updater")) : []
   const firstRun = d.firstRun ? try readSourceTree(path.join(aosp, "first-run")) : []

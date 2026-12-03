@@ -258,11 +258,19 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Production", descriptor: try at("unpinned", CUTTLEFISH) }), ["CuttlefishHostUnpinned"])
     const pinned = { ...CUTTLEFISH, hostPackages: [{ name: "cuttlefish-base", version: "1.0", sha256: sha256("base") }], platformCertificateSha256: "UNSET" }
     assert.deepStrictEqual([...(try problemsOf({ ...base, purpose: "Production", descriptor: try at("certificate", pinned) }))].sort(), ["CuttlefishHostUnpinned", "PlaceholderInProduction"])
+    const productMk = path.join(staged.output, "product.mk")
+    const inherit = effect (name: string) => {
+      const text = try files.readFileString(productMk)
+      const kept = text.split("\n").filter((line) => !line.includes("inherit-product, vendor/acme/")).join("\n")
+      try writeTree(staged.output, { "product.mk": `${kept}$(call inherit-product, vendor/acme/${name})\n` })
+    }
     try writeTree(staged.output, { "permissive.mk": "BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive\nPRODUCT_PACKAGES += DeskClock\nPRODUCT_PACKAGES += DeskClock\n" })
+    try inherit("permissive.mk")
     assert.deepStrictEqual([...(try problemsOf({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }))].sort(), ["BuildSettingsChanged", "ClockNamedTwice"])
-    try files.remove(path.join(staged.output, "permissive.mk"))
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += DeskClock Camera2\nPRODUCT_PACKAGES += DeskClock\n" })
+    try inherit("clock.mk")
     assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }), ["ClockNamedTwice"])
+    try files.remove(path.join(staged.output, "permissive.mk"))
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2\nPRODUCT_PACKAGES += DeskClock\n" })
     assert.deepStrictEqual(try problemsOf({ ...base, purpose: "Development", descriptor: try at("development", CUTTLEFISH) }), ["ClockNamedTwice"])
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    DeskClock \\\n    Camera2 # DeskClock is already listed above\n" })
@@ -280,6 +288,18 @@ it.effect.skipIf(skipped !== null)(`Compose a Cuttlefish development product on 
     assert.include(makefile, "PRODUCT_DEVICE := vsoc_x86_64_only\n")
     assert.include(makefile, "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n")
     assert.notInclude(makefile, "DeskClock")
+    assert.include(tree["product.mk"] ?? "", "$(call inherit-product, vendor/acme/clock.mk)")
+
+    const detached = try stagedOverlay("image-product-detached")
+    if (detached === undefined) return
+    const detachedAt = (name: string, value: unknown) => writeJson(path.join(detached.work, `${name}.json`), value)
+    try writeTree(detached.output, { "clock.mk": "PRODUCT_PACKAGES += DeskClock Camera2\nPRODUCT_PACKAGES += DeskClock\n" })
+    const detachedProductMk = path.join(detached.output, "product.mk")
+    const detachedText = try files.readFileString(detachedProductMk)
+    try writeTree(detached.output, { "product.mk": `${detachedText}# $(call inherit-product, vendor/acme/clock.mk)\n` })
+    try composeProduct({ output: detached.output, source: detached.sources.cuttlefish, purpose: "Development", provisioning: PROVISIONING, descriptor: try detachedAt("detached", CUTTLEFISH) })
+    const detachedMakefile = (try readTree(detached.output))["acme_cf_x86_64_phone.mk"] ?? ""
+    assert.strictEqual(detachedMakefile.split("DeskClock").length - 1, 1)
 
     const system = try stagedOverlay("image-product-system", "system")
     if (system === undefined) return
