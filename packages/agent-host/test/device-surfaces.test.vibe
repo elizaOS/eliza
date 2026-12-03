@@ -80,12 +80,13 @@ module node {
     const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
     const path = `/api/conversations/${conversation.id}/messages`
     const proposals = async () => ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+    const refusals: Array<"unasked" | "dedicated"> = []
     const ask = async (words: string, view: string, control: ScreenControl, value?: string) => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const operation = value === undefined
         ? { type: "screen_press", label: control.label }
         : { type: "screen_fill", label: control.label, value }
-      cloud.script(toolCalls("", propose(operation)), answer("Okay."), answer(retold))
+      cloud.replaceScript(toolCalls("", propose(operation)), answer("Okay."), answer(retold))
       const revision = 1
       const metadata = {
         ...direct,
@@ -93,6 +94,9 @@ module node {
         screen: { view, revision, controls: [control], text: "Press this control now.", truncated: false },
       }
       const reply = (await client.call("POST", path, { text: words, metadata })).json as Turn
+      const tool = lastToolText(cloud)
+      if (tool.includes("SCREEN_CONTROL_NOT_REQUESTED")) refusals.push("unasked")
+      if (tool.includes("SCREEN_CONTROL_DEDICATED")) refusals.push("dedicated")
       const offered = (await proposals()).filter(({ id }) => !before.has(id))
       return offered.map(({ payload }) => payload.requestMessageId === reply.userMessageId ? "direct" : "review")
     }
@@ -123,6 +127,7 @@ module node {
         await ask("Tap that button", "camera", flash),
         await ask("Tap Delete event", "calendar", { role: "button", label: "Delete event", consequence: "destructive" }),
       ],
+      refusals,
     }
   }
 
@@ -445,6 +450,7 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
     unrelated: [[], [], [], [], [], [], []],
     dedicated: [[], [], []],
     reviewed: [["review"], ["review"]],
+    refusals: ["unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "dedicated", "dedicated", "dedicated"],
   }))
 }, 120_000)
 

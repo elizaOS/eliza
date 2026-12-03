@@ -54,6 +54,7 @@ export interface CloudFake {
   acceptKey(key: string): void;
   nextCompletion(): Promise<CloudCall>;
   script(...replies: CloudReply[]): void;
+  replaceScript(...replies: CloudReply[]): void;
   route(method: string, path: string, reply: RouteReply): void;
   close(): Promise<void>;
 }
@@ -331,6 +332,9 @@ export async function startCloudFake(options: { deviceKey: string; ownKey?: stri
     },
     script: (...replies) => {
       queue.push(...replies);
+    },
+    replaceScript: (...replies) => {
+      queue.splice(0, queue.length, ...replies);
     },
     close: async () => {
       tls.setDefaultCACertificates(tls.getCACertificates("default").filter((trusted) => trusted.trim() !== cert.trim()));
