@@ -621,10 +621,15 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
             if (offered !== undefined && offered.state.qrExpiresAt > now) {
               try Ref.set(lobby, { qrUrl: answer.url })
               try Effect.forkIn(qrScope)(effect {
-                try sleep(Duration.millis(qrCheckAt(offered.state) - now))
+                const due = qrCheckAt(offered.state)
+                let checkedAt = try Clock.currentTimeMillis
+                while (checkedAt < due) {
+                  try sleep(Duration.millis(due - checkedAt))
+                  checkedAt = try Clock.currentTimeMillis
+                }
                 const current = try account.get()
                 if (current.ticket !== offered.state.ticket) return
-                const checked = account.send({ type: "checkQr", now: try Clock.currentTimeMillis }) catch () => undefined
+                const checked = account.send({ type: "checkQr", now: checkedAt }) catch () => undefined
                 if (checked !== undefined) try carry(checked)
               })
             } else if (offered !== undefined) try Ref.set(lobby, {})
