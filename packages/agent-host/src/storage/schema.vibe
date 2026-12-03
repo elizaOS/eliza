@@ -93,4 +93,6 @@ export const migrations: readonly Migration[] = [
     id uuid PRIMARY KEY,
     expires_at bigint NOT NULL CHECK (expires_at > 0)
   );` },
+  { kind: "Additive", sql: `ALTER TABLE device_enrollment ADD COLUMN incarnation uuid;
+  UPDATE device_enrollment SET incarnation = gen_random_uuid() WHERE state->'enrollment'->>'tag' = 'Enrolled';` },
 ]
