@@ -84,6 +84,7 @@ module node {
       credential: frame.credential === undefined ? { tag: "NoCredential" } : { tag: "Keyed", version: frame.credential.version, value: String(frame.credential.value), units: Redacted.value(frame.credential.value).length },
       storageKey: frame.storageKey === undefined ? { tag: "NoStorageKey" } : { tag: "StorageKey", key: String(frame.storageKey) },
       nativeWalletKey: frame.nativeWalletKey === undefined ? { tag: "NoNativeWalletKey" } : { tag: "NativeWalletKey", key: String(frame.nativeWalletKey) },
+      nativeMessagesReviewKey: frame.nativeMessagesReviewKey === undefined ? { tag: "NoNativeMessagesReviewKey" } : { tag: "NativeMessagesReviewKey", key: String(frame.nativeMessagesReviewKey) },
     }
   }
 

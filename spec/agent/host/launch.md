@@ -203,11 +203,11 @@ pure val docValues = {
     { ...good, environment: List({ key: "NODE_OPTIONS", keyKind: ReservedKey, singleLine: true }) })
 }
 pure val fValues = Set(
-  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: StorageKey({ key: "s" }), nativeWalletKey: NativeWalletKey({ key: "w" }) },
-  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 2048 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey },
-  { version: 1, token: "t", epoch: 2, credential: NoCredential, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey },
-  { version: 2, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey },
-  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 0, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey })
+  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: StorageKey({ key: "s" }), nativeWalletKey: NativeWalletKey({ key: "w" }), nativeMessagesReviewKey: NativeMessagesReviewKey({ key: "m" }) },
+  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 2048 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey },
+  { version: 1, token: "t", epoch: 2, credential: NoCredential, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey },
+  { version: 2, token: "t", epoch: 1, credential: Keyed({ version: 1, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey },
+  { version: 1, token: "t", epoch: 1, credential: Keyed({ version: 0, value: "k", units: 64 }), storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey })
 pure def lawRefusedDocumentIsAConfigErrorWhateverTheFrame(doc: LaunchDocument, f: LaunchFrame): bool =
   not(documentAdmitted(doc)) implies launchVerdict(doc, f) == LaunchRefused({ cause: Config })
 pure def lawKeylessCloudOrOwnKeyLaunchIsACredentialError(doc: LaunchDocument, f: LaunchFrame): bool =
@@ -255,12 +255,14 @@ pure def lawOnlyAnExternalNameOnAPhoneWithoutResolverUsesTheListedResolvers(host
 ### The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key
 
 The host writes one JSON line on stdin and closes it:
-`{version: 1, token, epoch, credential?: {version, value}, storageKey?, nativeWalletKey?}`.
+`{version: 1, token, epoch, credential?: {version, value}, storageKey?, nativeWalletKey?, nativeMessagesReviewKey?}`.
 The credential is the cloud device key for a cloud launch and the owner's
 provider key for an own-key launch; the storage key seals the task store.
-The wire schema accepts the optional native wallet key only as the canonical
-base64url encoding of 32 bytes. The model receives either that opaque key
-for native approvals on this launch or `NoNativeWalletKey`.
+The wire schema accepts each optional native approval key only as the
+canonical base64url encoding of 32 bytes. The host keeps the wallet and
+scheduled Messages review keys separate. An absent key supplies no native
+approval authority for its operation. The Messages key can verify a review
+for this launch and does not itself grant a read.
 The frame is admitted only at version 1 with a positive epoch and, when a
 credential is given, a positive credential version; the schema refuses an
 empty token or storage key, and a credential that is not 8 to 16,384
@@ -279,10 +281,12 @@ type SecretLaunchToken = str
 type SecretCredential = str
 type SecretStorageKey = str
 type SecretNativeWalletKey = str
+type SecretNativeMessagesReviewKey = str
 type FrameCredential = Keyed({ version: int, value: SecretCredential, units: int }) | NoCredential
 type FrameStorageKey = StorageKey({ key: SecretStorageKey }) | NoStorageKey
 type FrameNativeWalletKey = NativeWalletKey({ key: SecretNativeWalletKey }) | NoNativeWalletKey
-type LaunchFrame = { version: int, token: SecretLaunchToken, epoch: int, credential: FrameCredential, storageKey: FrameStorageKey, nativeWalletKey: FrameNativeWalletKey }
+type FrameNativeMessagesReviewKey = NativeMessagesReviewKey({ key: SecretNativeMessagesReviewKey }) | NoNativeMessagesReviewKey
+type LaunchFrame = { version: int, token: SecretLaunchToken, epoch: int, credential: FrameCredential, storageKey: FrameStorageKey, nativeWalletKey: FrameNativeWalletKey, nativeMessagesReviewKey: FrameNativeMessagesReviewKey }
 pure def hasCredential(c: FrameCredential): bool = match c { | Keyed(_) => true | NoCredential => false }
 pure def credentialVersion(f: LaunchFrame): int = {
   val credential = f.credential
@@ -296,14 +300,14 @@ pure def frameAdmitted(f: LaunchFrame): bool = f.version == 1 and f.epoch >= 1 a
 A health answer echoes the epoch, so a host can tell a stale child of an
 earlier launch from the current one, and a credential push must name a
 higher version than the one held. Nothing else of the frame leaves the
-process. The secret types keep the token and all three keys out of public
+process. The secret types keep the token and the keys out of public
 values.
 
 ```quint
 type FrameView = { epoch: int, credentialVersion: int }
 pure def frameView(f: LaunchFrame): FrameView = { epoch: f.epoch, credentialVersion: credentialVersion(f) }
 pure def lawFrameViewIsTheSameForAnyTokenAndKey(f: LaunchFrame, token: SecretLaunchToken): bool =
-  frameView({ ...f, token: token, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey }) == frameView(f)
+  frameView({ ...f, token: token, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey, nativeMessagesReviewKey: NoNativeMessagesReviewKey }) == frameView(f)
 pure def lawFrameViewDependsOnlyOnThePublicVersions(first: LaunchFrame, second: LaunchFrame): bool =
   (first.epoch == second.epoch and credentialVersion(first) == credentialVersion(second)) implies frameView(first) == frameView(second)
 pure val firstValues = fValues

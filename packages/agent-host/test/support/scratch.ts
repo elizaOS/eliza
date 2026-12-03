@@ -93,6 +93,7 @@ export interface FrameOptions {
   readonly epoch?: number;
   readonly credential?: { readonly version: number; readonly value: string };
   readonly storageKey?: string;
+  readonly nativeMessagesReviewKey?: string;
 }
 
 export interface LaunchFrame {
@@ -101,6 +102,7 @@ export interface LaunchFrame {
   readonly epoch: number;
   readonly credential?: { readonly version: number; readonly value: string };
   readonly storageKey?: string;
+  readonly nativeMessagesReviewKey?: string;
 }
 
 /** @throws {never} */
@@ -111,5 +113,6 @@ export function launchFrame(options: FrameOptions = {}): LaunchFrame {
     epoch: options.epoch ?? 1,
     ...(options.credential === undefined ? {} : { credential: options.credential }),
     ...(options.storageKey === undefined ? {} : { storageKey: options.storageKey }),
+    ...(options.nativeMessagesReviewKey === undefined ? {} : { nativeMessagesReviewKey: options.nativeMessagesReviewKey }),
   };
 }
