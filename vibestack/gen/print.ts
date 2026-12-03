@@ -108,37 +108,52 @@ const negative = (e: Json): Json | undefined => (e.kind === "app" && e.opcode ==
 
 /** Puts a binding back as it was before an inner scope shadowed it. */
 const restore = <V>(m: Map<string, V>, k: string, v: V | undefined) => (v === undefined ? m.delete(k) : m.set(k, v));
+const intern = <T>(list: T[], index: Map<string, number>, key: string, value: T): number => {
+  let i = index.get(key);
+  if (i === undefined) { i = list.push(value) - 1; index.set(key, i); }
+  return i;
+};
+const flatOp = (e: Json, op: string): Json[] => (e.kind === "app" && e.opcode === op ? e.args.flatMap((x: Json) => flatOp(x, op)) : [e]);
+const tagOf = (variant: string) => JSON.stringify(variant.split("::").pop());
+const holdsLiteral = (e: Json): boolean =>
+  e.kind === "app" && (e.opcode === "List" || e.opcode === "append" || (e.opcode === "concat" && (holdsLiteral(e.args[0]) || holdsLiteral(e.args[1]))));
+const formatJoined = ([first, ...rest]: (string | string[])[]): string => {
+  const args: (string | string[])[] = [];
+  for (const p of rest) {
+    const prev = args.at(-1);
+    if (Array.isArray(p) && Array.isArray(prev)) prev.push(...p);
+    else args.push(Array.isArray(p) ? [...p] : p);
+  }
+  return `${first as string}.concat(${args.map((p) => (Array.isArray(p) ? `[${p.join(", ")}]` : p)).join(", ")})`;
+};
 
 export function printer({ types, inferred, importedConstantType, ref, helper, bind, variants, definitions, simulatorOnly, proof }: Scope) {
   const { resolve, tagged, isScalar, setElem, keyOf, storedKey, holdsSet, named, ownerOf, typeName, tsType } = types;
   const typeOf = typeOfIn(inferred);
   const forSimulator = (n: string): never => fail(`\`${n}\` is for the simulator only (a sample set or a weight_, fair_ or within_ setting) and cannot be used in a definition`);
-  /** Which helpers the printed code needs (see typescript.ts), and the types of the maps it looks things up in. */
   const helpers = new Set<string>();
   const lookups: { map: string; key: string; of: string; stored: string }[] = [];
-  /** Names that stand for something else while a `match` arm is printed: the arm's binder is the matched value. */
+  const lookupIndex = new Map<string, number>();
+  const nthOrs: string[] = [];
+  const nthOrIndex = new Map<string, number>();
+  const removeAts: string[] = [];
+  const removeAtIndex = new Map<string, number>();
   const renamed = new Map<string, string>();
-  const matchedAs = new Map<string, string>(); // binder -> the variant its arm matched
+  const matchedAs = new Map<string, string>();
   let locals = new Map<string, string>();
   let localId = 0;
   let nesting = 0;
   let expected: Expected = "typed";
-  /** Whether a module-level value is printed: LemmaScript then knows no other module-level value's type either. */
   let constant = false;
   const at = <T>(where: Expected, render: () => T): T => {
     const outer = expected;
     expected = where;
     try { return render(); } finally { expected = outer; }
   };
-  /** Elements and fields are typed where what holds them is. */
   const within = () => (expected === "typed" || expected === "fields" ? "typed" : "none");
-  /** The TypeScript types whose values the prover's code passes through a typed identity, one function each (Expected). */
   const typings: string[] = [];
-  const ascribe = (text: string, type: string) => {
-    const i = typings.indexOf(type);
-    return `${helper(`typed${i < 0 ? typings.push(type) - 1 : i}`)}(${text})`;
-  };
-  /** A variant literal, its type stated where LemmaScript would not know it. */
+  const typingIndex = new Map<string, number>();
+  const ascribe = (text: string, type: string) => `${helper(`typed${intern(typings, typingIndex, type, type)}`)}(${text})`;
   const variant = (text: string, owner: Json): [string, number] =>
     [proof && (expected === "none" || (expected === "strings" && tagged(owner.type)) || (expected === "fields" && !tagged(owner.type))) ? ascribe(text, typeName(owner)) : text, ATOM];
   const reference = (name: string) => locals.get(name) ?? ref(name);
@@ -148,54 +163,41 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
     try { return render(); } finally { locals = outer; }
   };
 
-  /** `ex(e, min)` prints `e`, parenthesised only if it binds looser than `min`. */
   const ex = (e: Json, min = ARROW): string => {
     nesting++;
     const [text, prec] = print(e);
     nesting--;
     return prec < min ? `(${text})` : text;
   };
-  const flat = (e: Json, op: string): Json[] => (e.kind === "app" && e.opcode === op ? e.args.flatMap((x: Json) => flat(x, op)) : [e]);
-  const tag = (variant: string) => JSON.stringify(variant.split("::").pop());
-  /** A key of the map `m` as the generated object stores it (keyOf in types.ts). */
+  const flat = flatOp;
+  const tag = tagOf;
   const mapKey = (m: Json, k: Json) => storedKey(typeOf(m.id), ex(k, ADD + 1));
-  /** The map `m`, of type `t`, with `value` under `key`. */
   const put = (m: string, t: Json, key: string, value: string) => `({ ...${m}, [${key}]: ${value} } as ${tsType(t)})`;
-  /**
-   * What the map `m` holds for the key `k`, or `d`. It goes through a helper in which the key is one name, which is the
-   * form both TypeScript and the prover can see is safe.
-   */
   const lookup = (m: Json, k: Json, d: Json): [string, number] => {
     const t = resolve(typeOf(m.id));
     const entry = { map: tsType(t), key: tsType(keyOf(t)), of: tsType(t.res), stored: storedKey(t, "k") };
-    const i = lookups.findIndex((l) => l.map === entry.map);
-    return [`${helper(`lookup${i < 0 ? lookups.push(entry) - 1 : i}`)}(${at("typed", () => [m, k, d].map((x) => ex(x, TERNARY)).join(", "))})`, ATOM];
+    const i = intern(lookups, lookupIndex, entry.map, entry);
+    return [`${helper(`lookup${i}`)}(${at("typed", () => [m, k, d].map((x) => ex(x, TERNARY)).join(", "))})`, ATOM];
   };
-  /** An integer result of arithmetic, which Node's code checks is exact (Scope.proof). */
+  const nthOrHelper = (xs: Json, idx: Json, d: Json): [string, number] => {
+    const elem = tsType(resolve(typeOf(xs.id)).elem);
+    const i = intern(nthOrs, nthOrIndex, elem, elem);
+    return [`${helper(`nthOr${i}`)}(${at("typed", () => [xs, idx, d].map((x) => ex(x, TERNARY)).join(", "))})`, ATOM];
+  };
+  const removeAtHelper = (xs: Json, idx: Json): [string, number] => {
+    const elem = tsType(resolve(typeOf(xs.id)).elem);
+    const i = intern(removeAts, removeAtIndex, elem, elem);
+    return [`${helper(`removeAt${i}`)}(${at("typed", () => [xs, idx].map((x) => ex(x, TERNARY)).join(", "))})`, ATOM];
+  };
   const exact = (text: string, prec: number): [string, number] => (proof ? [text, prec] : [`${helper("exact")}(${(helpers.add("exact"), text)})`, ATOM]);
-  /**
-   * A read that is undefined outside the list or map, where Node's code throws a RangeError (Scope.proof). The prover's
-   * code says that a map holds the key (`!`): LemmaScript otherwise reads the value as optional, unless the key is a
-   * name the same expression tested, and a string key never is (it is stored as "$" + k).
-   */
   const partial = (which: "nth" | "get", from: string, index: string): [string, number] =>
     [proof ? `${from}[${index}]${which === "get" ? "!" : ""}` : `${helper(which)}(${(helpers.add(which), from)}, ${index})`, ATOM];
-  /** Records, lists and variants compare by structure (Scope.proof); a set inside one would compare in order in the proof. */
   const comparable = (e: Json) => !holdsSet(typeOf(e.id)) || fail("== and includes on a value that holds a set are not supported: in the proof a set is a sequence, compared in order; compare sets with subseteq both ways");
   const equal = (a: string, b: string) => `${helper("equal")}(${(helpers.add("equal"), a)}, ${b})`;
-  /**
-   * Inside another expression a record literal has no declared type to check against, so it states its own. Beside
-   * `==` the prover's code passes it through a typed identity instead: LemmaScript reads past `as` there and takes the
-   * first record type with the same field names, which may be another module's.
-   */
   const typed = (text: string, e: Json): string => {
     const d = nesting > 1 ? named(typeOf(e.id), "rec") : undefined;
     return !d ? text : proof && expected === "strings" ? ascribe(text, typeName(d)) : `(${text} as ${typeName(d)})`;
   };
-  /** A list that is or joins a list literal: `List("a").concat(xs)`, `xs.append("a")`. */
-  const holdsLiteral = (e: Json): boolean =>
-    e.kind === "app" && (e.opcode === "List" || e.opcode === "append" || (e.opcode === "concat" && (holdsLiteral(e.args[0]) || holdsLiteral(e.args[1]))));
-  /** `name: value` for each pair of a record literal's arguments. */
   const pairs = (args: Json[]) => at(within(), () => args.flatMap((_, i) => (i % 2 ? [] : [`${args[i].value}: ${ex(args[i + 1], TERNARY)}`])));
   /** `{ ...x, a: 1, b: 2 }` arrives as nested updates; this is what is updated, and the updates in order, printed `where`. */
   const unroll = (e: Json, where: Expected = "typed"): { base: Json; updates: string[] } => {
@@ -211,11 +213,7 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
     e.kind === "app" && e.opcode === "append" ? [...parts(e.args[0]), [at(within(), () => ex(e.args[1], TERNARY))]]
     : e.kind === "app" && e.opcode === "concat" ? [...parts(e.args[0]), ...parts(e.args[1])]
     : [ex(e, ATOM)];
-  const joined = (e: Json): string => {
-    const [first, ...rest] = parts(e);
-    const args = rest.reduce<(string | string[])[]>((all, p) => (Array.isArray(p) && Array.isArray(all.at(-1)) ? [...all.slice(0, -1), [...all.at(-1)!, ...p]] : [...all, p]), []);
-    return `${first as string}.concat(${args.map((p) => (Array.isArray(p) ? `[${p.join(", ")}]` : p)).join(", ")})`;
-  };
+  const joined = (e: Json): string => formatJoined(parts(e));
   /** A lambda, or with `not` its negation. Its parameters carry their types, which LemmaScript cannot always infer. */
   const arrow = (params: Json[], result: Json, not = false): string => {
     // A parameter hides an enclosing match arm's binder of the same name: inside the lambda the name is the parameter.
@@ -272,10 +270,9 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
     const recv = () => at("none", () => ex(a[0], ATOM));
     const builtin = op.match(BUILTIN)?.[1];
     // Outside the list, nthOr gives the default and removeAt the list as it is, as their Quint does (BUILTINS).
-    const inRange = () => `0 <= ${ex(a[1], COMPARE + 1)} && ${ex(a[1], COMPARE + 1)} < ${recv()}.length`;
     if (builtin === "getOr") return lookup(a[0], a[1], a[2]);
-    if (builtin === "nthOr") return [`${inRange()} ? ${recv()}[${ex(a[1])}] : ${ex(a[2], OR)}`, TERNARY];
-    if (builtin === "removeAt") return [`${inRange()} ? ${recv()}.slice(0, ${ex(a[1])}).concat(${recv()}.slice(${ex(a[1], ADD)} + 1)) : ${recv()}`, TERNARY];
+    if (builtin === "nthOr") return nthOrHelper(a[0], a[1], a[2]);
+    if (builtin === "removeAt") return removeAtHelper(a[0], a[1]);
     switch (op) {
       case "iuminus": return exact(`0 - ${ex(a[0], ADD + 1)}`, ADD); // not -x: in JavaScript that gives -0 for 0
       // Quint divides towards zero, and its remainder takes the sign of the dividend. JavaScript's floor and Dafny's
@@ -406,6 +403,6 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
   /** A module-level value's expression. */
   const constantEx = (e: Json): string => { constant = true; try { return ex(e); } finally { constant = false; } };
 
-  return { ex, constant: constantEx, body, helpers, lookups, typings, proof };
+  return { ex, constant: constantEx, body, helpers, lookups, nthOrs, removeAts, typings, proof };
 }
 export type Printer = ReturnType<typeof printer>;

@@ -5,9 +5,9 @@ import type { Printer } from "./print.ts";
 import type { Json, Types } from "./types.ts";
 
 /** The names a module defines beside the spec's, and the locals of what it defines (TAKEN in gen.ts). */
-export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseSender", "initialHolds", "current", "event", "raw"];
+export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseSender", "admits", "initialHolds", "current", "event", "raw"];
 /** Prefixes reserved for the helpers a module may carry for itself, each named `<helper>_<module>`, and for local bindings. */
-export const HELPERS = ["quotient", "remainder", "exact", "equal", "nth", "get", "lookup\\d+", "typed\\d+", "snapshot", "adapter", "local"];
+export const HELPERS = ["quotient", "remainder", "exact", "equal", "nth", "get", "lookup\\d+", "nthOr\\d+", "removeAt\\d+", "typed\\d+", "snapshot", "adapter", "local"];
 
 export interface Source {
   /** The line that opens the file, and one import line per spec this one imports. */
@@ -28,7 +28,7 @@ export interface Source {
 export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, local: L, source }: Source, roles: Roles, types: Types, print: Printer, helper: (which: string) => string): string {
   const { tsType, declaration, parsers } = types;
   // The module Node runs marks its sets, for the Schemas read off it (gen/vibe.ts); the prover's is spelled as it was.
-  const carriedType = print.proof ? tsType : types.declared;
+  const carriedType = print.proof ? tsType : (t: Json) => types.declared(t, true);
   const { transitions, always, steps, laws, opaques, sender, output, refines } = roles;
   const state = roles.stateType && tsType(roles.stateType);
   // Where some transition has output, `step` returns it beside the state, and a transition without output outputs nothing.
@@ -47,6 +47,8 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   const carried = (t: Transition) => t.params.filter((p) => p.name !== SENDER);
   const by = sender ? `, ${SENDER}: ${tsType(sender)}` : "";
   const out: string[] = [...header, ``, ...typedefs.map((d) => doc(d.name) + declaration(d, !print.proof))];
+  // Only in the code Node runs: what a predicate on a sum narrows to, for the shell to name.
+  if (!print.proof) out.push(...roles.subsets.map((s) => `${doc(s.predicate)}export type ${s.name} = Extract<${tsType(s.of)}, ${s.held.map((v) => JSON.stringify(v)).join(" | ")}>;`));
   if (state) out.push(
     ``,
     `/** One variant per transition in the spec${sender ? `, without \`${SENDER}\`: who sent it is passed beside it` : ""}. */`,
@@ -194,6 +196,12 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `  return ${L("initial")};`,
     `}`,
   );
+  // Only in the code Node runs: the prover has the guards themselves.
+  if (roles.admits && !print.proof) out.push(
+    ``,
+    `/** Who each transition's guard can admit: the senders that its conditions on \`${SENDER}\` alone do not refuse. */`,
+    `export const ${L("admits")}: { ${roles.admits.steps.map((s) => `readonly ${s.name}: readonly [${s.admitted.map((v) => JSON.stringify(v)).join(", ")}]`).join("; ")} } = { ${roles.admits.steps.map((s) => `${s.name}: [${s.admitted.map((v) => JSON.stringify(v)).join(", ")}]`).join(", ")} };`,
+  );
   if (sender) out.push(
     ``,
     `/** Validate and copy the trusted sender supplied beside an event. */`,
@@ -208,6 +216,11 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `}`,
   );
   // The helpers come last: which are needed is known only once every definition has been printed.
+  emitHelpers(print, helper, out);
+  return [...out, ``].join("\n");
+}
+
+function emitHelpers(print: Printer, helper: (which: string) => string, out: string[]) {
   print.lookups.forEach(({ map, key, of, stored }, i) => out.push(
     ``,
     `/** What a map holds for a key, or \`otherwise\` if it holds nothing for it. */`,
@@ -215,6 +228,22 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `export function ${helper(`lookup${i}`)}(m: ${map}, k: ${key}, otherwise: ${of}): ${of} {`,
     `  const key = ${stored};`,
     `  return key in m ? m[key] : otherwise;`,
+    `}`,
+  ));
+  print.nthOrs.forEach((elem, i) => out.push(
+    ``,
+    `/** The element at index \`i\`, or \`otherwise\` if outside the list. */`,
+    `//@ pure`,
+    `export function ${helper(`nthOr${i}`)}(xs: ${elem}[], i: number, otherwise: ${elem}): ${elem} {`,
+    `  return 0 <= i && i < xs.length ? xs[i] : otherwise;`,
+    `}`,
+  ));
+  print.removeAts.forEach((elem, i) => out.push(
+    ``,
+    `/** The list without the element at index \`i\`, or unchanged if outside the list. */`,
+    `//@ pure`,
+    `export function ${helper(`removeAt${i}`)}(xs: ${elem}[], i: number): ${elem}[] {`,
+    `  return 0 <= i && i < xs.length ? xs.slice(0, i).concat(xs.slice(i + 1)) : xs;`,
     `}`,
   ));
   // Only in the prover's code, which states a type where LemmaScript would not know it (Expected in print.ts).
@@ -239,9 +268,16 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     ``,
     `/** Equality by structure, as Quint and the proof compare records, lists, maps and variants (none holds a set). */`,
     `export function ${helper("equal")}(a: unknown, b: unknown): boolean {`,
-    `  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return a === b;`,
+    `  if (a === b) return true;`,
+    `  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;`,
+    `  if (Array.isArray(a)) {`,
+    `    if (!Array.isArray(b) || a.length !== b.length) return false;`,
+    `    for (let i = 0; i < a.length; i++) if (!${helper("equal")}(a[i], b[i])) return false;`,
+    `    return true;`,
+    `  }`,
+    `  if (Array.isArray(b)) return false;`,
     `  const keys = Object.keys(a);`,
-    `  return Array.isArray(a) === Array.isArray(b) && keys.length === Object.keys(b).length`,
+    `  return keys.length === Object.keys(b).length`,
     `    && keys.every((k) => Object.hasOwn(b, k) && ${helper("equal")}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));`,
     `}`,
   );
@@ -280,5 +316,4 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     `  return a - b * ${helper("quotient")}(a, b);`,
     `}`,
   );
-  return [...out, ``].join("\n");
 }

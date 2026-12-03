@@ -302,7 +302,19 @@ pure def sometimesBuilding(s: Session): bool = s.job == Building
 ## Story: Preview the app
 
 > As a spec author, I want to run the application the specs describe beside
-> the studio, so that I see what I am building while I build it.
+> the studio, and open it on a phone, a simulator or an emulator, so that I
+> see what I am building while I build it, where it will be used.
+
+The studio finds the app where a development server of the project answers
+on this computer: on Vite's ports 5173 to 5192, whoever started it, or where
+the studio started it. It looks when its App drawer opens, when the studio
+starts or stops the app, and when asked to look again. It shows how a device
+opens it: its address on this computer's network and a QR code of it while
+it answers there, with the commands that open that same server in a
+simulator or an emulator while it is served over http, and otherwise the
+project's commands that serve the app it can name to a phone or open it in a
+simulator or an emulator. The studio never puts the app on the network
+itself.
 
 ### The app can be started and stopped whenever, beside any job
 

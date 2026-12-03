@@ -1,6 +1,7 @@
 // What Studio reads of a project, through the tools' own synchronous API, and the
 // Node edges Effect has no service for. Everything that runs, writes or serves is ./server.vibe's.
 // README, "Studio".
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -78,8 +79,162 @@ export const commandLine = () => ({ cwd: process.cwd(), args: process.argv.slice
 export const interactive = () => process.stdout.isTTY === true;
 /** The program that opens a URL in the browser. @throws {never} */
 export const opener = () => (process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open");
+/** Launch the OS browser opener detached so it outlives any request or startup scope. @throws {never} */
+export function openBrowser(url: string): void {
+  try {
+    const child = spawn(opener(), [url], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // Ignore missing OS browser opener.
+  }
+}
 /** The program that says whether another is on the PATH. @throws {never} */
 export const finder = () => (process.platform === "win32" ? "where" : "which");
+
+export interface SpecTreeWatcher {
+  /** @throws {never} */
+  sync(): void;
+  /** @throws {never} */
+  close(): void;
+}
+
+function collectSpecDirs(specDir: string): string[] {
+  const dirs: string[] = [];
+  const walk = (dir: string) => {
+    dirs.push(dir);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name));
+    }
+  };
+  if (fs.existsSync(specDir)) walk(specDir);
+  return dirs;
+}
+
+/**
+ * Watch `spec/` without full-tree polling or Linux Node `recursive_watch`: combines per-directory
+ * non-recursive `fs.watch` handles with per-file `fs.watch` handles (`kqueue` on macOS for instant
+ * in-place writes) and a tiny directory-mtime check on macOS when FSEvents is unavailable.
+ * @throws {never}
+ */
+export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatcher {
+  const relSpecDir = specDirOf(root);
+  const specDir = path.join(root, relSpecDir);
+  const dirWatchers = new Map<string, fs.FSWatcher>();
+  const fileWatchers = new Map<string, { id: string; watcher: fs.FSWatcher }>();
+  const dirMtimes = new Map<string, bigint>();
+  let dirCheckTimer: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+
+  const notify = () => {
+    if (closed) return;
+    sync();
+    onChange();
+  };
+
+  const syncDirs = () => {
+    const presentDirs = new Set<string>();
+    dirMtimes.clear();
+    for (const dir of collectSpecDirs(specDir)) {
+      const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
+      if (!stat?.isDirectory()) continue;
+      presentDirs.add(dir);
+      dirMtimes.set(dir, stat.mtimeNs);
+      if (dirWatchers.has(dir)) continue;
+      try {
+        const watcher = fs.watch(dir, { recursive: false, persistent: false }, notify);
+        watcher.on("error", () => {
+          if (dirWatchers.get(dir) === watcher) dirWatchers.delete(dir);
+          watcher.close();
+        });
+        dirWatchers.set(dir, watcher);
+      } catch {
+        dirWatchers.delete(dir);
+      }
+    }
+    for (const [dir, watcher] of dirWatchers) {
+      if (!presentDirs.has(dir)) {
+        dirWatchers.delete(dir);
+        watcher.close();
+      }
+    }
+  };
+
+  const sync = () => {
+    if (closed) return;
+    syncDirs();
+    const present = new Set<string>();
+    let relFiles: string[];
+    try {
+      relFiles = fs.existsSync(specDir) ? filesUnder(root, relSpecDir) : [];
+    } catch {
+      relFiles = [];
+    }
+    for (const rel of relFiles) {
+      const abs = path.join(root, rel);
+      const stat = fs.lstatSync(abs, { bigint: true, throwIfNoEntry: false });
+      if (!stat?.isFile()) continue;
+      present.add(abs);
+      const id = `${stat.dev}:${stat.ino}`;
+      const prior = fileWatchers.get(abs);
+      if (prior?.id === id) continue;
+      prior?.watcher.close();
+      try {
+        const watcher = fs.watch(abs, { persistent: false }, notify);
+        watcher.on("error", () => {
+          if (fileWatchers.get(abs)?.watcher === watcher) fileWatchers.delete(abs);
+          watcher.close();
+          notify();
+        });
+        fileWatchers.set(abs, { id, watcher });
+      } catch {
+        fileWatchers.delete(abs);
+      }
+    }
+    for (const [abs, entry] of fileWatchers) {
+      if (!present.has(abs)) {
+        fileWatchers.delete(abs);
+        entry.watcher.close();
+      }
+    }
+  };
+
+  sync();
+  if (process.platform === "darwin") {
+    dirCheckTimer = setInterval(() => {
+      if (closed) return;
+      for (const [dir, prevMtime] of dirMtimes) {
+        const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
+        if (!stat?.isDirectory() || stat.mtimeNs !== prevMtime) {
+          notify();
+          return;
+        }
+      }
+    }, 1000);
+    dirCheckTimer.unref();
+  }
+  return {
+    sync,
+    close() {
+      closed = true;
+      if (dirCheckTimer) {
+        clearInterval(dirCheckTimer);
+        dirCheckTimer = undefined;
+      }
+      for (const watcher of dirWatchers.values()) watcher.close();
+      dirWatchers.clear();
+      for (const entry of fileWatchers.values()) entry.watcher.close();
+      fileWatchers.clear();
+      dirMtimes.clear();
+    },
+  };
+}
 
 const readJson = <T>(file: string): T | undefined => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
 /** The project's name in its package.json, or its directory's. A trusted call: VibeLang code receives its `Error`s as failures. */
@@ -214,7 +369,15 @@ const reviewItem = (p: Pending, file?: string): ReviewItem => ({
 export interface ProjectTree {
   readonly root: string;
   parsed?: { texts: Record<string, string>; fileCount: number; specs: ReviewSpec[] };
-  meta?: { componentsStamp: string; citationsStamp: string; components?: ComponentIndex; citations: Citation[] };
+  meta?: {
+    componentsStamp: string;
+    citationsStamp: string;
+    components?: ComponentIndex;
+    citations: Citation[];
+    citationsCheckedAt: number;
+    citationsDirty: boolean;
+    watchers?: fs.FSWatcher[];
+  };
   graphCache?: { key: string; specs: SpecView[]; graphs: Record<string, SpecModelGraph> };
 }
 
@@ -244,17 +407,178 @@ function safePendingContracts(root: string): Pending[] {
   }
 }
 
+const CITATIONS_WATCH_TTL_MS = 2000;
+const MAX_CITATION_WATCH_DIRS = 128;
+const SKIP_WATCH_DIRS = new Set([".git", ".studio", ".spec-cache", ".cache", ".vibe", "node_modules", "gen", "dist", "build"]);
+
+function collectCodeWatchDirs(root: string): string[] | undefined {
+  const seen = new Set<string>();
+  const walk = (dir: string): boolean => {
+    if (seen.has(dir)) return true;
+    if (seen.size >= MAX_CITATION_WATCH_DIRS) return false;
+    seen.add(dir);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return true;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || SKIP_WATCH_DIRS.has(entry.name)) continue;
+      if (!walk(path.join(dir, entry.name))) return false;
+    }
+    return true;
+  };
+  for (const rel of codeDirs(root)) {
+    const pkgRoot = path.join(root, rel);
+    for (const sub of ["src", "test"]) {
+      const target = path.join(pkgRoot, sub);
+      if (fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() && !walk(target)) return undefined;
+    }
+  }
+  for (const file of citationSourcePaths(root)) {
+    const dir = path.dirname(file);
+    if (!seen.has(dir)) {
+      if (seen.size >= MAX_CITATION_WATCH_DIRS) return undefined;
+      seen.add(dir);
+    }
+  }
+  return [...seen];
+}
+
+function attachCitationWatchers(root: string, markDirty: () => void): fs.FSWatcher[] | undefined {
+  const dirs = collectCodeWatchDirs(root);
+  if (!dirs || dirs.length === 0) return undefined;
+  const watchers: fs.FSWatcher[] = [];
+  const onEvent = (_event: string, filename: string | Buffer | null) => {
+    const name = typeof filename === "string" ? filename : filename?.toString("utf8");
+    if (name && SKIP_WATCH_DIRS.has(name)) return;
+    markDirty();
+  };
+  try {
+    for (const dir of dirs) {
+      const w = fs.watch(dir, { recursive: false, persistent: false }, onEvent);
+      w.on("error", markDirty);
+      watchers.push(w);
+    }
+    return watchers;
+  } catch {
+    for (const w of watchers) w.close();
+    return undefined;
+  }
+}
+
+/** Close any code-directory watchers held by a `ProjectTree`. @throws {never} */
+export function closeTreeMeta(tree: ProjectTree): void {
+  const watchers = tree.meta?.watchers;
+  if (!watchers) return;
+  for (const w of watchers) {
+    try { w.close(); } catch { /* already closed */ }
+  }
+  tree.meta!.watchers = undefined;
+}
+
+/** Mark cached code citations stale so the next read rescans immediately. @throws {never} */
+export function markTreeCitationsDirty(tree: ProjectTree): void {
+  if (tree.meta) tree.meta.citationsDirty = true;
+}
+
+/** Cached component catalog for `tree`, refreshed only when `catalog.json` stat stamps change. A trusted call. */
+export const treeComponents = trusted(function treeComponents(tree: ProjectTree): ComponentIndex | undefined {
+  const { root } = tree;
+  const componentsStamp = stampPaths(catalogPaths(root));
+  if (tree.meta && tree.meta.componentsStamp === componentsStamp) {
+    return tree.meta.components;
+  }
+  const components = (() => { try { return componentsOf(root); } catch { return undefined; } })();
+  if (tree.meta) {
+    tree.meta.componentsStamp = componentsStamp;
+    tree.meta.components = components;
+  } else {
+    tree.meta = {
+      componentsStamp,
+      citationsStamp: "",
+      components,
+      citations: [],
+      citationsCheckedAt: 0,
+      citationsDirty: true,
+    };
+  }
+  return components;
+}, [Error]);
+
 function ensureTreeMeta(tree: ProjectTree): NonNullable<ProjectTree["meta"]> {
   const { root } = tree;
   const componentsStamp = stampPaths(catalogPaths(root));
-  const citationsStamp = stampPaths(citationSourcePaths(root));
-  if (tree.meta && tree.meta.componentsStamp === componentsStamp && tree.meta.citationsStamp === citationsStamp) {
-    return tree.meta;
+  const prev = tree.meta;
+  const components = prev && prev.componentsStamp === componentsStamp
+    ? prev.components
+    : (() => { try { return componentsOf(root); } catch { return undefined; } })();
+
+  const now = Date.now();
+  const canReuseCitations = Boolean(
+    prev
+    && prev.citationsStamp
+    && !prev.citationsDirty
+    && prev.watchers !== undefined
+    && (now - prev.citationsCheckedAt) < CITATIONS_WATCH_TTL_MS,
+  );
+  if (canReuseCitations && prev) {
+    prev.componentsStamp = componentsStamp;
+    prev.components = components;
+    return prev;
   }
-  const components = (() => { try { return componentsOf(root); } catch { return undefined; } })();
-  const allCitations = (() => { try { return citations(root); } catch { return []; } })();
-  tree.meta = { componentsStamp, citationsStamp, components, citations: allCitations };
-  return tree.meta;
+
+  const citationsStamp = stampPaths(citationSourcePaths(root));
+  const allCitations = prev && prev.citationsStamp === citationsStamp
+    ? prev.citations
+    : (() => { try { return citations(root); } catch { return []; } })();
+
+  const meta: NonNullable<ProjectTree["meta"]> = prev ?? {
+    componentsStamp,
+    citationsStamp,
+    components,
+    citations: allCitations,
+    citationsCheckedAt: now,
+    citationsDirty: false,
+  };
+  meta.componentsStamp = componentsStamp;
+  meta.components = components;
+  meta.citationsStamp = citationsStamp;
+  meta.citations = allCitations;
+  meta.citationsCheckedAt = now;
+  meta.citationsDirty = false;
+  if (meta.watchers === undefined) {
+    meta.watchers = attachCitationWatchers(root, () => { meta.citationsDirty = true; });
+  }
+  tree.meta = meta;
+  return meta;
+}
+
+const appMetaCache = new Map<string, { stamp: string; script?: string; buildable: boolean }>();
+
+function appMetaStamp(root: string): string {
+  const appsDir = path.join(root, "apps");
+  const files = [path.join(root, "package.json"), path.join(root, "pnpm-workspace.yaml"), appsDir];
+  if (fs.existsSync(appsDir)) {
+    try {
+      for (const name of fs.readdirSync(appsDir)) files.push(path.join(appsDir, name, "package.json"));
+    } catch { /* ignore unreadable apps dir */ }
+  }
+  return stampPaths(files);
+}
+
+/** Cached `appScript` + `buildable` metadata for `root`, refreshed only when manifests change. @throws {never} */
+export function cachedAppMeta(root: string): { script?: string; buildable: boolean } {
+  const stamp = appMetaStamp(root);
+  const hit = appMetaCache.get(root);
+  if (hit && hit.stamp === stamp) return { script: hit.script, buildable: hit.buildable };
+  let script: string | undefined;
+  let canBuild: boolean;
+  try { script = appScript(root); } catch { script = undefined; }
+  try { canBuild = buildable(root); } catch { canBuild = false; }
+  appMetaCache.set(root, { stamp, script, buildable: canBuild });
+  return { script, buildable: canBuild };
 }
 
 /**

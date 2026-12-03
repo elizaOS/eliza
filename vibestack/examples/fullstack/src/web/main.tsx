@@ -1,9 +1,10 @@
 // spec/client.md, "Story: Edit the list in the browser"; spec/client.md, "Story: Hear back from the server"
 import { Effect, ManagedRuntime } from "effect";
-import { StrictMode } from "react";
+import { StrictMode, useCallback } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useMachine } from "../../gen/client.react.ts";
 import { initial } from "../../gen/client.ts";
+import type { Op } from "../../gen/todo.ts";
 import { TodoPage } from "./components/TodoPage.tsx";
 import "./index.css";
 import { Tab, browser, newId } from "./sync.vibe";
@@ -19,17 +20,22 @@ const listening = run((tab) => tab.listen());
 
 function App() {
   const { state: client = initial, send } = useMachine(runtime);
-  return <TodoPage client={client} id={newId(name, client)} onEdit={(op) => run((tab) => tab.edit(op))} onOnline={(online) => (online ? run((tab) => tab.goOnline()) : send({ type: "goOffline" }))} />;
+  const onEdit = useCallback((op: Op) => { run((tab) => tab.edit(op)); }, []);
+  const onOnline = useCallback((online: boolean) => {
+    if (online) run((tab) => tab.goOnline());
+    else send({ type: "goOffline" });
+  }, [send]);
+  return <TodoPage client={client} id={newId(name, client)} onEdit={onEdit} onOnline={onOnline} />;
 }
 
-const hot = import.meta.hot;
-const hotState = hot?.data as HotState | undefined;
+const hotState = import.meta.hot?.data as HotState | undefined;
 const root = hotState?.root ?? createRoot(document.getElementById("root")!);
 
 root.render(<StrictMode><App /></StrictMode>);
 
-if (hot) {
-  hot.dispose((data: HotState) => {
+if (import.meta.hot) {
+  import.meta.hot.accept();
+  import.meta.hot.dispose((data: HotState) => {
     data.root = root;
     listening.interruptUnsafe();
     void runtime.dispose();

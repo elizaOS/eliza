@@ -146,10 +146,18 @@ function toPosix(filePath: string): string {
   return filePath.split(sep).join("/")
 }
 
+const canonicalPathCache = new Map<string, string>()
 const canonicalDirCache = new Map<string, string>()
 function canonicalPath(targetPath: string): string {
   const abs = resolve(targetPath)
-  if (existsSync(abs)) return realpathSync(abs)
+  const cached = canonicalPathCache.get(abs)
+  if (cached !== undefined) return cached
+  if (existsSync(abs)) {
+    const real = realpathSync(abs)
+    if (canonicalPathCache.size > 10_000) canonicalPathCache.clear()
+    canonicalPathCache.set(abs, real)
+    return real
+  }
   let current = dirname(abs)
   const tail: string[] = [abs.slice(current.length === 1 ? 1 : current.length + 1)]
   while (!existsSync(current)) {
@@ -1311,7 +1319,7 @@ function createCodePlugin(root: string) {
 }
 
 /** Whether an import names a copy of the machine runtime, under any extension it resolves by: the rules hold every spelling to them. */
-const isRuntime = (source: unknown): boolean => typeof source === "string" && /(?:^|\/)_machine(?:\.[cm]?[jt]s)?$/.test(source)
+const isRuntime = (source: unknown): source is string => typeof source === "string" && /(?:^|\/)_machine(?:\.[cm]?[jt]s)?$/.test(source)
 const MACHINE_REF = 'SPEC.md, "Proofs, receipts and senders"'
 const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender"])
 const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
@@ -1330,9 +1338,10 @@ const packageOf = (file: string): string => {
  * is never given what a request carried; and a package imports no other package's copy, whose proofs and senders
  * its own would not accept.
  */
-function createMachinePlugin() {
+function createMachinePlugin(root?: string) {
+  const canonicalRoot = root ? canonicalPath(root) : undefined
   const imported = (node: any, name: string) => isRuntime(node.source?.value)
-    && (node.specifiers ?? []).find((specifier: any) => specifier.type === "ImportSpecifier" && specifier.imported?.name === name)
+    && (node.specifiers ?? []).find((specifier: any) => specifier.type === "ImportSpecifier" && (specifier.imported?.name ?? specifier.imported?.value) === name)
   const namespaces = (node: any): string[] => isRuntime(node.source?.value)
     ? (node.specifiers ?? []).filter((specifier: any) => specifier.type === "ImportNamespaceSpecifier").map((specifier: any) => specifier.local.name as string)
     : []
@@ -1344,7 +1353,9 @@ function createMachinePlugin() {
   const only = (what: string, where: (file: string) => boolean, message: string) => ({
     meta: { type: "problem" as const, schema: [] },
     create(context: any) {
-      if (where(toPosix(context.filename))) return {}
+      // Where the file is in the project, never where the project is: a checkout under a directory named gen/ exempts nothing.
+      const base = canonicalRoot ?? canonicalPath(context.cwd)
+      if (where(relativePosixPath(base, context.cwd, context.filename) ?? toPosix(context.filename).split("/").pop()!)) return {}
       const spaces = new Set<string>()
       return {
         ImportDeclaration(node: any) {
@@ -1354,10 +1365,13 @@ function createMachinePlugin() {
         },
         ExportNamedDeclaration(node: any) {
           if (!isRuntime(node.source?.value)) return
-          for (const specifier of node.specifiers ?? []) if (specifier.type === "ExportSpecifier" && specifier.local?.name === what) context.report({ node: specifier, message })
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ExportSpecifier" && (specifier.local?.name ?? specifier.local?.value) === what) context.report({ node: specifier, message })
         },
         ExportAllDeclaration(node: any) {
           if (isRuntime(node.source?.value)) context.report({ node, message })
+        },
+        ImportExpression(node: any) {
+          if (isRuntime(extractStaticString(node.source))) context.report({ node, message })
         },
         VariableDeclarator(node: any) {
           if (node.init?.type !== "Identifier" || !spaces.has(node.init.name) || node.id?.type !== "ObjectPattern") return
@@ -1388,7 +1402,7 @@ function createMachinePlugin() {
       return {
         ImportDeclaration(node: any) {
           if (!isRuntime(node.source?.value)) return
-          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && BRANDS.has(specifier.imported?.name)) brands.add(specifier.local.name)
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && BRANDS.has(specifier.imported?.name ?? specifier.imported?.value)) brands.add(specifier.local.name)
           for (const name of namespaces(node)) spaces.add(name)
         },
         TSAsExpression: refuse,
@@ -1400,7 +1414,8 @@ function createMachinePlugin() {
     meta: { type: "problem" as const, schema: [] },
     create(context: any) {
       const fromRequest = (node: any, depth: number): boolean => within(node, (inner) => {
-        if (inner.type === "CallExpression" && inner.callee?.type === "MemberExpression" && REQUEST_READS.has(memberPropName(inner.callee) ?? "")) return true
+        if (inner.type === "CallExpression" && inner.callee?.type === "MemberExpression" && REQUEST_READS.has(memberPropName(inner.callee) ?? "")
+          && within(inner.callee.object, (part) => part.type === "Identifier" && REQUEST_NAMES.test(part.name))) return true
         if (inner.type !== "Identifier") return false
         const parent = inner.parent
         if (parent?.type === "MemberExpression" && parent.property === inner && !parent.computed) return false
@@ -1425,21 +1440,21 @@ function createMachinePlugin() {
     meta: { type: "problem" as const, schema: [] },
     create(context: any) {
       const refuse = (node: any) => {
-        const source = node.source?.value
+        const source = node.type === "ImportExpression" ? extractStaticString(node.source) : node.source?.value
         if (!isRuntime(source) || (source.startsWith(".") && resolve(dirname(context.filename), source) === join(packageOf(context.filename), "gen", "_machine.ts"))) return
         context.report({ node: node.source, message: `Import the machine runtime from this package's own gen/_machine.ts: a proof or a sender belongs to the package whose copy made it, and another's does not fit (${MACHINE_REF}).` })
       }
-      return { ImportDeclaration: refuse, ExportNamedDeclaration: refuse, ExportAllDeclaration: refuse }
+      return { ImportDeclaration: refuse, ExportNamedDeclaration: refuse, ExportAllDeclaration: refuse, ImportExpression: refuse }
     },
   }
   return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, own: ownRule } }
 }
 
 /** The machine rules on `files`: what `vibestackConfig` applies to every script, for a project that writes its own config. */
-export function machineRules(files: string[]): FlatConfig {
+export function machineRules(files: string[], root?: string): FlatConfig {
   return {
     files,
-    plugins: { machine: createMachinePlugin() },
+    plugins: { machine: createMachinePlugin(root) },
     rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/own": "error" },
   }
 }
@@ -1483,16 +1498,29 @@ function scopeEntries(entries: readonly FlatConfig[], files: string[], extra: Pa
   })
 }
 
+const CLASSIC_HOOK_RULES = {
+  "react-hooks/rules-of-hooks": "error",
+  "react-hooks/exhaustive-deps": "warn",
+} as const
+
 function createReactEntries(react: any, reactHooks: any, ignores: string[] = []): FlatConfig[] {
   const reactConfigs = asConfigArray(react?.configs?.["recommended-type-checked"])
-  const hooksConfigs = asConfigArray(reactHooks?.configs?.flat?.recommended)
+  const hooksConfigs: FlatConfig[] = reactHooks
+    ? [{ plugins: { "react-hooks": reactHooks }, rules: CLASSIC_HOOK_RULES }]
+    : []
   const combined = [...reactConfigs, ...hooksConfigs]
-  const hookRuleNames = Object.keys(reactHooks?.rules ?? {})
   const reactRulesObj = reactConfigs.reduce<Record<string, unknown>>((acc, c) => ({ ...acc, ...(c.rules ?? {}) }), {})
-  const deduped = Object.fromEntries(hookRuleNames.filter((rule) => `@eslint-react/${rule}` in reactRulesObj).map((rule) => [`@eslint-react/${rule}`, "off"]))
+  const deduped = reactHooks
+    ? Object.fromEntries(
+        (["rules-of-hooks", "exhaustive-deps"] as const)
+          .filter((rule) => `@eslint-react/${rule}` in reactRulesObj)
+          .map((rule) => [`@eslint-react/${rule}`, "off"]),
+      )
+    : {}
   return scopeEntries(combined, ["**/*.tsx"], { ...(ignores.length ? { ignores } : {}), rules: deduped })
 }
 
+const CODE_FILES = ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,vibe,vibex}"]
 const TS_FILES = ["**/*.{ts,tsx,mts,cts}"]
 const TAILWIND_IGNORES = ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"]
 const REFRESH_IGNORES = ["**/test/**", "**/*.meta.tsx", "**/*.stories.tsx"]
@@ -1549,7 +1577,7 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     "no-regex-spaces": "off",
     "no-warning-comments": ["error", { terms: ["todo", "fixme", "legacy", "deprecated"], location: "anywhere" }],
   }
-  const generalEntry: FlatConfig = { rules: generalRules }
+  const generalEntry: FlatConfig = { files: CODE_FILES, rules: generalRules }
   if (plugins.boundaries) {
     generalEntry.plugins = { boundaries: plugins.boundaries }
     generalEntry.settings = { "boundaries/elements": [{ type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] }] }
@@ -1594,7 +1622,7 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     rules: { "no-restricted-imports": ["error", { patterns: [...STACK_IMPORT_PATTERNS, { regex: "^react(?:-dom)?(?:/|$)", message: "Domain, contract, driver and shell code does not import React." }] }] },
   })
 
-  if (plugins.react && plugins.reactHooks) {
+  if (plugins.react || plugins.reactHooks) {
     entries.push(...createReactEntries(plugins.react, plugins.reactHooks, untyped))
   }
 
@@ -1637,7 +1665,7 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     })
   }
 
-  entries.push(machineRules([...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])]))
+  entries.push(machineRules([...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])], root))
 
   if (own.length) {
     const codePlugin = createCodePlugin(root)

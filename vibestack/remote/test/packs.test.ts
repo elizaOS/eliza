@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { fetch as worker, type CacheBucket, type CacheEnvironment } from "../../remote-cache.ts";
-import { admit, emptyLedger, exchange, pack, platformClass, poolPath, refused, slotKey, slotOf, unpack, type Ledger, type PackRef, type PackRemote } from "../packs.ts";
+import { admit, emptyLedger, entryFormat, exchange, pack, platformClass, poolPath, refused, shareParts, slotKey, slotOf, unpack, type EntryFormat, type Ledger, type PackRef, type PackRemote } from "../packs.ts";
 
 const TOKENS = { read: "reader-".padEnd(48, "r"), write: "writer-".padEnd(48, "w"), box: "boxer-".padEnd(48, "b") };
 const dirs: string[] = [];
@@ -28,11 +28,16 @@ function entry(stage = "prove"): { name: string; bytes: Buffer } {
   return { name: `${stage}-subject-${randomBytes(12).toString("hex")}.json.zst`, bytes: zstdCompressSync(why(stage)) };
 }
 
+/** A spec entry file as an older cache.ts writes it, and grace, feed and thenetwork still do: the value alone. */
+function plainEntry(stage = "action", value: unknown = { ok: true }): { name: string; bytes: Buffer } {
+  return { name: `${stage}-${randomBytes(12).toString("hex")}.json.zst`, bytes: zstdCompressSync(JSON.stringify(value)) };
+}
+
 /** Writes entries into <pool>/<slug>/ and returns them as "<slug>/<name>" items. */
-function computed(pool: string, slug: string, count: number): string[] {
+function computed(pool: string, slug: string, count: number, make: () => { name: string; bytes: Buffer } = entry): string[] {
   fs.mkdirSync(path.join(pool, slug), { recursive: true });
   return Array.from({ length: count }, () => {
-    const { name, bytes } = entry();
+    const { name, bytes } = make();
     fs.writeFileSync(path.join(pool, slug, name), bytes);
     return `${slug}/${name}`;
   });
@@ -55,8 +60,9 @@ const cache = {
   delayMs: 0,
 };
 const objectKey = (hash: string) => `lalalune/vibestack/box/${hash}`;
-const slotObject = (repo: string, slot: number) => objectKey(slotKey(repo, CLASS, slot));
-const listed = (repo: string, slot: number) => (JSON.parse(Buffer.from(cache.objects.get(slotObject(repo, slot))!).toString()) as { packs: PackRef[] }).packs.map((ref) => ref.sha256);
+const slotObject = (repo: string, slot: number, format: EntryFormat = "keyed") => objectKey(slotKey(repo, CLASS, format, slot));
+const listed = (repo: string, slot: number, format: EntryFormat = "keyed") =>
+  (JSON.parse(Buffer.from(cache.objects.get(slotObject(repo, slot, format))!).toString()) as { packs: PackRef[] }).packs.map((ref) => ref.sha256);
 const packRequests = (since: number, method: string, refs: readonly Pick<PackRef, "sha256">[]) =>
   cache.log.slice(since).filter((line) => refs.some((ref) => line === `${method} /v8/artifacts/${ref.sha256}?slug=vibestack`));
 
@@ -118,7 +124,7 @@ const put = async (hash: string, bytes: Uint8Array) => {
   expect(response.status).toBe(200);
 };
 
-/** One box: a pool, a ledger, and the id that picks its slot. */
+/** One box: a pool, a ledger, the id that picks its slot, and what each round that did anything would add to the run's line. */
 function box(id: string, repo = `repo-${randomBytes(4).toString("hex")}`) {
   const pool = temp();
   const lines: string[] = [];
@@ -129,8 +135,10 @@ function box(id: string, repo = `repo-${randomBytes(4).toString("hex")}`) {
     set ledger(next: Ledger) { ledger = next; },
     async exchange(fresh: readonly string[] = [], mode: PackRemote["mode"] = "rw", deadline?: number) {
       process.env.BOAT_ID = id;
-      const result = await exchange(remote(mode), { key: repo, platformClass: CLASS, pool }, { ...ledger, fresh: [...ledger.fresh, ...fresh] }, (line) => lines.push(line), deadline);
+      const result = await exchange(remote(mode), { key: repo, platformClass: CLASS, pool }, { ...ledger, fresh: [...ledger.fresh, ...fresh] }, deadline);
       ledger = result.ledger;
+      const parts = shareParts(result);
+      if (parts.length > 0) lines.push(parts.join("; "));
       return result;
     },
   };
@@ -146,12 +154,12 @@ describe("packs", () => {
       expect(() => unpack(broken)).toThrow();
   });
 
-  it("admits only well-formed spec results", () => {
+  it("admits only well-formed spec results, in the format the reader's cache.ts keeps", () => {
     const good = entry("traces");
     const hex = randomBytes(12).toString("hex");
-    expect(admit(good.name, good.bytes)).toBe(true);
-    expect(admit(good.name.replace(".zst", ".gz"), gzipSync(why("traces")))).toBe(true);
-    expect(admit(`traces-${"a".repeat(255 - 41)}-${hex}.json.zst`, good.bytes)).toBe(true);
+    expect(admit(good.name, good.bytes, "keyed")).toBe(true);
+    expect(admit(good.name.replace(".zst", ".gz"), gzipSync(why("traces")), "keyed")).toBe(true);
+    expect(admit(`traces-${"a".repeat(255 - 41)}-${hex}.json.zst`, good.bytes, "keyed")).toBe(true);
     const rejected: [string, string, Uint8Array][] = [
       ["a name outside the entry pattern", "traces-subject-abc.json.zst", good.bytes],
       ["a temporary file", `${good.name}.tmp`, good.bytes],
@@ -169,7 +177,24 @@ describe("packs", () => {
       ["no value line, which cache.ts deletes on read", good.name, zstdCompressSync(why("traces").split("\n")[0]!)],
       ["a value line that is not JSON, which cache.ts deletes on read", good.name, zstdCompressSync(`${why("traces").split("\n")[0]!}\n{"ok":`)],
     ];
-    expect(rejected.filter(([, name, bytes]) => admit(name, bytes)).map(([what]) => what)).toEqual([]);
+    expect(rejected.filter(([, name, bytes]) => admit(name, bytes, "keyed")).map(([what]) => what)).toEqual([]);
+
+    const plain = plainEntry("action", { states: [1, 2] });
+    const big = (text: string) => zstdCompressSync(Buffer.from(text));
+    const filler = `"${"x".repeat(17 * 1024 * 1024)}"`;
+    const formats: [string, string, Uint8Array, EntryFormat | null][] = [
+      ["a result with its key line", good.name, good.bytes, "keyed"],
+      ["a result alone, as grace, feed and thenetwork write it", plain.name, plain.bytes, "plain"],
+      ["a gzip result alone", plain.name.replace(".zst", ".gz"), gzipSync(JSON.stringify([1])), "plain"],
+      ["a key line alone, which only an older reader keeps", good.name, zstdCompressSync(why("traces").split("\n")[0]!), "plain"],
+      ["a result alone that is not JSON", plain.name, zstdCompressSync('{"ok":'), null],
+      ["a key line for another stage", good.name, zstdCompressSync(why("prove")), null],
+      ["a result past 16 MiB, taken by its ends", plain.name, big(`[${filler}]`), "plain"],
+      ["a result past 16 MiB with its key line", good.name, big(`${why("traces").split("\n")[0]!}\n{"big":${filler}}`), "keyed"],
+      ["a result past 16 MiB that does not close", plain.name, big(`[${filler}`), null],
+    ];
+    expect(formats.map(([what, name, bytes]) => [what, entryFormat(name, bytes)])).toEqual(formats.map(([what, , , format]) => [what, format]));
+    expect([admit(plain.name, plain.bytes, "plain"), admit(plain.name, plain.bytes, "keyed"), admit(good.name, good.bytes, "plain")]).toEqual([true, false, false]);
   });
 
   it("places an entry only under a spec cache directory's slug, which seeding can turn back into a directory inside the worktree", () => {
@@ -180,7 +205,7 @@ describe("packs", () => {
     expect(poolPath(`.spec-cache/${name}`)).toEqual({ slug: ".spec-cache", name });
     expect(slugs([
       "..~..~..~home~user~.config~vibestack", "..~.spec-cache", ".spec-cache~..", ".~.spec-cache", "~.spec-cache", ".spec-cache~", "a~~.spec-cache",
-      "src", "ledger.json", ".incoming-x", "node_modules~x~.spec-cache", ".git~.spec-cache", ".spec-cache~node_modules",
+      "src", "ledger.json", ".incoming-x", "node_modules~x~.spec-cache", ".git~.spec-cache", ".spec-cache~node_modules", ".cache~selftest~.spec-cache", "apps~.turbo~.spec-cache",
       "a b~.spec-cache", "a\\b~.spec-cache", "a\0~.spec-cache", "ü~.spec-cache", "a~b~c~d~e~f~g~h~.spec-cache", `${"a".repeat(65)}~.spec-cache`, "",
     ])).toEqual([]);
     expect([`.spec-cache/sub/${name}`, `.spec-cache/${name}.tmp`, ".spec-cache", name].filter((item) => poolPath(item) !== null)).toEqual([]);
@@ -201,21 +226,78 @@ describe("packs", () => {
     expect(published).toMatchObject({ pushed: 1, pulled: 0, rejected: 0 });
     expect(a.ledger.fresh).toEqual([]);
     expect(a.ledger.published.map((ref) => ref.entries)).toEqual([8]);
-    expect([...cache.objects.keys()].filter((key) => key.endsWith(a.ledger.published[0]!.sha256) || key.endsWith(slotKey(a.repo, CLASS, 3))).sort())
-      .toEqual([`lalalune/vibestack/box/${a.ledger.published[0]!.sha256}`, `lalalune/vibestack/box/${slotKey(a.repo, CLASS, 3)}`].sort());
+    expect([...cache.objects.keys()].filter((key) => key.endsWith(a.ledger.published[0]!.sha256) || key.endsWith(slotKey(a.repo, CLASS, "keyed", 3))).sort())
+      .toEqual([`lalalune/vibestack/box/${a.ledger.published[0]!.sha256}`, `lalalune/vibestack/box/${slotKey(a.repo, CLASS, "keyed", 3)}`].sort());
 
     const imported = await b.exchange();
     expect(imported).toMatchObject({ pulled: 1, pushed: 0, rejected: 0, pulledBytes: a.ledger.published[0]!.bytes });
     expect(held(b.pool, items)).toEqual(items);
     for (const item of items) expect(fs.readFileSync(path.join(b.pool, item))).toEqual(fs.readFileSync(path.join(a.pool, item)));
     expect(Object.keys(b.ledger.imported)).toEqual([a.ledger.published[0]!.sha256]);
-    expect(b.lines).toEqual([expect.stringMatching(/^\[remote\] shared spec results: pulled 1 pack\(s\) \(.* MB, 8 new results\)\n$/)]);
+    expect(b.lines).toEqual([expect.stringMatching(/^pulled 1 pack\(s\) \(.* MB, 8 new results\)$/)]);
     expect(fs.readdirSync(b.pool).sort()).toEqual([".spec-cache", "packages~app~.spec-cache~formal"]);
 
     const before = cache.log.length;
     expect(await b.exchange()).toMatchObject({ pulled: 0, pushed: 0 });
-    expect(cache.log.slice(before)).toEqual(["POST /v8/artifacts?slug=vibestack", `GET /v8/artifacts/${slotKey(a.repo, CLASS, 3)}?slug=vibestack`]);
+    expect(cache.log.slice(before)).toEqual(["POST /v8/artifacts?slug=vibestack", `GET /v8/artifacts/${slotKey(a.repo, CLASS, "keyed", 3)}?slug=vibestack`]);
     expect(await a.exchange()).toMatchObject({ pulled: 0, pushed: 0 });
+  });
+
+  it("keeps the two entry formats apart: a box publishes each under its own slot, drops what no cache.ts would keep, and pulls only the formats its directories write", async () => {
+    const a = box(idFor(3));
+    const keyed = computed(a.pool, ".spec-cache", 2);
+    const plain = computed(a.pool, "vendor~eliza~.spec-cache", 2, plainEntry);
+    const cut = computed(a.pool, ".spec-cache", 1, () => ({ ...entry(), bytes: Buffer.from("cut short") }));
+    expect(await a.exchange([...keyed, ...plain, ...cut])).toMatchObject({ pushed: 2, rejected: 1, ledger: { fresh: [] } });
+    const of = (format: EntryFormat) => a.ledger.published.filter((ref) => ref.format === format);
+    expect([of("keyed").map((ref) => ref.entries), of("plain").map((ref) => ref.entries)]).toEqual([[2], [2]]);
+    expect([listed(a.repo, 3, "keyed"), listed(a.repo, 3, "plain")]).toEqual([of("keyed").map((ref) => ref.sha256), of("plain").map((ref) => ref.sha256)]);
+
+    const cold = box(idFor(9), a.repo);
+    expect(await cold.exchange()).toMatchObject({ pulled: 2, landed: 4, rejected: 0 });
+    expect(held(cold.pool, [...keyed, ...plain, ...cut])).toEqual([...keyed, ...plain]);
+
+    const older = box(idFor(10), a.repo);
+    older.ledger = { ...emptyLedger, reads: { ".spec-cache": "plain" } };
+    const before = cache.log.length;
+    expect(await older.exchange()).toMatchObject({ pulled: 1, landed: 2, rejected: 0 });
+    expect(packRequests(before, "GET", of("keyed"))).toEqual([]);
+    expect(held(older.pool, [...keyed, ...plain])).toEqual(plain);
+
+    const mixed = box(idFor(11), a.repo);
+    mixed.ledger = { ...emptyLedger, reads: { ".spec-cache": "plain", "vendor~eliza~.spec-cache": "keyed" } };
+    expect(await mixed.exchange()).toMatchObject({ pulled: 2, landed: 0, rejected: 0 });
+    expect(held(mixed.pool, [...keyed, ...plain])).toEqual([]);
+
+    const misfiledEntry = plainEntry();
+    const misfiled = pack([{ name: `.spec-cache/${misfiledEntry.name}`, bytes: misfiledEntry.bytes }]);
+    await put(sha256(misfiled), misfiled);
+    await put(slotKey(a.repo, CLASS, "keyed", 12), Buffer.from(JSON.stringify({ v: 1, packs: [{ sha256: sha256(misfiled), bytes: misfiled.length, entries: 1, at: new Date().toISOString() }] })));
+    const validKeyed = `.spec-cache/${misfiledEntry.name}`;
+    fs.writeFileSync(path.join(cold.pool, validKeyed), zstdCompressSync(why("action")));
+    expect(await cold.exchange([validKeyed])).toMatchObject({ pulled: 1, landed: 0, rejected: 1, pushed: 1, ledger: { fresh: [] } });
+  });
+
+  it("a box made from another's image owns none of its packs, and a box whose results another already published uploads only its own", async () => {
+    const a = box(idFor(3));
+    const items = computed(a.pool, ".spec-cache", 4);
+    await a.exchange(items);
+    const [theirs] = a.ledger.published;
+
+    const copy = box(idFor(5), a.repo);
+    fs.cpSync(a.pool, copy.pool, { recursive: true });
+    copy.ledger = a.ledger;
+    const before = cache.log.length;
+    expect(await copy.exchange()).toMatchObject({ pushed: 0, pulled: 0 });
+    expect(copy.ledger).toMatchObject({ box: idFor(5), published: [], imported: { [theirs!.sha256]: expect.any(String) } });
+    expect(cache.log.slice(before).filter((line) => line.startsWith("PUT") || line.includes(theirs!.sha256))).toEqual([]);
+    expect(cache.objects.has(slotObject(a.repo, 5))).toBe(false);
+
+    const sibling = box(idFor(9), a.repo);
+    fs.cpSync(a.pool, sibling.pool, { recursive: true });
+    const own = computed(sibling.pool, ".spec-cache", 1);
+    expect(await sibling.exchange([...items, ...own])).toMatchObject({ pulled: 1, landed: 0, pushed: 1, ledger: { fresh: [] } });
+    expect(sibling.ledger.published.map((ref) => ref.entries)).toEqual([1]);
   });
 
   it("rejects a pack whose bytes do not match its key and drops a bad entry while the others land, asking for no pack twice", async () => {
@@ -242,7 +324,7 @@ describe("packs", () => {
     const missing = "f".repeat(64);
     const refs = [[sha256(mixed), mixed], [forgedKey, forged], [sha256(escaping), escaping], [sha256(hostile), hostile], [missing, Buffer.from("x")]]
       .map(([sha, bytes]) => ({ sha256: sha as string, bytes: (bytes as Buffer).length, entries: 1, at }));
-    await put(slotKey(reader.repo, CLASS, 12), Buffer.from(JSON.stringify({ v: 1, packs: refs })));
+    await put(slotKey(reader.repo, CLASS, "keyed", 12), Buffer.from(JSON.stringify({ v: 1, packs: refs })));
 
     const result = await reader.exchange();
     expect(result).toMatchObject({ pulled: 3, rejected: 1 + 2 + 1 + 6 });
@@ -279,7 +361,7 @@ describe("packs", () => {
     const theirs = computed(b.pool, ".spec-cache", 2);
     await b.exchange(theirs);
     const stale = cache.objects.get(slotObject(a.repo, 6))!;
-    const slotPut = `PUT /v8/artifacts/${slotKey(a.repo, CLASS, 6)}?slug=vibestack`;
+    const slotPut = `PUT /v8/artifacts/${slotKey(a.repo, CLASS, "keyed", 6)}?slug=vibestack`;
     let replaced = 0;
     cache.stored = (line) => { if (line === slotPut && replaced++ === 0) cache.objects.set(slotObject(a.repo, 6), stale); };
     const mine = computed(a.pool, ".spec-cache", 2);
@@ -446,13 +528,12 @@ describe("packs", () => {
     const unknown = "unknown-".padEnd(48, "u");
     expect(await refused({ apiUrl: cache.url, token: TOKENS.box })).toBe(false);
     expect(await refused({ apiUrl: cache.url, token: unknown })).toBe(true);
-    const pool = temp(), lines: string[] = [];
+    const pool = temp();
     const fresh = computed(pool, ".spec-cache", 1);
     const before = cache.log.length;
-    const result = await exchange({ apiUrl: cache.url, token: unknown, mode: "rw" }, { key: "repo", platformClass: CLASS, pool }, { ...emptyLedger, fresh }, (line) => lines.push(line));
-    expect(result).toMatchObject({ pushed: 0, ledger: { fresh } });
+    const result = await exchange({ apiUrl: cache.url, token: unknown, mode: "rw" }, { key: "repo", platformClass: CLASS, pool }, { ...emptyLedger, fresh });
+    expect(result).toMatchObject({ pushed: 0, ledger: { fresh }, trouble: "the cache turned this box's token away (HTTP 401)" });
     expect(cache.log.slice(before)).toHaveLength(1);
-    expect(lines).toEqual(["[remote] shared spec results: the cache turned this box's token away (HTTP 401)\n"]);
     cache.intercept = () => 503;
     expect(await refused({ apiUrl: cache.url, token: TOKENS.box })).toBe(false);
     expect(await refused({ apiUrl: "http://127.0.0.1:9", token: TOKENS.box })).toBe(false);

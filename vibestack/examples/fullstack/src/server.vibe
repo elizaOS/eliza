@@ -1,5 +1,5 @@
-// spec/server.md, "The log tells which requests were answered, and with which edit each was accepted"; spec/server.md, "Every new request is answered by applying its edit if it makes sense and refusing it if not"; spec/client.md, "Story: Hear back from the server"
-import { type Server, Machine, NotAnEvent, acceptedAs, decodeEvent, decodeState, initial, machineOver } from "../gen/server.effect.vibe"
+// spec/server.md, "The log tells which requests were answered, and with which edit each was accepted"; spec/server.md, "Story: Reach the server over HTTP"; spec/server.md, "Every new request is answered by applying its edit if it makes sense and refusing it if not"; spec/client.md, "Story: Hear back from the server"
+import { type Server, Machine, NotAnEvent, acceptedAs, decodeEvent, decodeState, eventsRoute, initial, machineOver, snapshotRoute, streamRoute } from "../gen/server.effect.vibe"
 import type { Answer, Request, Snapshot } from "./protocol.vibe"
 
 module node {
@@ -57,9 +57,9 @@ effect function getStream() {
 }
 
 const Api = Layer.mergeAll(
-  HttpRouter.add("POST", "/api/events", provideService(postEvent(), HttpServerRequest.MaxBodySize, ByteSize.kibibytes(64))),
-  HttpRouter.add("GET", "/api/snapshot", getSnapshot()),
-  HttpRouter.add("GET", "/api/stream", getStream())
+  HttpRouter.add("POST", eventsRoute.instance.path, provideService(postEvent(), HttpServerRequest.MaxBodySize, ByteSize.kibibytes(64))),
+  HttpRouter.add("GET", snapshotRoute.instance.path, getSnapshot()),
+  HttpRouter.add("GET", streamRoute.instance.path, getStream())
 )
 
 /** `file` holds no state the server saved: it cannot be read, is not JSON, or is not a state that keeps the rules. */

@@ -6,8 +6,14 @@ interface Artifact {
   customMetadata?: Record<string, string>;
 }
 
+interface ArtifactWithBody extends Artifact {
+  body: ReadableStream<Uint8Array>;
+}
+
+const hasBody = (artifact: Artifact): artifact is ArtifactWithBody => "body" in artifact && artifact.body !== undefined;
+
 export interface CacheBucket {
-  get(key: string): Promise<(Artifact & { body: ReadableStream<Uint8Array> }) | null>;
+  get(key: string): Promise<ArtifactWithBody | null>;
   head(key: string): Promise<Artifact | null>;
   put(key: string, body: ReadableStream<Uint8Array> | Uint8Array, options: {
     httpMetadata: { contentType: string };
@@ -25,11 +31,25 @@ export interface CacheEnvironment {
 
 type Role = "read" | "write" | "box";
 
+export interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+interface EdgeCache {
+  match(request: Request | string): Promise<Response | undefined>;
+  put(request: Request | string, response: Response): Promise<void>;
+  delete(request: Request | string): Promise<boolean>;
+}
+
+declare const caches: { readonly default?: EdgeCache } | undefined;
+
 declare const FixedLengthStream: {
   new(length: number): { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> };
 };
 
 const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
+const MAX_EDGE_CACHE_BYTES = 8 * 1024 * 1024;
+const EDGE_CACHE_TTL_SECONDS = 300;
 const MAX_JSON_BYTES = 64 * 1024;
 const PREFIX = "lalalune/vibestack/";
 const HASH = /^[a-fA-F0-9]{1,128}$/;
@@ -57,6 +77,7 @@ async function first<T>(keys: readonly string[], look: (key: string) => Promise<
 }
 const equal = (left: ArrayBuffer, right: ArrayBuffer) => {
   const a = new Uint8Array(left), b = new Uint8Array(right);
+  if (a.length !== b.length) return false;
   let difference = 0;
   for (let i = 0; i < a.length; i++) difference |= a[i]! ^ b[i]!;
   return difference === 0;
@@ -74,8 +95,12 @@ function digestToken(value: string, cacheable = false): Promise<ArrayBuffer> {
       const oldest = tokenDigestCache.keys().next().value;
       if (oldest !== undefined) tokenDigestCache.delete(oldest);
     }
-    promise = crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(value));
-    tokenDigestCache.set(value, promise);
+    const created = crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(value));
+    promise = created;
+    tokenDigestCache.set(value, created);
+    void created.catch(() => {
+      if (tokenDigestCache.get(value) === created) tokenDigestCache.delete(value);
+    });
   }
   return promise;
 }
@@ -115,9 +140,27 @@ function metadataOf(headers: Headers): Record<string, string> {
   return metadata;
 }
 
-function artifactHeaders(artifact: Artifact): Headers {
+const EDGE_CACHE_ORIGIN = "https://vibestack-cache.internal/";
+const edgeCacheOf = (): EdgeCache | undefined => (typeof caches !== "undefined" ? caches?.default : undefined);
+const edgeCacheKey = (key: string) => `${EDGE_CACHE_ORIGIN}${key}`;
+
+function etagMatches(ifNoneMatch: string | null, etag: string | null): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === "*") return true;
+  const normalizedTarget = etag.replace(/^W\//, "").trim();
+  return trimmed.split(",").some((candidate) => candidate.trim().replace(/^W\//, "") === normalizedTarget);
+}
+
+function clientHeadersFrom(source: Headers): Headers {
+  const headers = new Headers(source);
+  headers.set("Cache-Control", "private, no-store");
+  return headers;
+}
+
+function artifactHeaders(artifact: Artifact, cacheControl = "private, no-store"): Headers {
   const headers = new Headers({ "Content-Type": "application/octet-stream", "Content-Length": String(artifact.size),
-    "Cache-Control": "private, no-store", ETag: artifact.httpEtag });
+    "Cache-Control": cacheControl, ETag: artifact.httpEtag });
   for (const name of METADATA) {
     const value = artifact.customMetadata?.[name];
     if (value !== undefined) headers.set(name, value);
@@ -147,6 +190,10 @@ async function upload(request: Request, env: CacheEnvironment, key: string): Pro
       throw new RequestError(503, "Artifact upload did not complete");
     }
   }
+  const edge = edgeCacheOf();
+  if (edge) {
+    try { await edge.delete(edgeCacheKey(key)); } catch { /* best-effort edge invalidation */ }
+  }
   return json({ urls: [request.url] });
 }
 
@@ -175,7 +222,7 @@ async function readJson(request: Request): Promise<unknown> {
   catch { throw new RequestError(400, "Invalid JSON"); }
 }
 
-async function handle(request: Request, env: CacheEnvironment): Promise<Response> {
+async function handle(request: Request, env: CacheEnvironment, ctx?: ExecutionContextLike): Promise<Response> {
   const role = await authorize(request, env);
   const url = new URL(request.url), path = url.pathname.replace(/^\/v8(?=\/)/, "");
   if (path === "/artifacts/status" && request.method === "GET") return json({ status: "enabled" });
@@ -184,23 +231,46 @@ async function handle(request: Request, env: CacheEnvironment): Promise<Response
     await request.body?.cancel();
     return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
   }
+  const edge = edgeCacheOf();
   if (path === "/artifacts" && request.method === "POST") {
     const body = await readJson(request);
     const hashes = body && typeof body === "object" && "hashes" in body ? body.hashes : undefined;
     if (!Array.isArray(hashes) || hashes.length > 100 || hashes.some((hash) => typeof hash !== "string" || !HASH.test(hash)))
       throw new RequestError(400, "Expected at most 100 artifact hashes");
+    const uniqueByHash = new Map<string, string[]>();
+    for (const hash of hashes as string[]) {
+      const normalized = hash.toLowerCase();
+      const list = uniqueByHash.get(normalized);
+      if (list) list.push(hash);
+      else uniqueByHash.set(normalized, [hash]);
+    }
+    const entries = [...uniqueByHash.entries()];
     const result: Record<string, unknown> = {};
-    // Sliding concurrency pool caps in-flight storage operations at 10 without wave-barrier stalls.
     let next = 0;
     const worker = async () => {
-      while (next < hashes.length) {
-        const hash = hashes[next++] as string;
-        const artifact = await first(keysOf(hash, role), (key) => env.CACHE_BUCKET.head(key));
-        result[hash] = artifact ? { size: artifact.size, taskDurationMs: Number(artifact.customMetadata?.["x-artifact-duration"] ?? 0),
-          ...artifact.customMetadata?.["x-artifact-tag"] !== undefined ? { tag: artifact.customMetadata["x-artifact-tag"] } : {} } : null;
+      while (next < entries.length) {
+        const [normalized, matchingHashes] = entries[next++]!;
+        const info = await first(keysOf(normalized, role), async (key) => {
+          if (edge) {
+            try {
+              const cached = await edge.match(edgeCacheKey(key));
+              if (cached) {
+                await cached.body?.cancel();
+                const size = Number(cached.headers.get("content-length") ?? 0);
+                const duration = Number(cached.headers.get("x-artifact-duration") ?? 0);
+                const tag = cached.headers.get("x-artifact-tag") ?? undefined;
+                return { size, taskDurationMs: duration, ...(tag !== undefined ? { tag } : {}) };
+              }
+            } catch { /* fall through to R2 */ }
+          }
+          const artifact = await env.CACHE_BUCKET.head(key);
+          return artifact ? { size: artifact.size, taskDurationMs: Number(artifact.customMetadata?.["x-artifact-duration"] ?? 0),
+            ...artifact.customMetadata?.["x-artifact-tag"] !== undefined ? { tag: artifact.customMetadata["x-artifact-tag"] } : {} } : null;
+        });
+        for (const hash of matchingHashes) result[hash] = info;
       }
     };
-    await Promise.all(Array.from({ length: Math.min(10, hashes.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(10, entries.length) }, worker));
     return json(result);
   }
   const artifact = path.match(/^\/artifacts\/([^/]+)$/)?.[1];
@@ -211,15 +281,51 @@ async function handle(request: Request, env: CacheEnvironment): Promise<Response
     return upload(request, env, keys[0]!);
   }
   if (request.method !== "GET" && request.method !== "HEAD") throw new RequestError(405, "Method not allowed");
-  const found = request.method === "HEAD" ? await first(keys, (key) => env.CACHE_BUCKET.head(key)) : await first(keys, (key) => env.CACHE_BUCKET.get(key));
-  if (!found) throw new RequestError(404, "Artifact not found");
-  return new Response("body" in found ? found.body as ReadableStream<Uint8Array> : null, { headers: artifactHeaders(found) });
+  const ifNoneMatch = request.headers.get("If-None-Match");
+  for (const key of keys) {
+    if (edge) {
+      try {
+        const cached = await edge.match(edgeCacheKey(key));
+        if (cached) {
+          if (etagMatches(ifNoneMatch, cached.headers.get("ETag"))) {
+            await cached.body?.cancel();
+            return new Response(null, { status: 304, headers: clientHeadersFrom(cached.headers) });
+          }
+          if (request.method === "HEAD") {
+            await cached.body?.cancel();
+            return new Response(null, { status: 200, headers: clientHeadersFrom(cached.headers) });
+          }
+          return new Response(cached.body, { status: 200, headers: clientHeadersFrom(cached.headers) });
+        }
+      } catch { /* fall through to R2 */ }
+    }
+    const found = request.method === "HEAD" ? await env.CACHE_BUCKET.head(key) : await env.CACHE_BUCKET.get(key);
+    if (!found) continue;
+    if (etagMatches(ifNoneMatch, found.httpEtag)) {
+      if (hasBody(found)) await found.body.cancel();
+      return new Response(null, { status: 304, headers: artifactHeaders(found) });
+    }
+    if (request.method === "HEAD" || !hasBody(found)) {
+      return new Response(null, { headers: artifactHeaders(found) });
+    }
+    if (edge && found.size <= MAX_EDGE_CACHE_BYTES) {
+      const [clientStream, cacheStream] = found.body.tee();
+      const cachePut = edge
+        .put(edgeCacheKey(key), new Response(cacheStream, { status: 200, headers: artifactHeaders(found, `public, max-age=${EDGE_CACHE_TTL_SECONDS}`) }))
+        .catch(() => undefined);
+      if (ctx) ctx.waitUntil(cachePut);
+      else void cachePut;
+      return new Response(clientStream, { headers: artifactHeaders(found) });
+    }
+    return new Response(found.body, { headers: artifactHeaders(found) });
+  }
+  throw new RequestError(404, "Artifact not found");
 }
 
 /** One repository's authenticated artifact service; R2 and credentials are Cloudflare bindings. */
-export async function fetch(request: Request, env: CacheEnvironment): Promise<Response> {
+export async function fetch(request: Request, env: CacheEnvironment, ctx?: ExecutionContextLike): Promise<Response> {
   let response: Response;
-  try { response = await handle(request, env); }
+  try { response = await handle(request, env, ctx); }
   catch (error) { response = error instanceof RequestError ? json({ error: error.message }, error.status) : json({ error: "Cache storage unavailable" }, 503); }
   return request.method === "HEAD" ? new Response(null, response) : response;
 }

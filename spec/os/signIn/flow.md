@@ -57,14 +57,14 @@ type SignIn = { plugin: Plugin, lastRequest: int, open: int, lastAttempt: int, a
 pure val initial: SignIn = { plugin: NotLoaded, lastRequest: 0, open: 0, lastAttempt: 0, attempt: 0, environment: Production, method: EmailCode,
   purpose: SignInPurpose, phase: Idle, serverCode: NoServerCode, google: GoogleNotRequested, credentialId: "" }
 pure def isLoaded(p: Plugin): bool = match p { | Loaded(l) => true | _ => false }
-pure def admits(p: Plugin, environment: Environment): bool = match p { | Loaded(l) => environment == Production or l.testEnvironments | _ => false }
+pure def admitsEnvironment(p: Plugin, environment: Environment): bool = match p { | Loaded(l) => environment == Production or l.testEnvironments | _ => false }
 pure def scopesRegistered(p: Plugin): bool = match p { | Loaded(l) => l.googleScopes | _ => false }
 pure def canLoad(s: SignIn): bool = s.plugin == NotLoaded
 pure def load(s: SignIn, registration: Registration, build: BuildKind): SignIn =
   { ...s, plugin: if (registration.complete) Loaded({ googleScopes: registration.googleScopes, testEnvironments: registration.testEnvironments or build == DebugBuild }) else RegistrationRefused }
 pure val registrationValues = Set({ complete: true, googleScopes: true, testEnvironments: false }, { complete: true, googleScopes: false, testEnvironments: true }, { complete: false, googleScopes: true, testEnvironments: true })
 pure def alwaysNothingStartsWithoutARegistration(s: SignIn): bool = not(isLoaded(s.plugin)) implies (s.phase == Idle and s.lastAttempt == 0 and s.lastRequest == 0)
-pure def alwaysAttemptInAnAdmittedEnvironment(s: SignIn): bool = s.phase != Idle implies admits(s.plugin, s.environment)
+pure def alwaysAttemptInAnAdmittedEnvironment(s: SignIn): bool = s.phase != Idle implies admitsEnvironment(s.plugin, s.environment)
 pure def sometimesRegistrationRefused(s: SignIn): bool = s.plugin == RegistrationRefused
 pure def sometimesTestEnvironmentInUse(s: SignIn): bool = s.phase != Idle and s.environment == Staging
 ```
@@ -83,7 +83,7 @@ pure def opened(environment: Environment, method: SignInMethod, purpose: Purpose
   { ...s, lastRequest: s.lastRequest + 1, open: s.lastRequest + 1, lastAttempt: s.lastAttempt + 1, attempt: s.lastAttempt + 1, environment: environment,
     method: method, purpose: purpose, phase: firstStep(method), serverCode: NoServerCode, google: GoogleNotRequested, credentialId: "" }
 pure def canStart(s: SignIn, environment: Environment, method: SignInMethod, readiness: Readiness, device: DeviceFacts): bool =
-  not(isBusy(s.phase)) and admits(s.plugin, environment) and canStartMethod(readiness, device, method)
+  not(isBusy(s.phase)) and admitsEnvironment(s.plugin, environment) and canStartMethod(readiness, device, method)
 pure def start(s: SignIn, environment: Environment, method: SignInMethod, readiness: Readiness, device: DeviceFacts): SignIn = opened(environment, method, SignInPurpose, s)
 pure def isCodeMethod(method: SignInMethod): bool = method == EmailCode or method == SmsCode
 pure def fitsMethod(phase: SignInPhase, method: SignInMethod): bool = match phase {
