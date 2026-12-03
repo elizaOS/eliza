@@ -32,7 +32,7 @@ it.effect("Send only what I meant: filler, sound annotations and echo are never 
     ["¿Llamo a Álex?", quiet, true],
   ]
   const got = cases.map(([text, window]) => accepted(text, window))
-  const notSpoken = ["*music*", "hello", "*Dramatic Mus", "(wait stop talking", "[laugh"].map((text) =>
+  const notSpoken = ["*music*", "hello", "*Dramatic Mus", "(wait stop talking", "[laugh", "(coughs", "[door kno", "hello (cou"].map((text) =>
     [isNonSpeechVoiceTranscript(text), mayBecomeNonSpeechVoiceTranscript(text)])
   const asked = [
     shouldRespondToVoiceTurn("uh huh"), shouldRespondToVoiceTurn("hmm"), shouldRespondToVoiceTurn("yes please"),
@@ -47,7 +47,7 @@ it.effect("Send only what I meant: filler, sound annotations and echo are never 
     assert.deepStrictEqual(["(coughs)", "♪ la la ♪", "♫ humming", "*laughs*", "[Music] Wait, what (sighs) time?"].map(spokenWordsOf),
       [[], [], [], [], ["wait", "what", "time"]])
     assert.deepStrictEqual(["um", "hmm", "uh", "stop", "wait"].map(isFillerWord), [true, true, true, false, false])
-    assert.deepStrictEqual(notSpoken, [[true, true], [false, false], [false, true], [false, false], [false, true]])
+    assert.deepStrictEqual(notSpoken, [[true, true], [false, false], [false, true], [false, true], [false, true], [false, true], [false, true], [false, false]])
     assert.deepStrictEqual(asked, [true, false, true, false, true, false])
     assert.deepStrictEqual(heardTurnFor("call alex or sam", reply, quiet),
       { ...quiet, words: 4, onlyFiller: false, overlapPercent: 100 })
