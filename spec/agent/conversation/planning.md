@@ -1838,6 +1838,28 @@ pure def lawAMoveChecksTheNewStart(statedStart: int, eventStart: int, eventEnd: 
 pure val changedEventsValues = Set(0, 1, 2)
 ```
 
+### A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort
+
+The phone runs a request the owner's own message asked for right after the
+reply, and its answer follows the reply. An earlier answer of the phone
+stays in the conversation, so a model asked the same thing again may copy
+it into its reply as if it were the new one: the owner then reads it twice,
+or reads one that no longer holds. When a step of the turn handed the phone
+such a request and it has not run yet, a reply that holds the whole words of
+an earlier answer the phone gave in this conversation (a read's follow-up)
+is asked for once more with a host note that says the phone has not
+answered yet. Its answer is kept when it no longer holds those words, and
+otherwise, or when that call fails, the reply is that step's own words for
+the owner, or a sentence that the phone is checking. A reply that only
+shares some of an earlier answer's words, and a turn whose request already
+ran, are kept as they are.
+
+```quint
+pure def answerRepeatsTheOld(waitsForThePhone: bool, holdsAnEarlierAnswer: bool): bool = waitsForThePhone and holdsAnEarlierAnswer
+pure def lawARequestThatRanKeepsItsReply(holdsAnEarlierAnswer: bool): bool = not(answerRepeatsTheOld(false, holdsAnEarlierAnswer))
+pure def lawANewReplyIsKept(waitsForThePhone: bool): bool = not(answerRepeatsTheOld(waitsForThePhone, false))
+```
+
 ## Story: Let my plugins learn from a finished turn
 
 > As the maker of a product, I want the evaluators my plugins register to
