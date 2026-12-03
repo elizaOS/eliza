@@ -11,6 +11,10 @@ jobs:
     timeout-minutes: 3
     environment: ${{ github.ref == 'refs/heads/staging' && 'eliza-cloud-v4-staging' || 'eliza-cloud-v4-production' }}
     steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26.13.0
+          package-manager-cache: false
       - name: Verify the serving database binding and fingerprint its provider endpoint
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
