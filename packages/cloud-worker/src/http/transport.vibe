@@ -12,7 +12,7 @@ import { newId } from "../shared/sealing.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
 import { prepareSynthesis, type PreparedSynthesis } from "../services/speech.vibe"
-import { countInferenceRate, type ObservedInferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
+import { countInferenceRate, countRateLimits, type ObservedInferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
 import { Store } from "../store/connection.vibe"
 import { refusalResponse, refused, Refused } from "./refusal.vibe"
 import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
@@ -131,7 +131,11 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   } else {
     const own = route.credentialLimit
     const credential = inferenceCredential(authorization)
-    if (own !== undefined && credential !== undefined) try admit({ subject: credential.digest, scope: own.scope, limit: own.limit, widthMs: minute })
+    if (own !== undefined && credential !== undefined && rateCache === undefined) try admit({ subject: credential.digest, scope: own.scope, limit: own.limit, widthMs: minute })
+    if (own !== undefined && credential !== undefined && rateCache !== undefined) {
+      const denied = try tryPromise({ try: () => countRateLimits(rateCache, now, [{ kind: "maps", name: own.scope, subject: credential.digest, limit: own.limit, windowMs: minute }]), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
+      if (denied) throw new Refused({ refusal: denied })
+    }
     if (own === undefined && rateCache !== undefined && route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily") {
       if (credential?.kind === "deviceKey" || credential?.kind === "lease") {
         const denied = try tryPromise({ try: () => countInferenceRate(rateCache, now, { kind: "credential", digest: credential.digest }), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })

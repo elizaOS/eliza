@@ -485,12 +485,15 @@ The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
 refused. A control marked consequential (it sends, calls, pays, signs out
 or deletes) runs only after the owner approves a review card that names it;
-every other press or fill of a control on screen runs at once only when the
-owner's own words name that control (half or more of its telling words) or,
-for a fill, hold the value it types, and otherwise after its review card as
-well, so words on the screen never stand in for the owner's. Calls, texts,
-emails and chat messages go only through their own operations: their Call and
-Send controls are withheld from the description. A control inside a review or approval card, the
+every other press or fill of a control on screen runs at once only for a
+whole affirmative instruction that names the same control, using its
+screen label or a known phrase for that view. A fill also names the same
+field and gives the exact value to write. A description, quotation or
+negated instruction results in no proposal. An affirmative press whose
+control cannot be matched to the owner's words waits for review. Calls,
+texts, emails and chat messages go only through their own operations: the
+agent refuses a generic press of a Call or Send control for those apps,
+even if the phone described the control. A control inside a review or approval card, the
 assistant's own chat, a password or other secret field and a withheld
 screen are never described, so never named, and the phone refuses them
 whatever label arrives. A fill never submits: sending what was typed is a
@@ -500,6 +503,7 @@ press of its own.
 type LabelMatch = NoControlMatches | OneControlMatches | SeveralControlsMatch
 type ControlConsequence = NoConsequence | OutwardConsequence | DestructiveConsequence
 type ScreenRun = ControlRunsNow | ControlNeedsReview | ControlNotRun
+type ScreenRequest = ScreenNotAsked | ScreenUnclear | ScreenExplicit | ScreenDedicated
 pure val screenLabelUnits = 120
 pure val screenValueUnits = 4000
 pure val exactValues = Set(0, 1, 2)
@@ -514,6 +518,10 @@ pure def screenRun(found: LabelMatch, consequence: ControlConsequence, usable: b
   if (found != OneControlMatches or not(usable)) ControlNotRun
   else if (consequence == NoConsequence or reviewed) ControlRunsNow
   else ControlNeedsReview
+pure def screenRequestRun(request: ScreenRequest, control: ScreenRun): ScreenRun =
+  if (request == ScreenNotAsked or request == ScreenDedicated or control == ControlNotRun) ControlNotRun
+  else if (request == ScreenExplicit and control == ControlRunsNow) ControlRunsNow
+  else ControlNeedsReview
 pure def lawAnExactLabelWins(sameLetters: int, beginnings: int): bool = labelMatch(1, sameLetters, beginnings) == OneControlMatches
 pure def lawAnAmbiguousLabelRunsNothing(consequence: ControlConsequence, usable: bool, reviewed: bool): bool =
   screenRun(SeveralControlsMatch, consequence, usable, reviewed) == ControlNotRun
@@ -521,6 +529,10 @@ pure def lawAConsequentialControlRunsOnlyReviewed(found: LabelMatch, consequence
   screenRun(found, consequence, usable, false) == ControlRunsNow implies consequence == NoConsequence
 pure def lawADisabledControlNeverRuns(found: LabelMatch, consequence: ControlConsequence, reviewed: bool): bool =
   screenRun(found, consequence, false, reviewed) == ControlNotRun
+pure def lawOnlyAnExplicitAvailableScreenRequestRunsNow(request: ScreenRequest, control: ScreenRun): bool =
+  (screenRequestRun(request, control) == ControlRunsNow) iff (request == ScreenExplicit and control == ControlRunsNow)
+pure def lawAnUnaskedOrDedicatedScreenRequestIsNeverProposed(control: ScreenRun): bool =
+  screenRequestRun(ScreenNotAsked, control) == ControlNotRun and screenRequestRun(ScreenDedicated, control) == ControlNotRun
 ```
 
 ### A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back

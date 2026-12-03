@@ -119,8 +119,7 @@ function statusWords(status: PhoneStatus): readonly string[] {
   ]
 }
 
-/** The phone status a message carries, as the model reads it beside that message; nothing when the message carries none. */
-export function phoneStatusNote(turn: Pick<DeviceTurn, "message">): string | undefined {
+function phoneStatusNote(turn: Pick<DeviceTurn, "message">): string | undefined {
   const status = readPhoneStatus(turn.message.content.metadata)
   const words = status === undefined ? [] : statusWords(status)
   return words.length === 0 ? undefined : `${statusLead}: ${words.join("; ")}. ${statusUse}`

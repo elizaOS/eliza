@@ -23,7 +23,7 @@ import { computeRuntime, keepWorking } from "../src/worker/canonical.vibe"
 import { loadInferenceGrant, readInferenceGrant } from "../src/services/inference-admission.vibe"
 import { cachedRelaySession, flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay, relaySession } from "../src/services/speech-session.vibe"
 import { flushInferenceFunding, flushInferenceUsage, refreshInferenceFunding } from "../src/services/inference-metering.vibe"
-import { inferenceDrainKey } from "../src/services/inference-cache.vibe"
+import { inferenceCache, inferenceDrainKey } from "../src/services/inference-cache.vibe"
 import { admit, minute, windowEndOf } from "../src/shared/rate-limit.vibe"
 import { windowLength } from "../gen/cloud__services__speechRelay.effect.vibe"
 import { check, clientFailure, organization, outcomeTag, serveOnStore, sql, testCloud, type Answer, type FakeServer, type ProfileEdit, type TestCloud } from "./support/cloud.vibe"
@@ -64,7 +64,7 @@ import { oneSecondWav, recordingBytes, recordingForm } from "./support/recording
 import { openRelay, upgradeStatus, type Received, type RelaySocket } from "./support/relay-socket.ts"
 import { realtimeSpeechPerDay, utcDayStart } from "../gen/cloud__billing__plans.ts"
 import { googleMapsFake, tilePng } from "./support/maps-fake.ts"
-import { mapsSweeps } from "../src/services/maps.vibe"
+import { mapsRoutes, mapsSweeps } from "../src/services/maps.vibe"
 import { osmFake } from "./support/maps-osm-fake.ts"
 import { authenticate } from "../src/http/request-auth.vibe"
 import { matchRoute, type Route } from "../src/http/routes.vibe"
@@ -2511,6 +2511,95 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         ["paid", "routes", 10_000, 10_000, 0, 0, 0, 0]
       ]
     }))
+  }), 60_000)
+
+  it.live('Keep included Maps free of organization locks and count Maps limits in Redis when configured (spec/cloud/services/maps.md, "Maps included with a valid plan costs the account nothing"; spec/cloud/services/maps.md, "A credential makes at most 300 tile requests and 60 other maps requests a minute"; spec/cloud/shared/rateLimit.md, "A request checked against several limits is counted in all of them or in none, and is told to retry when all of them admit")', () => scoped(effect {
+    const withIncluded: ProfileEdit = (profile) => ({
+      ...profile,
+      environments: { ...profile.environments, staging: { ...profile.environments.staging, maps: { ...profile.environments.staging.maps, funding: "included" } } }
+    })
+    const server = try acquireRelease(promise(() => serveInferenceCache()), (held) => promise(() => held.close()))
+    const cache = try Effect.fromNullishOr(inferenceCache({ INFERENCE_CACHE_URL: server.url, INFERENCE_CACHE_TOKEN: server.token }, "staging", "maps-rate-cache"))
+    const maps = try sync(() => googleMapsFake())
+    const clock = try sync(() => manualClock())
+    try sync(() => clock.set(7_200_100))
+    provide Clock.Clock = clock.clock {
+      const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", maps.handler), edit: withIncluded })
+      const free = try signedCaller(cloud, "cached-included-maps")
+      let transactions = 0
+      let orgLocks = 0
+      const observedStore: typeof Store.Service = {
+        location: cloud.store.location,
+        transaction: (body) => {
+          transactions += 1
+          return cloud.store.transaction((tx) => body({
+            ...tx,
+            query: (text, params) => {
+              if (text.includes("organizations") && text.includes("FOR UPDATE")) orgLocks += 1
+              return tx.query(text, params)
+            }
+          }))
+        }
+      }
+      const url = try serveOnStore({ ...cloud, store: observedStore }, mapsRoutes, withIncluded, cache)
+      const call = (path: string, init?: Parameters<typeof callCloud>[2]) => promise(() => callCloud(url, path, init))
+
+      transactions = 0
+      orgLocks = 0
+      const tileOne = try call("/api/v1/maps/tiles/0/0/0", { headers: { ...free.headers, "idempotency-key": "cached-tile-1" } })
+      const tileStats = [tileOne.status, transactions, orgLocks]
+
+      transactions = 0
+      orgLocks = 0
+      const searchOne = try call("/api/v1/maps/places/search", {
+        headers: { ...free.headers, "idempotency-key": "cached-search-1" },
+        json: { query: "Brandenburger Tor" }
+      })
+      const searchStats = [searchOne.status, transactions, orgLocks]
+
+      transactions = 0
+      orgLocks = 0
+      const replayed = try call("/api/v1/maps/places/search", {
+        headers: { ...free.headers, "idempotency-key": "cached-search-1" },
+        json: { query: "Brandenburger Tor" }
+      })
+      const replayStats = [replayed.status, orgLocks, maps.count("searchText")]
+
+      const capabilitiesStatuses: Array<number> = []
+      for (let index = 0; index < 28; index += 1) capabilitiesStatuses.push((try call("/api/v1/maps/capabilities", { headers: free.headers })).status)
+      const planLimited = try call("/api/v1/maps/places/search", {
+        headers: { ...free.headers, "idempotency-key": "cached-search-over" },
+        json: { query: "Alexanderplatz" }
+      })
+      const tileStill = try call("/api/v1/maps/tiles/0/0/0", { headers: { ...free.headers, "idempotency-key": "cached-tile-2" } })
+      const rateWindows = try sql(cloud, "SELECT count(*)::int AS n FROM rate_windows", [])
+
+      try cloud.store.transaction((tx) => tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [free.userId]))
+      const revoked = try call("/api/v1/maps/tiles/0/0/0", { headers: { ...free.headers, "idempotency-key": "cached-tile-revoked" } })
+
+      try check(() => assert.deepStrictEqual({
+        tileStats,
+        searchStats,
+        replayStats,
+        replayMatches: replayed.body,
+        planLimit: [
+          capabilitiesStatuses.every((status) => status === 200),
+          planLimited.status,
+          (planLimited.body as { readonly error?: string }).error,
+          typeof planLimited.headers["retry-after"],
+          tileStill.status,
+          Number(rateWindows[0]?.n),
+        ],
+        revoked: [revoked.status, maps.count("tile")],
+      }, {
+        tileStats: [200, 3, 0],
+        searchStats: [200, 4, 0],
+        replayStats: [200, 0, 1],
+        replayMatches: searchOne.body,
+        planLimit: [true, 429, "rate_limited", "string", 200, 0],
+        revoked: [401, 2],
+      }))
+    }
   }), 60_000)
 
   it.live("Blame the caller only for a place id the provider refuses, and answer a route to the same place (spec/cloud/services/maps.md, \"A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing\"; spec/cloud/services/maps.md, \"A route whose endpoints coincide is a zero-length route, never a malformed answer\")", () => scoped(effect {

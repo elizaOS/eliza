@@ -112,10 +112,8 @@ export async function act(actions: readonly Action[], name: string, runtime: IAg
   return action.handler(runtime, ownerTurn, undefined, { parameters } as never);
 }
 
-/** The contexts the agent host runs an owner's conversation turn in. */
 const ownerConversation = ["general"];
 
-/** The actions that act for the owner now: each passes the gate of the owner's conversation, and, asked for a workspace that does not exist, is not refused as not connected, which only an action with no workspace connected is. */
 export async function offered(actions: readonly Action[], runtime: IAgentRuntime): Promise<string[]> {
   const names: string[] = [];
   for (const action of actions) {

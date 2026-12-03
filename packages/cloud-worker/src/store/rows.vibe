@@ -50,14 +50,14 @@ export effect function loadRow<S, Ev, Out, Rejected, Corrupt>(tx: Tx, rows: Mach
   return { state, revision: toInt(found.revision), found: true }
 }
 
-export effect function stepRow<S, Ev, Out, Rejected, Corrupt>(
+export effect function stepLoadedRow<S, Ev, Out, Rejected, Corrupt>(
   tx: Tx,
   rows: MachineRows<S, Ev, Out, Rejected, Corrupt>,
   key: string,
+  loaded: Loaded<S>,
   event: Ev,
   columns: (state: S) => Columns
 ): Stepped<S, Out>!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
-  const loaded = try loadRow(tx, rows, key)
   const out = try rows.apply(loaded.state, event)
   const state = rows.next(out)
   const extra = Object.entries(columns(state))
@@ -73,4 +73,14 @@ export effect function stepRow<S, Ev, Out, Rejected, Corrupt>(
       )
   if (written.length !== 1) throw new RowConflict({ table: rows.table, key })
   return { state, out, revision: toInt(written[0].revision) }
+}
+
+export effect function stepRow<S, Ev, Out, Rejected, Corrupt>(
+  tx: Tx,
+  rows: MachineRows<S, Ev, Out, Rejected, Corrupt>,
+  key: string,
+  event: Ev,
+  columns: (state: S) => Columns
+): Stepped<S, Out>!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
+  return try stepLoadedRow(tx, rows, key, try loadRow(tx, rows, key), event, columns)
 }
