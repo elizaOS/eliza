@@ -4,7 +4,7 @@ import type { Action, ActionResult, ContextDefinition, EffectReceipt, IAgentRunt
 import { createdName, failureReport, retryAllowed, workflowListing, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import { dossierReply, dossierSource, dossierStarts } from "../gen/workflow__hostedDigest.effect.vibe"
 import { digestSourceState, phoneTimeTriggerCron, typedStepsText, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
-import { namedAutomations, otherAutomations, runAutomation, schedulePrompt, type AutomationRow, type OtherAutomations } from "./automations.vibe"
+import { changeAutomation, namedAutomations, otherAutomations, runAutomation, schedulePrompt, type AutomationRow, type OtherAutomations } from "./automations.vibe"
 import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.ts"
 import {
   normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
@@ -162,6 +162,46 @@ function promptTitle(instruction: string): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 20))}…`
 }
 
+type Beside = { readonly kind: "row"; readonly row: AutomationRow } | { readonly kind: "answered"; readonly result: ActionResult }
+
+/** The prompt or task the name names when it names no workflow, or the answer when it names none of them or several; any other refusal stands. */
+effect function besideWorkflows(
+  runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, refused: WorkflowRefused | WorkflowReferenceRefused, whole: boolean, nothing: string,
+): Beside!(WorkflowRefused | WorkflowReferenceRefused) {
+  if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_NOT_FOUND") throw refused
+  const others = try otherAutomations(runtime, zone)
+  const named = namedAutomations(others.rows, text(params.workflowName) ?? text(params.name) ?? text(params.workflowId) ?? "", whole)
+  const [only] = named
+  if (only === undefined) {
+    if (others.rows.length === 0 && others.unread.length === 0) throw refused
+    const beside = others.rows.map((row) => `“${row.name}”`).join(", ")
+    const known = [...((try service.list(false)) as WorkflowView[]).map((workflow) => `“${workflow.name}”`), ...(beside === "" ? [] : [beside])].join(", ")
+    return { kind: "answered", result: notApplied("WORKFLOW_NOT_FOUND", `Nothing in the owner's Workflows list matched that name. It holds: ${known === "" ? "nothing that could be read" : known}.${unreadNote(others)} ${nothing}`,
+      others.unread.length > 0 ? undefined : `I couldn't find that in your Workflows. You have: ${known}.`, { retryable: true }) }
+  }
+  if (named.length > 1) {
+    const matches = named.map((row) => `“${row.name}” (${row.label})`).join(", ")
+    return { kind: "answered", result: notApplied("WORKFLOW_AMBIGUOUS", `Several rows of the Workflows list match that name: ${matches}. ${nothing} Ask which one.`, `More than one matches that: ${matches}. Which one?`, { retryable: false }) }
+  }
+  return { kind: "row", row: only }
+}
+
+/** Remove or switch off the prompt or task a name names when it names no workflow. */
+effect function changeBeside(
+  runtime: IAgentRuntime, service: WorkflowService, params: Bag, zone: string, refused: WorkflowRefused | WorkflowReferenceRefused, op: "remove" | "deactivate", at: string,
+): ActionResult!(WorkflowRefused | WorkflowReferenceRefused) {
+  const found = try besideWorkflows(runtime, service, params, zone, refused, op === "remove", op === "remove" ? "Nothing was removed." : "Nothing was switched off.")
+  if (found.kind === "answered") return found.result
+  const { row } = found
+  const changed = try changeAutomation(runtime, row, op === "remove" ? "remove" : "switchOff")
+  if (!changed.applied) return notApplied(changed.code, changed.text, changed.text, { retryable: false })
+  return {
+    success: true, text: changed.text,
+    effectReceipts: [committed(`workflow.${op}`, `workflow.${row.kind}`, row.id, changed.version, at, at)],
+    data: { automation: { id: row.id, name: row.name, kind: row.label } },
+  }
+}
+
 effect function perform(
   runtime: IAgentRuntime, instance: WorkflowInstance, op: WorkflowOp, params: Bag, request: string, reading: Reading, messageId: string | undefined,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
@@ -310,7 +350,9 @@ effect function perform(
       return notApplied("WORKFLOW_ACTIVATE_IN_VIEW", `${sentence} Nothing was changed.`, sentence)
     }
     case "deactivate": {
-      const current = try resolve(service, params, op, reading)
+      const resolved = try Effect.result(resolve(service, params, op, reading))
+      if (Result.isFailure(resolved)) return try changeBeside(runtime, service, params, zone, resolved.failure, op, at)
+      const current = resolved.success
       const expectedVersionId = text(params.versionId)
       if (params.versionId !== undefined && expectedVersionId === undefined) throw new WorkflowRefused({ status: 400, message: "Select a valid workflow version before changing activation.", code: "WORKFLOW_VERSION_INVALID" })
       const workflow = (try writing(service.activation(current.id, expectedVersionId === undefined ? {} : { expectedVersionId }, false))) as WorkflowView
@@ -321,7 +363,12 @@ effect function perform(
     }
     case "remove":
     case "restore_removed": {
-      const current = try resolve(service, params, op, reading)
+      const resolved = try Effect.result(resolve(service, params, op, reading))
+      if (Result.isFailure(resolved)) {
+        if (op === "remove") return try changeBeside(runtime, service, params, zone, resolved.failure, op, at)
+        throw resolved.failure
+      }
+      const current = resolved.success
       const operation = op === "remove" ? "remove" : "restore"
       const { receipt } = try writing(service.lifecycle(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, operation }))
       if (receipt === null || typeof receipt !== "object") return notApplied("WORKFLOW_LIFECYCLE_UNKNOWN", "The change could not be confirmed.", "The change could not be confirmed.")
@@ -334,22 +381,9 @@ effect function perform(
     case "run": {
       const resolved = try Effect.result(resolve(service, params, op, reading))
       if (Result.isFailure(resolved)) {
-        const refused = resolved.failure
-        if (refused._tag !== "WorkflowReferenceRefused" || refused.code !== "WORKFLOW_NOT_FOUND") throw refused
-        const others = try otherAutomations(runtime, zone)
-        const named = namedAutomations(others.rows, text(params.workflowName) ?? text(params.name) ?? text(params.workflowId) ?? "")
-        const [only] = named
-        if (only === undefined) {
-          if (others.rows.length === 0 && others.unread.length === 0) throw refused
-          const beside = others.rows.map((row) => `“${row.name}”`).join(", ")
-          const known = [...((try service.list(false)) as WorkflowView[]).map((workflow) => `“${workflow.name}”`), ...(beside === "" ? [] : [beside])].join(", ")
-          return notApplied("WORKFLOW_NOT_FOUND", `Nothing in the owner's Workflows list matched that name. It holds: ${known === "" ? "nothing that could be read" : known}.${unreadNote(others)} Nothing ran.`,
-            others.unread.length > 0 ? undefined : `I couldn't find that in your Workflows. You have: ${known}.`, { retryable: true })
-        }
-        if (named.length > 1) {
-          const matches = named.map((row) => `“${row.name}” (${row.label})`).join(", ")
-          return notApplied("WORKFLOW_AMBIGUOUS", `Several rows of the Workflows list match that name: ${matches}. Nothing ran. Ask which one.`, `More than one matches that: ${matches}. Which one?`, { retryable: false })
-        }
+        const found = try besideWorkflows(runtime, service, params, zone, resolved.failure, false, "Nothing ran.")
+        if (found.kind === "answered") return found.result
+        const only = found.row
         const ran = try runAutomation(runtime, only, zone)
         if (!ran.started) return notApplied(ran.code, ran.text, ran.text, { retryable: false })
         return {
@@ -455,7 +489,7 @@ export const workflowAction: Action = {
   cacheStable: true,
   cacheScope: "agent",
   similes: ["AUTOMATION", "AUTOMATIONS", "CREATE_AUTOMATION", "EDIT_AUTOMATION", "RUN_AUTOMATION", "CREATE_WORKFLOW", "WORKFLOW_CREATE", "EDIT_WORKFLOW", "UPDATE_WORKFLOW", "RUN_WORKFLOW", "LIST_WORKFLOWS", "DEACTIVATE_WORKFLOW", "WORKFLOW_EXECUTIONS"],
-  description: "Manage everything the owner's Workflows list holds: workflows, scheduled prompts, and scheduled tasks such as check-ins. list names each with its schedule and the times it runs on date (default today), so it answers what is scheduled on a day. run starts any of them by name. create with cron saves and switches on a scheduled prompt: at each time the agent itself carries out instruction with all its tools (messages, email, Slack, Telegram, calendar and the rest) and posts the result in chat; use it for anything on a schedule that reads or summarizes the owner's apps. create without cron drafts a sandboxed JS code workflow (input, steps, model calls, approvals, signals, sleep) that only computes and writes model text; it cannot read phone Notes/Calendar/Reminders or the owner's other apps, access web/files, or notify/message/remind (run history only), and stays off until reviewed in Workflows. modify edits chat-created workflows (turns off until reviewed); view-built workflows are edited & schedules turned on in Workflows view. remove archives & stops schedule; restore_removed & restore leave workflow off. dossier runs on-demand today briefing from reviewed phone sources.",
+  description: "Manage everything the owner's Workflows list holds: workflows, scheduled prompts, and scheduled tasks such as check-ins. list names each with its schedule and the times it runs on date (default today), so it answers what is scheduled on a day. run starts any of them by name. create with cron saves and switches on a scheduled prompt: at each time the agent itself carries out instruction with all its tools (messages, email, Slack, Telegram, calendar and the rest) and posts the result in chat; use it for anything on a schedule that reads or summarizes the owner's apps. create without cron drafts a sandboxed JS code workflow (input, steps, model calls, approvals, signals, sleep) that only computes and writes model text; it cannot read phone Notes/Calendar/Reminders or the owner's other apps, access web/files, or notify/message/remind (run history only), and stays off until reviewed in Workflows. modify edits chat-created workflows (turns off until reviewed); view-built workflows are edited & schedules turned on in Workflows view. remove archives a workflow & stops its schedule, or deletes a scheduled prompt; deactivate also switches a scheduled prompt off; restore_removed & restore leave workflow off. dossier runs on-demand today briefing from reviewed phone sources.",
   descriptionCompressed: "Manage the Workflows list (list|search|get|create|modify|rename|deactivate|remove|restore_removed|run|dossier|cancel_run|executions|revisions|restore|eval_samples). list gives schedules; run starts any row; create+cron saves a scheduled prompt; code workflows cannot read phone Notes/Calendar/Reminders or notify, and are reviewed in Workflows.",
   summarize: (result, params) => {
     const op = typeof params.action === "string" ? params.action : "op"
@@ -476,7 +510,7 @@ export const workflowAction: Action = {
     { name: "sourceId", required: false, description: "Reviewed phone source ID (dossier, when choosing).", descriptionCompressed: "Dossier source ID", schema: { type: "string" } },
     { name: "versionId", required: false, description: "Version ID (required: restore; optional current-version guard: deactivate).", descriptionCompressed: "Revision/expected version", schema: { type: "string" } },
     { name: "workflowId", required: false, description: "", descriptionCompressed: "Workflow ID", schema: { type: "string" } },
-    { name: "workflowName", required: false, description: "Name as the owner said it, if ID unknown; run also takes a scheduled prompt's or task's name.", descriptionCompressed: "Exact workflow name", schema: { type: "string" } },
+    { name: "workflowName", required: false, description: "Name as the owner said it, if ID unknown; run, remove and deactivate also take a scheduled prompt's or task's name.", descriptionCompressed: "Exact workflow name", schema: { type: "string" } },
   ],
   validate: async (runtime) => workflowInstances.has(runtime),
   handler: async (runtime, message, _state, options) => {
