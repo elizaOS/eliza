@@ -639,3 +639,42 @@ it.effect("A due date that states no year is refused instead of silently resolvi
     control: [true, "2026-12-20", "2026-12-20", "2026-12-20", "2026-12-20", 201, "2026-12-20"],
   }))
 })
+
+it.effect("A repeat or due time stated on update with no due date is refused and changes nothing (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/editor.md, \"Story: Create and edit a reminder safely\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const said = try tryPromise(async () => {
+    await run({ op: "create", title: "Water plants" })
+    const repeatOnly = await run({ op: "update", title: "Water plants", recurrence: "daily" })
+    const timeOnly = await run({ op: "update", title: "Water plants", dueTime: "9am" })
+    const snapshot = ((await phone.call("GET", "/api/reminders")).body as unknown as RemindersSnapshot)
+    const item = snapshot.items.find((entry: ReminderItem) => entry.title === "Water plants")
+    const routeCall = item === undefined ? undefined : await phone.call("PATCH", `/api/reminders/items/${item.id}`, { recurrence: "weekly" })
+    const routeRepeatOnly = { status: routeCall?.status ?? 0, error: routeCall?.body.error }
+    const dated = await run({ op: "update", title: "Water plants", dueDate: "2026-12-01", dueTime: "9am", recurrence: "daily" })
+    const after = ((await phone.call("GET", "/api/reminders")).body as unknown as RemindersSnapshot)
+    const summarize = (result: Awaited<ReturnType<typeof run>>) => {
+      const value = (result?.data as { readonly item?: ReminderItem } | undefined)?.item
+      return { success: result?.success, dueDate: value?.dueDate, dueMinute: value?.dueMinute, recurrence: value?.recurrence }
+    }
+    return {
+      repeatOnly: summarize(repeatOnly),
+      timeOnly: summarize(timeOnly),
+      kept: item === undefined ? undefined : { dueDate: item.dueDate, dueMinute: item.dueMinute, recurrence: item.recurrence, revision: item.revision },
+      routeRepeatOnly,
+      dated: summarize(dated),
+      final: after.items.map((entry: ReminderItem) => ({ title: entry.title, dueDate: entry.dueDate, recurrence: entry.recurrence })),
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    repeatOnly: { success: false, dueDate: undefined, dueMinute: undefined, recurrence: undefined },
+    timeOnly: { success: false, dueDate: undefined, dueMinute: undefined, recurrence: undefined },
+    kept: { dueDate: null, dueMinute: null, recurrence: "none", revision: 1 },
+    routeRepeatOnly: { status: 400, error: "invalid_reminder_due_date" },
+    dated: { success: true, dueDate: "2026-12-01", dueMinute: 540, recurrence: "daily" },
+    final: [{ title: "Water plants", dueDate: "2026-12-01", recurrence: "daily" }],
+  }))
+})

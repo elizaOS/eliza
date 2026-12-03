@@ -144,6 +144,7 @@ effect function patchRoute(book: Book, id: string, body: Params): Answer!Reminde
   const reschedule = body.rescheduleCompleted === true
   if (dueMinute === "invalid") return invalid(reschedule ? "invalid_reminder_reschedule" : "invalid_reminder_due_time")
   if (dueDate === "invalid") return invalid(reschedule ? "invalid_reminder_reschedule" : "invalid_reminder_due_date")
+  if (!reschedule && (dueDate === undefined ? before?.dueDate ?? null : dueDate) === null && (typeof dueMinute === "number" || (recurrence ?? "none") !== "none")) return invalid("invalid_reminder_due_date")
   const retimed = before !== undefined && ((dueDate !== undefined && dueDate !== before.dueDate) || (dueMinute !== undefined && dueMinute !== before.dueMinute)
     || (alertMinutes !== undefined && alertMinutes !== before.alertMinutes) || (recurrence !== undefined && recurrence !== before.recurrence))
   if (!reschedule && expected !== undefined && before?.completed === true && retimed) return conflict("reminder_reschedule_needs_review")

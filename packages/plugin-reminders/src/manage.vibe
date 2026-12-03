@@ -310,6 +310,7 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       if (dueMinute === "invalid") return refused(invalidDueTime)
       const dueDate = dueDateOf(params, now, zone)
       if (dueDate === "invalid") return refused(invalidDueDate)
+      if ((dueDate === undefined ? target.dueDate : dueDate) === null && (typeof dueMinute === "number" || (recurrenceOf(params.recurrence) ?? "none") !== "none")) return refused(invalidDueDate)
       const updated = try patchItem(book, target.id, {
         title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate, dueMinute,
         alertMinutes: params.alertMinutes === null ? null : count(params, "alertMinutes"), recurrence: recurrenceOf(params.recurrence),
