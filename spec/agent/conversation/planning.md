@@ -125,9 +125,8 @@ pure def lawOnlyTheCueIsRemovedFromActionFields(submittedFields: Set[str]): bool
 ### Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history
 
 The system prompt is the character's: its system text, bio, style and
-message examples, then two fixed rules, the same text in every call: one
-for the cue a tool call carries (below), then one for working a request
-through (below). The offered tools are sent in the order of their
+message examples, then one fixed rule for the cue a tool call carries
+(below), the same text in every call. The offered tools are sent in the order of their
 names, each in the form the turn gives it (below) with the same required
 `cue` field first (below), so they change only
 when what the turn offers does: no action's own check of a message
@@ -186,54 +185,6 @@ type ToolFact = LaunchAllowed | DeviceNegotiation | InstallationViews | BrowserC
 pure def shapesTools(f: ToolFact): bool = f == LaunchAllowed or f == DeviceNegotiation or f == InstallationViews or f == BrowserCommanded
 pure def carriedByMessage(f: ToolFact): bool = f == MessageWords or f == ScreenShown or f == ViewDelivery
 pure def lawNothingAMessageCarriesShapesTheTools(f: ToolFact): bool = carriedByMessage(f) implies not(shapesTools(f))
-```
-
-### A request of several parts is worked until each part is done or told, and what was not found is looked for wider before it is told missing
-
-A message may ask for several things at once: "text Sam I'm late, move my
-three o'clock to four, and remind me to buy milk". The second fixed rule
-of the system prompt tells the model to note every part asked for, in the
-person's order, to call tools for every part, with independent reads
-together in one response and a call that needs an earlier result after
-it, and after each tool result to check which parts are still open and
-keep calling tools until each is done or plainly cannot be done. The turn
-still plans at most eight steps (above), so six parts, or a part and the
-lookups it widens to, fit in one turn. The reply then tells each part in
-order: what was done, what was found, and what could not be done and why.
-
-The owner often names a thing by what it is about: "where was that thing
-about a fruit?" means the note titled "Pineapple". When a lookup finds
-nothing, fails, or leaves the model unsure what was meant, the rule tells
-it to look wider before saying so, one level at a time: the same place
-with broader or related words, where a category covers its members; the
-same place with no filter, judging each item by meaning; the other places
-it could be (notes, reminders, calendar, messages, mail, files and
-contacts); and then what the person's screen shows and what was said
-earlier in the conversation. It looks only with calls that read, and
-never creates, changes, sends, opens or deletes anything to look. Only
-after the last of them does it say the
-thing was not found, naming the best near matches it saw and asking which
-was meant; when several fit, it names the likeliest and the others
-briefly.
-
-```quint
-type Widening = SameWords | BroaderWords | WholeStore | OtherStores | TurnContext | AskWithNearest
-pure def wider(w: Widening): Widening = match w {
-  | SameWords => BroaderWords | BroaderWords => WholeStore | WholeStore => OtherStores
-  | OtherStores => TurnContext | TurnContext => AskWithNearest | AskWithNearest => AskWithNearest
-}
-pure def widening(w: Widening): int = match w {
-  | SameWords => 0 | BroaderWords => 1 | WholeStore => 2 | OtherStores => 3 | TurnContext => 4 | AskWithNearest => 5
-}
-pure def toldMissing(w: Widening): bool = w == AskWithNearest
-pure val wValues = Set(SameWords, BroaderWords, WholeStore, OtherStores, TurnContext, AskWithNearest)
-pure def lawEachLevelLooksWider(w: Widening): bool = not(toldMissing(w)) implies widening(wider(w)) == widening(w) + 1
-pure def lawEveryLookupEndsInAnAnswer(w: Widening): bool = toldMissing(wider(wider(wider(wider(wider(w))))))
-pure def lawMissingIsToldOnlyAfterTheWidestLook(w: Widening): bool = toldMissing(w) implies widening(w) == widening(AskWithNearest)
-type FixedRule = CueRule | WorkRule
-pure def rulePosition(r: FixedRule): int = match r { | CueRule => 0 | WorkRule => 1 }
-pure val rValues = Set(CueRule, WorkRule)
-pure def lawTheCueRuleComesFirst(r: FixedRule): bool = rulePosition(r) >= rulePosition(CueRule)
 ```
 
 ### A spoken message asks the model for one short spoken turn, and a typed message never does
