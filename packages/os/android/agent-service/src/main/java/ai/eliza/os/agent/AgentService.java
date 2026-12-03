@@ -118,6 +118,7 @@ public class AgentService extends Service {
   private volatile AgentPolicy policy = new AgentPolicy(null, null);
   private int appliedStartId;
   private boolean foreground;
+  private volatile boolean stoppingSelf;
   private Notice shown = Notice.NONE;
   private String initFailure;
   private AgentDirectories directories;
@@ -397,19 +398,26 @@ public class AgentService extends Service {
 
   public static void credentialChanged(Context context) {
     AgentService service = live;
-    if (service != null) {
-      service.later(() -> service.settled(service::syncCredential));
+    if (service != null && !service.stoppingSelf && service.later(() -> service.settled(service::syncCredential))) {
       return;
     }
     if (signedIn()) start(context);
   }
 
   static boolean signedIn() {
-    try { return registered == AgentCredentials.NONE || registered.current() != null; }
-    catch (Exception unreadable) {
+    try {
+      if (registered == AgentCredentials.NONE) return true;
+      AgentCredentials.Active active = registered.current();
+      return active != null && !expired(active);
+    } catch (Exception unreadable) {
       Log.w(TAG, "The device credential could not be read", unreadable);
       return false;
     }
+  }
+
+  static boolean shouldDropForeground(AgentPolicy.State state) {
+    return state.phase() == Phase.STOPPED
+      || (state.phase() == Phase.FAILED && state.failure() == AgentPolicy.Cause.CREDENTIAL);
   }
 
   public static Review reviewRecovery(Context context) {
@@ -623,9 +631,14 @@ public class AgentService extends Service {
     }));
   }
 
-  private void later(Runnable task) {
-    try { effects.execute(task); }
-    catch (RejectedExecutionException closed) { Log.d(TAG, "The agent service has ended and takes no more work"); }
+  private boolean later(Runnable task) {
+    try {
+      effects.execute(task);
+      return true;
+    } catch (RejectedExecutionException closed) {
+      Log.d(TAG, "The agent service has ended and takes no more work");
+      return false;
+    }
   }
 
   private <T> T call(Callable<T> task) throws IOException {
@@ -649,17 +662,23 @@ public class AgentService extends Service {
     int startId = appliedStartId;
     main.post(() -> {
       AgentPolicy.State state = policy.state();
-      boolean stopped = state.phase() == Phase.STOPPED;
-      if (stopped && foreground) {
+      boolean dropForeground = shouldDropForeground(state);
+      if (dropForeground && foreground) {
         stopForeground(STOP_FOREGROUND_REMOVE);
         foreground = false;
-      } else if (!stopped && !foreground) {
+        shown = Notice.NONE;
+      } else if (!dropForeground && !foreground) {
         showForeground();
-      } else if (!stopped && state.notice() != shown) {
+      } else if (!dropForeground && state.notice() != shown) {
         getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, runtimeNotification(state.notice()));
         shown = state.notice();
       }
-      if (stopped && !state.child()) stopSelfResult(startId);
+      if (dropForeground && !state.child() && startId > 0 && stopSelfResult(startId)) {
+        stoppingSelf = true;
+        synchronized (LOCK) {
+          synchronized (EPOCH_LOCK) { if (live == this) live = null; }
+        }
+      }
     });
   }
 
@@ -1052,6 +1071,10 @@ public class AgentService extends Service {
   }
 
   private void syncCredential() {
+    if (stoppingSelf) {
+      if (signedIn()) start(this);
+      return;
+    }
     try { sync(credentials().current()); }
     catch (Exception unreadable) {
       messagesCredential = null;
