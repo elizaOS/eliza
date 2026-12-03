@@ -79,17 +79,18 @@ function statEntry(file: string, checkGen?: (text: string) => boolean, wantNames
   const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
   if (!stat) return undefined;
   const at = formatStamp(stat);
+  const bytes = fs.readFileSync(file);
+  const sha = createHash("sha256").update(bytes).digest("hex");
   const cached = fileDigestCache.get(file);
-  if (cached && cached.stamp === at) {
+  if (cached?.stamp === at && cached.sha === sha) {
     putDigestCache(file, cached);
     return cached;
   }
-  const bytes = fs.readFileSync(file);
   const text = checkGen || wantNames ? bytes.toString("utf8") : undefined;
   const hasContract = bytes.includes("//@");
   const entry: Stamped = {
     stamp: at,
-    sha: createHash("sha256").update(bytes).digest("hex"),
+    sha,
     hasContract,
     ...(checkGen ? { genImport: checkGen(text!) } : {}),
     ...(text !== undefined ? { mayRunTools: FORMAL_TOOL_REF.test(text) } : {}),
@@ -104,14 +105,14 @@ export function readFileWithDigest(file: string): { sha: string; text: string } 
   const at = formatStamp(stat);
   const cached = fileDigestCache.get(file);
   const bytes = fs.readFileSync(file);
+  const shaHex = createHash("sha256").update(bytes).digest("hex");
   const text = bytes.toString("utf8");
-  if (cached && cached.stamp === at) {
+  if (cached?.stamp === at && cached.sha === shaHex) {
     if (cached.mayRunTools === undefined) cached.mayRunTools = FORMAL_TOOL_REF.test(text);
     if (cached.hasContract === undefined) cached.hasContract = bytes.includes("//@");
     putDigestCache(file, cached);
     return { sha: cached.sha, text };
   }
-  const shaHex = createHash("sha256").update(bytes).digest("hex");
   putDigestCache(file, { stamp: at, sha: shaHex, hasContract: bytes.includes("//@"), mayRunTools: FORMAL_TOOL_REF.test(text) });
   return { sha: shaHex, text };
 }
@@ -193,7 +194,7 @@ export function cachedFileData<T>(file: string, key: "shelled", compute: (bytes:
   return computed;
 }
 
-/** SHA-256 hex digest of a file, cached in memory while its stat stamp (dev, ino, size, mtimeNs, ctimeNs) is unchanged. */
+/** SHA-256 hex digest of the file contents observed by this read. */
 export function fileDigest(file: string): string {
   const entry = statEntry(file);
   if (!entry) throw new Error(`ENOENT: no such file or directory, open '${file}'`);

@@ -118,12 +118,16 @@ the UI stories and the design theme before analysis reads their outputs.
 
 ## Changing the tools
 
-Eliza's vendored toolchain incorporates upstream changes through [Vibestack `bf28958`](https://github.com/lalalune/vibestack/commit/bf289582446ad9bd92a58a44013f79d28f471715) (0.3.2: kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330) and [#333](https://github.com/lalalune/vibestack/pull/333)), except what only upstream's own repository uses: its template app and its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
+Eliza's vendored toolchain incorporates upstream changes through [Vibestack `64d9ac13`](https://github.com/lalalune/vibestack/commit/64d9ac136645fe533fcc34f5daf8a2df6d4638c8) (0.3.2: kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330), [#333](https://github.com/lalalune/vibestack/pull/333), [#334](https://github.com/lalalune/vibestack/pull/334) and [#336](https://github.com/lalalune/vibestack/pull/336); then the branded secrets of [#331](https://github.com/lalalune/vibestack/pull/331), the checked values of [#335](https://github.com/lalalune/vibestack/pull/335), the remounted component's current state of [#338](https://github.com/lalalune/vibestack/pull/338) and the confirmed file digests of [#340](https://github.com/lalalune/vibestack/pull/340)), except what only upstream's own repository uses: its template app and its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
 Eliza also carries its product-specific proof rendering, positive guard probes, check phase reporting,
 and workspace and CI integration, and spec companions: `specCompanions` in the root `package.json`,
 read by `specCompanionPaths`, `areaDirs` and `codeDirs` (`vibestack/util.ts`), `mirrorGen`'s owner
 directories (`vibestack/units.ts`) and the companion counting in `vibestack/testing/check.ts`
-(SPEC.md, "One spec tree"). These are not upstream yet; a sync from Vibestack keeps them.
+(SPEC.md, "One spec tree"), and the sealing of a secret that is a record, a list or a set, or holds
+secrets: `sealing` and `sealedSig` in `vibestack/gen/secrecy.ts`, read by `vibestack/gen/print.ts` and
+`vibestack/gen/typescript.ts`, which reveal and conceal such a secret wherever generated code reads or
+makes one, element by element where a list crosses (SPEC.md, "Secrets"). These are not upstream yet; a
+sync from Vibestack keeps them.
 
 | File | Role |
 |---|---|
@@ -137,7 +141,7 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 | `vibestack/util.ts` | source discovery, package fingerprints and citations |
 | `vibestack/testing/check.ts` | the `tests` stage and the rules it holds tests to |
 | `vibestack/gen/vibe.ts` | `gen/<name>.effect.vibe`, read off the generated TypeScript |
-| `vibestack/machine.ts` | `gen/_machine.ts`, a copy in each package's `gen/`: what its generated machines share when the program runs, the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`) and senders (`Sender`, made by `authenticated`) |
+| `vibestack/machine.ts` | `gen/_machine.ts`, a copy in each package's `gen/`: what its generated machines share when the program runs, the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`), senders (`Sender`, made by `authenticated`), the brand of a secret (`Secret`, made and read by generated code alone) and that of a checked value (`Checked`, given by a spec predicate `valid…`) |
 | `vibestack/gen/react.ts` | `gen/<name>.react.ts` (`useMachine`), in a package that depends on React |
 | `vibestack/scan.ts` | how a spec's lines are read; imports nothing, so Studio's page uses it too |
 | `vibestack/studio/` | Studio, a workspace package with its own spec, checked by `pnpm --filter vibestack-studio check`: change `spec/`, then its shell in `src/`. Under `pnpm dev`, its `dev` script waits for what its build does, Studio's `gen` and the packages it builds on, then rebuilds the page it serves on each save of the page's sources, and builds afresh when the Vite config, `vibestack/design` or the tokens change: reload the browser, no restart |
@@ -157,10 +161,10 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 | `vibestack/gen/types.ts` | everything decided by a type |
 | `vibestack/gen/print.ts` | expressions |
 | `vibestack/gen/classify.ts` | which definition is a transition, a guard or a rule |
-| `vibestack/gen/admits.ts` | who each transition's guard can admit, read off its conditions on the sender; the subsets a predicate on a sum names |
+| `vibestack/gen/admits.ts` | who each transition's guard can admit, read off its conditions on the sender; the subsets a predicate on a sum names, and the checks a predicate `valid…` names |
 | `vibestack/gen/kinds.ts`, `vibestack/kinds.ts` | kinds and instances: what a kind declares, the Quint that asks its rules of a spec's instances beside `reflected`, and running it (SPEC.md, "Kinds and instances") |
 | `vibestack/device.ts` | the network probes and the app-folder answer a `vibestackVite` dev server gives, which Studio's App drawer reads to show how a device opens the app |
-| `vibestack/gen/secrecy.ts` | where a secret may go |
+| `vibestack/gen/secrecy.ts` | where a secret may go, and where `gen/<name>.ts`, in which a secret is a brand, reveals or conceals one |
 | `vibestack/gen/typescript.ts`, `vibestack/gen/harness.ts` | `gen/<name>.ts`, and the Quint module `gen/<name>.run.qnt` that simulation runs |
 | `vibestack/selftest.ts`, `vibestack/fixtures/` | the tool selftest and the specs it uses besides the order example |
 | `vibestack/selftests/` | the docs and standalone example selftests, and helpers used by the selftests |

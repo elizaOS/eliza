@@ -54,6 +54,8 @@ export interface Requirements {
   readonly memoryBytes: number;
   /** What the box sets aside to admit the run: the limit when the project named one, else at most 2 GB. */
   readonly reserveBytes: number;
+  /** The limit setup, provision and start run under: the project's largest command's, since they serve every command. */
+  readonly setupMemoryBytes: number;
   readonly cpus: number;
   readonly watch: boolean;
   readonly local: boolean;
@@ -171,8 +173,10 @@ export function requirementsFor(layers: readonly RemoteProject[], script: string
   const memoryBytes = Math.round((override.memoryGb ?? merged.memoryGb ?? DEFAULTS.memoryGb) * GB);
   const watch = override.watch ?? (script !== null && WATCHED.test(script));
   const env = (merged.env ?? []).map((entry) => ENV_ENTRY.exec(entry)!);
+  const largestGb = Math.max(merged.memoryGb ?? DEFAULTS.memoryGb, ...layers.flatMap((layer) => Object.values(layer.commands ?? {}).flatMap((command) => (command.local ? [] : [command.memoryGb ?? 0]))));
   return {
     memoryBytes,
+    setupMemoryBytes: Math.max(memoryBytes, Math.round(largestGb * GB)),
     // Most runs peak well below their limit; reserving all of it would admit few at a time.
     reserveBytes: override.memoryGb === undefined ? Math.min(memoryBytes, 2 * GB) : memoryBytes,
     cpus: override.cpus ?? merged.cpus ?? DEFAULTS.cpus,

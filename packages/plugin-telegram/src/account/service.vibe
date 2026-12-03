@@ -2,7 +2,7 @@
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto, TelegramMediaData } from "@elizaos/plugin-telegram-client"
-import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
+import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, declassifyCodeToTelegram, declassifyPasswordToTelegram, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, type SendOutcome, Schemas as AccountSchemas } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Event as NoticeEvent, type Incoming, type Noticed } from "../../gen/telegram__notices.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { revokedCodes, type AccountUpdate, type IncomingUpdate, type ObserveSendReceipt, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
@@ -540,12 +540,15 @@ effect function credentialedRead<A>(
   return result.success.value
 }
 
+const secretCode = Schema.decodeUnknownSync(AccountSchemas.SecretCode)
+const secretPassword = Schema.decodeUnknownSync(AccountSchemas.SecretPassword)
+
 function signInEvent(step: SignInStep, current: typeof signedOut, now: number) {
   return match (step) {
     when { kind: "phone", let phone }: { type: "sendCode" as const, phone: phone.trim(), now };
     when { kind: "resend" }: { type: "resendCode" as const, now };
-    when { kind: "code", let code }: { type: "verifyCode" as const, code: code.trim(), now };
-    when { kind: "password", let password }: { type: "checkPassword" as const, password, now };
+    when { kind: "code", let code }: { type: "verifyCode" as const, code: secretCode(code.trim()), now };
+    when { kind: "password", let password }: { type: "checkPassword" as const, password: secretPassword(password), now };
     when { kind: "qr" }: current.stage === "QrPending" && current.qrExpiresAt > 0 ? { type: "checkQr" as const, now } : { type: "startQr" as const, now };
     when { kind: "back" }: { type: "backToPhone" as const };
   }
@@ -594,12 +597,12 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           break
         }
         case "VerifyPhoneCode": {
-          const answer = call((api, signal) => api.signIn(effect.code, signal)) catch (failure) => ({ failed: failure })
+          const answer = call((api, signal) => api.signIn(declassifyCodeToTelegram(effect.code), signal)) catch (failure) => ({ failed: failure })
           if (!(try answered(answer, { type: "codeVerified", ticket: effect.ticket }))) local = "session-not-stored"
           break
         }
         case "CheckCloudPassword": {
-          const answer = call((api, signal) => api.checkPassword(effect.password, signal)) catch (failure) => ({ failed: failure })
+          const answer = call((api, signal) => api.checkPassword(declassifyPasswordToTelegram(effect.password), signal)) catch (failure) => ({ failed: failure })
           if (!(try answered(answer, { type: "passwordChecked", ticket: effect.ticket }))) local = "session-not-stored"
           break
         }

@@ -6,6 +6,7 @@
 
 module node {
   import { deviceEmbeddingsPlugin, embeddingServer, localEmbeddingsBoot, type BootFailure, type LaunchFrame as FrameModel } from "../../gen/agent__host__launch.ts"
+  import { Schemas as LaunchSchemas } from "../../gen/agent__host__launch.effect.vibe"
   import type { AgentProcess, Event as ProcessEvent } from "../../gen/agent__host__process.ts"
   import { backendOf, launchModel, type Endpoint, type LaunchDocument, type LaunchFrame } from "./launch.vibe"
   import type { AgentPlugin, ModuleFactory } from "./module.vibe"
@@ -51,7 +52,7 @@ module node {
   }
 
   import { randomUUID } from "node:crypto"
-  import { Effect, Redacted, Result } from "effect"
+  import { Effect, Redacted, Result, Schema } from "effect"
   import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, createCharacter, logger, privacyPlugin, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
   import { canRequestStop, exitedCode, healthReply, healthStatus } from "../../gen/agent__host__process.ts"
   import { nativeWalletOwner } from "../../gen/agent__access__auth.ts"
@@ -85,8 +86,10 @@ module node {
   import { bindModels } from "../models/binding.vibe"
   import { modelPlugin } from "../models/plugin.vibe"
 
+  const decodeFrame = Schema.decodeUnknownSync(LaunchSchemas.LaunchFrame)
+
   function frameModel(frame: LaunchFrame): FrameModel {
-    return {
+    return decodeFrame({
       version: frame.version, token: String(frame.token), epoch: frame.epoch,
       credential: frame.credential === undefined ? { tag: "NoCredential" } : { tag: "Keyed", version: frame.credential.version, value: String(frame.credential.value), units: Redacted.value(frame.credential.value).length },
       storageKey: frame.storageKey === undefined ? { tag: "NoStorageKey" } : { tag: "StorageKey", key: String(frame.storageKey) },
@@ -97,7 +100,7 @@ module node {
       nativeScheduledMessages: frame.nativeScheduledMessages === undefined
         ? { tag: "NoNativeScheduledMessages" }
         : { tag: "NativeScheduledMessages", port: frame.nativeScheduledMessages.port, secret: String(frame.nativeScheduledMessages.token) },
-    }
+    })
   }
 
   function healthAnswer(state: AgentProcess) {

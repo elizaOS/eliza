@@ -131,3 +131,19 @@ export function subsets(funs: Json[], vals: Json[], variants: ReadonlySet<string
     return said.includes(undefined) || !held.length || held.length === all.length || !free(name) ? [] : [{ predicate: d.name, of: params[0].type, held, name }];
   });
 }
+
+/**
+ * A definition `valid<Name>` that takes one value of a type whose values cannot be listed, as a plain sum's can, and
+ * says yes or no: `validGeometry(g: Geometry)`. Its yes is the type `Valid<Name>` (`ValidGeometry`), a brand of the
+ * values it held of, which the generated predicate, as a type guard, and its Schema alone give.
+ */
+export interface Check { predicate: string; of: Json; name: string }
+
+/** The checks the module's predicates define. `sig` gives a definition's parameters and result. */
+export function checks(funs: Json[], sig: (d: Json) => { params: { name: string; type: Json }[]; result: Json }, types: Types): Check[] {
+  return funs.flatMap((d): Check[] => {
+    const { params, result } = sig(d);
+    return /^valid[A-Z]/.test(d.name) && params.length === 1 && result.kind === "bool" && !plain(params[0].type, types)
+      ? [{ predicate: d.name, of: params[0].type, name: d.name[0].toUpperCase() + d.name.slice(1) }] : [];
+  });
+}

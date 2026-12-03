@@ -31,12 +31,12 @@ type Said = Quiet | ReadOnlyAccess | NotConnected | Stopped | NotReady | Control
   | UnconfirmedReview | UnconfirmedWrite | UnconfirmedLinks | UnsentReview | Linked
 type Planned = NoWrite | SelectDestination | ResumeSync
 type Pause = NoPause | Pausing | PauseConfirmed | PauseUnknown | PauseNotNeeded
-type Checked = NotChecked | CheckedOk | CheckFailed
+type AccountCheck = NotChecked | CheckedOk | CheckFailed
 type Asked = AskControl | AskLinks
 type LinksRead = Clean | Held | Many | Unread
 
 type Link = {
-  owner: int, account: Grant, checked: Checked, grant: Grant, busy: bool, ready: bool, cancelled: bool,
+  owner: int, account: Grant, checked: AccountCheck, grant: Grant, busy: bool, ready: bool, cancelled: bool,
   phase: Phase, ticket: int, reviews: int, writes: int, linkReads: int, sent: bool,
   revision: int, seen: int, pending: int, pendingSeen: bool, planned: Planned,
   destination: bool, authorized: bool, paused: bool,

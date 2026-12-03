@@ -25,7 +25,7 @@ place of the `.ts` module: `"../gen/index.effect.vibe"`.
 | It exports | Which is |
 |---|---|
 | every type of `gen/<name>.ts` | the same types |
-| `Schemas` | an Effect Schema for each of those types and for `Event`, by the type's name (`Schemas.Order`), typed by it: what the generated parsers accept of such a value, for decoding, encoding and generating one |
+| `Schemas` | an Effect Schema for each of those types and for `Event`, by the type's name (`Schemas.Order`), typed by it: what the generated parsers accept of such a value, for decoding, encoding and generating one. A secret's decodes into its brand and encodes into it, never into what it holds: the way a secret the person typed enters the shell (SPEC.md, "Secrets"). A check's (`Schemas.ValidGeometry`) decodes only what its predicate holds of (SPEC.md, "Checked values") |
 | its constants and functions, under their own names: `initial`, `step`, `enabled`, `parseEvent`, your guards, helpers and rules | the same, declared to throw nothing, so effect code calls them bare: `canPay(order, 5)`. The compiler refuses that call (EK0403) when the function is imported from `gen/<name>.ts` |
 
 and for a state machine, with `[, by]`, `NotASender` and `decodeSender` only
@@ -160,7 +160,8 @@ In a package that depends on `react`, `gen/<name>.react.ts` exports, for each
 state machine, `useMachine(runtime)` and `useMachine(runtime, select, equals?)`
 (plus `useMachineSelector(runtime, select, equals?)`) over a `ManagedRuntime`
 that provides `Machine`. `useMachine` returns `{ state, cause, can(event[, by]), send(event[, by]) }`:
-`state` is undefined until the machine has published one (or the selected slice
+`state` is undefined until the machine has published one, and a runtime already
+built gives its Machine's current state on the first render (or the selected slice
 when `select` is given, re-rendering only when `equals` says it changed),
 `cause` is what stopped it (such as a `stored` layer that could not read its
 key), `can` and `send` are cached per runtime (`can` checks `enabled`, and

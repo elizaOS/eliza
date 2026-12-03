@@ -965,6 +965,12 @@ function shuttingDown(): string | null {
 }
 
 const SLICE = "vs.slice";
+/** Processes the kernel has killed for memory in the slice every run's scope sits in; 0 where there is no slice. */
+const sliceOomKills = () => {
+  const user = os.userInfo();
+  const file = path.join("/sys/fs/cgroup/user.slice", `user-${user.uid}.slice`, `user@${user.uid}.service`, SLICE, "memory.events");
+  return Number(readText(file).match(/^oom_kill (\d+)/m)?.[1] ?? 0);
+};
 /** Most a single run may use, and all runs together: the rest stays for sshd and the agent. */
 const ceiling = () => Math.floor(capacity() * 0.9);
 let scopes: boolean | null = null;
@@ -1290,15 +1296,22 @@ async function serve(session: Session) {
   const seeded = seedPool(depotPaths(depot, run.repoKey).pool, wt, depot.store);
   // No terminal here: installers must not stop to ask (pnpm's "remove node_modules?").
   const setupEnv = { ...env, CI: env.CI ?? "true" };
+  // Setup serves every command, so it gets the largest command's limit (an install's builds outgrow a small command's);
+  // older clients send no such field.
+  const setupLimit = Math.max(limit, Math.min(ceiling(), run.needs.setupMemoryBytes ?? limit));
+  const killedBefore = sliceOomKills();
   const unprepared = await prepare({
     run, worktree: wt, stateDir, depot, boot: bootId(), say, stopped: () => session.cancelled,
-    shell: (command) => runShell(session, command, wt, setupEnv, limit),
+    shell: (command) => runShell(session, command, wt, setupEnv, setupLimit),
     phase: (phase, detail) => send({ t: "phase", phase, detail }),
   });
   if (session.cancelled) return stop();
   if (unprepared) {
     if (down()) return;
-    say(`[remote] ${unprepared.phase} failed with exit ${unprepared.code}\n`);
+    const outOfMemory = sliceOomKills() > killedBefore;
+    say(outOfMemory
+      ? `[remote] ${unprepared.phase} ran out of memory at its ${gb(setupLimit)} GB limit (exit ${unprepared.code}); raise remote.memoryGb, or the memoryGb of the project's largest command, in vibestack.json\n`
+      : `[remote] ${unprepared.phase} failed with exit ${unprepared.code}\n`);
     send({ t: "exit", record: record("failed", unprepared.code) });
     return;
   }

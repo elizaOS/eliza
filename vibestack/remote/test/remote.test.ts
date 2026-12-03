@@ -140,6 +140,17 @@ describe("snapshot", () => {
     const snap = await snapshot({ worktree: dir, indexFile: path.join(dir, ".git", "vsr.index") }, opts);
     expect(git(dir, "ls-tree", "-r", "--name-only", snap.commit)).toBe("a.txt");
   });
+
+  it("leaves out untracked nested repositories, with commits or none yet, and keeps the files beside them", async () => {
+    const dir = repo({ "a.txt": "a\n" });
+    write(dir, "artifacts/empty/.keep", "");
+    execFileSync("git", ["init", "-q"], { cwd: path.join(dir, "artifacts/empty") });
+    const full = repo({ "inner.txt": "inner\n" });
+    fs.renameSync(full, path.join(dir, "artifacts/full"));
+    write(dir, "artifacts/notes.txt", "notes\n");
+    const snap = await snapshot({ worktree: dir, indexFile: path.join(dir, ".git", "vsr.index") }, opts);
+    expect(git(dir, "ls-tree", "-r", "--name-only", snap.commit).split("\n")).toEqual(["a.txt", "artifacts/notes.txt"]);
+  });
 });
 
 describe("planDelta", () => {
@@ -257,6 +268,8 @@ describe("project", () => {
     expect(requirementsFor(layers, "check").memoryBytes).toBe(24 * 1024 ** 3);
     expect(requirementsFor(layers, "check").lifetime).toMatchObject({ kind: "result", ceilingMs: 180 * 60_000 });
     expect(requirementsFor(layers, "test").memoryBytes).toBe(8 * 1024 ** 3);
+    // Setup serves every command, so it runs under the largest command's limit; a local command's does not count.
+    expect([requirementsFor(layers, "test").setupMemoryBytes, requirementsFor([{ memoryGb: 2, commands: { deploy: { local: true, memoryGb: 64 } } }], null).setupMemoryBytes]).toEqual([24 * 1024 ** 3, 2 * 1024 ** 3]);
     expect(requirementsFor(layers, "test").lifetime).toMatchObject({ kind: "result", ceilingMs: 90 * 60_000 });
     expect(requirementsFor(layers, null).lifetime).toMatchObject({ kind: "result", ceilingMs: 90 * 60_000 });
     expect(requirementsFor([{ timeoutMinutes: 60 }], null).lifetime).toMatchObject({ kind: "result", ceilingMs: 60 * 60_000 });
@@ -1531,7 +1544,8 @@ cd "${home}" && HOME="${home}" ${boxEnv} exec sh -c "$*"
     const unpushed = { state: git(dir, "rev-parse", "HEAD"), tree: git(dir, "rev-parse", "HEAD^{tree}") };
     const first = await startRun(home, "need-1", { ...request, ...unpushed, job: jobKey("d1") });
     await until(() => first.find("need"), "the box to ask for the files");
-    await until(() => (first.lines.filter(isAck).length > 1 ? true : undefined), "the box to take the client's ack");
+    // The box answers each ack the client sends: a second ack from it means it has heard the client confirm the run.
+    await until(() => (first.lines.filter(isAck).length >= 2 ? true : undefined), "the box to hear the client confirm the run");
     first.child.kill("SIGKILL");
     await first.closed;
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the box to drop the job", 60_000);
@@ -1672,6 +1686,13 @@ cd "${home}" && HOME="${home}" exec sh -c "$*"
 
     const none = await vsr(["pull", "coverage/**"]);
     expect({ code: none.code, err: none.err }).toEqual({ code: 1, err: expect.stringContaining("nothing on the box matches coverage/** among the files it keeps for this worktree") });
+
+    // Other worktrees of the repository hold hundreds of commits the box never saw: a fetch still agrees with it at once
+    // on what it holds, instead of offering every one of them first.
+    execFileSync("sh", ["-c", "git checkout -q -b elsewhere && for i in $(seq 300); do git commit -q --allow-empty -m \"elsewhere $i\"; done && git checkout -q -"], { cwd: dir });
+    await vsr(["sh", "-c", "echo latest > gen/traces/v.json"]);
+    expect((await vsr(["pull", "gen/traces/v.json"], { GIT_TRACE_PACKET: path.join(laptop, "packets") })).code).toBe(0);
+    expect(read(laptop, "packets").split("\n").filter((line) => / have [0-9a-f]{40}/.test(line)).length).toBeLessThan(40);
   }, 300_000);
 
   it("answers runs and cancel from what this machine knows when the worktree has no sandbox or a stopped one, resumes one only to attach, and never creates one", async () => {
@@ -1719,7 +1740,7 @@ esac
 
     const refused = await vsr(["sh", "-c", "echo ran"]);
     expect({ code: refused.code, out: refused.out }).toEqual({ code: EXIT_UNAVAILABLE, out: "" });
-    expect(refused.err).toMatch(/not uploading 5\d MB of this repository's history that the box lacks, and nothing has run\. This repository has no origin the box could fetch it from\. VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead\./);
+    expect(refused.err).toMatch(/not uploading 5\d MB to the box, and nothing has run: 5\d MB of history the box lacks, and this repository has no origin the box could fetch it from\. VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead\./);
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the refused job to be dropped");
     expect(fs.existsSync(path.join(home, "vs"))).toBe(false);
 
@@ -1730,6 +1751,13 @@ esac
     const again = await vsr(["sh", "-c", "echo ran"]);
     expect({ code: again.code, out: again.out, refused: /not uploading 5\d MB/.test(again.err) }).toEqual({ code: EXIT_UNAVAILABLE, out: "", refused: true });
     expect(await vsr(["sh", "-c", "echo ran"], { VSR_UPLOAD_HISTORY: "1" })).toMatchObject({ code: 0, out: "ran\n" });
+
+    // Untracked build output is not history: the refusal says where it is and that .gitignore is the remedy.
+    fs.mkdirSync(path.join(dir, "artifacts"));
+    for (const name of ["one.bin", "two.bin"]) fs.writeFileSync(path.join(dir, "artifacts", name), randomBytes(26 * 1024 * 1024));
+    const untracked = await vsr(["sh", "-c", "echo ran"]);
+    expect({ code: untracked.code, out: untracked.out }).toEqual({ code: EXIT_UNAVAILABLE, out: "" });
+    expect(untracked.err).toMatch(/not uploading \d+ MB to the box, and nothing has run: \d+ MB of this worktree's untracked files, most under artifacts\/: ignore build outputs in \.gitignore\./);
   }, 300_000);
 
   it("sends only this machine's own commits to a box that fetched a large history from origin, though origin moved past what this machine last fetched, and has the box fetch what origin gained since", async () => {
