@@ -5,11 +5,11 @@ import type { ProposalRefused, TelegramAgent } from "./agent.vibe"
 import type { SignInStep, TelegramAccount, TelegramAccountRefused } from "./service.vibe"
 
 module node {
-  export function privatePhotoReply(status: number, body: object): Response {
+  export function privateReply(status: number, body: object): Response {
     return Response.json(body, { status, headers: { "cache-control": "private, no-store" } })
   }
 }
-import { privatePhotoReply } from node
+import { privateReply } from node
 
 const strict = { onExcessProperty: "error" } as const
 const Chat = PeerKeyWire
@@ -107,7 +107,26 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
           const photo = try account.chatPhoto(try chatQuery(input, "chat", true), revision, input.signal)
           return photo === undefined ? {} : { photo }
         })
-        return privatePhotoReply(result.status, result.body)
+        return privateReply(result.status, result.body)
+      },
+    },
+    {
+      method: "GET", path: `${telegramAccountRoot}/media`,
+      query: [
+        { key: "chat", accepts: { kind: "pattern", pattern: "(?:user|chat|channel):[1-9][0-9]{0,15}" } },
+        { key: "message", accepts: { kind: "pattern", pattern: "[1-9][0-9]{0,9}" } },
+        { key: "id", accepts: { kind: "pattern", pattern: "-?[1-9][0-9]{0,19}" } },
+      ],
+      async handler(input) {
+        const result = await answer(effect {
+          const messageText = queryText(input, "message")
+          const message = /^[1-9][0-9]{0,9}$/.test(messageText) ? Number(messageText) : 0
+          if (!Number.isSafeInteger(message) || message <= 0) throw invalid("media message")
+          const id = Schema.decodeUnknownEffect(PhotoVersionWire)(queryText(input, "id")) catch effect () => { throw invalid("media id") }
+          const media = try account.messageMedia(try chatQuery(input, "chat", true), message, id, input.signal)
+          return media === undefined ? {} : { media }
+        })
+        return privateReply(result.status, result.body)
       },
     },
     {

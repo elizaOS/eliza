@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
 import {
-  AccountEventWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, MessagePageWire, MuteWire, PersonWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire,
-  type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramChatPhoto,
+  AccountEventWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, MessageMediaReplyWire, MessagePageWire, MuteWire, PersonWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire,
+  type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramChatPhoto, type TelegramMediaData,
 } from "./wire.schema.vibe"
 
 export const telegramAccountRoot = "/api/telegram/account"
@@ -51,6 +51,7 @@ export interface TelegramAccountClient {
   signOut(): Status!TelegramAccountFailure
   chats(query: ChatQuery): ChatPage!TelegramAccountFailure
   chatPhoto(chat: string, revision: string): (TelegramChatPhoto | undefined)!TelegramAccountFailure
+  messageMedia(chat: string, message: number, id: string): (TelegramMediaData | undefined)!TelegramAccountFailure
   history(chat: string, cursor?: string, limit?: number): MessagePage!TelegramAccountFailure
   search(text: string, chat?: string, cursor?: string, limit?: number): SearchPage!TelegramAccountFailure
   send(chat: string, text: string, key: string, replyTo?: number): Change!TelegramAccountFailure
@@ -88,6 +89,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     signOut: () => status("/sign-out"),
     chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
     chatPhoto: (chat, revision) => Effect.map(call(ChatPhotoReplyWire, "GET", `/photo${query({ chat, revision })}`), (reply) => reply.photo),
+    messageMedia: (chat, message, id) => Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat, message, id })}`), (reply) => reply.media),
     history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),

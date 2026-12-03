@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
-import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto } from "@elizaos/plugin-telegram-client"
+import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat, TelegramChatPhoto, TelegramMediaData } from "@elizaos/plugin-telegram-client"
 import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Effect as AccountEffect, type Machine as AccountMachine, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Effect as NoticeEffect, type Incoming } from "../../gen/telegram__notices.effect.vibe"
 import { revokedCodes, type AccountUpdate, type IncomingUpdate, type ObserveSendReceipt, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
@@ -233,6 +233,7 @@ export interface TelegramAccount {
   chats(query: ChatQuery): ChatPage!TelegramAccountRefused
   chat(chat: string): (TelegramChat | undefined)!TelegramAccountRefused
   chatPhoto(chat: string, revision: string, request: AbortSignal): (TelegramChatPhoto | undefined)!TelegramAccountRefused
+  messageMedia(chat: string, message: number, id: string, request: AbortSignal): (TelegramMediaData | undefined)!TelegramAccountRefused
   history(chat: string, cursor: string, limit: number): MessagePage!TelegramAccountRefused
   dayHistory(window: DayWindow): (DayHistory | undefined)!TelegramAccountRefused
   search(text: string, chat: string, cursor: string, limit: number): SearchPage!TelegramAccountRefused
@@ -347,7 +348,8 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     if (chat !== undefined) notices.send({ type: "chatSettingsChanged", chat: message.chat, isMuted: chat.muteUntil > Math.floor(now / 1000), isArchived: chat.archived }) catch () => undefined
     const incoming: Incoming = { ...asked, kind: chat?.kind ?? asked.kind }
     const moved = notices.send({ type: "arrived", point, incoming, now }) catch () => undefined
-    if (moved !== undefined) try notice(moved.out, chat?.title ?? message.fromName ?? "Telegram", message.text === "" ? "New message" : message.text)
+    const noticeBody = message.text !== "" ? message.text : message.media?.kind === "photo" ? "Photo" : message.media?.kind === "document" ? (message.media.name ?? "File") : "New message"
+    if (moved !== undefined) try notice(moved.out, chat?.title ?? message.fromName ?? "Telegram", noticeBody)
     try publish({ kind: "messages", chat: message.chat })
     try publish({ kind: "chats" })
   }
@@ -518,6 +520,36 @@ function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, l
   }
 }
 
+const photosBusy = new TelegramAccountRefused({ status: 429, code: "TELEGRAM_PHOTOS_BUSY", message: "Other Telegram photos are loading." })
+const mediaBusy = new TelegramAccountRefused({ status: 429, code: "TELEGRAM_MEDIA_BUSY", message: "Other Telegram media is loading." })
+
+effect function credentialedRead<A>(
+  account: { get(): (typeof signedOut)!! },
+  guarded: <B>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<B>) => B!TelegramAccountRefused,
+  permits: <B, E, R>(work: B!E!R) => Option.Option<B>!E!R,
+  busy: TelegramAccountRefused,
+  request: AbortSignal,
+  read: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>,
+): A!TelegramAccountRefused {
+  const { credentialRev } = try account.get()
+  const result = try Effect.result(permits(guarded((api, signal) => read(api, AbortSignal.any([signal, request])))))
+  if (!holdsTelegramCredential(try account.get(), credentialRev)) throw notSignedIn
+  if (Result.isFailure(result)) throw result.failure
+  if (Option.isNone(result.success)) throw busy
+  return result.success.value
+}
+
+function signInEvent(step: SignInStep, current: typeof signedOut, now: number) {
+  return match (step) {
+    when { kind: "phone", let phone }: { type: "sendCode" as const, phone: phone.trim(), now };
+    when { kind: "resend" }: { type: "resendCode" as const, now };
+    when { kind: "code", let code }: { type: "verifyCode" as const, code: code.trim(), now };
+    when { kind: "password", let password }: { type: "checkPassword" as const, password, now };
+    when { kind: "qr" }: current.stage === "QrPending" && current.qrExpiresAt > 0 ? { type: "checkQr" as const, now } : { type: "startQr" as const, now };
+    when { kind: "back" }: { type: "backToPhone" as const };
+  }
+}
+
 export effect function openTelegramAccount(host: AccountHost): TelegramAccount!! {
   const auth = try Ref.make(signedOut)
   const account = try accountOver(() => Ref.get(auth), (next) => Ref.set(auth, next))
@@ -532,6 +564,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
 
   const currentCredential = (credentialRev: number) => Effect.map(account.get(), (state) => holdsTelegramCredential(state, credentialRev))
   const photoReads = Semaphore.makeUnsafe(4).withPermitsIfAvailable(1)
+  const mediaReads = Semaphore.makeUnsafe(2).withPermitsIfAvailable(1)
   const run = freshRun()
 
   const status = () => accountStatus(api !== undefined, account.get(), lobby, user)
@@ -678,14 +711,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       const now = try Clock.currentTimeMillis
       const current = try account.get()
       if (current.work === "LoggingOut") throw cleanupPending
-      const event = match (step) {
-        when { kind: "phone", let phone }: { type: "sendCode" as const, phone: phone.trim(), now };
-        when { kind: "resend" }: { type: "resendCode" as const, now };
-        when { kind: "code", let code }: { type: "verifyCode" as const, code: code.trim(), now };
-        when { kind: "password", let password }: { type: "checkPassword" as const, password, now };
-        when { kind: "qr" }: current.stage === "QrPending" && current.qrExpiresAt > 0 ? { type: "checkQr" as const, now } : { type: "startQr" as const, now };
-        when { kind: "back" }: { type: "backToPhone" as const };
-      }
+      const event = signInEvent(step, current, now)
       if ((current.stage === "SignedOut" || current.stage === "SessionExpired") && current.work === "Idle" && event.type !== "backToPhone") {
         const stored = try sessions.forEntry()
         if (stored.kind === "CleanupOwed" || stored.kind === "Unreadable") throw cleanupPending
@@ -723,15 +749,8 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     },
     chats: (query) => guarded((api, signal) => api.chats(query, signal)),
     chat: (chat) => guarded((api, signal) => api.chat(chat, signal)),
-    effect chatPhoto(chat, revision, request) {
-      const { credentialRev } = try account.get()
-      const result = try Effect.result(photoReads(guarded((api, signal) => api.chatPhoto(chat, revision, AbortSignal.any([signal, request])))))
-      if (!(try currentCredential(credentialRev))) throw notSignedIn
-      if (Result.isFailure(result)) throw result.failure
-      const photo = result.success
-      if (Option.isNone(photo)) throw new TelegramAccountRefused({ status: 429, code: "TELEGRAM_PHOTOS_BUSY", message: "Other Telegram photos are loading." })
-      return photo.value
-    },
+    chatPhoto: (chat, revision, request) => credentialedRead(account, guarded, photoReads, photosBusy, request, (api, signal) => api.chatPhoto(chat, revision, signal)),
+    messageMedia: (chat, message, id, request) => credentialedRead(account, guarded, mediaReads, mediaBusy, request, (api, signal) => api.messageMedia(chat, message, id, signal)),
     history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal)),
     effect dayHistory(window) {
       const state = try account.get()

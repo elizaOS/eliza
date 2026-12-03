@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { NotificationService, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
-import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
+import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadDayActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
@@ -164,6 +164,30 @@ const ownerConversation = ["general"]
 const signedOutRefusals: ReadonlySet<string> = new Set(["TELEGRAM_SIGNED_OUT", "TELEGRAM_NOT_CONFIGURED"])
 const run = <A>(work: A!TelegramAccountFailure) => runPromise(work)
 const refusal = (work: unknown!TelegramAccountFailure) => runPromise(Effect.map(Effect.flip(work), (failure) => failure._tag === "TelegramAccountRefused" ? failure.status : 0))
+const fixtureJpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAWEAADAAAAAAAAAAAAAAAAAAAAFWL/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/EABURAQEAAAAAAAAAAAAAAAAAAAAT/9oADAMBAAIRAxEAPwClTSE0lymkJpKK4Sb/2Q=="
+
+function decodeFixtureJpeg(): Uint8Array {
+  const decoded = Base64.decode(fixtureJpeg)
+  assert.isTrue(Result.isSuccess(decoded))
+  return Result.isSuccess(decoded) ? decoded.success : new Uint8Array()
+}
+
+async function signIn(phone: TelegramAccountClient): Promise<Status> {
+  await run(phone.sendPhone("+99966100001"))
+  await run(phone.verifyCode("11111"))
+  return run(phone.checkPassword("cloud-pass"))
+}
+
+function withAgent(body: (agent: Agent, fake: FakeTelegram) => Promise<void>) {
+  return effect {
+    const dir = scratch()
+    try ensuring(Effect.tryPromise(async () => {
+      const fake = fakeTelegram()
+      const agent = await startAgent(dir, fake)
+      try { await body(agent, fake) } finally { await agent.stop() }
+    }), sync(() => forget(dir)))
+  }
+}
 
 async function until(check: () => boolean): Promise<void> {
   for (let tries = 0; tries < 300 && !check(); tries += 1) await runPromise(sleep("10 millis"))
@@ -197,10 +221,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const fake = fakeTelegram()
     const agent = await startAgent(dir, fake)
     const phone = agent.phone
-    const encodedPhoto = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAWEAADAAAAAAAAAAAAAAAAAAAAFWL/xAAVAQEBAAAAAAAAAAAAAAAAAAAFBv/EABURAQEAAAAAAAAAAAAAAAAAAAAT/9oADAMBAAIRAxEAPwClTSE0lymkJpKK4Sb/2Q=="
-    const decodedPhoto = Base64.decode(encodedPhoto)
-    if (Result.isFailure(decodedPhoto)) throw new Error("Invalid Telegram photo fixture")
-    const photo = decodedPhoto.success
+    const photo = decodeFixtureJpeg()
     fake.setPhoto("user:1001", 901, photo)
     fake.setPhoto("user:2001", 902, photo)
     fake.setPhoto("chat:3001", 903, photo)
@@ -220,7 +241,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([agent.connectors.get("1001:personal")?.capabilities, agent.connectors.get("1001:personal")?.sendHandler], [["read_messages", "search_messages"], undefined])
     assert.deepStrictEqual(await agent.offered(), [true, true, true, true, true])
 
-    const jpeg = { mime: "image/jpeg", base64: encodedPhoto } as const
+    const jpeg = { mime: "image/jpeg", base64: fixtureJpeg } as const
     assert.deepStrictEqual([signed.user?.photoVersion, await run(phone.chatPhoto("user:1001", "901"))], ["901", jpeg])
     const allChats = await run(phone.chats({}))
     const pinned = await run(phone.chats({ limit: 1 }))
@@ -644,3 +665,108 @@ it.live(`The owner's self-chat is titled Saved Messages in chat lists, lookups, 
     }
   }), sync(() => forget(dir)))
 })
+
+it.live(`Message photos and allowed documents surface metadata, download within byte and MIME bounds, refresh expired references, and obey credential revocation (${stories.conversation}; ${stories.agent}; ${stories.notices}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  const jpegBytes = decodeFixtureJpeg()
+  const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+  const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
+  const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20])
+  const textBytes = new TextEncoder().encode("meeting notes")
+  const csvBytes = new TextEncoder().encode("a,b\n1,2\n")
+  const jsonBytes = new TextEncoder().encode('{"ok":true}')
+
+  assert.strictEqual(await refusal(phone.messageMedia("user:2001", 101, "5001")), 409)
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+
+  const photoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 5001, bytes: jpegBytes, width: 800, height: 600 } })
+  const pdfMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5002, mime: "application/pdf", bytes: pdfBytes, name: "report.pdf" } })
+  const pngMsg = fake.deliver("user:2001", "Diagram", { media: { kind: "document", id: 5003, mime: "image/png", bytes: pngBytes, name: "diagram.png", width: 320, height: 240 } })
+  const gifMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5004, mime: "image/gif", bytes: gifBytes, name: "anim.gif" } })
+  const webpMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5005, mime: "image/webp", bytes: webpBytes, name: "sticker.webp" } })
+  const textMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5006, mime: "text/plain", bytes: textBytes, name: "notes.txt" } })
+  const csvMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5007, mime: "text/csv", bytes: csvBytes, name: "data.csv" } })
+  const jsonMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5008, mime: "application/json", bytes: jsonBytes, name: "config.json" } })
+  const blockedExeMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5009, mime: "application/x-msdownload", bytes: new Uint8Array([0x4d, 0x5a, 0x90, 0x00]), name: "setup.exe" } })
+  const blockedSvgMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5010, mime: "image/svg+xml", bytes: new TextEncoder().encode("<svg/>"), name: "icon.svg" } })
+  const oversizedDeclaredMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 5011, bytes: jpegBytes, width: 4000, height: 3000, declaredSize: telegramMediaMaxBytes + 1 } })
+  const lyingOvershoot = new Uint8Array(telegramMediaMaxBytes + 64)
+  lyingOvershoot.set(pdfBytes)
+  const overshootMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5012, mime: "application/pdf", bytes: lyingOvershoot, name: "huge.pdf", declaredSize: telegramMediaMaxBytes } })
+  const corruptJpegMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 5013, bytes: new Uint8Array([1, 2, 3, 4, 5]), width: 100, height: 100 } })
+  const corruptPdfMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5014, mime: "application/pdf", bytes: new TextEncoder().encode("not a pdf"), name: "bad.pdf" } })
+  const nulTextMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5015, mime: "text/plain", bytes: new Uint8Array([0x68, 0x69, 0x00, 0x21]), name: "nul.txt" } })
+  const ttlPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 5016, bytes: jpegBytes, width: 200, height: 200, ttlSeconds: 10 } })
+  const ttlDocMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5017, mime: "application/pdf", bytes: pdfBytes, name: "secret.pdf", ttlSeconds: 10 } })
+  const staleRefMsg = fake.deliver("user:2001", "Refreshed", { media: { kind: "photo", id: 5018, bytes: jpegBytes, width: 640, height: 480, staleRef: true } })
+  const servicePhotoMsg = fake.deliver("user:777000", "Code card", { media: { kind: "photo", id: 5019, bytes: jpegBytes, width: 200, height: 200 } })
+  const channelDocMsg = fake.deliver("channel:4001", "Spec", { from: "user:2002", media: { kind: "document", id: 5020, mime: "application/pdf", bytes: pdfBytes, name: "spec.pdf" } })
+  fake.deliver("channel:4001", "Follow-up", { from: "user:2002" })
+
+  await until(() => agent.posted.some((n) => n.body === "Photo") && agent.posted.some((n) => n.body === "report.pdf"))
+
+  const page = await run(phone.history("user:2001", undefined, 30))
+  const byId = new Map(page.messages.map((m) => [m.id, m]))
+  assert.deepStrictEqual(byId.get(photoMsg)?.media, { kind: "photo", id: "5001", mime: "image/jpeg", size: jpegBytes.length, width: 800, height: 600 })
+  assert.deepStrictEqual(byId.get(pdfMsg)?.media, { kind: "document", id: "5002", mime: "application/pdf", size: pdfBytes.length, name: "report.pdf" })
+  assert.deepStrictEqual(byId.get(pngMsg)?.media, { kind: "document", id: "5003", mime: "image/png", size: pngBytes.length, width: 320, height: 240, name: "diagram.png" })
+  assert.deepStrictEqual(byId.get(blockedExeMsg)?.media, { kind: "document", id: "5009", mime: "application/x-msdownload", size: 4, name: "setup.exe" })
+  assert.isUndefined(byId.get(ttlPhotoMsg)?.media)
+  assert.isUndefined(byId.get(ttlDocMsg)?.media)
+
+  const serviceHistory = await run(phone.history("user:777000", undefined, 10))
+  assert.isUndefined(serviceHistory.messages.find((m) => m.id === servicePhotoMsg)?.media)
+
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", photoMsg, "5001")), { mime: "image/jpeg", base64: fixtureJpeg })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", pdfMsg, "5002")), { mime: "application/pdf", base64: Base64.encode(pdfBytes), name: "report.pdf" })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", pngMsg, "5003")), { mime: "image/png", base64: Base64.encode(pngBytes), name: "diagram.png" })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", gifMsg, "5004")), { mime: "image/gif", base64: Base64.encode(gifBytes), name: "anim.gif" })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", webpMsg, "5005")), { mime: "image/webp", base64: Base64.encode(webpBytes), name: "sticker.webp" })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", textMsg, "5006")), { mime: "text/plain", base64: Base64.encode(textBytes), name: "notes.txt" })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", csvMsg, "5007")), { mime: "text/csv", base64: Base64.encode(csvBytes), name: "data.csv" })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", jsonMsg, "5008")), { mime: "application/json", base64: Base64.encode(jsonBytes), name: "config.json" })
+
+  const uploadsBeforeRefusals = fake.asked.get("upload.getFile") ?? 0
+  assert.deepStrictEqual([
+    await run(phone.messageMedia("user:2001", blockedExeMsg, "5009")),
+    await run(phone.messageMedia("user:2001", blockedSvgMsg, "5010")),
+    await run(phone.messageMedia("user:2001", oversizedDeclaredMsg, "5011")),
+    await run(phone.messageMedia("user:2001", ttlPhotoMsg, "5016")),
+    await run(phone.messageMedia("user:2001", ttlDocMsg, "5017")),
+    await run(phone.messageMedia("user:777000", servicePhotoMsg, "5019")),
+    await run(phone.messageMedia("user:2001", photoMsg, "9999")),
+    fake.asked.get("upload.getFile") ?? 0,
+  ], [undefined, undefined, undefined, undefined, undefined, undefined, undefined, uploadsBeforeRefusals])
+
+  assert.deepStrictEqual([
+    await run(phone.messageMedia("user:2001", overshootMsg, "5012")),
+    await run(phone.messageMedia("user:2001", corruptJpegMsg, "5013")),
+    await run(phone.messageMedia("user:2001", corruptPdfMsg, "5014")),
+    await run(phone.messageMedia("user:2001", nulTextMsg, "5015")),
+  ], [undefined, undefined, undefined, undefined])
+
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", staleRefMsg, "5018")), { mime: "image/jpeg", base64: fixtureJpeg })
+
+  const readText = (await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 25 })).text ?? ""
+  assert.include(readText, "[photo]")
+  assert.include(readText, "[file: report.pdf]")
+  assert.include(readText, "[file: diagram.png] Diagram")
+
+  const held = fake.holdNextMedia()
+  const staleDownload = refusal(phone.messageMedia("user:2001", photoMsg, "5001"))
+  await held.started
+  try {
+    await run(phone.signOut())
+    assert.strictEqual(await refusal(phone.messageMedia("user:2001", photoMsg, "5001")), 409)
+    assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  } finally {
+    held.finish()
+    assert.strictEqual(await staleDownload, 409)
+  }
+
+  await run(phone.chats({}))
+  const channelLookupsBefore = fake.asked.get("channels.getMessages") ?? 0
+  assert.deepStrictEqual(await run(phone.messageMedia("channel:4001", channelDocMsg, "5020")), { mime: "application/pdf", base64: Base64.encode(pdfBytes), name: "spec.pdf" })
+  assert.isAbove(fake.asked.get("channels.getMessages") ?? 0, channelLookupsBefore)
+}))

@@ -1,5 +1,5 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
-import type { ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramChat, TelegramChatPhoto, TelegramMessage } from "@elizaos/plugin-telegram-client"
+import type { ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramChat, TelegramChatPhoto, TelegramMediaData, TelegramMessage } from "@elizaos/plugin-telegram-client"
 
 export type SignInAnswer =
   | { readonly kind: "user"; readonly user: Person; readonly session: string }
@@ -59,6 +59,7 @@ export interface TelegramUserApi {
   chats(query: DialogQuery, signal: AbortSignal): Promise<ChatPage>
   chat(chat: string, signal: AbortSignal): Promise<TelegramChat | undefined>
   chatPhoto(chat: string, revision: string, signal: AbortSignal): Promise<TelegramChatPhoto | undefined>
+  messageMedia(chat: string, message: number, id: string, signal: AbortSignal): Promise<TelegramMediaData | undefined>
   history(chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<MessagePage>
   search(text: string, chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<SearchPage>
   send(chat: string, text: string, key: string, replyTo: number, signal: AbortSignal, observeReceipt?: ObserveSendReceipt): Promise<TelegramMessage>

@@ -8,13 +8,13 @@ module mtproto {
   import { connectWs } from "@fuman/net"
   import {
     Dialog, IntermediatePacketCodec, Long, MemoryAuthKeysRepository, MemoryKeyValueRepository, MemoryPeersRepository, MemoryRefMessagesRepository, MemoryStorageDriver, User,
-    MtArgumentError, MtPeerNotFoundError, MtTimeoutError, ObfuscatedPacketCodec, networkMiddlewares, tl,
+    MtArgumentError, MtPeerNotFoundError, MtTimeoutError, MtUnsupportedError, ObfuscatedPacketCodec, networkMiddlewares, tl,
     type ChatPhoto, type ICorePlatform, type ITelegramStorageProvider, type Peer, type RpcCallMiddleware, type TelegramTransport,
   } from "@mtcute/core"
   import { TelegramClient } from "@mtcute/core/client.js"
   import { BaseCryptoProvider, LogManager, type IAesCtr, type ICryptoProvider, type IEncryptionScheme } from "@mtcute/core/utils.js"
-  import type { ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
-  import { telegramPhotoMaxBytes } from "@elizaos/plugin-telegram-client"
+  import type { ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMediaData, TelegramMediaMime, TelegramMessage, TelegramMessageMedia } from "@elizaos/plugin-telegram-client"
+  import { telegramMediaMaxBytes, telegramPhotoMaxBytes } from "@elizaos/plugin-telegram-client"
   import { troubleOf, type CatchUp, type DialogQuery, type IncomingUpdate, type ObserveSendReceipt, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./api.vibe"
 
   class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
@@ -64,7 +64,35 @@ module mtproto {
   const scanLimit = 200
   const keptPeerLimit = 5000
   const knownPhotoLimit = 512
+  const knownMediaLimit = 512
   const photoDownloadBytes = telegramPhotoMaxBytes * 2
+  const serviceAccount = "user:777000"
+  const allowedMediaMimes: ReadonlySet<TelegramMediaMime> = new Set([
+    "image/jpeg", "image/png", "image/webp", "image/gif",
+    "application/pdf", "text/plain", "text/csv", "application/json",
+  ])
+
+  function isAllowedMediaMime(mime: string): mime is TelegramMediaMime {
+    return allowedMediaMimes.has(mime as TelegramMediaMime)
+  }
+
+  function isJpeg(bytes: Uint8Array): boolean {
+    return bytes.length >= 5 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9
+  }
+
+  function validMediaBytes(mime: TelegramMediaMime, bytes: Uint8Array): boolean {
+    if (bytes.length === 0 || bytes.length > telegramMediaMaxBytes) return false
+    switch (mime) {
+      case "image/jpeg": return isJpeg(bytes)
+      case "image/png": return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+      case "image/gif": return bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+      case "image/webp": return bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+      case "application/pdf": return bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
+      case "text/plain":
+      case "text/csv":
+      case "application/json": return !bytes.includes(0)
+    }
+  }
 
   const loginRequests = new Set<string>(["auth.sendCode", "auth.resendCode", "auth.signIn", "auth.checkPassword", "account.getPassword", "auth.exportLoginToken", "auth.importLoginToken"])
 
@@ -221,17 +249,91 @@ module mtproto {
     return peer.type === "user" && peer.isSelf ? "Saved Messages" : titleOf(peer)
   }
 
-  function messageOf(raw: tl.RawMessage | tl.RawMessageService, names?: ReadonlyMap<string, string>): TelegramMessage {
+  function choosePhotoSize(sizes: readonly tl.TypePhotoSize[]): { readonly type: string; readonly w: number; readonly h: number; readonly size: number } | undefined {
+    const candidates = sizes.flatMap((entry) => {
+      if (entry._ === "photoSize") return [{ type: entry.type, w: entry.w, h: entry.h, size: entry.size }]
+      if (entry._ === "photoSizeProgressive" && entry.sizes.length > 0) return [{ type: entry.type, w: entry.w, h: entry.h, size: Math.max(...entry.sizes) }]
+      return []
+    })
+    if (candidates.length === 0) return undefined
+    const bounded = candidates.filter((entry) => entry.size > 0 && entry.size <= telegramMediaMaxBytes)
+    const pool = bounded.length > 0 ? bounded : candidates
+    return pool.reduce((best, current) => current.size > best.size || (current.size === best.size && current.w * current.h > best.w * best.h) ? current : best)
+  }
+
+  function mediaCacheKey(chat: string, message: number): string {
+    return `${chat}:${message}`
+  }
+
+  function rememberMedia(kept: ClientCache | undefined, chat: string, message: number, entry: KnownMedia): void {
+    if (kept === undefined) return
+    const key = mediaCacheKey(chat, message)
+    kept.media.delete(key)
+    if (kept.media.size >= knownMediaLimit) {
+      const oldest = kept.media.keys().next()
+      if (!oldest.done) kept.media.delete(oldest.value)
+    }
+    kept.media.set(key, entry)
+  }
+
+  function extractMedia(raw: tl.RawMessage, chat: string, kept?: ClientCache): TelegramMessageMedia | undefined {
+    const media = raw.media
+    if (media === undefined || chat === serviceAccount) return undefined
+    if (media._ === "messageMediaPhoto") {
+      if (media.ttlSeconds !== undefined && media.ttlSeconds > 0) return undefined
+      const photo = media.photo
+      if (photo === undefined || photo._ !== "photo") return undefined
+      const chosen = choosePhotoSize(photo.sizes)
+      if (chosen === undefined) return undefined
+      const id = photo.id.toString()
+      if (chosen.size > 0 && chosen.size <= telegramMediaMaxBytes) {
+        rememberMedia(kept, chat, raw.id, {
+          id, mime: "image/jpeg", size: chosen.size, dcId: photo.dcId,
+          location: { _: "inputPhotoFileLocation", id: photo.id, accessHash: photo.accessHash, fileReference: photo.fileReference, thumbSize: chosen.type },
+        })
+      }
+      return { kind: "photo", id, mime: "image/jpeg", ...(chosen.size > 0 ? { size: chosen.size } : {}), width: chosen.w, height: chosen.h }
+    }
+    if (media._ === "messageMediaDocument") {
+      if (media.ttlSeconds !== undefined && media.ttlSeconds > 0) return undefined
+      const doc = media.document
+      if (doc === undefined || doc._ !== "document") return undefined
+      const id = doc.id.toString()
+      const mime = doc.mimeType.trim().toLowerCase()
+      const fileAttr = doc.attributes.find((attr): attr is tl.RawDocumentAttributeFilename => attr._ === "documentAttributeFilename")
+      const name = fileAttr?.fileName.trim() || undefined
+      const dims = doc.attributes.find((attr): attr is tl.RawDocumentAttributeImageSize | tl.RawDocumentAttributeVideo =>
+        attr._ === "documentAttributeImageSize" || attr._ === "documentAttributeVideo")
+      if (isAllowedMediaMime(mime) && doc.size > 0 && doc.size <= telegramMediaMaxBytes) {
+        rememberMedia(kept, chat, raw.id, {
+          id, mime, size: doc.size, ...(name === undefined ? {} : { name }), dcId: doc.dcId,
+          location: { _: "inputDocumentFileLocation", id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: "" },
+        })
+      }
+      return {
+        kind: "document", id, mime: mime || "application/octet-stream",
+        ...(doc.size > 0 ? { size: doc.size } : {}),
+        ...(dims === undefined ? {} : { width: dims.w, height: dims.h }),
+        ...(name === undefined ? {} : { name }),
+      }
+    }
+    return undefined
+  }
+
+  function messageOf(raw: tl.RawMessage | tl.RawMessageService, names?: ReadonlyMap<string, string>, kept?: ClientCache): TelegramMessage {
     const from = raw.fromId ?? raw.peerId
     const reply = raw.replyTo?._ === "messageReplyHeader" ? raw.replyTo.replyToMsgId : undefined
+    const chat = keyOf(raw.peerId)
     const sender = keyOf(from)
     const name = names?.get(sender)
+    const media = raw._ === "message" ? extractMedia(raw, chat, kept) : undefined
     return {
-      id: raw.id, chat: keyOf(raw.peerId), from: sender, ...(name === undefined ? {} : { fromName: name }), date: raw.date,
+      id: raw.id, chat, from: sender, ...(name === undefined ? {} : { fromName: name }), date: raw.date,
       text: raw._ === "message" ? raw.message : "", out: raw.out === true, mentioned: raw.mentioned === true,
       ...(reply === undefined ? {} : { replyTo: reply }),
       ...(raw._ === "message" && raw.editDate !== undefined ? { editDate: raw.editDate } : {}),
       reactions: raw.reactions?.results.flatMap(({ reaction, count, chosenOrder }) => reaction._ === "reactionEmoji" ? [{ emoji: reaction.emoticon, count, chosen: chosenOrder !== undefined }] : []) ?? [],
+      ...(media === undefined ? {} : { media }),
     }
   }
 
@@ -245,7 +347,7 @@ module mtproto {
       chat, title: chatTitleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}), ...photoMetadata(kept, chat, item.peer),
       unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.raw.pinned === true, archived: item.isArchived,
       muteUntil: item.raw.notifySettings.muteUntil ?? defaults[kind], canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
-      ...(last === null ? {} : { lastMessage: messageOf(last.raw) }),
+      ...(last === null ? {} : { lastMessage: messageOf(last.raw, undefined, kept) }),
     }
   }
 
@@ -282,8 +384,18 @@ module mtproto {
 
   const pageSize = (limit: number) => Math.min(100, Math.max(1, limit))
 
+  interface KnownMedia {
+    readonly id: string
+    readonly mime: TelegramMediaMime
+    readonly size?: number
+    readonly name?: string
+    readonly dcId: number
+    readonly location: tl.RawInputPhotoFileLocation | tl.RawInputDocumentFileLocation
+  }
+
   interface ClientCache {
     readonly photos: Map<string, ChatPhoto>
+    readonly media: Map<string, KnownMedia>
     selfPhoto?: { readonly chat: string; readonly photo: ChatPhoto }
     folders?: Promise<readonly tl.TypeDialogFilter[]>
     defaults?: Promise<MuteDefaults>
@@ -425,9 +537,41 @@ module mtproto {
     }
   }
 
-  function incoming(raw: tl.TypeMessage, pts: number): IncomingUpdate | undefined {
+  function incoming(raw: tl.TypeMessage, pts: number, kept: ClientCache): IncomingUpdate | undefined {
     if (raw._ === "messageEmpty") return undefined
-    return { pts, message: messageOf(raw), kind: rawKind(raw) }
+    return { pts, message: messageOf(raw, undefined, kept), kind: rawKind(raw) }
+  }
+
+  function isFileRefExpired(cause: unknown): boolean {
+    if (cause instanceof MtUnsupportedError && cause.message.toLowerCase().includes("file ref")) return true
+    return tl.RpcError.is(cause) && cause.text.startsWith("FILE_REFERENCE_")
+  }
+
+  async function downloadBounded(client: TelegramClient, entry: KnownMedia, signal: AbortSignal): Promise<Uint8Array | undefined> {
+    if (entry.size !== undefined && entry.size > telegramMediaMaxBytes) return undefined
+    const stop = new AbortController()
+    const abortSignal = AbortSignal.any([signal, stop.signal])
+    const fileSize = entry.size !== undefined && entry.size <= 131_072 ? entry.size : undefined
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for await (const chunk of client.downloadAsIterable(entry.location, { dcId: entry.dcId, ...(fileSize === undefined ? {} : { fileSize }), partSize: 64, abortSignal, stallTimeout: 10_000 })) {
+      total += chunk.length
+      if (total > telegramMediaMaxBytes) {
+        stop.abort()
+        return undefined
+      }
+      chunks.push(chunk)
+    }
+    if (total === 0) return undefined
+    return Buffer.concat(chunks, total)
+  }
+
+  async function refreshMedia(client: TelegramClient, kept: ClientCache, chat: string, message: number): Promise<KnownMedia | undefined> {
+    kept.media.delete(mediaCacheKey(chat, message))
+    const [found] = await client.getMessages(peerOf(chat), message)
+    if (found === null || found === undefined || found.raw._ !== "message") return undefined
+    extractMedia(found.raw, chat, kept)
+    return kept.media.get(mediaCacheKey(chat, message))
   }
 
   const notFound: ReadonlySet<string> = new Set(["USERNAME_NOT_OCCUPIED", "USERNAME_INVALID", "PHONE_NOT_OCCUPIED", "PHONE_NUMBER_INVALID"])
@@ -453,18 +597,38 @@ module mtproto {
         if (photo === undefined || photoVersion(photo) !== revision) return undefined
         const bytes = await client.downloadAsBuffer(photo.small, { limit: photoDownloadBytes, partSize: photoDownloadBytes / 1024, abortSignal: signal, stallTimeout: 5_000 })
         const current = knownPhoto(kept, chat)
-        if (current === undefined || photoVersion(current) !== revision || bytes.length > telegramPhotoMaxBytes || bytes.length < 5) return undefined
-        if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) return undefined
+        if (current === undefined || photoVersion(current) !== revision || bytes.length > telegramPhotoMaxBytes || !isJpeg(bytes)) return undefined
         return { mime: "image/jpeg", base64: Buffer.from(bytes).toString("base64") }
+      },
+      async messageMedia(chat, message, id, signal): Promise<TelegramMediaData | undefined> {
+        if (chat === serviceAccount) return undefined
+        const client = signed()
+        const kept = cacheOf(client)
+        const key = mediaCacheKey(chat, message)
+        let entry = kept.media.get(key)
+        if (entry === undefined || entry.id !== id) entry = await refreshMedia(client, kept, chat, message)
+        if (entry === undefined || entry.id !== id) return undefined
+        let bytes: Uint8Array | undefined
+        try {
+          bytes = await downloadBounded(client, entry, signal)
+        } catch (cause) {
+          if (!isFileRefExpired(cause)) throw cause
+          entry = await refreshMedia(client, kept, chat, message)
+          if (entry === undefined || entry.id !== id) return undefined
+          bytes = await downloadBounded(client, entry, signal)
+        }
+        if (bytes === undefined || kept.media.get(key)?.id !== id || !validMediaBytes(entry.mime, bytes)) return undefined
+        return { mime: entry.mime, base64: Buffer.from(bytes).toString("base64"), ...(entry.name === undefined ? {} : { name: entry.name }) }
       },
       async history(chat, cursorText, limit): Promise<MessagePage> {
         const c = signed()
+        const kept = cacheOf(c)
         const target = peerOf(chat)
         const cursor = readCursor(cursorText)
         const size = pageSize(limit)
         const [page, [dialog]] = await Promise.all([c.getHistory(target, { limit: size + 1, offset: { id: cursor?.id ?? 0, date: cursor?.offset ?? 0 } }), c.getPeerDialogs([target])])
         const names = new Map(page.map((m) => [keyOf(m.raw.fromId ?? m.raw.peerId), titleOf(m.sender)]))
-        const messages = page.slice(0, size).map((m) => messageOf(m.raw, names))
+        const messages = page.slice(0, size).map((m) => messageOf(m.raw, names, kept))
         const last = messages.at(-1)
         return {
           messages, cursor: page.length > size && last !== undefined ? cursorOf(target, last.id, last.date) : "",
@@ -473,6 +637,7 @@ module mtproto {
       },
       async search(text, chat, cursorText, limit): Promise<SearchPage> {
         const c = signed()
+        const kept = cacheOf(c)
         const cursor = readCursor(cursorText)
         const size = pageSize(limit)
         const page = chat !== ""
@@ -482,17 +647,18 @@ module mtproto {
         const rate = page.next !== undefined && typeof page.next === "object" && page.next !== null && "rate" in page.next ? page.next.rate : 0
         const chats = [...new Map(page.map((m) => [keyOf(m.raw.peerId), m.chat])).entries()]
         return {
-          messages: page.map((m) => messageOf(m.raw)),
-          chats: chats.map(([key, peer]) => ({ chat: key, title: chatTitleOf(peer), kind: kindOf(peer), ...photoMetadata(cacheOf(c), key, peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
+          messages: page.map((m) => messageOf(m.raw, undefined, kept)),
+          chats: chats.map(([key, peer]) => ({ chat: key, title: chatTitleOf(peer), kind: kindOf(peer), ...photoMetadata(kept, key, peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
           cursor: page.length === size && page.next !== undefined && last !== undefined ? cursorOf(last.raw.peerId, last.id, rate) : "",
         }
       },
       async send(chat, text, key, replyTo, signal, observeReceipt) {
         const client = signed()
+        const kept = cacheOf(client)
         const randomId = Long.fromBytesBE([...createHash("sha256").update(key).digest().subarray(0, 8)])
-        const stop = observeReceipt === undefined ? undefined : watchSendReceipt(client, cacheOf(client), randomId, signal, observeReceipt)
+        const stop = observeReceipt === undefined ? undefined : watchSendReceipt(client, kept, randomId, signal, observeReceipt)
         try {
-          return messageOf((await client.sendText(peerOf(chat), text, { ...(replyTo > 0 ? { replyTo } : {}), randomId, abortSignal: signal })).raw)
+          return messageOf((await client.sendText(peerOf(chat), text, { ...(replyTo > 0 ? { replyTo } : {}), randomId, abortSignal: signal })).raw, undefined, kept)
         } catch (error) {
           if (tl.RpcError.is(error) && (error.code >= 500 || error.code === -503 || error.text === "RANDOM_ID_DUPLICATE")) throw new MtTimeoutError()
           throw error
@@ -501,7 +667,8 @@ module mtproto {
         }
       },
       async edit(chat, message, text) {
-        return messageOf((await signed().editMessage({ chatId: peerOf(chat), message, text })).raw)
+        const c = signed()
+        return messageOf((await c.editMessage({ chatId: peerOf(chat), message, text })).raw, undefined, cacheOf(c))
       },
       async remove(chat, messages) {
         await signed().deleteMessagesById(peerOf(chat), [...messages], { revoke: true })
@@ -512,7 +679,7 @@ module mtproto {
         const result = await c.sendReaction({ chatId: peer, message, emoji: emoji === "" ? null : emoji })
         const updated = result ?? (await c.getMessages(peer, message))[0]
         if (updated === null || updated === undefined) throw new tl.RpcError(400, "MESSAGE_ID_INVALID")
-        return messageOf(updated.raw)
+        return messageOf(updated.raw, undefined, cacheOf(c))
       },
       async markRead(chat, upTo) {
         const c = signed()
@@ -564,7 +731,7 @@ module mtproto {
           switch (update._) {
             case "updateNewMessage":
             case "updateNewChannelMessage": {
-              const found = incoming(update.message, pts)
+              const found = incoming(update.message, pts, cache)
               if (found !== undefined) receive({ kind: "message", update: found })
               return
             }
@@ -625,7 +792,7 @@ module mtproto {
     const cacheOf = (client: TelegramClient) => {
       const found = caches.get(client)
       if (found !== undefined) return found
-      const made: ClientCache = { photos: new Map() }
+      const made: ClientCache = { photos: new Map(), media: new Map() }
       caches.set(client, made)
       return made
     }
