@@ -1,5 +1,6 @@
 // spec/cloud/nativeClients/deviceKeys.md, "An older active key keeps its recorded expiry, while a pending grant without its original binding must restart"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"
-import { ackAnswer, apply, authorityExpiry, authorityRefusal, decodeState, initial, keyRefusal, legacyBinding, legacyGrant, NotAState, type Rejected, type Event, type Grant, type GrantClient, type GrantStep, type KeyAuthority, type LegacyGrantPhase, type RecordedKeyPhase } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
+import { ackAnswer, apply, authorityExpiry, authorityRefusal, decodeState, initial, keyRefusal, legacyBinding, legacyGrant, NotAState, type Rejected, type Event, type Grant, type GrantClient, type GrantEffect, type GrantStep, type KeyAuthority, type LegacyGrantPhase, type RecordedKeyPhase } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { loadRow, outputRows, stepRow, type Columns } from "../store/rows.vibe"
 import type { Row, Tx } from "../store/connection.vibe"
 
@@ -80,7 +81,13 @@ export effect function currentGrant(grant: Grant, now: number): Grant!Rejected {
   return now > grant.now ? (try apply(grant, { type: "elapse", elapsed: now - grant.now })).state : grant
 }
 
-effect function applyAt(grant: Grant, event: Event): GrantStep!Rejected {
+export type GrantStepped = Proven<GrantStep, "cloud__nativeClients__deviceKeys", Event>
+
+export function fileCarried(step: GrantStepped, carried: ReadonlyArray<GrantEffect>): void {
+  for (const effect of step.out) if (carried.includes(effect)) fileReceipt("cloud__nativeClients__deviceKeys", effect, step)
+}
+
+effect function applyAt(grant: Grant, event: Event): GrantStepped!Rejected {
   const now = try Clock.currentTimeMillis
   return try apply(try currentGrant(grant, now), event)
 }
