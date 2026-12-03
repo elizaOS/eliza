@@ -370,12 +370,12 @@ module node {
   /** @throws {never} */
   export async function navigationHomes(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
     const say = await navigator(runtime, socket, token, cloud)
-    const views = { name: "VIEWS", arguments: { action: "show", view: "files" } }
+    const views = { name: "VIEWS", arguments: { view: "files" } }
     const { tools: typedTools, ...typed } = await say([views])
     const { tools: deliveredTools, ...delivered } = await say([openView], direct)
     const { tools: rendererTools, ...rendererOnly } = await say([views], rendererBound, text(JSON.stringify({ reply: "Which view? I couldn't open Files here.", told: [{ point: 1, sentence: "I couldn't open Files here." }] })))
     const { tools: againTools, ...typedAgain } = await say([openView])
-    const { tools: bothTools, ...wrongHomeFirst } = await say([{ name: "VIEWS", arguments: { action: "show", view: "photos" } }, propose({ type: "open_view", view: "photos" })])
+    const { tools: bothTools, ...wrongHomeFirst } = await say([{ name: "VIEWS", arguments: { view: "photos" } }, propose({ type: "open_view", view: "photos" })])
     return { sameTools: new Set([typedTools, deliveredTools, rendererTools, againTools, bothTools]).size === 1, typed, delivered, rendererOnly, typedAgain, wrongHomeFirst }
   }
 

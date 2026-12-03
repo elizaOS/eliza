@@ -61,7 +61,7 @@ export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["ef
 
 export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string })
 
-export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText">
+export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "transcriptVisibility">
 
 export interface ActionTools<By> {
   readonly by: By
@@ -69,6 +69,7 @@ export interface ActionTools<By> {
   readonly message: Memory
   readonly state: State | undefined
   readonly callback: HandlerCallback | undefined
+  readonly earlier: readonly ActionResult[]
 }
 
 export type Bounds = Pick<ActionParameterSchema, "minimum" | "maximum" | "minLength" | "maxLength" | "pattern">
@@ -180,6 +181,12 @@ function parametersOf(variants: readonly Variant[], describe: Readonly<Record<st
   ]
 }
 
+function earlierIn(options: unknown): readonly ActionResult[] {
+  if (typeof options !== "object" || options === null || !("actionContext" in options)) return []
+  const context: unknown = options.actionContext
+  return typeof context === "object" && context !== null && "previousResults" in context && Array.isArray(context.previousResults) ? context.previousResults as ActionResult[] : []
+}
+
 function parametersIn(options: unknown): Record<string, unknown> {
   if (typeof options !== "object" || options === null) return {}
   const record = options as Record<string, unknown>
@@ -196,7 +203,7 @@ function raw(variant: Variant, params: Record<string, unknown>): unknown {
   }
 }
 
-function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText"> = {}): ActionResult {
+function refusal(text: string, told: Omit<Refused, "refused"> = {}): ActionResult {
   return { ...told, success: false, text, error: text }
 }
 
@@ -252,7 +259,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
       const sender = instance.actsAs.length === 0 ? undefined : await senderOf(instance, runtime, message)
       if (instance.actsAs.length > 0 && (sender === undefined || signed === undefined)) return refusal(`${instance.name} is not available to this caller.`)
       const by = (sender === undefined || signed === undefined ? undefined : signed(sender)) as By
-      const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback })
+      const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback, earlier: earlierIn(options) })
       if ("refused" in done) {
         const { refused, ...told } = done
         return refusal(refused, told)
