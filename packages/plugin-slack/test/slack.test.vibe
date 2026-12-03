@@ -492,8 +492,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     }
   }))
 
-  it.live("resolves group and self DM titles, mentions, bot and deactivated senders, chronological threads, idempotent reactions, and search polish", () => scoped(effect {
-    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+  it.live("resolves DM names, mentions, senders, threads and reactions, and reports Slack search coverage (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack(3)), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
     const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "50 millis" })(host.context)
     const routes = built.plugin.routes ?? []
@@ -599,6 +599,42 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         foundBob.matches.map((match) => [match.channelName, match.userName]),
         [["Bob Stone", "Bob Stone"]],
       )
+
+      const search = (query: string) => act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query, limit: 50 })
+      const coverage = (answer: Awaited<ReturnType<typeof search>>) => {
+        const { total, coverage, omittedMatches, incompleteBodies, matches } = answer?.data ?? {}
+        return [answer?.success, total, coverage, omittedMatches, incompleteBodies, Array.isArray(matches) ? matches.length : undefined]
+      }
+      const complete = await search("handover")
+      assert.deepEqual(coverage(complete), [true, 1, "complete", 0, 0, 1])
+      assert.include(complete?.text, "handover docs")
+
+      for (let index = 1; index <= 4; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000040${index}.000000`, user: "UBOB", text: `recap provider page ${index}` })
+      }
+      const providerPage = await search("recap provider page")
+      assert.deepEqual(coverage(providerPage), [true, 4, "partial", 1, 0, 3])
+      assert.include(providerPage?.text, "Slack reported 4 matches. Showing 3.")
+      assert.include(providerPage?.text, "recap provider page 3")
+      assert.notInclude(providerPage?.text, "recap provider page 4")
+
+      slack.postRaw("CGENERAL", { ts: "1700000410.000000", user: "UBOB", text: `recap clipping ${"\"🌙\n".repeat(1_100)}hidden ending` })
+      slack.postRaw("CGENERAL", { ts: "1700000411.000000", user: "UBOB", text: "recap clipping short follow-up" })
+      const clipped = await search("recap clipping")
+      assert.deepEqual(coverage(clipped), [true, 2, "partial", 0, 1, 2])
+      assert.include(clipped?.text, "Text was shortened")
+      assert.include(clipped?.text, "recap clipping short follow-up")
+      assert.notInclude(JSON.stringify(clipped), "hidden ending")
+      assert.isAtMost(JSON.stringify(clipped).length, 3_600)
+
+      for (let index = 1; index <= 3; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000042${index}.000000`, user: "UBOB", text: `recap crowded ${index} ${"a".repeat(1_450)}` })
+      }
+      const crowded = await search("recap crowded")
+      assert.deepEqual(coverage(crowded), [true, 3, "partial", 2, 0, 1])
+      assert.include(crowded?.text, "Slack reported 3 matches. Showing 1.")
+      assert.notInclude(JSON.stringify(crowded), "recap crowded 2")
+      assert.isAtMost(JSON.stringify(crowded).length, 3_600)
 
       const threadRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", thread: "1700000200.000000", limit: 10 })
       const lines = (threadRead?.text ?? "").split("\n").slice(2)
