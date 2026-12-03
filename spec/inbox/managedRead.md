@@ -164,10 +164,10 @@ pure def lawWithoutABrokerTheCloudLinkReads(brokerNamed: bool, brokerPrivate: bo
 `ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN` is a secret setting the plugin owns,
 which the process environment, where the host names the broker, may supply.
 The runtime never reads it as text. The agent takes it in as a
-`SecretBrokerBearer` and lets it out only twice: to the check that it is 64
-URL-safe characters, through `declassifyToBrokerBearerShape`, and as the
-`Bearer` of the `authorization` header of a read sent to the broker, through
-`declassifyToBrokerAuthorization`.
+`SecretBrokerBearer` and lets it out only to two sinks. Through
+`declassifyToBrokerBearerShape` it checks for 64 URL-safe characters. Through
+`declassifyToBrokerAuthorization` it sets the `Bearer` in the `authorization`
+header of a read sent to the broker.
 
 ```quint
 import setting.* from "../kinds/setting"
