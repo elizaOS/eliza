@@ -1,4 +1,4 @@
-// spec/os/agentService/channel.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
+// spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
 module node {
   import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
   import { connect, type Socket } from "node:net"
@@ -80,6 +80,7 @@ module node {
     return unavailable
   }
 
+  /** @throws {never} */
   export function socketScheduledMessagesReader(endpoint: ScheduledMessagesEndpoint): ScheduledMessagesReader {
     return async (window, current, signal) => {
       if (signal.aborted || !Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) return unavailable
