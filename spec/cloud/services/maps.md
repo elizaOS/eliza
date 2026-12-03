@@ -473,7 +473,7 @@ pure def lawLookupCallsEachAtMostOnceWithinItsQuote(prefer: bool, cancelled: boo
 
 ### A tile is never stored, and none is sent except as the provider's answer to a freshly admitted request
 
-The provider's tiles may not be kept. The cloud keeps no tile for any
+The cloud may not keep the provider's tiles. The cloud keeps no tile for any
 outcome and has none to repeat: a tile is never a replay, and it leaves the
 cloud only as the provider's answer to the request admitted for it, over
 its hold or, on a Worker with the deployment's cache, over its cached
