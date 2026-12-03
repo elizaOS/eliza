@@ -31,11 +31,12 @@ public final class LaunchFrame {
   private final String token, storageKey, nativeWalletKey;
   private final Credential credential;
   private final NativeMessagesReviewKey nativeMessagesReviewKey;
+  private final ScheduledMessagesTransport.Endpoint messagesEndpoint;
 
   private record NativeMessagesReviewKey(AgentCredentials.Account owner, long ownerGeneration, byte[] bytes) {}
 
   private LaunchFrame(String token, long epoch, Credential credential, String storageKey, String nativeWalletKey,
-      NativeMessagesReviewKey nativeMessagesReviewKey) {
+      NativeMessagesReviewKey nativeMessagesReviewKey, ScheduledMessagesTransport.Endpoint messagesEndpoint) {
     if (!AgentConfig.nonblank(token) || epoch < 1 || (storageKey != null && !AgentConfig.nonblank(storageKey)))
       throw new IllegalArgumentException("A launch frame needs a token, a positive epoch and a nonblank storage key when it has one");
     this.token = token;
@@ -44,13 +45,16 @@ public final class LaunchFrame {
     this.storageKey = storageKey;
     this.nativeWalletKey = nativeWalletKey;
     this.nativeMessagesReviewKey = nativeMessagesReviewKey;
+    this.messagesEndpoint = messagesEndpoint;
   }
 
   public static LaunchFrame first(String token, long epoch, Credential credential, String storageKey) {
-    return new LaunchFrame(token, epoch, credential, storageKey, null, null);
+    return new LaunchFrame(token, epoch, credential, storageKey, null, null, null);
   }
 
-  LaunchFrame withNativeWalletKey(String key) { return new LaunchFrame(token, epoch, credential, storageKey, key, nativeMessagesReviewKey); }
+  LaunchFrame withNativeWalletKey(String key) {
+    return new LaunchFrame(token, epoch, credential, storageKey, key, nativeMessagesReviewKey, messagesEndpoint);
+  }
 
   LaunchFrame withNativeMessagesReviews(AgentCredentials.Active active) {
     AgentCredentials.Account owner = active.account();
@@ -63,7 +67,16 @@ public final class LaunchFrame {
     if (storageKey == null || !NativeMessagesReview.eligible(epoch, owner, ownerGeneration)) return this;
     byte[] key = new byte[32];
     RANDOM.nextBytes(key);
-    return new LaunchFrame(token, epoch, credential, storageKey, nativeWalletKey, new NativeMessagesReviewKey(owner, ownerGeneration, key));
+    return new LaunchFrame(token, epoch, credential, storageKey, nativeWalletKey,
+      new NativeMessagesReviewKey(owner, ownerGeneration, key), messagesEndpoint);
+  }
+
+  boolean holdsNativeMessagesReviewKey() { return nativeMessagesReviewKey != null; }
+
+  LaunchFrame withNativeMessagesTransport(ScheduledMessagesTransport.Endpoint endpoint) {
+    if (!holdsNativeMessagesReviewKey() || messagesEndpoint != null)
+      throw new IllegalArgumentException("A scheduled Messages reader belongs to one reviewed native launch");
+    return new LaunchFrame(token, epoch, credential, storageKey, nativeWalletKey, nativeMessagesReviewKey, endpoint);
   }
 
   Optional<String> signMessagesReview(NativeMessagesReview review, AgentCredentials.Active current, long now) throws GeneralSecurityException {
@@ -91,7 +104,7 @@ public final class LaunchFrame {
   public LaunchFrame next(String token, Credential credential, String storageKey) {
     if (credential != null && credential.version() < credentialVersion())
       throw new IllegalArgumentException("A later launch never names an older credential version");
-    return new LaunchFrame(token, epoch + 1, credential, storageKey, null, null);
+    return new LaunchFrame(token, epoch + 1, credential, storageKey, null, null, null);
   }
 
   public static String newToken() {
@@ -124,6 +137,9 @@ public final class LaunchFrame {
     if (nativeMessagesReviewKey != null) {
       frame.put("nativeMessagesReviewKey", Base64.getUrlEncoder().withoutPadding().encodeToString(nativeMessagesReviewKey.bytes()));
       frame.put("nativeMessagesReviewOwnerGeneration", BigDecimal.valueOf(nativeMessagesReviewKey.ownerGeneration()));
+    }
+    if (messagesEndpoint != null) {
+      frame.put("nativeScheduledMessages", Map.of("port", BigDecimal.valueOf(messagesEndpoint.port()), "token", messagesEndpoint.token()));
     }
     return (AgentConfig.json(frame) + "\n").getBytes(StandardCharsets.UTF_8);
   }

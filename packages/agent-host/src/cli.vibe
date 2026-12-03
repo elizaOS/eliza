@@ -1,4 +1,5 @@
 // spec/agent/plugins/bundle.md, "A bundle is built only when its load smoke registered each action once under a non-empty name, each promoted action under a listed top-level umbrella"; spec/agent/host/process.md, "The exit code is the boot failure's code, else 0 after a clean release and 1 after a failed one"; spec/agent/host/process.md, "The first signal stops the runtime at once, and a repeated signal joins that stop"; spec/agent/host/launch.md, "Each boot failure has one exit code, and every code outside the table is a crash"; spec/agent/plugins/profile.md, "Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service"
+// spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
@@ -12,6 +13,7 @@ import { bundledPluginMap, BundleEntryRefused, type BundledEntry } from "./plugi
 import type { ModuleContext, ModuleFactory } from "./host/module.vibe"
 import type { ServiceClass } from "@elizaos/core"
 import { smokeBoot, SmokeNotReleased } from "./bundle/smoke.vibe"
+import { socketScheduledMessagesReader } from "./schedule/scheduled-messages-transport.vibe"
 
 const crashed = 2
 
@@ -94,6 +96,9 @@ let released: number | undefined
 effect function serve<R>(cli: AgentCli<R>) {
   configureMobileDns() catch effect () => { throw new AgentBootFailed({ phase: "Config" }) }
   const input = try readLaunch()
+  const descriptor = input.binding.kind === "socket" && input.launch.callerRole === "owner" && input.launch.account !== undefined
+    ? input.authority.nativeScheduledMessages : undefined
+  const scheduledMessagesReader = descriptor === undefined ? undefined : socketScheduledMessagesReader(descriptor)
   const resident: ResidentHost = { stateDirectory: input.stateDirectory, environment: input.launch.environment ?? {} }
   const hostModules = residentModules(cli, resident)
   const runtimeServices = cli.runtimeServices?.(resident)
@@ -103,7 +108,11 @@ effect function serve<R>(cli: AgentCli<R>) {
     catch: () => new AgentBootFailed({ phase: "Storage" }),
   })
   const agent = try acquireRelease(
-    startAgent({ ...input, bundled, ...(hostModules === undefined ? {} : { hostModules }), ...(runtimeServices === undefined ? {} : { runtimeServices }), ...(snapshot === undefined ? {} : { snapshot }) }),
+    startAgent({
+      ...input, bundled, ...(hostModules === undefined ? {} : { hostModules }),
+      ...(runtimeServices === undefined ? {} : { runtimeServices }), ...(snapshot === undefined ? {} : { snapshot }),
+      ...(scheduledMessagesReader === undefined ? {} : { scheduledMessagesReader }),
+    }),
     (agent) => map(promise(() => agent.stop()), (code) => { released = code }),
     { interruptible: true },
   )
