@@ -1293,12 +1293,14 @@ it.effect('Follow-ups wait for open approvals, stop once answered, and retire on
     const unread = try followupTick()
     seen.approvals = [{ id: "a1", state: "done", action: "calendar.update", reason: "" }, { id: "a2", state: "approved", action: "sms.send", reason: "" }]
     const first = try followupTick()
+    seen.approvals = [{ id: "a2", state: "retryable", action: "sms.send", reason: "" }]
+    const resumed = try followupTick()
     seen.approvals = [{ id: "a2", state: "rejected", action: "sms.send", reason: "" }]
     const second = try followupTick()
     try equal({
       opened: opened.delivered, reminded: reminded.delivered, unread: [unread.readFailed, unread.delivered],
-      first: [first.retired, first.delivered, first.held], second: second.retired, left: (try followupIndex()).followups.length,
-    }, { opened: [], reminded: ["a1", "a2"], unread: [true, []], first: [["a1"], [], ["a2"]], second: ["a2"], left: 0 })
+      first: [first.retired, first.delivered, first.held], resumed: [resumed.delivered, resumed.held], second: second.retired, left: (try followupIndex()).followups.length,
+    }, { opened: [], reminded: ["a1", "a2"], unread: [true, []], first: [["a1"], [], ["a2"]], resumed: [["a2"], []], second: ["a2"], left: 0 })
   }
 })
 
