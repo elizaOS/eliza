@@ -13,6 +13,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.HexFormat;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -53,6 +54,31 @@ public final class ScheduledMessagesTransportTest {
       assertEquals(List.of("MMS", "OUTGOING", START, "Synthetic message"),
         List.of(text.getString("kind"), text.getString("direction"), text.getLong("date"), text.getString("body")));
       assertEquals(new ScheduledMessagesTransport.Window(START, END), window.get(3, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test public void aBusyNonLatinDayKeepsTheNewestTextsThatFitAndSaysItIsPartial() throws Exception {
+    var day = new ArrayList<ScheduledMessagesTransport.Text>();
+    for (int minute = 0; minute < 60; minute++) {
+      day.add(new ScheduledMessagesTransport.Text(ScheduledMessagesTransport.Kind.SMS, ScheduledMessagesTransport.Direction.INCOMING,
+        START + minute * 60_000L, "訊".repeat(500)));
+    }
+    try (var transport = ScheduledMessagesTransport.open(() -> true, (requested, current, canceled) ->
+        CompletableFuture.completedFuture(new ScheduledMessagesTransport.Read(day, false)));
+         var peer = new ResidentPeer(transport.endpoint().port())) {
+      peer.request(transport.endpoint().token(), START, END);
+      peer.confirm(1, true);
+      peer.confirm(2, true);
+      String line = peer.input.readLine();
+      assertTrue(line.getBytes(StandardCharsets.UTF_8).length <= 16_384);
+      var answer = new JSONObject(line);
+      assertEquals("Read", answer.getString("kind"));
+      assertTrue(answer.getBoolean("partial"));
+      var texts = answer.getJSONArray("texts");
+      assertTrue(texts.length() > 0 && texts.length() < 60);
+      for (int index = 0; index < texts.length(); index++) {
+        assertEquals(START + (59 - index) * 60_000L, texts.getJSONObject(index).getLong("date"));
+      }
     }
   }
 

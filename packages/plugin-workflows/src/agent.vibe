@@ -301,7 +301,7 @@ effect function perform(
           : `It was saved and is off${made.offBecause === undefined ? "" : ` because ${made.offBecause}`}. Turn it on in Workflows.`
         return {
           success: true,
-          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} ${recap ? "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. Phone Messages are unavailable to this scheduled recap." : "At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation."} It shows in Workflows, where it can be changed, switched off or removed.`,
+          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} ${recap ? "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. Phone Messages are read only once the owner approves them on the phone in Workflows, and are reported unavailable until then." : "At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation."} It shows in Workflows, where it can be changed, switched off or removed.`,
           effectReceipts: [committed("workflow.create", "workflow.prompt", row.id, String(row.revision), at, at)],
           data: { automation: { id: row.id, name: row.name, kind: row.label, on: row.on, cron, timeZone: zone, instructions: instruction, ...(next === undefined ? {} : { nextRunAt: new Date(next).toISOString() }) } },
         }
