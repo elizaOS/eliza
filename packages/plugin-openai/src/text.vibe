@@ -34,6 +34,7 @@ import {
   credentialSlot,
   getApiKey,
   getOpenRouterApiKey,
+  getOpenRouterBaseURL,
   type OpenAiCredential,
   getBaseURL,
   getBooleanSetting,
@@ -902,7 +903,7 @@ effect function executeTextRequest(
   const selectedPrimaryModel = selectRequestModelName(primaryCooldowns, requestedModel, configuredFallbackModel)
   const openRouterKey = getOpenRouterApiKey(runtime)
   const openRouterModel = getTrimmedSetting(runtime, "OPENROUTER_FALLBACK_MODEL")
-  const openRouterBase = getTrimmedSetting(runtime, "OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1"
+  const openRouterBase = getOpenRouterBaseURL(runtime)
   const openRouterConfidential = getBooleanSetting(runtime, "OPENROUTER_CONFIDENTIAL", false)
 
   const leaseCheck = readActiveLease()

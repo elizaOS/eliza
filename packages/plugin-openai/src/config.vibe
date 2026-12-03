@@ -1,6 +1,6 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
 import { logger, processEnv, type IAgentRuntime } from "@elizaos/core"
-import { cerebrasApiKey, evoLinkApiKey, instances, openAiApiKey, openAiBaseUrlAllowedForProvider, openAiEmbeddingApiKey, openAiImageDescriptionApiKey, openAiModelId, openRouterApiKey, Schemas, type OpenAiProviderMode, type SecretOpenAiKey } from "../gen/openai.effect.vibe"
+import { cerebrasApiKey, credentialMayAuthorizeOrigin, evoLinkApiKey, instances, openAiApiKey, openAiBaseUrlAllowedForProvider, openAiEmbeddingApiKey, openAiImageDescriptionApiKey, openAiModelId, openRouterApiKey, Schemas, type OpenAiProviderMode, type SecretOpenAiKey } from "../gen/openai.effect.vibe"
 
 export const DEFAULT_CEREBRAS_TEXT_MODEL = "qwen-3.8-27b"
 export const DEFAULT_EVOLINK_TEXT_MODEL = "gpt-5.2"
@@ -14,18 +14,27 @@ type OpenAiKeySetting = (typeof instances.Setting)[number]
 
 export interface OpenAiCredential {
   readonly slot: OpenAiKeySetting["key"]
+  readonly origin: string
   readonly key: Redacted.Redacted<SecretOpenAiKey>
 }
 
 export const openAiSettings = instances.Setting
 
-function credential(runtime: IAgentRuntime, setting: OpenAiKeySetting): OpenAiCredential | undefined {
+export function credentialOrigin(endpoint: string): string {
+  const url = URL.parse(endpoint)
+  if (url === null || (url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "") return ""
+  return url.origin
+}
+
+function credential(runtime: IAgentRuntime, setting: OpenAiKeySetting, endpoint: string): OpenAiCredential | undefined {
+  const origin = credentialOrigin(endpoint)
+  if (origin === "") return undefined
   const key = runtime.getSecret(setting, Schemas.SecretOpenAiKey)
-  return key === undefined ? undefined : { slot: setting.key, key }
+  return key === undefined ? undefined : { slot: setting.key, origin, key }
 }
 
 function hasKey(runtime: IAgentRuntime, setting: OpenAiKeySetting): boolean {
-  return credential(runtime, setting) !== undefined
+  return runtime.getSecret(setting, Schemas.SecretOpenAiKey) !== undefined
 }
 
 export function credentialSlot(credential: OpenAiCredential | undefined): string | undefined {
@@ -184,17 +193,28 @@ export function getBaseURL(runtime: IAgentRuntime): string {
 }
 
 export function getApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
-  return (isCerebrasMode(runtime) ? credential(runtime, cerebrasApiKey.instance) : undefined)
-    ?? (isEvoLinkMode(runtime) ? credential(runtime, evoLinkApiKey.instance) : undefined)
-    ?? credential(runtime, openAiApiKey.instance)
+  const endpoint = getBaseURL(runtime)
+  return (isCerebrasMode(runtime) ? credential(runtime, cerebrasApiKey.instance, endpoint) : undefined)
+    ?? (isEvoLinkMode(runtime) ? credential(runtime, evoLinkApiKey.instance, endpoint) : undefined)
+    ?? credential(runtime, openAiApiKey.instance, endpoint)
 }
 
 export function getOpenRouterApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
-  return credential(runtime, openRouterApiKey.instance)
+  return credential(runtime, openRouterApiKey.instance, getOpenRouterBaseURL(runtime))
+}
+
+export function getOpenRouterBaseURL(runtime: IAgentRuntime): string {
+  return getTrimmedSetting(runtime, "OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1"
+}
+
+function primaryCredentialFor(runtime: IAgentRuntime, endpoint: string): OpenAiCredential | undefined {
+  const primary = getApiKey(runtime)
+  return primary !== undefined && credentialMayAuthorizeOrigin(primary.origin, credentialOrigin(endpoint)) ? primary : undefined
 }
 
 export function getEmbeddingApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
-  return credential(runtime, openAiEmbeddingApiKey.instance) ?? getApiKey(runtime)
+  const endpoint = getEmbeddingBaseURL(runtime)
+  return credential(runtime, openAiEmbeddingApiKey.instance, endpoint) ?? primaryCredentialFor(runtime, endpoint)
 }
 
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string {
@@ -218,11 +238,8 @@ export function getImageDescriptionBaseURL(runtime: IAgentRuntime): string {
 }
 
 export function getImageDescriptionApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
-  const imageDescriptionKey = credential(runtime, openAiImageDescriptionApiKey.instance)
-  if (imageDescriptionKey) return imageDescriptionKey
-  const imageDescriptionURL = getTrimmedSetting(runtime, "OPENAI_IMAGE_DESCRIPTION_BASE_URL")
-  if (imageDescriptionURL && /(^|\.)openai\.com(\/|$)/i.test(imageDescriptionURL)) return credential(runtime, openAiApiKey.instance)
-  return getApiKey(runtime)
+  const endpoint = getImageDescriptionBaseURL(runtime)
+  return credential(runtime, openAiImageDescriptionApiKey.instance, endpoint) ?? primaryCredentialFor(runtime, endpoint)
 }
 
 export function hasCustomBaseURL(resolvedAddress: string): boolean {
