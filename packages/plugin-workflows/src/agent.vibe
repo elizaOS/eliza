@@ -26,6 +26,7 @@ const WORKFLOW_OPS = ["list", "search", "get", "create", "modify", "rename", "ac
 type WorkflowOp = (typeof WORKFLOW_OPS)[number]
 const READ_OPS: readonly WorkflowOp[] = ["list", "search", "get", "executions", "revisions", "eval_samples"]
 const NO_NOTIFICATION = " It cannot notify, message or remind the owner: when it is on, each run's output appears only in its run history. If the owner asked to be notified or reminded, say so and offer a phone reminder instead."
+const RECAP_REVIEW = "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. On a supported phone, review and approve Phone Messages in Workflows to include them. Until you approve them, the recap reports Phone Messages as unavailable."
 const WORKFLOW_CARD = /(?:^|\n)\[WORKFLOW\]\n\{[^\n]*\}\n\[\/WORKFLOW\](?=\n|$)/gu
 
 type Bag = Record<string, unknown>
@@ -81,9 +82,11 @@ function notApplied(code: string, textForPlanner: string, userFacingText?: strin
 
 function respond(result: ActionResult): ActionResult {
   const receipts = result.effectReceipts ?? []
-  if (receipts.length === 0) return { ...result, effectReceipts: undefined }
+  const mutationApplied = receipts.some((receipt) => receipt.outcome === "applied" && receipt.commit.kind === "durable")
+  const reported = result.success === true ? { ...result, data: { ...result.data, mutationApplied } } : result
+  if (receipts.length === 0) return { ...reported, effectReceipts: undefined }
   const shown = result.verifiedUserFacing === true ? result.userFacingText : [...(result.text ?? "").matchAll(WORKFLOW_CARD)].map(([card]) => card.trim()).join("\n\n")
-  return shown ? { ...result, userFacingText: shown, verifiedUserFacing: true, userFacingEffectReceiptIds: receipts.map((receipt) => receipt.receiptId) } : result
+  return shown ? { ...reported, userFacingText: shown, verifiedUserFacing: true, userFacingEffectReceiptIds: receipts.map((receipt) => receipt.receiptId) } : reported
 }
 
 function referenceOp(op: WorkflowOp): ReferenceOp {
@@ -301,7 +304,8 @@ effect function perform(
           : `It was saved and is off${made.offBecause === undefined ? "" : ` because ${made.offBecause}`}. Turn it on in Workflows.`
         return {
           success: true,
-          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} ${recap ? "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. Phone Messages are read only once the owner approves them on the phone in Workflows, and are reported unavailable until then." : "At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation."} It shows in Workflows, where it can be changed, switched off or removed.`,
+          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} ${recap ? RECAP_REVIEW : "At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation."} It shows in Workflows, where it can be changed, switched off or removed.`,
+          ...(recap ? { userFacingText: `The communications recap is in Workflows. ${standing} ${RECAP_REVIEW}`, verifiedUserFacing: true } : {}),
           effectReceipts: [committed("workflow.create", "workflow.prompt", row.id, String(row.revision), at, at)],
           data: { automation: { id: row.id, name: row.name, kind: row.label, on: row.on, cron, timeZone: zone, instructions: instruction, ...(next === undefined ? {} : { nextRunAt: new Date(next).toISOString() }) } },
         }
@@ -421,11 +425,11 @@ effect function perform(
     case "cancel_run": {
       const runId = text(params.executionId)
       if (runId === undefined) return notApplied("WORKFLOW_EXECUTION_REQUIRED", "executionId is required.")
-      const { execution } = try writing(service.cancel(runId))
+      const { execution, newlyRequested } = try writing(service.cancel(runId))
       const requested = execution.cancellationRequestedAt
       return {
         success: true, text: execution.status === "cancelled" ? "The run was cancelled." : execution.finished ? "That run had already finished." : "Cancellation was requested.",
-        ...(requested === undefined ? {} : { effectReceipts: [committed("workflow.run.cancel.request", "workflow.execution", execution.id, requested, requested, at)] }),
+        ...(newlyRequested && requested !== undefined ? { effectReceipts: [committed("workflow.run.cancel.request", "workflow.execution", execution.id, requested, requested, at)] } : {}),
         data: { execution },
       }
     }

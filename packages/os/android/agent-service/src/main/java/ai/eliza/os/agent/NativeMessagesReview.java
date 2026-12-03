@@ -72,5 +72,5 @@ record NativeMessagesReview(String deviceId, String enrollmentId, String trigger
     return now >= 0 && expiresAt > now && expiresAt - now <= FRESH_MILLIS;
   }
 
-  private static boolean positiveWireInteger(long value) { return value > 0 && value <= MAX_WIRE_INTEGER; }
+  static boolean positiveWireInteger(long value) { return value > 0 && value <= MAX_WIRE_INTEGER; }
 }

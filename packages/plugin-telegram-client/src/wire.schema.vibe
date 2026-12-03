@@ -26,10 +26,11 @@ export const MediaMimeWire = Schema.Literals([
   "application/pdf", "text/plain", "text/csv", "application/json",
 ])
 const MediaBase64 = Schema.String.check(
+  Schema.isMinLength(4),
   Schema.isMaxLength(Math.ceil(telegramMediaMaxBytes / 3) * 4),
-  Schema.isPattern(/^[A-Za-z0-9+/]+={0,2}$/),
+  Schema.isBase64(),
   Schema.isTrimmed(),
-  Schema.makeFilter((data) => data.length % 4 === 0 && base64Bytes(data) <= telegramMediaMaxBytes),
+  Schema.makeFilter((data) => base64Bytes(data) <= telegramMediaMaxBytes),
 )
 export const MessageMediaWire = Schema.Struct({
   kind: MediaKindWire,

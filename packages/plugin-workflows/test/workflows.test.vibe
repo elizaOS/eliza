@@ -486,7 +486,14 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
   const hung = try rig.client.run(slow.receipt.workflowId, slow.receipt.versionId, () => succeed(undefined))
   for (let attempt = 0; attempt < 400 && !drafting; attempt++) try sleep("5 millis")
   const stopped = try rig.client.cancel(hung.id, hung.workflowId)
-  try check(() => assert.deepStrictEqual([drafting, stopped.status], [true, "cancelled"]))
+  const runtime = chatRuntime()
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const repeated = try promise(() => workflowAction.handler(runtime, { content: { text: "cancel that run" } } as Memory, undefined, {
+    parameters: { action: "cancel_run", executionId: hung.id },
+  }) as Promise<ActionResult>)
+  try check(() => assert.deepStrictEqual(
+    [drafting, stopped.status, repeated.success, (repeated.data?.execution as WorkflowRun | undefined)?.status, repeated.data?.mutationApplied],
+    [true, "cancelled", true, "cancelled", false]))
   const spec = manual("Notify me", [
     { id: "text", kind: "Read", operation: "supplied_text", text: "Stand up" },
     { id: "tell", kind: "Notify", operation: "app_notification", source: "text", title: "Reminder" },
@@ -584,7 +591,12 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
   const names = ((try rig.service.list(false)) as { readonly name: string }[]).map(({ name }) => name).sort()
   const listed = try say("list my workflows", { action: "list", limit: 2 })
   const found = try say("which workflow drafts a summary?", { action: "search", query: "summary drafts" })
+  const read = try say("show me the Garden digest workflow", { action: "get", workflowName: "Garden digest" })
   const ran = try say("run the Garden digest workflow", { action: "run", workflowName: "Garden digest" })
+  const execution = ran.data?.execution as WorkflowRun | undefined
+  if (execution === undefined) return try die(new Error("The workflow did not start."))
+  const finished = try rig.service.settle(execution.id)
+  const finishedCancel = try say("cancel that run", { action: "cancel_run", executionId: finished.id })
   const inView = try say("make the Garden digest workflow shorter", { action: "modify", workflowName: "Garden digest" })
   const dossier = try say("give me today's dossier", { action: "dossier" })
   const context = (words: string) => promise(() => activeWorkflowsProvider.get(runtime, { content: { text: words } } as Memory, {} as Parameters<Provider["get"]>[2]))
@@ -592,11 +604,15 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
   const unmatched = try context("payroll automation")
   const namesOf = (data: unknown) => ((data as { readonly workflows?: readonly { readonly name: string }[] } | undefined)?.workflows ?? []).map(({ name }) => name)
   const widget = (result: ActionResult) => (result.data as { readonly widget?: { readonly type: string; readonly workflowId: string } } | undefined)?.widget
+  const readWorkflow = read.data?.workflow as { readonly id: string; readonly name: string } | undefined
   try check(() => assert.deepStrictEqual({
     codes: [renamed, partial, descriptive, mispaired, twins, taken, created, unknown, exactName, removedId, currentId, again, dossier].map(code),
     quoted: quoted.map(code),
     listed: { total: (listed.data as { readonly total: number }).total, truncated: (listed.data as { readonly truncated: boolean }).truncated, workflows: namesOf(listed.data).length },
     found: namesOf(found.data).sort(),
+    read: [read.success, readWorkflow?.id, readWorkflow?.name, read.data?.mutationApplied],
+    finishedCancel: [finishedCancel.success, (finishedCancel.data?.execution as WorkflowRun | undefined)?.status, finishedCancel.data?.mutationApplied],
+    mutationApplied: [listed, found, renamed, created, ran, inView].map(({ data }) => data?.mutationApplied),
     cards: [widget(created)?.type, widget(ran)?.type, widget(ran)?.workflowId],
     context: { matching: namesOf(matching.data).slice(0, 4).sort(), twin: namesOf(matching.data).includes("Twin"), unmatched: [unmatched.values?.hasWorkflows, namesOf(unmatched.data)] },
     twins: (twins.data as { readonly matches?: readonly unknown[] } | undefined)?.matches?.length,
@@ -612,6 +628,9 @@ it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md
     quoted: ["applied", "applied", "applied", "applied"],
     listed: { total: names.length, truncated: true, workflows: 2 },
     found: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"],
+    read: [true, garden.workflowId, "Garden digest", false],
+    finishedCancel: [true, "finished", false],
+    mutationApplied: [false, false, true, true, true, undefined],
     cards: ["workflow", "workflow-run", garden.workflowId],
     context: { matching: ["Fresh one", "Mom’s birthday", "Morning brief", "Reading list"], twin: false, unmatched: [false, []] },
     twins: 2,
@@ -802,7 +821,13 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     badCron: [badCron.success, (badCron.data as { readonly code?: string }).code],
     missingChat: [missingChat.success, code(missingChat), savedPrompts.some((prompt) => prompt.displayName === "Missing chat")],
     refusedRecap: [code(unaskedRecap), code(excludedRecap), code(contradictedRecap), code(ambiguousRecap), savedBeforeRecap],
-    created: [created.success, savedPrompts],
+    created: [created.success, created.data?.mutationApplied, savedPrompts],
+    recapConfirmation: {
+      phoneReview: /supported phone.*approve Phone Messages in Workflows/i.test(created.userFacingText ?? ""),
+      on: created.userFacingText?.includes("It is on."),
+      verified: created.verifiedUserFacing,
+      receiptBound: created.userFacingEffectReceiptIds?.length === 1 && created.userFacingEffectReceiptIds[0] === created.effectReceipts?.[0]?.receiptId,
+    },
     sameName: (sameName.data as { readonly code?: string }).code,
     after: scheduledOf(after),
     startedPrompt: [startedPrompt.success, started],
@@ -819,7 +844,8 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     badCron: [false, "AUTOMATION_SCHEDULE_INVALID"],
     missingChat: [false, "AUTOMATION_CONVERSATION_UNAVAILABLE", false],
     refusedRecap: ["WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", 0],
-    created: [true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" }, deliveryConversationId: requestingConversation, program: "communications-recap-v1" }]],
+    created: [true, true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" }, deliveryConversationId: requestingConversation, program: "communications-recap-v1" }]],
+    recapConfirmation: { phoneReview: true, on: true, verified: true, receiptBound: true },
     sameName: "WORKFLOW_NAME_TAKEN",
     after: [{ name: "Daily summary", times: ["10:00 PM"] }, { name: "Morning check-in", times: ["8:00 AM"] }],
     startedPrompt: [true, [{ id: "prompt-1", conversation: requestingConversation }]],

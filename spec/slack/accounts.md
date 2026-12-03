@@ -97,8 +97,16 @@ Slack's user tokens expire and are refreshed with the refresh token kept
 beside them, which Slack rotates. A refreshed pair replaces the
 workspace's credential only when the refresh started from the credential
 still held, so a refresh that raced a newer sign-in changes nothing.
+The connection has the credential number assigned when it was granted.
+A refresh keeps that connection number. Reconnecting assigns a new
+number, even when the workspace and Slack user are the same. An older
+saved account takes its stored credential number as its first connection
+number when read. A scoped read can use a refreshed token while its
+connection is still current.
 
 ```quint
+pure def slackConnectionOf(stored: int, credential: int): int = if (stored > 0) stored else credential
+pure def slackConnectionCurrent(expected: int, presentConnection: int): bool = expected == presentConnection
 pure def canRotated(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def rotated(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, credentialOf: s.credentialOf.put(team, s.credentials + 1), credentials: s.credentials + 1 }
 pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => s.credentialOf.keys().contains(team) and s.credentialOf.get(team) >= 2)
@@ -159,7 +167,22 @@ count separate. A short provider page, an unusable timestamp or a
 result limit makes coverage partial. Coverage describes indexed search
 evidence for the query.
 
+For the saved communications recap, the trusted scheduler can request a
+date-only search in the owner's connected workspaces. The agent tries one
+page in each of up to four workspaces and reserves a bounded share of the
+evidence for each workspace. A changed connection, unavailable provider
+read or skipped workspace leaves that part of coverage unavailable. The
+aggregate is complete only when every connected workspace was searched
+and every search reported complete coverage. Interactive searches still
+choose one workspace.
+
 ```quint
+pure val slackRecapWorkspaceLimit = 4
+pure val slackRecapEvidencePerWorkspace = 2500
+pure def slackRecapReadAllowed(scheduled: bool, bounded: bool, dateOnly: bool): bool =
+  scheduled and bounded and dateOnly
+pure def slackRecapComplete(connected: int, attempted: int, allComplete: bool): bool =
+  connected > 0 and attempted == connected and allComplete
 pure def slackSearchComplete(reported: int, received: int, shown: int, incompleteBodies: int): bool =
   shown == reported and shown == received and incompleteBodies == 0
 pure def slackSearchOmitted(reported: int, received: int, shown: int): int = {
