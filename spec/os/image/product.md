@@ -41,7 +41,10 @@ profile pinned for the descriptor, a physical device's lock for a Pixel and
 a virtual one for Cuttlefish, over the checkout that holds the output, and
 must have admitted this brand token, the profile's lock target and the build
 purpose; the source lock refuses a brand mismatch and a development-only
-lock for production.
+lock for production. A Pixel product named `<brand>_stallion` or
+`<brand>_stallion_phone` uses the same `stallion` source target. The
+product name is kept in its makefile and lunch choices. Other suffixes
+and the brand parsed from the name keep their original values.
 
 ```quint
 import apk.* from "./apk"
@@ -62,6 +65,12 @@ pure def isPixel(d: ProductDescriptor): bool = { val device = d.device
   match device { | PixelProfile(p) => true | CuttlefishProfile(c) => false } }
 pure def pinnedSourceProfile(d: ProductDescriptor): str = if (isPixel(d)) "pixel10a" else "cuttlefish"
 pure def lockTarget(d: ProductDescriptor): str = if (isPixel(d)) "stallion" else "cf_x86_64_phone"
+pure def sourceProduct(d: ProductDescriptor, name: V::ProductName): V::ProductName =
+  if (isPixel(d) and name.target == "stallion_phone") { ...name, target: lockTarget(d) } else name
+pure def lawOnlyThePixelPhoneNameChangesItsSourceTarget(d: ProductDescriptor, name: V::ProductName): bool =
+  sourceProduct(d, name).brand == name.brand and
+  (if (isPixel(d) and name.target == "stallion_phone") sourceProduct(d, name).target == "stallion"
+   else sourceProduct(d, name) == name)
 pure def deviceName(d: ProductDescriptor): str = if (isPixel(d)) "stallion" else "vsoc_x86_64_only"
 pure def refuseWhen(found: bool, problem: CompositionProblem): Set[CompositionProblem] = if (found) Set(problem) else Set()
 pure def sourceAdmits(c: CompositionCall): bool = c.source.verdict == V::Match and c.outputInCheckout and
