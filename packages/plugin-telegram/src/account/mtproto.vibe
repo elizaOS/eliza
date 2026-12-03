@@ -1,4 +1,4 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/account.md, "The app's API hash leaves only to its shape check, the MTProto client and the QR login request"
 
 module mtproto {
   import { createCipheriv, createDecipheriv, createHash, createHmac, pbkdf2Sync, randomFillSync } from "node:crypto"
@@ -11,10 +11,13 @@ module mtproto {
     MtArgumentError, MtPeerNotFoundError, MtTimeoutError, MtUnsupportedError, ObfuscatedPacketCodec, networkMiddlewares, tl,
     type ChatPhoto, type ICorePlatform, type ITelegramStorageProvider, type Peer, type RpcCallMiddleware, type TelegramTransport,
   } from "@mtcute/core"
-  import { TelegramClient } from "@mtcute/core/client.js"
+  import type { TelegramClient } from "@mtcute/core/client.js"
   import { BaseCryptoProvider, LogManager, type IAesCtr, type ICryptoProvider, type IEncryptionScheme } from "@mtcute/core/utils.js"
   import type { ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMediaData, TelegramMediaMime, TelegramMessage, TelegramMessageMedia } from "@elizaos/plugin-telegram-client"
   import { telegramMediaMaxBytes, telegramPhotoMaxBytes } from "@elizaos/plugin-telegram-client"
+  import type { Redacted } from "effect"
+  import type { SecretTelegramApiHash } from "../../gen/telegram__account.effect.vibe"
+  import { exportLoginToken, mtprotoClient } from "./mtproto.egress.vibe"
   import { troubleOf, type CatchUp, type DialogQuery, type IncomingUpdate, type ObserveSendReceipt, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./api.vibe"
 
   class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
@@ -106,7 +109,7 @@ module mtproto {
 
   export interface TelegramApp {
     readonly apiId: number
-    readonly apiHash: string
+    readonly apiHash: Redacted.Redacted<SecretTelegramApiHash>
     readonly deviceModel: string
     readonly appVersion: string
     readonly keptFile: string
@@ -780,8 +783,8 @@ module mtproto {
     const caches = new WeakMap<TelegramClient, ClientCache>()
     const make = (restoring: boolean) => {
       const kept = keptStorage(app.keptFile, restoring)
-      const client = new TelegramClient({
-        apiId: app.apiId, apiHash: app.apiHash, storage: kept.provider, crypto: new NodeCrypto(), transport: app.transport ?? webSocket, platform: platform(app.deviceModel),
+      const client = mtprotoClient(app.apiHash, {
+        apiId: app.apiId, storage: kept.provider, crypto: new NodeCrypto(), transport: app.transport ?? webSocket, platform: platform(app.deviceModel),
         logLevel: LogManager.OFF, updates: { catchUp: true },
         network: { middlewares: [surfaceLoginFloods, boundedCalls, ...networkMiddlewares.basic(), ...(app.middlewares ?? [])] },
         initConnectionOptions: { deviceModel: app.deviceModel, appVersion: app.appVersion },
@@ -899,7 +902,7 @@ module mtproto {
         if (held.qr !== undefined && !held.scanned && held.qr.expiresAt > Date.now()) return { kind: "qr", ...held.qr }
         held.scanned = false
         try {
-          let reply = await held.client.call({ _: "auth.exportLoginToken", apiId: app.apiId, apiHash: app.apiHash, exceptIds: [] }, { abortSignal: signal })
+          let reply = await exportLoginToken(held.client, app.apiId, app.apiHash, signal)
           if (reply._ === "auth.loginTokenMigrateTo") {
             await held.client.changePrimaryDc(reply.dcId)
             reply = await held.client.call({ _: "auth.importLoginToken", token: reply.token }, { abortSignal: signal })

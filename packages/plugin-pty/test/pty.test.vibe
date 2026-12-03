@@ -1,6 +1,6 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
-import type { ElizaError, IAgentRuntime, Memory } from "@elizaos/core"
+import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
   PtyConsoleBridge,
@@ -15,10 +15,12 @@ import {
   resetDevCloudEnvAuthorityForTests,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
+  type PtySessionCredential,
   type PtySpawnSpec,
   type SessionExitEvent,
   type SessionOutputEvent,
 } from "../src/index.vibe"
+import { Schemas } from "../gen/pty__policy.effect.vibe"
 import { routeOperator } from "../src/senders.auth.vibe"
 
 module node {
@@ -259,15 +261,17 @@ function makeStore(opts?: {
   return { store, bridge, fake }
 }
 
+const sessionCredential = (text: string): PtySessionCredential => readSecretSetting(Schemas.SecretPtySessionCredential, text) ?? assert.fail(`no credential in "${text}"`)
+
 const makeSpec = (over: Partial<PtySpawnSpec> = {}): PtySpawnSpec => ({
   command: "bun",
   args: ["/bin/eliza-code.js", "--interactive", "--coding-only"],
   cwd: fsTools.cwd(),
   env: {
     ELIZA_CODE_CODING_ONLY: "1",
-    OPENAI_API_KEY: "sk-1",
     TERM: "xterm-256color",
   },
+  credentials: { OPENAI_API_KEY: sessionCredential("sk-1") },
   label: "eliza-code · fast",
   kind: "eliza-code",
   ...over,
@@ -286,6 +290,7 @@ function makeHarness(opts?: { settings?: Record<string, string>; noService?: boo
   const runtime = {
     agentId: AGENT_ID,
     getSetting: (k: string) => settings[k],
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
     getService: (t: string) => (t === "PTY_SERVICE" ? svc : null),
     getRoom: () => Promise.resolve(null),
   } as unknown as IAgentRuntime
@@ -337,13 +342,14 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       makeSpec({
         env: {
           ELIZA_CODE_CODING_ONLY: "1",
-          OPENAI_API_KEY: "sk-1",
-          CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-1",
+          OPENAI_API_KEY: "plain-text-key",
+          CLAUDE_CODE_OAUTH_TOKEN: "plain-text-token",
           CODEX_HOME: "/accounts/codex-a1",
           TERM: "xterm-256color",
           AWS_SECRET_ACCESS_KEY: "should-not-pass",
           NOT_ALLOWLISTED: "dropped",
         },
+        credentials: { OPENAI_API_KEY: sessionCredential("sk-1"), CLAUDE_CODE_OAUTH_TOKEN: sessionCredential("sk-ant-oat-1") },
       }),
     )
     expect(fake.calls).toHaveLength(1)

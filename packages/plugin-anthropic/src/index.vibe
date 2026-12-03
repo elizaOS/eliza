@@ -34,6 +34,7 @@ import {
   type AnthropicAuth,
   type AnthropicFinish,
   type AnthropicOutputCap,
+  instances as anthropicSettings,
 } from "../gen/anthropic.effect.vibe"
 import { openCliStreamEffect, runCliWholeEffect } from "./cli.vibe"
 import {
@@ -45,7 +46,9 @@ import {
   getActionPlannerModel,
   getAnthropicEffort,
   getAnthropicModelOutputLimit,
+  anthropicApiKeyFrom,
   getApiKeyOptional,
+  type AnthropicApiKey,
   getAuthMode,
   getBaseURL,
   getCoTBudgetEffect,
@@ -106,32 +109,7 @@ import {
   stripLocalAnthropicCacheOptions,
 } from "./wire.vibe"
 
-module node {
-  import { fetchWithConfidentialInference } from "@elizaos/core"
-
-  /** @throws {unknown} */
-  export function anthropicFetch(
-    url: string,
-    headers: Record<string, string>,
-    body: string | undefined,
-    method: "GET" | "POST",
-    signal: AbortSignal | undefined,
-    timeoutMs: number,
-  ): Promise<Response> {
-    return fetchWithConfidentialInference(
-      url,
-      {
-        method,
-        redirect: "error",
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
-        headers,
-        ...(body !== undefined ? { body } : {}),
-      },
-      globalThis.fetch,
-    )
-  }
-}
-import { anthropicFetch } from node
+import { anthropicFetch } from "./request.egress.vibe"
 
 const ANTHROPIC_VERSION = "2023-06-01"
 const OAUTH_BETA_HEADER = "oauth-2025-04-20"
@@ -207,7 +185,6 @@ function tracked<T>(promise: Promise<T>): Promise<T> {
 
 function buildAuthHeaders(
   auth: "AnthropicApi" | "AnthropicOAuth",
-  apiKey: string,
   oauthToken: OAuthToken | undefined,
 ): Record<string, string> {
   if (auth === "AnthropicOAuth" && oauthToken) {
@@ -221,7 +198,6 @@ function buildAuthHeaders(
   return {
     "Content-Type": "application/json",
     "anthropic-version": ANTHROPIC_VERSION,
-    "x-api-key": apiKey,
   }
 }
 
@@ -258,7 +234,7 @@ effect function makePreparedGuard(
 effect function requestAnthropicHttp(options: {
   url: string
   auth: "AnthropicApi" | "AnthropicOAuth"
-  apiKey: string
+  apiKey: AnthropicApiKey | undefined
   method: "GET" | "POST"
   serializedBody?: string
   signal: AbortSignal | undefined
@@ -267,7 +243,8 @@ effect function requestAnthropicHttp(options: {
   const { url } = options
   const oauthToken =
     options.auth === "AnthropicOAuth" ? try getClaudeOAuthTokenAsyncEffect() : undefined
-  const headers = buildAuthHeaders(options.auth, options.apiKey, oauthToken)
+  const headers = buildAuthHeaders(options.auth, oauthToken)
+  const apiKey = options.auth === "AnthropicApi" && oauthToken === undefined ? options.apiKey : undefined
 
   const performRequest = (reqHeaders: Record<string, string>) =>
     tryPromise({
@@ -276,6 +253,7 @@ effect function requestAnthropicHttp(options: {
         return anthropicFetch(
           url,
           reqHeaders,
+          reqHeaders === headers ? apiKey : undefined,
           options.serializedBody,
           options.method,
           options.signal ? AbortSignal.any([signal, options.signal]) : signal,
@@ -298,7 +276,7 @@ effect function requestAnthropicHttp(options: {
   ): void!(AnthropicFailed | ElizaError) {
     if (oauthToken && Exit.isSuccess(candidate) && candidate.value.accessToken !== oauthToken.accessToken) {
       try Effect.ignore(tryPromise(async () => { await response.body?.cancel() }))
-      response = try performRequest(buildAuthHeaders("AnthropicOAuth", options.apiKey, candidate.value))
+      response = try performRequest(buildAuthHeaders("AnthropicOAuth", candidate.value))
     }
   }
 
@@ -326,7 +304,7 @@ effect function requestAnthropicHttp(options: {
 effect function dispatchAnthropicHttp(options: {
   baseUrl: string
   auth: "AnthropicApi" | "AnthropicOAuth"
-  apiKey: string
+  apiKey: AnthropicApiKey | undefined
   serializedBody: string
   guard: PreparedModelRequestGuard
   signal: AbortSignal | undefined
@@ -765,7 +743,7 @@ type ModelAccess = {
   readonly baseUrl: string
   readonly modelName: string
   readonly auth: "AnthropicApi" | "AnthropicOAuth" | "AnthropicCli"
-  readonly apiKey: string
+  readonly apiKey: AnthropicApiKey | undefined
   readonly signal: AbortSignal | undefined
 }
 
@@ -881,13 +859,13 @@ effect function inference(
   }
 
   const authMode = getAuthMode(runtime)
-  const apiKey = getApiKeyOptional(runtime) ?? ""
+  const apiKey = getApiKeyOptional(runtime)
   const auth: AnthropicAuth =
     authMode === "cli"
       ? "AnthropicCli"
       : authMode === "oauth"
         ? "AnthropicOAuth"
-        : apiKey === ""
+        : apiKey === undefined
           ? "NoAnthropicAuth"
           : "AnthropicApi"
 
@@ -1210,8 +1188,8 @@ export async function handleImageDescription(
       const modelName = getImageModel(runtime)
       const operationName = `${ModelType.IMAGE_DESCRIPTION} request using ${modelName}`
       const authMode = getAuthMode(runtime)
-      const apiKey = getApiKeyOptional(runtime) ?? ""
-      if (authMode !== "oauth" && apiKey === "") {
+      const apiKey = getApiKeyOptional(runtime)
+      if (authMode !== "oauth" && apiKey === undefined) {
         throw formatModelError(
           operationName,
           new AnthropicFailed({
@@ -1332,12 +1310,12 @@ export interface AnthropicVisionConfig {
 
 export class AnthropicVisionProvider {
   readonly name = "anthropic"
-  readonly #apiKey: string
+  readonly #apiKey: AnthropicApiKey | undefined
   readonly #model: string
   readonly #baseUrl: string
 
   constructor(config: AnthropicVisionConfig) {
-    this.#apiKey = config.apiKey.trim()
+    this.#apiKey = anthropicApiKeyFrom(config.apiKey)
     this.#model = config.model?.trim() || "claude-opus-4-7"
     this.#baseUrl = (config.baseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "")
   }
@@ -1353,7 +1331,7 @@ export class AnthropicVisionProvider {
   }
 
   async analyze(options: VisionAnalysisOptions): Promise<MediaProviderResult<VisionAnalysisResult>> {
-    if (!this.#apiKey) {
+    if (this.#apiKey === undefined) {
       return { success: false, error: `${this.name} API key is required` }
     }
     const imageSource = options.imageBase64
@@ -1399,9 +1377,9 @@ export class AnthropicVisionProvider {
         `${this.#baseUrl}/messages`,
         {
           "Content-Type": "application/json",
-          "x-api-key": this.#apiKey,
           "anthropic-version": ANTHROPIC_VERSION,
         },
+        this.#apiKey,
         JSON.stringify({
           model: this.#model,
           max_tokens: options.maxTokens ?? modelMaxOutputTokens,
@@ -1557,8 +1535,8 @@ export const plugin: Plugin = {
     envKeys: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
     shouldEnable: (runtimeEnv) => shouldEnable({ env: runtimeEnv }),
   },
+  settings: anthropicSettings.Setting,
   config: {
-    ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY ?? null,
     ANTHROPIC_NANO_MODEL: env.ANTHROPIC_NANO_MODEL ?? null,
     ANTHROPIC_MEDIUM_MODEL: env.ANTHROPIC_MEDIUM_MODEL ?? null,
     ANTHROPIC_SMALL_MODEL: env.ANTHROPIC_SMALL_MODEL ?? null,
@@ -1648,7 +1626,7 @@ export {
   type ModelName,
   type ModelSize,
   type PluginConfig,
-  type ValidatedApiKey,
+  type AnthropicApiKey,
 } from "./config.vibe"
 export {
   ANTHROPIC_PROVIDER_OPTIONS_UNBOUNDED,

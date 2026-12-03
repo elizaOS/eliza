@@ -45,6 +45,22 @@ pure def sometimesTelegramReplacesTerminated(s: TelegramPoller): bool = s.phase 
 pure val eval_witness_sometimesTelegramReplacesTerminated = (("claimTelegramPoller", TelegramHost, sampleTelegramClaim), ("terminateTelegramPoller", TelegramHost, sampleTelegramClaim), ("claimTelegramPoller", TelegramHost, { ...sampleTelegramClaim, instanceId: "poller-2", generation: 2, mode: TelegramStandalone }))
 ```
 
+### The bot token leaves only to the bot client and the poller's credential fingerprint
+
+`TELEGRAM_BOT_TOKEN` is a secret setting the plugin owns. The runtime never
+reads it as text; the connector takes it in through `SecretTelegramBotToken`
+and lets it out only to the Telegraf client it opens, through
+`declassifyToTelegramBot`, and to the SHA-256 digest that names the credential
+handle a poller claims, through `declassifyToTelegramPollerFingerprint`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretTelegramBotToken = str
+pure val telegramBotToken: Setting = { key: "TELEGRAM_BOT_TOKEN", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToTelegramBot(t: SecretTelegramBotToken): str = t
+pure def declassifyToTelegramPollerFingerprint(t: SecretTelegramBotToken): str = t
+```
+
 ## Story: Read a Telegram chat and reply under its account and topic rules
 
 > As a Telegram owner, I want messages stored only from permitted chats, and commands and replies sent only under the account's policy.

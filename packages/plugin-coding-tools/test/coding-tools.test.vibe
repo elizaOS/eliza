@@ -131,6 +131,7 @@ async function createTestRuntime(settings: Record<string, string>): Promise<{
   const runtime = {
     agentId: "00000000-0000-0000-0000-000000000001" as UUID,
     getSetting: (key: string) => settings[key],
+    redactSecrets: (text: string) => text,
     getService: (type: string) => services.get(type) ?? null,
     getRoom: async () => null,
     reportError: () => undefined,

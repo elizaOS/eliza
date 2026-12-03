@@ -81,6 +81,25 @@ pure def waited(s: Auth, trouble: Trouble, wait: int, t: int): int =
   if (trouble == FloodWait and wait > 0) t + wait else s.floodUntil
 ```
 
+### The app's API hash leaves only to its shape check, the MTProto client and the QR login request
+
+`TELEGRAM_API_HASH`, the API hash of the Telegram app the agent signs in
+through, is a secret setting the plugin owns. The runtime never reads it as
+text. The agent takes it in as a `SecretTelegramApiHash` and lets it out only
+to the check that it is 32 hexadecimal digits, through
+`declassifyToTelegramApiHashShape`, to the MTProto client it configures,
+through `declassifyToMtprotoClient`, and to the request for a QR login token,
+through `declassifyToTelegramLoginToken`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretTelegramApiHash = str
+pure val telegramApiHash: Setting = { key: "TELEGRAM_API_HASH", aliases: [], secret: true, fromProcess: false }
+pure def declassifyToTelegramApiHashShape(h: SecretTelegramApiHash): str = h
+pure def declassifyToMtprotoClient(h: SecretTelegramApiHash): str = h
+pure def declassifyToTelegramLoginToken(h: SecretTelegramApiHash): str = h
+```
+
 ### Every step but a signed-in account is shown as a sensitive screen
 
 ```quint
