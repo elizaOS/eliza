@@ -66,7 +66,7 @@ effect function gmailSeen(runtime: IAgentRuntime): GmailSeen!! {
 
 export const inboxComposeAction: Action = {
   name: inboxComposeActionName,
-  description: "Open a new email (create/new/write/draft/compose an email) in phone's Inbox composer, filled only with what owner gave: any or none of recipients, subject, body. Call at once, never ask for missing details; never sends. Replies, CC/BCC, attachments & scheduled sends happen in Inbox.",
+  description: "Open a new email in the phone's Inbox composer, filled only with what the owner gave: any or none of recipients, subject, body. Call at once, never ask for missing details; never sends. Edits or rewrites of the draft already open use its screen fields. Replies, CC/BCC, attachments & scheduled sends happen in Inbox.",
   similes: ["DRAFT_EMAIL", "WRITE_EMAIL", "COMPOSE_EMAIL", "NEW_EMAIL", "CREATE_EMAIL"],
   parameters: [
     { name: "to", required: false, schema: { type: "array", items: { type: "string" } }, description: "Recipient email addresses the owner wrote; never invented or guessed from a name." },
