@@ -1096,7 +1096,7 @@ it.live(`Share a place only once I agree, and hear where Maps works: the asking 
     ],
     coverage: [coverage.success, coverage.text],
   }, {
-    asked: [false, "Share the location of Ferry Building?", "confirmation-required"],
+    asked: [true, "Share the location of Ferry Building?", "confirmation-required"],
     yes: [true, ["share", "geo:37.7955,-122.3937?q=37.7955,-122.3937(Ferry%20Building)", "https://www.openstreetmap.org/?mlat=37.7955&mlon=-122.3937#map=17/37.7955/-122.3937"]],
     again: false, no: [false, "The owner declined, so the location of Ferry Building was not shared."],
     shown: [[true, true, true], [true, 1, ""], [undefined, undefined]],

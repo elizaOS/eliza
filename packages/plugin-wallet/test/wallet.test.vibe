@@ -246,6 +246,10 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const bare = walletPlugin(unsealing, OWNER).routes ?? []
     const noKey = { before: (try called<WalletStatus>(bare, "GET", "/api/wallet")).body, made: try called<WalletStatus>(bare, "POST", "/api/wallet") }
     const wallet = try openWallet(hostOver(files, chain))
+    const unmade = try Effect.forEach([unsealing, wallet], effect (opened) => {
+      const answer = try acted(opened, OWNER, { subaction: "accounts" })
+      return [try offered(opened, OWNER), answer.success, answer.text]
+    })
     const routes = walletPlugin(wallet, OWNER).routes ?? []
     const other = try openWallet(hostOver(files, chain))
     const competing = walletPlugin(other, OWNER).routes ?? []
@@ -312,6 +316,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     }
     try Effect.try(() => assert.deepStrictEqual({
       noKey: { custody: noKey.before.custody, canHold: noKey.before.canHold, status: noKey.made.status, reason: noKey.made.reason },
+      unmade,
       custody: first.custody,
       accounts: first.accounts.map((account) => ({ family: account.family, connected: account.connected, network: account.network, canSend: account.canSend, held: account.address !== "" })),
       same: [second, reopened, on, viaModule].map((status) => status.accounts.map((account) => account.address)),
@@ -327,6 +332,10 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       unopened,
     }, {
       noKey: { custody: "none", canHold: false, status: 409, reason: "This device gave no storage key to seal a wallet under." },
+      unmade: [
+        [true, false, "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."],
+        [true, false, "There is no wallet on this device yet. Only the owner makes one, with Make wallet on the wallet screen; you cannot make it. Nothing was read or sent."],
+      ],
       custody: "ready",
       accounts: [
         { family: "evm", connected: true, network: "Local chain", canSend: true, held: true },
