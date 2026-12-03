@@ -3,8 +3,9 @@ import { Service, type IAgentRuntime } from "@elizaos/core"
 import { runSquashed } from "../models/run-squashed.vibe"
 import {
   canLapse, decodeState, initial, machineOver, rowAt, verdict,
-  type ApprovalKind, type Decision, type PageQuery, type Phase, type Queue, type Refusal, type Reply, type ResolveKind,
+  type ApprovalKind, type Decision, type Event, type PageQuery, type Phase, type Queue, type Refusal, type ResolveKind, type RouteStep,
 } from "../../gen/agent__approvals.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 
 export const ownerApprovalsServiceType = "owner_approvals"
 export const calendarApprovalExecutorServiceType = "calendar_approval_executor"
@@ -204,10 +205,15 @@ effect function execute(host: ApprovalsHost, executor: CalendarApprovalExecutor,
   return unconfirmed
 }
 
-effect function answer(id: string, decision: ApprovalDecision, reply: Reply | undefined, outcome: LedgerOutcome | undefined): ApprovalResolution!! {
-  if (reply?.tag === "Refused") return { kind: "refused", requestId: id, refusal: reply.refusal }
+effect function answer(id: string, decision: ApprovalDecision, step: Proven<RouteStep, "agent__approvals", Event>, outcome: LedgerOutcome | undefined): ApprovalResolution!! {
+  const reply = step.out[0]
+  if (reply?.tag === "Refused") {
+    fileReceipt("agent__approvals", reply.tag, step)
+    return { kind: "refused", requestId: id, refusal: reply.refusal }
+  }
   if (reply?.tag !== "Resolved") return try die(new ApprovalsUnavailable({ reason: "the queue answered a decision with no reply" }))
   const told = reply.kind === "KindRejected" ? declined : outcome ?? lapsedChange
+  fileReceipt("agent__approvals", reply.tag, step)
   return {
     kind: "resolved",
     reply: { requestId: id, decision, kind: resolvedKinds[reply.kind], text: told.text, ...("failure" in told && told.failure !== undefined ? { failure: told.failure } : {}) },
@@ -248,7 +254,11 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
     const machine = try machineFor(host)
     const step = machine.send({ type: "list", query }) catch effect () => { throw new PageRefused({ limit: query.limit }) }
     const { queue, details } = try read(host)
-    return step.out.flatMap((reply) => reply.tag === "Listed" ? reply.ids : []).flatMap((id) => {
+    return step.out.flatMap((reply) => {
+      if (reply.tag !== "Listed") return []
+      fileReceipt("agent__approvals", reply.tag, step)
+      return reply.ids
+    }).flatMap((id) => {
       const held = details.get(id)
       return held === undefined ? [] : [recordOf(held, rowAt(queue, id).phase)]
     })
@@ -283,7 +293,7 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
     const step = try orDie(machine.send({
       type: "resolve", id, decision: decisions[decision], reviewed, executorReady: ready, result: outcome?.result ?? "ChangeSucceeded",
     }))
-    return try answer(id, decision, step.out[0], outcome)
+    return try answer(id, decision, step, outcome)
   }
 
   return {

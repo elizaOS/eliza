@@ -4,6 +4,7 @@ import {
   type AttemptStep, type AuthorityCheck, type DeviceAttempt, type DeviceResult, type Event, type ExecutorAnswer, type JournalAnswer,
   type JournalReread, type JournalWrite,
 } from "../../gen/agent__deviceActions__execution.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { ReceiptOutcome, ReviewOutcome } from "../../gen/agent__deviceActions.effect.vibe"
 
 export interface JournalIdentity {
@@ -229,7 +230,9 @@ export effect function openAttempt(journal: DeviceJournal, identity: JournalIden
   return { journal, identity, slot, machine }
 }
 
-effect function sendOr(attempt: JournaledAttempt, event: Event): (AttemptStep | undefined)!! {
+type Stepped = Proven<AttemptStep, "agent__deviceActions__execution", Event>
+
+effect function sendOr(attempt: JournaledAttempt, event: Event): (Stepped | undefined)!! {
   const done = try exit(attempt.machine.send(event))
   return Exit.isSuccess(done) ? done.value : undefined
 }
@@ -276,12 +279,15 @@ effect function carryOut<Op>(ports: DeviceExecutionPorts<Op>, attempt: Journaled
     return
   }
   const invoked = try sendOr(attempt, { type: "invokeExecutor" })
-  for (const emitted of invoked?.out ?? []) {
-    if (emitted.tag !== "CallExecutor") continue
-    const done = try callExecutor(ports, operation, { proposalId: attempt.slot.binding.proposalId, operationId: emitted.operationId, attemptId: emitted.attemptId })
-    attempt.slot.pending = done.evidence
-    try sendOr(attempt, { type: "settleCall", answer: done.answer })
-    attempt.slot.pending = undefined
+  if (invoked !== undefined) {
+    for (const emitted of invoked.out) {
+      if (emitted.tag !== "CallExecutor") continue
+      const done = try callExecutor(ports, operation, { proposalId: attempt.slot.binding.proposalId, operationId: emitted.operationId, attemptId: emitted.attemptId })
+      fileReceipt("agent__deviceActions__execution", emitted.tag, invoked)
+      attempt.slot.pending = done.evidence
+      try sendOr(attempt, { type: "settleCall", answer: done.answer })
+      attempt.slot.pending = undefined
+    }
   }
   try resolveUnknown(ports, attempt, operation)
 }
@@ -323,6 +329,7 @@ effect function upload<Op>(ports: DeviceExecutionPorts<Op>, attempt: JournaledAt
     if (emitted.tag !== "SendReceipt") continue
     const receipt = receiptOf(emitted.outcome, settledResult(step.state.phase), operationId, attempt.slot.evidence)
     sent = try agentAnswered(() => ports.agent.receipt(proposalId, { digest, attemptId: emitted.attemptId, receipt, ...(agentAttemptId === undefined ? {} : { agentAttemptId }) }))
+    if (sent) fileReceipt("agent__deviceActions__execution", emitted.tag, step)
   }
   if (sent) try acknowledge(attempt)
   return sent
@@ -415,7 +422,9 @@ effect function confirmReview<Op>(ports: DeviceExecutionPorts<Op>, live: Map<str
       ? { applied: { operationId: binding.operationId, ...(savedResult === undefined ? {} : { result: savedResult }) } }
       : {}
     const body = { digest: binding.digest, attemptId: emitted.attemptId, review: reviewWire[emitted.review], ...applied, ...(agentAttemptId === undefined ? {} : { agentAttemptId }) }
-    if (try agentAnswered(() => ports.agent.reconcile(proposalId, body))) result = "sent"
+    if (!(try agentAnswered(() => ports.agent.reconcile(proposalId, body)))) continue
+    fileReceipt("agent__deviceActions__execution", emitted.tag, step)
+    result = "sent"
   }
   return result
 }
