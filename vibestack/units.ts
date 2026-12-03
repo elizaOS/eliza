@@ -2,15 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import type * as TS from "typescript";
 import { isExcludedSpecPath, loadConfig } from "./config.ts";
-import { generate, type Model, type Origin } from "./gen.ts";
+import { generate, kindModel, type Model, type Origin } from "./gen.ts";
 import { writeConformance } from "./conform.ts";
 import { refusalFile, simulated, witnessFile } from "./gen/harness.ts";
+import { kindOf, reflectFile } from "./gen/kinds.ts";
+import type { Held } from "./kinds.ts";
 import { fail } from "./gen/types.ts";
 import type { Unit } from "./prove.ts";
-import { modules, originalColumn, type Spec } from "./parse.ts";
-import { defines } from "./review.ts";
+import { isKind, modules, originalColumn, type Spec } from "./parse.ts";
+import { defines, parsedSourceFile } from "./review.ts";
 import { act, type Ran } from "./action.ts";
 import type { Memory } from "./cache.ts";
+import { lasting } from "./installed.ts";
 import { escapeRegex } from "./run.ts";
 import { plainText } from "./scan.ts";
 import { areaDirs, codeDirOf, codeDirs, filesUnder, manifest, readSrc, sha, SIMULATIONS, tsApi, writeWhole, type SrcFile } from "./util.ts";
@@ -119,20 +122,52 @@ export function generated(root: string, spec: Spec, ir: any, models: Map<string,
     const rule = spec.rules.find((r) => r.locals.includes(untracked));
     throw new Error(`${spec.file}:${rule?.line ?? 1}: \`${untracked}\` is a top-level definition with no rule assignment; start it on its own line in the same column as the definition above it`);
   }
+  if (isKind(spec)) {
+    const state = (ir.modules?.find((m: any) => m.name === spec.name)?.declarations ?? []).find((d: any) => d.kind === "def" && d.name === "initial");
+    if (state) throw new Error(`${spec.file}: a spec under kinds/ is a kind, which holds no machine of its own; move its \`initial\` and transitions to a spec outside kinds/`);
+    const kind = kindModel(spec.name, spec.file, spec.imports, kindOf(spec, ir));
+    models.set(spec.name, kind);
+    return kind;
+  }
   const origins = new Map<string, Origin>();
   for (const r of spec.rules) for (const d of r.defs) origins.set(d, { rule: r.key, line: r.line });
   const model = generate(ir, spec.name, spec.file, (d) => origins.get(d), models);
   const write = (name: string, text: string) => put(root, path.join(dir, name), text, staged);
-  write(`${spec.name}.ts`, model.ts);
   write(`${spec.name}.run.qnt`, model.harness);
   if (model.guardHarness) write(`${spec.name}.guard.run.qnt`, model.guardHarness);
   if (model.witness) write(witnessFile(spec.name), model.witness.harness);
   if (model.refusal) write(refusalFile(spec.name), model.refusal.harness);
-  writeFaces(root, root, dir, spec, model.ts, staged);
+  // A spec that holds instances has its module written once they are checked, with them in it (`instantiated`).
+  if (!spec.instances.length) {
+    write(`${spec.name}.ts`, model.ts);
+    writeFaces(root, root, dir, spec, model.ts, staged);
+  }
   if (model.opaques.length) write(`${spec.name}.sim.qnt`, simulated(spec.qnt, model.opaques));
   writeConformance(model, write);
   models.set(spec.name, model);
   return model;
+}
+
+/**
+ * The module of a spec whose instances were checked (kinds.ts): gen/<name>.ts with each instance as a constant after
+ * the spec's own definitions, its faces, and gen/<name>.reflect.qnt, the Quint that was checked.
+ */
+export function instantiated(root: string, spec: Spec, model: Model, held: Held, staged?: Map<string, string>): Model {
+  const dir = genDir(root, staged);
+  model.ts = [model.ts.trimEnd(), ...held.ts, ""].join("\n");
+  // Code proved beside the module reads it as gen/<name>.ts has it, instances included; a proof bundle's prefixed copies need none.
+  const render = model.render;
+  model.render = (prefix, docs) => (prefix ? render(prefix, docs) : [render(prefix, docs).trimEnd(), ...held.ts, ""].join("\n"));
+  put(root, path.join(dir, `${spec.name}.ts`), model.ts, staged);
+  put(root, path.join(dir, reflectFile(spec.name)), held.reflect, staged);
+  writeFaces(root, root, dir, spec, model.ts, staged);
+  return model;
+}
+
+/** Takes back what a generation staged for a spec that turned out not to be valid, so that its last modules stay. */
+export function unstaged(root: string, name: string, staged: Map<string, string>) {
+  const dir = path.join(root, "gen");
+  for (const file of [...staged.keys()]) if (path.dirname(file) === dir && path.basename(file).startsWith(`${name}.`)) staged.delete(file);
 }
 
 interface PackageFaceInfo { pkg: ReturnType<typeof manifest>; ns: string; hasReact: boolean }
@@ -194,7 +229,7 @@ export function mirrorGen(root: string, specs: Spec[], scope?: { scratch: string
   const written = generations.get(output) ?? new Set<string>();
   generations.set(output, written);
   written.add(path.join(output, SIMULATIONS));
-  written.add(path.join(output, "gen/proof"));
+  written.add(path.join(output, "gen", "proof"));
   const sweep = (dir: string) => {
     if (!fs.existsSync(dir)) return;
     for (const f of fs.readdirSync(dir)) {
@@ -416,7 +451,12 @@ export function proofUnits(root: string, models: Model[], srcFiles: SrcFile[] = 
     return { kept, from: imports.map((d) => (d.moduleSpecifier as TS.StringLiteral).text) };
   };
   const withoutObligations = (text: string) => text.replace(/^\s*\/\/@ ensures .*\n/gm, "");
-  const withoutDocsOf = (text: string, source: string) => text.replace(new RegExp(`^\\/\\*\\* [^\\n]* \\(${escapeRegex(source)}\\) \\*\\/\\n`, "gm"), "");
+  const docRegexCache = new Map<string, RegExp>();
+  const withoutDocsOf = (text: string, source: string) => {
+    let re = docRegexCache.get(source);
+    if (!re) docRegexCache.set(source, re = new RegExp(`^\\/\\*\\* [^\\n]* \\(${escapeRegex(source)}\\) \\*\\/\\n`, "gm"));
+    return text.replace(re, "");
+  };
   const renderings = new Map<string, string>();
   const rendered = (name: string, prefix: string) => {
     const key = `${name}:${prefix}`;
@@ -426,78 +466,154 @@ export function proofUnits(root: string, models: Model[], srcFiles: SrcFile[] = 
     renderings.set(key, text);
     return text;
   };
-  /** The modules a module needs beside it, dependencies first. */
-  const needs = (m: Model, seen: string[] = []): string[] => {
-    for (const dep of m.imports) if (!seen.includes(dep)) { needs(byName.get(dep)!, seen); seen.push(dep); }
-    return seen;
+  const doclessRenderings = new Map<string, string>();
+  const renderedWithoutDocs = (name: string, prefix: string) => {
+    const key = `${name}:${prefix}`;
+    let known = doclessRenderings.get(key);
+    if (known === undefined) {
+      known = withoutDocsOf(rendered(name, prefix), byName.get(name)!.source);
+      doclessRenderings.set(key, known);
+    }
+    return known;
   };
-  const asDependency = (name: string) => withoutObligations(rendered(name, `${name}_`));
-  /** A module after what it needs, in its own names; doc comments are stripped for cache keys via `withoutDocsOf`. */
-  const bundleParts = (m: Model): [string, string][] => [
-    ...needs(m).map((n): [string, string] => [asDependency(n), byName.get(n)!.source]),
-    [rendered(m.name, ""), m.source],
-  ];
+  const depRenderings = new Map<string, string>();
+  const depDoclessRenderings = new Map<string, string>();
+  const asDependency = (name: string) => {
+    let known = depRenderings.get(name);
+    if (known === undefined) {
+      known = withoutObligations(rendered(name, `${name}_`));
+      depRenderings.set(name, known);
+    }
+    return known;
+  };
+  const asDependencyWithoutDocs = (name: string) => {
+    let known = depDoclessRenderings.get(name);
+    if (known === undefined) {
+      known = withoutDocsOf(asDependency(name), byName.get(name)!.source);
+      depDoclessRenderings.set(name, known);
+    }
+    return known;
+  };
+  /** The modules a module needs beside it, dependencies first. */
+  const needsCache = new Map<string, string[]>();
+  const needs = (m: Model): string[] => {
+    const cached = needsCache.get(m.name);
+    if (cached) return cached;
+    const seen = new Set<string>();
+    const order: string[] = [];
+    const visit = (cur: Model) => {
+      for (const dep of cur.imports) {
+        if (seen.has(dep)) continue;
+        seen.add(dep);
+        visit(byName.get(dep)!);
+        order.push(dep);
+      }
+    };
+    visit(m);
+    needsCache.set(m.name, order);
+    return order;
+  };
   /** The definitions whose `_ensures` lemma a module's own unit proves (gen/typescript.ts). */
   const proving = (m: Model) => [...m.laws.map((l) => l.name), ...(m.stateType ? [...m.transitions.map((t) => t.name), "step", "initialHolds"] : [])];
   /** Modules placed beside a unit, each with the prefix the unit spells it with: their text with their obligations, and those lemmas. */
   const imported = (beside: [string, string][]): Unit["imports"] => ({
-    text: beside.map(([n, prefix]) => withoutDocsOf(rendered(n, prefix), byName.get(n)!.source)).join("\n"),
+    get text() { return beside.map(([n, prefix]) => renderedWithoutDocs(n, prefix)).join("\n"); },
     lemmas: beside.flatMap(([n, prefix]) => proving(byName.get(n)!).map((def) => ({ fn: `${prefix}${def}`, def, from: `${n}.ts` }))),
   });
   const prefixed = (names: string[]) => names.map((n): [string, string] => [n, `${n}_`]);
   /** What a unit takes on trust from its module's opaque functions: their types, and the laws stated with them. */
   const assumptions = (m: Model | undefined) => ({ externs: m?.opaques.map((o) => o.name) ?? [], assumed: m?.opaques.flatMap((o) => o.laws.map((l) => l.name)) ?? [] });
   const units: Unit[] = models.filter(definesAnything).map((m) => {
-    const parts = bundleParts(m);
-    return {
+    const deps = needs(m);
+    const imp = imported(prefixed(deps));
+    const unitObj: Unit = {
       unit: `${m.name}.ts`,
-      text: parts.map(([text]) => text).join("\n"),
-      meaning: parts.map(([text, source]) => withoutDocsOf(text, source)).join("\n"),
+      get text() { return [...deps.map(asDependency), rendered(m.name, "")].join("\n"); },
+      get meaning() { return [...deps.map(asDependencyWithoutDocs), renderedWithoutDocs(m.name, "")].join("\n"); },
       src: false,
       proofFile: proofFileOf(m),
-      imports: imported(prefixed(needs(m))),
+      imports: imp,
       // Proved against the definitions of what it imports, never against their obligations; but the abstract rules
       // carry over to a refining spec only as far as the machine it refines proved them (SPEC.md, "Refinement").
       rests: m.refines ? [`${m.refines.of.module}.ts`] : [],
       ...assumptions(m),
       transitions: m.stateType ? m.transitions.map((t) => ({ name: t.name, params: t.params.map((p) => p.name) })) : undefined,
     };
+    return unitObj;
   });
 
   const other = srcFiles.find((u) => !u.ts);
   if (other) throw new Error(`${other.file}: \`//@\` appears in it, but only .ts files under src/ are proved; rename it to .ts or remove the annotations`);
+  const modelsByPackage = new Map<string, Map<string, string>>();
+  const genLookupFor = (dir: string) => {
+    let lookup = modelsByPackage.get(dir);
+    if (!lookup) {
+      lookup = new Map(models.map((m) => [path.join(root, `${dir}gen/${m.name}.ts`), m.name]));
+      modelsByPackage.set(dir, lookup);
+    }
+    return lookup;
+  };
   for (const { file: f, code } of srcFiles.filter((u) => u.ts)) {
     // Wherever `//@` appears, even after other text on the line, LemmaScript may read it.
     const used = [...code.matchAll(/\/\/@\s*([\w-]*)/g)].map((m) => m[1]);
     const refused = used.find((k) => !ANNOTATIONS.includes(k));
     if (refused !== undefined) throw new Error(`${f}: \`//@ ${refused}\` is not allowed; verified code may only use ${ANNOTATIONS.join(", ")}`);
     if (/\bimport\s*\(|\brequire\s*\(/.test(code)) throw new Error(`${f}: verified code may not load other code with import() or require()`);
-    const sf = checkVerifiedSource(f, code);
-    const { kept, from } = withoutImports(code, sf);
+    const absFile = path.join(root, f);
+    const cacheKey = sha("verified-src-v1", f, code);
+    const { value: cachedParsed, keep } = lasting(`verified-src-v1 ${absFile}`, [absFile], cacheKey);
+    let parsedSrc: { kept: string; from: string[] } | undefined;
+    if (cachedParsed !== undefined) {
+      try {
+        const obj: unknown = JSON.parse(cachedParsed);
+        if (obj && typeof obj === "object" && "kept" in obj && typeof obj.kept === "string"
+          && "from" in obj && Array.isArray(obj.from) && obj.from.every((x) => typeof x === "string")) {
+          parsedSrc = { kept: obj.kept, from: obj.from };
+        }
+      } catch { /* recompute below */ }
+    }
+    if (!parsedSrc) {
+      const sf = checkVerifiedSource(f, code);
+      parsedSrc = withoutImports(code, sf);
+      keep(JSON.stringify(parsedSrc));
+    }
+    const { kept, from } = parsedSrc;
+    const ownGen = genLookupFor(codeDirOf(f));
     const deps = from.map((spec) => {
       // The gen/ of the file's own package: the root's, or the one an owner is given (mirrorGen).
       const target = path.resolve(root, path.dirname(f), spec);
-      return models.find((m) => target === path.join(root, `${codeDirOf(f)}gen/${m.name}.ts`))?.name ?? fail(`${f}: verified code may only import generated modules (gen/<name>.ts), not ${spec}`);
+      return ownGen.get(target) ?? fail(`${f}: verified code may only import generated modules (gen/<name>.ts), not ${spec}`);
     });
     if (new Set(deps).size > 1) throw new Error(`${f}: verified code may import one generated module; put what it needs from the others into that module's spec`);
     // The module it imports sits beside it under its own names, as the code refers to them.
     const d = deps[0];
-    const beside = d ? bundleParts(byName.get(d)!).map(([text, source]): [string, string] => [withoutObligations(text), source]) : [];
+    const depModel = d ? byName.get(d)! : undefined;
+    const depNeeds = depModel ? needs(depModel) : [];
+    const imp = imported(d ? [...prefixed(depNeeds), [d, ""]] : []);
     units.push({
       requires: used.filter((k) => k === "requires").length,
       unit: f.replaceAll("/", "-"),
-      text: [...beside.map(([text]) => text), `// ---- ${f} ----`, kept].join("\n"),
+      get text() {
+        const beside = depModel ? [...depNeeds.map(asDependency), withoutObligations(rendered(depModel.name, ""))] : [];
+        return [...beside, `// ---- ${f} ----`, kept].join("\n");
+      },
       // The hand-written code exactly as it is: only what the tools generated is read without its citations.
-      meaning: [...beside.map(([text, source]) => withoutDocsOf(text, source)), `// ---- ${f} ----`, kept].join("\n"),
+      get meaning() {
+        const beside = depModel ? [...depNeeds.map(asDependencyWithoutDocs), withoutDocsOf(withoutObligations(rendered(depModel.name, "")), depModel.source)] : [];
+        return [...beside, `// ---- ${f} ----`, kept].join("\n");
+      },
       src: true,
       proofFile: f.replace(/\.ts$/, ".proof.dfy"),
-      imports: imported(d ? [...prefixed(needs(byName.get(d)!)), [d, ""]] : []),
-      rests: d ? [...needs(byName.get(d)!), d].map((m) => `${m}.ts`) : [],
-      ...assumptions(d ? byName.get(d) : undefined),
+      imports: imp,
+      rests: depModel ? [...depNeeds, d].map((m) => `${m}.ts`) : [],
+      ...assumptions(depModel),
     });
   }
-  const twice = units.find((u, i) => units.findIndex((v) => v.unit === u.unit) !== i);
-  if (twice) throw new Error(`two files would be proved under the name ${twice.unit}; rename one of them`);
+  const seenUnits = new Set<string>();
+  for (const u of units) {
+    if (seenUnits.has(u.unit)) throw new Error(`two files would be proved under the name ${u.unit}; rename one of them`);
+    seenUnits.add(u.unit);
+  }
   return units;
 }
 
@@ -510,7 +626,7 @@ export function proofUnits(root: string, models: Model[], srcFiles: SrcFile[] = 
  */
 export function checkVerifiedSource(file: string, code: string): TS.SourceFile {
   const ts = tsApi();
-  const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const sf = parsedSourceFile(file, code);
   const refuse = (at: number, why: string): never => { throw new Error(`${file}:${sf.getLineAndCharacterOfPosition(at).line + 1}: ${why}`); };
   plainText(file, code);
   for (const s of sf.statements) {
@@ -526,8 +642,16 @@ export function checkVerifiedSource(file: string, code: string): TS.SourceFile {
       || (ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const);
     if (!allowed) refuse(s.getStart(), "verified code may hold only imports, functions with a body, interfaces, type aliases and const declarations, each exported in its own declaration or not at all");
   }
-  // Comments may lead or trail a token; JSDoc is skipped, since its parts lie inside a comment.
   const lineComments: [number, number][] = [];
+  const seenLead = new Set<number>();
+  const seenTrail = new Set<number>();
+  const recordComments = (pos: number, leading: boolean) => {
+    const seen = leading ? seenLead : seenTrail;
+    if (seen.has(pos)) return;
+    seen.add(pos);
+    const ranges = leading ? ts.getLeadingCommentRanges(code, pos) : ts.getTrailingCommentRanges(code, pos);
+    if (ranges) for (const c of ranges) if (c.kind === ts.SyntaxKind.SingleLineCommentTrivia) lineComments.push([c.pos, c.end]);
+  };
   const visit = (n: TS.Node) => {
     if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) return;
     if (ts.isIdentifier(n) && (n.text === "Std" || n.text === "ProofLib")) {
@@ -538,13 +662,32 @@ export function checkVerifiedSource(file: string, code: string): TS.SourceFile {
         || ts.isImportClause(declaration) || ts.isNamespaceImport(declaration)) && declaration.name === n)
         refuse(n.getStart(), `\`${n.text}\` names a Dafny library in the proof; use another name`);
     }
-    for (const c of [...(ts.getLeadingCommentRanges(code, n.pos) ?? []), ...(ts.getTrailingCommentRanges(code, n.end) ?? [])])
-      if (c.kind === ts.SyntaxKind.SingleLineCommentTrivia) lineComments.push([c.pos, c.end]);
-    n.getChildren(sf).forEach(visit);
+    recordComments(n.pos, true);
+    recordComments(n.end, false);
+    if (ts.isBlock(n) && n.statements.length === 0) recordComments(n.getStart(sf) + 1, true);
+    ts.forEachChild(n, visit);
   };
   visit(sf);
-  for (const m of code.matchAll(/\/\/@/g))
-    if (!lineComments.some(([from, to]) => from <= m.index && m.index < to)) refuse(m.index, "`//@` here is not in a `//` comment (it is in a block comment or a string), so it is not an annotation; remove it or make it one");
+  recordComments(sf.endOfFileToken.pos, true);
+  let fallbackCollected = false;
+  const collectFallback = () => {
+    if (fallbackCollected) return;
+    fallbackCollected = true;
+    const walkTokens = (n: TS.Node) => {
+      if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) return;
+      recordComments(n.pos, true);
+      recordComments(n.end, false);
+      n.getChildren(sf).forEach(walkTokens);
+    };
+    walkTokens(sf);
+  };
+  for (const m of code.matchAll(/\/\/@/g)) {
+    const inside = () => lineComments.some(([from, to]) => from <= m.index && m.index < to);
+    if (!inside()) {
+      collectFallback();
+      if (!inside()) refuse(m.index, "`//@` here is not in a `//` comment (it is in a block comment or a string), so it is not an annotation; remove it or make it one");
+    }
+  }
   return sf;
 }
 
@@ -560,5 +703,14 @@ export const proofFiles = (root: string) => {
  * Proof files that belong to no unit: a typo, a source file that is no longer proved, or the proof file of a spec that
  * defines nothing, which is `emptySpec`.
  */
-export const strayProofFiles = (root: string, units: Unit[], models: Model[]) => proofFiles(root).filter((f) => !units.some((u) => u.proofFile === f))
-  .map((file) => ({ file, emptySpec: models.find((m) => proofFileOf(m) === file)?.source }));
+export const strayProofFiles = (root: string, units: Unit[], models: Model[]) => {
+  const unitProofFiles = new Set(units.map((u) => u.proofFile));
+  const modelSourceByProof = new Map<string, string>();
+  for (const m of models) {
+    const pf = proofFileOf(m);
+    if (!modelSourceByProof.has(pf)) modelSourceByProof.set(pf, m.source);
+  }
+  return proofFiles(root)
+    .filter((f) => !unitProofFiles.has(f))
+    .map((file) => ({ file, emptySpec: modelSourceByProof.get(file) }));
+};

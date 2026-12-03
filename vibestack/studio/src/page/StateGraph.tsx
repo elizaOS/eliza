@@ -303,10 +303,14 @@ function resolvePillOverlaps(pills: EdgePill[], nodes: PositionedNode[]) {
   }
 }
 
+function translateSvgPath(d: string, dx: number, dy: number): string {
+  return d.replace(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g, (_, x: string, y: string) => `${Number(x) + dx},${Number(y) + dy}`);
+}
+
 function buildRoutedEdges(
   graph: SpecModelGraph,
   positioned: PositionedNode[],
-  opts: { selectedEdge?: string; highlightTransitions?: string[]; showGuards: boolean; showLiveness: boolean; draftEdge?: DraftEdge },
+  opts: { showGuards: boolean; showLiveness: boolean; draftEdge?: DraftEdge },
 ): PositionedEdge[] {
   const nodeMap = new Map(positioned.map((n) => [n.node.id, n]));
   const bundles = new Map<string, GraphEdge[]>();
@@ -324,10 +328,9 @@ function buildRoutedEdges(
     const toBox = nodeMap.get(list[0].to)!;
     const isSelf = fromBox === toBox;
     const hasReverse = !isSelf && bundles.has(`${list[0].to}-->${list[0].from}`);
-    const anySel = list.some((e) => e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions));
     const liveEdge = opts.showLiveness ? list.find((e) => e.liveness) : undefined;
-    const tone: PositionedEdge["tone"] = anySel ? "selected" : liveEdge ? "liveness" : "default";
-    const dashed = Boolean(liveEdge && !anySel);
+    const tone: PositionedEdge["tone"] = liveEdge ? "liveness" : "default";
+    const dashed = Boolean(liveEdge);
 
     let path: string;
     let lx: number;
@@ -394,22 +397,20 @@ function buildRoutedEdges(
     if (isSelf && list.length <= 3) {
       list.forEach((e, idx) => {
         const text = formatEdgeLabel(e, opts.showGuards, graph.statusField, list.length > 1);
-        const sel = e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions);
         pills.push({
           id: e.id, edgeId: e.id, text, x: lx, y: ly + idx * 25 * selfDir, w: pillWidth(text), h: 21,
-          tone: sel ? "selected" : "default",
+          tone: "default",
         });
       });
     } else if (list.length <= 2) {
       list.forEach((e, idx) => {
         const text = formatEdgeLabel(e, opts.showGuards, graph.statusField, list.length > 1);
-        const sel = e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions);
         const offset = list.length === 2 ? (idx === 0 ? -13 : 13) : 0;
-        pills.push({ id: e.id, edgeId: e.id, text, x: lx, y: ly + offset, w: pillWidth(text), h: 21, tone: sel ? "selected" : "default" });
+        pills.push({ id: e.id, edgeId: e.id, text, x: lx, y: ly + offset, w: pillWidth(text), h: 21, tone: "default" });
       });
     } else {
       const joined = `${list.slice(0, 2).map((e) => e.name).join(" · ")} +${list.length - 2}`;
-      pills.push({ id: `${key}#group`, edgeId: list[0].id, text: joined, x: lx, y: ly, w: pillWidth(joined), h: 21, tone: anySel ? "selected" : "default" });
+      pills.push({ id: `${key}#group`, edgeId: list[0].id, text: joined, x: lx, y: ly, w: pillWidth(joined), h: 21, tone: "default" });
     }
 
     if (liveEdge?.liveness) {
@@ -455,7 +456,7 @@ function buildRoutedEdges(
 
 function layoutTopology(
   graph: SpecModelGraph,
-  opts: { selectedEdge?: string; highlightTransitions?: string[]; showGuards: boolean; draftEdge?: DraftEdge; compact: boolean },
+  opts: { showGuards: boolean; draftEdge?: DraftEdge; compact: boolean },
 ): GraphLayout {
   const hub = graph.nodes[0] ?? { id: graph.stateType ?? "State", label: graph.stateType ?? "State", initial: true, invariants: [] };
   const fieldsCount = Math.min(graph.stateFields.length, 6);
@@ -483,15 +484,14 @@ function layoutTopology(
       const cy = startY + idx * (cardH + gapY) + cardH / 2;
       const text = formatEdgeLabel(e, opts.showGuards);
       const pw = Math.min(cardW, Math.max(116, pillWidth(text)));
-      const sel = e.id === opts.selectedEdge || edgeHighlighted(e, opts.highlightTransitions);
       const sx = side === "left" ? xCenter + pw / 2 + 2 : xCenter - pw / 2 - 2;
       const ex = side === "left" ? hubX - 5 : hubX + hubW + 5;
       const midX = Math.round((sx + ex) / 2);
       const ey = Math.round(hubY + ((idx + 1) / (items.length + 1)) * hubH);
       positionedEdges.push({
-        id: e.id, edgeIds: [e.id], tone: sel ? "selected" : "default", dashed: false,
+        id: e.id, edgeIds: [e.id], tone: "default", dashed: false,
         path: `M ${Math.round(sx)},${Math.round(cy)} C ${midX},${Math.round(cy)} ${midX},${ey} ${ex},${ey}`,
-        pills: [{ id: e.id, edgeId: e.id, text, x: xCenter, y: Math.round(cy), w: pw, h: 26, tone: sel ? "selected" : "default" }],
+        pills: [{ id: e.id, edgeId: e.id, text, x: xCenter, y: Math.round(cy), w: pw, h: 26, tone: "default" }],
       });
     });
   };
@@ -518,7 +518,7 @@ function layoutTopology(
 
 function layoutGraph(
   graph: SpecModelGraph,
-  opts: { selectedEdge?: string; highlightTransitions?: string[]; showGuards: boolean; showInvariants: boolean; showLiveness: boolean; draftEdge?: DraftEdge; compact: boolean },
+  opts: { showGuards: boolean; showInvariants: boolean; showLiveness: boolean; draftEdge?: DraftEdge; compact: boolean },
 ): GraphLayout {
   if (graph.projectionKind === "topology") {
     return layoutTopology(graph, opts);
@@ -542,7 +542,13 @@ function layoutGraph(
   const shiftY = minY < 28 ? Math.round(28 - minY) : 0;
 
   const shiftedNodes = shiftX || shiftY ? nodes.map((n) => ({ ...n, x: n.x + shiftX, y: n.y + shiftY })) : nodes;
-  const shiftedEdges = shiftX || shiftY ? buildRoutedEdges(graph, shiftedNodes, opts) : edges;
+  const shiftedEdges = shiftX || shiftY
+    ? edges.map((edge) => ({
+      ...edge,
+      path: translateSvgPath(edge.path, shiftX, shiftY),
+      pills: edge.pills.map((p) => ({ ...p, x: p.x + shiftX, y: p.y + shiftY })),
+    }))
+    : edges;
 
   const maxX = Math.max(
     opts.compact ? 560 : 760,
@@ -591,14 +597,21 @@ export function StateGraphCanvas({
 
   const layout = useMemo(
     () => graph.nodes.length ? layoutGraph(graph, {
-      selectedEdge, highlightTransitions, showGuards, showInvariants, showLiveness, draftEdge, compact,
+      showGuards, showInvariants, showLiveness, draftEdge, compact,
     }) : undefined,
-    [graph, selectedEdge, highlightTransitions, showGuards, showInvariants, showLiveness, draftEdge, compact],
+    [graph, showGuards, showInvariants, showLiveness, draftEdge, compact],
   );
+  const edgeById = useMemo(() => new Map(graph.edges.map((e) => [e.id, e])), [graph.edges]);
 
   if (!layout) {
     return <EmptyState title="No state nodes in this spec" className="py-12" />;
   }
+
+  const isHighlightedEdgeId = (edgeId: string): boolean => {
+    if (edgeId === selectedEdge) return true;
+    const raw = edgeById.get(edgeId);
+    return raw ? edgeHighlighted(raw, highlightTransitions) : false;
+  };
 
   const markerFor = (tone: PositionedEdge["tone"]) =>
     tone === "selected" || tone === "draft" ? `url(#${uid}-pri)` : tone === "liveness" ? `url(#${uid}-warn)` : `url(#${uid}-arr)`;
@@ -656,17 +669,22 @@ export function StateGraphCanvas({
         </g>
       )}
 
-      {layout.edges.map((edge) => (
-        <path
-          key={edge.id}
-          d={edge.path}
-          fill="none"
-          strokeWidth={edge.tone === "selected" || edge.tone === "draft" ? 2 : 1.5}
-          strokeDasharray={edge.dashed ? "5 4" : undefined}
-          className={cn(edgeStroke(edge.tone), "transition-colors duration-fast")}
-          markerEnd={markerFor(edge.tone)}
-        />
-      ))}
+      {layout.edges.map((edge) => {
+        const sel = edge.tone !== "draft" && edge.edgeIds.some(isHighlightedEdgeId);
+        const tone: PositionedEdge["tone"] = sel ? "selected" : edge.tone;
+        const dashed = edge.tone === "draft" ? true : Boolean(edge.dashed && !sel);
+        return (
+          <path
+            key={edge.id}
+            d={edge.path}
+            fill="none"
+            strokeWidth={tone === "selected" || tone === "draft" ? 2 : 1.5}
+            strokeDasharray={dashed ? "5 4" : undefined}
+            className={cn(edgeStroke(tone), "transition-colors duration-fast")}
+            markerEnd={markerFor(tone)}
+          />
+        );
+      })}
 
       {layout.nodes.map((item) => {
         const { node, x, y, w, h } = item;
@@ -729,6 +747,12 @@ export function StateGraphCanvas({
       {layout.edges.flatMap((edge) =>
         edge.pills.map((pill) => {
           const clickable = Boolean(onSelectEdge && pill.edgeId);
+          const pillSel = pill.tone === "draft" || pill.tone === "liveness"
+            ? false
+            : pill.id.endsWith("#group")
+              ? edge.edgeIds.some(isHighlightedEdgeId)
+              : Boolean(pill.edgeId && isHighlightedEdgeId(pill.edgeId));
+          const pillTone: EdgePill["tone"] = pillSel ? "selected" : pill.tone;
           return (
             <g
               key={pill.id}
@@ -751,11 +775,11 @@ export function StateGraphCanvas({
                 width={pill.w}
                 height={pill.h}
                 rx={5}
-                strokeWidth={pill.tone === "selected" || pill.tone === "draft" ? 1.5 : 1}
-                strokeDasharray={pill.tone === "draft" ? "4 2" : undefined}
-                className={pillRectClass(pill.tone)}
+                strokeWidth={pillTone === "selected" || pillTone === "draft" ? 1.5 : 1}
+                strokeDasharray={pillTone === "draft" ? "4 2" : undefined}
+                className={pillRectClass(pillTone)}
               />
-              <text x={pill.x} y={pill.y + 4} textAnchor="middle" fontSize={11} className={cn("font-mono", pillTextClass(pill.tone))}>
+              <text x={pill.x} y={pill.y + 4} textAnchor="middle" fontSize={11} className={cn("font-mono", pillTextClass(pillTone))}>
                 {pill.text}
               </text>
             </g>
@@ -1478,6 +1502,7 @@ function SimulatorDock({
   onStep: (ev: NonNullable<SimResult["enabledEvents"]>[number]) => void;
   onReset: () => void;
 }) {
+  const edgeByName = useMemo(() => new Map(graph.edges.map((e) => [e.name, e])), [graph.edges]);
   if (sim.kind === "loading") {
     return (
       <div className="flex items-center justify-between border-t border-border bg-card px-4 py-2.5 text-xs text-muted-foreground">
@@ -1496,7 +1521,6 @@ function SimulatorDock({
 
   const { data, stepCount } = sim;
   const enabled = (data.enabledEvents ?? []).filter((e) => e.allowed);
-  const edgeByName = new Map(graph.edges.map((e) => [e.name, e]));
 
   return (
     <div className="flex flex-col gap-2 border-t border-border bg-card px-4 py-2.5">

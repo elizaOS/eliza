@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
+import { lasting } from "./installed.ts";
+import { stamp } from "./run.ts";
 
 type BrowserInstall = "both" | "full" | "shell";
 
@@ -68,8 +72,57 @@ export async function prepareChromiumShell(): Promise<boolean> {
   return true;
 }
 
+function findPlaywrightBrowsersJson(): string | undefined {
+  try {
+    const req = createRequire(import.meta.url);
+    let coreEntry: string;
+    try {
+      coreEntry = createRequire(req.resolve("playwright/package.json")).resolve("playwright-core");
+    } catch {
+      coreEntry = req.resolve("playwright-core");
+    }
+    for (let dir = path.dirname(coreEntry); ; dir = path.dirname(dir)) {
+      const candidate = path.join(dir, "browsers.json");
+      if (fs.existsSync(candidate)) return candidate;
+      const parent = path.dirname(dir);
+      if (parent === dir) return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 async function chromiumPath(): Promise<string> {
+  const browsersJson = findPlaywrightBrowsersJson();
+  if (browsersJson) {
+    const rawBrowsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH ?? "";
+    const resolvedBrowsersPath = rawBrowsersPath && rawBrowsersPath !== "0" ? path.resolve(process.cwd(), rawBrowsersPath) : rawBrowsersPath;
+    const keyStamp = JSON.stringify([
+      stamp([browsersJson]),
+      resolvedBrowsersPath,
+      os.homedir(),
+      process.env.HOME ?? "",
+      process.env.XDG_CACHE_HOME ?? "",
+      process.env.LOCALAPPDATA ?? "",
+      process.env.USERPROFILE ?? "",
+      process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE ?? "",
+      `${process.platform}:${process.arch}`,
+    ]);
+    const { value, keep } = lasting(`playwright-chromium ${browsersJson}`, [browsersJson], keyStamp);
+    if (value) return value;
+    const resolved = (await import("playwright")).chromium.executablePath();
+    if (resolved) keep(resolved);
+    return resolved;
+  }
   return (await import("playwright")).chromium.executablePath();
+}
+
+export async function resolveChromiumPath(): Promise<string | undefined> {
+  try {
+    return await chromiumPath();
+  } catch {
+    return undefined;
+  }
 }
 
 function readinessPath(directory: string, executable: string): string {

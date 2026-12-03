@@ -13,7 +13,8 @@ import { entry, openCache, remembered, withStableInstallation, type Memory } fro
 import { findBin, onPath, startAttached } from "./run.ts";
 import { simulation, type Simulation } from "./simulate.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
-import { generated, mirrorGen, typecheckAll } from "./units.ts";
+import { holding } from "./kinds.ts";
+import { generated, instantiated, mirrorGen, typecheckAll } from "./units.ts";
 import { latestReleaseTarballUrl } from "./upgrade.ts";
 import { allDone, codeDirs, packageScripts, type Reported } from "./util.ts";
 import type { Model } from "./gen.ts";
@@ -112,7 +113,9 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
       fs.writeFileSync(path.join(loaded, "package.json"), '{"type":"module"}\n');
       for (const spec of specs) {
         const ir = await typed.get(spec.name)!;
-        const model = generated(root, spec, ir, models);
+        const generatedModel = generated(root, spec, ir, models);
+        const kinds = new Map([...models.values()].flatMap((m) => (m.kind ? [[m.name, m.kind] as const] : [])));
+        const model = spec.instances.length ? instantiated(root, spec, generatedModel, await holding(memory, spec, specs, generatedModel, kinds)) : generatedModel;
         models.set(spec.name, model);
         const file = path.join(loaded, `${spec.name}.ts`);
         fs.writeFileSync(file, model.ts);

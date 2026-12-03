@@ -30,6 +30,7 @@ if [ "$remote" = 1 ]; then
   done
   if [ -n "$common" ] && [ -f "$common/vibestack-remote.json" ]; then
     node="__NODE__"; [ -x "$node" ] || node=$(command -v node)
+    export VIBESTACK_REMOTE_COMMON="$common"
     export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$HOME/.cache/vibestack/node-compile-cache}"
     exec "$node" "__CLI__" exec "$tool" "$@"
   fi

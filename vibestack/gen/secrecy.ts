@@ -22,8 +22,16 @@ interface Flow {
 /** Fails with every place a secret reaches that is not secret. */
 export function checkSecrets({ funs, vals, sig, inferred, where, variants }: Flow, roles: Roles, { typedef, resolve, fields, payload, ownerOf, named }: Types) {
   /** A type that is secret itself, directly or as an alias of one, or a list, set or map of such: what is read from it is secret. */
-  const secret = (t: Json | undefined): boolean => (t?.kind === "const" ? SECRET.test(t.name.split("::").pop()) || SECRET.test(typedef(t.name).base ?? "") || secret(typedef(t.name).type)
-    : t?.kind === "list" || t?.kind === "set" ? secret(t.elem) : t?.kind === "fun" && secret(t.res));
+  const secretCache = new WeakMap<object, boolean>();
+  const secret = (t: Json | undefined): boolean => {
+    if (!t || typeof t !== "object") return false;
+    const cached = secretCache.get(t);
+    if (cached !== undefined) return cached;
+    const result = t.kind === "const" ? SECRET.test(t.name.split("::").pop()) || SECRET.test(typedef(t.name).base ?? "") || secret(typedef(t.name).type)
+      : t.kind === "list" || t.kind === "set" ? secret(t.elem) : t.kind === "fun" && secret(t.res);
+    secretCache.set(t, result);
+    return result;
+  };
   const name = (t: Json) => (t.kind === "const" ? t.name : t.kind);
   const byName = new Map(funs.map((d) => [d.name as string, d]));
   const valsByName = new Map(vals.map((d) => [d.name as string, d]));

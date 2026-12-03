@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveChromiumPath } from "./chromium.ts";
 import { evaluatorIdentity } from "./installed.ts";
 import { cachedDafnyDir, exec, findBin, findDafny, onPath } from "./run.ts";
 import { GENERATED_AGENT_DIRECTORIES, worktreeHookStatus } from "./skill-links.ts";
-import { readDafnyInstallation, readDafnyVersion, resolveSolver } from "./toolchain.ts";
+import { readDafnyVersionFast, resolveSolver } from "./toolchain.ts";
+import { fileDigest } from "./util.ts";
 import { formatBytes, staleWorktrees } from "./worktrees.ts";
 
 export interface DoctorCheck {
@@ -156,8 +158,7 @@ async function checkDafny(install: boolean): Promise<DoctorCheck> {
       detail: `Dafny 4.11 not found on PATH or in ${cachedDafnyDir()} (run \`vibestack doctor --install-dafny\`)`,
     };
   }
-  const inst = readDafnyInstallation();
-  const checked = await readDafnyVersion(inst.files ? inst : undefined);
+  const checked = await readDafnyVersionFast();
   if (checked.problem) {
     const cachedDir = cachedDafnyDir();
     if (install && !dafny.startsWith(cachedDir + path.sep)) {
@@ -200,14 +201,12 @@ function checkQuint(root: string): DoctorCheck {
 }
 
 async function checkChromium(): Promise<DoctorCheck> {
-  try {
-    const { chromium } = await import("playwright");
-    const exe = chromium.executablePath();
-    if (exe && fs.existsSync(exe)) return { name: "chromium", status: "ok", detail: exe };
-    return { name: "chromium", status: "warn", detail: "Chromium not installed (optional unless running browser tests/explore; run `spec ci chromium`)" };
-  } catch {
+  const exe = await resolveChromiumPath();
+  if (exe === undefined) {
     return { name: "chromium", status: "warn", detail: "Playwright not installed (optional unless running browser tests/explore)" };
   }
+  if (exe && fs.existsSync(exe)) return { name: "chromium", status: "ok", detail: exe };
+  return { name: "chromium", status: "warn", detail: "Chromium not installed (optional unless running browser tests/explore; run `spec ci chromium`)" };
 }
 
 function checkSkillLinks(root: string): DoctorCheck {
@@ -247,7 +246,7 @@ function checkManifest(root: string): DoctorCheck {
       if (!fs.existsSync(full)) {
         missing.push(rel);
       } else {
-        const currentHash = createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+        const currentHash = fileDigest(full);
         if (currentHash !== expectedHash) modified.push(rel);
       }
     }

@@ -8,10 +8,13 @@
 //   <depot>/spec/<repoKey>/<slug>/<entry>   spec results; <slug> is the cache directory's worktree path, "/" as "~"
 //   <depot>/spec/<repoKey>/ledger.json      what the pool shared with other boxes
 //   <depot>/provisioned/<repoKey>.json      what provision installed
+//   <depot>/cache/                          the commands' XDG_CACHE_HOME: what provision installs there (Dafny, Playwright's browsers)
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { boxCache, type BoxCache } from "./packs.ts";
+import { withLock } from "./lock.ts";
+import { boxCache, specPathPart, type BoxCache } from "./packs.ts";
 
 const HOME = os.homedir();
 const ROOT = path.join(HOME, ".vibestack");
@@ -23,6 +26,10 @@ const SPEC_CAP_BYTES = 4 * 1024 ** 3;
 const TURBO_CAP_BYTES = 8 * 1024 ** 3;
 const GC_MS = 60_000;
 const GC_CLAIM_MS = 10 * 60_000;
+const PRUNE_EVERY_MS = 7 * DAY_MS;
+const PRUNE_MS = 10 * 60_000;
+/** How deep below a worktree a second install (a tool's own node_modules) is looked for. */
+const INSTALL_DEPTH = 3;
 const SAFE_HOME = /^\/[A-Za-z0-9._/-]+$/;
 
 export interface Depot {
@@ -40,6 +47,10 @@ export const depotPaths = (depot: Depot, repoKey: string) => ({
   pool: path.join(depot.root, "spec", repoKey),
   ledger: path.join(depot.root, "spec", repoKey, "ledger.json"),
   provisioned: path.join(depot.root, "provisioned", `${repoKey}.json`),
+  /** The commands' cache home: boat drops what a box adds to ~/.cache when it stops, and a provision record must not outlive what it installed. */
+  cache: path.join(depot.root, "cache"),
+  /** Held while the store is pruned; an install passes through it first. */
+  storeLock: path.join(depot.root, "pnpm-store.lock"),
 });
 
 export type DepotPaths = ReturnType<typeof depotPaths>;
@@ -47,10 +58,10 @@ export type DepotPaths = ReturnType<typeof depotPaths>;
 /** A spec cache directory's name in the pool: its worktree-relative path with "/" as "~". */
 export const slugOf = (dir: string) => dir.split("/").join("~");
 
-/** The worktree-relative directory a pool slug names; null for one that could leave the worktree or is not a spec cache. */
+/** The worktree-relative directory a pool slug names; null for one that could leave the worktree, lies under node_modules or a hidden directory, or is not a spec cache. */
 export function dirOfSlug(slug: string): string | null {
   const parts = slug.split("~");
-  const safe = parts.every((part) => part !== "" && part !== "." && part !== ".." && part !== "node_modules" && part !== ".git" && !part.includes("/"));
+  const safe = parts.every((part) => part !== "" && !part.includes("/") && specPathPart(part));
   return safe && parts.includes(".spec-cache") ? parts.join("/") : null;
 }
 
@@ -106,8 +117,14 @@ export function openDepot(home: string, worktree: string, state = ROOT): Depot {
   return { root, store };
 }
 
-/** Worktree-relative directories down to `depth` levels below `root` ("" for itself), outside node_modules and .git. */
-export function dirsUnder(root: string, depth: number): string[] {
+/** The depots this box has: the one a probe placed under a laptop's home, and its own fallback. */
+export function depotRoots(state = ROOT): string[] {
+  const probed = readProbe(path.join(state, "depot.json"))?.root;
+  return [...new Set([...(probed ? [probed] : []), path.join(state, "depot")])].filter((root) => fs.existsSync(root));
+}
+
+/** Worktree-relative directories down to `depth` levels below `root` ("" for itself), entering only those `enters` accepts: by default all outside node_modules and .git. */
+export function dirsUnder(root: string, depth: number, enters: (name: string) => boolean = (name) => name !== "node_modules" && name !== ".git"): string[] {
   const out: string[] = [];
   const walk = (rel: string, left: number) => {
     out.push(rel);
@@ -115,7 +132,7 @@ export function dirsUnder(root: string, depth: number): string[] {
     let entries: fs.Dirent[];
     try { entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
-      if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(rel ? `${rel}/${entry.name}` : entry.name, left - 1);
+      if (entry.isDirectory() && enters(entry.name)) walk(rel ? `${rel}/${entry.name}` : entry.name, left - 1);
     }
   };
   walk("", depth);
@@ -139,12 +156,13 @@ export function turboCache(worktree: string, home = HOME): BoxCache | null {
   return dirsUnder(worktree, 3).some(names) ? cache : null;
 }
 
-/** The environment every setup, provision and command of the worktree runs with: the depot's stores and the pinned Node first on PATH. */
+/** The environment every setup, provision and command of the worktree runs with: the depot's stores and cache home, and the pinned Node first on PATH. */
 export function depotEnv(want: { readonly depot: Depot; readonly repoKey: string; readonly nodeBin: string; readonly path: string }): Record<string, string> & { PATH: string } {
   const paths = depotPaths(want.depot, want.repoKey);
   return {
     npm_config_store_dir: paths.store,
     TURBO_CACHE_DIR: paths.turbo,
+    XDG_CACHE_HOME: paths.cache,
     PATH: `${want.nodeBin}:${want.path}`,
   };
 }
@@ -166,15 +184,35 @@ async function filesIn(dir: string): Promise<Aged[]> {
   return nested.flat();
 }
 
-/** Removes the files `owned` accepts that were untouched for `keepMs`, then the oldest until the rest fit in `capBytes`. False when `until` passed first. */
-async function trim(dir: string, now: number, until: number, keepMs: number, capBytes: number, owned: (file: string) => boolean): Promise<{ freed: number; finished: boolean }> {
-  const files = (await filesIn(dir)).filter((f) => owned(f.file)).sort((a, b) => b.mtimeMs - a.mtimeMs);
+/** What is kept or removed together, and how to find the group a file belongs to. */
+interface Share {
+  readonly dir: string;
+  readonly keepMs: number;
+  readonly capBytes: number;
+  readonly owned: (file: string) => boolean;
+  readonly groupOf: (file: string) => string;
+}
+
+/** A Turbo artifact is three files named by its hash; a hit rewrites only its manifest, so the newest of the three says when it was last used. */
+const turboHash = (file: string) => path.join(path.dirname(file), /^[0-9a-f]+/.exec(path.basename(file))?.[0] ?? path.basename(file));
+
+/**
+ * Removes the groups of files `owned` accepts whose newest file was untouched for `keepMs`, then the oldest groups
+ * until the rest fit in `capBytes`. False when `until` passed first.
+ */
+async function trim(share: Share, now: number, until: number): Promise<{ freed: number; finished: boolean }> {
+  const groups = new Map<string, { files: string[]; bytes: number; mtimeMs: number }>();
+  for (const f of (await filesIn(share.dir)).filter((aged) => share.owned(aged.file))) {
+    const group = groups.get(share.groupOf(f.file)) ?? { files: [], bytes: 0, mtimeMs: 0 };
+    groups.set(share.groupOf(f.file), { files: [...group.files, f.file], bytes: group.bytes + f.bytes, mtimeMs: Math.max(group.mtimeMs, f.mtimeMs) });
+  }
   let kept = 0;
   let freed = 0;
-  for (const f of files) {
-    if (now - f.mtimeMs <= keepMs && kept + f.bytes <= capBytes) { kept += f.bytes; continue; }
+  for (const group of [...groups.values()].sort((a, b) => b.mtimeMs - a.mtimeMs)) {
+    if (now - group.mtimeMs <= share.keepMs && kept + group.bytes <= share.capBytes) { kept += group.bytes; continue; }
     if (Date.now() > until) return { freed, finished: false };
-    try { await fs.promises.rm(f.file, { force: true }); freed += f.bytes; } catch { /* gone */ }
+    for (const file of group.files) { try { await fs.promises.rm(file, { force: true }); } catch { /* gone */ } }
+    freed += group.bytes;
   }
   return { freed, finished: true };
 }
@@ -183,7 +221,7 @@ const younger = (file: string, now: number, ms: number) => { try { return now - 
 
 /**
  * At most once a day, by one process at a time: spec pool entries untouched for
- * 30 days and Turbo artifacts untouched for 14 days go, then the oldest of each
+ * 30 days and Turbo artifacts not hit for 14 days go, then the oldest of each
  * repository's share until it fits its cap. Stops at `until`; the day counts
  * from a pass that finished, so one cut short is taken up by the next run.
  * Null when a pass finished within the last day or another is under way.
@@ -196,17 +234,17 @@ export async function gcDepot(root: string, now: number, until = now + GC_MS): P
   fs.writeFileSync(claim, "");
   try {
     const repos = async (kind: string) => { try { return await fs.promises.readdir(path.join(root, kind)); } catch { return []; } };
-    const shares = [
+    const shares: Share[] = [
       ...(await repos("spec")).map((repo) => {
         const pool = path.join(root, "spec", repo);
         const entry = (file: string) => path.dirname(path.dirname(file)) === pool && dirOfSlug(path.basename(path.dirname(file))) !== null;
-        return { dir: pool, keepMs: SPEC_KEEP_MS, capBytes: SPEC_CAP_BYTES, owned: entry };
+        return { dir: pool, keepMs: SPEC_KEEP_MS, capBytes: SPEC_CAP_BYTES, owned: entry, groupOf: (file: string) => file };
       }),
-      ...(await repos("turbo")).map((repo) => ({ dir: path.join(root, "turbo", repo), keepMs: TURBO_KEEP_MS, capBytes: TURBO_CAP_BYTES, owned: () => true })),
+      ...(await repos("turbo")).map((repo) => ({ dir: path.join(root, "turbo", repo), keepMs: TURBO_KEEP_MS, capBytes: TURBO_CAP_BYTES, owned: () => true, groupOf: turboHash })),
     ];
     let freedBytes = 0;
     for (const share of shares) {
-      const { freed, finished } = await trim(share.dir, now, until, share.keepMs, share.capBytes, share.owned);
+      const { freed, finished } = await trim(share, now, until);
       freedBytes += freed;
       if (!finished) return { freedBytes, finished };
     }
@@ -215,4 +253,67 @@ export async function gcDepot(root: string, now: number, until = now + GC_MS): P
   } finally {
     fs.rmSync(claim, { force: true });
   }
+}
+
+/** Whether any install under a worktree (its own, or one a tool keeps up to INSTALL_DEPTH below) was made from the pnpm store under `store`. */
+function installedFrom(worktree: string, store: string): boolean {
+  return dirsUnder(worktree, INSTALL_DEPTH).some((dir) => {
+    try {
+      const from = /^storeDir: ["']?([^"'\n]+)/m.exec(fs.readFileSync(path.join(worktree, dir, "node_modules", ".modules.yaml"), "utf8"))?.[1] ?? "";
+      return from === store || from.startsWith(`${store}/`);
+    } catch { return false; }
+  });
+}
+
+/**
+ * Removes what a box upgraded from before the depot still holds and nothing reads, under the box user's `home` and
+ * the agent's `state` directory (~/.vibestack): each worktree's `setup` digest, the `provisioned` markers, and, on a
+ * sandbox the runner made (`ownHome`), the pnpm store under ~/.local/share/pnpm once no worktree's node_modules was
+ * installed from it. A VM reached over ssh may be one its user works on: that store may be theirs.
+ */
+export function forgetOldState(home: string, state: string, ownHome = Boolean(process.env.BOAT_ID)) {
+  let keys: string[];
+  try { keys = fs.readdirSync(path.join(state, "state")); } catch { keys = []; }
+  for (const key of keys) fs.rmSync(path.join(state, "state", key, "setup"), { force: true });
+  fs.rmSync(path.join(state, "provisioned"), { recursive: true, force: true });
+  const store = path.join(home, ".local", "share", "pnpm", "store");
+  if (!ownHome || !fs.existsSync(store)) return;
+  const worktrees = keys.flatMap((key) => { try { return [fs.readFileSync(path.join(state, "state", key, "owned"), "utf8")]; } catch { return []; } });
+  if (!worktrees.some((worktree) => installedFrom(worktree, store))) fs.rmSync(store, { recursive: true, force: true });
+}
+
+/**
+ * `pnpm store prune` on the depot's store, once a week counted from the store's first sight: packages no
+ * node_modules links to any more go. Only where node_modules hard-links the store (a copied store has no links to
+ * tell by), only while `alone` says no other job is live on the box, and under the lock every install passes
+ * through first, so a job that starts meanwhile waits rather than losing a package it just fetched.
+ */
+async function pruneStore(depot: Depot, repoKey: string, now: number, alone: () => boolean, env: NodeJS.ProcessEnv): Promise<void> {
+  const paths = depotPaths(depot, repoKey);
+  const stamp = path.join(depot.root, "pnpm-store-pruned");
+  if (depot.store !== "linked" || !fs.existsSync(paths.store) || younger(stamp, now, PRUNE_EVERY_MS)) return;
+  if (!fs.existsSync(stamp)) { fs.writeFileSync(stamp, ""); return; }
+  await withLock(paths.storeLock, async () => {
+    if (!alone() || younger(stamp, now, PRUNE_EVERY_MS)) return;
+    fs.writeFileSync(stamp, "");
+    await new Promise<void>((resolve) => { execFile("pnpm", ["store", "prune"], { env, timeout: PRUNE_MS }, () => resolve()); });
+  });
+}
+
+export interface Upkeep {
+  readonly depot: Depot;
+  readonly repoKey: string;
+  /** The box user's home and the agent's state directory under it. */
+  readonly home: string;
+  readonly state: string;
+  /** Whether no other job is live on the box. */
+  readonly alone: () => boolean;
+  /** The environment the worktree's commands run with: its pnpm and its store. */
+  readonly env: NodeJS.ProcessEnv;
+}
+
+/** After a run, for the next ones: the depot's daily trim, with it what an upgraded box no longer reads while no other job runs, and the pnpm store's weekly prune. */
+export async function upkeep(want: Upkeep, now = Date.now()): Promise<void> {
+  if ((await gcDepot(want.depot.root, now))?.finished && want.alone()) forgetOldState(want.home, want.state);
+  await pruneStore(want.depot, want.repoKey, now, want.alone, want.env);
 }
