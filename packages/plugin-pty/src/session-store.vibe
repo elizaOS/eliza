@@ -1,4 +1,4 @@
-// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"; spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"
+// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"; spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"; spec/pty/policy.md, "A session's credential leaves only into the environment of the child it spawns"
 import { boundedOutputSlice } from "../gen/pty__policy.effect.vibe"
 import type { PtySpawn } from "./types.vibe"
 
@@ -77,6 +77,7 @@ module node {
     type PtyPool,
   } from "../gen/pty__policy.ts"
   import { bunTruePtySpawn, isBunRuntime } from "./bun-pty-spawn.vibe"
+  import { spawnWithCredentials } from "./child-environment.egress.vibe"
   import { formatBoundedTail, scheduleEffectTimer, type PtySessionStoreOptions, type PtySpawnResolver, type PtyTimerHandle } from "./session-store.vibe"
   import type {
     BoundedOutputOptions,
@@ -146,14 +147,12 @@ module node {
   const ALLOWED_SPEC_ENV_KEYS = new Set([
     "ELIZA_CODE_PROVIDER",
     "ELIZA_CODE_CODING_ONLY",
-    "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
     "OPENAI_SMALL_MODEL",
     "OPENAI_MEDIUM_MODEL",
     "OPENAI_LARGE_MODEL",
     "CODING_TOOLS_WORKSPACE_ROOTS",
     "SHELL_ALLOWED_DIRECTORY",
-    "CLAUDE_CODE_OAUTH_TOKEN",
     "CODEX_HOME",
     "TERM",
     "COLORTERM",
@@ -372,13 +371,13 @@ module node {
         if (!placement.confined) throw this.outsideRoot(spec.cwd)
         throw new Error(`PTY session limit reached (${this.maxSessions}); stop a session before starting another.`)
       }
-      const pty = spawn(spec.command, spec.args, {
+      const pty = spawnWithCredentials(spawn, spec.command, spec.args, {
         cwd,
         env,
         name: env.TERM,
         cols: spec.cols ?? DEFAULT_COLS,
         rows: spec.rows ?? DEFAULT_ROWS,
-      })
+      }, spec.credentials)
       this.poolState = startPoolSession(this.poolState, sessionId, placement.confined)
       const info: PtySessionInfo = {
         sessionId,

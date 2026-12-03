@@ -64,6 +64,8 @@ export type {
   PtyRoute,
   PtyRouteContext,
   PtyRouteResult,
+  PtySessionCredential,
+  PtySessionCredentials,
   PtySessionInfo,
   PtySpawn,
   PtySpawnSpec,

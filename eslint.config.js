@@ -144,7 +144,7 @@ const scheduled = {
   "packages/core/src/utils/retry.vibe": 1,
 }
 const consoleCounts = { "packages/core/src/logger.vibe": 3 }
-const credentialReads = { "packages/core/test/core.test.vibe": 2, "packages/plugin-pty/src/routes.vibe": 2 }
+const credentialReads = { "packages/core/test/core.test.vibe": 2 }
 
 const unused = { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }
 const coreUnused = { ...unused, ignoreRestSiblings: true }

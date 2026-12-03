@@ -125,6 +125,23 @@ pure def lawBlockedAuthorityDisablesCloud(authority: CloudAuthority): bool =
   (authority == StagingDefault or authority == Offline) implies resolveCloudTupleMode(authority) == CloudDisabled
 ```
 
+### A session's credential leaves only into the environment of the child it spawns
+
+`PTY_ELIZA_CLOUD_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are secret settings
+the plugin owns, which the process environment may supply. The runtime never
+reads them as text. The routes take them in, as they take in a caller's
+`apiKey` and the launcher's frozen Cloud key, through
+`SecretPtySessionCredential`; a spawn spec carries them apart from its plain
+environment, and they leave only into the environment of the child the store
+spawns, through `declassifyToPtyChildEnvironment`.
+
+```quint
+type SecretPtySessionCredential = str
+pure val ptyCloudApiKey: Setting = { key: "PTY_ELIZA_CLOUD_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val claudeCodeOauthToken: Setting = { key: "CLAUDE_CODE_OAUTH_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToPtyChildEnvironment(c: SecretPtySessionCredential): str = c
+```
+
 ### Idle timeout, terminal geometry, and output slices stay within safe bounds
 
 An idle timeout is either 0 (disabled) or a positive integer up to 2147483647
