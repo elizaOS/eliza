@@ -990,8 +990,18 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
   test("prose edited without the model is flagged for review, and accept records it only while every other stage passes", async () => {
     const reworded = (s: string) => s.replace("Every unit costs the same", "Each unit has one price");
     const root = copyOfProject("spec/index.md", reworded);
+    fs.writeFileSync(path.join(root, "spec/approvalService.md"), "# Approval service\n");
+    fs.writeFileSync(path.join(root, "spec/approvals.md"), "# Approvals\n");
     assert.deepEqual((await run(root)).failed, ["review"]);
-    assert.deepEqual((await run(root, "reviews")).failed, []);
+    const accepted = await run(root, "reviews");
+    assert.deepEqual(accepted.failed, [], accepted.text);
+    const before = fs.readFileSync(path.join(root, "spec/lock.json"), "utf8");
+    const original = path.join(root, "spec/approvals.md");
+    const moved = await run(root, "reviews", () => {
+      if (fs.existsSync(original)) fs.renameSync(original, path.join(root, "spec/approvalList.md"));
+    });
+    assert.equal(moved.said("review", /^sources changed while the check ran/)?.ok, false, moved.text);
+    assert.equal(fs.readFileSync(path.join(root, "spec/lock.json"), "utf8"), before);
     assert.deepEqual((await run(copyOfProject("spec/index.md", (s) => unguarded(reworded(s))), "reviews")).failed, ["always", "review"]);
   });
 
