@@ -47,7 +47,7 @@ public final class CloudRequests {
   }
 
   public sealed interface Outcome permits Answered, Failed {}
-  public record Answered(int status, String etag, String contentType, String retryAfter, byte[] body, LargeBodyGrant.Grant grant) implements Outcome {}
+  public record Answered(int status, String etag, String contentType, String retryAfter, String cacheControl, byte[] body, LargeBodyGrant.Grant grant) implements Outcome {}
   public record Failed(Failure failure) implements Outcome {}
 
   public enum Failure {
@@ -242,11 +242,11 @@ public final class CloudRequests {
   }
 
   private Answered answer(HttpURLConnection connection, int status, boolean allowGrant) throws IOException {
-    String etag = connection.getHeaderField("ETag"), contentType = connection.getContentType(), retryAfter = connection.getHeaderField("Retry-After");
+    String etag = connection.getHeaderField("ETag"), contentType = connection.getContentType(), retryAfter = connection.getHeaderField("Retry-After"), cacheControl = connection.getHeaderField("Cache-Control");
     long limit = allowGrant ? CloudRequestPolicy.REPLY_LIMIT : CloudRequestPolicy.INLINE_LIMIT;
     if (connection.getContentLengthLong() > limit) throw new LargeBodyGrant.Oversize();
     InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-    if (stream == null) return new Answered(status, etag, contentType, retryAfter, new byte[0], null);
+    if (stream == null) return new Answered(status, etag, contentType, retryAfter, cacheControl, new byte[0], null);
     try (InputStream in = stream) {
       ByteArrayOutputStream head = new ByteArrayOutputStream();
       byte[] buffer = new byte[64 << 10];
@@ -254,10 +254,10 @@ public final class CloudRequests {
         head.write(buffer, 0, n);
         if (CloudRequestPolicy.handoffOf(head.size()) == Handoff.CACHED_BODY) {
           if (!allowGrant) throw new LargeBodyGrant.Oversize();
-          return new Answered(status, etag, contentType, retryAfter, null, grants.spill(head.toByteArray(), in, contentType));
+          return new Answered(status, etag, contentType, retryAfter, cacheControl, null, grants.spill(head.toByteArray(), in, contentType));
         }
       }
-      return new Answered(status, etag, contentType, retryAfter, head.toByteArray(), null);
+      return new Answered(status, etag, contentType, retryAfter, cacheControl, head.toByteArray(), null);
     }
   }
 }

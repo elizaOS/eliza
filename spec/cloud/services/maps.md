@@ -30,8 +30,9 @@ tile runs: one cache operation authenticates the credential, counts its
 limits and reads its cached decision, then `cachedTileAdmitted`, the
 provider, and one `settlementOf` on the tile's cache receipt, which the
 database records outside the request. Wire shapes and string formats are the
-Effect Schemas of `src/services/maps.schema.ts`. Every maps answer is sent
-`Cache-Control: no-store`. A metered answer also reports in `Server-Timing`
+Effect Schemas of `src/services/maps.schema.ts`. Every maps answer but a
+tile is sent `Cache-Control: no-store`; a tile carries the caching
+`tileCaching` allows. A metered answer also reports in `Server-Timing`
 how long the request spent in each phase, by name and duration only:
 `maps_auth` (request authentication, with the cache operation for a cached
 tile), `maps_admission` (the limits and the hold, through
@@ -437,8 +438,9 @@ pure def lawMapsRefusalsAreWellFormed(code: RefusalCode): bool =
 ## Story: Keep maps requests within the provider's terms
 
 > As the operator, I want a place lookup to make the fewest provider calls
-> that answer it, and no map tile kept or sent outside a paid request, so
-> that the deployment stays within its provider's terms.
+> that answer it, no map tile kept by the cloud or sent outside a paid
+> request, and none kept on a device longer than the provider's own answer
+> allows, so that the deployment stays within its provider's terms.
 
 ### A place lookup asks for nearby places first only when preferred, and for the address only when there are none
 
@@ -487,6 +489,51 @@ pure val earlierValues = replyValues
 pure def lawTileIsNeverStored(reply: MapsOutcome): bool = not(tileStored(reply))
 pure def lawATileIsOnlyAFreshAnswer(replayed: bool, sameRequest: bool, earlier: MapsOutcome, reply: MapsOutcome): bool =
   answerSent(Tile, replayed, sameRequest, earlier, reply) implies (not(replayed) and reply == MapsAnswered)
+```
+
+### A device may keep a tile privately for as long as the provider's answer allows, and never longer than a day
+
+The provider's terms let a client cache a tile only as its answer's
+`Cache-Control` says. The shell reads that header and its `Age`: the
+provider's `max-age`, `0` when it sent none, an invalid one, `no-store` or
+`no-cache`; its `stale-while-revalidate`, `0` when absent or invalid; and
+whether it says `must-revalidate`. `tileCaching` turns them into what the
+tile's answer allows. A tile is fresh for what is left of the provider's
+`max-age` after its `Age`, at most `tileCacheCeiling` (one day); it may be
+shown stale while it is fetched again for at most the provider's
+`stale-while-revalidate`, and never so long that the two together pass the
+ceiling; `must-revalidate` is kept. A tile with nothing left to keep is sent
+`Cache-Control: no-store`; any other is sent `Cache-Control: private,
+max-age=<seconds>`, with `must-revalidate` and
+`stale-while-revalidate=<seconds>` when they apply, and never `public`, since
+the tile was fetched and paid for by one account. The provider's `ETag`, when
+it sent one, goes with the tile. The cloud itself still keeps no tile.
+
+```quint
+type TileCaching = { maxAge: int, staleWhileRevalidate: int, mustRevalidate: bool }
+pure val tileCacheCeiling: int = 86400
+pure val tileNotKept: TileCaching = { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
+pure def tileCaching(providerMaxAge: int, providerAge: int, providerStale: int, mustRevalidate: bool): TileCaching = {
+  val left = if (providerAge > 0) providerMaxAge - providerAge else providerMaxAge
+  val fresh = if (left > tileCacheCeiling) tileCacheCeiling else left
+  val stale = if (providerStale <= 0) 0 else if (providerStale > tileCacheCeiling - fresh) tileCacheCeiling - fresh else providerStale
+  if (fresh <= 0) tileNotKept else { maxAge: fresh, staleWhileRevalidate: stale, mustRevalidate: mustRevalidate }
+}
+pure val providerMaxAgeValues = Set(-1, 0, 1, 600, 86400, 86401, 172800)
+pure val providerAgeValues = Set(-5, 0, 1, 600, 90000)
+pure val providerStaleValues = Set(-1, 0, 60, 86400, 200000)
+pure def lawATileIsKeptAtMostADay(providerMaxAge: int, providerAge: int, providerStale: int, mustRevalidate: bool): bool = {
+  val kept = tileCaching(providerMaxAge, providerAge, providerStale, mustRevalidate)
+  kept.maxAge >= 0 and kept.staleWhileRevalidate >= 0 and kept.maxAge + kept.staleWhileRevalidate <= tileCacheCeiling
+}
+pure def lawATileIsKeptNoLongerThanTheProviderAllows(providerMaxAge: int, providerAge: int, providerStale: int, mustRevalidate: bool): bool = {
+  val kept = tileCaching(providerMaxAge, providerAge, providerStale, mustRevalidate)
+  (kept.maxAge == 0 or kept.maxAge <= providerMaxAge) and (kept.staleWhileRevalidate == 0 or kept.staleWhileRevalidate <= providerStale)
+}
+pure def lawATileWithNothingLeftIsNotKeptAtAll(providerMaxAge: int, providerAge: int, providerStale: int, mustRevalidate: bool): bool = {
+  val kept = tileCaching(providerMaxAge, providerAge, providerStale, mustRevalidate)
+  ((providerMaxAge <= 0 or providerMaxAge <= providerAge) implies kept == tileNotKept) and (kept.maxAge == 0 implies kept == tileNotKept)
+}
 ```
 
 ### Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused
