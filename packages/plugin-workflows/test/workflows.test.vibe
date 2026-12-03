@@ -698,6 +698,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     const trigger: SavedTrigger = {
       id: `prompt-${++nextPrompt}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone,
       timing: draft.timing, enabled: false, revision: 1, deliveryConversationId: draft.deliveryConversationId ?? newerConversation,
+      ...(draft.program === undefined ? {} : { program: draft.program }),
     }
     prompts.push(trigger)
     return trigger
@@ -762,8 +763,8 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     getRoom: (id: UUID) => Promise.resolve([requestingRoom, newerRoom].find((room) => room.id === id) ?? null),
   } as unknown as IAgentRuntime
   workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
-  const act = (parameters: JsonObject, roomId = requestingRoom.id) =>
-    promise(() => workflowAction.handler(runtime, { roomId, content: { text: "", source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
+  const act = (parameters: JsonObject, roomId = requestingRoom.id, request = "") =>
+    promise(() => workflowAction.handler(runtime, { roomId, content: { text: request, source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
   const listed = try act({ action: "list" })
   const ran = try act({ action: "run", workflowName: "the morning check in workflow" })
   const delivered = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
@@ -772,8 +773,15 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const unknown = try act({ action: "run", workflowName: "evening wind down" })
   const badCron = try act({ action: "create", name: "Broken", instruction: "Say hello", cron: "every day at ten" })
   const missingChat = try act({ action: "create", name: "Missing chat", instruction: "Say hello", cron: "0 22 * * *" }, chatRoom("missing-chat", 3).id)
-  const created = try act({ action: "create", name: "Daily summary", instruction: "Summarize everything that happened in Slack, Telegram, email and messages today", cron: "0 22 * * *", deliveryConversationId: newerConversation })
-  const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId }) => ({ displayName, enabled, timezone, timing, deliveryConversationId }))
+  const recapInstruction = "Summarize everything that happened in Slack, Telegram, email and messages for the day"
+  const recap = { action: "create", name: "Daily summary", instruction: recapInstruction, cron: "0 22 * * *", program: "communications-recap-v1", deliveryConversationId: newerConversation }
+  const unaskedRecap = try act(recap)
+  const excludedRecap = try act(recap, requestingRoom.id, "Make a Gmail summary every night. Do not read Slack or Telegram.")
+  const contradictedRecap = try act(recap, requestingRoom.id, "Summarize what happened in Slack, Telegram, and email, but leave Telegram out.")
+  const ambiguousRecap = try act(recap, requestingRoom.id, "Summarize Slack or Telegram, and email every day.")
+  const savedBeforeRecap = prompts.length
+  const created = try act(recap, requestingRoom.id, `Create a new workflow for every day a 10pm to ${recapInstruction.toLowerCase()}`)
+  const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId, program }) => ({ displayName, enabled, timezone, timing, deliveryConversationId, program }))
   const sameName = try act({ action: "create", name: "Daily summary", instruction: "Again", cron: "0 21 * * *" })
   const after = try act({ action: "list" })
   const startedPrompt = try act({ action: "run", workflowName: "daily summary" }, newerRoom.id)
@@ -792,6 +800,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     unknown: [unknown.success, (unknown.data as { readonly code?: string }).code, (unknown.text ?? "").includes("“Morning check-in”")],
     badCron: [badCron.success, (badCron.data as { readonly code?: string }).code],
     missingChat: [missingChat.success, code(missingChat), savedPrompts.some((prompt) => prompt.displayName === "Missing chat")],
+    refusedRecap: [code(unaskedRecap), code(excludedRecap), code(contradictedRecap), code(ambiguousRecap), savedBeforeRecap],
     created: [created.success, savedPrompts],
     sameName: (sameName.data as { readonly code?: string }).code,
     after: scheduledOf(after),
@@ -808,7 +817,8 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     unknown: [false, "WORKFLOW_NOT_FOUND", true],
     badCron: [false, "AUTOMATION_SCHEDULE_INVALID"],
     missingChat: [false, "AUTOMATION_CONVERSATION_UNAVAILABLE", false],
-    created: [true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" }, deliveryConversationId: requestingConversation }]],
+    refusedRecap: ["WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", "WORKFLOW_RECAP_REQUEST_REQUIRED", 0],
+    created: [true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" }, deliveryConversationId: requestingConversation, program: "communications-recap-v1" }]],
     sameName: "WORKFLOW_NAME_TAKEN",
     after: [{ name: "Daily summary", times: ["10:00 PM"] }, { name: "Morning check-in", times: ["8:00 AM"] }],
     startedPrompt: [true, [{ id: "prompt-1", conversation: requestingConversation }]],

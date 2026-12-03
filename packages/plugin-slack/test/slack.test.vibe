@@ -660,6 +660,15 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       }
       assert.include(scoped?.text, "indexed search evidence only")
 
+      const phrase = '"status on:today"'
+      assert.equal((await search(phrase))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), phrase)
+      assert.equal((await timedSearch(phrase))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), `${phrase} after:2026-10-30 before:2026-11-04`)
+      const phraseWithFilter = `${phrase} on:2026-11-01`
+      assert.equal((await timedSearch(phraseWithFilter))?.success, true)
+      assert.equal(slack.searchQueries.at(-1), phraseWithFilter)
+
       const filtered = await timedSearch("recap bounds on:2026-11-01")
       assert.equal(slack.searchQueries.at(-1), "recap bounds on:2026-11-01")
       assert.deepEqual(coverage(filtered), coverage(scoped))

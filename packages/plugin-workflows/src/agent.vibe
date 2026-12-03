@@ -246,7 +246,6 @@ effect function perform(
   const request = typeof message.content.text === "string" ? message.content.text : ""
   const zone = ownerZone(runtime, message)
   const reading = { timeZone: zone }
-  const nextCron = service.host.nextCron
   switch (op) {
     case "list":
     case "search": return try listWorkflows(runtime, service, op, params, zone, nowMs)
@@ -275,6 +274,7 @@ effect function perform(
       const instruction = text(params.instruction) ?? text(params.seedPrompt) ?? request
       const requested = text(params.name)
       const cron = text(params.cron)
+      const recap = params.program === "communications-recap-v1"
       const prompts = cron === undefined ? [] : (try otherAutomations(runtime, zone)).rows.filter((row) => row.kind === "prompt")
       const taken = new Set([...((try service.list(false)) as WorkflowView[]), ...prompts].map((workflow) => normalizeWorkflowName(workflow.name)))
       if (requested !== undefined && createdName("OwnerChosenName", taken.has(normalizeWorkflowName(requested))) === "NameRefused") {
@@ -284,23 +284,24 @@ effect function perform(
       if (cron !== undefined) {
         const room = (tryPromise(() => runtime.getRoom(message.roomId)) catch () => null)
         const conversation = room === null ? null : (Effect.try(() => deviceConversation(room)) catch () => null)
-        if (conversation === null || (message.content.source === "device" && conversation?.publication !== "Published")) {
+        if (conversation === null || ((recap || message.content.source === "device") && conversation?.publication !== "Published")) {
           return notApplied("AUTOMATION_CONVERSATION_UNAVAILABLE", "The conversation of this turn could not be read. Nothing was created.")
         }
         const made = try schedulePrompt(runtime, {
           name: requested ?? unusedName(promptTitle(instruction), taken), instructions: instruction, cron, timeZone: zone,
           deliveryConversationId: conversation?.id,
+          ...(recap ? { program: "communications-recap-v1" } : {}),
         })
         if (made.kind === "unconfirmed") throw new WorkflowWriteFailed({ refused: new WorkflowRefused({ status: 502, message: "The scheduled prompt's save could not be confirmed." }), beforeWrite: false })
         if (made.kind === "refused") return notApplied(made.code, made.text, made.text, { retryable: made.code === "AUTOMATION_SCHEDULE_INVALID" })
         const { row } = made
-        const next = row.on ? nextOccurrence(row.schedule, nowMs, nextCron) : undefined
+        const next = row.on ? nextOccurrence(row.schedule, nowMs, service.host.nextCron) : undefined
         const standing = row.on
           ? `It is on.${next === undefined ? "" : ` Its next scheduled time is ${instantWords(next, zone)}.`}`
           : `It was saved and is off${made.offBecause === undefined ? "" : ` because ${made.offBecause}`}. Turn it on in Workflows.`
         return {
           success: true,
-          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation. It shows in Workflows, where it can be changed, switched off or removed.`,
+          text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} ${recap ? "Each run attempts Slack, Telegram, and Gmail and reports unavailable or partial sources. Phone Messages are unavailable to this scheduled recap." : "At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation."} It shows in Workflows, where it can be changed, switched off or removed.`,
           effectReceipts: [committed("workflow.create", "workflow.prompt", row.id, String(row.revision), at, at)],
           data: { automation: { id: row.id, name: row.name, kind: row.label, on: row.on, cron, timeZone: zone, instructions: instruction, ...(next === undefined ? {} : { nextRunAt: new Date(next).toISOString() }) } },
         }
@@ -492,6 +493,18 @@ export const workflowsContext: ContextDefinition = {
   sensitivity: "personal", cacheScope: "agent",
 }
 
+function explicitRecapRequest(request: string): boolean {
+  const statement = request.trim().replace(/\b([ap])\.m\.?/gi, "$1m").replace(/[.!?]+$/, "")
+  if (statement.length > 512 || /[.!?;\n]|n['’]t\b|\b(?:no|not|never|without|except|excepting|excluding|exclude|only|skip|omit|avoid|ignore|leave|instead|rather|forbid|forbidden|prohibit|unless|whether|if|or)\b/i.test(statement)) return false
+  const list = /\b(?:recap|digest|summari[sz](?:e|ing)|summary)\b.*?\b(?:in|of|from|across)\s+(?=(?:(?:my|the|our)\s+)?(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)\b)(.+)$/i.exec(statement)?.[1]
+  if (list === undefined || /\b(?:slack|telegram|gmail|e-?mail)\b/i.test(statement.slice(0, statement.length - list.length))) return false
+  const sources = list.replace(/\s+(?:today|for (?:today|the day)|(?:every|each) (?:day|night))(?:\s+at \d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$/i, "")
+    .split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s+&\s+/i)
+    .map((source) => source.trim().toLowerCase().replace(/^(?:my|the|our)\s+/, ""))
+  return sources.every((source) => /^(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)$/.test(source))
+    && sources.includes("slack") && sources.includes("telegram") && sources.some((source) => /^(?:gmail|e-?mail)$/.test(source))
+}
+
 export const workflowAction: Action = {
   name: "WORKFLOW",
   contexts: ["general", "automation", "tasks", "agent_internal"],
@@ -518,6 +531,7 @@ export const workflowAction: Action = {
     { name: "instruction", required: false, description: "What one run does (create/modify); for a scheduled prompt, what the agent does at each run, in full.", descriptionCompressed: "What one run does", schema: { type: "string" } },
     { name: "limit", required: false, description: "Max items: list/search (<=50), executions, revisions.", descriptionCompressed: "Max items", schema: { type: "number" } },
     { name: "name", required: false, description: "New name (create/rename); a short title for a scheduled prompt.", descriptionCompressed: "New or created name", schema: { type: "string" } },
+    { name: "program", required: false, description: "Set communications-recap-v1 with create and cron when the owner explicitly requests a scheduled summary of Slack, Telegram, and email.", descriptionCompressed: "Explicit communications recap", schema: { type: "string", enum: ["communications-recap-v1"] } },
     { name: "query", required: false, description: "Search words (name/desc).", descriptionCompressed: "Search terms", schema: { type: "string" } },
     { name: "sourceId", required: false, description: "Reviewed phone source ID (dossier, when choosing).", descriptionCompressed: "Dossier source ID", schema: { type: "string" } },
     { name: "versionId", required: false, description: "Version ID (required: restore; optional current-version guard: deactivate).", descriptionCompressed: "Revision/expected version", schema: { type: "string" } },
@@ -531,6 +545,10 @@ export const workflowAction: Action = {
     const op = WORKFLOW_OPS.find((candidate) => candidate === params.action)
     if (instance === undefined) return respond(notApplied("WORKFLOW_UNAVAILABLE", "Workflows are unavailable on this agent.", "Workflows are unavailable on this agent."))
     if (op === undefined) return respond(notApplied("WORKFLOW_ACTION_INVALID", `Provide action=${WORKFLOW_OPS.join("|")}.`))
+    if (params.program === "communications-recap-v1"
+      && (op !== "create" || text(params.cron) === undefined || !explicitRecapRequest(text(message.content.text) ?? ""))) {
+      return respond(notApplied("WORKFLOW_RECAP_REQUEST_REQUIRED", "A scheduled communications recap needs an explicit request to summarize Slack, Telegram, and email on a schedule."))
+    }
     const outcome = await runPromise(Effect.result(perform(runtime, instance, op, params, message)))
     if (!Result.isFailure(outcome)) return respond(outcome.success)
     const failure = outcome.failure
