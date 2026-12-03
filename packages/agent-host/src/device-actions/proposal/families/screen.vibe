@@ -47,7 +47,7 @@ const controlPhrases = new Map([
 const callViews = new Set(["phone", "contacts", "voicemail"])
 const sendViews = new Set(["inbox", "messages", "slack", "telegram"])
 const pressRequest = /^(?:press|tap|click|toggle|select|choose|open|show|switch to) (?:the )?(.+)$/u
-const settingRequest = /^(?:turn|set|enable|disable|swap|switch) .+$/u
+const notAnInstruction = /^(?:(?:what|why|how|when|where|which|who|whose|is|are|was|were|does|did|should|has|have)|(?:i|i['’]m|it|it['’]s|its|this|that|the|there|my|he|she|they|we))\b/u
 const blockedClause = /(?:\b(?:don['’]t|do not|never|without|instead|unless|but|then|whether|what)\b|["“”`])/u
 
 const normalized = (text: string) => text.trim().toLowerCase().replace(/\s+/gu, " ")
@@ -64,7 +64,8 @@ function filledBy(command: string, label: string, value: string): boolean {
   const words = before?.[1] ?? after?.[2]
   if (field === undefined || words === undefined || normalized(field) !== label) return false
   const quoted = /^(?:"([^"]*)"|“([^”]*)”)[.!?]*$/u.exec(words)
-  return (quoted?.[1] ?? quoted?.[2] ?? words) === value
+  if (quoted !== null) return (quoted[1] ?? quoted[2]) === value
+  return words === value || words.replace(/[.!?]+$/u, "") === value
 }
 
 function ownerRequest(ownerText: string, view: string, control: ScreenControl, operation: ScreenOperation): ScreenRequest {
@@ -78,7 +79,7 @@ function ownerRequest(ownerText: string, view: string, control: ScreenControl, o
   if (knownTarget !== undefined) return knownTarget === label ? "ScreenExplicit" : "ScreenNotAsked"
   const target = pressRequest.exec(press)?.[1]
   if (target === label) return "ScreenExplicit"
-  return !blockedClause.test(press) && (target !== undefined || settingRequest.test(press)) ? "ScreenUnclear" : "ScreenNotAsked"
+  return press !== "" && !blockedClause.test(press) && !notAnInstruction.test(press) ? "ScreenUnclear" : "ScreenNotAsked"
 }
 
 function named(controls: readonly ScreenControl[]): string {
