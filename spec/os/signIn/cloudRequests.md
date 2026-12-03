@@ -193,8 +193,9 @@ route lists it), `Accept`, or `If-None-Match` on a read (the shell compares name
 case); `Authorization`
 from the page, a cookie or any other header refuses the request, and
 nothing is trimmed. A body over the route's limit is `BodyTooLarge`. The
-reply's status, `ETag`, `Content-Type` and `Retry-After` return to the
-page, so a `412` reaches the caller that sent `If-Match`.
+reply's status, `ETag`, `Content-Type`, `Retry-After` and `Cache-Control`
+return to the page, so a `412` reaches the caller that sent `If-Match` and a
+map tile is kept only as long as the cloud's answer allows.
 
 ```quint
 pure val noDeviceRoute: DeviceRoute = { method: Get, path: List(), auth: Public, headers: Set() }

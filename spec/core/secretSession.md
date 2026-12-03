@@ -110,14 +110,14 @@ would read it as belonging to whoever the person named.
 type ReferenceSource = FreshNonce | ConversationKey({ derived: str })
 pure def referenceNonce(referenceSource: ReferenceSource, fresh: str): str = match referenceSource { | ConversationKey(k) => k.derived | FreshNonce => fresh }
 pure def referenceNumber(referenceSource: ReferenceSource, order: int, digested: int): int = match referenceSource { | ConversationKey(k) => digested | FreshNonce => order }
-pure def referenceRestorable(written: Set[str], reference: str): bool = written.contains(reference)
+pure def referenceRestorable(references: Set[str], reference: str): bool = references.contains(reference)
 pure val referenceSourceValues = Set(FreshNonce, ConversationKey({ derived: "k1" }))
 pure def lawAStableNumberIgnoresTheOrderValuesArrive(derived: str, earlier: int, later: int, digested: int): bool =
   referenceNumber(ConversationKey({ derived: derived }), earlier, digested) == referenceNumber(ConversationKey({ derived: derived }), later, digested)
 pure def lawAStableNonceIsTheSameInEverySession(derived: str, one: str, other: str): bool =
   referenceNonce(ConversationKey({ derived: derived }), one) == referenceNonce(ConversationKey({ derived: derived }), other)
-pure def lawOnlyAWrittenReferenceRestores(written: Set[str], reference: str): bool =
-  referenceRestorable(written, reference) implies written.contains(reference)
+pure def lawOnlyAWrittenReferenceRestores(references: Set[str], reference: str): bool =
+  referenceRestorable(references, reference) implies references.contains(reference)
 ```
 
 ### A reserved example contact in a tool definition or response schema stays as written
