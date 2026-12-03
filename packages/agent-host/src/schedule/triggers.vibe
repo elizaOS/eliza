@@ -214,9 +214,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
   let events: TriggerEvents | undefined
   let stopping = false
 
-  function serial<A>(work: A!!): A!! {
-    return lock.withPermits(1)(work)
-  }
+  function serial<A>(work: A!!): A!! { return lock.withPermits(1)(work) }
 
   effect function transition(id: string, event: Event, details?: TriggerDetails, record?: (before: Trigger, after: Trigger) => StoredRun | undefined): Moved!! {
     const write: { details?: TriggerDetails; run?: StoredRun } = details === undefined ? {} : { details }
@@ -302,9 +300,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
     return (try begin(id, { type: "fire", nextInstant, processStartedAt: facts.processStartedAt })).kind
   }
 
-  effect function startRun(id: string, request: RunRequest): Fired!! {
-    return (try begin(id, request)).kind
-  }
+  effect function startRun(id: string, request: RunRequest): Fired!! { return (try begin(id, request)).kind }
 
   effect function idle() {
     for (const run of [...running.values()]) try Fiber.await(run.fiber)
@@ -390,9 +386,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
     return { kind: "ran", run: try join begun.run.fiber } satisfies TriggerRunNow
   }
 
-  effect function saved(): StoredTrigger[]!! {
-    return try orDie(listTriggers(host.adapter))
-  }
+  effect function saved(): StoredTrigger[]!! { return try orDie(listTriggers(host.adapter)) }
 
   const port: TriggerPort = {
     list: effect () => (try saved()).map((row) => savedOf(row.id, row.state, row.details)),
