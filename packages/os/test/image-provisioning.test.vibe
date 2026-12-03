@@ -16,6 +16,7 @@ import {
 } from "../src/image/provisioning.vibe"
 import { androidTools, buildApk, testSigner } from "./support/android-tools.ts"
 import { commitTree, git, readTree, scratch, writeTree } from "./support/scratch.vibe"
+import { type StagingMode } from "../gen/os__image__apk.effect.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -179,7 +180,7 @@ effect function refusal(tree: string, provisioning: ProvisioningRequest) {
   return (provisioningComponents(tree, PACKAGE, provisioning) |> map(%, () => "admitted")) catch (error) => error._tag === "ProvisioningNotAdmitted" ? error.problem.tag : error._tag
 }
 
-effect function overlayVerdict(output: string, mode: "StageProduction" | "StageDevelopment", values: string) {
+effect function overlayVerdict(output: string, mode: StagingMode, values: string) {
   return (writeImageProvisioningOverlay(output, PACKAGE, { mode, hostValues: values }) |> map(%, () => "written")) catch (error) => error._tag === "ImageOverlayRefused" ? error.problem : error._tag
 }
 
@@ -280,7 +281,7 @@ it.effect(`Write the image feature once, and the presigned host's capability ove
     assert.notStrictEqual((writeImageCapability(output, PACKAGE) |> map(%, () => "written")) catch (error) => error._tag, "written")
     assert.strictEqual((writeImageCapability(output, "Not A Package") |> map(%, () => "written")) catch (error) => error._tag, "InvalidPackage")
 
-    const overlay = (mode: "StageProduction" | "StageDevelopment", values: string) => overlayVerdict(output, mode, values)
+    const overlay = (mode: StagingMode, values: string) => overlayVerdict(output, mode, values)
     assert.strictEqual(try overlay("StageDevelopment", hostValues("false", "system|product")), "OverlayInDevelopment")
     assert.strictEqual(try overlay("StageProduction", hostValues("true", "system|product")), "ResourceDefaultsTrue")
     assert.strictEqual(try overlay("StageProduction", hostValues("false", "public")), "ResourceOverlayableByOthers")
