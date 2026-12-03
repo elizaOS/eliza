@@ -6,7 +6,10 @@ android {
  compileOptions { sourceCompatibility JavaVersion.VERSION_21; targetCompatibility JavaVersion.VERSION_21 }
  testOptions { unitTests.includeAndroidResources = true }
  if (rootProject.findProject(':capacitor-android') != null) {
-  sourceSets { main { java.srcDirs += 'src/capacitor/java' } }
+  sourceSets {
+   main { java.srcDirs += 'src/capacitor/java' }
+   test { java.srcDirs += 'src/testCapacitor/java' }
+  }
  }
  if (rootProject.findProject(':eliza-notifications') != null) {
   sourceSets { main { java.srcDirs += 'src/notices/java' } }
