@@ -194,7 +194,11 @@ expiry. It explains that the configured AI uses sent and received phone SMS
 and MMS from the start of that local day through the scheduled time to
 write the recap, which goes to that conversation. Preparing a review changes
 nothing. If its row, recurrence, origin or enrollment has moved on, a review
-is stale.
+is stale. The focused, unlocked native dialog offers the owner one explicit
+choice to approve or revoke the exact terms it shows. Dismissing the dialog,
+leaving the foreground, losing the launch or owner, or reaching the review
+deadline before pressing the positive button gives no consent. A changed or
+expired review must be shown again before the owner can consent.
 The native reader receives only the window from the start of the saved
 local day to the scheduled instant. It rechecks the active review during
 the read. The scheduler checks the same grant again before handing the
