@@ -640,7 +640,7 @@ it.effect(`Review how my goals are going: one goal from its latest answer, or ev
         [true, '"Old habit" is paused, so it has no check-ins now.'],
         [false, "not_found"],
         [true, "Weekly goal review: 3 active goals, 0 on track, 0 at risk, 1 needing attention. Needs attention: Run a 10k. No check-in answered yet: Read more, Learn piano."],
-        [true, '"Run a 10k" is at risk: your last check-in, Sun, Nov 22, 10:00 AM, said so ("skipped two runs"). 1 check-in was answered in the last 7 days. It has gone quiet since then, so it needs a fresh check-in.'],
+        [true, '"Run a 10k" needs attention: your last check-in, Sun, Nov 22, 10:00 AM, said it was at risk ("skipped two runs"). 1 check-in was answered in the last 7 days. It has gone quiet since then, so it needs a fresh check-in.'],
       ],
       unchanged: before,
     })
