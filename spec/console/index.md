@@ -95,9 +95,13 @@ pure val eval_witness_sometimesDown = (("agentExited", 1), ("agentExited", 1), (
 
 ### The dev agent never loads a plugin that writes files
 
-The console swaps the code it watches, so the agent it runs loads no plugin
-that can write files: no write the agent makes, by a prompt or a tool, ever
-reaches the swap.
+The console refuses the launch when it names one of the six known
+file-writing plugins, so no write through those tools reaches the swap.
+The check names packages, not capabilities: the developer's own product
+plugin runs as the developer's code in the console's module runner, and
+this rule does not confine it. A product plugin that writes files can
+still reach the watched tree; confining arbitrary plugin code is a
+separate runtime boundary.
 
 ```quint
 pure val agentWritablePlugins = Set("@elizaos/plugin-coding-tools", "@elizaos/plugin-pty", "@elizaos/plugin-files", "@elizaos/plugin-native-filesystem", "@elizaos/plugin-agent-orchestrator", "@elizaos/plugin-computeruse")
