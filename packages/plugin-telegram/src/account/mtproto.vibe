@@ -323,15 +323,43 @@ module mtproto {
     return undefined
   }
 
-  function messageOf(raw: tl.RawMessage | tl.RawMessageService, names?: ReadonlyMap<string, string>, kept?: ClientCache): TelegramMessage {
+  interface SenderInfo {
+    readonly name: string
+    readonly username?: string
+    readonly photoVersion?: string
+  }
+
+  function sendersOf(page: readonly { readonly raw: tl.RawMessage | tl.RawMessageService; readonly sender: Peer }[], kept: ClientCache): ReadonlyMap<string, SenderInfo> {
+    const senders = new Map<string, SenderInfo>()
+    for (const item of page) {
+      const key = keyOf(item.raw.fromId ?? item.raw.peerId)
+      if (senders.has(key)) continue
+      const peer = item.sender
+      const username = peer.username || undefined
+      const preserved = peer.type === "user" && peer.isMin ? knownPhoto(kept, key) : undefined
+      const photo = preserved !== undefined ? { photoVersion: photoVersion(preserved) } : photoMetadata(kept, key, peer)
+      senders.set(key, {
+        name: titleOf(peer),
+        ...(username === undefined ? {} : { username }),
+        ...photo,
+      })
+    }
+    return senders
+  }
+
+  function messageOf(raw: tl.RawMessage | tl.RawMessageService, senders?: ReadonlyMap<string, SenderInfo>, kept?: ClientCache): TelegramMessage {
     const from = raw.fromId ?? raw.peerId
     const reply = raw.replyTo?._ === "messageReplyHeader" ? raw.replyTo.replyToMsgId : undefined
     const chat = keyOf(raw.peerId)
     const sender = keyOf(from)
-    const name = names?.get(sender)
+    const info = senders?.get(sender)
     const media = raw._ === "message" ? extractMedia(raw, chat, kept) : undefined
     return {
-      id: raw.id, chat, from: sender, ...(name === undefined ? {} : { fromName: name }), date: raw.date,
+      id: raw.id, chat, from: sender,
+      ...(info === undefined ? {} : { fromName: info.name }),
+      ...(info?.username === undefined ? {} : { fromUsername: info.username }),
+      ...(info?.photoVersion === undefined ? {} : { fromPhotoVersion: info.photoVersion }),
+      date: raw.date,
       text: raw._ === "message" ? raw.message : "", out: raw.out === true, mentioned: raw.mentioned === true,
       ...(reply === undefined ? {} : { replyTo: reply }),
       ...(raw._ === "message" && raw.editDate !== undefined ? { editDate: raw.editDate } : {}),
@@ -630,8 +658,9 @@ module mtproto {
         const cursor = readCursor(cursorText)
         const size = pageSize(limit)
         const [page, [dialog]] = await Promise.all([c.getHistory(target, { limit: size + 1, offset: { id: cursor?.id ?? 0, date: cursor?.offset ?? 0 } }), c.getPeerDialogs([target])])
-        const names = new Map(page.map((m) => [keyOf(m.raw.fromId ?? m.raw.peerId), titleOf(m.sender)]))
-        const messages = page.slice(0, size).map((m) => messageOf(m.raw, names, kept))
+        const slice = page.slice(0, size)
+        const senders = sendersOf(slice, kept)
+        const messages = slice.map((m) => messageOf(m.raw, senders, kept))
         const last = messages.at(-1)
         return {
           messages, cursor: page.length > size && last !== undefined ? cursorOf(target, last.id, last.date) : "",
@@ -648,9 +677,10 @@ module mtproto {
           : await c.searchGlobal({ query: text, limit: size, ...(cursor === undefined ? {} : { offset: { peer: await c.resolvePeer(cursor.peer), id: cursor.id, rate: cursor.offset } }) })
         const last = page.at(-1)
         const rate = page.next !== undefined && typeof page.next === "object" && page.next !== null && "rate" in page.next ? page.next.rate : 0
+        const senders = sendersOf(page, kept)
         const chats = [...new Map(page.map((m) => [keyOf(m.raw.peerId), m.chat])).entries()]
         return {
-          messages: page.map((m) => messageOf(m.raw, undefined, kept)),
+          messages: page.map((m) => messageOf(m.raw, senders, kept)),
           chats: chats.map(([key, peer]) => ({ chat: key, title: chatTitleOf(peer), kind: kindOf(peer), ...photoMetadata(kept, key, peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
           cursor: page.length === size && page.next !== undefined && last !== undefined ? cursorOf(last.raw.peerId, last.id, rate) : "",
         }
