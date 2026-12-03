@@ -2,7 +2,8 @@
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
 installNodeRuntimeAdapters()
 
-export { startAgent, type AgentStatus, type RunningAgent } from "./host/process.vibe"
+export { startAgent, type AgentStatus, type RunningAgent, type SwapReport } from "./host/process.vibe"
+export { type PluginReload, type SwapResult } from "./host/compose.vibe"
 export { AGENT_EXIT_CODES, exitClass, exitCode, parseLaunch, type ExitClass, type LaunchDocument } from "./host/launch.vibe"
 export { ModuleRefused, routePrefix, type AgentModule, type AgentPlugin, type ModuleContext, type ModuleFactory, type PublishEvent, type ViewFeeds } from "./host/module.vibe"
 export { admitRoute, defineRoutes, readTurnContext, type LocalRoute, type Route, type RouteGroup, type RouteInput, type RouteList, type TurnContext } from "@elizaos/agent"
@@ -43,4 +44,4 @@ export {
   type AuthorizedTaskGoal, type TaskActuator, type TaskCleanupReason, type TaskDispatchContext, type TaskGoalAuthorizer,
   type TaskModulePorts, type TaskPresentation, type TaskPresentationPorts,
 } from "./tasks/module.vibe"
-export { runAgentCli, type AgentCli, type ResidentHost } from "./cli.vibe"
+export { runAgentCli, type AgentCli, type ReloadChannel, type ResidentHost } from "./cli.vibe"

@@ -46,12 +46,14 @@ import roles as Z from "../../core/roles"
 import launch.* from "../host/launch"
 type WorkerLaunch = NoWorkerNamed | WorkerNamed({ digest: str })
 type WorkerState = NoWorker | Unverified({ expected: str }) | Verified({ pinned: str })
-type PlanFailure = UnknownPlugin | ReservedPlugin | MissingProduct | RouteClaimed | StaleAllowlist | WorkerMismatch
+type PlanFailure = UnknownPlugin | ReservedPlugin | MissingProduct | RouteClaimed | StaleAllowlist | WorkerMismatch | ActionClaimed
 type PlanPhase = Choosing | Registering | Ready | Refused({ cause: PlanFailure })
 type ProcessValue = PlainSetting | DeviceCredential | LaunchToken | SealingKey
 type ProductStep = WithoutProduct | ProductPending({ name: str }) | ProductRegistered({ name: str })
-type PluginPlan = { phase: PlanPhase, bundled: Set[str], privacyOn: bool, product: ProductStep, order: List[str], next: int, allowed: Set[str], actions: Set[str], moduleRoutes: Set[str], productRoutes: Set[str], worker: WorkerState, workerEnv: Set[ProcessValue], workerRuns: int }
-pure val initial: PluginPlan = { phase: Choosing, bundled: Set(), privacyOn: false, product: WithoutProduct, order: List(), next: 0, allowed: Set(), actions: Set(), moduleRoutes: Set(), productRoutes: Set(), worker: NoWorker, workerEnv: Set(), workerRuns: 0 }
+type SwapState = Idle | Swapping({ name: str, priorActions: Set[str] })
+type SwapOutcome = NoSwap | Swapped({ name: str, generation: int }) | Restored({ name: str, cause: PlanFailure }) | Unregistered({ name: str })
+type PluginPlan = { phase: PlanPhase, bundled: Set[str], privacyOn: bool, product: ProductStep, order: List[str], next: int, allowed: Set[str], actions: Set[str], moduleRoutes: Set[str], productRoutes: Set[str], worker: WorkerState, workerEnv: Set[ProcessValue], workerRuns: int, swap: SwapState, lastSwap: SwapOutcome, generations: str -> int }
+pure val initial: PluginPlan = { phase: Choosing, bundled: Set(), privacyOn: false, product: WithoutProduct, order: List(), next: 0, allowed: Set(), actions: Set(), moduleRoutes: Set(), productRoutes: Set(), worker: NoWorker, workerEnv: Set(), workerRuns: 0, swap: Idle, lastSwap: NoSwap, generations: Map() }
 pure val builtinModules = Set("@elizaos/agent/basic-actions", "@elizaos/agent/approvals", "@elizaos/agent/notifications", "@elizaos/agent/views", "@elizaos/agent/device-actions", "@elizaos/agent/reply-draft", "@elizaos/agent/triggers", "@elizaos/agent/scheduled-tasks", "@elizaos/agent/tasks", "@elizaos/agent/surface")
 pure val calculateAction: AP::ActionDecl = { name: "CALCULATE", subactions: List(), minRole: Z::User }
 pure val proposeDeviceAction: AP::ActionDecl = { name: "PROPOSE_DEVICE_ACTION", subactions: List(), minRole: Z::Owner }
@@ -280,4 +282,164 @@ pure def lawAPinnedWorkerOwnsTheWorkerService(names: List[str]): bool =
   names.includes(workflowWorkerService) implies not(hostServicesAdmitted(names, true))
 pure def lawTheWorkflowBridgesAreHostServices(pinnedWorker: bool): bool =
   hostServicesAdmitted(List("workflow-device", "workflow-native-digests"), pinnedWorker)
+```
+
+## Story: Swap a listed plugin's code while the agent runs
+
+> As a developer of a plugin, I want a saved change to my plugin to replace
+> it inside the agent that is running, keeping the conversation, the
+> database and every other plugin, so that I see the change without a
+> restart, and a change that would break the agent never replaces what runs.
+
+### Only a loaded plugin that is not reserved is swapped, one at a time, while the agent is ready
+
+A swap replaces one listed plugin or the product plugin: the shell names it
+with the actions it registered, unloads it through core plugins and
+registers the new code. Storage, the cloud link, the privacy service and the
+agent's own modules are reserved and are never swapped; a change to them
+restarts the agent.
+
+```quint
+pure val nameValues = Set("product", "@elizaos/plugin-workflow", "@elizaos/agent/tasks", "@elizaos/agent/storage")
+pure val priorActionsValues = Set(Set(), Set("PRODUCT_ACTION"))
+pure val listAcceptedValues = Set(true, false)
+pure def swapIdle(w: SwapState): bool = match w { | Idle => true | _ => false }
+pure def swapping(w: SwapState): bool = not(swapIdle(w))
+pure def swapName(w: SwapState): str = match w { | Swapping(x) => x.name | Idle => "" }
+pure def isProduct(s: PluginPlan, name: str): bool = {
+  val stage = s.product
+  match stage { | ProductRegistered(p) => p.name == name | _ => false }
+}
+pure def loaded(s: PluginPlan, name: str): bool = s.order.includes(name) or isProduct(s, name)
+pure def canBeginSwap(s: PluginPlan, name: str, priorActions: Set[str]): bool =
+  s.phase == Ready and swapIdle(s.swap) and loaded(s, name) and not(reserved(name))
+pure def beginSwap(s: PluginPlan, name: str, priorActions: Set[str]): PluginPlan = { ...s, swap: Swapping({ name: name, priorActions: priorActions }) }
+pure def alwaysOnlyALoadedUnreservedPluginIsSwapped(s: PluginPlan): bool =
+  swapping(s.swap) implies (s.phase == Ready and loaded(s, swapName(s.swap)) and not(reserved(swapName(s.swap))))
+pure def sometimesSwapping(s: PluginPlan): bool = swapping(s.swap)
+```
+
+### A swap that claims another owner's route or action, or leaves the allowlist stale, restores the plugin it replaced
+
+The new code's actions may not take a name another plugin or the message
+service registered, and its routes may not fall under a prefix an agent
+module owns or, for a listed plugin, one the product owns, and the route
+list the router would then serve must be accepted whole. Its actions must
+still cover the launch's allowlist. Otherwise the agent registers the
+replaced plugin again and keeps its actions, routes and generation; when the
+new code fails to register, the plugin is reported unregistered. A swap that
+passes serves the new code as the plugin's next generation.
+
+```quint
+pure def productSwap(s: PluginPlan): bool = isProduct(s, swapName(s.swap))
+pure def swapRivals(s: PluginPlan): Set[str] = if (productSwap(s)) s.moduleRoutes else s.moduleRoutes.union(s.productRoutes)
+pure def swappedPlan(actions: Set[str], s: PluginPlan, routes: Set[str]): PluginPlan = {
+  val w = s.swap
+  match w {
+    | Swapping(x) => { ...s, swap: Idle, actions: s.actions.exclude(x.priorActions).union(actions),
+        productRoutes: if (productSwap(s)) routes else s.productRoutes }
+    | Idle => s
+  }
+}
+pure def swapClaims(s: PluginPlan, actions: Set[str], routes: Set[str], listAccepted: bool): SwapOutcome = {
+  val pending = s.swap
+  match pending {
+  | Swapping(w) =>
+    if (not(listAccepted) or overlaps(routes, swapRivals(s))) Restored({ name: w.name, cause: RouteClaimed })
+    else if (overlaps(actions, s.actions.exclude(w.priorActions))) Restored({ name: w.name, cause: ActionClaimed })
+    else if (not(allowlistAdmitted(swappedPlan(actions, s, routes)))) Restored({ name: w.name, cause: StaleAllowlist })
+    else Swapped({ name: w.name, generation: s.generations.getOr(w.name, 1) + 1 })
+  | Idle => NoSwap
+  }
+}
+pure def canFinishSwap(s: PluginPlan, actions: Set[str], routes: Set[str], listAccepted: bool): bool = s.phase == Ready and swapping(s.swap)
+pure def finishSwap(s: PluginPlan, actions: Set[str], routes: Set[str], listAccepted: bool): PluginPlan = {
+  val verdict = swapClaims(s, actions, routes, listAccepted)
+  match verdict {
+    | Swapped(w) => { ...swappedPlan(actions, s, routes), lastSwap: verdict, generations: s.generations.put(w.name, w.generation) }
+    | _ => { ...s, swap: Idle, lastSwap: verdict }
+  }
+}
+pure def canFailSwap(s: PluginPlan): bool = s.phase == Ready and swapping(s.swap)
+pure def failSwap(s: PluginPlan): PluginPlan = { ...s, swap: Idle, lastSwap: Unregistered({ name: swapName(s.swap) }) }
+pure def isSwapped(o: SwapOutcome): bool = match o { | Swapped(w) => true | _ => false }
+pure def stepAFailedSwapKeepsThePlan(before: PluginPlan, after: PluginPlan): bool =
+  (swapping(before.swap) and swapIdle(after.swap) and not(isSwapped(after.lastSwap))) implies
+    (after.actions.subseteq(before.actions) and before.actions.subseteq(after.actions)
+      and after.productRoutes.subseteq(before.productRoutes) and before.productRoutes.subseteq(after.productRoutes)
+      and after.moduleRoutes.subseteq(before.moduleRoutes) and before.moduleRoutes.subseteq(after.moduleRoutes)
+      and after.generations == before.generations)
+pure def sometimesSwapped(s: PluginPlan): bool = isSwapped(s.lastSwap)
+pure def sometimesSwapRouteRefused(s: PluginPlan): bool = s.lastSwap == Restored({ name: "product", cause: RouteClaimed })
+pure def swapRefusedFor(o: SwapOutcome, cause: PlanFailure): bool = match o { | Restored(w) => w.cause == cause | _ => false }
+pure def swapUnregistered(o: SwapOutcome): bool = match o { | Unregistered(w) => true | _ => false }
+pure def sometimesSwapActionRefused(s: PluginPlan): bool = swapRefusedFor(s.lastSwap, ActionClaimed)
+pure def sometimesSwapUnregistered(s: PluginPlan): bool = swapUnregistered(s.lastSwap)
+pure val eval_witness_sometimesSwapped = (
+  ("choosePlan", Set("@elizaos/plugin-workflow", "product"), { actionsAllowed: Set("REPLY", "PRODUCT_ACTION"), pluginsLoad: List("@elizaos/agent/tasks", "@elizaos/plugin-workflow"), productPlugin: NamedProductPlugin({ name: "product" }) }, false, NoWorkerNamed),
+  ("registerNext", Set(), Set()), ("registerNext", Set(), Set()), ("registerNext", Set(), Set("/api/tasks")), ("registerNext", Set(), Set()),
+  ("registerProduct", Set("PRODUCT_ACTION"), Set("/api/product")), "finishPlan",
+  ("beginSwap", "product", Set("PRODUCT_ACTION")), ("finishSwap", Set("PRODUCT_ACTION"), Set("/api/product"), true)
+)
+pure val eval_witness_sometimesSwapRouteRefused = (
+  ("choosePlan", Set("@elizaos/plugin-workflow", "product"), { actionsAllowed: Set("REPLY", "PRODUCT_ACTION"), pluginsLoad: List("@elizaos/agent/tasks", "@elizaos/plugin-workflow"), productPlugin: NamedProductPlugin({ name: "product" }) }, false, NoWorkerNamed),
+  ("registerNext", Set(), Set()), ("registerNext", Set(), Set()), ("registerNext", Set(), Set("/api/tasks")), ("registerNext", Set(), Set()),
+  ("registerProduct", Set("PRODUCT_ACTION"), Set("/api/product")), "finishPlan",
+  ("beginSwap", "product", Set("PRODUCT_ACTION")), ("finishSwap", Set("PRODUCT_ACTION"), Set("/api/tasks"), true)
+)
+pure val eval_witness_sometimesSwapActionRefused = (
+  ("choosePlan", Set("@elizaos/plugin-workflow", "product"), { actionsAllowed: Set("REPLY", "PRODUCT_ACTION"), pluginsLoad: List("@elizaos/agent/tasks", "@elizaos/plugin-workflow"), productPlugin: NamedProductPlugin({ name: "product" }) }, false, NoWorkerNamed),
+  ("registerNext", Set(), Set()), ("registerNext", Set(), Set()), ("registerNext", Set(), Set("/api/tasks")), ("registerNext", Set(), Set()),
+  ("registerProduct", Set("PRODUCT_ACTION"), Set("/api/product")), "finishPlan",
+  ("beginSwap", "@elizaos/plugin-workflow", Set()), ("finishSwap", Set("REPLY"), Set(), true)
+)
+pure val eval_witness_sometimesSwapUnregistered = (
+  ("choosePlan", Set("@elizaos/plugin-workflow", "product"), { actionsAllowed: Set("REPLY", "PRODUCT_ACTION"), pluginsLoad: List("@elizaos/agent/tasks", "@elizaos/plugin-workflow"), productPlugin: NamedProductPlugin({ name: "product" }) }, false, NoWorkerNamed),
+  ("registerNext", Set(), Set()), ("registerNext", Set(), Set()), ("registerNext", Set(), Set("/api/tasks")), ("registerNext", Set(), Set()),
+  ("registerProduct", Set("PRODUCT_ACTION"), Set("/api/product")), "finishPlan",
+  ("beginSwap", "@elizaos/plugin-workflow", Set()), "failSwap"
+)
+pure val eval_witness_sometimesSwapping = (
+  ("choosePlan", Set("@elizaos/plugin-workflow", "product"), { actionsAllowed: Set("REPLY", "PRODUCT_ACTION"), pluginsLoad: List("@elizaos/agent/tasks", "@elizaos/plugin-workflow"), productPlugin: NamedProductPlugin({ name: "product" }) }, false, NoWorkerNamed),
+  ("registerNext", Set(), Set()), ("registerNext", Set(), Set()), ("registerNext", Set(), Set("/api/tasks")), ("registerNext", Set(), Set()),
+  ("registerProduct", Set("PRODUCT_ACTION"), Set("/api/product")), "finishPlan",
+  ("beginSwap", "@elizaos/plugin-workflow", Set())
+)
+```
+
+### Between swaps a ready agent serves its whole allowlist
+
+```quint
+pure def alwaysReadyServesTheAllowlistBetweenSwaps(s: PluginPlan): bool =
+  (s.phase == Ready and swapIdle(s.swap)) implies allowlistAdmitted(s)
+```
+
+### A change the host reaches restarts the agent; any other swaps exactly the plugins that reach it
+
+The shell follows a saved file through the modules that import it, up to
+the agent. When that walk reaches the agent host, core or a reserved plugin,
+the agent restarts; otherwise the loaded plugins it reaches are swapped, and
+a file no loaded plugin reaches changes nothing.
+
+```quint
+type ChangeEffect = Unused | SwapPlugins({ names: Set[str] }) | RestartAgent
+pure val hostReachedValues = Set(true, false)
+pure val reachedPluginsValues = Set(Set(), Set("product"), Set("@elizaos/agent/tasks"), Set("product", "@elizaos/plugin-workflow"), Set("@elizaos/plugin-elsewhere"))
+pure val loadedValues = Set(Set("product", "@elizaos/plugin-workflow", "@elizaos/agent/tasks"), Set("product"))
+pure def changeEffect(hostReached: bool, reachedPlugins: Set[str], loaded: Set[str]): ChangeEffect = {
+  val reachedLoaded = reachedPlugins.intersect(loaded)
+  if (hostReached or reachedLoaded.exists(n => reserved(n))) RestartAgent
+  else if (reachedLoaded.size() == 0) Unused
+  else SwapPlugins({ names: reachedLoaded })
+}
+pure def restartsAgent(e: ChangeEffect): bool = match e { | RestartAgent => true | _ => false }
+pure def swapsExactly(e: ChangeEffect, expected: Set[str]): bool = match e {
+  | SwapPlugins(w) => w.names.subseteq(expected) and expected.subseteq(w.names) and expected.size() > 0
+  | Unused => expected.size() == 0
+  | RestartAgent => false
+}
+pure def lawAChangeTheHostReachesRestartsTheAgent(hostReached: bool, reachedPlugins: Set[str], loaded: Set[str]): bool =
+  (hostReached or reachedPlugins.intersect(loaded).exists(n => reserved(n))) iff restartsAgent(changeEffect(hostReached, reachedPlugins, loaded))
+pure def lawAnyOtherChangeSwapsExactlyThePluginsItReaches(hostReached: bool, reachedPlugins: Set[str], loaded: Set[str]): bool =
+  not(restartsAgent(changeEffect(hostReached, reachedPlugins, loaded))) implies swapsExactly(changeEffect(hostReached, reachedPlugins, loaded), reachedPlugins.intersect(loaded))
 ```
