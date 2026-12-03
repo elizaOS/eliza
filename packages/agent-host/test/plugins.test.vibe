@@ -158,6 +158,23 @@ it.effect(`A malformed product route refuses the whole list, then a corrected la
     pingV2: { status: 200, body: { pong: 2 } },
     anonymousV2: 401,
   }))
+  let predecessorAvailable = true
+  const predecessor = { ...productV2, init: () => predecessorAvailable ? Promise.resolve() : Promise.reject(new Error("The predecessor cannot register again")) }
+  const installed = try host("install the predecessor", () => running.swap({ packageName: productPlugin.name, plugin: predecessor }))
+  predecessorAvailable = false
+  const unusable = { ...productV2, init: () => Promise.reject(new Error("The replacement cannot register")) }
+  const retired = try host("replace a plugin that can no longer be restored", () => running.swap({ packageName: productPlugin.name, plugin: unusable }))
+  try Effect.try(() => assert.deepStrictEqual({
+    installed: installed.kind === "settled" ? installed.outcome : installed.kind,
+    recovery: retired.kind === "restart" ? retired.cause : retired.kind,
+    outcome: running.phase().outcome,
+  }, {
+    installed: { tag: "Swapped", name: productPlugin.name, generation: 3 },
+    recovery: "AgentCrashed", outcome: { tag: "ExitedWith", code: 0 },
+  }))
+  const refusedConnection = try Effect.flip(host("contact the retired agent", () => request(socket, { method: "GET", path: "/api/product/ping", token: frame.token })))
+  const cause = refusedConnection.cause
+  try Effect.try(() => assert.strictEqual(typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined, "ENOENT"))
 }, 180_000)
 
 const childRefusals: ReadonlyArray<readonly [string, string, LaunchOptions]> = [

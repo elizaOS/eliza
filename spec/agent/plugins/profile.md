@@ -50,7 +50,7 @@ type PlanFailure = UnknownPlugin | ReservedPlugin | MissingProduct | RouteClaime
 type PlanPhase = Choosing | Registering | Ready | Refused({ cause: PlanFailure })
 type ProcessValue = PlainSetting | DeviceCredential | LaunchToken | SealingKey
 type ProductStep = WithoutProduct | ProductPending({ name: str }) | ProductRegistered({ name: str })
-type SwapState = Idle | Swapping({ name: str, priorActions: Set[str] })
+type SwapState = Idle | Swapping({ name: str, priorActions: Set[str] }) | RetireForRecovery
 type SwapOutcome = NoSwap | Swapped({ name: str, generation: int }) | Restored({ name: str, cause: PlanFailure }) | Unregistered({ name: str })
 type PluginPlan = { phase: PlanPhase, bundled: Set[str], privacyOn: bool, product: ProductStep, order: List[str], next: int, allowed: Set[str], actions: Set[str], moduleRoutes: Set[str], productRoutes: Set[str], worker: WorkerState, workerEnv: Set[ProcessValue], workerRuns: int, swap: SwapState, lastSwap: SwapOutcome, generations: str -> int }
 pure val initial: PluginPlan = { phase: Choosing, bundled: Set(), privacyOn: false, product: WithoutProduct, order: List(), next: 0, allowed: Set(), actions: Set(), moduleRoutes: Set(), productRoutes: Set(), worker: NoWorker, workerEnv: Set(), workerRuns: 0, swap: Idle, lastSwap: NoSwap, generations: Map() }
@@ -239,7 +239,7 @@ pass.
 ```quint
 pure val offeredValues = Set(Set(PlainSetting), Set(PlainSetting, DeviceCredential, LaunchToken, SealingKey))
 pure def workerVerified(worker: WorkerState): bool = match worker { | Verified(w) => true | _ => false }
-pure def canSpawnWorker(s: PluginPlan, offered: Set[ProcessValue]): bool = s.phase == Ready and workerVerified(s.worker)
+pure def canSpawnWorker(s: PluginPlan, offered: Set[ProcessValue]): bool = s.phase == Ready and s.swap != RetireForRecovery and workerVerified(s.worker)
 pure def spawnWorker(s: PluginPlan, offered: Set[ProcessValue]): PluginPlan =
   { ...s, workerEnv: s.workerEnv.union(offered.filter(v => v == PlainSetting)), workerRuns: s.workerRuns + 1 }
 pure def alwaysWorkerGetsNoSecret(s: PluginPlan): bool = s.workerEnv.forall(v => v == PlainSetting)
@@ -304,8 +304,8 @@ pure val nameValues = Set("product", "@elizaos/plugin-workflow", "@elizaos/agent
 pure val priorActionsValues = Set(Set(), Set("PRODUCT_ACTION"))
 pure val listAcceptedValues = Set(true, false)
 pure def swapIdle(w: SwapState): bool = match w { | Idle => true | _ => false }
-pure def swapping(w: SwapState): bool = not(swapIdle(w))
-pure def swapName(w: SwapState): str = match w { | Swapping(x) => x.name | Idle => "" }
+pure def swapping(w: SwapState): bool = match w { | Swapping(x) => true | _ => false }
+pure def swapName(w: SwapState): str = match w { | Swapping(x) => x.name | _ => "" }
 pure def isProduct(s: PluginPlan, name: str): bool = {
   val stage = s.product
   match stage { | ProductRegistered(p) => p.name == name | _ => false }
@@ -327,8 +327,11 @@ module owns or, for a listed plugin, one the product owns, and the route
 list the router would then serve must be accepted whole. Its actions must
 still cover the launch's allowlist. Otherwise the agent registers the
 replaced plugin again and keeps its actions, routes and generation; when the
-new code fails to register, the plugin is reported unregistered. A swap that
-passes serves the new code as the plugin's next generation.
+new code fails to register and its predecessor is available again, the new
+plugin is reported unregistered. If the predecessor also fails to register,
+the host retires that instance. It admits no new swaps or worker starts,
+closes the agent and asks the supervisor to replace it. A swap that passes serves the new code as the
+plugin's next generation.
 
 ```quint
 pure def productSwap(s: PluginPlan): bool = isProduct(s, swapName(s.swap))
@@ -338,7 +341,7 @@ pure def swappedPlan(actions: Set[str], s: PluginPlan, routes: Set[str]): Plugin
   match w {
     | Swapping(x) => { ...s, swap: Idle, actions: s.actions.exclude(x.priorActions).union(actions),
         productRoutes: if (productSwap(s)) routes else s.productRoutes }
-    | Idle => s
+    | _ => s
   }
 }
 pure def swapClaims(s: PluginPlan, actions: Set[str], routes: Set[str], listAccepted: bool): SwapOutcome = {
@@ -349,7 +352,7 @@ pure def swapClaims(s: PluginPlan, actions: Set[str], routes: Set[str], listAcce
     else if (overlaps(actions, s.actions.exclude(w.priorActions))) Restored({ name: w.name, cause: ActionClaimed })
     else if (not(allowlistAdmitted(swappedPlan(actions, s, routes)))) Restored({ name: w.name, cause: StaleAllowlist })
     else Swapped({ name: w.name, generation: s.generations.getOr(w.name, 1) + 1 })
-  | Idle => NoSwap
+  | _ => NoSwap
   }
 }
 pure def canFinishSwap(s: PluginPlan, actions: Set[str], routes: Set[str], listAccepted: bool): bool = s.phase == Ready and swapping(s.swap)
@@ -360,8 +363,14 @@ pure def finishSwap(s: PluginPlan, actions: Set[str], routes: Set[str], listAcce
     | _ => { ...s, swap: Idle, lastSwap: verdict }
   }
 }
-pure def canFailSwap(s: PluginPlan): bool = s.phase == Ready and swapping(s.swap)
-pure def failSwap(s: PluginPlan): PluginPlan = { ...s, swap: Idle, lastSwap: Unregistered({ name: swapName(s.swap) }) }
+pure def canFailSwap(s: PluginPlan, restored: bool): bool = s.phase == Ready and swapping(s.swap)
+pure def failSwap(s: PluginPlan, restored: bool): PluginPlan = {
+  ...s, swap: if (restored) Idle else RetireForRecovery, lastSwap: Unregistered({ name: swapName(s.swap) }),
+}
+pure def lawFailedRestorationRetiresTheRuntime(s: PluginPlan): bool =
+  canFailSwap(s, false) implies failSwap(s, false).swap == RetireForRecovery
+pure def lawARetiringRuntimeStartsNoNewWork(s: PluginPlan, name: str, offered: Set[ProcessValue]): bool =
+  s.swap == RetireForRecovery implies (not(canBeginSwap(s, name, Set())) and not(canSpawnWorker(s, offered)))
 pure def isSwapped(o: SwapOutcome): bool = match o { | Swapped(w) => true | _ => false }
 pure def stepAFailedSwapKeepsThePlan(before: PluginPlan, after: PluginPlan): bool =
   (swapping(before.swap) and swapIdle(after.swap) and not(isSwapped(after.lastSwap))) implies
@@ -397,7 +406,7 @@ pure val eval_witness_sometimesSwapUnregistered = (
   ("choosePlan", Set("@elizaos/plugin-workflow", "product"), { actionsAllowed: Set("REPLY", "PRODUCT_ACTION"), pluginsLoad: List("@elizaos/agent/tasks", "@elizaos/plugin-workflow"), productPlugin: NamedProductPlugin({ name: "product" }) }, false, NoWorkerNamed),
   ("registerNext", Set(), Set()), ("registerNext", Set(), Set()), ("registerNext", Set(), Set("/api/tasks")), ("registerNext", Set(), Set()),
   ("registerProduct", Set("PRODUCT_ACTION"), Set("/api/product")), "finishPlan",
-  ("beginSwap", "@elizaos/plugin-workflow", Set()), "failSwap"
+  ("beginSwap", "@elizaos/plugin-workflow", Set()), ("failSwap", true)
 )
 pure val eval_witness_sometimesSwapping = (
   ("choosePlan", Set("@elizaos/plugin-workflow", "product"), { actionsAllowed: Set("REPLY", "PRODUCT_ACTION"), pluginsLoad: List("@elizaos/agent/tasks", "@elizaos/plugin-workflow"), productPlugin: NamedProductPlugin({ name: "product" }) }, false, NoWorkerNamed),

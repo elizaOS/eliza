@@ -25,11 +25,11 @@ export type ToAgent =
 export type FromAgent =
   | { readonly kind: "invoke"; readonly id: string; readonly payload: unknown }
   | { readonly kind: "console"; readonly event: unknown }
-  | { readonly kind: "restart" }
+  | { readonly kind: "restart"; readonly cause: "AdapterChanged" | "AgentCrashed" }
 
 export function fromAgent(message: unknown): FromAgent | undefined {
   if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
-  if (message.kind === "restart") return { kind: "restart" }
+  if (message.kind === "restart" && "cause" in message && (message.cause === "AdapterChanged" || message.cause === "AgentCrashed")) return { kind: "restart", cause: message.cause }
   if (message.kind === "console" && "event" in message) return { kind: "console", event: message.event }
   if (message.kind === "invoke" && "id" in message && typeof message.id === "string" && "payload" in message) return { kind: "invoke", id: message.id, payload: message.payload }
   return undefined
