@@ -417,6 +417,7 @@ lemma abort_ensures(s: AgentChannel, owner: string, id: string)
       assert e in ProofLib.Filter((o: Entry) => (o.mode == e.mode), after.pending);
     }
     var ending := if isWatch(found.mode) then Outcome.End else Outcome.Aborted;
+    assert step.out == [settledOut(found, ending)] by { reveal nthOr1_os__agentService__channel; }
     SettledSeqsSingle(settledOut(found, ending));
     assert settledSeqs(step.out) == [found.seq_];
     ProofLib.FilterOne((q: int) => (q == found.seq_), [found.seq_], 0);
