@@ -13,10 +13,12 @@ import {
   type IAgentRuntime,
   type IDatabaseAdapter,
   type Plugin,
+  readSecretSetting,
+  type SecretSettingInput,
+  type SettingInstance,
 } from "@elizaos/core"
 import {
   embeddingsPlugin,
-  getAuthHeader,
   getBooleanSetting,
   getEmbeddingDimensions,
   getEmbeddingFallbackModel,
@@ -108,6 +110,7 @@ function makeRuntime(
   const runtime = {
     agentId: "00000000-0000-0000-0000-000000000001",
     getSetting: (key: string) => (Object.hasOwn(settings, key) ? settings[key] : null),
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, Object.hasOwn(settings, setting.key) ? settings[setting.key] : null),
     emitEvent: async (event: string, payload: unknown) => {
       events.push({ event, payload })
       if (options?.emitEvent) {
@@ -160,7 +163,6 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     const { runtime: keyOnly } = makeRuntime({ EMBEDDING_API_KEY: "test-key", EMBEDDING_BASE_URL: "" })
     const probeError = await expectRejects(() => handleTextEmbedding(keyOnly, null))
     assert.ok(probeError instanceof Error && probeError.message.includes("No embedding endpoint configured. Set EMBEDDING_BASE_URL."))
-    assert.deepStrictEqual(getAuthHeader(keyOnly), { Authorization: "Bearer test-key" })
     assert.strictEqual(getEmbeddingModel(keyOnly), "text-embedding-3-small")
     assert.strictEqual(getEmbeddingFallbackModel(keyOnly), "text-embedding-3-small")
 
@@ -176,7 +178,6 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(probe.length, 384)
     assert.strictEqual(probe[0], 0.1)
     assert.strictEqual(probe[1], 0)
-    assert.deepStrictEqual(getAuthHeader(configured), {})
     assert.strictEqual(getEmbeddingFallbackModel(configured), "custom-model")
     assert.strictEqual(getBooleanSetting(configured, "FEATURE_FLAG", false), true)
     assert.strictEqual(getBooleanSetting(configured, "MISSING_FLAG", true), true)
