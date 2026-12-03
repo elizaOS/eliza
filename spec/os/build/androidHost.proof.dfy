@@ -16,7 +16,7 @@ lemma lawConsumerSourceNeverReachesIntoOs_ensures(roots: HostRoots, path: Source
 
 lemma PrefixScanMatches(segments: seq<string>, prefix: seq<string>)
   requires |prefix| <= |segments|
-  ensures Std.Collections.Seq.FoldLeft((scan: PrefixScan, part: string) => PrefixScan((scan.at + 1), (scan.matches && ((if ((0 <= scan.at) && (scan.at < |segments|)) then segments[scan.at] else "") == part))), PrefixScan(0, true), prefix) == PrefixScan(|prefix|, prefix == segments[..|prefix|])
+  ensures Std.Collections.Seq.FoldLeft((scan: PrefixScan, part: string) => PrefixScan((scan.at + 1), (scan.matches && (nthOr0_os__build__androidHost(segments, scan.at, "") == part))), PrefixScan(0, true), prefix) == PrefixScan(|prefix|, prefix == segments[..|prefix|])
   decreases |prefix|
 {
   if |prefix| > 0 {
@@ -24,7 +24,7 @@ lemma PrefixScanMatches(segments: seq<string>, prefix: seq<string>)
     assert prefix == prefix[..i] + [prefix[i]];
     assert segments[..|prefix|] == segments[..i] + [segments[i]];
     PrefixScanMatches(segments, prefix[..i]);
-    ProofLib.FoldLeftAppend((scan: PrefixScan, part: string) => PrefixScan((scan.at + 1), (scan.matches && ((if ((0 <= scan.at) && (scan.at < |segments|)) then segments[scan.at] else "") == part))), PrefixScan(0, true), prefix[..i], prefix[i]);
+    ProofLib.FoldLeftAppend((scan: PrefixScan, part: string) => PrefixScan((scan.at + 1), (scan.matches && (nthOr0_os__build__androidHost(segments, scan.at, "") == part))), PrefixScan(0, true), prefix[..i], prefix[i]);
   }
 }
 

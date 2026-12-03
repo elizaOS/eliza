@@ -1,7 +1,8 @@
 // spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { composeProduct, enrollUpdater, packBootAnimation, type ComposeRequest, type EnrollmentRequest } from "../src/image/compose-product.vibe"
+import { composeProduct, enrollUpdater, packBootAnimation, prepareProductContribution, type ComposeRequest, type EnrollmentRequest } from "../src/image/compose-product.vibe"
+import { writeImageCapability } from "../src/image/provisioning.vibe"
 import { loadProfile } from "../src/image/source-lock.vibe"
 import { stageLauncher, validateDescriptor } from "../src/image/stage-launcher.vibe"
 import type { ProvisioningRequest } from "../gen/os__image__provisioning.effect.vibe"
@@ -185,7 +186,27 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
 
     try writeTree(staged.output, { "clock.mk": "PRODUCT_PACKAGES += \\\n    Camera2 # DeskClock is added by composition\n" })
     const descriptorFile = try at("pixel", pixel)
-    const record = try composeProduct({ ...base, descriptor: descriptorFile })
+    const launcherBefore = try files.readFileString(path.join(staged.output, "product.mk"))
+    const payload = new Uint8Array([0, 255, 43, 0, 82])
+    const contribution = try prepareProductContribution((output) => effect {
+      try writeImageCapability(output, "com.acme.home")
+      try files.writeFile(path.join(output, "probe.bin"), payload, { flag: "wx" })
+    })
+    const withFeatures = { ...base, descriptor: descriptorFile, contribution }
+    assert.deepStrictEqual(try problemsOf({ ...withFeatures, contribution: { kind: "PreparedProductContribution" } }), ["ProductInputUnreadable"])
+    const linked = prepareProductContribution((output) => files.symlink(descriptorFile, path.join(output, "linked.mk")))
+    assert.strictEqual((linked |> map(%, () => "accepted")) catch (error) => error._tag, "ProductInputUnreadable")
+    try writeTree(staged.output, { "brand/image-features/product.mk": "PRODUCT_PACKAGES += Unreviewed\n" })
+    assert.deepStrictEqual(try problemsOf(withFeatures), ["OutputExists"])
+    try files.remove(path.join(staged.output, "brand"), { recursive: true })
+    try files.writeFileString(path.join(staged.output, "product.mk"), "PRODUCT_PACKAGES += Unreviewed\n", { flag: "a" })
+    assert.deepStrictEqual(try problemsOf(withFeatures), ["ProductInputUnreadable"])
+    try files.writeFileString(path.join(staged.output, "product.mk"), launcherBefore)
+    const unusedClock = try prepareProductContribution((output) => writeTree(output, { "unused/optional.mk": "PRODUCT_PACKAGES += DeskClock\n" }))
+    assert.deepStrictEqual(try problemsOf({ ...withFeatures, contribution: unusedClock }), ["ProductInputUnreadable"])
+    const unsafe = try prepareProductContribution((output) => writeTree(output, { "product.mk": "BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive\nPRODUCT_PACKAGES += DeskClock DeskClock\n" }))
+    assert.deepStrictEqual([...(try problemsOf({ ...withFeatures, contribution: unsafe }))].sort(), ["BuildSettingsChanged", "ClockNamedTwice"])
+    const record = try composeProduct(withFeatures)
     const descriptorSha256 = sha256(new Uint8Array(try files.readFile(descriptorFile)))
     const tree = try readTree(staged.output)
     assert.strictEqual(record.lunch, "acme_stallion-bp4a-user")
@@ -195,10 +216,15 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.deepStrictEqual(record.firstRun, { roles: ["home=com.acme.home", "assistant=com.acme.home"] })
     assert.deepStrictEqual(record.bootAnimation, { sha256: packed.sha256, parts: ["part0", "part1"] })
     assert.isTrue(record.artifacts.length > 0 && record.artifacts.every((artifact) => artifact.descriptorSha256 === descriptorSha256))
-    assert.deepStrictEqual(record.artifacts.filter((artifact) => !artifact.path.endsWith(".zip")).filter((artifact) => artifact.sha256 !== sha256(tree[artifact.path] ?? "")), [])
+    for (const artifact of record.artifacts) assert.strictEqual(artifact.sha256, sha256(try files.readFile(path.join(staged.output, artifact.path))))
+    assert.strictEqual(try files.readFileString(path.join(staged.output, "product.mk")), launcherBefore)
+    assert.deepStrictEqual(new Uint8Array(try files.readFile(path.join(staged.output, "brand", "image-features", "probe.bin"))), payload)
+    assert.include(tree["brand/image-features/product.mk"] ?? "", "PRODUCT_COPY_FILES += $(image_capability_dir)/com.acme.home.aosp_image.xml")
+    assert.isDefined(tree["brand/image-features/image-capability/com.acme.home.aosp_image.xml"])
     assert.deepStrictEqual(parsed(tree["physical-product.json"] ?? ""), parsed(JSON.stringify(record)))
     assert.strictEqual(tree["AndroidProducts.mk"], "PRODUCT_MAKEFILES := $(LOCAL_DIR)/acme_stallion.mk\nCOMMON_LUNCH_CHOICES := \\\n    acme_stallion-bp4a-userdebug \\\n    acme_stallion-bp4a-user\n")
     const makefile = tree["acme_stallion.mk"] ?? ""
+    assert.strictEqual(makefile.split("$(call inherit-product, vendor/acme/brand/image-features/product.mk)").length, 2)
     assert.include(makefile, "USE_STOCK_KERNEL := true\n$(call inherit-product, vendor/google_devices/stallion/stallion.mk)\n$(call inherit-product, vendor/acme/product.mk)\n")
     assert.include(makefile, "PRODUCT_NAME := acme_stallion\nPRODUCT_DEVICE := stallion\nPRODUCT_MODEL := Acme Phone\nPRODUCT_BRAND := Acme\nPRODUCT_MANUFACTURER := Acme\n")
     assert.include(makefile, "PRODUCT_COPY_FILES += vendor/acme/brand/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip\n")

@@ -1,7 +1,7 @@
 // spec/os/image/staging.md, "Story: Stage my launcher into an image exactly once"; spec/os/image/harness.md, "Story: Run instrumentation on a device I hold alone"; spec/os/image/harness.md, "Story: Run a test in a fresh Android user that is removed afterwards"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { NATIVE_INSTALLS, NATIVE_TARGETS, createDevelopmentLauncherDescriptor, finalizeNative, readNativeLibraries, renderOverlay, stageLauncher, validateDescriptor, type LauncherDescriptor } from "../src/image/stage-launcher.vibe"
+import { NATIVE_INSTALLS, NATIVE_TARGETS, createDevelopmentLauncherDescriptor, finalizeNative, inspectPublishedLauncher, readNativeLibraries, renderOverlay, stageLauncher, validateDescriptor, type LauncherDescriptor } from "../src/image/stage-launcher.vibe"
 import { androidTools, buildApk, testSigner, type NativeAbi } from "./support/android-tools.ts"
 import { commitTree, git, pinnedCheckout, readTree, scratch, writeTree } from "./support/scratch.vibe"
 import { composeProduct } from "../src/image/compose-product.vibe"
@@ -500,6 +500,36 @@ it.effect.skipIf(skipped !== null)(`Defer the Soong conversion of a privileged r
       descriptor: productDescriptor, source, purpose: "Development",
       provisioning: { assistant: { tag: "NoAssistant" }, requires: { autofill: false, allFilesAccess: false }, telephonyRoles: false, lockScreen: "SystemOwnsLockScreen" },
     } as const
+    const home = path.join(k.checkout, "provisioned-home")
+    const provisioned = try stageLauncher({ ...options, output: home, provisioning: compose.provisioning })
+    assert.deepStrictEqual(provisioned.provisioning?.home, `${LAUNCHER}.HomeActivity`)
+    const inspected = effect (lockScreen: "SystemOwnsLockScreen" | "LauncherMayUseLockScreen" = "SystemOwnsLockScreen") => {
+      return (inspectPublishedLauncher(home, { aapt: k.aapt, expectedProvisioning: { ...compose.provisioning, lockScreen } }) |> map(%, (state) => state.phase.tag)) catch (error) => error._tag
+    }
+    assert.strictEqual(try inspected(), "Published")
+    assert.strictEqual(try inspected("LauncherMayUseLockScreen"), "NativeFinalizeRefused")
+    const receiptPath = path.join(home, "launcher.json")
+    const homeRecord = try files.readFileString(receiptPath)
+    try files.writeFileString(receiptPath, JSON.stringify({ ...parsed(homeRecord), provisioning: { ...compose.provisioning, aapt: k.aapt } }))
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.writeFileString(receiptPath, homeRecord)
+    const homeFile = path.join(home, "provisioning", "preferred-apps", "launcher-home.xml")
+    const homeXml = try files.readFileString(homeFile)
+    try files.writeFileString(homeFile, homeXml.replaceAll("HomeActivity", "OtherActivity"))
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.writeFileString(homeFile, homeXml)
+    const extra = path.join(home, "provisioning", "preferred-apps", "extra.xml")
+    try files.writeFileString(extra, homeXml)
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.remove(extra)
+    const makefile = path.join(home, "product.mk")
+    const homeProduct = try files.readFileString(makefile)
+    try files.writeFileString(makefile, "PRODUCT_PACKAGES += OtherLauncher\n", { flag: "a" })
+    assert.strictEqual(try inspected(), "NativeFinalizeRefused")
+    try files.writeFileString(makefile, homeProduct)
+    const finalizedHome = try finalizeNative(home, { aapt: k.aapt, expectedProvisioning: compose.provisioning })
+    assert.strictEqual(finalizedHome.evidence.tag === "OverlayStaged" && finalizedHome.evidence.conversion, "Converted")
+    assert.strictEqual(try inspected(), "Published")
     const staged = try stageLauncher({ ...options, output })
     assert.deepStrictEqual(staged.evidence, { tag: "OverlayStaged", apkSha256: { tag: "Sha256", hex: launcher.sha256 }, stagingMode: "StageProduction", conversion: "ConversionPending" })
     const before = try readTree(output)

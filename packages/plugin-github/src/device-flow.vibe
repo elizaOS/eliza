@@ -1,6 +1,7 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { IAgentRuntime } from "@elizaos/core"
+import { fileReceipt } from "../gen/_machine.ts"
 import { initial, machineOver, enabled, type GithubDeviceObservation } from "../gen/github__deviceFlow.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
@@ -55,11 +56,12 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       if (current.phase === "GitHubDeviceComplete" || current.phase === "GitHubDeviceFailed") throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
       const poll = { type: "pollGitHubDevice" as const, binding, nowMs }
       if (!enabled(current, poll, "GitHubDeviceHost")) return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.ceil((current.nextPollAt - nowMs) / 1000)) }
-      try model.send(poll, From.deviceHost)
+      const polled = try model.send(poll, From.deviceHost)
       const response = (effect {
         const message = try githubDeviceForm("/login/oauth/access_token", new URLSearchParams({ client_id: clientId, device_code: Redacted.value(deviceCode), grant_type: "urn:ietf:params:oauth:grant-type:device_code" }))
         return try Schema.decodeUnknownEffect(ProviderObservation)(message)
       }) catch () => undefined
+      if (response !== undefined) for (const asked of polled.out) fileReceipt("github__deviceFlow", asked.tag, polled)
       let observation: GithubDeviceObservation
       let login: string | undefined
       if (response?.access_token) {

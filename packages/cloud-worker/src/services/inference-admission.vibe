@@ -332,7 +332,6 @@ type ReadGrant = GrantSource & {
   readonly rate?: InferenceRate | undefined
 }
 
-/** Runs the fenced check of a credential's decision, and answers true when another Worker already holds that check. */
 async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">, key: string, digest: string, observed?: string, hasCapacity = true): Promise<boolean> {
   const lease = key + ":refresh"
   const fence = newId()

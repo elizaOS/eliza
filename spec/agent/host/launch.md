@@ -43,7 +43,7 @@ admitted. The character needs a trimmed name of 1 to 50 units and a
 nonblank system prompt. Chat callers act as the owner or as a user.
 
 ```quint
-import authorization as Z from "../../core/authorization"
+import roles as Z from "../../core/roles"
 type Character = { name: str, nameUnits: int, systemBlank: bool }
 type UrlShape = HttpsOrigin | HttpsWithPath | NotHttps
 type OwnerAccount = SignedIn({ userId: str, organizationId: str }) | NoAccount

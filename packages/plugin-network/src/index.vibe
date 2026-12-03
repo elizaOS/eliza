@@ -2,6 +2,7 @@
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { Action, ActionResult, Memory, Plugin } from "@elizaos/core"
 import { isoEpochDay, statedNetworkWindow } from "./dates.vibe"
+import { fileReceipt } from "../gen/_machine.ts"
 import { initial, machineOver, effectiveNetworkAvailability, networkWindow, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome } from "../gen/network.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
@@ -101,6 +102,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
       const itemId = input.itemId?.trim() ?? ""
       const dispatched = try journal.send({ type: "relayNetwork", itemId }, From.host)
       const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))
+      for (const sent of dispatched.out) fileReceipt("network", sent.tag, dispatched)
       const result: NetworkOutcome = receipt.decision === "hold" ? { tag: "RelayHeld" } : receipt.decision === "block" ? { tag: "RelayBlocked" } : receipt.decision === "none" ? { tag: "RelayNotRequested" } : receipt.delivered ? { tag: "RelayDelivered", deliveryRequestId: turn.messageId } : { tag: "RelayUnconfirmed" }
       try journal.send({ type: "observeNetworkAction", turn, operation: dispatched.state.operation, result }, From.service)
       return { success: result.tag === "RelayDelivered", text: receipt.senderNotice || (result.tag === "RelayDelivered" ? "Passed on." : result.tag === "RelayUnconfirmed" ? "The service accepted the request. Delivery is unconfirmed." : "The message was not sent."), data: { decision: receipt.decision, delivered: receipt.delivered, replayed: receipt.replayed } } satisfies ActionResult
@@ -112,9 +114,10 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const request: AvailabilityRequest = { requested: availabilityOf[input.state], suggested: { begins: isoEpochDay(input.from), ends: isoEpochDay(input.until) }, today: localDay, words: { bodyUnits: turn.messageUnits, quoteUnits: units(evidence), quoteOffset: host.text.indexOf(evidence), cue: cue(evidence), statedWindow: localDay < 0 ? { begins: -1, ends: -1 } : statedNetworkWindow(host.text, localDay) } }
     if ((input.note?.length ?? 0) > 280 || !validNetworkAvailability(request)) return failed("Those dates or that availability do not match the member's request.")
     const next: NetworkAction = { tag: "SetAvailability", availability: effectiveNetworkAvailability(request), window: networkWindow(request) }
-    try journal.send({ type: "setNetworkAvailability", availabilityRequest: request }, From.host)
+    const requested = try journal.send({ type: "setNetworkAvailability", availabilityRequest: request }, From.host)
     const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
     const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: input.note ?? null }))
+    for (const sent of requested.out) fileReceipt("network", sent.tag, requested)
     if (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === "")) return failed("The Network service did not confirm the change.")
     const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
     try journal.send({ type: "observeNetworkAction", turn, operation: next, result }, From.service)
