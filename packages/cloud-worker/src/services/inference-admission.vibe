@@ -3,7 +3,7 @@ import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
 import { inferenceFundingEnd, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
-import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+import { utcDayStart, Schemas } from "../../gen/cloud__billing__plans.effect.vibe"
 import { unavailableRefusal } from "../../gen/cloud__shared__rateLimit.effect.vibe"
 import { creditAvailable, readFunds } from "../billing/funds.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
@@ -28,7 +28,7 @@ const caller = Schema.Union([
 const price = Schema.Struct({ modelId: Schema.NonEmptyString, inputPer1K: nonnegative, cachedInputPer1K: nonnegative, outputPer1K: nonnegative })
 const clef = Schema.Union([Schema.Struct({ tag: Schema.Literals(["BaseDecisionFunding", "FundedDecisionFunding"]) }), Schema.Struct({ tag: Schema.Literal("SubscribedDecisionFunding"), rpm: nonnegative })])
 const grantSchema = Schema.Struct({
-  caller, prices: Schema.Array(price), planKey: Schema.Literals(["Free", "PlusMonthly", "ProMonthly"]),
+  caller, prices: Schema.Array(price), planKey: Schemas.PlanKey,
   inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]), complimentaryCompute: Schema.optionalKey(Schema.Boolean),
   maps: Schema.optionalKey(Schema.Literals(["SponsoredMaps", "AllowanceThenCredits", "CreditsOnly"])),
   expiresAt: nonnegative,

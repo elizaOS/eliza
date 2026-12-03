@@ -139,9 +139,10 @@ pure def alwaysBudgetsHold(s: Link): bool =
 ### Each control review is checked against the revision this setup wrote, and its destination against the owner's writable calendars
 
 A saved, unpaused destination with no dispatch pending is read back through
-its links. A pending dispatch is reviewed once more; the same one again is
-unconfirmed, a new one is still syncing. A paused saved destination is
-resumed; with none, the one authorized primary calendar is selected, or
+its links. With a dispatch pending it is reviewed once more; the same one
+again is unconfirmed, a new one is still syncing. A paused or missing
+destination with a dispatch pending ends unlinked, waiting for that
+dispatch. Otherwise a paused saved destination is resumed; with none, the one authorized primary calendar is selected, or
 the owner is asked to choose in Google Calendar.
 
 ```quint
@@ -333,7 +334,7 @@ pure val eval_witness_sometimesPauseConfirmed = (("ownerChanged", 1), ("accountR
 pure def sometimesPauseUnknown(s: Link): bool = s.pause == PauseUnknown and s.destination
 ```
 
-### While setup is running it has no ending or pause yet, its counters never go negative, and its reviewed revision starts at none
+### While setup is running it has no ending or pause yet, its counters never go negative, and its reviewed revision is never below none
 
 ```quint
 pure def alwaysRunningHasNoEndingOrPause(s: Link): bool =
