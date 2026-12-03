@@ -74,7 +74,7 @@ module node {
         requests: Stream.fromQueue(requests),
         serving: (status) => toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: plugins.map(({ name }) => name) }),
         report: (report) => {
-          if (report.kind === "restart") return void process.send?.({ kind: "restart" })
+          if (report.kind === "restart") return void process.send?.({ kind: "restart", cause: report.cause })
           if (report.kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, cause: report.cause })
           toConsole({ type: "swapDone", name: report.packageName, verdict: report.outcome, ms: report.ms, handles: report.handles })
         },

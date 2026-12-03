@@ -141,11 +141,12 @@ module node {
     return { router, rebuild: () => { current = make() } }
   }
 
-  function timedSwap(swap: (reload: PluginReload) => Effect.Effect<SwapResult>, swapped: () => void): (reload: PluginReload) => Promise<SwapReport> {
+  function timedSwap(swap: (reload: PluginReload) => Effect.Effect<SwapResult>, swapped: () => void, stop: () => Promise<number>): (reload: PluginReload) => Promise<SwapReport> {
     return async (reload) => {
       const started = performance.now()
       const result = await Effect.runPromise(swap(reload))
       if (result.kind === "settled" && result.outcome.tag === "Swapped") swapped()
+      if (result.kind === "restart" && result.cause === "AgentCrashed") await stop()
       return { ...result, packageName: reload.packageName, ms: Math.round(performance.now() - started), handles: process.getActiveResourcesInfo().length }
     }
   }
@@ -406,7 +407,7 @@ module node {
         { token: authority.token, credential: authority.credential?.value, storageKey: authority.storageKey },
         (offered) => Effect.runPromise(composed.workerEnvironment(offered)))
     installedWorker = workflowWorker
-    const swap = timedSwap(composed.swap, () => rebuildRouter())
+    const swap = timedSwap(composed.swap, () => rebuildRouter(), stop)
     return Result.succeed({ runtime, status, binding: bound.binding, phase: () => lifecycle.get(), stop, swap, ...(workflowWorker === undefined ? {} : { workflowWorker }) })
   }
   export { boot }
