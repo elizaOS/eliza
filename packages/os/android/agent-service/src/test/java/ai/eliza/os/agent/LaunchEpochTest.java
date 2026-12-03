@@ -16,6 +16,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONException;
@@ -27,6 +28,24 @@ public final class LaunchEpochTest {
     @Override public OptionalLong startTime(int pid) { return OptionalLong.empty(); }
     @Override public void kill(int pid) {}
   };
+
+  @Test public void theScheduledReaderEndpointStaysInTheExactPrivateLaunchFrame() throws Exception {
+    var owner = new AgentCredentials.Account("owner", "org");
+    var first = LaunchFrame.first(LaunchFrame.newToken(), 4, null, "sealed");
+    try (var transport = ScheduledMessagesTransport.open(() -> true,
+      (window, current, canceled) -> CompletableFuture.completedFuture(ScheduledMessagesTransport.Unavailable.INSTANCE))) {
+      assertThrows(IllegalArgumentException.class, () -> first.withNativeMessagesTransport(transport.endpoint()));
+      var framed = first.withNativeMessagesReviews(active(owner, 2)).withNativeMessagesTransport(transport.endpoint());
+      var stdin = stdin(framed);
+      var descriptor = stdin.getJSONObject("nativeScheduledMessages");
+      assertEquals(transport.endpoint().port(), descriptor.getInt("port"));
+      assertTrue(transport.endpoint().token().equals(descriptor.getString("token")));
+      assertFalse(framed.holdsToken(descriptor.getString("token")));
+      assertFalse(stdin.getString("nativeMessagesReviewKey").equals(descriptor.getString("token")));
+      assertFalse(framed.toString().contains(descriptor.getString("token")));
+      assertFalse(stdin(framed.next(LaunchFrame.newToken(), null, "sealed")).has("nativeScheduledMessages"));
+    }
+  }
 
   private static ChildJournal journalAt(long epoch) throws Exception {
     ChildJournal journal = new ChildJournal(Files.createTempDirectory("launch-epoch").resolve("child"), NO_PROCESSES, directory -> {});

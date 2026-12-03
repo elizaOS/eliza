@@ -90,6 +90,9 @@ module node {
       nativeMessagesReviewKey: frame.nativeMessagesReviewKey === undefined || frame.nativeMessagesReviewOwnerGeneration === undefined
         ? { tag: "NoNativeMessagesReviewKey" }
         : { tag: "NativeMessagesReviewKey", key: String(frame.nativeMessagesReviewKey), ownerGeneration: frame.nativeMessagesReviewOwnerGeneration },
+      nativeScheduledMessages: frame.nativeScheduledMessages === undefined
+        ? { tag: "NoNativeScheduledMessages" }
+        : { tag: "NativeScheduledMessages", port: frame.nativeScheduledMessages.port, secret: String(frame.nativeScheduledMessages.token) },
     }
   }
 

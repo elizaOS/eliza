@@ -108,6 +108,7 @@ export interface FrameOptions {
   readonly storageKey?: string;
   readonly nativeMessagesReviewKey?: string;
   readonly nativeMessagesReviewOwnerGeneration?: number;
+  readonly nativeScheduledMessages?: { readonly port: number; readonly token: string };
 }
 
 export interface LaunchFrame {
@@ -118,6 +119,7 @@ export interface LaunchFrame {
   readonly storageKey?: string;
   readonly nativeMessagesReviewKey?: string;
   readonly nativeMessagesReviewOwnerGeneration?: number;
+  readonly nativeScheduledMessages?: FrameOptions["nativeScheduledMessages"];
 }
 
 /** @throws {never} */
@@ -130,5 +132,6 @@ export function launchFrame(options: FrameOptions = {}): LaunchFrame {
     ...(options.storageKey === undefined ? {} : { storageKey: options.storageKey }),
     ...(options.nativeMessagesReviewKey === undefined ? {} : { nativeMessagesReviewKey: options.nativeMessagesReviewKey }),
     ...(options.nativeMessagesReviewOwnerGeneration === undefined ? {} : { nativeMessagesReviewOwnerGeneration: options.nativeMessagesReviewOwnerGeneration }),
+    ...(options.nativeScheduledMessages === undefined ? {} : { nativeScheduledMessages: options.nativeScheduledMessages }),
   };
 }

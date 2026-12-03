@@ -92,9 +92,16 @@ export const LaunchFrame = Schema.Struct({
   nativeWalletKey: Schema.optionalKey(NativeApprovalKey),
   nativeMessagesReviewKey: Schema.optionalKey(NativeApprovalKey),
   nativeMessagesReviewOwnerGeneration: Schema.optionalKey(PositiveInteger.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
+  nativeScheduledMessages: Schema.optionalKey(Schema.Struct({
+    port: PositiveInteger.check(Schema.isLessThanOrEqualTo(65535)), token: NativeApprovalKey,
+  })),
 }).check(Schema.makeFilter(({ nativeWalletKey, nativeMessagesReviewKey, nativeMessagesReviewOwnerGeneration }) =>
   (nativeMessagesReviewKey === undefined) === (nativeMessagesReviewOwnerGeneration === undefined)
-  && (nativeWalletKey === undefined || nativeMessagesReviewKey === undefined || Redacted.value(nativeWalletKey) !== Redacted.value(nativeMessagesReviewKey))))
+  && (nativeWalletKey === undefined || nativeMessagesReviewKey === undefined || Redacted.value(nativeWalletKey) !== Redacted.value(nativeMessagesReviewKey))),
+Schema.makeFilter(({ nativeScheduledMessages, nativeMessagesReviewKey, nativeWalletKey, token, storageKey, credential }) =>
+  nativeScheduledMessages === undefined || (nativeMessagesReviewKey !== undefined && storageKey !== undefined
+    && [nativeMessagesReviewKey, nativeWalletKey, token, storageKey, credential?.value]
+      .every((key) => key === undefined || Redacted.value(key) !== Redacted.value(nativeScheduledMessages.token)))))
 
 export type LaunchDocument = typeof LaunchDocument.Type
 export type LaunchFrame = typeof LaunchFrame.Type
