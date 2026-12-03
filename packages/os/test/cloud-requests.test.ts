@@ -104,6 +104,17 @@ describe("Reach my account's cloud services without holding my key", () => {
     });
   });
 
+  it("reuses pooled HTTP keep-alive connections across sequential device-key requests", async () => {
+    const main = "ai.eliza.plugins.signin.DeviceKeyJourney";
+    const seen = JSON.parse(execFileSync(javaTool("java"), ["-cp", await orgJsonAdapterClasspath(main), main, "keepalive"], { encoding: "utf8", timeout: 120_000 })) as unknown;
+    expect(seen).toEqual({
+      first: "200",
+      second: "200",
+      reusedSocket: true,
+      afterError: "200",
+    });
+  });
+
   it("sends only to an https origin, or http on loopback, with no path, user, query or fragment", () => {
     expect(origins.accepted).toEqual({
       "https://api.cloud.test": true,

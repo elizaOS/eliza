@@ -94,6 +94,8 @@ export function agentPlace(found: Place): AgentPlaceRef {
 
 const unreachable = () => new MapsFailure({ code: "offline", message: "Cloud Maps is unreachable. Check the connection." })
 const unusable = () => new MapsFailure({ code: "invalid-response", message: unusableMapsAnswer })
+const offerCacheTtlMs = 5 * 60_000
+const offerCache = new WeakMap<MapsCloudLink, { readonly offer: MapsOffer; readonly expiresAt: number }>()
 
 export function mapsService(link: MapsCloudLink) {
   effect function call<A>(request: Omit<CloudLinkRequest, "signal" | "idempotencyKey">, schema: Schema.Codec<A>, metered: boolean): A!MapsFailure {
@@ -115,10 +117,19 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function offer(): (MapsOffer | undefined)!MapsFailure {
-    const answer = try call({ method: "GET", path: "/api/v1/maps/capabilities" }, Capabilities, false)
-    if (!answer.available) return undefined
+    const now = try Clock.currentTimeMillis
+    const cached = offerCache.get(link)
+    if (cached !== undefined && now < cached.expiresAt) return cached.offer
+    const answer = call({ method: "GET", path: "/api/v1/maps/capabilities" }, Capabilities, false) catch effect (failure) => {
+      offerCache.delete(link)
+      throw failure
+    }
+    if (!answer.available) {
+      offerCache.delete(link)
+      return undefined
+    }
     const { modes, alternatives, traffic, reverseGeocode, distanceRank, transit, offline } = answer.capabilities
-    return {
+    const offered: MapsOffer = {
       providerId: answer.providerId, attribution: answer.attribution, modes, alternatives,
       ...(answer.revision === undefined ? {} : { revision: answer.revision }),
       regions: (answer.regions ?? []).map((region) => region.name),
@@ -129,6 +140,8 @@ export function mapsService(link: MapsCloudLink) {
       ...(offline === undefined ? {} : { offline: offline.map || offline.search || offline.routing }),
       recipients: answer.disclosure?.recipients ?? [],
     }
+    offerCache.set(link, { offer: offered, expiresAt: (try Clock.currentTimeMillis) + offerCacheTtlMs })
+    return offered
   }
 
   effect function search(query: string, near?: Coordinate, limit?: number, rank?: "distance"): PlaceResults!MapsFailure {

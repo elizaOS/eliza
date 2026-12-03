@@ -4,6 +4,7 @@ import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLi
 import { inferenceFundingEnd, accountServiceLane, laneOf, mapsFundingLane, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+import { unavailableRefusal } from "../../gen/cloud__shared__rateLimit.effect.vibe"
 import { creditAvailable, readFunds } from "../billing/funds.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { isPaid, planRpm, type RateClass } from "../billing/plans.vibe"
@@ -140,6 +141,22 @@ local function limited(key, cap)
 end
 `
 const countOne = countWindow + 'return limited(KEYS[1], tonumber(ARGV[2])) and -1 or 0'
+const countMany = `
+local retryAt = 0
+for i = 1, #KEYS do
+  local cap = tonumber(ARGV[(i - 1) * 3 + 1])
+  local endAt = tonumber(ARGV[(i - 1) * 3 + 3])
+  if not cap or cap < 1 or not endAt then return -2 end
+  local held = tonumber(redis.call("GET", KEYS[i]) or "0")
+  if held >= cap and endAt > retryAt then retryAt = endAt end
+end
+if retryAt > 0 then return retryAt end
+for i = 1, #KEYS do
+  local ttl = tonumber(ARGV[(i - 1) * 3 + 2])
+  if redis.call("INCR", KEYS[i]) == 1 then redis.call("PEXPIRE", KEYS[i], math.max(1, ttl)) end
+end
+return 0
+`
 const readGrantAndCountRates = countWindow + `
 if limited(KEYS[2], tonumber(ARGV[2])) or limited(KEYS[3], tonumber(ARGV[3])) then return -1 end
 local raw = redis.call("GET", KEYS[1])
@@ -257,6 +274,40 @@ type InferenceCounter =
 
 const ratePrefix = (cache: InferenceCache, end: number) => cache.prefix + ":rate:" + end + ":"
 const limitedUntil = (end: number): Refusal => ({ code: "RateLimited", reason: "CloudGateRateLimited", wait: { tag: "RetryAt", retryAtMs: end } })
+
+type CachedRateCounter =
+  | { readonly kind: "plan"; readonly organizationId: string; readonly rateClass: RateClass; readonly limit: number }
+  | { readonly kind: "maps"; readonly name: string; readonly subject: string; readonly limit: number; readonly windowMs: number }
+
+export async function countRateLimits(cache: InferenceCache, now: number, counters: ReadonlyArray<CachedRateCounter>): Promise<Refusal | undefined> {
+  const byKey = new Map<string, { readonly limit: number; readonly end: number }>()
+  for (const counter of counters) {
+    const windowMs = counter.kind === "plan" ? minute : counter.windowMs
+    if (!Number.isSafeInteger(counter.limit) || counter.limit < 1 || !Number.isSafeInteger(windowMs) || windowMs < 1) return unavailableRefusal(now)
+    const end = windowEndOf(now, windowMs)
+    const key = ratePrefix(cache, end) + (counter.kind === "plan"
+      ? "plan:" + counter.rateClass + ":" + counter.organizationId
+      : "maps:" + encodeURIComponent(counter.name) + ":" + encodeURIComponent(counter.subject))
+    const prior = byKey.get(key)
+    if (prior !== undefined && (prior.limit !== counter.limit || prior.end !== end)) return unavailableRefusal(now)
+    byKey.set(key, { limit: counter.limit, end })
+  }
+  if (byKey.size === 0) return undefined
+  const keys: string[] = []
+  const args: number[] = []
+  for (const [key, entry] of byKey) {
+    keys.push(key)
+    args.push(entry.limit, Math.max(1, entry.end - now), entry.end)
+  }
+  try {
+    const verdict = await cache.command(["EVAL", countMany, keys.length, ...keys, ...args])
+    if (verdict === 0) return undefined
+    if (typeof verdict === "number" && Number.isSafeInteger(verdict) && verdict > 0) return limitedUntil(verdict)
+    return unavailableRefusal(now)
+  } catch {
+    return unavailableRefusal(now)
+  }
+}
 
 export async function countInferenceRate(cache: InferenceCache, now: number, counter: InferenceCounter): Promise<Refusal | undefined> {
   const end = windowEndOf(now, minute)
