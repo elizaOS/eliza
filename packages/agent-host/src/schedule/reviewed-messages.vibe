@@ -188,7 +188,7 @@ export function nativeMessagesReviewRoute(
   verify: NativeMessagesReviews["commit"], serving: () => boolean,
 ): LocalRoute {
   return {
-    method: "POST", path: "/api/host/scheduled-messages-review",
+    method: "POST", path: "/api/host/scheduled-messages-review", maxBodyBytes: 4096,
     async handler(input) {
       const claim = Option.getOrUndefined(decodeNativeReview(input.body))
       if (claim === undefined) return { status: 400, body: { error: "invalid_native_review" } }
