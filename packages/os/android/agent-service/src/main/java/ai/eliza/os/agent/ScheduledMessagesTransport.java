@@ -167,7 +167,7 @@ public final class ScheduledMessagesTransport implements AutoCloseable {
         }
         var answer = new CompletableFuture<Result>();
         canceled.thenRun(() -> answer.complete(Unavailable.INSTANCE));
-        reader.read(window, this::current, canceled.thenRun(() -> {})).whenComplete((result, failure) -> {
+        reader.read(window, this::current, canceled.thenRunAsync(() -> {})).whenComplete((result, failure) -> {
           answer.complete(failure == null ? result : Unavailable.INSTANCE);
         });
         Result admitted = answer.get(Math.max(0, remainingMs()), TimeUnit.MILLISECONDS);
@@ -200,6 +200,7 @@ public final class ScheduledMessagesTransport implements AutoCloseable {
     }
 
     private boolean current() {
+      boolean accepted;
       synchronized (checkLock) {
         if (authorityLost || !live()) return false;
         var request = new Challenge(++checkNumber, new CompletableFuture<>());
@@ -217,9 +218,10 @@ public final class ScheduledMessagesTransport implements AutoCloseable {
         } finally {
           pending.compareAndSet(request, null);
         }
-        if (authorityLost) canceled.complete(null);
-        return !authorityLost;
+        accepted = !authorityLost;
       }
+      if (!accepted) canceled.complete(null);
+      return accepted;
     }
 
     private void send(String body) throws IOException {
