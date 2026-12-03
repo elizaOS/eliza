@@ -261,7 +261,11 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
       const activity = after.activity
       if (activity.tag === "Idle") return { kind: "missed" } satisfies Begun
       const controller = new AbortController()
-      const fiber = fork.detached perform(id, activity.room, row.details, startedAt, controller)
+      const { displayName, instructions, timezone } = row.details
+      const prompt: FiredPrompt = moved.before.schedule === "CronSchedule"
+        ? { displayName, instructions, calendar: { timezone, cutoff: activity.source === "Scheduled" ? moved.before.nextAt : startedAt } }
+        : { displayName, instructions }
+      const fiber = fork.detached perform(id, activity.room, prompt, startedAt, controller)
       const run: Run = { controller, fiber }
       running.set(id, run)
       return { kind: "started", run } satisfies Begun

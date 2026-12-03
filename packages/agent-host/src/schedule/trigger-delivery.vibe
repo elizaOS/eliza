@@ -1,5 +1,6 @@
 // spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing"
 module node {
+  import { firstOfLocalDay, knownZone } from "@elizaos/agent"
   import { MESSAGE_SOURCE_TRIGGER_PROMPT, MISSED_SCHEDULED_OCCURRENCE_TEXT, type AgentRuntime, type Memory, type MessageProcessingResult } from "@elizaos/core"
   import { announcedReplies, type RunOutcome } from "../../gen/agent__schedule__triggers.ts"
   import { conversationStore, type ConversationOwner, type ConversationRecord } from "../conversation/conversations.vibe"
@@ -23,6 +24,7 @@ module node {
   export interface FiredPrompt {
     readonly displayName: string
     readonly instructions: string
+    readonly calendar?: { readonly timezone: string; readonly cutoff: number }
   }
 
   export interface TriggerDelivery {
@@ -68,6 +70,15 @@ module node {
     }
   }
 
+  function describePrompt({ calendar, displayName, instructions }: FiredPrompt): string {
+    const command = `Scheduled trigger "${displayName}" fired. Do this now: ${instructions.trim()}`
+    if (calendar === undefined || !knownZone(calendar.timezone)) return command
+    const through = new Date(calendar.cutoff)
+    const day = through.toLocaleDateString("en-CA", { timeZone: calendar.timezone })
+    const start = new Date(firstOfLocalDay(Date.parse(day), calendar.timezone))
+    return `${command}\nThe schedule's local date is ${day} in ${calendar.timezone}. For today up to this occurrence, use [${start.toISOString()}, ${through.toISOString()}) as the time window.`
+  }
+
   export function triggerDelivery(runtime: AgentRuntime, owner: ConversationOwner, news: ConversationNews): TriggerDelivery {
     const store = conversationStore(runtime, owner)
     const ready = (conversationId: string): ResolvedRoom =>
@@ -92,7 +103,7 @@ module node {
         const conversation = await store.find(conversationId)
         if (conversation === undefined) return { kind: "RoomGone" }
         try {
-          const told = `Scheduled trigger "${prompt.displayName}" fired. Do this now: ${prompt.instructions.trim()}`
+          const told = describePrompt(prompt)
           const result = await processTurn(runtime, owner, conversation, told, signal, { metadata: { type: "custom", triggerId }, input: { source: MESSAGE_SOURCE_TRIGGER_PROMPT } })
           await announce(conversation, result.responseMessages).catch((cause: unknown) => runtime.reportError("triggers.announce", cause, { triggerId, conversationId }))
           return turnOf(result)
