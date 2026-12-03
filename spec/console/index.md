@@ -66,12 +66,13 @@ pure def sometimesASwapIsLogged(c: Console): bool = c.log.some(r => match r { | 
 A save the host reaches, or a plugin the agent cannot swap because it owns
 the database adapter, restarts the agent; so does a crash. The console
 spawns the agent again, after a pause that doubles with each exit in a row,
-and stops after five exits in a row without the agent coming up. A later
-save restarts it again.
+and stops after five exits in a row without the agent coming up: an agent
+that is not down has fewer than five exits in a row behind it. A later save
+restarts it again. The pause never shrinks as exits add up.
 
 ```quint
 pure val restartLimit = 5
-pure def respawnDelay(failures: int): int = List(0, 250, 500, 1000, 2000, 4000).nthOr(failures, 4000)
+pure def respawnDelay(failures: int): int = if (failures <= 0) 0 else List(0, 250, 500, 1000, 2000, 4000).nthOr(failures, 4000)
 pure def canRestartAgent(c: Console, cause: RestartCause): bool = not(isRestarting(c.link))
 pure def restartAgent(c: Console, cause: RestartCause): Console =
   { ...c, link: Restarting({ cause: cause }), failures: if (isDown(c.link)) 0 else c.failures, log: logged(c.log, AgentRestarting({ cause: cause })) }
@@ -85,6 +86,7 @@ pure def leadsToServingOrDown(c: Console, later: Console): bool = isRestarting(c
 pure def alwaysFailuresStayWithinTheLimit(c: Console): bool = c.failures >= 0 and c.failures <= restartLimit
 pure def alwaysServingHasNoFailures(c: Console): bool = isServing(c.link) implies c.failures == 0
 pure def alwaysDownOnlyAfterTheLimit(c: Console): bool = isDown(c.link) implies c.failures == restartLimit
+pure def alwaysBelowTheLimitUntilDown(c: Console): bool = not(isDown(c.link)) implies c.failures < restartLimit
 pure val failuresValues = Set(0, 1, 4, 5, 9)
 pure def lawThePauseNeverShrinks(failures: int): bool = respawnDelay(failures + 1) >= respawnDelay(failures)
 pure def sometimesDown(c: Console): bool = isDown(c.link)
