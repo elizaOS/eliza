@@ -58,6 +58,7 @@ export interface FakeSlack {
   readonly origin: string;
   readonly owner: string;
   readonly calls: string[];
+  readonly searchQueries: string[];
   consent(challenge: string, redirectUri: string): string;
   addUser(user: FakeUser): void;
   addStranger(user: FakeUser): void;
@@ -129,7 +130,7 @@ async function fieldsOf(request: IncomingMessage): Promise<Record<string, string
   return Object.fromEntries(new URLSearchParams(body));
 }
 
-export async function startFakeSlack(): Promise<FakeSlack> {
+export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const state = channels();
   const slackUsers = initialUsers();
   const strangers: FakeUser[] = [];
@@ -145,6 +146,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const refusedIn = new Map<string, string>();
   let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
+  const searchQueries: string[] = [];
   let mailboxRefusing = false;
   let minted = 0;
   let clock = Math.floor(Date.now() / 1000) + 60;
@@ -289,7 +291,9 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           return answer({});
         }
         case "search.messages": {
-          const words = (fields.query ?? "").toLowerCase();
+          const query = fields.query ?? "";
+          searchQueries.push(query);
+          const words = query.replace(/\b(?:after|before|on|during):\d{4}-\d{2}-\d{2}(?=\s|$)/gi, "").trim().toLowerCase();
           const matches = state.filter((candidate) => candidate.members.includes(user)).flatMap((candidate) => candidate.messages
             .filter((message) => message.text.toLowerCase().includes(words))
             .map((message) => ({
@@ -297,7 +301,13 @@ export async function startFakeSlack(): Promise<FakeSlack> {
               username: message.username ?? slackUsers.find((person) => person.id === message.user)?.name ?? message.user ?? "",
               text: message.text, channel: { id: candidate.id, name: candidate.name }, permalink: `https://acme.slack.com/archives/${candidate.id}/p${message.ts.replace(".", "")}`,
             })));
-          return answer({ query: fields.query, messages: { total: matches.length, pagination: { total_count: matches.length, page: 1, per_page: 20, page_count: 1 }, matches } });
+          const count = Math.min(searchPageLimit, Number(fields.count) || 20);
+          const page = Number(fields.page) || 1;
+          const start = (page - 1) * count;
+          return answer({ query: fields.query, messages: {
+            total: matches.length, pagination: { total_count: matches.length, page, per_page: count, page_count: Math.ceil(matches.length / count) },
+            matches: matches.slice(start, start + count),
+          } });
         }
         case "users.list": return answer({ members: slackUsers, response_metadata: { next_cursor: "" } });
         case "users.info": {
@@ -314,7 +324,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const port = typeof address === "object" && address !== null ? address.port : 0;
   const origin = `http://127.0.0.1:${port}`;
   return {
-    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls,
+    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, searchQueries,
     consent: (challenge, redirectUri) => {
       minted += 1;
       const code = `code-${minted}`;

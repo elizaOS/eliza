@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { activityLabel, type CloudLinkService } from "@elizaos/agent-host"
 import { ContextRegistry, type IAgentRuntime, type Memory } from "@elizaos/core"
+import { TestClock } from "effect/testing"
 import {
   InboxDrafts, InboxScreen, InboxSenders, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
@@ -47,7 +48,8 @@ const story = {
 const readOnly = ["google.basic_identity", "google.gmail.triage"]
 const modify = [...readOnly, "google.gmail.send", "google.gmail.drafts", "google.gmail.mailbox"]
 
-type Card = { readonly id: string; readonly threadId: string; readonly subject: string; readonly from: string; readonly snippet: string; readonly unread: boolean; readonly hasAttachments?: boolean }
+type Card = { readonly id: string; readonly threadId: string; readonly subject: string; readonly from: string; readonly snippet: string; readonly unread: boolean;
+  readonly hasAttachments?: boolean; readonly receivedAt?: string; readonly labels?: readonly string[] }
 type Operation = { kind: string; digest: string; state: string; proposal: Readonly<Record<string, unknown>>; review: Readonly<Record<string, unknown>>; result: Readonly<Record<string, unknown>> | null }
 
 const card = (id: string, subject = `Subject ${id}`): Card => ({ id, threadId: `t-${id}`, subject, from: "Bo <bo@example.com>", snippet: `About ${id}`, unread: true })
@@ -56,7 +58,7 @@ function wireCard(message: Card) {
   return {
     id: message.id, threadId: message.threadId, subject: message.subject, from: message.from, to: ["ana@example.com"], cc: [], snippet: message.snippet,
     ...(message.hasAttachments === undefined ? {} : { hasAttachments: message.hasAttachments }),
-    receivedAt: "2026-11-20T10:00:00.000Z", labels: message.unread ? ["INBOX", "UNREAD"] : ["INBOX"], isUnread: message.unread,
+    receivedAt: message.receivedAt ?? "2026-11-20T10:00:00.000Z", labels: message.labels ?? (message.unread ? ["INBOX", "UNREAD"] : ["INBOX"]), isUnread: message.unread,
     isImportant: false, likelyReplyNeeded: false, triageScore: 0, triageReason: "recent inbox message", metadata: { historyId: "41" },
   }
 }
@@ -623,7 +625,7 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.deepEqual(inboxPlugin.actions?.map((action) => activityLabel(runtime, action)), ["Using Inbox", "Using Inbox"])
 })
 
-it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.brokerRefusals})`, effect () => {
+it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads one bounded Gmail page for sent and received mail and reports omissions")`, effect () => {
   const cloud = fakeCloud()
   const bearer = "t".repeat(64)
   const endpoint = "http://127.0.0.1:40123/__owner-gmail"
@@ -661,6 +663,42 @@ it.effect(`Read managed mail through the device's broker when the host names one
   const search = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=in%3Ainbox&maxResults=10"
   assert.deepEqual(fake.sent.map((sent) => [sent.method, sent.url, sent.authorization]),
     [accounts, search, accounts].map((target) => ["GET", `${endpoint}${target}`, `Bearer ${bearer}`]))
+  fake.sent.splice(0)
+  const legacy = try managedInboxRead(client, { limit: 1, query: "in:sent" })
+  assert.deepEqual(legacy.kind === "mail" && legacy.messages.map(({ id }) => id), ["m1"])
+  assert.deepEqual(fake.sent.splice(0).map(({ url }) => url),
+    [accounts, search.replace("in%3Ainbox", "in%3Asent"), accounts].map((target) => `${endpoint}${target}`))
+
+  const range = { startAt: "2026-11-20T05:00:00.500Z", endAt: "2026-11-21T03:00:00.250Z", limit: 5 }
+  try TestClock.setTime(Date.parse(range.endAt))
+  assert.deepEqual(try managedInboxRead(client, { startAt: range.startAt, limit: 5 }), { kind: "refused", reason: "day-window" })
+  assert.deepEqual(try managedInboxRead(client, { ...range, query: "in:inbox" }), { kind: "refused", reason: "day-window" })
+  assert.deepEqual(fake.sent, [])
+
+  const outgoing = { ...card("sent"), receivedAt: "2026-11-21T03:00:00.249Z", labels: ["SENT"], from: "Ana <ana@example.com>" }
+  const incoming = { ...card("archived"), receivedAt: range.startAt, labels: [] }
+  const day: readonly Card[] = [
+    { ...card("at-end"), receivedAt: range.endAt }, outgoing, { ...card("draft"), labels: ["DRAFT"] },
+    incoming, { ...card("before-start"), receivedAt: "2026-11-20T05:00:00.499Z" },
+  ]
+  cloud.state.pages.set("", { messages: day, next: null, history: "41" })
+  const family = try managedInboxRead(client, range)
+  assert.strictEqual(family.kind, "recap")
+  assert.deepEqual(family.kind === "recap" && [family.complete, family.messages.map(({ id, direction, snippet }) => [id, direction, snippet])],
+    [true, [["sent", "sent", "About sent"], ["archived", "received", "About archived"]]])
+  const daySearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=after%3A1795150799+before%3A1795230001+-in%3Adrafts&maxResults=10"
+  assert.deepEqual(fake.sent.splice(0).map(({ method, url, authorization }) => [method, url, authorization]),
+    [accounts, daySearch, accounts].map((target) => ["GET", `${endpoint}${target}`, `Bearer ${bearer}`]))
+
+  cloud.state.pages.set("", { messages: day, next: "more-today", history: "41" })
+  const partial = try managedInboxRead(client, range)
+  assert.deepEqual(partial.kind === "recap" && [partial.complete, partial.messages.map(({ id }) => id)], [false, ["sent", "archived"]])
+  assert.deepEqual(fake.sent.splice(0).map(({ url }) => url), [accounts, daySearch, accounts].map((target) => `${endpoint}${target}`))
+
+  cloud.state.pages.set("", { messages: [{ ...outgoing, snippet: "long snippet ".repeat(50) }, incoming], next: null, history: "41" })
+  const shortened = try managedInboxRead(client, range)
+  assert.deepEqual(shortened.kind === "recap" && [shortened.complete, shortened.messages.map(({ id, snippet }) => [id, snippet.length])],
+    [false, [["sent", 500], ["archived", "About archived".length]]])
   const asked = fake.sent.length
   const change = brokerTransport(endpoint, bearer, fake.layer).request("/api/v1/eliza/google/disconnect", { body: { connectionId: "grant-a" } }) catch (error) => error
   assert.deepEqual(change, new MailProtocolFailed({ code: "http", status: 403, reason: "changes_off" }))

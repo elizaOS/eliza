@@ -1,7 +1,8 @@
 // spec/inbox/managedRead.md, "Only a bounded read is dispatched; any other request fails without a call"; spec/inbox/managedRead.md, "A read returns mail only for the current owner while permission holds"; spec/inbox/grants.md, "An approved change is prepared only under the capability it needs, and otherwise offers the upgrade"; spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"
+// spec/inbox/managedRead.md, "A day recap reads one bounded Gmail page for sent and received mail and reports omissions"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type IAgentRuntime, type Memory } from "@elizaos/core"
-import { enabled, initial, machineOver, type Event, type ManagedInboxRead, type ManagedReadKind } from "../../gen/inbox__managedRead.effect.vibe"
-import { type ManagedGmailClient, classifyGmailFailure, type GmailFailureKind, type MailFailure, type GmailMessage } from "@elizaos/plugin-inbox-client"
+import { enabled, inRecapWindow, initial, machineOver, recapEvidenceLimit, recapPageComplete, recapSnippetLimit, recapSubjectLimit, recapWindowAdmitted, type Event, type ManagedInboxRead, type ManagedReadKind } from "../../gen/inbox__managedRead.effect.vibe"
+import { type ManagedGmailClient, classifyGmailFailure, type GmailFailureKind, type GmailSearchPage, type MailFailure, type GmailMessage } from "@elizaos/plugin-inbox-client"
 import { agentGmailClient, observeManagedReadGrant } from "./cloud.vibe"
 
 export const inboxReadActionName = "INBOX_READ"
@@ -16,21 +17,40 @@ export interface ManagedReadRequest {
   readonly limit?: number
   readonly account?: string
   readonly missedOnly?: boolean
+  readonly startAt?: string
+  readonly endAt?: string
+}
+
+interface RecapWindow {
+  readonly first: number
+  readonly until: number
+}
+
+interface RecapLetter {
+  readonly id: string
+  readonly from: string
+  readonly to?: readonly string[]
+  readonly subject: string
+  readonly snippet: string
+  readonly receivedAt: string
+  readonly direction: "sent" | "received"
 }
 
 export type ManagedReadAnswer =
   | { readonly kind: "mail"; readonly messages: readonly GmailMessage[] }
-  | { readonly kind: "refused"; readonly reason: "missing-limit" | "account-override" | "missed-only" | "not-connected" | "several-accounts" | "owner-changed" }
+  | { readonly kind: "recap"; readonly messages: readonly RecapLetter[]; readonly complete: boolean }
+  | { readonly kind: "refused"; readonly reason: "missing-limit" | "account-override" | "missed-only" | "day-window" | "not-connected" | "several-accounts" | "owner-changed" }
   | { readonly kind: "failed"; readonly failure: GmailFailureKind }
 
-function kindOf(request: ManagedReadRequest): ManagedReadKind {
+function kindOf(request: ManagedReadRequest, window: RecapWindow | undefined, now: number): ManagedReadKind {
   if (request.account !== undefined && request.account !== "") return "AccountOverrideRead"
   if (request.missedOnly === true) return "MissedOnlyRead"
   if (request.limit === undefined || !Number.isSafeInteger(request.limit) || request.limit < 1 || request.limit > 50) return "MissingLimitRead"
+  if (window !== undefined && !recapWindowAdmitted(window.first, window.until, now, (request.query?.trim() ?? "") !== "")) return "InvalidDayRead"
   return "BoundedRead"
 }
 
-const refusalOf = { MissingLimitRead: "missing-limit", AccountOverrideRead: "account-override", MissedOnlyRead: "missed-only" } as const
+const refusalOf = { MissingLimitRead: "missing-limit", AccountOverrideRead: "account-override", MissedOnlyRead: "missed-only", InvalidDayRead: "day-window" } as const
 const refusalOfGrant = {
   NoReadableGrant: "not-connected",
   SeveralReadableGrants: "several-accounts",
@@ -54,11 +74,59 @@ export effect function managedReadSession(): ManagedReadSession!! {
   }
 }
 
+const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/
+
+function utcTime(value: string | undefined): number {
+  if (value === undefined || !utc.test(value)) return -1
+  const time = Date.parse(value)
+  if (!Number.isFinite(time)) return -1
+  const printed = new Date(time).toISOString()
+  return value === printed || value === printed.replace(".000Z", "Z") ? time : -1
+}
+
+function recapQuery({ first, until }: RecapWindow): string {
+  return `after:${Math.floor(first / 1000) - 1} before:${Math.ceil(until / 1000)} -in:drafts`
+}
+
+function recapAnswer(page: GmailSearchPage, window: RecapWindow, limit: number): ManagedReadAnswer {
+  const sent = new Set(page.sentIds)
+  const drafts = new Set(page.draftIds)
+  const messages: RecapLetter[] = []
+  let omitted = false
+  let chars = 2
+  for (const message of page.messages) {
+    if (drafts.has(message.id)) continue
+    const at = Date.parse(message.receivedAt)
+    if (!Number.isFinite(at)) {
+      omitted = true
+      continue
+    }
+    if (!inRecapWindow(at, window.first, window.until)) continue
+    const subject = message.subject.slice(0, recapSubjectLimit)
+    const snippet = message.snippet.slice(0, recapSnippetLimit)
+    omitted ||= subject.length !== message.subject.length || snippet.length !== message.snippet.length
+    const outgoing = sent.has(message.id)
+    const letter: RecapLetter = {
+      id: message.id, from: message.from, direction: outgoing ? "sent" : "received", ...(outgoing ? { to: message.to } : {}),
+      subject, snippet, receivedAt: message.receivedAt,
+    }
+    chars += JSON.stringify(letter).length + 1
+    if (chars > recapEvidenceLimit || messages.length === limit) {
+      omitted = true
+      break
+    }
+    messages.push(letter)
+  }
+  return { kind: "recap", messages, complete: recapPageComplete(page.nextPageToken !== null, omitted) }
+}
+
 export effect function managedInboxRead(client: ManagedGmailClient, request: ManagedReadRequest): ManagedReadAnswer!! {
   const read = try managedReadSession()
   const failed = (error: MailFailure): ManagedReadAnswer => ({ kind: "failed", failure: classifyGmailFailure(error, "read", true) })
 
-  const kind = kindOf(request)
+  const window = request.startAt === undefined && request.endAt === undefined ? undefined
+    : { first: utcTime(request.startAt), until: utcTime(request.endAt) }
+  const kind = kindOf(request, window, window === undefined ? 0 : try Clock.currentTimeMillis)
   if (kind !== "BoundedRead") {
     try read.step({ type: "beginRead", kind, grant: { tag: "NoReadableGrant" } })
     return { kind: "refused", reason: refusalOf[kind] }
@@ -68,7 +136,7 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
   const admission = try read.step({ type: "beginRead", kind, grant: before.grant })
   if (admission?.phase !== "ReadPending") return { kind: "refused", reason: refusalOfGrant[before.grant.tag] }
 
-  const search = request.query !== undefined && request.query.trim() !== "" ? request.query.trim() : "in:inbox"
+  const search = window === undefined ? request.query?.trim() || "in:inbox" : recapQuery(window)
   const size = (request.limit ?? 25) <= 10 ? 10 : (request.limit ?? 25) <= 25 ? 25 : 50
   const page = client.gmailSearch(admission.pendingGrant, search, size) catch (error) => error
   if ("_tag" in page) {
@@ -83,6 +151,7 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
   const grant = after.grant
   const done = try read.step({ type: "receiveMail", grant })
   if (done?.phase !== "ReadDone") return { kind: "refused", reason: refusalOfGrant[grant.tag] }
+  if (window !== undefined) return recapAnswer(page, window, request.limit ?? page.messages.length)
   return { kind: "mail", messages: page.messages.slice(0, request.limit ?? page.messages.length) }
 }
 
@@ -94,6 +163,8 @@ function parameters(options: unknown): ManagedReadRequest {
     ...(typeof given.limit === "number" ? { limit: given.limit } : typeof given.limit === "string" && /^\d+$/.test(given.limit) ? { limit: Number(given.limit) } : {}),
     ...(typeof given.account === "string" ? { account: given.account } : {}),
     ...(given.missedOnly === true ? { missedOnly: true } : {}),
+    ...(Object.hasOwn(given, "startAt") ? { startAt: typeof given.startAt === "string" ? given.startAt : "" } : {}),
+    ...(Object.hasOwn(given, "endAt") ? { endAt: typeof given.endAt === "string" ? given.endAt : "" } : {}),
   }
 }
 
@@ -101,6 +172,7 @@ const refusalText = {
   "missing-limit": "Call again with limit from 1 to 50; use 25 when the owner named no number, and never ask the owner for one.",
   "account-override": "Inbox reads use the Gmail account connected on this phone; another account cannot be named here.",
   "missed-only": "Missed-mail reads are not available. Search the Inbox instead.",
+  "day-window": "Use both UTC timestamps for a Gmail recap ending by now and spanning up to 26 hours. Leave the separate Gmail query empty.",
   "not-connected": "Gmail is not connected with read access. Connect Gmail in Inbox, then ask again.",
   "several-accounts": "More than one Gmail account has read access. Manage your Gmail connections in Inbox, then ask again.",
   "owner-changed": "The Gmail account changed while reading, so no mail is shown. Ask again to read the current account.",
@@ -122,7 +194,7 @@ function line(message: GmailMessage): string {
 
 const toldOwner = (text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> => ({ userFacingText: text, verifiedUserFacing: true })
 const refusalUnread: Readonly<Record<keyof typeof refusalText, boolean>> = {
-  "missing-limit": false, "account-override": false, "missed-only": false, "not-connected": true, "several-accounts": true, "owner-changed": true,
+  "missing-limit": false, "account-override": false, "missed-only": false, "day-window": false, "not-connected": true, "several-accounts": true, "owner-changed": true,
 }
 
 function resultOf(answer: ManagedReadAnswer): ActionResult {
@@ -132,6 +204,13 @@ function resultOf(answer: ManagedReadAnswer): ActionResult {
       return { success: false, text, ...(refusalUnread[answer.reason] ? toldOwner(text) : {}), data: { refusal: answer.reason } }
     }
     case "failed": return { success: false, text: failureText[answer.failure], ...(answer.failure === "rejected" ? {} : toldOwner(failureText[answer.failure])), data: { failure: answer.failure } }
+    case "recap": return {
+      success: true,
+      text: answer.complete
+        ? answer.messages.length === 0 ? "No Gmail messages match the time window." : "Gmail recap covers the matching headers and snippets."
+        : "Partial Gmail recap of headers and snippets. Some messages or parts of snippets were omitted.",
+      data: { scope: "headers-and-snippets", complete: answer.complete, messages: answer.messages },
+    }
     case "mail": return {
       success: true,
       text: answer.messages.length === 0 ? "No messages match." : answer.messages.map(line).join("\n"),
@@ -153,11 +232,13 @@ async function handle(runtime: IAgentRuntime, _message: Memory, options: unknown
 
 export const inboxReadAction: Action = {
   name: inboxReadActionName,
-  description: "Fresh bounded read/search of owner's connected Gmail (sender, subject, time, unread); connected account only. Read-only. Answers who emailed, what arrived today, what is unread or important; report only what it returns, and say bodies were not read.",
+  description: "Fresh bounded read/search of owner's connected Gmail (sender, subject, time, unread); connected account only. Read-only. Answers who emailed, what arrived today, what is unread or important; report only what it returns, and say bodies were not read. For a daily recap of sent and received mail, give both UTC time cutoffs and omit query. The recap covers headers and snippets. Report partial coverage when returned.",
   similes: ["READ_EMAIL", "CHECK_EMAIL", "SEARCH_EMAIL", "LIST_INBOX"],
   parameters: [
     { name: "limit", required: true, schema: { type: "number" }, description: "Max messages (1-50); 25 when owner names no number." },
     { name: "query", required: false, schema: { type: "string" }, description: "Gmail search (e.g. in:inbox newer_than:1d for today, is:unread, is:important is:unread for mail that may need a reply, in:sent, from:a@b.com); default in:inbox." },
+    { name: "startAt", required: false, schema: { type: "string" }, description: "Gmail recap start inclusive, an exact UTC ISO timestamp, used together with endAt and without query." },
+    { name: "endAt", required: false, schema: { type: "string" }, description: "Gmail recap end exclusive, an exact UTC ISO timestamp at or before now. The interval is at most 26 hours." },
   ],
   roleGate: { minRole: "OWNER" },
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,

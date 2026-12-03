@@ -53,6 +53,8 @@ module fake {
     readonly asked: Map<string, number>
     deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
     holdNextChatList(): { readonly started: Promise<void>; finish(): void }
+    holdNextHistory(chat: string): { readonly started: Promise<void>; finish(): void }
+    refuseNextHistory(chat: string): void
     holdNextPhoto(): { readonly started: Promise<void>; finish(): void }
     setPhoto(chat: string, revision: number, bytes: Uint8Array): void
     holdNextSendAnswer(): { readonly started: Promise<void>; finish(): void }
@@ -163,6 +165,8 @@ module fake {
     let pts = 10
     let loggedOut = 0
     let floodSeconds = 0
+    let refusedHistory: string | undefined
+    let heldHistory: { readonly chat: string; started(): void; readonly finished: Promise<void> } | undefined
     let loseAnswer: LostSend | undefined
     let offline = false
     let pending: { phone: string; hash: string; qr?: NetworkManager; scanned: boolean } | undefined
@@ -417,6 +421,16 @@ module fake {
         }
         case "messages.getHistory": {
           const key = keyOfInput(request.peer)
+          if (heldHistory?.chat === key) {
+            const held = heldHistory
+            heldHistory = undefined
+            held.started()
+            await held.finished
+          }
+          if (refusedHistory === key) {
+            refusedHistory = undefined
+            return rpcError(400, "PEER_ID_INVALID")
+          }
           if (chatOf(key) === undefined) return rpcError(400, "PEER_ID_INVALID")
           const page = history(key).filter((m) => request.offsetId === 0 || m.id < request.offsetId).slice(0, request.limit)
           return { _: "messages.messages", messages: page.map(raw), topics: [], ...everyone() }
@@ -542,6 +556,13 @@ module fake {
         const started = Promise.withResolvers<void>()
         const finished = Promise.withResolvers<void>()
         heldPhoto = { started: started.resolve, finished: finished.promise }
+        return { started: started.promise, finish: () => finished.resolve() }
+      },
+      refuseNextHistory(chat) { refusedHistory = chat },
+      holdNextHistory(chat) {
+        const started = Promise.withResolvers<void>()
+        const finished = Promise.withResolvers<void>()
+        heldHistory = { chat, started: started.resolve, finished: finished.promise }
         return { started: started.promise, finish: () => finished.resolve() }
       },
       setPhoto(chat, revision, bytes) { photos.set(chat, { revision, bytes }) },

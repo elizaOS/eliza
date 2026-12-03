@@ -492,8 +492,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     }
   }))
 
-  it.live("resolves group and self DM titles, mentions, bot and deactivated senders, chronological threads, idempotent reactions, and search polish", () => scoped(effect {
-    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+  it.live("resolves DM names, mentions, senders, threads and reactions, and reports Slack search coverage (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack(6)), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
     const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "50 millis" })(host.context)
     const routes = built.plugin.routes ?? []
@@ -599,6 +599,93 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         foundBob.matches.map((match) => [match.channelName, match.userName]),
         [["Bob Stone", "Bob Stone"]],
       )
+
+      const search = (query: string) => act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query, limit: 50 })
+      const coverage = (answer: Awaited<ReturnType<typeof search>>) => {
+        const { total, coverage, omittedMatches, incompleteBodies, matches } = answer?.data ?? {}
+        return [answer?.success, total, coverage, omittedMatches, incompleteBodies, Array.isArray(matches) ? matches.length : undefined]
+      }
+      const complete = await search("handover")
+      assert.deepEqual(coverage(complete), [true, 1, "complete", 0, 0, 1])
+      assert.include(complete?.text, "handover docs")
+
+      for (let index = 1; index <= 7; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000040${index}.000000`, user: "UBOB", text: `recap provider page ${index}` })
+      }
+      const providerPage = await search("recap provider page")
+      assert.deepEqual(coverage(providerPage), [true, 7, "partial", 1, 0, 6])
+      assert.include(providerPage?.text, "Slack reported 7 matches. Showing 6.")
+      assert.include(providerPage?.text, "recap provider page 6")
+      assert.notInclude(providerPage?.text, "recap provider page 7")
+      assert.equal(slack.searchQueries.at(-1), "recap provider page")
+
+      slack.postRaw("CGENERAL", { ts: "1700000410.000000", user: "UBOB", text: `recap clipping ${"\"🌙\n".repeat(1_100)}hidden ending` })
+      slack.postRaw("CGENERAL", { ts: "1700000411.000000", user: "UBOB", text: "recap clipping short follow-up" })
+      const clipped = await search("recap clipping")
+      assert.deepEqual(coverage(clipped), [true, 2, "partial", 0, 1, 2])
+      assert.include(clipped?.text, "Text was shortened")
+      assert.include(clipped?.text, "recap clipping short follow-up")
+      assert.notInclude(JSON.stringify(clipped), "hidden ending")
+      assert.isAtMost(JSON.stringify(clipped).length, 3_600)
+
+      for (let index = 1; index <= 3; index++) {
+        slack.postRaw("CGENERAL", { ts: `170000042${index}.000000`, user: "UBOB", text: `recap crowded ${index} ${"a".repeat(1_450)}` })
+      }
+      const crowded = await search("recap crowded")
+      assert.deepEqual(coverage(crowded), [true, 3, "partial", 2, 0, 1])
+      assert.include(crowded?.text, "Slack reported 3 matches. Showing 1.")
+      assert.notInclude(JSON.stringify(crowded), "recap crowded 2")
+      assert.isAtMost(JSON.stringify(crowded).length, 3_600)
+
+      const window = { startAt: "2026-11-01T04:00:00Z", endAt: "2026-11-02T05:00:00Z" }
+      const timedSearch = (query?: string) => act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query, limit: 50, ...window })
+      for (const [ts, label] of [
+        ["1793505599.999999", "before start"], ["1793505600.000000", "inclusive start"],
+        ["1793505601.000000", "inside"], ["1793595599.999999", "before cutoff"],
+        ["1793595600.000000", "exact cutoff"], ["1793595601.000000", "past cutoff"],
+      ]) {
+        slack.postRaw("CGENERAL", { ts, user: "UBOB", text: `recap bounds ${label}` })
+      }
+      const scoped = await timedSearch("recap bounds")
+      assert.equal(slack.searchQueries.at(-1), "recap bounds after:2026-10-30 before:2026-11-04")
+      assert.deepEqual(coverage(scoped), [true, 3, "complete", 0, 0, 3])
+      assert.deepEqual(scoped?.data?.scope, {
+        kind: "indexed-search-page", startAt: "2026-11-01T04:00:00.000Z", endAt: "2026-11-02T05:00:00.000Z",
+        reportedCandidates: 6, returnedCandidates: 6, outsideWindow: 3, invalidTimestamps: 0,
+      })
+      assert.include(scoped?.text, "inclusive start")
+      assert.include(scoped?.text, "before cutoff")
+      for (const excluded of ["before start", "exact cutoff", "past cutoff"]) {
+        assert.notInclude(JSON.stringify(scoped), excluded)
+      }
+      assert.include(scoped?.text, "indexed search evidence only")
+
+      const filtered = await timedSearch("recap bounds on:2026-11-01")
+      assert.equal(slack.searchQueries.at(-1), "recap bounds on:2026-11-01")
+      assert.deepEqual(coverage(filtered), coverage(scoped))
+      assert.equal((await timedSearch())?.success, true)
+      assert.equal(slack.searchQueries.at(-1), "after:2026-10-30 before:2026-11-04")
+
+      for (let index = 1; index <= 7; index++) {
+        const ts = index === 1 ? "1793505600.000000.broken" : index === 2 ? "1793595600.000000" : `179350560${index}.000000`
+        slack.postRaw("CGENERAL", { ts, user: "UBOB", text: `recap candidates ${index}` })
+      }
+      const truncated = await timedSearch("recap candidates")
+      assert.deepEqual(coverage(truncated), [true, 4, "partial", 0, 0, 4])
+      assert.deepEqual(truncated?.data?.scope, {
+        ...(scoped?.data?.scope as object), reportedCandidates: 7, returnedCandidates: 6, outsideWindow: 1, invalidTimestamps: 1,
+      })
+      assert.include(truncated?.text, "Showing 4 of 4 returned matches inside the UTC window")
+      assert.include(truncated?.text, "reported and returned candidate counts differ")
+      assert.include(truncated?.text, "lacked a usable timestamp")
+      for (const excluded of ["recap candidates 1", "recap candidates 2", "recap candidates 7"]) {
+        assert.notInclude(JSON.stringify(truncated), excluded)
+      }
+      assert.isAtMost(JSON.stringify(truncated).length, 3_600)
+
+      const priorQueries = slack.searchQueries.length
+      const invalidWindow = await act(actions, "SLACK_SEARCH_MESSAGES", host.runtime, { query: "recap bounds", limit: 50, ...window, startAt: "2026-10-30T04:00:00Z" })
+      assert.deepEqual([invalidWindow?.success, invalidWindow?.data?.refusal, slack.searchQueries.length], [false, "invalid-range", priorQueries])
 
       const threadRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", thread: "1700000200.000000", limit: 10 })
       const lines = (threadRead?.text ?? "").split("\n").slice(2)

@@ -212,8 +212,9 @@ pure def lawAnOutageRetryWaitsAtLeastOneSecondAndAtMostFive(outage: C::CloudErro
   outageRetryWait(outage, refusedAt, waited) == 0 or
     (outageRetryWait(outage, refusedAt, waited) >= outageWaitMinMs and outageRetryWait(outage, refusedAt, waited) <= outageWaitMaxMs)
 pure def lawAnOutageRetryWaitsUntilTheNamedTimeWithinTheBounds(outage: C::CloudError, refusedAt: int): bool =
-  (outageRetryAt(outage) >= refusedAt + outageWaitMinMs and outageRetryAt(outage) <= refusedAt + outageWaitMaxMs)
-    implies refusedAt + outageRetryWait(outage, refusedAt, false) == outageRetryAt(outage)
+  val named = outageRetryAt(outage)
+  (named >= 0 and named >= refusedAt + outageWaitMinMs and named <= refusedAt + outageWaitMaxMs)
+    implies refusedAt + outageRetryWait(outage, refusedAt, false) == named
 pure def lawACallWaitsForAnOutageOnce(outage: C::CloudError, refusedAt: int): bool = outageRetryWait(outage, refusedAt, true) == 0
 ```
 
