@@ -44,7 +44,7 @@ export async function readCommunicationsRecap(
   }))
   signal.throwIfAborted()
   return {
-    coverage: results.map(({ coverage }) => coverage).join("\n"),
+    coverage: [...results.map(({ coverage }) => coverage), "Phone Messages: unavailable"].join("\n"),
     evidence: results.flatMap(({ evidence }) => evidence === undefined ? [] : [evidence]).join("\n\n"),
   }
 }

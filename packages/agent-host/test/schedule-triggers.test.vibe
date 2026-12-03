@@ -398,7 +398,7 @@ it.effect('A scheduled communications recap accounts for each read when the mode
   try Effect.try(() => assert.deepStrictEqual(observed, {
     forgedTrigger: 400, forgedTurn: 400, ordinary: 200,
     runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
-    recapInferences: 0, ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable",
+    recapInferences: 0, ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
   }))
 }, 300_000)
 

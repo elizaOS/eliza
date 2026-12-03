@@ -285,6 +285,8 @@ start and the admitted run's cutoff. The model writes the briefing from
 the returned evidence. The host accounts for each source in the reply even
 when the model omits it. A refused or missing read is unavailable and a
 bounded response with omissions is partial.
+Phone Messages is listed as unavailable in the recap until the program
+can read from a current reviewed native source.
 
 ```quint
 type RecapCoverage = RecapRead | RecapPartial | RecapUnavailable
