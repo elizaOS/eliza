@@ -45,7 +45,10 @@ registration leaves the earlier enrollment and requests as they were. Once
 replacement is committed, the earlier key stops working, and every request
 offered under it ends as revocation ends it. A store whose enrollment was
 revoked enrolls again the same way, as a
-new enrollment. Another owner is refused. The workflow protocol's upper
+new enrollment. The store keeps a private incarnation for a live enrollment.
+It survives restarts and same-key registration by the same owner, is cleared
+on revocation, and is replaced with each new enrollment even if it reuses a
+previous key. Another owner is refused. The workflow protocol's upper
 bound is the workflow spec's, checked by the shell.
 
 ```quint

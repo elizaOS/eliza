@@ -1,10 +1,15 @@
 // spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"
 import { executePlannedToolCall, wrapExternalContent, type AgentRuntime, type Action, type ExecutePlannedToolCallContext } from "@elizaos/core"
 import { recapCoverage } from "../../gen/agent__schedule__triggers.effect.vibe"
+import type { ReviewedPhoneMessages } from "./reviewed-messages.vibe"
 
 export interface RecapWindow {
   readonly startAt: string
   readonly endAt: string
+}
+
+export interface ScheduledRecap extends RecapWindow {
+  readonly readPhoneMessages?: (signal: AbortSignal) => Promise<ReviewedPhoneMessages>
 }
 
 const sources = [
@@ -18,15 +23,30 @@ interface RecapRead {
   readonly evidence?: string
 }
 
+async function readPhoneMessages(read: ScheduledRecap["readPhoneMessages"], signal: AbortSignal): Promise<RecapRead> {
+  const unavailable = { coverage: "Phone Messages: unavailable" }
+  if (read === undefined) return unavailable
+  try {
+    const result = Option.getOrUndefined(await runPromise(Effect.timeoutOption(Effect.tryPromise(read), "30 seconds"), { signal }))
+    if (result?.kind !== "Read") return unavailable
+    return {
+      coverage: result.partial ? "Phone Messages: partial text excerpts" : "Phone Messages: text excerpts",
+      evidence: wrapExternalContent(`Phone Messages: ${JSON.stringify(result.texts)}`, { source: "unknown" }),
+    }
+  } catch {
+    return unavailable
+  }
+}
+
 export async function readCommunicationsRecap(
   runtime: AgentRuntime,
   context: ExecutePlannedToolCallContext,
   actions: readonly Action[],
-  window: RecapWindow,
+  { readPhoneMessages: readNative, startAt, endAt }: ScheduledRecap,
   signal: AbortSignal,
 ): Promise<{ readonly coverage: string; readonly evidence: string }> {
-  const results = await Promise.all(sources.map(async ({ name, action, limit, scope }): Promise<RecapRead> => {
-    const params = limit === undefined ? { ...window } : { ...window, limit }
+  const connected = sources.map(async ({ name, action, limit, scope }): Promise<RecapRead> => {
+    const params = limit === undefined ? { startAt, endAt } : { startAt, endAt, limit }
     const unavailable = { coverage: `${name}: unavailable` }
     try {
       const read = Effect.tryPromise((abortSignal) => executePlannedToolCall(runtime, context, { name: action, params }, { actions, abortSignal }))
@@ -41,10 +61,13 @@ export async function readCommunicationsRecap(
     } catch {
       return unavailable
     }
-  }))
+  })
+  const results = await Promise.all(connected)
+  signal.throwIfAborted()
+  results.push(await readPhoneMessages(readNative, signal))
   signal.throwIfAborted()
   return {
-    coverage: [...results.map(({ coverage }) => coverage), "Phone Messages: unavailable"].join("\n"),
+    coverage: results.map(({ coverage }) => coverage).join("\n"),
     evidence: results.flatMap(({ evidence }) => evidence === undefined ? [] : [evidence]).join("\n\n"),
   }
 }

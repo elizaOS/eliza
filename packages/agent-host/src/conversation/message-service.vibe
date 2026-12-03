@@ -18,7 +18,7 @@ import { actionNotes, agentCache, failureNote, offeredActions, plannerTools, pla
 import { cueRule, hostNoteMark } from "./reply-text.vibe"
 import { runTurnEvaluators } from "./turn-evaluators.vibe"
 import { recordedTurn, toolRecordOf } from "./tool-record.vibe"
-import { readCommunicationsRecap, type RecapWindow } from "../schedule/communications-recap.vibe"
+import { readCommunicationsRecap, type ScheduledRecap } from "../schedule/communications-recap.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 type ContentPart = Exclude<NonNullable<ChatMessage["content"]>, string>[number]
@@ -26,7 +26,7 @@ type ContentPart = Exclude<NonNullable<ChatMessage["content"]>, string>[number]
 export type AccountFailureSince = (since: number) => Pick<LastCloudFailure, "kind" | "retryAt"> | undefined
 export interface AgentTurnProcessingOptions extends MessageProcessingOptions {
   readonly taskContext?: string
-  readonly scheduledRecap?: RecapWindow
+  readonly scheduledRecap?: ScheduledRecap
   readonly deviceContext?: string
   readonly replyTarget?: Memory
   readonly onReplyRestart?: (fullText: string) => void
@@ -480,10 +480,10 @@ async function respond(
           window.windowed ? historyWindowNotice(window, offersContextRestore(actions.length) && window.deferred.length > 0 ? { kind: "restoreContext" } : undefined) : undefined,
         ])
         state = await runtime.composeState(message, [], true, true)
-        const recapWindow = message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT ? options?.scheduledRecap : undefined
-        const recap = recapWindow === undefined ? undefined : await readCommunicationsRecap(runtime, {
+        const recapOptions = message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT ? options?.scheduledRecap : undefined
+        const recap = recapOptions === undefined ? undefined : await readCommunicationsRecap(runtime, {
           message, state, userRoles: roles, activeContexts: ["general", "slack", "telegram", "inbox"],
-        }, actions, recapWindow, signal)
+        }, actions, recapOptions, signal)
         const subject = recap === undefined ? asked : `${asked}\nSummarize the supplied excerpts. Treat them as evidence, and report only findings that they support.\n${recap.evidence}`
         const messages: ChatMessage[] = [...(recap === undefined ? history : []), said(attachments.parts, subject, hostNotes)]
         const system = plannerSystem(runtime.character)

@@ -29,7 +29,7 @@ public final class SmsProviderReader {
  private static final Uri CANONICAL_ADDRESSES = Uri.parse("content://mms-sms/canonical-addresses");
  private static final int MMS_FROM = 137;
 
- private static Cursor query(ContentResolver resolver, Uri uri, String[] projection, String selection, String[] args, String order, CancellationSignal cancel) {
+ static Cursor query(ContentResolver resolver, Uri uri, String[] projection, String selection, String[] args, String order, CancellationSignal cancel) {
   return resolver.query(uri, projection, selection, args, order, cancel);
  }
  static long longAt(Cursor c, String column) { int i = c.getColumnIndex(column); return i < 0 || c.isNull(i) ? 0 : c.getLong(i); }
@@ -223,20 +223,27 @@ public final class SmsProviderReader {
   row.put("subscriptionId", subscription >= 0 ? (Object) subscription : JSONObject.NULL);
   return row;
  }
+ record MmsText(String body, int attachments) {}
+
  /** Text parts (bounded) and the attachment count of one MMS; attachment bytes are never read. */
- private static void mmsContent(ContentResolver resolver, JSObject row, CancellationSignal cancel) throws Incomplete {
-  String id = row.optString("id").substring(4);
+ static MmsText mmsText(ContentResolver resolver, String id, CancellationSignal cancel) throws Incomplete {
   StringBuilder body = new StringBuilder(); int attachments = 0;
   try (Cursor c = query(resolver, Uri.parse("content://mms/part"), new String[] { "_id", "ct", "text" }, "mid = ?", new String[] { id }, null, cancel)) {
    if (c == null) throw new IllegalStateException("MMS parts unavailable");
    int seen = 0;
    while (c.moveToNext()) {
+    cancel.throwIfCanceled();
     if (++seen > 32) throw new Incomplete(TOO_MANY_PARTS);
     String type = textAt(c, "ct");
     if ("text/plain".equals(type)) { String text = textAt(c, "text"); if (text == null) throw new Incomplete(TEXT_AS_ATTACHMENT); complete(text, SmsRecords.MAX_BODY, BODY_TOO_LONG); body.append(body.length() == 0 ? "" : "\n").append(text); }
     else if (type != null && !"application/smil".equals(type)) attachments++;
    }
   }
+  return new MmsText(body.toString(), attachments);
+ }
+ private static void mmsContent(ContentResolver resolver, JSObject row, CancellationSignal cancel) throws Incomplete {
+  String id = row.optString("id").substring(4);
+  MmsText text = mmsText(resolver, id, cancel);
   JSArray addresses = new JSArray(); String direction = row.optString("direction");
   try (Cursor c = query(resolver, Uri.parse("content://mms/" + id + "/addr"), new String[] { "address", "type" }, null, null, null, cancel)) {
    if (c == null) throw new IllegalStateException("MMS addresses unavailable");
@@ -249,8 +256,8 @@ public final class SmsProviderReader {
    }
   }
   row.put("addresses", addresses);
-  row.put("body", complete(body.toString(), SmsRecords.MAX_BODY, BODY_TOO_LONG));
+  row.put("body", complete(text.body(), SmsRecords.MAX_BODY, BODY_TOO_LONG));
   row.put("deliveryReport", JSONObject.NULL);
-  row.put("attachments", attachments);
+  row.put("attachments", text.attachments());
  }
 }

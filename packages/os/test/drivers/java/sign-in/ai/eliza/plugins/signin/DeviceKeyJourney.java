@@ -334,6 +334,7 @@ public final class DeviceKeyJourney {
     int before = notices.size();
     cloud.leases = true;
     seen.add(take("leasedSignIn", signIn()));
+    int firstGeneration = ownerGeneration();
     client.settleDuties();
     cloud.dropNextRotation = true;
     seen.add(take("lostRotation", String.valueOf(lease.accessToken())));
@@ -365,12 +366,16 @@ public final class DeviceKeyJourney {
     boolean racing = store.readLease().stage() == DeviceCredentialStore.SessionRead.START_REFRESH && client.renew() == DeviceKeyClient.Exchange.SIGNED_IN;
     DeviceCredentialStore.Kept late = store.leaseRotated(beforeRace, "eliza_lease_refresh_" + "s".repeat(54), clock.get() + 900_000, clock.get() + 90 * DAY_MS);
     seen.add(take("rotationAfterRenewalAck", racing + "/" + late + "/" + (lease.accessToken() != null)));
+    seen.add(take("renewalsKeptOwnerGeneration", ownerGeneration() == firstGeneration && store.current().version() > firstGeneration));
+    var restarted = new DeviceCredentialStore(slots, DeviceCredentialStore.authorityDigest(cloud.origin().toString()), clock::get);
+    seen.add(take("restartKeptOwnerGeneration", restarted.current().ownerGeneration() == firstGeneration));
     client.settleDuties();
     String renewed = store.current().credentialId();
     cloud.families.get(cloud.families.size() - 1).ended = true;
     clock.addAndGet(16 * 60_000L);
     seen.add(take("accessAfterRevokedLease", String.valueOf(lease.accessToken())));
     seen.add(take("afterRevokedLease", held()));
+    seen.add(take("revokedLeaseEndedOwnerGeneration", ownerGeneration() == 0));
     seen.add(take("owedAfterRevokedLease", store.owed().size() == 1 && store.owed().get(0).lease() == null));
     client.settleDuties();
     seen.add(take("keyRevokedAfterLease", cloud.revoked.contains(renewed)));
@@ -612,6 +617,11 @@ public final class DeviceKeyJourney {
     return current == null ? "none" : current.version() + "/" + current.credentialId() + "/" + current.account().userId();
   }
 
+  private int ownerGeneration() {
+    var credential = store.current();
+    return credential == null ? 0 : credential.ownerGeneration();
+  }
+
   private static String take(String what, Object value) {
     return CredentialJson.quote(what) + ":" + (value instanceof String text ? CredentialJson.quote(text) : String.valueOf(value));
   }
@@ -622,18 +632,23 @@ public final class DeviceKeyJourney {
 
     seen.add(take("firstSignIn", signIn()));
     seen.add(take("firstHeld", held()));
+    int firstGeneration = ownerGeneration();
     seen.add(take("lostReplyAskedAgainWithSameProof", cloud.proofs.size() == 2 && cloud.proofs.get(0).equals(cloud.proofs.get(1))));
     seen.add(take("keyHiddenFromText", !store.current().toString().contains(store.current().value())));
 
     seen.add(take("secondSignIn", signIn()));
     seen.add(take("secondHeld", held()));
+    int secondGeneration = ownerGeneration();
+    seen.add(take("explicitSignInReplacedOwnerGeneration", firstGeneration == 1 && secondGeneration == 2));
     seen.add(take("owedAfterReplace", store.owed().size()));
     String successor = store.current().credentialId();
     String named = ",\"successor\":" + CredentialJson.quote(successor);
     String saved = slots.read(prefix + "credential");
     slots.write(prefix + "credential", saved.replace(named, "").replace(",\"lease\":false", named)
+        .replace(",\"ownerGeneration\":" + secondGeneration, "")
         .replace(",\"lease\":{\"tag\":\"NoLease\"}", ""));
     start();
+    seen.add(take("legacyOwnerGenerationAdoptedTheActiveVersion", ownerGeneration() == secondGeneration));
     cloud.offline = true;
     client.settleDuties();
     cloud.offline = false;
@@ -646,6 +661,7 @@ public final class DeviceKeyJourney {
 
     cloud.offline = true;
     store.signOut();
+    seen.add(take("signOutEndedOwnerGeneration", ownerGeneration() == 0));
     String record = slots.read(prefix + "credential");
     seen.add(take("dutyStoredWithSignOut", record.contains("\"duties\":[{\"version\":2,")));
     int before = cloud.revokeAsks.get();
@@ -666,6 +682,7 @@ public final class DeviceKeyJourney {
     seen.add(take("dutiesAfterStart", store.state().duties().size()));
 
     seen.add(take("thirdSignIn", signIn()));
+    seen.add(take("sameAccountAfterSignOutGotNewOwnerGeneration", ownerGeneration() > secondGeneration));
     cloud.live.clear();
     store.report401(store.current().version(), "credential_revoked");
     seen.add(take("afterRevokedElsewhere", held()));
@@ -673,6 +690,7 @@ public final class DeviceKeyJourney {
     seen.add(take("fourthSignIn", signIn()));
     store.report401(store.current().version(), "credential_expired");
     seen.add(take("afterExpired", held() + "/" + store.account().userId()));
+    seen.add(take("expiryEndedOwnerGeneration", ownerGeneration() == 0));
     seen.add(take("dutiesAfterCloudEnded", store.state().duties().size()));
 
     seen.add(take("fifthSignIn", signIn()));
@@ -694,6 +712,10 @@ public final class DeviceKeyJourney {
 
     seen.add(CredentialJson.quote("notices") + ":[" + String.join(",", notices) + "]");
     seen.add(leaseJourney(seen, prefix));
+    boolean resetWasSignedIn = "SIGNED_IN".equals(signIn()) && ownerGeneration() > 0;
+    store.reset();
+    start();
+    seen.add(take("resetEndedOwnerGeneration", resetWasSignedIn && ownerGeneration() == 0));
     Map<String, Integer> kinds = new HashMap<>();
     for (String slot : slots.held.keySet()) kinds.merge(slot.startsWith(prefix) ? "prefixed" : "other", 1, Integer::sum);
     seen.add(take("unprefixedSlots", kinds.getOrDefault("other", 0)));

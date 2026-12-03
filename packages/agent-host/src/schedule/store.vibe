@@ -132,12 +132,14 @@ module node {
 
   const saved = "data->'state'->>'life' = 'Saved'"
 
+  export async function triggerIn(sql: Sql, id: string, lock = false): Promise<StoredTrigger | undefined> {
+    const found = await sql.query<Row>(`SELECT revision, data FROM schedule_triggers WHERE id = $1${lock ? " FOR UPDATE" : ""}`, [id])
+    const row = found.rows[0]
+    return row === undefined ? undefined : trigger(id, row)
+  }
+
   export function readTrigger(adapter: IDatabaseAdapter, id: string): Promise<StoredTrigger | undefined> {
-    return within(adapter, async (sql) => {
-      const found = await sql.query<Row>("SELECT revision, data FROM schedule_triggers WHERE id = $1", [id])
-      const row = found.rows[0]
-      return row === undefined ? undefined : trigger(id, row)
-    })
+    return within(adapter, (sql) => triggerIn(sql, id))
   }
 
   export function savedTriggers(adapter: IDatabaseAdapter): Promise<StoredTrigger[]> {
@@ -258,6 +260,7 @@ import {
   appendRun, enabledTriggers, insertTask, readTask, readTrigger, savedTriggers, taskByKey, tasks, triggerRuns, writeTask, writeTrigger,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask, type StoredTrigger, type TriggerDetails, type TriggerRun,
 } from node
+export { triggerIn } from node
 export type {
   NewScheduledTask, ScheduledTaskDetails, StoredTask, StoredTaskTrigger, StoredTrigger, TriggerDetails, TriggerRun,
 } from node

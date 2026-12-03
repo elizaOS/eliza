@@ -38,6 +38,7 @@ module node {
     readonly hostModules?: ReadonlyMap<string, ModuleFactory<never>>
     readonly runtimeServices?: readonly ServiceClass[]
     readonly snapshot?: DeviceStorageSnapshot
+    readonly scheduledMessagesReader?: ScheduledMessagesReader
   }
 
   export interface Lifecycle {
@@ -53,7 +54,9 @@ module node {
   import { builtinModules, hostServicesAdmitted, storagePlugin } from "../../gen/agent__plugins__profile.effect.vibe"
   import { hostModulesAdmitted } from "../../gen/agent__plugins__bundle.effect.vibe"
   import { runStateOf, statusRoutes } from "./status.vibe"
-  import { authRoutes, nativeWalletAuthorizations } from "../access/auth.vibe"
+  import { authRoutes, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations } from "../access/auth.vibe"
+  import { nativeMessagesReviewPrepareRoute, nativeMessagesReviewRoute, reviewedMessagesReader, type ScheduledMessagesReader } from "../schedule/reviewed-messages.vibe"
+  import { triggersModuleName } from "../schedule/trigger-routes.vibe"
   import { createRouter } from "../access/router.vibe"
   import { listenOnSocket } from "../access/socket.vibe"
   import { feedsOver } from "../access/event-feeds.vibe"
@@ -74,7 +77,7 @@ module node {
   import { logSweeps, scheduleSweeps } from "../storage/retention.vibe"
   import { RuntimeFailed, bootFailureOf, composeAgent, type Privacy } from "./compose.vibe"
   import { reservedHostPrefixes } from "../plugins/product.vibe"
-  import { builtinModuleFactories } from "../plugins/profile.vibe"
+  import { builtinModuleFactories, promptTriggersModule } from "../plugins/profile.vibe"
   import { bindModels } from "../models/binding.vibe"
   import { modelPlugin } from "../models/plugin.vibe"
 
@@ -84,6 +87,12 @@ module node {
       credential: frame.credential === undefined ? { tag: "NoCredential" } : { tag: "Keyed", version: frame.credential.version, value: String(frame.credential.value), units: Redacted.value(frame.credential.value).length },
       storageKey: frame.storageKey === undefined ? { tag: "NoStorageKey" } : { tag: "StorageKey", key: String(frame.storageKey) },
       nativeWalletKey: frame.nativeWalletKey === undefined ? { tag: "NoNativeWalletKey" } : { tag: "NativeWalletKey", key: String(frame.nativeWalletKey) },
+      nativeMessagesReviewKey: frame.nativeMessagesReviewKey === undefined || frame.nativeMessagesReviewOwnerGeneration === undefined
+        ? { tag: "NoNativeMessagesReviewKey" }
+        : { tag: "NativeMessagesReviewKey", key: String(frame.nativeMessagesReviewKey), ownerGeneration: frame.nativeMessagesReviewOwnerGeneration },
+      nativeScheduledMessages: frame.nativeScheduledMessages === undefined
+        ? { tag: "NoNativeScheduledMessages" }
+        : { tag: "NativeScheduledMessages", port: frame.nativeScheduledMessages.port, secret: String(frame.nativeScheduledMessages.token) },
     }
   }
 
@@ -111,7 +120,7 @@ module node {
     return privacy?.secretSwap || privacy?.piiSwap ? { kind: "on", plugin: privacyPlugin(privacy) } : { kind: "off" }
   }
 
-  function hostedSources(input: StartAgentInput): { bundled: ReadonlyMap<string, AgentPlugin>; modules: ReadonlyMap<string, ModuleFactory<never>> } | undefined {
+  function hostedSources(input: StartAgentInput): { bundled: ReadonlyMap<string, AgentPlugin>; modules: Map<string, ModuleFactory<never>> } | undefined {
     const bundled = input.bundled ?? new Map<string, AgentPlugin>()
     const hosted = input.hostModules ?? new Map<string, ModuleFactory<never>>()
     if (!hostModulesAdmitted([...hosted.keys()], [...bundled.keys()], builtinModules)) return undefined
@@ -222,6 +231,19 @@ module node {
       hasStorageKey: authority.storageKey !== undefined, account: modeledLaunch.account })
     const nativeWallet = walletOwner.tag === "SignedIn" && authority.nativeWalletKey !== undefined
       ? nativeWalletAuthorizations({ nativeWalletKey: authority.nativeWalletKey, epoch: authority.epoch, userId: walletOwner.userId, organizationId: walletOwner.organizationId }) : undefined
+    const nativeMessagesReview = walletOwner.tag === "SignedIn" && authority.nativeMessagesReviewKey !== undefined &&
+      authority.nativeMessagesReviewOwnerGeneration !== undefined
+      ? nativeMessagesReviewAuthorizations(authority.nativeMessagesReviewKey, authority.epoch, walletOwner.userId,
+        walletOwner.organizationId, authority.nativeMessagesReviewOwnerGeneration) : undefined
+    const serving = () => runStateOf(lifecycle.get()) === "running"
+    const nativeMessages = nativeMessagesReview !== undefined && walletOwner.tag === "SignedIn" &&
+      authority.nativeMessagesReviewOwnerGeneration !== undefined && input.scheduledMessagesReader !== undefined
+      ? reviewedMessagesReader(adapter, input.scheduledMessagesReader, {
+        ownerId: walletOwner.userId, deviceId: agentId, ownerGeneration: authority.nativeMessagesReviewOwnerGeneration,
+      }, serving) : undefined
+    if (nativeMessages !== undefined && sources.modules.get(triggersModuleName) === builtinModuleFactories.get(triggersModuleName)) {
+      sources.modules.set(triggersModuleName, promptTriggersModule(nativeMessages))
+    }
     const events = createEventHub()
     let detachReports = () => {}
     let detachInbox = () => {}
@@ -329,6 +351,10 @@ module node {
         routes: [
           ...statusRoutes({ agentId, name: launch.character.name, serverInstanceId: status.serverInstanceId, backend: backendOf(launch.model), embeddings: launch.embeddings, state: () => runStateOf(lifecycle.get()), binding: () => Effect.runSync(models.state()), now: Date.now }),
           ...authRoutes(agentId),
+          ...(nativeMessagesReview === undefined ? [] : [
+            nativeMessagesReviewPrepareRoute(adapter, agentId, nativeMessagesReview.prepare, serving, conversations.find),
+            nativeMessagesReviewRoute(adapter, agentId, nativeMessagesReview.commit, serving),
+          ]),
           ...conversationRoutes(runtime, conversationOwner, launch.character.name, events.conversationUpdated, device),
           ...enrollment.routes,
           ...(launch.callerRole === "owner" ? proposalReviewRoutes(adapter, enrollment.deviceSender, agenda === undefined ? "workflow" : "agenda-and-workflow") : []),

@@ -317,9 +317,9 @@ pure def lawReadyLaunchFollowsFrameCredential(d: AgentData, cred: C::DeviceCrede
 }
 pure val workerValues = Set(RP::NoLaunchWorker, RP::NamedWorker({ runtimeDir: "files/worker", executable: "worker", sha256: "w1" }))
 pure val credValues = {
-  val active = { ...C::initial, lastVersion: 1, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "user1", organizationId: "org1" }, keyExpiresAt: 1000 }) }
+  val active = { ...C::initial, lastVersion: 1, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "user1", organizationId: "org1" }, keyExpiresAt: 1000, ownerGeneration: 1 }) }
   Set(C::initial, active, { ...active, custody: C::Expired({ account: { userId: "user1", organizationId: "org1" } }) },
-    { ...active, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "", organizationId: "org1" }, keyExpiresAt: 1000 }) })
+    { ...active, custody: C::Active({ version: 1, credentialId: "c1", account: { userId: "", organizationId: "org1" }, keyExpiresAt: 1000, ownerGeneration: 1 }) })
 }
 pure val otherCredValues = credValues
 pure val dValues = {
