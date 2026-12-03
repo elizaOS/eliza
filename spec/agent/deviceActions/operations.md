@@ -549,12 +549,10 @@ owner's own message asked for runs without a review.
 
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
-phone kept, or the text size it applied. Android keeps an alarm audible, so a
-muted alarm may read back its lowest level and not zero, and the result says
-that level: the agent says it is turning the alarm to its lowest, never that
-it is muting it, and a readback that is not muted is told as the lowest
-level Android allows. The agent's reply to the message never says the change is made:
-the phone makes it after the reply, and a later message learns the readback.
+phone kept, or the text size it applied. A mute attempt may leave the
+stream's volume and mute state unchanged. The agent says it is trying to
+mute the stream, and a later readback gives the actual level and whether
+the stream is muted. The phone makes the change after the reply.
 
 What the phone reads of itself as a message is sent (battery level and
 charging, the three volumes, the appearance, the text size, and the account
