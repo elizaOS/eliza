@@ -372,6 +372,10 @@ what `parseEvent`, `parseState` and the adapter's `decodeEvent`,
 `decodeState`, `receive` and `Schemas.<Type>` decoded, and alone reads one,
 inside the definitions the spec wrote: the `declassify…` functions return
 what they read as public values, and a rule returns only `true` or `false`.
+A definition returns a secret or a plain value as its declared type says,
+whatever its body returns: `declassifyToAuthorization(k: SecretApiKey):
+string`, though its body returns the key, and `pure def typed(s: str):
+SecretCard = s` returns the brand.
 `Schemas.SecretCard` decodes a `string` into the brand and encodes the brand
 into itself, never into a `string`, so the shell takes a secret in through
 it: `try Schema.decodeUnknownEffect(Schemas.SecretCard)(typed)`. The lint
