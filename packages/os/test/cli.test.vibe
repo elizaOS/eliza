@@ -617,11 +617,12 @@ it.live("Record full and incremental OTA identity and report where a failed appl
   }, { concurrency: 4, discard: true })
   const installed = cases.find((entry) => entry.name === "installed")
   const candidate = cases.find((entry) => entry.name === "full")
-  if (!installed?.expected || candidate === undefined) assert.fail("The installed and candidate release fixtures are required")
+  const fingerprint = installed?.expected ?? ""
+  if (installed === undefined || fingerprint === "" || candidate === undefined) assert.fail("The installed and candidate release fixtures are required")
   const serial = "FAKE0003"
   const phone = try Effect.try({ try: () => fakeAdb(root, device(serial, {
     image: { selinux: "Enforcing", props: {
-      "sys.boot_completed": "1", "ro.product.device": "stallion", "ro.build.fingerprint": installed.expected,
+      "sys.boot_completed": "1", "ro.product.device": "stallion", "ro.build.fingerprint": fingerprint,
       "ro.boot.flash.locked": "1", "ro.boot.slot_suffix": "_a", "ro.boot.verifiedbootstate": "green",
     } },
     scripted: [{ tool: "adb", args: ["-s", serial, "reboot", "recovery"], answer: { status: 1, stderr: "Recovery reboot refused" } }],
