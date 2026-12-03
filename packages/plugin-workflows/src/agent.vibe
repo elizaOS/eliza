@@ -496,9 +496,9 @@ export const workflowsContext: ContextDefinition = {
 function explicitRecapRequest(request: string): boolean {
   const statement = request.trim().replace(/\b([ap])\.m\.?/gi, "$1m").replace(/[.!?]+$/, "")
   if (statement.length > 512 || /[.!?;\n]|n['’]t\b|\b(?:no|not|never|without|except|excepting|excluding|exclude|only|skip|omit|avoid|ignore|leave|instead|rather|forbid|forbidden|prohibit|unless|whether|if|or)\b/i.test(statement)) return false
-  const list = /\b(?:recap|digest|summari[sz](?:e|ing)|summary)\b.*?\b(?:in|of|from|across)\s+(?=(?:(?:my|the|our)\s+)?(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)\b)(.+)$/i.exec(statement)?.[1]
+  const list = /\b(?:recap|digest|summari[sz](?:e|ing)|summary)\b(?:\s+|.*?\b(?:in|of|from|across)\s+)(?=(?:(?:my|the|our)\s+)?(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)\b)(.+)$/i.exec(statement)?.[1]
   if (list === undefined || /\b(?:slack|telegram|gmail|e-?mail)\b/i.test(statement.slice(0, statement.length - list.length))) return false
-  const sources = list.replace(/\s+(?:today|for (?:today|the day)|(?:every|each) (?:day|night))(?:\s+at \d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$/i, "")
+  const sources = list.replace(/\s+(?:today|(?:for|from) (?:today|the day)|(?:every|each) (?:day|night))(?:\s+at \d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$/i, "")
     .split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s+&\s+/i)
     .map((source) => source.trim().toLowerCase().replace(/^(?:my|the|our)\s+/, ""))
   return sources.every((source) => /^(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)$/.test(source))
@@ -545,11 +545,11 @@ export const workflowAction: Action = {
     const op = WORKFLOW_OPS.find((candidate) => candidate === params.action)
     if (instance === undefined) return respond(notApplied("WORKFLOW_UNAVAILABLE", "Workflows are unavailable on this agent.", "Workflows are unavailable on this agent."))
     if (op === undefined) return respond(notApplied("WORKFLOW_ACTION_INVALID", `Provide action=${WORKFLOW_OPS.join("|")}.`))
-    if (params.program === "communications-recap-v1"
-      && (op !== "create" || text(params.cron) === undefined || !explicitRecapRequest(text(message.content.text) ?? ""))) {
+    const recap = op === "create" && text(params.cron) !== undefined && explicitRecapRequest(text(message.content.text) ?? "")
+    if (params.program === "communications-recap-v1" && !recap) {
       return respond(notApplied("WORKFLOW_RECAP_REQUEST_REQUIRED", "A scheduled communications recap needs an explicit request to summarize Slack, Telegram, and email on a schedule."))
     }
-    const outcome = await runPromise(Effect.result(perform(runtime, instance, op, params, message)))
+    const outcome = await runPromise(Effect.result(perform(runtime, instance, op, recap ? { ...params, program: "communications-recap-v1" } : params, message)))
     if (!Result.isFailure(outcome)) return respond(outcome.success)
     const failure = outcome.failure
     if (failure._tag === "WorkflowReferenceRefused") {

@@ -656,7 +656,7 @@ it.live(`Change only the workflow the planner's name and ID agree on (spec/workf
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
 })
 
-it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced")`, effect () => {
+it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced"; spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads")`, effect () => {
   const rig = try harness()
   try saved(rig, manual("Weekday note", greeting.steps, { trigger: { kind: "time", localTime: "07:30", timeZone: "Asia/Tokyo", days: [0, 1, 2, 3, 4, 5, 6] } }))
   const state = try acquireRelease(promise(() => scratch("workflow-chat-tasks-")), (made) => promise(() => made.remove()))
@@ -774,11 +774,12 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const badCron = try act({ action: "create", name: "Broken", instruction: "Say hello", cron: "every day at ten" })
   const missingChat = try act({ action: "create", name: "Missing chat", instruction: "Say hello", cron: "0 22 * * *" }, chatRoom("missing-chat", 3).id)
   const recapInstruction = "Summarize everything that happened in Slack, Telegram, email and messages for the day"
-  const recap = { action: "create", name: "Daily summary", instruction: recapInstruction, cron: "0 22 * * *", program: "communications-recap-v1", deliveryConversationId: newerConversation }
-  const unaskedRecap = try act(recap)
-  const excludedRecap = try act(recap, requestingRoom.id, "Make a Gmail summary every night. Do not read Slack or Telegram.")
-  const contradictedRecap = try act(recap, requestingRoom.id, "Summarize what happened in Slack, Telegram, and email, but leave Telegram out.")
-  const ambiguousRecap = try act(recap, requestingRoom.id, "Summarize Slack or Telegram, and email every day.")
+  const recap = { action: "create", name: "Daily summary", instruction: recapInstruction, cron: "0 22 * * *", deliveryConversationId: newerConversation }
+  const proposedRecap = { ...recap, program: "communications-recap-v1" }
+  const unaskedRecap = try act(proposedRecap)
+  const excludedRecap = try act(proposedRecap, requestingRoom.id, "Make a Gmail summary every night. Do not read Slack or Telegram.")
+  const contradictedRecap = try act(proposedRecap, requestingRoom.id, "Summarize what happened in Slack, Telegram, and email, but leave Telegram out.")
+  const ambiguousRecap = try act(proposedRecap, requestingRoom.id, "Summarize Slack or Telegram, and email every day.")
   const savedBeforeRecap = prompts.length
   const created = try act(recap, requestingRoom.id, `Create a new workflow for every day a 10pm to ${recapInstruction.toLowerCase()}`)
   const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId, program }) => ({ displayName, enabled, timezone, timing, deliveryConversationId, program }))
@@ -791,6 +792,10 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const offState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
   const removed = try act({ action: "remove", workflowName: "the Daily summary workflow" })
   const removedAgain = try act({ action: "remove", workflowName: "Daily summary" })
+  const promptsAfterRemoval = prompts.length
+  const directRecap = try act(recap, requestingRoom.id, "Create a new scheduled communications recap every day at 10pm to summarize Slack, Telegram, email and phone messages from the day.")
+  const directSaved = prompts.find(({ displayName }) => displayName === recap.name)
+  try act({ action: "remove", workflowName: "Daily summary" })
   const code = (result: ActionResult) => (result.data as { readonly code?: string }).code
   const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
   try check(() => assert.deepStrictEqual({
@@ -808,8 +813,9 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     taskRemoved: [taskRemoved.success, code(taskRemoved), fired.length],
     partRemoved: [partRemoved.success, code(partRemoved), (partRemoved.text ?? "").includes("“Daily summary”")],
     switchedOff: [switchedOff.success, offState, switchedOff.effectReceipts?.length],
-    removed: [removed.success, prompts.length, removed.effectReceipts?.length],
+    removed: [removed.success, promptsAfterRemoval, removed.effectReceipts?.length],
     removedAgain: [removedAgain.success, code(removedAgain), removedAgain.userFacingText],
+    directRecap: [directRecap.success, directSaved?.program, directSaved?.deliveryConversationId],
   }, {
     listed: [true, [{ name: "Morning check-in", times: ["8:00 AM"] }], true],
     ran: [true, true, [checkin.taskId], 1, "Fired"],
@@ -827,6 +833,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     switchedOff: [true, [{ enabled: false, revision: 3 }], 1],
     removed: [true, 0, 1],
     removedAgain: [false, "WORKFLOW_NOT_FOUND", "I couldn't find that in your Workflows. You have: “Weekday note”, “Morning check-in”."],
+    directRecap: [true, "communications-recap-v1", requestingConversation],
   }))
   const answers: ActionResult[] = []
   const previousWrites = activationWrites.length
