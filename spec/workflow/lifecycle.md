@@ -179,6 +179,23 @@ what changed, that a removed workflow can be restored later, and that a
 chat-created workflow cannot notify the owner, and the owner hears the
 model's reply, not the result's own sentence beside it.
 
+### A search ranks workflows by how many of its words their name or description holds
+
+A search splits its words on spaces and scores each current workflow by how
+many of them its name or description contains, ignoring case, one point for
+each word. A workflow that holds none is left out, and the rest are listed
+highest score first, ties by ID. The workflows context the agent reads on a
+turn whose words mention workflows or automations is that search over the
+owner's own words, and otherwise every current workflow.
+
+```quint
+pure def searchHit(hit: bool): int = if (hit) 1 else 0
+pure def searchScore(hits: List[bool]): int = hits.foldl(0, (score, hit) => score + searchHit(hit))
+pure def searchKeeps(score: int): bool = score > 0
+pure def lawAWordScoresAtMostOnePoint(hit: bool): bool = searchHit(hit) == 0 or searchHit(hit) == 1
+pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) iff score >= 1
+```
+
 ## Story: Hear, run and schedule from chat everything my Workflows list holds
 
 > As the owner, I want chat to answer for every row my Workflows list
@@ -237,23 +254,6 @@ cron, whether it is on and its next run, and when the switch was refused
 it says the prompt was saved off and why. A cron that is not five valid
 fields creates nothing. A create without a cron drafts a code workflow as
 before.
-
-### A search ranks workflows by how many of its words their name or description holds
-
-A search splits its words on spaces and scores each current workflow by how
-many of them its name or description contains, ignoring case, one point for
-each word. A workflow that holds none is left out, and the rest are listed
-highest score first, ties by ID. The workflows context the agent reads on a
-turn whose words mention workflows or automations is that search over the
-owner's own words, and otherwise every current workflow.
-
-```quint
-pure def searchHit(hit: bool): int = if (hit) 1 else 0
-pure def searchScore(hits: List[bool]): int = hits.foldl(0, (score, hit) => score + searchHit(hit))
-pure def searchKeeps(score: int): bool = score > 0
-pure def lawAWordScoresAtMostOnePoint(hit: bool): bool = searchHit(hit) == 0 or searchHit(hit) == 1
-pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) iff score >= 1
-```
 
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 
