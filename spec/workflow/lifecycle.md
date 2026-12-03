@@ -251,10 +251,13 @@ five-field cron in the owner's zone, posting to the owner's current
 conversation, and then switches it on; the owner's own words set the
 schedule, so nothing else reviews it. An owner's name another workflow or
 prompt has is refused as a workflow's is. The result names the prompt, its
-cron, whether it is on and its next run, and when the switch was refused
-it says the prompt was saved off and why. A cron that is not five valid
-fields creates nothing. A create without a cron drafts a code workflow as
-before.
+cron, its on or off state and its next scheduled time when on. When the
+switch gives no confirmation, the action reads the exact saved trigger ID
+without switching it again. It reports the state of that same definition
+and delivery conversation, with the refusal reason when known and still
+off. An absent trigger is reported as gone. An unreadable or changed
+trigger leaves activation unconfirmed. A cron that is not five valid fields
+creates nothing. A create without a cron drafts a code workflow as before.
 
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 

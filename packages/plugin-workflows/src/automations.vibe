@@ -172,6 +172,13 @@ const enableRefusals: Readonly<Record<string, string>> = {
   StaleRevision: "it changed while it was being switched on",
 }
 
+function sameSchedule(saved: SavedTrigger, current: SavedTrigger): boolean {
+  return current.deliveryConversationId === saved.deliveryConversationId
+    && current.displayName === saved.displayName && current.instructions === saved.instructions
+    && current.timezone === saved.timezone && saved.timing.kind === "cron" && current.timing.kind === "cron"
+    && current.timing.expression === saved.timing.expression
+}
+
 export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft): ScheduledPrompt!! {
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return { kind: "refused", code: "AUTOMATION_UNAVAILABLE", text: "Scheduled prompts are unavailable on this agent. Nothing was created." }
@@ -191,6 +198,21 @@ export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft
   const saved = written.trigger
   const switched = (tryPromise(() => prompts.setEnabled(saved.id, true, { tag: "AtRevision", revision: saved.revision })) catch () => undefined)
   if (switched?.kind === "saved") return { kind: "saved", row: promptRow(switched.trigger), offBecause: undefined }
-  const why = switched?.kind === "refused" ? enableRefusals[switched.reason] ?? "it was refused" : "the switch could not be confirmed"
-  return { kind: "saved", row: promptRow(saved), offBecause: why }
+  const visible = (tryPromise(() => prompts.list()) catch () => undefined)
+  const current = visible?.find((trigger) => trigger.id === saved.id)
+  if (visible === undefined || (current !== undefined && current.revision < saved.revision)) {
+    return {
+      kind: "refused", code: "AUTOMATION_ACTIVATION_UNKNOWN",
+      text: `I couldn’t verify whether the scheduled prompt “${saved.displayName}” is still in Workflows or switched on. Check Workflows before trying again.`,
+    }
+  }
+  if (current === undefined) return {
+    kind: "refused", code: "AUTOMATION_NOT_FOUND", text: `The scheduled prompt “${saved.displayName}” is no longer in Workflows.`,
+  }
+  if (!sameSchedule(saved, current)) return {
+    kind: "refused", code: "AUTOMATION_ACTIVATION_UNKNOWN",
+    text: `The scheduled prompt “${saved.displayName}” changed while it was being switched on. Check Workflows to verify the schedule.`,
+  }
+  const offBecause = !current.enabled && switched?.kind === "refused" ? enableRefusals[switched.reason] ?? "it was refused" : undefined
+  return { kind: "saved", row: promptRow(current), offBecause }
 }

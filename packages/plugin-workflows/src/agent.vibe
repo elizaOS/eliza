@@ -295,9 +295,9 @@ effect function perform(
         if (made.kind === "refused") return notApplied(made.code, made.text, made.text, { retryable: made.code === "AUTOMATION_SCHEDULE_INVALID" })
         const { row } = made
         const next = row.on ? nextOccurrence(row.schedule, nowMs, nextCron) : undefined
-        const standing = made.offBecause === undefined
-          ? `It is on${next === undefined ? "" : ` and next runs ${instantWords(next, zone)}`}.`
-          : `It was saved but is off, because ${made.offBecause}. Turn it on in Workflows.`
+        const standing = row.on
+          ? `It is on.${next === undefined ? "" : ` Its next scheduled time is ${instantWords(next, zone)}.`}`
+          : `It was saved and is off${made.offBecause === undefined ? "" : ` because ${made.offBecause}`}. Turn it on in Workflows.`
         return {
           success: true,
           text: `Created “${row.name}”, a scheduled prompt on cron "${cron}" (${zone} time). ${standing} At each run the agent carries out the instruction as its own turn with the tools it has then and posts the result in the owner's conversation. It shows in Workflows, where it can be changed, switched off or removed.`,
