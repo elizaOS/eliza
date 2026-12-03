@@ -189,3 +189,13 @@ pure def sometimesClearedAfterConfirmation(s: Todos): bool = s.mutations.some(m 
 pure def sometimesCompleted(s: Todos): bool = s.todos.some(t => t.todoStatus == TodoCompleted)
 pure def sometimesRenamed(s: Todos): bool = s.todos.some(t => t.content == "oat milk") and s.mutations.some(m => m.request.op == RenameOp)
 ```
+
+### The owner's open to-dos are offered to a turn that asks for them
+
+The owner's open to-dos, with their t-N references, are offered in the general context. The provider names no role, so it is
+offered to guests, and a turn reads it only when it asks for it by name.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val currentTodosProvider: Provider = { name: "CURRENT_TODOS", contexts: Set(C::General), role: Z::Guest, ownerOnly: false }
+```

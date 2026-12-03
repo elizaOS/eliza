@@ -170,3 +170,13 @@ pure def goalListed(status: GoalStatus): bool = goalExists(status)
 pure def lawADeletedGoalIsNeverListed(status: GoalStatus): bool = (status == GoalDeleted or status == NoGoal) implies not(goalListed(status))
 pure def lawAPausedOrArchivedGoalIsListed(status: GoalStatus): bool = (status == GoalPaused or status == GoalArchived) implies goalListed(status)
 ```
+
+### The owner's goals are offered to a turn that asks for them
+
+The owner's goals, with their status, cadence and latest review state, are offered in the general context. The provider names no role, so it is
+offered to guests, and a turn reads it only when it asks for it by name.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val ownerGoalsProvider: Provider = { name: "PERSONAL_ASSISTANT_GOALS", contexts: Set(C::General), role: Z::Guest, ownerOnly: false }
+```

@@ -481,6 +481,8 @@ export {
   type Handled,
   type Refused,
 } from "./kinds/action.vibe"
+export { defineProvider, type ProviderInstance, type ProviderShell } from "./kinds/provider.vibe"
+export { defineEvaluator, type EvaluatorBound, type EvaluatorInstance, type EvaluatorShell } from "./kinds/evaluator.vibe"
 export {
   type AccountSelectionIntent,
   type AccountSelectionPolicy,

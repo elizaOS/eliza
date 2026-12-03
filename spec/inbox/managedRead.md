@@ -211,3 +211,14 @@ pure def lawARequestTheBrokerWouldNotTakeIsRejected(reason: BrokerRefusalReason)
 pure def lawOnlyAnUnreachableCloudIsOffline(reason: BrokerRefusalReason): bool =
   (brokerRefusalKind(reason) == OfflineFailure) iff (reason == CloudUnreachableRefusal)
 ```
+
+### Whether Gmail is connected for reading is offered to the owner alone, and only where the owner alone hears it
+
+Whether the owner's Gmail is connected for reading, and that sends and
+changes happen only in Inbox, is offered in the general context, to the
+owner, and reaches a turn only where the owner alone will hear the reply.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val inboxAccessProvider: Provider = { name: "INBOX_ACCESS", contexts: Set(C::General), role: Z::Owner, ownerOnly: true }
+```

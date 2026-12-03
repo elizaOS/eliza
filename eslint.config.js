@@ -124,7 +124,9 @@ const kinds = {
     const found = []
     return {
       "VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Action'] > ObjectExpression.init": (node) => found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` }),
-      "Program:exit": (node) => excess(context, node, found, "hand-built action"),
+      [`VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Provider'] > ObjectExpression.init, :function[returnType.typeAnnotation.typeName.name='Provider'] > BlockStatement > ReturnStatement > ObjectExpression.argument, ArrowFunctionExpression[returnType.typeAnnotation.typeName.name='Provider'] > ObjectExpression.body`]: (node) => found.push({ node, message: `Declare a provider as an instance of the agent kind in its spec and build it with defineProvider of @elizaos/core (spec/kinds/agent.md).` }),
+      [`VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Evaluator'] > ObjectExpression.init, VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='RegisteredEvaluator'] > ObjectExpression.init`]: (node) => found.push({ node, message: `Declare an evaluator as an instance of the agent kind in its spec and build it with defineEvaluator of @elizaos/core (spec/kinds/agent.md).` }),
+      "Program:exit": (node) => excess(context, node, found, "hand-built kind"),
     }
   },
 }
@@ -135,6 +137,8 @@ const handBuilt = {
   "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
   "packages/agent-host/src/plugins/basic-actions.vibe": 1,
   "packages/agent-host/src/views/show-action.vibe": 1,
+  "packages/core/src/runtime/recent-errors-provider.vibe": 1,
+  "packages/core/src/runtime/session-provider.vibe": 1,
   "packages/plugin-agent-orchestrator/src/actions.vibe": 2,
   "packages/plugin-assistant/src/brief.vibe": 1,
   "packages/plugin-assistant/src/goals.vibe": 1,
@@ -142,6 +146,7 @@ const handBuilt = {
   "packages/plugin-assistant/src/routines.vibe": 1,
   "packages/plugin-assistant/src/todos.vibe": 1,
   "packages/plugin-calendar/src/plugin/actions.vibe": 1,
+  "packages/plugin-clock/src/agent.vibe": 1,
   "packages/plugin-coding-tools/src/actions/file-ops.vibe": 4,
   "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
   "packages/plugin-coding-tools/src/actions/web-ops.vibe": 1,
@@ -149,9 +154,12 @@ const handBuilt = {
   "packages/plugin-github/src/index.vibe": 1,
   "packages/plugin-inbox/src/agent/compose.vibe": 1,
   "packages/plugin-inbox/src/agent/read.vibe": 1,
-  "packages/plugin-native-photo-graph/src/agent.vibe": 4,
-  "packages/plugin-reminders/src/agent.vibe": 1,
-  "packages/plugin-telegram/src/account/agent.vibe": 5,
+  "packages/plugin-maps/src/plugin.vibe": 1,
+  "packages/plugin-native-photo-graph/src/agent.vibe": 5,
+  "packages/plugin-notes/src/agent.vibe": 1,
+  "packages/plugin-reminders/src/agent.vibe": 2,
+  "packages/plugin-slack/src/user/agent.vibe": 1,
+  "packages/plugin-telegram/src/account/agent.vibe": 6,
   "packages/plugin-web-search/src/index.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
@@ -326,7 +334,7 @@ export default withWorkspaceBarrels(defineConfig(
   // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
   machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
-  { files: own, ignores: ["**/test/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
+  { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
 ), {
