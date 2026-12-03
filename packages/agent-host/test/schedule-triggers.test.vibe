@@ -591,7 +591,7 @@ effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRo
 
 const unavailable = "Prompt automation delivery conversation is unavailable"
 
-it.effect('A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner\'s current review of the exact occurrence"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")', effect () => {
+it.effect(`A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")`, effect () => {
   const state = try scratch("scheduled-communications-recap")
   const cloud = try cloudFake(deviceKey)
   try acquireRelease(Effect.sync(() => fakeClock(Date.now())), () => Effect.sync(() => realClock()))
