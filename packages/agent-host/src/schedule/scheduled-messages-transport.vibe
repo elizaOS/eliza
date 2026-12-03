@@ -80,6 +80,7 @@ module node {
     return unavailable
   }
 
+  /** @throws {never} */
   export function socketScheduledMessagesReader(endpoint: ScheduledMessagesEndpoint): ScheduledMessagesReader {
     return async (window, current, signal) => {
       if (signal.aborted || !Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) return unavailable
