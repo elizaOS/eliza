@@ -187,6 +187,11 @@ revision, cron schedule, owner scope and the digest of the review that
 was displayed. The review receipt and grant update are one write
 transaction. A used review ID cannot change the grant again. Revocation
 removes only the reviewed grant, and cannot undo a newer grant.
+The native reader receives only the window from the start of the saved
+local day to the scheduled instant. It rechecks the active review during
+the read. The scheduler checks the same grant again before handing the
+result to the turn. An out-of-window result or a stale grant supplies no
+message data.
 
 ```quint
 type ScheduledMessagesGrant = { grantId: str, triggerId: str, revision: int, conversationId: str, ownerId: str, deviceId: str, enrollmentId: str, ownerGeneration: int, reviewedAt: int, expiresAt: int }

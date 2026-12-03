@@ -14,7 +14,7 @@ module node {
   import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, stringToUuid, validateUuid, type UUID } from "@elizaos/core"
   import type { RunningAgent } from "../src/host/process.vibe"
   import { nativeMessagesReviewAuthorizations, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
-  import { authorizeScheduledMessagesRead, commitScheduledMessagesReview, savedScheduledMessagesSource, scheduledMessagesReviewDigest } from "../src/schedule/reviewed-messages.vibe"
+  import { authorizeScheduledMessagesRead, commitScheduledMessagesReview, readScheduledMessagesOccurrence, savedScheduledMessagesSource, scheduledMessagesReviewDigest } from "../src/schedule/reviewed-messages.vibe"
   import { getTrigger, triggerKeeping } from "../src/schedule/store.vibe"
   import type { ScheduledCommunicationsSource, ScheduledMessagesAuthority } from "../gen/agent__schedule__triggers.effect.vibe"
   import { held, text, type CloudFake } from "./support/cloud-fake.ts"
@@ -195,6 +195,21 @@ module node {
     const midnight = new Date(Date.parse(localDay) - offset).toISOString()
     const scheduled = new Date(due).toISOString()
     const request = lastModelRequest(bench.cloud)
+    const sample = { kind: "SMS", direction: "INCOMING", date: due - 1, body: "A synthetic message before the cutoff" } as const
+    const fallback = new AbortController()
+    const read = await Effect.runPromise(readScheduledMessagesOccurrence(adapter, occurrence, () => authority, async (window, current) =>
+      window.startAt === Date.parse(midnight) && window.endAt === due && await current()
+        ? { kind: "Read", texts: [sample], partial: false } : { kind: "Unavailable" }, fallback.signal))
+    const pastCutoff = await Effect.runPromise(readScheduledMessagesOccurrence(adapter, occurrence, () => authority,
+      async () => ({ kind: "Read", texts: [{ ...sample, date: due }], partial: false }), fallback.signal))
+    let currentReview = true
+    let readerHadAccess = false
+    const retiredDuringRead = await Effect.runPromise(readScheduledMessagesOccurrence(adapter, occurrence,
+      () => currentReview ? authority : { tag: "NoMessagesAuthority" }, async (_window, current) => {
+        readerHadAccess = await current()
+        currentReview = false
+        return { kind: "Read", texts: [sample], partial: false }
+      }, fallback.signal))
     const edit = { kind: "prompt", displayName: "Water", instructions: "Remind me to drink tea", timezone: "UTC", ...everyMinute, expectedRevision: 2 }
     const edited = await ask<Replies["trigger"]>(bench, "PUT", `/api/triggers/${id}`, edit)
     const staleEdit = await ask<Replies["any"]>(bench, "PUT", `/api/triggers/${id}`, edit)
@@ -221,6 +236,8 @@ module node {
           admitted: admitted?.grant.triggerId === id && admitted.grant.revision === grant.revision &&
             admitted.grant.grantId === grant.grantId && admitted.grant.conversationId === conversationId &&
             admitted.scheduledAt === due && admitted.timeZone === timezone,
+          read: read.kind === "Read" && read.texts[0]?.body === sample.body,
+          withheld: readerHadAccess && pastCutoff.kind === "Unavailable" && retiredDuringRead.kind === "Unavailable",
           blocked, blockedAfterEdit, blockedAfterCompletion,
         },
         fired: shape(runs.body.runs), inferences: inferences(bench.cloud) - before,
@@ -437,7 +454,7 @@ it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messag
       staleEnable: "409 stale_revision",
       edited: { status: 200, revision: 3 },
       staleEdit: "409 stale_revision",
-      messagesReview: { recorded: true, admitted: true, blocked: true, blockedAfterEdit: true, blockedAfterCompletion: true },
+      messagesReview: { recorded: true, admitted: true, read: true, withheld: true, blocked: true, blockedAfterEdit: true, blockedAfterCompletion: true },
       fired: [{ status: "success", source: "scheduler" }],
       inferences: 1,
       modelSawSavedZoneAndWindow: true,
