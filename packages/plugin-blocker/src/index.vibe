@@ -54,7 +54,7 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
 const foldCase = (id: string) => id.toLowerCase()
 
 function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
-  return [...new Set(targets.map((target) => blockKind === "WebsiteBlock" ? target.trim().toLowerCase() : target.trim()).filter((target) => target !== ""))]
+  return [...new Set(targets.map((target) => blockKind === "WebsiteBlock" ? target.trim().toLowerCase().replace(/\.$/, "") : target.trim()).filter((target) => target !== ""))]
 }
 
 function asInstalled(requested: readonly string[], installedIds: readonly string[]): readonly string[] {
