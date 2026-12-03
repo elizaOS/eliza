@@ -240,11 +240,12 @@ if ARGV[4] and ARGV[4] ~= "" then
   redis.call("PEXPIRE", KEYS[3], ARGV[5], "LT")
 end
 if ARGV[6] == "0" then return 0 end
+if redis.call("EXISTS", KEYS[1]) == 1 then return 2 end
 local clock = redis.call("TIME")
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", now)
 if redis.call("ZCARD", KEYS[2]) >= tonumber(ARGV[3]) then return 0 end
-if not redis.call("SET", KEYS[1], ARGV[1], "NX", "PX", ARGV[2]) then return 0 end
+redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2])
 redis.call("ZADD", KEYS[2], now + tonumber(ARGV[2]), ARGV[1])
 redis.call("PEXPIRE", KEYS[2], ARGV[2])
 return 1
@@ -331,26 +332,28 @@ type ReadGrant = GrantSource & {
   readonly rate?: InferenceRate | undefined
 }
 
-async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">, key: string, digest: string, observed?: string, hasCapacity = true): Promise<void> {
+/** Runs the fenced check of a credential's decision, and answers true when another Worker already holds that check. */
+async function refreshGrant(input: Pick<ReadGrant, "cache" | "now" | "refresh">, key: string, digest: string, observed?: string, hasCapacity = true): Promise<boolean> {
   const lease = key + ":refresh"
   const fence = newId()
   const pool = input.cache.prefix + ":refreshes"
   const granted = observed === undefined
     ? await input.cache.command(["EVAL", claimRefresh, 2, lease, pool, fence, refreshLeaseMs, maxConcurrentRefreshes])
     : await input.cache.command(["EVAL", claimRefresh, 3, lease, pool, key, fence, refreshLeaseMs, maxConcurrentRefreshes, observed, cacheMaxAgeMs, hasCapacity ? 1 : 0])
-  if (granted !== 1) return
+  if (granted !== 1) return granted === 2
   try {
     const decision = await input.refresh()
     if (decision.kind === "allowed" || decision.refusal.code === "AuthenticationRequired" || decision.refusal.code === "AccessDenied") {
       const until = decision.kind === "allowed" ? decision.grant.expiresAt : input.now + cacheMaxAgeMs
       await input.cache.command(["EVAL", publishGrant, 3, key, lease, pool, fence, JSON.stringify({ digest, checkedAt: input.now, decision }), observed === undefined ? cacheMaxAgeMs : until, observed === undefined ? "PX" : "PXAT"])
-      return
+      return false
     }
   } catch (failure) {
     await input.cache.command(["EVAL", releaseLease, 2, lease, pool, fence])
     throw failure
   }
   await input.cache.command(["EVAL", releaseLease, 2, lease, pool, fence])
+  return false
 }
 
 const planLimits = (rate: RateClass) => ({ Free: planRpm("Free", rate), PlusMonthly: planRpm("PlusMonthly", rate), ProMonthly: planRpm("ProMonthly", rate) })
@@ -390,7 +393,7 @@ export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInfe
   const course = cacheCourse(ownsDecision, entry?.checkedAt ?? 0, input.now)
   if ((input.forceRefresh || course !== "UseCurrent") && refreshing.size < maxConcurrentRefreshes && !refreshing.has(key)) {
     refreshing.add(key)
-    const work = refreshGrant(input, key, digest).finally(() => { refreshing.delete(key) })
+    const work = refreshGrant(input, key, digest).then(() => {}).finally(() => { refreshing.delete(key) })
     input.waitUntil(work)
   }
   if (entry === undefined || course === "WaitForRefresh") return warming(input.now)
@@ -406,13 +409,19 @@ const clefScopes = { account: decisionAccountLimit.name, organization: decisionO
 type ReadOnlyGrant = Omit<ReadGrant, "waitUntil"> & { readonly waitUntil: (start: () => Promise<void>) => void }
 
 const revalidations = new Map<string, Promise<boolean>>()
+const fencedCheckPollMs = 100
+
+effect function awaitFencedCheck(input: ReadOnlyGrant, key: string, digest: string, observed: string) {
+  const until = (try Clock.currentTimeMillis) + refreshLeaseMs
+  while ((try tryPromise(() => refreshGrant(input, key, digest, observed))) && (try Clock.currentTimeMillis) < until) try sleep(fencedCheckPollMs)
+}
 
 function revalidate(input: ReadOnlyGrant, key: string, digest: string, observed: string): Promise<boolean> {
   const running = revalidations.get(key)
   if (running !== undefined) return running
   if (refreshing.has(key) || refreshing.size >= maxConcurrentRefreshes) return Promise.resolve(false)
   refreshing.add(key)
-  const work = refreshGrant(input, key, digest, observed).then(() => true, () => false).finally(() => {
+  const work = runPromise(awaitFencedCheck(input, key, digest, observed)).then(() => true, () => false).finally(() => {
     refreshing.delete(key)
     revalidations.delete(key)
   })
