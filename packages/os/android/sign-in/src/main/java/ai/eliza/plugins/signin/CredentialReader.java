@@ -5,7 +5,11 @@ import ai.eliza.plugins.signin.CredentialPolicy.Account;
 import ai.eliza.plugins.signin.CredentialPolicy.Notice;
 
 public interface CredentialReader {
-  record Credential(int version, String credentialId, String value, Account account, long keyExpiresAt) {
+  record Credential(int version, String credentialId, String value, Account account, long keyExpiresAt, int ownerGeneration) {
+    public Credential(int version, String credentialId, String value, Account account, long keyExpiresAt) {
+      this(version, credentialId, value, account, keyExpiresAt, 0);
+    }
+
     @Override public String toString() {
       return "Credential[version=" + version + ", credentialId=" + credentialId + ", account=" + account + ", keyExpiresAt=" + keyExpiresAt + "]";
     }

@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-record NativeMessagesReview(String deviceId, String enrollmentId, long ownerGeneration, String triggerId,
+record NativeMessagesReview(String deviceId, String enrollmentId, String triggerId,
     long revision, String conversationId, String digest, Decision decision, long grantExpiresAt, UUID id, long expiresAt) {
   private static final String PURPOSE = "eliza.native.scheduled-messages-review.v1";
   private static final long MAX_WIRE_INTEGER = 9_007_199_254_740_991L;
@@ -21,22 +21,22 @@ record NativeMessagesReview(String deviceId, String enrollmentId, long ownerGene
 
   NativeMessagesReview {
     if (!scopePart(deviceId) || !scopePart(enrollmentId) || !scopePart(triggerId) || !scopePart(conversationId) ||
-        !positiveWireInteger(ownerGeneration) || !positiveWireInteger(revision) || !positiveWireInteger(grantExpiresAt) ||
+        !positiveWireInteger(revision) || !positiveWireInteger(grantExpiresAt) ||
         !positiveWireInteger(expiresAt) || digest == null || !DIGEST.matcher(digest).matches() || decision == null ||
         id == null || id.version() != 4 || id.variant() != 2) {
       throw new IllegalArgumentException("Invalid native Messages review");
     }
   }
 
-  static boolean eligible(long epoch, AgentCredentials.Account account) {
-    return positiveWireInteger(epoch) && scopePart(account.userId()) && scopePart(account.organizationId());
+  static boolean eligible(long epoch, AgentCredentials.Account account, long ownerGeneration) {
+    return positiveWireInteger(epoch) && positiveWireInteger(ownerGeneration) && scopePart(account.userId()) && scopePart(account.organizationId());
   }
 
   boolean fresh(long now) {
     return now >= 0 && expiresAt > now && expiresAt - now <= FRESH_MILLIS;
   }
 
-  byte[] canonical(long epoch, AgentCredentials.Account account) {
+  byte[] canonical(long epoch, AgentCredentials.Account account, long ownerGeneration) {
     return String.join("\n", PURPOSE, Long.toString(epoch), account.userId(), account.organizationId(), deviceId,
       enrollmentId, Long.toString(ownerGeneration), triggerId, Long.toString(revision), conversationId, digest,
       decision.wire, Long.toString(grantExpiresAt), id.toString(), Long.toString(expiresAt)).getBytes(StandardCharsets.UTF_8);

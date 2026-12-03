@@ -54,23 +54,24 @@ module node {
   export type VerifiedMessagesReview = NativeMessagesReviewTerms & { readonly [verifiedMessagesReview]: true }
 
   export function nativeMessagesReviewAuthorizations(
-    key: Redacted.Redacted<string>, epoch: number, ownerId: string, organizationId: string,
+    key: Redacted.Redacted<string>, epoch: number, ownerId: string, organizationId: string, ownerGeneration: number,
   ): ((terms: NativeMessagesReviewTerms, proof: string, now: number) => VerifiedMessagesReview | undefined) | undefined {
     const encoded = Redacted.value(key)
     const secret = Buffer.from(encoded, "base64url")
     if (secret.length !== 32 || secret.toString("base64url") !== encoded ||
-        !Number.isSafeInteger(epoch) || epoch <= 0 || ![ownerId, organizationId].every((part) => scopePart.test(part))) return undefined
+        !Number.isSafeInteger(epoch) || epoch <= 0 || !Number.isSafeInteger(ownerGeneration) || ownerGeneration <= 0 ||
+        ![ownerId, organizationId].every((part) => scopePart.test(part))) return undefined
     let observedAt = 0
     return (terms, proof, now) => {
       if (!Number.isSafeInteger(now) || now < 0) return undefined
       observedAt = observeNativeMessagesReviewTime(observedAt, now)
-      if (terms.ownerId !== ownerId || terms.organizationId !== organizationId ||
+      if (terms.ownerId !== ownerId || terms.organizationId !== organizationId || terms.ownerGeneration !== ownerGeneration ||
           ![terms.deviceId, terms.enrollmentId, terms.triggerId, terms.conversationId].every((part) => scopePart.test(part)) ||
-          ![terms.ownerGeneration, terms.revision].every((value) => Number.isSafeInteger(value) && value > 0) ||
+          !Number.isSafeInteger(terms.revision) || terms.revision <= 0 ||
           !Number.isSafeInteger(terms.grantExpiresAt) || terms.grantExpiresAt <= 0 ||
           !Number.isSafeInteger(terms.expiresAt) || !nativeMessagesReviewFresh(observedAt, terms.expiresAt) ||
           !requestIdPattern.test(terms.id) || !digestPattern.test(terms.digest) || !digestPattern.test(proof)) return undefined
-      const scope = [nativeMessagesReviewPurpose, epoch, ownerId, organizationId, terms.deviceId, terms.enrollmentId, terms.ownerGeneration,
+      const scope = [nativeMessagesReviewPurpose, epoch, ownerId, organizationId, terms.deviceId, terms.enrollmentId, ownerGeneration,
         terms.triggerId, terms.revision, terms.conversationId, terms.digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt].join("\n")
       const expected = createHmac("sha256", secret).update(scope).digest()
       return timingSafeEqual(expected, Buffer.from(proof, "hex")) ? Object.freeze({ ...terms }) as VerifiedMessagesReview : undefined
