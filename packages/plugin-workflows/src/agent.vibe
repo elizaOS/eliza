@@ -246,7 +246,6 @@ effect function perform(
   const request = typeof message.content.text === "string" ? message.content.text : ""
   const zone = ownerZone(runtime, message)
   const reading = { timeZone: zone }
-  const nextCron = service.host.nextCron
   switch (op) {
     case "list":
     case "search": return try listWorkflows(runtime, service, op, params, zone, nowMs)
@@ -296,7 +295,7 @@ effect function perform(
         if (made.kind === "unconfirmed") throw new WorkflowWriteFailed({ refused: new WorkflowRefused({ status: 502, message: "The scheduled prompt's save could not be confirmed." }), beforeWrite: false })
         if (made.kind === "refused") return notApplied(made.code, made.text, made.text, { retryable: made.code === "AUTOMATION_SCHEDULE_INVALID" })
         const { row } = made
-        const next = row.on ? nextOccurrence(row.schedule, nowMs, nextCron) : undefined
+        const next = row.on ? nextOccurrence(row.schedule, nowMs, service.host.nextCron) : undefined
         const standing = row.on
           ? `It is on.${next === undefined ? "" : ` Its next scheduled time is ${instantWords(next, zone)}.`}`
           : `It was saved and is off${made.offBecause === undefined ? "" : ` because ${made.offBecause}`}. Turn it on in Workflows.`
