@@ -6,7 +6,6 @@ import {
 } from "@elizaos/agent-host"
 import { clockWords, spokenName, type Schedule } from "./when.ts"
 
-/** A row the Workflows list holds beside the workflows: a prompt the agent sends on a schedule, or a task it keeps for the owner. */
 export interface AutomationRow {
   readonly kind: "prompt" | "task"
   readonly label: "scheduled prompt" | "reminder" | "scheduled task"
@@ -15,7 +14,6 @@ export interface AutomationRow {
   readonly on: boolean
   readonly schedule: Schedule
   readonly revision: number
-  /** When it last ran: an instant, never since it was saved, or not known to this list. */
   readonly lastRan: number | "never" | "unknown"
 }
 
@@ -26,7 +24,6 @@ export interface OtherAutomations {
   readonly unread: readonly UnreadSource[]
 }
 
-/** How a run asked from chat ended: `code` is empty when it started. */
 export interface AutomationRun {
   readonly started: boolean
   readonly code: string
@@ -80,7 +77,6 @@ function sorted(rows: readonly AutomationRow[]): AutomationRow[] {
   return [...rows].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
-/** The scheduled prompts and the owner's tasks the Workflows list shows: every prompt, and each task that still waits or repeats. */
 export effect function otherAutomations(runtime: IAgentRuntime, ownerZone: string): OtherAutomations!! {
   const prompts = promptsOf(runtime)
   const tasks = tasksOf(runtime)
@@ -98,7 +94,6 @@ function withoutFiller(spoken: string): string {
   return bare || spoken
 }
 
-/** The rows a name names: every row whose name it is as spoken, else with the, my, workflow and automation set aside on both sides, else every row that holds it as whole words. */
 export function namedAutomations(rows: readonly AutomationRow[], reference: string): AutomationRow[] {
   const given = spokenName(reference)
   if (given === "") return []
@@ -140,7 +135,6 @@ effect function fireTask(runtime: IAgentRuntime, row: AutomationRow, ownerZone: 
   }
 }
 
-/** Start one run of a scheduled prompt or task now, and say only what its scheduler answered. */
 export function runAutomation(runtime: IAgentRuntime, row: AutomationRow, ownerZone: string): AutomationRun!! {
   return row.kind === "prompt" ? startPrompt(runtime, row) : fireTask(runtime, row, ownerZone)
 }
@@ -151,7 +145,6 @@ const enableRefusals: Readonly<Record<string, string>> = {
   StaleRevision: "it changed while it was being switched on",
 }
 
-/** Save a prompt the agent carries out on a cron in the owner's zone, then switch it on. */
 export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft): ScheduledPrompt!! {
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return { kind: "refused", code: "AUTOMATION_UNAVAILABLE", text: "Scheduled prompts are unavailable on this agent. Nothing was created." }

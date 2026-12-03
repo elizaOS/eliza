@@ -364,7 +364,8 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     try propose("search for felines on wikipedia.com", siteSearch("felines", "wikipedia.com")),
     try propose("Go to wikipedia.com and search for felines", siteSearch("big cats", "wikipedia.com")),
     try propose("search wikipedia for felines", siteSearch("felines", "https://www.wikipedia.org/")),
-    try propose("Go to wikipedia.com and search for felines", navigate("wikipedia.com")),
+    try propose("Go to wikipedia.com and search for felines", navigate("https://en.wikipedia.org/wiki/Special:Search?search=felines")),
+    try propose("Go to wikipedia.com and search for felines", navigate("wikipedia.com"), tabsOnly),
     try propose("Make a new tab and go to google.com", navigate("google.com", true)),
     try propose("Make a new tab and go to google.com and delete my files", navigate("google.com", true)),
   ]
@@ -411,7 +412,7 @@ it.effect(`Ground a Browser proposal in the owner's own words or an exact page l
     assert.deepStrictEqual(beside, [
       direct(siteSearch("felines", "https://wikipedia.com/")), direct(siteSearch("felines", "https://wikipedia.com/")), direct(siteSearch("felines", "https://wikipedia.com/")),
       reviewed(siteSearch("big cats", "https://wikipedia.com/")), reviewed(siteSearch("felines", "https://www.wikipedia.org/")),
-      direct(navigate("https://wikipedia.com/")), direct(navigate("https://google.com/", true)), reviewed(navigate("https://google.com/", true)),
+      direct(siteSearch("felines", "https://wikipedia.com/")), direct(navigate("https://wikipedia.com/")), direct(navigate("https://google.com/", true)), reviewed(navigate("https://google.com/", true)),
     ])
     assert.deepStrictEqual(
       [besideBrowserOpen("Don't make a new tab and go to google.com"), besideBrowserOpen("go to example.com and don't search for cats"), directBrowserSiteSearch("look up the weather on monday")],
