@@ -1,8 +1,19 @@
 // spec/agent/host/launch.md, "Story: Start the agent from one launch document"; spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key"
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { NativeMessagesReviewTerms } from "../../src/access/auth.vibe";
+
+export function signMessagesReview(terms: NativeMessagesReviewTerms, epoch: number) {
+  const key = Buffer.alloc(32, 6);
+  const content = [
+    "eliza.native.scheduled-messages-review.v1", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
+    terms.enrollmentId, terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
+    terms.digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt,
+  ].join("\n");
+  return { key: key.toString("base64url"), proof: createHmac("sha256", key).update(content).digest("hex") };
+}
 
 export interface Scratch {
   readonly path: string;

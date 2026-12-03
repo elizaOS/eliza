@@ -9,15 +9,16 @@ import type { CloudFake } from "./support/cloud-fake.ts"
 
 module node {
   import { setTimeout as delay } from "node:timers/promises"
-  import { Effect } from "effect"
+  import { Effect, Redacted } from "effect"
   import { vi } from "vitest"
   import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, stringToUuid, validateUuid, type UUID } from "@elizaos/core"
   import type { RunningAgent } from "../src/host/process.vibe"
-  import { authorizeScheduledMessagesRead } from "../src/schedule/reviewed-messages.vibe"
+  import { nativeMessagesReviewAuthorizations, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
+  import { authorizeScheduledMessagesRead, commitScheduledMessagesReview, savedScheduledMessagesSource, scheduledMessagesReviewDigest } from "../src/schedule/reviewed-messages.vibe"
   import { getTrigger, triggerKeeping } from "../src/schedule/store.vibe"
   import type { ScheduledCommunicationsSource, ScheduledMessagesAuthority } from "../gen/agent__schedule__triggers.effect.vibe"
   import { held, text, type CloudFake } from "./support/cloud-fake.ts"
-  import { account, type LaunchFrame } from "./support/scratch.ts"
+  import { account, signMessagesReview, type LaunchFrame } from "./support/scratch.ts"
   import { request, type LocalRequest } from "./support/socket-client.ts"
 
   export interface Bench {
@@ -126,24 +127,50 @@ module node {
     const listed = await ask<Replies["triggers"]>(bench, "GET", "/api/triggers")
     const enabled = await ask<Replies["trigger"]>(bench, "PUT", `/api/triggers/${id}`, { enabled: true, expectedRevision: 1 })
     const staleEnable = await ask<Replies["any"]>(bench, "PUT", `/api/triggers/${id}`, { enabled: false, expectedRevision: 1 })
+    const adapter = bench.running.runtime.adapter
+    const due = Math.ceil(start / 60_000) * 60_000
+    const room = created.body.deliveryConversationId ?? ""
+    const stored = await Effect.runPromise(getTrigger(adapter, id))
+    if (stored === undefined) throw new Error("The new prompt trigger is missing")
+    const liveScope = { ownerId: account.userId, organizationId: account.organizationId, deviceId: "agent-device", enrollmentId: "enrollment-1", ownerGeneration: 5 }
+    const first: NativeMessagesReviewTerms = {
+      ...liveScope, id: "b9faa1ab-338f-49f4-a9b4-3615880a290f", triggerId: id, revision: enabled.body.trigger.revision,
+      conversationId: room, digest: scheduledMessagesReviewDigest(stored, undefined), decision: "authorize", grantExpiresAt: due + 60_000,
+      expiresAt: Date.now() + 25_000,
+    }
+    const writeReview = (terms: NativeMessagesReviewTerms, scope = () => liveScope) => {
+      const { key, proof } = signMessagesReview(terms, bench.frame.epoch)
+      const check = nativeMessagesReviewAuthorizations(Redacted.make(key), bench.frame.epoch, liveScope.ownerId, liveScope.organizationId)
+      const verified = check?.(terms, proof, Date.now())
+      if (verified === undefined) throw new Error("The supervisor signature is not current")
+      return Effect.runPromise(commitScheduledMessagesReview(adapter, verified, scope))
+    }
+    const foreign = await writeReview(first, () => ({ ...liveScope, enrollmentId: "other-enrollment" }))
+    const granted = await writeReview(first)
+    const revoke = { ...first, id: "971f52e1-6308-4d76-9de3-8c8679972e60", decision: "revoke", digest: scheduledMessagesReviewDigest(stored, first.id) } as const
+    const revoked = await writeReview(revoke)
+    const replay = await writeReview(first)
+    const second = { ...first, id: "36a32290-d77b-46f3-b740-3a4ba1125943" }
+    const replaced = await writeReview(second)
+    const oldRevocation = await writeReview({ ...revoke, id: "632815d4-334e-469b-9f46-d203db5cc1e8" })
+    const source = await Effect.runPromise(savedScheduledMessagesSource(adapter, id))
+    if (source.tag !== "ReviewedMessages") throw new Error("The current native review was not stored")
+    const grant = source.grant
+    const publicRow = await ask<Replies["trigger"]>(bench, "GET", `/api/triggers/${id}`)
     let release = () => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
     bench.cloud.script(held(gate, text("Time for water.")))
     const before = inferences(bench.cloud)
-    const due = Math.ceil(start / 60_000) * 60_000
     vi.setSystemTime(due + 1_000)
     await settle("the scheduled run to reach the model", async () => inferences(bench.cloud), (count) => count > before)
-    const conversationId = created.body.deliveryConversationId ?? ""
+    const conversationId = room
     const authority = {
-      tag: "CurrentMessagesAuthority", grantId: "review-1", ownerId: account.userId, deviceId: "agent-device",
-      enrollmentId: "enrollment-1", ownerGeneration: 5, conversationId,
+      tag: "CurrentMessagesAuthority", grantId: grant.grantId, ownerId: account.userId, deviceId: liveScope.deviceId,
+      enrollmentId: liveScope.enrollmentId, ownerGeneration: liveScope.ownerGeneration, conversationId,
     } as const
-    const { tag: _authorityTag, ...binding } = authority
-    const grant = { ...binding, triggerId: id, revision: enabled.body.trigger.revision, reviewedAt: start, expiresAt: due + 60_000 }
-    const source = { tag: "ReviewedMessages", grant } as const
     const occurrence = { triggerId: id, revision: grant.revision, conversationId, scheduledAt: due }
     const authorize = (reviewed: ScheduledCommunicationsSource = source, live: ScheduledMessagesAuthority = authority, run = occurrence) =>
-      Effect.runPromise(authorizeScheduledMessagesRead(bench.running.runtime.adapter, run, reviewed, () => live))
+      Effect.runPromise(authorizeScheduledMessagesRead(adapter, run, reviewed, () => live))
     const admitted = await authorize()
     const blocked = [
       await authorize({ tag: "OrdinaryPrompt" }),
@@ -180,6 +207,9 @@ module node {
         edited: { status: edited.status, revision: edited.body.trigger.revision },
         staleEdit: `${staleEdit.status} ${staleEdit.body.error ?? ""}`,
         messagesReview: {
+          recorded: foreign === undefined && granted?.kind === "granted" && revoked?.kind === "revoked" &&
+            replay === undefined && replaced?.kind === "granted" && oldRevocation === undefined && grant.grantId === second.id &&
+            !JSON.stringify(publicRow.body).includes(second.id),
           admitted: admitted?.grant.triggerId === id && admitted.grant.revision === grant.revision &&
             admitted.grant.grantId === grant.grantId && admitted.grant.conversationId === conversationId &&
             admitted.scheduledAt === due && admitted.timeZone === "UTC",
@@ -390,7 +420,7 @@ it.effect(`A trigger is saved disabled, fires once on schedule, keeps edits made
       staleEnable: "409 stale_revision",
       edited: { status: 200, revision: 3 },
       staleEdit: "409 stale_revision",
-      messagesReview: { admitted: true, blocked: true, blockedAfterEdit: true, blockedAfterCompletion: true },
+      messagesReview: { recorded: true, admitted: true, blocked: true, blockedAfterEdit: true, blockedAfterCompletion: true },
       fired: [{ status: "success", source: "scheduler" }],
       inferences: 1,
       kept: { instructions: "Remind me to drink tea", revision: 3, enabled: true },

@@ -197,8 +197,8 @@ owner saw. It uses the launch's Messages review key and the signed purpose
 `eliza.native.scheduled-messages-review.v1`, separate from the wallet.
 The proof names the launch epoch, account, device enrollment and owner
 generation, exact trigger, revision and delivery conversation, the digest
-of the displayed review, the decision, and its review ID and expiry. The
-proof is current for up to 30 seconds by the last observed time of that
+of the displayed review, the decision, the grant's expiry, and the review
+ID and proof expiry. The proof is current for up to 30 seconds by the last observed time of that
 launch. A valid signature verifies those fields for the grant store, which
 alone consumes the review ID and changes the approved grant.
 

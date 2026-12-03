@@ -182,6 +182,11 @@ or stale occurrence cannot admit a Messages read. An ordinary prompt has no
 Messages source. The grant and its admission do not enter the trigger API or
 the model's context. Admission is checked again before returning a native
 read and a revoked or superseded read yields no message data.
+Recording a native approval locks the saved trigger and checks its room,
+revision, cron schedule, owner scope and the digest of the review that
+was displayed. The review receipt and grant update are one write
+transaction. A used review ID cannot change the grant again. Revocation
+removes only the reviewed grant, and cannot undo a newer grant.
 
 ```quint
 type ScheduledMessagesGrant = { grantId: str, triggerId: str, revision: int, conversationId: str, ownerId: str, deviceId: str, enrollmentId: str, ownerGeneration: int, reviewedAt: int, expiresAt: int }
@@ -194,6 +199,10 @@ pure val sampleMessagesOccurrence: ScheduledMessagesOccurrence = { triggerId: "t
 pure val messagesSourceValues = Set(OrdinaryPrompt, ReviewedMessages({ grant: sampleMessagesGrant }))
 pure val messagesAuthorityValues = Set(NoMessagesAuthority, sampleMessagesAuthority)
 pure val messagesOccurrenceValues = Set(sampleMessagesOccurrence, { ...sampleMessagesOccurrence, revision: 1 })
+pure def scheduledMessagesReviewFor(t: Trigger, revision: int, conversationId: str): bool =
+  t.life == Saved and t.enabled and t.schedule == CronSchedule and t.revision == revision and t.room == conversationId
+pure def lawDisabledTriggersCannotAuthorizeMessages(t: Trigger, revision: int, conversationId: str): bool =
+  not(t.enabled) implies not(scheduledMessagesReviewFor(t, revision, conversationId))
 pure def scheduledMessagesGrantMatches(messagesGrant: ScheduledMessagesGrant, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence, checkedAt: int): bool =
   messagesGrant.triggerId != "" and messagesGrant.triggerId == messagesOccurrence.triggerId and messagesGrant.revision == messagesOccurrence.revision and
     messagesGrant.conversationId == messagesOccurrence.conversationId and messagesGrant.reviewedAt >= 0 and

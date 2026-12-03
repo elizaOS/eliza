@@ -5,20 +5,10 @@ import { createRouter } from "../src/access/router.vibe"
 import type { LocalRoute } from "@elizaos/agent"
 import { boot, call as reach, host, ready, startInProcess } from "./support/kernel.vibe"
 import { request, type LocalAnswer, type Refusal } from "./support/socket-client.ts"
+import { signMessagesReview } from "./support/scratch.ts"
 
 module node {
   import { createHmac } from "node:crypto"
-  import type { NativeMessagesReviewTerms } from "../src/access/auth.vibe"
-
-  export function approveMessagesReview(terms: NativeMessagesReviewTerms, epoch: number) {
-    const key = Buffer.alloc(32, 6)
-    const content = [
-      "eliza.native.scheduled-messages-review.v1", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
-      terms.enrollmentId, terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
-      terms.digest, terms.decision, terms.id, terms.expiresAt,
-    ].join("\n")
-    return { key: key.toString("base64url"), proof: createHmac("sha256", key).update(content).digest("hex") }
-  }
 
   export function approveWalletExport() {
     const key = Buffer.alloc(32, 7)
@@ -36,7 +26,7 @@ module node {
     }
   }
 }
-import { approveMessagesReview, approveWalletExport } from node
+import { approveWalletExport } from node
 
 const launchToken = "launch-token-epoch-1"
 const agentId = "0b7c3a52-7e1f-4c55-9a4e-2f0d8b6c1e93"
@@ -55,10 +45,10 @@ it('A scheduled Messages signature confirms only the review shown in the current
   const terms: NativeMessagesReviewTerms = {
     id: "b9faa1ab-338f-49f4-a9b4-3615880a290f", ownerId: "owner", organizationId: "org",
     deviceId: "phone", enrollmentId: "enrollment", ownerGeneration: 2, triggerId: "daily",
-    revision: 3, conversationId: "origin", digest: "a".repeat(64), decision: "authorize", expiresAt: 35_000,
+    revision: 3, conversationId: "origin", digest: "a".repeat(64), decision: "authorize", grantExpiresAt: 80_000, expiresAt: 35_000,
   }
   const epoch = 4
-  const { key, proof } = approveMessagesReview(terms, epoch)
+  const { key, proof } = signMessagesReview(terms, epoch)
   const verifier = (forEpoch: number, boundKey = key) =>
     nativeMessagesReviewAuthorizations(Redacted.make(boundKey), forEpoch, terms.ownerId, terms.organizationId)
   const verify = verifier(epoch)
@@ -67,7 +57,7 @@ it('A scheduled Messages signature confirms only the review shown in the current
     { ...terms, organizationId: "foreign" }, { ...terms, ownerId: "foreign" }, { ...terms, deviceId: "foreign" },
     { ...terms, enrollmentId: "replaced" }, { ...terms, ownerGeneration: 3 }, { ...terms, revision: 4 },
     { ...terms, conversationId: "other" }, { ...terms, triggerId: "other" }, { ...terms, decision: "revoke" },
-    { ...terms, digest: "b".repeat(64) }, { ...terms, expiresAt: 35_001 },
+    { ...terms, digest: "b".repeat(64) }, { ...terms, expiresAt: 35_001 }, { ...terms, grantExpiresAt: 80_001 },
     { ...terms, id: "971f52e1-6308-4d76-9de3-8c8679972e60" },
   ]
   assert.deepStrictEqual({

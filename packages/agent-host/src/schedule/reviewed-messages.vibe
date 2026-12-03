@@ -1,9 +1,99 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
 import type { IDatabaseAdapter } from "@elizaos/core"
+import type { VerifiedMessagesReview } from "../access/auth.vibe"
 import {
   admitsScheduledMessages, type ScheduledCommunicationsSource, type ScheduledMessagesAuthority, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence,
 } from "../../gen/agent__schedule__triggers.effect.vibe"
 import { getTrigger } from "./store.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { Schema } from "effect"
+  import type { IDatabaseAdapter } from "@elizaos/core"
+  import { scheduledMessagesReviewFor, type ScheduledMessagesGrant } from "../../gen/agent__schedule__triggers.ts"
+  import type { VerifiedMessagesReview } from "../access/auth.vibe"
+  import { withinTransaction, type Sql } from "../storage/transaction.vibe"
+  import { triggerIn, type StoredTrigger } from "./store.vibe"
+
+  export type MessagesReviewScope = Pick<VerifiedMessagesReview, "ownerId" | "organizationId" | "deviceId" | "enrollmentId" | "ownerGeneration">
+  export type MessagesReviewWrite = { readonly kind: "granted"; readonly grant: ScheduledMessagesGrant } | { readonly kind: "revoked" }
+
+  const Grant = Schema.Struct({
+    grantId: Schema.NonEmptyString, triggerId: Schema.NonEmptyString, revision: Schema.Int, conversationId: Schema.NonEmptyString,
+    ownerId: Schema.NonEmptyString, deviceId: Schema.NonEmptyString, enrollmentId: Schema.NonEmptyString, ownerGeneration: Schema.Int,
+    reviewedAt: Schema.Int, expiresAt: Schema.Int,
+  })
+  const decodeGrant = Schema.decodeUnknownSync(Grant)
+
+  export function scheduledMessagesReviewDigest(trigger: StoredTrigger, previousGrantId: string | undefined): string {
+    const { details, state } = trigger
+    return createHash("sha256").update(JSON.stringify(["messages", trigger.id, state.revision, state.room, details.displayName,
+      details.instructions, details.timezone, details.cronExpression, previousGrantId ?? null])).digest("hex")
+  }
+
+  async function grantIn(sql: Sql, id: string): Promise<ScheduledMessagesGrant | undefined> {
+    const { rows: [row] } = await sql.query<{ data: unknown }>("SELECT data FROM schedule_messages_grants WHERE trigger_id = $1", [id])
+    return row === undefined ? undefined : decodeGrant(row.data)
+  }
+
+  export function readMessagesGrant(adapter: IDatabaseAdapter, id: string): Promise<ScheduledMessagesGrant | undefined> {
+    return withinTransaction(adapter, "scheduled Messages review", (sql) => grantIn(sql, id))
+  }
+
+  export function commitMessagesReview(
+    adapter: IDatabaseAdapter, review: VerifiedMessagesReview, scope: () => MessagesReviewScope | undefined, time: () => number,
+  ): Promise<MessagesReviewWrite | undefined> {
+    return withinTransaction(adapter, "scheduled Messages review", async (sql) => {
+      const currentTrigger = await triggerIn(sql, review.triggerId, true)
+      if (currentTrigger === undefined || !scheduledMessagesReviewFor(currentTrigger.state, review.revision, review.conversationId)) return undefined
+      const previous = await grantIn(sql, review.triggerId)
+      const current = () => {
+        const now = time()
+        const authority = scope()
+        return authority !== undefined && authority.ownerId === review.ownerId && authority.organizationId === review.organizationId &&
+          authority.deviceId === review.deviceId && authority.enrollmentId === review.enrollmentId && authority.ownerGeneration === review.ownerGeneration &&
+          now >= 0 && now < review.expiresAt
+      }
+      const reviewedAt = time()
+      if (!current() || review.digest !== scheduledMessagesReviewDigest(currentTrigger, previous?.grantId) ||
+          (review.decision === "authorize" ? reviewedAt >= review.grantExpiresAt : previous?.expiresAt !== review.grantExpiresAt)) return undefined
+      await sql.query("DELETE FROM schedule_messages_review_receipts WHERE expires_at <= $1", [reviewedAt])
+      const receipt = await sql.query("INSERT INTO schedule_messages_review_receipts (id, expires_at) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [review.id, review.expiresAt])
+      if (receipt.affectedRows !== 1) return undefined
+      if (review.decision === "revoke") {
+        await sql.query("DELETE FROM schedule_messages_grants WHERE trigger_id = $1", [review.triggerId])
+        if (!current()) throw new Error("The Messages review scope changed before revocation")
+        return { kind: "revoked" }
+      }
+      const grant: ScheduledMessagesGrant = {
+        grantId: review.id, triggerId: review.triggerId, revision: review.revision, conversationId: review.conversationId,
+        ownerId: review.ownerId, deviceId: review.deviceId, enrollmentId: review.enrollmentId,
+        ownerGeneration: review.ownerGeneration, reviewedAt, expiresAt: review.grantExpiresAt,
+      }
+      await sql.query(`INSERT INTO schedule_messages_grants (trigger_id, data) VALUES ($1, $2::jsonb)
+        ON CONFLICT (trigger_id) DO UPDATE SET data = EXCLUDED.data`, [review.triggerId, JSON.stringify(grant)])
+      if (!current()) throw new Error("The Messages review scope changed before approval")
+      return { kind: "granted", grant }
+    })
+  }
+}
+
+import { commitMessagesReview, readMessagesGrant, type MessagesReviewScope, type MessagesReviewWrite } from node
+export { scheduledMessagesReviewDigest } from node
+
+export effect function commitScheduledMessagesReview(
+  adapter: IDatabaseAdapter, review: VerifiedMessagesReview, currentScope: () => MessagesReviewScope | undefined,
+): (MessagesReviewWrite | undefined)!! {
+  const clock = try Clock.Clock
+  const written = tryPromise({ try: () => commitMessagesReview(adapter, review, currentScope, () => clock.currentTimeMillisUnsafe()), catch: (cause) => cause })
+  return written catch () => undefined
+}
+
+export effect function savedScheduledMessagesSource(adapter: IDatabaseAdapter, id: string): ScheduledCommunicationsSource!! {
+  const read = tryPromise({ try: () => readMessagesGrant(adapter, id), catch: (cause) => cause })
+  const grant = read catch () => undefined
+  return grant === undefined ? { tag: "OrdinaryPrompt" } : { tag: "ReviewedMessages", grant }
+}
 
 interface ScheduledMessagesRead {
   readonly grant: ScheduledMessagesGrant
