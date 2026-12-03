@@ -369,7 +369,16 @@ journey(`An alarm whose host slept through its time is missed, never rung late, 
   const later = await startAgent(dir, undefined, eleven + 20 * minute)
   assert.deepInclude((await run(later.phone.snapshot())).alarms.items[1], { phase: "Idle", missed: true })
   assert.deepStrictEqual([later.posted, later.withdrawn], [[], ["clock:alarm:2"]])
+  await run(later.phone.alarm({ type: "create", hour: 12, minute: 0, daysMask: 127, snoozeMinutes: 10, vibrate: true, label: "Daily", sound: "Radar" }))
   await later.stop()
+
+  const nextNoon = Date.UTC(2026, 11, 2, 12, 0)
+  const revived = await startAgent(dir, undefined, nextNoon - 400)
+  revived.at(nextNoon)
+  for (let tries = 0; tries < 60 && revived.posted.length === 0; tries += 1) await runPromise(sleep("50 millis"))
+  assert.deepStrictEqual(revived.posted, ["clock:alarm:3"])
+  assert.deepInclude((await run(revived.phone.snapshot())).alarms.items[2], { phase: "Ringing", missed: false })
+  await revived.stop()
 })
 
 journey(`An alarm rings at its time on the zone the host gives, across a change of the clocks too, with nobody reading Clock (${stories.manage}; ${stories.ring})`, async (dir) => {
