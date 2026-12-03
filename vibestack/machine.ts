@@ -1,21 +1,21 @@
 // What the generated machines of a package share when its program runs: proof that an event was accepted, the
 // receipts filed from one, and who sent an event. Generation copies it into each package's gen/ as _machine.ts
 // (units.ts), which the package's adapters and its own code import from that gen/ alone, so a proof or a sender belongs
-// to the package that made it. Each is a type keyed by a symbol this module declares and does not export, so no other
-// module can write one down: a proof comes from `prove`, which generated code alone imports; a receipt from
-// `fileReceipt` or `fileDebt`; a sender from `authenticated`, which the host's sign-in alone imports (eslint.ts holds
-// the imports to that). The symbols exist only as types, so nothing here adds a field to a state.
-declare const accepted: unique symbol;
-declare const filed: unique symbol;
-declare const signedIn: unique symbol;
+// to the package that made it. Each is a type with a member, private or protected, of a class this module declares and
+// exports as a type at most, so no other module can write one down, and a copy by a spread does not have it (a proof's
+// is protected, since a declaration file keeps the type of none that is private): a proof comes from `prove`, which
+// generated code alone imports; a receipt from `fileReceipt` or `fileDebt`; a sender from `authenticated`, which the
+// host's sign-in alone imports (eslint.ts holds the imports to that). The classes exist only as types, so nothing here
+// adds a field to a state.
+declare class Filed { private readonly filed: true }
+declare class SignedIn { private readonly signedIn: true }
 
 /** An event of a machine: a transition's name and what it carries. */
 interface Sent { readonly type: string }
 
 /** Evidence that the machine `Spec` accepted the event `E`: its guard allowed it and its transition ran. */
-export interface Accepted<Spec extends string, E extends Sent> {
-  readonly [accepted]: { readonly spec: Spec; readonly event: E };
-}
+declare class Accepted<Spec extends string, E extends Sent> { protected readonly accepted: { readonly spec: Spec; readonly event: E } }
+export type { Accepted };
 
 /**
  * What `send` and `apply` return: the state the event led to, which is also the proof that it was accepted. A state
@@ -27,16 +27,32 @@ export type Proven<S, Spec extends string, E extends Sent> = S extends object ? 
  * That the effect `Effect` happened. `Step` is the transition of `Spec` whose accepted event it is filed for, with
  * that event; or null, with no event, for an effect the spec does not model, which is a debt and says so.
  */
-export interface Receipt<Spec extends string, Effect extends string, Step extends string | null> {
+export interface Receipt<Spec extends string, Effect extends string, Step extends string | null> extends Filed {
   readonly spec: Spec;
   readonly effect: Effect;
   readonly step: Step;
   readonly event: Step extends null ? null : Sent;
-  readonly [filed]: true;
 }
 
 /** Who sent an event, as the host's sign-in established it: a value of the spec's sender type that `authenticated` returned. */
-export type Sender<By> = By & { readonly [signedIn]: true };
+export type Sender<By> = By & SignedIn;
+
+/**
+ * The events of `E` that the sender `By` can send, by a machine's `admits` table: those whose guard's conditions on
+ * the sender alone do not refuse it.
+ */
+export type SentBy<E extends Sent, Admits extends { readonly [Step in E["type"]]: readonly unknown[] }, By> =
+  E extends unknown ? (By extends Admits[E["type"]][number] ? E : never) : never;
+
+/** The names of the events of `E` that carry nothing but their name: what a button or a word can send as it is. */
+export type Bare<E extends Sent> = E extends unknown ? ({ readonly type: E["type"] } extends E ? E["type"] : never) : never;
+
+/**
+ * An instance of a kind as its spec's Effect adapter exports it, for the kind's lowering in the program to take: the
+ * instance; the Schema of the input its spec declares for it (`<Name>Input`), or undefined where it declares none;
+ * and, as a type alone, the events of the machine it binds.
+ */
+export interface Bound<Instance, Input, Event extends Sent> { readonly instance: Instance; readonly input: Input; readonly event?: Event }
 
 const proofs = new WeakMap<object, { readonly spec: string; readonly event: Sent }>();
 
@@ -56,10 +72,10 @@ export function prove<S, Spec extends string, E extends Sent>(spec: Spec, state:
 /**
  * The receipt of `effect` for the event `proof` was accepted with. Its type names that event's transition, so a
  * receipt for one step cannot be filed from the proof of another, nor from another machine's. A value that `send` or
- * `apply` did not return, which only a cast or a copy of a proof can pass off as one, is a defect.
+ * `apply` did not return, which only a cast can pass off as one, is a defect.
  * @throws {never}
  */
-export function fileReceipt<Spec extends string, Effect extends string, E extends Sent>(spec: Spec, effect: Effect, proof: Accepted<Spec, E>): Receipt<Spec, Effect, E["type"]> {
+export function fileReceipt<Spec extends string, Effect extends string, E extends Sent>(spec: Spec, effect: Effect, proof: Accepted<NoInfer<Spec>, E>): Receipt<Spec, Effect, E["type"]> {
   const found = proofs.get(proof);
   if (found?.spec !== spec) throw new TypeError(`a receipt for ${effect} of ${spec} needs what send or apply returned for the accepted event, unchanged`);
   return { spec, effect, step: found.event.type, event: found.event } as Receipt<Spec, Effect, E["type"]>;

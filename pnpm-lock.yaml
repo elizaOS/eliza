@@ -150,6 +150,9 @@ catalogs:
     typescript-eslint:
       specifier: ^8.72.2
       version: 8.72.2
+    uqr:
+      specifier: ^0.1.3
+      version: 0.1.3
     vite:
       specifier: 8.3.5
       version: 8.3.5
@@ -3493,6 +3496,9 @@ importers:
       tailwindcss:
         specifier: 'catalog:'
         version: 4.3.5
+      uqr:
+        specifier: 'catalog:'
+        version: 0.1.3
       vibelang:
         specifier: 0.0.13
         version: 0.0.13(patch_hash=84f6bd90a8ff37080f66a93718a62ff76b42541194e36701abb285d694f59ee8)(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
@@ -9979,6 +9985,9 @@ packages:
     hasBin: true
     peerDependencies:
       browserslist: '>= 4.21.0'
+
+  uqr@0.1.3:
+    resolution: {integrity: sha512-0rjE8iEJe4YmT9TOhwsZtqCMRLc5DXZUI2UEYUUg63ikBkqqE5EYWaI0etFe/5KUcmcYwLih2RND1kq+hrUJXA==}
 
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
@@ -17091,6 +17100,8 @@ snapshots:
       browserslist: 4.29.5
       escalade: 3.2.0
       picocolors: 1.1.1
+
+  uqr@0.1.3: {}
 
   uri-js@4.4.1:
     dependencies:

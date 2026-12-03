@@ -40,6 +40,8 @@ module node {
     readonly enabled: boolean
     readonly revision: number
     readonly scheduledAtIso?: string
+    readonly program?: "communications-recap-v1"
+    readonly deliveryConversationId?: string
   }
 
   interface WireRun {
@@ -241,6 +243,9 @@ module node {
     const delivered = await ask<{ readonly messages: readonly { readonly role: string; readonly text: string }[] }>(bench, "GET", path)
     const reviewedReply = delivered.body.messages.find(({ text }) => text.startsWith("The ferry leaves at seven."))
     const modelRequest = lastModelRequest(bench.cloud)
+    const listed = await ask<Replies["triggers"]>(bench, "GET", "/api/triggers")
+    const opened = await ask<Replies["trigger"]>(bench, "GET", `/api/triggers/${id}`)
+    const publicTriggers = [listed.body.triggers.find((trigger) => trigger.id === id), opened.body.trigger]
     return {
       forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status, changedReads: changedReads.status,
       reviewed: [registered, forged.status, older.status, trusted.status, revoked, reenrolled, superseded.status, fresh.status],
@@ -252,6 +257,8 @@ module node {
           prepared.body.display.conversation.title === "Nightly recap", cronExpression: prepared.body.display.cronExpression === cronExpression },
       },
       runs: shape(run.body.runs), storedProgram: (await prompts.list()).find((trigger) => trigger.id === id)?.program,
+      readback: publicTriggers.map((trigger) => [trigger?.program, trigger?.deliveryConversationId === conversationId]),
+      reviewPrivate: !JSON.stringify(publicTriggers).includes(renewed.id) && !JSON.stringify(publicTriggers).includes(current.id),
       withoutFreshReview, manual: { status: manual.status, reads: manualRead },
       ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text, reviewedReply: reviewedReply?.text,
       nativeWindow: windows.map(({ startAt, endAt }) => [startAt - next, endAt - next]),
@@ -619,6 +626,7 @@ it.effect(`A scheduled communications recap accounts for each read when the mode
       },
     },
     runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
+    readback: [["communications-recap-v1", true], ["communications-recap-v1", true]], reviewPrivate: true,
     withoutFreshReview: { inferences: 0, reads: 0 }, manual: { status: 200, reads: 0 },
     ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
     reviewedReply: "The ferry leaves at seven.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: partial text excerpts",

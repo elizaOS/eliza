@@ -606,6 +606,8 @@ jobs:
             tasks: //#selftest:tools:a
           - name: selftest-b
             tasks: //#selftest:tools:b
+          - name: selftest-c
+            tasks: //#selftest:tools:c
           - name: selftest-rest
             tasks: //#selftest:tools:rest
     env: *cache-env

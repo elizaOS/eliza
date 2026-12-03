@@ -18,6 +18,7 @@
 //   network @mockoon/cli                   spawned in the VibeLang relay test
 //   entry vibestack/remote/box.ts          run over ssh and spawned by path by the remote client and tests, never imported
 //   entry vibestack/machine.ts             read as text by vibestack/units.ts, which copies it into each gen/ as _machine.ts
+//   entry vibestack/{lsc,conform}-worker.ts  spawned by path as worker processes by action.ts and conform.ts, never imported
 //   entry safari extension/*.js             loaded by Safari from the extension's manifest.json and popup.html, never imported
 import vibelang from "vibelang/knip"
 
@@ -71,6 +72,8 @@ export default {
         "vibestack/remote/box.ts",
         "vibestack/chromium.ts",
         "vibestack/machine.ts",
+        "vibestack/lsc-worker.ts",
+        "vibestack/conform-worker.ts",
         "vibestack/*/test/*.test.ts",
         "vibestack/testing/test/fixture/*/src/*.{schema,contract}.{ts,vibe}"
       ],

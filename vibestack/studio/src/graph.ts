@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "../../config.ts";
+import { Worker } from "node:worker_threads";
 import { specName } from "../../parse.ts";
 import type { ComponentIndex } from "../../stories/emit.ts";
 import { short, type Citation } from "../../util.ts";
@@ -596,6 +597,15 @@ function buildEnumProjection(
     }
   }
 
+  const fromCountByState = new Map<string, number>();
+  for (const u of transitions) {
+    const uFrom = extractFromStates(guards.get(u.name)?.body, u.params[0]?.name ?? "s", statusField, variants);
+    if (!uFrom) continue;
+    for (const st of new Set(uFrom)) {
+      fromCountByState.set(st, (fromCountByState.get(st) ?? 0) + 1);
+    }
+  }
+
   const edges: GraphEdge[] = [];
   for (const tr of transitions) {
     const guardDef = guards.get(tr.name);
@@ -626,7 +636,7 @@ function buildEnumProjection(
         const to = branch.to === "__SELF__" ? from : branch.to;
         const fair = parsed.fairs.get(tr.name);
         const live = livenessByFrom.get(from);
-        const liveness = live && from !== to && (fair || transitions.filter((u) => extractFromStates(guards.get(u.name)?.body, u.params[0]?.name ?? "s", statusField, variants)?.includes(from)).length === 1)
+        const liveness = live && from !== to && (fair || fromCountByState.get(from) === 1)
           ? { rule: live.rule, ...(live.within !== undefined ? { within: live.within } : {}), ...(fair ? { fair } : {}) }
           : undefined;
         edges.push(makeEdge(tr, guardDef, roles, from, to, {
@@ -799,29 +809,64 @@ function enrichMeta(
   const targetFile = normSpec(file);
   const allComponents = components?.components ?? [];
   const specCompsMap = new Map<string, { id: string; name: string; file: string }>();
+  const compsByCitedHeading = new Map<string, { id: string; name: string; file: string }[]>();
+  const sameSpecComps: { id: string; name: string; file: string; citedHeadings: Set<string>; uses: string[] }[] = [];
+
   for (const c of allComponents) {
-    const modelMatches = c.model && normSpec(c.model.spec) === targetFile;
-    const citMatches = c.citations?.some((cit) => normSpec(cit.spec) === targetFile);
-    if (modelMatches || citMatches) specCompsMap.set(c.id, { id: c.id, name: c.name, file: c.source.file });
+    const citedHeadings = new Set<string>();
+    for (const cit of c.citations ?? []) {
+      if (normSpec(cit.spec) === targetFile) {
+        citedHeadings.add(cit.heading);
+        let list = compsByCitedHeading.get(cit.heading);
+        if (!list) compsByCitedHeading.set(cit.heading, list = []);
+        list.push({ id: c.id, name: c.name, file: c.source.file });
+      }
+    }
+    const modelMatches = Boolean(c.model && normSpec(c.model.spec) === targetFile);
+    if (modelMatches || citedHeadings.size > 0) {
+      specCompsMap.set(c.id, { id: c.id, name: c.name, file: c.source.file });
+      sameSpecComps.push({ id: c.id, name: c.name, file: c.source.file, citedHeadings, uses: c.uses ?? [] });
+    }
   }
 
   const transSet = new Set(transitions.map((t) => t.name));
   const guardNameSet = new Set([...guards.values()].map((g) => g.name));
-  const cits = (allCitations ?? []).filter((c) => normSpec(c.spec) === targetFile);
-  const testFilesFor = (heading: string) => [...new Set(cits.filter((c) => c.heading === heading && isTestPath(c.at)).map((c) => c.at.replace(/:\d+$/, "")))];
+  const testFilesByHeading = new Map<string, Set<string>>();
+  for (const c of allCitations ?? []) {
+    if (normSpec(c.spec) !== targetFile || !isTestPath(c.at)) continue;
+    let set = testFilesByHeading.get(c.heading);
+    if (!set) testFilesByHeading.set(c.heading, set = new Set());
+    set.add(c.at.replace(/:\d+$/, ""));
+  }
+  const testFilesFor = (heading: string) => [...(testFilesByHeading.get(heading) ?? [])];
 
+  const firstEdgeByRuleKey = new Map<string, GraphEdge>();
+  const edgesByStory = new Map<string, GraphEdge[]>();
+  for (const e of edges) {
+    if (e.ruleKey && !firstEdgeByRuleKey.has(e.ruleKey)) firstEdgeByRuleKey.set(e.ruleKey, e);
+    if (e.story) {
+      let list = edgesByStory.get(e.story);
+      if (!list) edgesByStory.set(e.story, list = []);
+      list.push(e);
+    }
+  }
+
+  const blocksByStoryKey = new Map<string, ParsedRuleBlock[]>();
   const rules: Record<string, RuleMeta> = {};
   for (const block of parsed.ruleBlocks) {
+    let sb = blocksByStoryKey.get(block.storyKey);
+    if (!sb) blocksByStoryKey.set(block.storyKey, sb = []);
+    sb.push(block);
+
     const role = roleOfRule(block, transSet, guardNameSet);
-    const ruleEdges = edges.filter((e) => e.ruleKey === block.key);
-    const firstEdge = ruleEdges[0];
+    const firstEdge = firstEdgeByRuleKey.get(block.key);
+    const defsSet = new Set(block.defs);
     const linkedComps: RuleMeta["components"] = [];
-    for (const c of allComponents) {
-      const sameSpec = (c.model && normSpec(c.model.spec) === targetFile) || c.citations?.some((cit) => normSpec(cit.spec) === targetFile);
-      const citesRule = c.citations?.some((cit) => normSpec(cit.spec) === targetFile && cit.heading === block.heading);
-      const symbols = sameSpec ? (c.uses ?? []).filter((sym) => block.defs.includes(sym)) : [];
+    for (const c of sameSpecComps) {
+      const citesRule = c.citedHeadings.has(block.heading);
+      const symbols = c.uses.length > 0 ? c.uses.filter((sym) => defsSet.has(sym)) : [];
       if (citesRule || symbols.length > 0) {
-        linkedComps.push({ id: c.id, name: c.name, file: c.source.file, symbols });
+        linkedComps.push({ id: c.id, name: c.name, file: c.file, symbols });
       }
     }
     const firstLine = block.quint.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("//"));
@@ -842,8 +887,8 @@ function enrichMeta(
   for (const story of outline.stories) {
     const title = story.title.trim();
     const sKey = storyKey(title);
-    const storyBlocks = parsed.ruleBlocks.filter((b) => b.storyKey === sKey);
-    const storyEdges = edges.filter((e) => e.story === title);
+    const storyBlocks = blocksByStoryKey.get(sKey) ?? [];
+    const storyEdges = edgesByStory.get(title) ?? [];
     const states = [...new Set(storyEdges.flatMap((e) => [e.from, e.to]))];
     const transNames = [...new Set(storyEdges.map((e) => e.name))];
     const allDefs = storyBlocks.flatMap((b) => b.defs);
@@ -851,10 +896,8 @@ function enrichMeta(
     for (const b of storyBlocks) {
       for (const c of rules[b.key]?.components ?? []) compMap.set(c.id, { id: c.id, name: c.name, file: c.file });
     }
-    for (const c of allComponents) {
-      if (c.citations?.some((cit) => normSpec(cit.spec) === targetFile && cit.heading === title)) {
-        compMap.set(c.id, { id: c.id, name: c.name, file: c.source.file });
-      }
+    for (const c of compsByCitedHeading.get(title) ?? []) {
+      compMap.set(c.id, c);
     }
     const tests = [...new Set([...testFilesFor(title), ...storyBlocks.flatMap((b) => rules[b.key]?.tests ?? [])])];
     stories[sKey] = {
@@ -985,8 +1028,8 @@ function locateGenModule(root: string, moduleName: string): string | undefined {
 }
 
 const SIM_GRAPH_CACHE_LIMIT = 64;
+const SIM_WORKER_RECYCLE_LIMIT = 48;
 const simSpecGraphCache = new Map<string, { hash: string; graph: SpecModelGraph }>();
-const simModuleCache = new Map<string, { hash: string; mod: Record<string, unknown> }>();
 
 function cachedSpecGraphForModule(root: string, specDir: string, moduleName: string): SpecModelGraph | undefined {
   const rel = `${specDir}/${moduleName.replaceAll("__", "/")}`;
@@ -1009,17 +1052,180 @@ function cachedSpecGraphForModule(root: string, specDir: string, moduleName: str
   return undefined;
 }
 
-async function loadGenModule(genFile: string): Promise<Record<string, unknown>> {
-  const hash = short(fs.readFileSync(genFile, "utf8"));
-  const hit = simModuleCache.get(genFile);
-  if (hit && hit.hash === hash) return hit.mod;
-  const mod = await import(`${pathToFileURL(genFile).href}?h=${hash}`) as Record<string, unknown>;
-  if (simModuleCache.size >= SIM_GRAPH_CACHE_LIMIT) {
-    const oldest = simModuleCache.keys().next().value;
-    if (oldest !== undefined) simModuleCache.delete(oldest);
+const SIM_WORKER_CODE = `
+import { parentPort } from "node:worker_threads";
+
+const modules = new Map();
+
+function sampleParamValue(param, state, transName) {
+  const rec = state && typeof state === "object" && !Array.isArray(state) ? state : {};
+  if (param.type === "int") {
+    if (param.name === "amount") {
+      const due = typeof rec.due === "number" ? rec.due : 0;
+      const paid = typeof rec.paid === "number" ? rec.paid : 0;
+      if (transName === "takeBack") return paid > 0 ? paid : 1;
+      return due - paid > 0 ? due - paid : 5;
+    }
+    if (param.name === "seq") {
+      const pending = Array.isArray(rec.pending) ? rec.pending : [];
+      return pending[0]?.seq ?? 1;
+    }
+    if (param.name === "version") return typeof rec.seen === "number" ? rec.seen + 1 : 1;
+    return 1;
   }
-  simModuleCache.set(genFile, { hash, mod });
-  return mod;
+  if (param.type === "bool") return true;
+  if (param.type === "str") return "Ada";
+  if (/^(?:List|Set)\\[/.test(param.type)) return [];
+  if (param.type === "Op") {
+    const made = typeof rec.made === "number" ? rec.made : 0;
+    return { tag: "Create", id: "sim-" + (made + 1), title: "Sample item" };
+  }
+  return "";
+}
+
+parentPort.on("message", async (req) => {
+  try {
+    let mod = modules.get(req.url);
+    if (!mod) {
+      mod = await import(req.url);
+      modules.set(req.url, mod);
+    }
+    if (mod.initial === undefined || typeof mod.step !== "function" || typeof mod.enabled !== "function") {
+      parentPort.postMessage({ id: req.id, result: { available: false, module: req.moduleName, error: "module has no state machine" } });
+      return;
+    }
+    const hasSender = typeof mod.parseSender === "function";
+    let state = req.hasState ? req.state : mod.initial;
+    if (req.hasEvent) {
+      const by = req.by ?? (hasSender ? req.roles[0] : undefined);
+      const next = hasSender ? mod.step(state, req.event, by) : mod.step(state, req.event);
+      state = next && typeof next === "object" && !Array.isArray(next) && "state" in next && "out" in next ? next.state : next;
+    }
+    const inv = typeof mod.inv === "function" ? Boolean(mod.inv(state)) : undefined;
+    const enabledEvents = [];
+    for (const edge of req.edges) {
+      const sampleEvent = { type: edge.name };
+      for (const p of edge.params) sampleEvent[p.name] = sampleParamValue(p, state, edge.name);
+      const senderCandidates = hasSender
+        ? [...new Set([req.by, edge.sender, ...req.roles].filter((v) => typeof v === "string"))]
+        : [undefined];
+      let allowed = false;
+      let chosenSender = edge.sender ?? (typeof req.by === "string" ? req.by : undefined);
+      for (const candidate of senderCandidates) {
+        try {
+          if (hasSender ? mod.enabled(state, sampleEvent, candidate) : mod.enabled(state, sampleEvent)) {
+            allowed = true;
+            chosenSender = candidate;
+            break;
+          }
+        } catch {}
+      }
+      if (!allowed && req.projectionKind === "enum" && edge.params.length === 1) {
+        for (const nodeId of req.nodeIds) {
+          const alt = { ...sampleEvent, [edge.params[0].name]: nodeId };
+          try {
+            if (hasSender ? mod.enabled(state, alt, chosenSender) : mod.enabled(state, alt)) {
+              allowed = true;
+              sampleEvent[edge.params[0].name] = nodeId;
+              break;
+            }
+          } catch {}
+        }
+      }
+      enabledEvents.push({ name: edge.name, allowed, ...(chosenSender ? { sender: chosenSender } : {}), sampleEvent });
+    }
+    parentPort.postMessage({
+      id: req.id,
+      result: { available: true, module: req.moduleName, state, initial: mod.initial, inv, enabledEvents },
+    });
+  } catch (e) {
+    parentPort.postMessage({
+      id: req.id,
+      result: { available: false, module: req.moduleName, error: e instanceof Error ? e.message : String(e) },
+    });
+  }
+});
+`;
+
+interface SimWorkerHandle {
+  worker: Worker;
+  loadedUrls: Set<string>;
+  loadedDeps: Map<string, string>;
+  pending: Map<number, (result: SimResult) => void>;
+  retiring: boolean;
+}
+
+let activeSimWorker: SimWorkerHandle | undefined;
+let simReqSeq = 0;
+
+function computeGenModuleHash(genFile: string): { hash: string; deps: Map<string, string> } {
+  const deps = new Map<string, string>();
+  const parts: string[] = [];
+  const walk = (file: string) => {
+    const abs = path.resolve(file);
+    if (deps.has(abs)) return;
+    const text = fs.readFileSync(abs, "utf8");
+    deps.set(abs, short(text));
+    parts.push(`${abs}\0${text}`);
+    for (const match of text.matchAll(/^\s*import\s+[^"']*from\s+["'](\.[^"']+)["']/gm)) {
+      const target = path.resolve(path.dirname(abs), match[1]);
+      if (fs.existsSync(target)) walk(target);
+    }
+  };
+  walk(genFile);
+  return { hash: short(parts.join("\0")), deps };
+}
+
+function workerHasStaleDep(handle: SimWorkerHandle, deps: ReadonlyMap<string, string>): boolean {
+  for (const [file, fileHash] of deps) {
+    const prev = handle.loadedDeps.get(file);
+    if (prev !== undefined && prev !== fileHash) return true;
+  }
+  return false;
+}
+
+function getSimWorker(moduleUrl: string, deps: ReadonlyMap<string, string>): SimWorkerHandle {
+  if (activeSimWorker) {
+    const staleDep = workerHasStaleDep(activeSimWorker, deps);
+    const overLimit = !activeSimWorker.loadedUrls.has(moduleUrl) && activeSimWorker.loadedUrls.size >= SIM_WORKER_RECYCLE_LIMIT;
+    if (staleDep || (overLimit && activeSimWorker.pending.size === 0)) {
+      const old = activeSimWorker;
+      activeSimWorker = undefined;
+      if (old.pending.size === 0) {
+        void old.worker.terminate();
+      } else {
+        old.retiring = true;
+      }
+    }
+  }
+  if (activeSimWorker) return activeSimWorker;
+  const worker = new Worker(SIM_WORKER_CODE, { eval: true });
+  worker.unref();
+  const handle: SimWorkerHandle = { worker, loadedUrls: new Set(), loadedDeps: new Map(), pending: new Map(), retiring: false };
+  worker.on("message", (msg: { id: number; result: SimResult }) => {
+    const resolve = handle.pending.get(msg.id);
+    if (resolve) {
+      handle.pending.delete(msg.id);
+      resolve(msg.result);
+    }
+    if (handle.retiring && handle.pending.size === 0) {
+      void handle.worker.terminate();
+    }
+  });
+  const failAll = (reason: string) => {
+    if (activeSimWorker === handle) activeSimWorker = undefined;
+    for (const [id, resolve] of handle.pending) {
+      handle.pending.delete(id);
+      resolve({ available: false, module: "", error: reason });
+    }
+  };
+  worker.on("error", (err: unknown) => failAll(err instanceof Error ? err.message : String(err)));
+  worker.on("exit", (code) => {
+    if (handle.pending.size > 0) failAll(`simulation worker exited (${code})`);
+    if (activeSimWorker === handle) activeSimWorker = undefined;
+  });
+  activeSimWorker = handle;
+  return handle;
 }
 
 function resolveActiveNode(graph: SpecModelGraph | undefined, state: unknown): string | undefined {
@@ -1045,33 +1251,7 @@ function resolveActiveNode(graph: SpecModelGraph | undefined, state: unknown): s
   return undefined;
 }
 
-function sampleParamValue(param: { name: string; type: string }, state: unknown, transName: string): unknown {
-  const rec = state && typeof state === "object" && !Array.isArray(state) ? (state as Record<string, unknown>) : {};
-  if (param.type === "int") {
-    if (param.name === "amount") {
-      const due = typeof rec.due === "number" ? rec.due : 0;
-      const paid = typeof rec.paid === "number" ? rec.paid : 0;
-      if (transName === "takeBack") return paid > 0 ? paid : 1;
-      return due - paid > 0 ? due - paid : 5;
-    }
-    if (param.name === "seq") {
-      const pending = Array.isArray(rec.pending) ? (rec.pending as { seq?: number }[]) : [];
-      return pending[0]?.seq ?? 1;
-    }
-    if (param.name === "version") return typeof rec.seen === "number" ? rec.seen + 1 : 1;
-    return 1;
-  }
-  if (param.type === "bool") return true;
-  if (param.type === "str") return "Ada";
-  if (/^(?:List|Set)\[/.test(param.type)) return [];
-  if (param.type === "Op") {
-    const made = typeof rec.made === "number" ? rec.made : 0;
-    return { tag: "Create", id: `sim-${made + 1}`, title: "Sample item" };
-  }
-  return "";
-}
-
-/** Dynamically load `gen/<moduleName>.ts` in Node 26 and run initial/step/inv/enabled. */
+/** Dynamically load `gen/<moduleName>.ts` in a recyclable Node 26 worker (preventing V8 ESM ModuleMap leaks) and run initial/step/inv/enabled. */
 export async function simulateModule(
   root: string,
   moduleName: string,
@@ -1080,66 +1260,34 @@ export async function simulateModule(
   const genFile = locateGenModule(root, moduleName);
   if (!genFile) return { available: false, module: moduleName };
   try {
-    const mod = await loadGenModule(genFile);
-    if (mod.initial === undefined || typeof mod.step !== "function" || typeof mod.enabled !== "function") {
-      return { available: false, module: moduleName, error: "module has no state machine" };
-    }
+    const { hash, deps } = computeGenModuleHash(genFile);
+    const url = `${pathToFileURL(genFile).href}?h=${hash}`;
     const graph = cachedSpecGraphForModule(root, specDirOf(root), moduleName);
-    const stepFn = mod.step as (s: unknown, e: unknown, by?: unknown) => unknown;
-    const enabledFn = mod.enabled as (s: unknown, e: unknown, by?: unknown) => boolean;
-    const invFn = typeof mod.inv === "function" ? (mod.inv as (s: unknown) => boolean) : undefined;
-    const hasSender = typeof mod.parseSender === "function";
-
-    let state: unknown = body.state !== undefined ? body.state : mod.initial;
-    if (body.event !== undefined) {
-      const by = body.by ?? (hasSender ? graph?.roles[0] : undefined);
-      const next = hasSender ? stepFn(state, body.event, by) : stepFn(state, body.event);
-      state = next && typeof next === "object" && !Array.isArray(next) && "state" in next && "out" in next
-        ? (next as { state: unknown }).state : next;
-    }
-
-    const inv = invFn ? Boolean(invFn(state)) : undefined;
-    const activeNode = resolveActiveNode(graph, state);
     const uniqueEdges = new Map<string, GraphEdge>();
     for (const edge of graph?.edges ?? []) if (!uniqueEdges.has(edge.name)) uniqueEdges.set(edge.name, edge);
-
-    const enabledEvents: NonNullable<SimResult["enabledEvents"]> = [];
-    for (const edge of uniqueEdges.values()) {
-      const sampleEvent: Record<string, unknown> = { type: edge.name };
-      for (const p of edge.params) sampleEvent[p.name] = sampleParamValue(p, state, edge.name);
-      const senderCandidates = hasSender
-        ? [...new Set([body.by, edge.sender, ...(graph?.roles ?? [])].filter((v): v is string => typeof v === "string"))]
-        : [undefined];
-      let allowed = false;
-      let chosenSender: string | undefined = edge.sender ?? (typeof body.by === "string" ? body.by : undefined);
-      for (const candidate of senderCandidates) {
-        try {
-          if (hasSender ? enabledFn(state, sampleEvent, candidate) : enabledFn(state, sampleEvent)) {
-            allowed = true;
-            chosenSender = candidate;
-            break;
-          }
-        } catch {
-          // Sample parameter shape did not match a custom type; try remaining candidates.
-        }
-      }
-      if (!allowed && graph?.projectionKind === "enum" && edge.params.length === 1) {
-        for (const node of graph.nodes) {
-          const alt = { ...sampleEvent, [edge.params[0].name]: node.id };
-          try {
-            if (hasSender ? enabledFn(state, alt, chosenSender) : enabledFn(state, alt)) {
-              allowed = true;
-              sampleEvent[edge.params[0].name] = node.id;
-              break;
-            }
-          } catch {
-            // Try next enum variant.
-          }
-        }
-      }
-      enabledEvents.push({ name: edge.name, allowed, ...(chosenSender ? { sender: chosenSender } : {}), sampleEvent });
-    }
-    return { available: true, module: moduleName, state, initial: mod.initial, inv, activeNode, enabledEvents };
+    const handle = getSimWorker(url, deps);
+    handle.loadedUrls.add(url);
+    for (const [file, fileHash] of deps) handle.loadedDeps.set(file, fileHash);
+    const id = ++simReqSeq;
+    const raw = await new Promise<SimResult>((resolve) => {
+      handle.pending.set(id, resolve);
+      handle.worker.postMessage({
+        id,
+        url,
+        moduleName,
+        hasState: body.state !== undefined,
+        state: body.state,
+        hasEvent: body.event !== undefined,
+        event: body.event,
+        by: body.by,
+        roles: graph?.roles ?? [],
+        projectionKind: graph?.projectionKind,
+        nodeIds: (graph?.nodes ?? []).map((n) => n.id),
+        edges: [...uniqueEdges.values()].map((e) => ({ name: e.name, params: e.params, sender: e.sender })),
+      });
+    });
+    if (!raw.available) return { ...raw, module: moduleName };
+    return { ...raw, activeNode: resolveActiveNode(graph, raw.state) };
   } catch (e) {
     return { available: false, module: moduleName, error: (e as Error).message };
   }

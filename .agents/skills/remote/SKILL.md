@@ -87,14 +87,16 @@ it runs:
 | `commands.<script>` | | `memoryGb`, `cpus`, `watch`, `local`, `timeoutMinutes`, `stallMinutes` for one script or subcommand; `"*"` matches any |
 | `include` | `**/.env`, `**/.env.*`, `**/.dev.vars`, `**/.dev.vars.*` | ignored files that travel both ways: secrets |
 | `outputs` | `gen/**`, `**/gen/**` | ignored files that only come back |
-| `env` | none | variables copied from the invoking shell |
+| `lazyOutputs` | `gen/traces/**`, `**/gen/traces/**` | ignored or generated files that stay on the box until `vsr pull` asks for them |
+| `env` | none | variable names copied from the invoking shell, or `NAME=value` entries set directly |
 | `setup` | `pnpm install --frozen-lockfile --prefer-offline` | runs step by step when `setupInputs`, Node or store change or `node_modules` is missing |
 | `setupInputs` | the lockfile, `pnpm-workspace.yaml`, `package.json`, `.npmrc`, `patches/**` | |
-| `provision` | Dafny, Playwright's Chromium and Quint's evaluator, as the project uses them | installs box tools; runs when commands, lockfiles among `setupInputs` or tool homes change |
+| `provision` | Dafny, Playwright's Chromium and Quint's evaluator, as the project uses them | installs box tools; runs when commands, lockfiles among `setupInputs`, `provisionInputs` or tool homes change |
+| `provisionInputs` | `**/vibestack/doctor.ts` | files beside lockfiles that decide what `provision` installs |
 | `start` | none | runs once per box boot in each worktree after setup and provision (e.g. a local database) |
 | `node` | `26.13.1` | exact Node version on the box, installed side by side |
-| `timeoutMinutes` | 1440 | a run that is not watched stops after it |
-| `stallMinutes` | 45 | a run that is not watched stops if its processes use no CPU and write nothing for this long |
+| `timeoutMinutes` | 1440 | a run that is not watched stops this long after its command starts (preparation has a 3-hour bound) |
+| `stallMinutes` | 45 | a run that is not watched stops if its processes write nothing and use under 2% of one core for this long |
 | `detachHours` | 12 | how long a watched dev server outlives a silent client |
 
 - Scripts named `dev`, `start`, `serve`, `preview`, `studio`, `storybook` or
@@ -128,9 +130,11 @@ it runs:
   command (`pnpm install`, `pnpm add`) skips them unless `node_modules` came
   from another Node or store. Worktrees on a box share one pnpm store, one
   Turbo local cache and one per-repo spec pool in `<laptop home>/.vibestack-depot`
-  (plus cross-box spec packs when `boxToken` is set). After a repository's
-  first setup on boat, a template is saved in the background so new worktrees
-  start warm; `template` saves a fresh one.
+  (plus cross-box spec packs when `boxToken` is set). On boat, new worktrees
+  start from the repository's image, saved in the background after a green run
+  when it has fallen behind (at most every 6 hours); `template --refresh` saves
+  one now, and `status` and `doctor` show its age and the last save's failure. A
+  save keeps the image it replaced until the next save removes it.
 - **Dev servers.** Ports the command listens on are forwarded to `localhost`,
   on the same port when it is free here, else that port plus 1000 or any
   free one, and announced as
@@ -140,7 +144,8 @@ it runs:
   outlives dropped SSH links and client timeouts: the client reconnects and
   replays missed output once. SIGTERM or SIGHUP detaches a check, build or test
   (exit 75); running the same command again on the same files (even after a
-  commit) reattaches or collects its result for up to 7 days. `runs`, `attach`
+  commit) reattaches, or collects its result for up to 7 days until one command
+  has taken it; after that the same command runs anew. `runs`, `attach`
   and `cancel` (or `vsr runs` / `attach` / `cancel`) inspect or control jobs.
 - **On the box** `VIBESTACK_REMOTE_SIDE=1` turns the shims off, the Turbo
   remote cache is shared, and the box's Chrome is passed as `CHROME` for
@@ -172,16 +177,16 @@ plus 30%, never more than 90% of the largest box, from the runs recorded in
 | `no remote provider is configured`, `add a provider first` | `add boat` or `add ssh <host>` |
 | `not inside a git worktree` | run it inside one |
 | `no box available: box bootstrap failed: …` (exit 75) | retrying will not help: give the SSH box passwordless sudo, or git, curl and xz, and use x86_64 for Dafny |
-| `setup failed with exit N` | fix `remote.setup` |
+| `setup failed with exit N` (or `provision`, `start`) | fix that command in `remote.setup`, `provision` or `start` |
 | `out of memory: … hit its … limit` | raise `remote.commands.<script>.memoryGb` (`stats` suggests one) |
 | `out of memory: the box … is too small` | the plan or the command's limit must change: report it |
 | `timed out after N minutes` | raise `remote.commands.<script>.timeoutMinutes`, or the top-level `remote.timeoutMinutes` for every command |
-| `stopped: no CPU used and nothing written for N minutes` | raise `remote.commands.<script>.stallMinutes`, or `remote.stallMinutes` for every command |
+| `stopped: nothing written and under N s of CPU used in N minutes` | raise `remote.commands.<script>.stallMinutes`, or `remote.stallMinutes` for every command |
 | `the shared cache at … does not accept this machine's boxToken` | deploy the cache worker with `CACHE_BOX_TOKEN` set to that token |
 | `cannot run X in …` (exit 127 or 126) | the program is not on the box's PATH |
 | `kept your local edits to …` | yours stayed; compare with the box's copy it names |
 | `not sent (over 50 MB)`, `uncommitted changes in … are not sent` | commit, shrink or `include` what the box needs |
-| `could not fetch …; the first sync uploads history instead` | `gh auth login` makes the next first sync fast |
+| `could not fetch …; this machine uploads what the box lacks instead` | `gh auth login` makes the box fetch from GitHub itself |
 | `… your boat plan allows <type>`, `sandbox … is X; this project wants Y` | lower `memoryGb`, move to a bigger plan, or `destroy` to recreate it at the new size |
 | `ssh boxes are always on`, `ssh boxes are not created by vibestack` | `stop` and `destroy` are boat's; manage SSH boxes with their host |
 | `vibestack.json: remote …` | fix the block, then `doctor` |

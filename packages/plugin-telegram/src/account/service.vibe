@@ -182,6 +182,7 @@ const updatesHeld = 1024
 
 const notConfigured = new TelegramAccountRefused({ status: 503, code: "TELEGRAM_NOT_CONFIGURED", message: "Telegram user sign-in needs TELEGRAM_API_ID and TELEGRAM_API_HASH." })
 const notSignedIn = new TelegramAccountRefused({ status: 409, code: "TELEGRAM_SIGNED_OUT", message: "The Telegram account is not signed in." })
+const changedDuringRecap = new TelegramAccountRefused({ status: 409, code: "TELEGRAM_ACCOUNT_CHANGED", message: "The Telegram sign-in changed during the recap." })
 const notNow = (step: string) => new TelegramAccountRefused({ status: 409, code: "TELEGRAM_STEP_REFUSED", message: `Telegram sign-in cannot take ${step} now.` })
 const cleanupPending = new TelegramAccountRefused({ status: 503, code: "TELEGRAM_SESSION_CLEANUP_PENDING", message: "Telegram could not finish removing its local session. Try again." })
 const cleanupNotRecorded = new TelegramAccountRefused({ status: 503, code: "TELEGRAM_SESSION_CLEANUP_NOT_RECORDED", message: "Telegram could not save sign-out for restart. Try signing out again." })
@@ -736,13 +737,8 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       const state = try account.get()
       if (state.stage !== "Authenticated") throw notSignedIn
       const credential = state.credentialRev
-      const found = try telegramDayHistory({
-        chats: (query) => guarded((api, signal) => api.chats(query, signal), credential),
-        history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal), credential),
-      }, window)
-      if (!(try currentCredential(credential))) {
-        throw new TelegramAccountRefused({ status: 409, code: "TELEGRAM_ACCOUNT_CHANGED", message: "The Telegram sign-in changed during the recap." })
-      }
+      const found = try telegramDayHistory({ chats: (query) => guarded((api, signal) => api.chats(query, signal), credential), history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal), credential) }, window)
+      if (!(try currentCredential(credential))) throw changedDuringRecap
       return found
     },
     search: (text, chat, cursor, limit) => guarded((api, signal) => api.search(text, chat, cursor, limit, signal)),

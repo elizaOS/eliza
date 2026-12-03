@@ -42,7 +42,7 @@ type SlotRule = { slot: str, family: SlotFamily, access: SlotAccess, limit: int,
 type Caller = NativeCaller | RendererCaller
 type SlotRequest = ReadRequest | WriteRequest | RemoveRequest | ExchangeRequest
 pure def budgetValid(rule: SlotRule): bool = rule.limit >= 1 and rule.retained >= rule.limit
-pure def admits(caller: Caller, request: SlotRequest, rule: SlotRule): bool =
+pure def admitsRequest(caller: Caller, request: SlotRequest, rule: SlotRule): bool =
   rule.slot != "" and rule.family == OrdinarySlot and budgetValid(rule) and
     (caller == NativeCaller or (rule.access != NativeOnly and (request != ExchangeRequest or rule.access == RendererExchangeable)))
 pure val ruleValues = Set(
@@ -51,11 +51,11 @@ pure val ruleValues = Set(
   { slot: "journal", family: OrdinarySlot, access: NativeOnly, limit: 32, retained: 32 },
   { slot: "delegation", family: DelegationSlot, access: RendererExchangeable, limit: 32, retained: 32 })
 pure def lawAppViewNeverReachesNativeOnlySlot(request: SlotRequest, rule: SlotRule): bool =
-  rule.access == NativeOnly implies not(admits(RendererCaller, request, rule))
+  rule.access == NativeOnly implies not(admitsRequest(RendererCaller, request, rule))
 pure def lawAppViewExchangesOnlyExchangeableSlot(rule: SlotRule): bool =
-  admits(RendererCaller, ExchangeRequest, rule) implies rule.access == RendererExchangeable
+  admitsRequest(RendererCaller, ExchangeRequest, rule) implies rule.access == RendererExchangeable
 pure def lawDelegationSlotIsRefused(caller: Caller, request: SlotRequest, rule: SlotRule): bool =
-  rule.family == DelegationSlot implies not(admits(caller, request, rule))
+  rule.family == DelegationSlot implies not(admitsRequest(caller, request, rule))
 ```
 
 ### A slot is absent only when none of its files exists, and an unreadable slot is never treated as absent
@@ -136,7 +136,7 @@ pure def expectationHolds(expectation: Expectation, observed: SlotRead): bool = 
   | ExpectText(t) => t.sameAsStored and priorBytes(observed) >= 1
 }
 pure def verdict(caller: Caller, rule: SlotRule, expectation: Expectation, proposal: Proposal, observed: SlotRead): Verdict =
-  if (not(admits(caller, requestOf(expectation, proposal), rule))) Answer({ outcome: Refused })
+  if (not(admitsRequest(caller, requestOf(expectation, proposal), rule))) Answer({ outcome: Refused })
   else if (expectation != Unconditional and observed == Unreadable) Answer({ outcome: Failed })
   else if (not(expectationHolds(expectation, observed))) Answer({ outcome: Conflict })
   else match proposal {
@@ -150,7 +150,7 @@ pure def lawStaleExchangeNeverMutates(caller: Caller, rule: SlotRule, expectatio
 pure def lawUnreadableSlotNeverExchanges(caller: Caller, rule: SlotRule, expectation: Expectation, proposal: Proposal): bool =
   expectation != Unconditional implies not(mutates(verdict(caller, rule, expectation, proposal, Unreadable)))
 pure def lawRefusedRequestNeverMutates(caller: Caller, rule: SlotRule, expectation: Expectation, proposal: Proposal, observed: SlotRead): bool =
-  not(admits(caller, requestOf(expectation, proposal), rule)) implies verdict(caller, rule, expectation, proposal, observed) == Answer({ outcome: Refused })
+  not(admitsRequest(caller, requestOf(expectation, proposal), rule)) implies verdict(caller, rule, expectation, proposal, observed) == Answer({ outcome: Refused })
 ```
 
 ### A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone

@@ -1,7 +1,9 @@
 // The Effect face of a generated module, in VibeLang: gen/<name>.effect.vibe beside gen/<name>.ts. It is read off the
 // generated TypeScript itself, so it cannot say anything that module does not.
+import { createHash } from "node:crypto";
 import { HELPERS } from "./typescript.ts";
-import { fail, SET_MARK } from "./types.ts";
+import { subsetName } from "./admits.ts";
+import { fail, FLAVOR, SET_MARK } from "./types.ts";
 
 /** Helpers the generated module exports for its own use (typescript.ts), and the proof obligation of `initial`. */
 const INTERNAL = new RegExp(`^(?:${HELPERS.join("|")})_|^initialHolds$`);
@@ -11,19 +13,24 @@ const FAILURES = ["Rejected", "NotAnEvent", "NotAState", "NotASender"];
 const OWN = [...FAILURES, "Machine", "machine", "machineOver", "stored", "apply", "decodeEvent", "decodeState", "decodeSender"];
 /** The Schemas of a module's types, which an adapter exports under this one name; a spec that declares a type cannot bind it. */
 const SCHEMAS = "Schemas";
+/** Every name an adapter binds beside a spec's own, which an instance, written into the adapter too, cannot take. */
+export const ADAPTER = [...OWN, SCHEMAS, "T"];
 /** The adapter's own bindings, under the prefix no spec may use (HELPERS): Effect's Schema module, the runtime every machine shares, and an integer as the generated parsers take one. */
 const CODEC = "adapter_codec";
 const RUNTIME = "adapter_runtime";
 const INT = "adapter_int";
+/** What a declaration adds to an integer or a string the spec named (`declaration` in types.ts). */
+const NAMED = new RegExp(` & \\{ readonly ${FLAVOR}\\?: "[^"]*" \\}$`);
 
 interface ParsedParam { name: string; type: string }
 interface ParsedConst { name: string; type: string; doc: string }
 interface ParsedFun { name: string; params: ParsedParam[]; paramsText: string; returnType: string; doc: string }
 interface Field { name: string; type: string }
-/** A type as gen/<name>.ts declares it: a plain sum, a record, a sum whose variants carry fields (or `Event`, keyed by `type`), or another name for a type. */
+/** A type as gen/<name>.ts declares it: a plain sum (or some variants `of` one, which a predicate narrows to), a record, a sum whose variants carry fields (or `Event`, keyed by `type`), or another name for a type. */
 type Shape =
-  | { kind: "literals"; values: string[] }
+  | { kind: "literals"; values: string[]; of?: string }
   | { kind: "record"; fields: Field[] }
+  | { kind: "instance" }
   | { kind: "variants"; key: string; variants: { name: string; fields: Field[] }[] }
   | { kind: "alias"; type: string };
 interface Declared { name: string; shape: Shape }
@@ -95,7 +102,8 @@ function fieldsOf(body: string): Field[] {
 function declaredAt(lines: string[], at: number): Shape {
   const line = lines[at];
   const record = line.match(/^export interface [\w$]+ \{(.*)\}$/);
-  if (record) return { kind: "record", fields: fieldsOf(record[1]) };
+  // The interface of an instance of a kind is its value, field by field (gen/kinds.ts): a type to name, never to decode.
+  if (record) return record[1].trimStart().startsWith("readonly ") ? { kind: "instance" } : { kind: "record", fields: fieldsOf(record[1]) };
   if (line.endsWith("=")) {
     const variants: { name: string; fields: Field[] }[] = [];
     let key = "tag";
@@ -107,6 +115,8 @@ function declaredAt(lines: string[], at: number): Shape {
     return { kind: "variants", key, variants };
   }
   const body = line.slice(line.indexOf("=") + 1).replace(/;$/, "").trim();
+  const some = body.match(/^Extract<([\w$]+), (.+)>$/);
+  if (some) return { kind: "literals", values: splitTopLevel(some[2], "|").map((part) => JSON.parse(part) as string), of: some[1] };
   const parts = splitTopLevel(body, "|");
   return parts.every((part) => part.startsWith('"')) ? { kind: "literals", values: parts.map((part) => JSON.parse(part) as string) } : { kind: "alias", type: body };
 }
@@ -205,7 +215,8 @@ function parseGeneratedTs(text: string): ParsedModule {
  * generated state stores), so that a shell decodes, encodes and generates one without restating the type. Each is
  * typed by the declaration it was read from, so the two cannot differ and still compile.
  */
-function schemaLines(name: string, types: Declared[], foreignTypes: Map<string, Foreign>): string[] {
+function schemaLines(name: string, declared: Declared[], foreignTypes: Map<string, Foreign>): string[] {
+  const types = declared.filter((d) => d.shape.kind !== "instance");
   if (!types.length) return [];
   const local = new Map(types.map((d) => [d.name, d]));
   const modules = new Set<string>();
@@ -224,7 +235,7 @@ function schemaLines(name: string, types: Declared[], foreignTypes: Map<string, 
   const keyed = (pattern: string, value: string) =>
     `${CODEC}.Record(${CODEC}.String, ${value}).check(${CODEC}.makeFilter((held) => Object.keys(held).every((k) => ${pattern}.test(k)))).pipe(${CODEC}.decodeTo(${CODEC}.Record(${CODEC}.String.check(${CODEC}.isPattern(${pattern})), ${value})))`;
   const of = (type: string): string => {
-    const t = type.trim();
+    const t = type.trim().replace(NAMED, "");
     if (t === "number") return INT;
     if (t === "boolean") return `${CODEC}.Boolean`;
     if (t === "string") return `${CODEC}.String`;
@@ -252,6 +263,7 @@ function schemaLines(name: string, types: Declared[], foreignTypes: Map<string, 
     shape.kind === "literals" ? `${CODEC}.Literals(${JSON.stringify(shape.values)})`
     : shape.kind === "record" ? struct(shape.fields)
     : shape.kind === "alias" ? of(shape.type)
+    : shape.kind === "instance" ? fail(`internal: ${name} has no Schema for an instance`)
     : `${CODEC}.Union([${shape.variants.map((v) => struct(v.fields, [`${shape.key}: ${CODEC}.Literal(${JSON.stringify(v.name)})`])).join(", ")}])`;
   // A constant is defined after those it mentions; no type of a spec can mention itself.
   const ordered: Declared[] = [];
@@ -329,6 +341,26 @@ function snapshotHelperLines(name: string): string[] {
     `  /** @throws {never} */`,
     `  export function ${capture}<A>(value: A): A {`,
     `    if (value === null || typeof value !== "object" || ${frozenSet}.has(value)) return value`,
+    `    if (!Array.isArray(value)) {`,
+    `      const keys = Object.keys(value)`,
+    `      let flat = true`,
+    `      for (let i = 0; i < keys.length; i++) {`,
+    `        const item = (value as Record<string, unknown>)[keys[i]]`,
+    `        if (item !== null && typeof item === "object" && !${frozenSet}.has(item)) { flat = false; break }`,
+    `      }`,
+    `      if (flat) {`,
+    `        const copy: Record<string, unknown> = {}`,
+    `        for (let i = 0; i < keys.length; i++) {`,
+    `          const key = keys[i]`,
+    `          const item = (value as Record<string, unknown>)[key]`,
+    `          if (key === "__proto__") Object.defineProperty(copy, key, { value: item, enumerable: true, configurable: true, writable: true })`,
+    `          else copy[key] = item`,
+    `        }`,
+    `        Object.freeze(copy)`,
+    `        ${frozenSet}.add(copy)`,
+    `        return copy as A`,
+    `      }`,
+    `    }`,
     `    return ${copyHelper}(value, new WeakMap()) as A`,
     `  }`,
     `  /** @throws {never} */`,
@@ -344,11 +376,21 @@ function snapshotHelperLines(name: string): string[] {
 }
 
 function buildTemplate(name: string, source: string, text: string): CachedTemplate {
-  const { types: declared, foreign, foreignTypes, consts, funs } = parseGeneratedTs(text);
+  const { types: declared, foreign, foreignTypes, consts: constants, funs } = parseGeneratedTs(text);
   const types = declared.map((d) => d.name);
+  // An instance of a kind is exported bound to the Schema of its input and the events of its machine (`Bound`), not bare.
+  const isInstance = (c: ParsedConst) => declared.find((d) => d.name === c.type)?.shape.kind === "instance";
+  const instances = constants.filter(isInstance);
+  const consts = constants.filter((c) => !isInstance(c));
+  const held = (c: ParsedConst) => `adapter_instance_${c.name}`;
   const doc = (said: string) => `  /** ${said ? `${said} ` : ""}@throws {never} */`;
+  // A predicate on a sum tells the compiler what it tells the reader: which variants are left where it holds.
+  const narrowed = (f: ParsedFun) => {
+    const some = f.params.length === 1 && f.returnType === "boolean" ? declared.find((d) => d.name === subsetName(f.name, f.params[0].type)) : undefined;
+    return some?.shape.kind === "literals" && some.shape.of === f.params[0].type ? `${f.params[0].name} is ${some.name}` : f.returnType;
+  };
   const wrapper = (f: ParsedFun) =>
-    `${doc(f.doc)}\n  export function ${f.name}(${f.paramsText}): ${f.returnType} { return M.${f.name}(${f.params.map((p) => p.name).join(", ")}) }`;
+    `${doc(f.doc)}\n  export function ${f.name}(${f.paramsText}): ${narrowed(f)} { return M.${f.name}(${f.params.map((p) => p.name).join(", ")}) }`;
   const names = [...consts.map((c) => c.name), ...funs.map((f) => f.name)];
   const freeze = `snapshot_${name}`;
   const capture = `snapshot_in_${name}`;
@@ -356,13 +398,14 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
   const cacheSet = `snapshot_cache_set_${name}`;
   const prove = `adapter_prove_${name}`;
   const step = funs.find((f) => f.name === "step");
-  const body = names.length ? [
+  const body = names.length || instances.length ? [
     `module pure {`,
     `  import * as M from "./${name}.ts"`,
     ...(step ? [`  import * as ${RUNTIME} from "./_machine.ts"`] : []),
     ...(types.length ? [`  import type { ${types.join(", ")} } from "./${name}.ts"`] : []),
     ...foreign,
     ...consts.map((c) => `${doc(c.doc)}\n  export const ${c.name}: ${c.type} = M.${c.name}`),
+    ...instances.map((c) => `  /** @throws {never} */\n  export const ${held(c)}: ${c.type} = M.${c.name}`),
     ...funs.map(wrapper),
     ...(step ? [
       ...snapshotHelperLines(name),
@@ -370,19 +413,28 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
       `  export function ${prove}<A, B extends { readonly type: string }>(state: A, event: B): ${RUNTIME}.Proven<A, ${JSON.stringify(name)}, B> { return ${RUNTIME}.prove(${JSON.stringify(name)}, state, event) }`,
     ] : []),
     `}`,
-    `import { ${[...names, ...step ? [freeze, capture, cacheSet, prove] : []].join(", ")} } from pure`,
-    `export { ${names.join(", ")} }`,
+    `import { ${[...names, ...instances.map(held), ...step ? [freeze, capture, cacheSet, prove] : []].join(", ")} } from pure`,
+    ...(names.length ? [`export { ${names.join(", ")} }`] : []),
   ] : [];
-  const reserved = (step ? [...OWN, SCHEMAS] : types.length ? [SCHEMAS] : []).find((n) => names.includes(n) || types.includes(n));
+  const inputOf = (c: ParsedConst) => (declared.some((d) => d.name === `${c.type}Input` && d.shape.kind !== "instance") ? `adapter_schema_${c.type}Input` : undefined);
+  const bound = instances.flatMap((c) => [
+    `/** ${c.doc ? `${c.doc} ` : ""}The instance, the Schema of its input and, as a type, the events of its machine, for its kind's lowering. */`,
+    `export const ${c.name}: ${RUNTIME}.Bound<T.${c.type}, ${inputOf(c) ? `typeof ${inputOf(c)}` : "undefined"}, ${step ? "T.Event" : "never"}> = { instance: ${held(c)}, input: ${inputOf(c) ?? "undefined"} }`,
+  ]);
+  // `T` is how the adapter names the module's types beside the definitions it brings in under their own names.
+  const reserved = (step ? [...OWN, SCHEMAS] : types.length ? [SCHEMAS] : []).find((n) => names.includes(n) || types.includes(n)) ?? (types.length && names.includes("T") ? "T" : undefined);
   if (reserved) fail(`${source}: \`${reserved}\` is a name of the generated Effect adapter (gen/${name}.effect.vibe); name the definition otherwise`);
   const out = [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
     `// gen/${name}.ts for Effect code: its definitions as functions that throw nothing${types.length ? ", a Schema for each of its types" : ""}${step ? ", and its state machine as typed failures and a service" : ""}.`,
     `export type * from "./${name}.ts"`,
     ...(types.length ? [`import type * as T from "./${name}.ts"`] : []),
+    ...(step || instances.length ? [`import type * as ${RUNTIME} from "./_machine.ts"`] : []),
     ``,
     ...body,
     ...schemaLines(name, declared, foreignTypes),
+    ...bound,
+    ...(bound.length ? [``] : []),
   ];
   if (!step) return { beforeKey: [...out, ``].join("\n") };
 
@@ -391,8 +443,11 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
   const stepped = typed(step.returnType, "ReturnType<typeof step>");
   const sender = step.params[2] && typed(step.params[2].type, "Parameters<typeof step>[2]");
   const emits = step.returnType !== step.params[0].type;
-  // Who sent an event is what the host's sign-in established (`Sender`), never a value parsed from what was sent.
-  const by = sender ? `, by: ${RUNTIME}.Sender<${sender}>` : "";
+  // Who sent an event is what the host's sign-in established (`Sender`), never a value parsed from what was sent; and,
+  // where the module lists who each guard can admit, one of those for the event's transition.
+  const admitted = consts.some((c) => c.name === "admits");
+  const signed = (event: string) => (sender ? `, by: ${RUNTIME}.Sender<${admitted ? `(typeof admits)[${event}["type"]][number]` : sender}>` : "");
+  const by = signed("E");
   const passed = sender ? ", by" : "";
   const guard = `, isCurrent?: (state: ${state}) => boolean`;
   // What an accepted event leads to is also the proof that it was accepted, for a receipt to be filed from.
@@ -401,7 +456,6 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     ...out,
     `import * as KeyValueStore from "effect/persistence/KeyValueStore"`,
     `import { PreventSchedulerYield } from "effect/References"`,
-    `import type * as ${RUNTIME} from "./_machine.ts"`,
     ``,
     `/** The rules do not allow this event in this state${sender ? " from this sender" : ""}. */`,
     `export error Rejected { event: T.Event; state: ${state}${sender ? `; by: ${sender}` : ""} }`,
@@ -452,7 +506,36 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `  get(): ${state}!!`,
     `  /** An event already parsed. An optional source check runs under the writer immediately before saving. A value from outside goes through \`receive\`. */`,
     `  send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected`,
-    `  receive(input: unknown${by}): ${proven("T.Event")}!(NotAnEvent | Rejected)`,
+    `  receive(input: unknown${signed("T.Event")}): ${proven("T.Event")}!(NotAnEvent | Rejected)`,
+    `}`,
+    ``,
+    `effect function snapshot_machine_${name}<E>(load: () => ${state}!E, keep: (next: ${state}) => void!!, peek: () => ${state}!E): Machine.Shape!E {`,
+    `  const shown = try SubscriptionRef.make(${capture}(try load()))`,
+    `  effect function send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected {`,
+    `    const input = ${capture}({ event${passed} })`,
+    `    uninterruptible {`,
+    `      return try SubscriptionRef.modifyEffect(shown, effect () => {`,
+    `        const current = ${capture}(try orDie(load()))`,
+    // What is kept is what the transition returned, so that an event that changes nothing keeps the state's identity
+    // for a store and a page that compare it; the proof, which may be a copy (machine.ts, \`prove\`), goes to the caller alone.
+    `        if (!enabled(current, input.event${sender ? ", input.by" : ""})) throw new Rejected({ ...input, state: current })`,
+    `        const next = ${freeze}(step(current, input.event${sender ? ", input.by" : ""}))`,
+    `        const nextState = ${emits ? "next.state" : "next"}`,
+    `        const save = effect {`,
+    `          if (isCurrent && !isCurrent(current)) throw new Rejected({ ...input, state: current })`,
+    `          try keep(nextState)`,
+    `        }`,
+    `        try (isCurrent ? Effect.provideService(save, PreventSchedulerYield, true) : save)`,
+    `        return [${freeze}(${prove}(next, input.event)), nextState] as const`,
+    `      })`,
+    `    }`,
+    `  }`,
+    `  return {`,
+    `    changes: SubscriptionRef.changes(shown),`,
+    `    effect get() { return ${capture}(try orDie(peek())) },`,
+    `    send,`,
+    `    effect receive(input: unknown${signed("T.Event")}) { return try send(try decodeEvent(input)${passed}) }`,
+    `  }`,
     `}`,
     ``,
     `/**`,
@@ -462,29 +545,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     ` * or \`keep\` dies, \`send\` dies and the state stays as it was. It never shares a state with its callers.`,
     ` */`,
     `export effect function machineOver<E>(load: () => ${state}!E, keep: (next: ${state}) => void!!): Machine.Shape!E {`,
-    `  const shown = try SubscriptionRef.make(${capture}(try load()))`,
-    `  effect function send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected {`,
-    `    const input = ${capture}({ event${passed} })`,
-    `    uninterruptible {`,
-    `      return try SubscriptionRef.modifyEffect(shown, effect () => {`,
-    `        const current = ${capture}(try orDie(load()))`,
-    `        const next = ${freeze}(try apply(current, input.event${sender ? ", input.by" : ""}))`,
-    `        const nextState = ${emits ? "next.state" : "next"}`,
-    `        const save = effect {`,
-    `          if (isCurrent && !isCurrent(current)) throw new Rejected({ ...input, state: current })`,
-    `          try keep(nextState)`,
-    `        }`,
-    `        try (isCurrent ? Effect.provideService(save, PreventSchedulerYield, true) : save)`,
-    `        return [next, nextState] as const`,
-    `      })`,
-    `    }`,
-    `  }`,
-    `  return {`,
-    `    changes: SubscriptionRef.changes(shown),`,
-    `    effect get() { return ${capture}(try orDie(load())) },`,
-    `    send,`,
-    `    effect receive(input: unknown${by}) { return try send(try decodeEvent(input)${passed}) }`,
-    `  }`,
+    `  return try snapshot_machine_${name}(load, keep, load)`,
     `}`,
     ``,
     `/** A Machine in memory, from \`initial\` or a state \`decodeState\` returned. */`,
@@ -515,25 +576,29 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `    }`,
     `    const cache = entries`,
     `    let loadedRaw: string | undefined = undefined`,
-    `    effect function load() {`,
+    `    effect function readEntry() {`,
     `      const found = try store.get(key)`,
     `      if (found === undefined) {`,
-    `        loadedRaw = undefined`,
     `        cache.delete(key)`,
-    `        return fallback`,
+    `        return { raw: undefined as string | undefined, state: fallback }`,
     `      }`,
     `      const cached = cache.get(key)`,
     `      if (cached !== undefined && cached.raw === found) {`,
-    `        loadedRaw = found`,
     `        ${cacheSet}(cache, key, found, cached.state)`,
-    `        return cached.state`,
+    `        return { raw: found as string | undefined, state: cached.state }`,
     `      }`,
-    `      loadedRaw = undefined`,
     `      cache.delete(key)`,
     `      const decoded = try decodeState(try Effect.try({ try: () => JSON.parse(found) as unknown, catch: () => new NotAState({ input: found }) }))`,
-    `      loadedRaw = found`,
     `      ${cacheSet}(cache, key, found, decoded)`,
-    `      return decoded`,
+    `      return { raw: found as string | undefined, state: decoded }`,
+    `    }`,
+    `    effect function load() {`,
+    `      const entry = try readEntry()`,
+    `      loadedRaw = entry.raw`,
+    `      return entry.state`,
+    `    }`,
+    `    effect function peek() {`,
+    `      return (try readEntry()).state`,
     `    }`,
     `    effect function keep(next: ${state}) {`,
     `      const cached = cache.get(key)`,
@@ -547,7 +612,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `      loadedRaw = raw`,
     `      ${cacheSet}(cache, key, raw, next)`,
     `    }`,
-    `    return try machineOver(load, keep)`,
+    `    return try snapshot_machine_${name}(load, keep, peek)`,
     `  })`,
     `}`,
     ``,
@@ -564,7 +629,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
  * (`stored`) or wherever the shell loads and keeps it (`machineOver`).
  */
 export function effectAdapter(name: string, source: string, text: string, namespace: string): string {
-  const cacheKey = `${name}\0${source}\0${text}`;
+  const cacheKey = createHash("sha256").update(name).update("\0").update(source).update("\0").update(text).digest("hex");
   let entry = templateCache.get(cacheKey);
   if (entry === undefined) {
     entry = buildTemplate(name, source, text);
