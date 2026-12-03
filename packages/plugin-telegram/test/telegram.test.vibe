@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { NotificationService, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
-import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
+import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadDayActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
@@ -676,6 +676,13 @@ it.live(`Message photos and allowed documents surface metadata, download within 
   const textBytes = new TextEncoder().encode("meeting notes")
   const csvBytes = new TextEncoder().encode("a,b\n1,2\n")
   const jsonBytes = new TextEncoder().encode('{"ok":true}')
+
+  const acceptsMedia = Schema.is(MessageMediaDataWire)
+  assert.deepStrictEqual([
+    Base64.encode(new Uint8Array(telegramMediaMaxBytes)),
+    Base64.encode(new Uint8Array(telegramMediaMaxBytes + 1)),
+    "", "Zg=", "ZZ=Z", "Zg==\n", "__8=",
+  ].map((base64) => acceptsMedia({ mime: "application/pdf", base64 })), [true, false, false, false, false, false, false])
 
   assert.strictEqual(await refusal(phone.messageMedia("user:2001", 101, "5001")), 409)
   assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
