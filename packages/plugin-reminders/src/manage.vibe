@@ -341,6 +341,7 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
     if (dueMinute === "invalid") return refused(invalidDueTime)
     const dueDate = dueDateOf(params, now, book.timeZone)
     if (dueDate === "invalid") return refused(invalidDueDate)
+    if (dueDate == null && (typeof dueMinute === "number" || (recurrenceOf(params.recurrence) ?? "none") !== "none")) return refused(invalidDueDate)
     const named = text(params, "listId") !== undefined || text(params, "listName") !== undefined || text(params, "list") !== undefined
     const list = named ? listNamed(try book.store.read(), params) : undefined
     if (named && list === undefined) return refused("Reminder list not found.")

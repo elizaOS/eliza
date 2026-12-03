@@ -639,3 +639,39 @@ it.effect("A due date that states no year is refused instead of silently resolvi
     control: [true, "2026-12-20", "2026-12-20", "2026-12-20", "2026-12-20", 201, "2026-12-20"],
   }))
 })
+
+it.effect("A repeat or due time with no due date is refused on create and creates nothing (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/editor.md, \"Story: Create and edit a reminder safely\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const run = (parameters: Record<string, string>) => action.handler(runtime, message(), undefined, { parameters })
+  const said = try tryPromise(async () => {
+    const repeatOnly = await run({ op: "create", title: "Water plants", recurrence: "daily", dueTime: "9am" })
+    const timeOnly = await run({ op: "create", title: "Call home", dueTime: "18:00" })
+    const routeRepeatOnly = await phone.call("POST", "/api/reminders/items", { title: "Stretch", recurrence: "daily", dueMinute: 540 })
+    const dated = await run({ op: "create", title: "Take pills", dueDate: "2026-12-01", dueTime: "9am", recurrence: "daily" })
+    const snapshot = ((await phone.call("GET", "/api/reminders")).body as unknown as RemindersSnapshot)
+    const scheduledView = await run({ op: "list", view: "scheduled" })
+    const summarize = (result: Awaited<ReturnType<typeof run>>) => {
+      const item = (result?.data as { readonly item?: ReminderItem } | undefined)?.item
+      return { success: result?.success, dueDate: item?.dueDate, dueMinute: item?.dueMinute, recurrence: item?.recurrence, task: item?.agentTaskId }
+    }
+    return {
+      repeatOnly: summarize(repeatOnly),
+      timeOnly: summarize(timeOnly),
+      routeRepeatOnly: { status: routeRepeatOnly.status, error: routeRepeatOnly.body.error },
+      dated: summarize(dated),
+      titles: snapshot.items.map((item) => item.title),
+      scheduledHasPills: scheduledView?.text?.includes("Take pills due 2026-12-01 9:00 AM") ?? false,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    repeatOnly: { success: false, dueDate: undefined, dueMinute: undefined, recurrence: undefined, task: undefined },
+    timeOnly: { success: false, dueDate: undefined, dueMinute: undefined, recurrence: undefined, task: undefined },
+    routeRepeatOnly: { status: 400, error: "invalid_reminder_due_date" },
+    dated: { success: true, dueDate: "2026-12-01", dueMinute: 540, recurrence: "daily", task: "task-1" },
+    titles: ["Take pills"],
+    scheduledHasPills: true,
+  }))
+})

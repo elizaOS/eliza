@@ -262,6 +262,7 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
         if (dueMinute === "invalid") return { next: undefined, value: undefined }
         const dueDate = dueDateOf(body, at, book.timeZone)
         if (dueDate === "invalid") return { next: undefined, value: undefined }
+        if (dueDate == null && (typeof dueMinute === "number" || (recurrenceOf(body.recurrence) ?? "none") !== "none")) return { next: undefined, value: undefined }
         const made = createItem(document, at, {
           id, listId: text(body, "listId"), title, notes: rawText(body, "notes") ?? "", dueDate: dueDate ?? null,
           dueMinute: dueMinute ?? null, alertMinutes: body.alertMinutes === null ? null : count(body, "alertMinutes") ?? null,
