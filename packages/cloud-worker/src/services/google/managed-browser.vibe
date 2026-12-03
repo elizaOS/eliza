@@ -125,7 +125,7 @@ effect function init(context: RouteContext) {
   const capabilities = body.capabilities.map(capabilityKind)
   const key = newId()
   const nonce = secretText("", 32, "base64url")
-  const signed = `${key}.${nonce}.${try signature(key, nonce)}`
+  const signedState = `${key}.${nonce}.${try signature(key, nonce)}`
   const verifier = secretText("", 48, "base64url")
   const keptVerifier = try seal("provider-secret", verifier)
   const at = context.now
@@ -136,12 +136,12 @@ effect function init(context: RouteContext) {
     const opened = try stepConnection(tx, key, at, { type: "begin", supported: true, configured: true, request }, { organization_id: caller.organizationId, user_id: caller.userId })
     try tx.query(
       "INSERT INTO google_connect_states (state_digest, organization_id, user_id, capabilities, redirect_url, verifier, expires_at, expected_email_digest) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)",
-      [tokenDigest(signed), caller.organizationId, caller.userId, JSON.stringify(body.capabilities), appReturnText(target), keptVerifier, opened.stateExpiresAt, expectedEmailDigest]
+      [tokenDigest(signedState), caller.organizationId, caller.userId, JSON.stringify(body.capabilities), appReturnText(target), keptVerifier, opened.stateExpiresAt, expectedEmailDigest]
     )
     try stepConnection(tx, key, at, { type: "createResult", success: true })
   })
   if (google === undefined) throw refused("ProviderUnavailable", "GoogleNotConfigured")
-  const authUrl = authorizeUrl(google, try callbackUrl(), signed, verifier, scopesRequested(capabilities))
+  const authUrl = authorizeUrl(google, try callbackUrl(), signedState, verifier, scopesRequested(capabilities))
   try store.transaction(effect (tx: Tx) => {
     try stepConnection(tx, key, at, { type: "startProviderResult", success: true })
     try stepConnection(tx, key, at, { type: "writeStart", write: "WriteAcknowledged" })
