@@ -1056,9 +1056,8 @@ describe("run links", () => {
     const needs = (setup: string[], provision: string[], start = [says("S")]): Requirements => ({ ...request.needs, setupInputs: ["pnpm-lock.yaml", "src/**"], setup, provision, start });
     const ran: string[] = [];
     let state = request.state;
-    let env: NodeJS.ProcessEnv = {};
     const next = async (id: string, setup: string[], provision: string, expected: string[], start?: string[]) => {
-      const done = await finish(home, id, { ...request, state, needs: needs(setup, provision.includes(" ") ? [provision] : [says(provision)], start) }, env);
+      const done = await finish(home, id, { ...request, state, needs: needs(setup, provision.includes(" ") ? [provision] : [says(provision)], start) });
       ran.push(...expected);
       expect({ id, log: lines(log) }).toEqual({ id, log: ran });
       return done;
@@ -1105,11 +1104,10 @@ describe("run links", () => {
     expect((await next("setup-17", [install, says("B"), tools], dafny, ["S"])).phases).toEqual(["provision: up to date", `start: ${says("S")}`]);
 
     // A step that only installs packages runs again when what it installs changes, not on every edit of a setup input.
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-pnpm-"));
-    dirs.push(bin);
-    write(bin, "pnpm", `#!/bin/sh\necho "I $*" >> ${log}\n`);
-    fs.chmodSync(path.join(bin, "pnpm"), 0o755);
-    env = { PATH: `${bin}:${process.env.PATH}` };
+    const nodeBin = path.join(home, ".vibestack", `node-${process.versions.node}`, "bin");
+    write(nodeBin, "pnpm", `#!/bin/sh\necho "I $*" >> ${log}\n`);
+    fs.chmodSync(path.join(nodeBin, "pnpm"), 0o755);
+    fs.symlinkSync(process.execPath, path.join(nodeBin, "node"));
     const pnpmInstall = "pnpm --dir . install --frozen-lockfile";
     await next("setup-18", [pnpmInstall, says("B")], dafny, ["I --dir . install --frozen-lockfile", "B"]);
     state = advance({ "src/a.ts": "3\n" });
