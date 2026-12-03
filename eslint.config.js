@@ -99,8 +99,48 @@ const countedConsole = {
     return { ...visitor, "Program:exit": (node) => { visitor["Program:exit"]?.(node); excess(context, node, found, "logged") } }
   },
 }
-const code = { rules: { comments, effects, console: countedConsole } }
+const kinds = {
+  meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+  create: (context) => {
+    const found = []
+    return {
+      "VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Action'] > ObjectExpression.init": (node) => found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` }),
+      "Program:exit": (node) => excess(context, node, found, "hand-built action"),
+    }
+  },
+}
+const code = { rules: { comments, effects, console: countedConsole, kinds } }
 const own = ["apps/**", "packages/**"]
+const handBuilt = {
+  "packages/agent-host/src/conversation/message-service.vibe": 3,
+  "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
+  "packages/agent-host/src/plugins/basic-actions.vibe": 1,
+  "packages/agent-host/src/views/show-action.vibe": 1,
+  "packages/plugin-agent-orchestrator/src/actions.vibe": 2,
+  "packages/plugin-assistant/src/brief.vibe": 1,
+  "packages/plugin-assistant/src/goals.vibe": 1,
+  "packages/plugin-assistant/src/reminders.vibe": 1,
+  "packages/plugin-assistant/src/routines.vibe": 1,
+  "packages/plugin-assistant/src/todos.vibe": 1,
+  "packages/plugin-browser/src/native-browser.vibe": 1,
+  "packages/plugin-browser/src/screen-open.vibe": 1,
+  "packages/plugin-calendar/src/plugin/actions.vibe": 1,
+  "packages/plugin-coding-tools/src/actions/file-ops.vibe": 4,
+  "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
+  "packages/plugin-coding-tools/src/actions/web-ops.vibe": 1,
+  "packages/plugin-computeruse/src/actions.vibe": 4,
+  "packages/plugin-elizacloud/src/index.vibe": 1,
+  "packages/plugin-github/src/index.vibe": 1,
+  "packages/plugin-inbox/src/agent/compose.vibe": 1,
+  "packages/plugin-inbox/src/agent/read.vibe": 1,
+  "packages/plugin-native-photo-graph/src/agent.vibe": 4,
+  "packages/plugin-native-safari-extension/src/agent.vibe": 3,
+  "packages/plugin-reminders/src/agent.vibe": 1,
+  "packages/plugin-telegram/src/account/agent.vibe": 5,
+  "packages/plugin-vision/src/index.vibe": 1,
+  "packages/plugin-web-search/src/index.vibe": 1,
+  "packages/plugin-workflows/src/agent.vibe": 1,
+}
 const commented = {
   "packages/agent/src/voice/capture.worklet.mjs": 1,
   "packages/cloud-worker/src/google-read.vibe": 1,
@@ -271,6 +311,7 @@ export default withWorkspaceBarrels(defineConfig(
   // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
   machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }] } },
+  { files: own, ignores: ["**/test/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
 ), {

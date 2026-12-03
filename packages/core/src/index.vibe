@@ -471,6 +471,17 @@ export {
 } from "./actions/subaction-dispatch.vibe"
 export { testSchemaPattern, validateSchema, type ValidateToolArgsResult } from "./actions/validate-tool-args.vibe"
 export {
+  defineAction,
+  type ActionBound,
+  type ActionEffect,
+  type ActionInstance,
+  type ActionShell,
+  type ActionTools,
+  type FiledOn,
+  type Handled,
+  type Refused,
+} from "./kinds/action.vibe"
+export {
   type AccountSelectionIntent,
   type AccountSelectionPolicy,
   type AccountSelectionRationale,
