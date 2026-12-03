@@ -7,7 +7,7 @@ supervising host: the os bridge, which holds the per-launch token of the
 the two public reads. There are no owner sessions, pairing codes or logout,
 and no address, interface or header other than the token grants anything.
 Which routes a product lists is the route gate, `access/routes.md`; roles
-are core's [authorization](../../core/authorization.md).
+are core's [roles](../../core/roles.md).
 
 ## Story: Admit only the supervising host
 
@@ -24,7 +24,7 @@ with no token, a wrong token or the token of an earlier launch is
 without the token is anonymous like any other.
 
 ```quint
-import authorization as Z from "../../core/authorization"
+import roles as Z from "../../core/roles"
 import launch as L from "../host/launch"
 import routes as R from "./routes"
 type Caller = Root | Anonymous

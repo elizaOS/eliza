@@ -42,7 +42,7 @@ the bundle does not carry, or one named like an agent module, refuses boot.
 
 ```quint
 import actionPlanning as AP from "../../core/actionPlanning"
-import authorization as Z from "../../core/authorization"
+import roles as Z from "../../core/roles"
 import launch.* from "../host/launch"
 type WorkerLaunch = NoWorkerNamed | WorkerNamed({ digest: str })
 type WorkerState = NoWorker | Unverified({ expected: str }) | Verified({ pinned: str })
