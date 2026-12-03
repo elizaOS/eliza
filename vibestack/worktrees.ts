@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { isRecord } from "./config.ts";
 import { onPath, tryLock, writeWhole } from "./run.ts";
-import { AGENT_HOSTS, noteCommand, REGISTRY, unlinkWorktreeHook, WORKTREE_DIR, type AgentHost } from "./skill-links.ts";
+import { AGENT_HOSTS, IN_REPO_WORKTREES, noteCommand, REGISTRY, unlinkWorktreeHook, vibestackCommand, WORKTREE_DIR, type AgentHost } from "./skill-links.ts";
 
 /** Who can make a worktree: `gemini` stands for Antigravity and Gemini CLI, `cursor` for Cursor and Grok Build's Agents Window, `droid` for Factory. */
 const AGENTS = ["claude", "codex", "gemini", "grok", "cursor", "droid", "muse", "human", "unknown"] as const;
@@ -36,6 +36,12 @@ const LONG_LIVED = /^(main|master|develop|development|trunk|stable|releases?\/.+
 /** Reflog subjects of a commit made in a worktree, as opposed to a checkout, reset, pull or merge of the base. */
 const MADE_HERE = /^(commit|cherry-pick|revert|am)\b/;
 
+/** Reflog subjects that can carry a commit a nested repository made: a worktree's, and a merge or rebase, by hand or by pull; never a clone, fetch, checkout or reset. A commit one names is never taken as received. */
+const MADE_IN_NESTED = new RegExp(`${MADE_HERE.source}|^(merge|rebase|pull)\\b`);
+
+/** Reflog subjects that move a ref to a commit received from elsewhere: a clone, a first pull, a fast-forward to a commit named by hash or pulled, and the upstream a pull rebases onto. */
+const RECEIVED = /^(clone: |initial pull$|merge [0-9a-f]{7,64}: Fast-forward$|pull\b.*(: Fast-forward| \(start\): checkout [0-9a-f]{7,64})$)/;
+
 type Integration = "ancestor" | "cherry" | "tree" | "pr";
 
 /** What `clean --apply` does with each class: remove it, remove it only with `--idle`, relink it, or keep it. */
@@ -45,6 +51,7 @@ const CLASSES = {
   moved: { does: "repair", why: "moved with its repository; `git worktree repair` relinks it" },
   locked: { does: "keep", why: "locked" },
   holds: { does: "keep", why: "another worktree is inside it, and removing it would delete that one's files" },
+  nested: { does: "keep", why: "a git repository among its ignored files has changes, a stash or commits made in it that no remote has" },
   offline: { does: "keep", why: "on a disk that is not there now" },
   prunable: { does: "remove", why: "its directory is gone" },
   stranded: { does: "keep", why: "its directory is gone, but its HEAD holds commits no branch, tag or remote has" },
@@ -70,6 +77,7 @@ interface Facts {
   current: boolean;
   locked?: string;
   holds?: string;
+  nested?: string;
   relink?: string;
   missing: boolean;
   offline: boolean;
@@ -94,8 +102,11 @@ interface Repo {
   main: string;
   base?: string;
   worktrees: Worktree[];
-  orphans: string[];
+  orphans: Orphan[];
 }
+
+/** A checkout an agent left of a repository that is gone; `nested` names a repository inside it holding work found nowhere else, which keeps it. */
+interface Orphan { path: string; nested?: string; bytes?: number }
 
 /** One class per worktree, protections first. */
 function classify(w: Facts, now: number, idleDays: number): { class: Class; detail?: string } {
@@ -104,6 +115,7 @@ function classify(w: Facts, now: number, idleDays: number): { class: Class; deta
   if (w.relink) return { class: "moved", detail: w.relink === w.path ? undefined : `now at ${tilde(w.relink)}` };
   if (w.locked !== undefined) return { class: "locked", detail: w.locked || undefined };
   if (w.holds) return { class: "holds", detail: tilde(w.holds) };
+  if (w.nested) return { class: "nested", detail: tilde(w.nested) };
   if (w.missing && w.offline) return { class: "offline" };
   if (w.missing && w.stranded) return { class: "stranded", detail: `\`git branch <name> ${w.head}\` keeps its ${w.stranded} commit${w.stranded === 1 ? "" : "s"}` };
   if (w.missing) return { class: "prunable" };
@@ -286,6 +298,47 @@ async function integration(main: string, head: string, base: string, baseTree: s
   return undefined;
 }
 
+/** The git repositories in or under `dir`, its symbolic links not followed. */
+async function repositoriesUnder(dir: string): Promise<string[]> {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const below = await Promise.all(entries.filter((e) => e.isDirectory() && e.name !== ".git").map((e) => repositoriesUnder(path.join(dir, e.name))));
+  return [...(entries.some((e) => e.name === ".git") ? [dir] : []), ...below.flat()];
+}
+
+/** Whether a repository holds work found nowhere else: changes, a stash, or a commit no remote holds that nothing records as received (a clone, a fast-forward or rebase onto a fetched commit, the last fetch, a shallow boundary), so a pinned checkout of someone's commit holds none and a commit whose reflog is gone still counts; one git cannot read counts. */
+async function holdsWork(repo: string): Promise<boolean> {
+  const [status, stashes, reflog, records] = await Promise.all([
+    git(repo, ["status", "--porcelain", "--untracked-files=normal"]),
+    git(repo, ["stash", "list"]),
+    git(repo, ["log", "-g", "--format=%H %gs", "--all"]),
+    git(repo, ["rev-parse", "--git-path", "FETCH_HEAD", "--git-path", "shallow"]),
+  ]);
+  if (!status.ok || !stashes.ok || !reflog.ok || !records.ok || status.out.trim() !== "" || stashes.out.trim() !== "") return true;
+  const entries = reflog.out.split("\n").filter(Boolean).map((line) => ({ commit: line.slice(0, line.indexOf(" ")), subject: line.slice(line.indexOf(" ") + 1) }));
+  const made = new Set(entries.filter(({ subject }) => MADE_IN_NESTED.test(subject) && !RECEIVED.test(subject)).map(({ commit }) => commit));
+  const recorded = await Promise.all(records.out.split("\n").filter(Boolean).map((file) => fs.promises.readFile(path.resolve(repo, file), "utf8").catch(() => "")));
+  const received = new Set([...entries.filter(({ subject }) => RECEIVED.test(subject)).map(({ commit }) => commit), ...recorded.flatMap((text) => text.match(/^[0-9a-f]{40,64}\b/gm) ?? [])].filter((commit) => !made.has(commit)));
+  const unaccounted = await git(repo, ["rev-list", "--max-count=1", "--ignore-missing", "--all", "--not", "--remotes", ...received]);
+  return !unaccounted.ok || unaccounted.out.trim() !== "";
+}
+
+/** The first git repository among a worktree's ignored files that holds work found nowhere else, which removing the worktree would delete. */
+async function nestedWork(worktree: string): Promise<string | undefined> {
+  const ignored = await git(worktree, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]);
+  const dirs = ignored.ok ? ignored.out.split("\0").filter((entry) => entry.endsWith("/")).map((entry) => path.join(worktree, entry)) : [];
+  const repos = (await Promise.all(dirs.map(repositoriesUnder))).flat();
+  return (await pool(repos, async (repo) => await holdsWork(repo) ? repo : undefined, GIT_INVENTORY_CONCURRENCY)).find(Boolean);
+}
+
+/** The first repository in an orphan holding work found nowhere else; a checkout of a repository that is gone, as the orphan's own are, holds none. */
+async function orphanWork(orphan: string): Promise<string | undefined> {
+  const repos = (await repositoriesUnder(orphan)).filter((repo) => {
+    const gitdir = gitdirOf(repo);
+    return !gitdir || !confirmedMissing(repositoryOf(gitdir));
+  });
+  return (await pool(repos, async (repo) => await holdsWork(repo) ? repo : undefined, GIT_INVENTORY_CONCURRENCY)).find(Boolean);
+}
+
 /** A repository as seen from inside it. */
 interface Place { main: string; common: string; current?: string }
 
@@ -314,7 +367,7 @@ const agentRoots = (main: string) => [
   path.join(os.homedir(), ".gemini", "antigravity", "worktrees"),
   path.join(os.homedir(), ".grok", "worktrees"),
   path.join(os.homedir(), ".cursor", "worktrees"),
-  path.join(main, ".claude", "worktrees"),
+  ...Object.values(IN_REPO_WORKTREES).map((dir) => path.join(main, dir)),
   path.join(main, WORKTREE_DIR),
 ];
 
@@ -410,16 +463,21 @@ async function inventory(cwd: string, options: { network: boolean; idleDays: num
       facts.integrated = await integration(main, head, base, baseTree, getMerged);
       verdict = classify(facts, now, options.idleDays);
     }
+    if (!missing && (CLASSES[verdict.class].does === "remove" || verdict.class === "idle")) {
+      facts.nested = await nestedWork(w.path);
+      verdict = classify(facts, now, options.idleDays);
+    }
     return { ...facts, ...verdict, entry };
   }, GIT_INVENTORY_CONCURRENCY);
   const worktrees = await pool(unsizedWorktrees, async (worktree): Promise<Worktree> =>
     options.sized(worktree) && !worktree.missing ? { ...worktree, bytes: await size(worktree.path) } : worktree, DU_CONCURRENCY);
-  let orphans: string[] = [];
+  let orphans: Orphan[] = [];
   if (options.orphans && links.length) {
     const claimed = new Set([...realPaths, ...worktrees.flatMap((w) => w.relink ? [real(w.relink)] : [])]);
     const tops = [...new Set(links.map((link) => link.top))].filter((top) => !within(main, top));
-    orphans = tops.filter((top) => links.filter((link) => link.top === top)
+    const gone = tops.filter((top) => links.filter((link) => link.top === top)
       .every(({ dir, gitdir }) => gitdir !== undefined && confirmedMissing(repositoryOf(gitdir)) && !claimed.has(real(dir))));
+    orphans = await pool(gone, async (top) => ({ path: top, nested: await orphanWork(top) }), GIT_INVENTORY_CONCURRENCY);
   }
   return { main, base, worktrees, orphans };
 }
@@ -429,7 +487,9 @@ function agentOfPath(worktree: string): Agent {
   for (const [dir, agent] of [[".codex", "codex"], [".gemini", "gemini"], [".grok", "grok"], [".cursor", "cursor"]] as const) {
     if (worktree.startsWith(path.join(home, dir) + path.sep)) return agent;
   }
-  if (worktree.includes(`${path.sep}.claude${path.sep}worktrees${path.sep}`)) return "claude";
+  for (const [agent, dir] of Object.entries(IN_REPO_WORKTREES)) {
+    if (worktree.includes(`${path.sep}${path.join(dir)}${path.sep}`) && isAgent(agent)) return agent;
+  }
   return "unknown";
 }
 
@@ -456,7 +516,7 @@ function madeBy(where: string, terminal: boolean): Entry["createdBy"] {
 function parseRegistry(file: string): Registry {
   if (!fs.existsSync(file)) return { version: 1, worktrees: {} };
   let raw: unknown;
-  try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { throw new Error(`${file}: ${(e as Error).message}; fix or delete it, and \`vibestack worktrees\` adopts every worktree again`, { cause: e }); }
+  try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { throw new Error(`${file}: ${(e as Error).message}; fix or delete it, and \`${vibestackCommand("worktrees")}\` adopts every worktree again`, { cause: e }); }
   if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.worktrees)) throw new Error(`${file}: expected {"version":1,"worktrees":{…}}`);
   const worktrees: Record<string, Entry> = {};
   for (const [where, value] of Object.entries(raw.worktrees)) {
@@ -534,7 +594,7 @@ async function reconcile(place: Place, change: (registry: Registry, listed: List
   }
 }
 
-/** What else fills a disk where agents work: reported with what frees it, never deleted. */
+/** What else fills a disk where agents work, reported with what frees it; `--machine --apply` deletes only stale Vibestack cache entries, never these. */
 interface MachineItem { label: string; path: string; bytes: number; free: string }
 
 interface CacheCleanupItem { label: string; path: string; bytes: number; reason: string }
@@ -580,12 +640,16 @@ async function machine(): Promise<MachineItem[]> {
   const pnpm = onPath("pnpm");
   const store = pnpm ? await run(pnpm, ["store", "path"], { cwd: home, timeout: 30_000 }).then(({ stdout }) => stdout.trim(), () => "") : "";
   const items = [
-    { label: "Vibestack cache", path: vsCache, free: "vibestack clean --machine --apply (removes stale e2e-* checkouts, logs, and old program views)" },
+    { label: "Vibestack cache", path: vsCache, free: `${vibestackCommand("clean --machine --apply")} (removes stale e2e-* checkouts, logs, and old program views)` },
     { label: "Vibestack isolated programs", path: path.join(vsCache, "programs"), free: "rm -rf ~/.cache/vibestack/programs (rebuilt automatically when needed)" },
     { label: "Claude Code transcripts", path: path.join(home, ".claude", "projects"), free: "set cleanupPeriodDays in ~/.claude/settings.json; Claude Code deletes older transcripts" },
     { label: "Codex sessions", path: path.join(home, ".codex", "sessions"), free: "find ~/.codex/sessions -type f -mtime +30 -delete" },
     { label: "Android emulator images", path: path.join(home, ".android", "avd"), free: "avdmanager list avd; avdmanager delete avd -n <name>" },
     { label: "Gradle caches", path: path.join(home, ".gradle", "caches"), free: "rm -rf ~/.gradle/caches (downloaded again by the next build)" },
+    ...(process.platform === "darwin" ? [
+      { label: "iOS Simulator devices", path: path.join(home, "Library", "Developer", "CoreSimulator", "Devices"), free: "xcrun simctl delete unavailable; xcrun simctl list devices, then xcrun simctl erase or delete <name>" },
+      { label: "Xcode DerivedData", path: path.join(home, "Library", "Developer", "Xcode", "DerivedData"), free: "rm -rf ~/Library/Developer/Xcode/DerivedData (rebuilt by the next build)" },
+    ] : []),
     ...(store ? [{ label: "pnpm store", path: store, free: "pnpm store prune" }] : []),
   ].filter((item) => fs.existsSync(item.path));
   return pool(items, async (item) => ({ ...item, bytes: await size(item.path) }), DU_CONCURRENCY);
@@ -669,6 +733,8 @@ const HOSTS: Record<AgentHost, { agent: Agent; say: (text?: string) => string }>
   codex: { agent: "codex", say: (text) => text ?? "" },
   antigravity: { agent: "gemini", say: (text) => JSON.stringify(text ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {}) },
   cursor: { agent: "cursor", say: (text) => JSON.stringify(text ? { additional_context: text } : {}) },
+  gemini: { agent: "gemini", say: (text) => JSON.stringify(text ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } } : {}) },
+  droid: { agent: "droid", say: (text) => text ?? "" },
 };
 
 /** How many 25 ms waits a hook gives the registry's lock before it leaves the worktree to the next adoption. */
@@ -712,14 +778,20 @@ function hookInput(): Record<string, unknown> {
   }
 }
 
-/** `session-start --host <host>`: record the session an agent starts in a linked worktree, and ask it for the worktree's purpose when none is recorded. */
+/**
+ * `session-start --host <host>`: record the session an agent starts in a linked worktree, and ask it for the worktree's
+ * purpose when none is recorded. Grok Build runs both Claude Code's and Cursor's project hooks and reads no SessionStart
+ * output, so only Cursor's, whose file is committed, records its session, and neither asks.
+ */
 async function sessionStart(host: AgentHost): Promise<string | undefined> {
+  const environment = agentOfEnvironment();
+  const grok = environment?.agent === "grok";
+  if (grok && host !== "cursor") return undefined;
   const input = hookInput();
   const first = (...values: unknown[]) => values.map((v) => Array.isArray(v) ? v[0] : v).find((v): v is string => typeof v === "string" && v !== "");
   const cwd = first(input.cwd, input.workspacePaths, input.workspace_roots) ?? process.cwd();
-  const environment = agentOfEnvironment();
-  const agent = environment?.agent === "grok" ? "grok" : HOSTS[host].agent;
-  const session = (agent === "grok" ? environment?.session : undefined) ?? first(input.session_id, input.sessionId, input.conversationId, input.conversation_id);
+  const agent = grok ? "grok" : HOSTS[host].agent;
+  const session = (grok ? environment.session : undefined) ?? first(input.session_id, input.sessionId, input.conversationId, input.conversation_id);
   const linked = await linkedWorktree(cwd);
   if (!linked) return undefined;
   let missing: Listed | undefined;
@@ -731,7 +803,7 @@ async function sessionStart(host: AgentHost): Promise<string | undefined> {
     else if (entry.createdBy.agent === agent && !entry.createdBy.session && session) entry.createdBy.session = session;
     if (!entry.purpose) missing = here;
   }, HOOK_WAITS);
-  return missing && `This worktree, ${missing.path} on ${missing.branch ? `branch ${missing.branch}` : "a detached HEAD"}, has no purpose in ${REGISTRY}. Before anything else, record what it is for: ${noteCommand(linked.place.common, missing.path)}`;
+  return !grok && missing ? `This worktree, ${missing.path} on ${missing.branch ? `branch ${missing.branch}` : "a detached HEAD"}, has no purpose in ${REGISTRY}. Before anything else, record what it is for: ${noteCommand(linked.place.common, missing.path)}` : undefined;
 }
 
 /** `vibestack worktrees hook <post-checkout|session-start|uninstall>`: what git's and the agents' hooks run, through the launcher `vibestack link` writes. A hook never fails its command. */
@@ -838,21 +910,22 @@ export async function cleanCommand(cwd: string, args: string[]): Promise<number>
   const withMachine = Boolean(flags["--machine"]);
   const repo = await inventory(cwd, { network: true, idleDays: days, sized: (w) => fate(w, idle) === "remove", orphans: true });
   const [left, other, staleCache] = await Promise.all([
-    withOrphans || withMachine ? pool(repo.orphans, async (dir) => ({ path: dir, bytes: await size(dir) }), DU_CONCURRENCY) : repo.orphans.map((dir) => ({ path: dir, bytes: undefined })),
+    withOrphans || withMachine ? pool(repo.orphans, async (o) => ({ ...o, bytes: await size(o.path) }), DU_CONCURRENCY) : repo.orphans,
     withMachine ? machine() : [],
     withMachine ? staleVibestackCache() : [],
   ]);
   const doomed = repo.worktrees.filter((w) => fate(w, idle) === "remove");
+  const loose = withOrphans ? left.filter((o) => !o.nested) : [];
   const relinks = repo.worktrees.flatMap((w) => w.class === "moved" && w.relink ? [w.relink] : []);
   const reclaimable = doomed.reduce((sum, w) => sum + (w.bytes ?? 0), 0)
-    + (withOrphans ? left.reduce((sum, o) => sum + (o.bytes ?? 0), 0) : 0)
+    + loose.reduce((sum, o) => sum + (o.bytes ?? 0), 0)
     + (withMachine ? staleCache.reduce((sum, c) => sum + c.bytes, 0) : 0);
   const report = {
     repo: repo.main,
     base: repo.base,
     applied: Boolean(flags["--apply"]),
     worktrees: repo.worktrees.map((w) => ({ ...row(w), does: fate(w, idle) })),
-    orphans: left.map((o) => ({ ...o, removes: withOrphans })),
+    orphans: left.map((o) => ({ ...o, removes: loose.includes(o) })),
     machine: other,
     ...(withMachine ? { cacheCleanup: staleCache } : {}),
     reclaimable,
@@ -879,7 +952,7 @@ export async function cleanCommand(cwd: string, args: string[]): Promise<number>
     const tip = await git(repo.main, ["rev-parse", "--verify", "-q", `refs/heads/${w.branch}`]);
     if (tip.ok && tip.out.trim() === w.head) await git(repo.main, ["branch", "-D", w.branch]);
   }
-  for (const o of withOrphans ? left : []) {
+  for (const o of loose) {
     try { fs.rmSync(o.path, { recursive: true, force: true }); removed.push(o.path); } catch (e) { failed.push({ path: o.path, error: (e as Error).message }); }
   }
   for (const c of withMachine ? staleCache : []) {
@@ -903,29 +976,30 @@ export async function cleanCommand(cwd: string, args: string[]): Promise<number>
   return failed.length ? 1 : 0;
 }
 
-interface Orphan { path: string; bytes?: number }
-
 function describe(repo: Repo, doomed: Worktree[], left: Orphan[], other: MachineItem[], staleCache: CacheCleanupItem[], options: { idle: boolean; withOrphans: boolean; withMachine: boolean; reclaimable: number }): string {
   const now = Date.now();
   const lines: string[] = [`${tilde(repo.main)}, base ${repo.base ?? "(none found)"}`];
   const section = (title: string, worktrees: Worktree[]) => { if (worktrees.length) lines.push("", title, worktreeTable(worktrees, now)); };
-  const named: Class[] = ["moved", "stranded", "gone", "offline"];
+  const named: Class[] = ["moved", "stranded", "nested", "gone", "offline"];
   section("removes:", doomed);
   section("review (`--apply` relinks moved ones with `git worktree repair`):", repo.worktrees.filter((w) => named.includes(w.class)));
   const kept = new Map<Class, number>();
   for (const w of repo.worktrees) if (!doomed.includes(w) && !named.includes(w.class) && w.class !== "main") kept.set(w.class, (kept.get(w.class) ?? 0) + 1);
   if (kept.size) lines.push("", `keeps: ${[...kept].map(([c, n]) => `${n} ${c}${c === "idle" ? " (--idle removes)" : ""}`).join(", ")}`);
-  if (left.length && left.every((o) => o.bytes !== undefined)) {
-    const total = left.reduce((sum, o) => sum + (o.bytes ?? 0), 0);
-    lines.push("", `orphans, ${formatBytes(total)}${options.withOrphans ? "" : " (--orphans removes)"}:`, table([["size", "path"], ...[...left].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).map((o) => [formatBytes(o.bytes ?? 0), tilde(o.path)])]));
-  } else if (left.length) lines.push("", `${left.length} orphan checkouts under the agents' worktree directories, of repositories no longer at their paths (--orphans sizes and removes them)`);
+  const loose = left.filter((o) => !o.nested);
+  const held = left.flatMap((o) => o.nested ? [[tilde(o.path), tilde(o.nested)]] : []);
+  if (loose.length && loose.every((o) => o.bytes !== undefined)) {
+    const total = loose.reduce((sum, o) => sum + (o.bytes ?? 0), 0);
+    lines.push("", `orphans, ${formatBytes(total)}${options.withOrphans ? "" : " (--orphans removes)"}:`, table([["size", "path"], ...[...loose].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).map((o) => [formatBytes(o.bytes ?? 0), tilde(o.path)])]));
+  } else if (loose.length) lines.push("", `${loose.length} orphan checkouts under the agents' worktree directories, of repositories no longer at their paths (--orphans sizes and removes them)`);
+  if (held.length) lines.push("", "orphans kept, a repository inside holds changes or commits no remote has:", table([["path", "repository"], ...held]));
   if (staleCache.length) {
     const total = staleCache.reduce((sum, c) => sum + c.bytes, 0);
     lines.push("", `stale Vibestack cache entries, ${formatBytes(total)} (--machine --apply removes):`, table([["size", "path", "why"], ...[...staleCache].sort((a, b) => b.bytes - a.bytes).map((c) => [formatBytes(c.bytes), tilde(c.path), c.reason])]));
   }
   if (other.length) lines.push("", "elsewhere on this machine (not removed):", table([["what", "size", "path", "frees it"], ...other.map((m) => [m.label, formatBytes(m.bytes), tilde(m.path), m.free])]));
-  else if (!options.withMachine) lines.push("", "--machine also sizes transcripts, agent sessions, emulator images and caches");
-  const removable = doomed.length || (options.withOrphans && left.length) || (options.withMachine && staleCache.length);
-  lines.push("", removable ? `reclaimable ${formatBytes(options.reclaimable)}: run \`vibestack clean --apply${options.idle ? " --idle" : ""}${options.withOrphans ? " --orphans" : ""}${options.withMachine && staleCache.length ? " --machine" : ""}\`` : "nothing to remove");
+  else if (!options.withMachine) lines.push("", "--machine also sizes transcripts, agent sessions, emulator and simulator images and caches");
+  const removable = doomed.length || (options.withOrphans && loose.length) || (options.withMachine && staleCache.length);
+  lines.push("", removable ? `reclaimable ${formatBytes(options.reclaimable)}: run \`${vibestackCommand("clean --apply")}${options.idle ? " --idle" : ""}${options.withOrphans ? " --orphans" : ""}${options.withMachine && staleCache.length ? " --machine" : ""}\`` : "nothing to remove");
   return lines.join("\n");
 }

@@ -57,7 +57,7 @@ error Refused { status: number; message: string; conflicts?: string[] }
 function readable(line: string): string | undefined {
   let e: any
   try { e = JSON.parse(line) } catch { return line }
-  const clip = (s: string, n = 600) => (s.length > n ? s.slice(0, n) + " …" : s)
+  const clip = (s: string, n = 600) => { const chars = Array.from(s); return chars.length > n ? chars.slice(0, n).join("") + " …" : s }
   // Claude Code's stream-json
   if (e.type === "assistant") return (e.message?.content ?? []).map((c: any) =>
     c.type === "text" ? clip(c.text) : c.type === "tool_use" ? `▸ ${c.name} ${clip(String(c.input?.command ?? c.input?.file_path ?? c.input?.pattern ?? ""), 200)}` : "").filter(Boolean).join("\n") || undefined

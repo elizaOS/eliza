@@ -236,12 +236,12 @@
       "Story: Reach the server over HTTP / Each change to the list is posted to one address": [
         "e3b0c44298fc",
         "9f514ac832f0",
-        "ee7087386ad9"
+        "e5a159acca1d"
       ],
       "Story: Reach the server over HTTP / The list is read, and followed as it changes, at addresses of their own": [
         "e3b0c44298fc",
         "7906ae49a635",
-        "ee7087386ad9"
+        "e5a159acca1d"
       ]
     },
     "spec/system.md": {
