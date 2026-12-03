@@ -266,15 +266,7 @@ export function redactShellText(runtime: IAgentRuntime | undefined, text: string
     const globalRegex = new RegExp(entry.regex.source, "g")
     output = output.replace(globalRegex, `[REDACTED:${entry.name}]`)
   }
-  if (runtime) {
-    for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CEREBRAS_API_KEY", "GITHUB_TOKEN", "GITHUB_USER_PAT", "GITHUB_AGENT_PAT"]) {
-      const secret = runtime.getSetting(key)
-      if (typeof secret === "string" && secret.trim().length >= 8) {
-        output = output.split(secret.trim()).join(`[REDACTED:${key}]`)
-      }
-    }
-  }
-  return output
+  return runtime ? runtime.redactSecrets(output) : output
 }
 
 export type ShellDialect = "posix" | "powershell"

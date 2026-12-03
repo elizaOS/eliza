@@ -1,0 +1,10 @@
+// spec/x/index.md, "The app and account credentials leave only to the X client the connector opens"
+import { TwitterApi } from "twitter-api-v2"
+import { declassifyToXClient } from "../gen/x.effect.vibe"
+import type { XCredentials } from "./index.vibe"
+
+export function xClient(credential: XCredentials): TwitterApi {
+  return credential.kind === "oauth2"
+    ? new TwitterApi(declassifyToXClient(Redacted.value(credential.accessToken)))
+    : new TwitterApi({ appKey: declassifyToXClient(Redacted.value(credential.appKey)), appSecret: declassifyToXClient(Redacted.value(credential.appSecret)), accessToken: declassifyToXClient(Redacted.value(credential.accessToken)), accessSecret: declassifyToXClient(Redacted.value(credential.accessSecret)) })
+}

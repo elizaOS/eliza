@@ -31,6 +31,22 @@ pure def lawInvalidTokenRejected(inProcess: bool): bool =
   evaluateRouteAccess(true, inProcess, false, true, false) == AccessUnauthorizedInvalid
 ```
 
+### The terminal run token is compared only by digest in constant time
+
+`ELIZA_TERMINAL_RUN_TOKEN`, also configured as `PTY_TERMINAL_RUN_TOKEN`, is a
+secret setting the plugin owns, which the process environment may supply. The
+runtime never reads it as text; the routes take it in through
+`SecretTerminalRunToken` and let it out only to the SHA-256 digest that is
+compared, in constant time, with the digest of the token a caller presents,
+through `declassifyToTerminalTokenCheck`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretTerminalRunToken = str
+pure val terminalRunToken: Setting = { key: "ELIZA_TERMINAL_RUN_TOKEN", aliases: ["PTY_TERMINAL_RUN_TOKEN"], secret: true, fromProcess: true }
+pure def declassifyToTerminalTokenCheck(t: SecretTerminalRunToken): str = t
+```
+
 ### Store sessions belong to the operator, not to a self-reported client
 
 The route gate authenticates the operator who holds the terminal token, not an
@@ -111,6 +127,23 @@ pure def resolveCloudTupleMode(authority: CloudAuthority): CloudTupleMode =
   }
 pure def lawBlockedAuthorityDisablesCloud(authority: CloudAuthority): bool =
   (authority == StagingDefault or authority == Offline) implies resolveCloudTupleMode(authority) == CloudDisabled
+```
+
+### A session's credential leaves only into the environment of the child it spawns
+
+`PTY_ELIZA_CLOUD_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are secret settings
+the plugin owns, which the process environment may supply. The runtime never
+reads them as text. The routes take them in, as they take in a caller's
+`apiKey` and the launcher's frozen Cloud key, through
+`SecretPtySessionCredential`; a spawn spec carries them apart from its plain
+environment, and they leave only into the environment of the child the store
+spawns, through `declassifyToPtyChildEnvironment`.
+
+```quint
+type SecretPtySessionCredential = str
+pure val ptyCloudApiKey: Setting = { key: "PTY_ELIZA_CLOUD_API_KEY", aliases: [], secret: true, fromProcess: true }
+pure val claudeCodeOauthToken: Setting = { key: "CLAUDE_CODE_OAUTH_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToPtyChildEnvironment(c: SecretPtySessionCredential): str = c
 ```
 
 ### Idle timeout, terminal geometry, and output slices stay within safe bounds
