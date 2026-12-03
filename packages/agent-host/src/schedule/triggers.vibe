@@ -153,6 +153,11 @@ function detailsOf(draft: TriggerDraft): TriggerDetails {
   }
 }
 
+function firedPrompt({ displayName, instructions, timezone }: TriggerDetails, before: Trigger, scheduled: boolean, startedAt: number): FiredPrompt {
+  if (before.schedule !== "CronSchedule") return { displayName, instructions }
+  return { displayName, instructions, calendar: { timezone, cutoff: scheduled ? before.nextAt : startedAt } }
+}
+
 const lastRecord = (state: Trigger): RunRecord => state.history[state.history.length - 1]
 
 function storedRun(record: RunRecord, startedAt: number, finishedAt: number, error: string | undefined): StoredRun {
@@ -261,11 +266,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
       const activity = after.activity
       if (activity.tag === "Idle") return { kind: "missed" } satisfies Begun
       const controller = new AbortController()
-      const { displayName, instructions, timezone } = row.details
-      const prompt: FiredPrompt = moved.before.schedule === "CronSchedule"
-        ? { displayName, instructions, calendar: { timezone, cutoff: activity.source === "Scheduled" ? moved.before.nextAt : startedAt } }
-        : { displayName, instructions }
-      const fiber = fork.detached perform(id, activity.room, prompt, startedAt, controller)
+      const fiber = fork.detached perform(id, activity.room, firedPrompt(row.details, moved.before, activity.source === "Scheduled", startedAt), startedAt, controller)
       const run: Run = { controller, fiber }
       running.set(id, run)
       return { kind: "started", run } satisfies Begun
