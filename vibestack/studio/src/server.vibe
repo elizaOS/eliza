@@ -586,6 +586,9 @@ effect function studio(project: Project, slot: number, agents: Record<string, Ag
   }
 }
 
+/** A Host header naming this machine itself, at any port. */
+const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/
+
 /** The studio's HTTP server on 127.0.0.1, at `port` or the next free one after it. `open` is the project shown first. */
 export effect function startStudio({ projects, open = projects[0].id, port = 4321, agents = AGENTS }: { projects: Project[]; open?: string; port?: number; agents?: Record<string, Agent> }) {
   const lives = new Map<string, Effect.Success<ReturnType<typeof studio>>>()
@@ -608,13 +611,12 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
     }
   }
   const at = "port" in server.address ? server.address.port : port
-  const hosts = [`localhost:${at}`, `127.0.0.1:${at}`]
-  const allowedOrigins = hosts.map((h) => `http://${h}`)
+  const allowedOrigins = [`http://localhost:${at}`, `http://127.0.0.1:${at}`]
 
   const app = effect {
     const request = try HttpServerRequest.HttpServerRequest
     const host = request.headers.host?.toLowerCase()
-    if (!host || !hosts.includes(host)) return HttpServerResponse.setHeaders(json(403, { error: "use the local studio address" }), STUDIO_SECURITY_HEADERS)
+    if (!host || !LOOPBACK_HOST.test(host)) return HttpServerResponse.setHeaders(json(403, { error: "use the local studio address" }), STUDIO_SECURITY_HEADERS)
     const url = Effect.try({ try: () => new URL(request.url, `http://${host}`), catch: () => new Refused({ status: 400, message: "invalid request URL" }) }) catch () => undefined
     if (!url) return HttpServerResponse.setHeaders(json(400, { error: "invalid request URL" }), STUDIO_SECURITY_HEADERS)
     if (url.pathname.startsWith("/prototypes/")) {
@@ -654,7 +656,7 @@ export effect function startStudio({ projects, open = projects[0].id, port = 432
       if (url.pathname === "/api/projects") return json(200, { projects: projects.map(({ id, name }) => ({ id, name })), open })
       const live = lives.get(url.searchParams.get("project") ?? open)
       if (!live) throw new Refused({ status: 404, message: "no such project" })
-      return try live.handle(request.method, url.pathname, request, allowedOrigins)
+      return try live.handle(request.method, url.pathname, request, [...new Set([...allowedOrigins, `http://${host}`])])
     } catch (e) => json(e instanceof Refused ? e.status : 400, e instanceof Refused && e.conflicts ? { error: e.message, conflicts: e.conflicts } : { error: messageOf(e) })
     return HttpServerResponse.setHeaders(response, STUDIO_SECURITY_HEADERS)
   }

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import { defaultProvision, jobKey, refusesUpload, type Invocation } from "../client.ts";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { defaultProvision, jobKey, Outage, refusesUpload, type Invocation } from "../client.ts";
 import { boxHomeFiles, loadMachine, packRemote } from "../machine.ts";
 import { boxRequirements, isOutput, parseRemoteProject, requirementsFor, returnsToLaptop, route, scriptOf, type Requirements } from "../project.ts";
 import { writeFiles } from "./files.ts";
@@ -65,12 +65,32 @@ describe("env", () => {
 });
 
 describe("history", () => {
-  it("is never uploaded past 50 MB to a box that holds none of it, unless VSR_UPLOAD_HISTORY=1 asks", () => {
+  it("is never uploaded past 50 MB of what the box lacks, unless VSR_UPLOAD_HISTORY=1 asks", () => {
     const MB = 1024 ** 2;
     expect([
-      refusesUpload(51 * MB, false, {}), refusesUpload(50 * MB, false, {}), refusesUpload(900 * MB, true, {}),
-      refusesUpload(900 * MB, false, { VSR_UPLOAD_HISTORY: "1" }), refusesUpload(900 * MB, false, { VSR_UPLOAD_HISTORY: "0" }),
-    ]).toEqual([true, false, false, false, true]);
+      refusesUpload(51 * MB, {}), refusesUpload(50 * MB, {}),
+      refusesUpload(900 * MB, { VSR_UPLOAD_HISTORY: "1" }), refusesUpload(900 * MB, { VSR_UPLOAD_HISTORY: "0" }),
+    ]).toEqual([true, false, false, true]);
+  });
+});
+
+describe("outage", () => {
+  it("gives up on a box after 30 minutes awake and six failed tries since this machine last woke, never counting a sleep", () => {
+    let wall = 1_000_000_000, up = 5000;
+    vi.spyOn(Date, "now").mockImplementation(() => wall);
+    vi.spyOn(performance, "now").mockImplementation(() => up);
+    try {
+      const outage = new Outage();
+      const fail = (wallMs: number, upMs: number) => { wall += wallMs; up += upMs; outage.failed(); return outage.hopeless(); };
+      expect([fail(0, 0), fail(10 * 60_000, 10 * 60_000)]).toEqual([false, false]);
+      expect(fail(60 * 60_000, 1000)).toBe(false);
+      expect([fail(10 * 60_000, 10 * 60_000), fail(15 * 60_000, 15 * 60_000)]).toEqual([false, false]);
+      expect([fail(10_000, 10_000), fail(10_000, 10_000), fail(10_000, 10_000)]).toEqual([false, false, true]);
+      outage.over();
+      expect(fail(31 * 60_000, 31 * 60_000)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 

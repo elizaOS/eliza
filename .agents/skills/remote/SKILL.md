@@ -87,8 +87,8 @@ it runs:
 | `commands.<script>` | | `memoryGb`, `cpus`, `watch`, `local`, `timeoutMinutes`, `stallMinutes` for one script or subcommand; `"*"` matches any |
 | `include` | `**/.env`, `**/.env.*`, `**/.dev.vars`, `**/.dev.vars.*` | ignored files that travel both ways: secrets |
 | `outputs` | `gen/**`, `**/gen/**` | ignored files that only come back |
-| `lazyOutputs` | `gen/traces/**`, `**/gen/traces/**` | ignored or generated files that stay on the box until `vsr pull` asks for them |
-| `env` | none | variable names copied from the invoking shell, or `NAME=value` entries set directly |
+| `lazyOutputs` | `gen/traces/**`, `**/gen/traces/**` | ignored or generated files a run writes that stay on the box until `vsr pull` asks for them |
+| `env` | none | a variable name copied from the invoking shell, or `NAME=value`, which wins over the shell |
 | `setup` | `pnpm install --frozen-lockfile --prefer-offline` | runs step by step when `setupInputs`, Node or store change or `node_modules` is missing |
 | `setupInputs` | the lockfile, `pnpm-workspace.yaml`, `package.json`, `.npmrc`, `patches/**` | |
 | `provision` | Dafny, Playwright's Chromium and Quint's evaluator, as the project uses them | installs box tools; runs when commands, lockfiles among `setupInputs`, `provisionInputs` or tool homes change |
@@ -105,7 +105,7 @@ it runs:
   `memoryGb`, which it then reserves in full. The box is sized for the
   largest command, with 25% headroom.
 - Numbers are positive and bounded, globs relative without `..`, `env`
-  entries valid variable names.
+  entries a valid variable name or `NAME=value`.
 
 ## Develop on a box
 
@@ -117,10 +117,16 @@ it runs:
   `vsr <command>` (or `vibestack-remote run -- <command>`) sends any other.
 - **Sync out.** Before each command the worktree, tracked, untracked and
   `include` files, is snapshotted with a private index and only new objects
-  are pushed. The box fetches history from GitHub once with `gh auth token`.
-  Files over 50 MB stay here, and submodules go in their committed state.
-- **Sync back.** Files the command writes come back when it exits. A file you
-  edited meanwhile keeps your version; the box's goes under
+  are pushed. A box that lacks commits origin has fetches them from origin
+  itself, with a `gh auth token` the client sends for that fetch only, and this
+  machine sends only its own commits; it never uploads more than 50 MB of
+  history the box lacks unless `VSR_UPLOAD_HISTORY=1` asks. Files over 50 MB
+  stay here, and submodules go in their committed state.
+- **Sync back.** Files the command writes come back when it exits, except
+  `lazyOutputs`: one `[remote] N files … stayed on the box` line says when
+  those changed, and `vsr pull` brings them all, `vsr pull '<glob>'` the ones
+  the glob matches, relative to the current directory. A file you edited
+  meanwhile keeps your version; the box's goes under
   `vibestack-remote/kept/<run>/` in the worktree's git dir. The box never
   pushes: commit and push here.
 - **Setup, provision and start.** Setup runs step by step under the worktree's
@@ -135,18 +141,24 @@ it runs:
   when it has fallen behind (at most every 6 hours); `template --refresh` saves
   one now, and `status` and `doctor` show its age and the last save's failure. A
   save keeps the image it replaced until the next save removes it.
-- **Dev servers.** Ports the command listens on are forwarded to `localhost`,
-  on the same port when it is free here, else that port plus 1000 or any
-  free one, and announced as
+- **Dev servers.** Every command's listening ports are forwarded to
+  `localhost` while it runs (other than a watched command's, after its first 3
+  seconds), on the same port when it is free here, else that port plus 1000 or
+  any free one. Only a watched command announces them as
   `[remote] http://localhost:PORT`. Your edits reach the box while it runs.
 - **Like a local process, that survives you.** Piped stdin reaches the command
   and Ctrl-C stops it. Each run is a box-side job with an on-disk journal that
   outlives dropped SSH links and client timeouts: the client reconnects and
   replays missed output once. SIGTERM or SIGHUP detaches a check, build or test
   (exit 75); running the same command again on the same files (even after a
-  commit) reattaches, or collects its result for up to 7 days until one command
-  has taken it; after that the same command runs anew. `runs`, `attach`
-  and `cancel` (or `vsr runs` / `attach` / `cancel`) inspect or control jobs.
+  commit) reattaches, or collects its result for an hour after it ended, until
+  one command has taken it; after that the same command runs anew, and `attach`
+  still collects it for 7 days. Another command on other files leaves it
+  running, on a mix of both, and its files do not come back; the same command
+  run again replaces it. A client that cannot reach the box detaches after 30
+  minutes awake, never counting a sleep of this machine. `runs`, `attach`,
+  `cancel` and `pull` (or `vsr runs` / `attach` / `cancel` / `pull`) inspect
+  or control jobs.
 - **On the box** `VIBESTACK_REMOTE_SIDE=1` turns the shims off, the Turbo
   remote cache is shared, and the box's Chrome is passed as `CHROME` for
   Bombadil.
@@ -186,7 +198,11 @@ plus 30%, never more than 90% of the largest box, from the runs recorded in
 | `cannot run X in …` (exit 127 or 126) | the program is not on the box's PATH |
 | `kept your local edits to …` | yours stayed; compare with the box's copy it names |
 | `not sent (over 50 MB)`, `uncommitted changes in … are not sent` | commit, shrink or `include` what the box needs |
-| `could not fetch …; this machine uploads what the box lacks instead` | `gh auth login` makes the box fetch from GitHub itself |
+| `could not fetch …; this machine uploads what the box lacks instead` | `gh auth login` lets the box fetch it from GitHub next time |
+| `not uploading N MB of this repository's history that the box lacks` (exit 75) | the user's to decide: report it; `VSR_UPLOAD_HISTORY=1` before the command uploads it |
+| `N files … stayed on the box` | `vsr pull '<glob>'` brings back the ones you need to read |
+| `another command moved this worktree to other files on the box` | that run goes on, on a mix of both, and its files are not brought back: run it again for a verdict on the files you have |
+| `cannot reach boat (…); trying again for a minute` | this machine has no network yet; it retries by itself |
 | `… your boat plan allows <type>`, `sandbox … is X; this project wants Y` | lower `memoryGb`, move to a bigger plan, or `destroy` to recreate it at the new size |
 | `ssh boxes are always on`, `ssh boxes are not created by vibestack` | `stop` and `destroy` are boat's; manage SSH boxes with their host |
 | `vibestack.json: remote …` | fix the block, then `doctor` |

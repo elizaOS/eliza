@@ -2,7 +2,7 @@
 // between two states. Runs on both sides: the client snapshots the laptop and
 // applies outputs back; the box applies the laptop's edits and snapshots its
 // outputs. Imports only node:* so the directory can be copied to a box as is.
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,15 +34,28 @@ export const IDENTITY = {
   GIT_COMMITTER_NAME: "vibestack remote", GIT_COMMITTER_EMAIL: "remote@vibestack.invalid", GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z",
 };
 
-export function git(cwd: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; input?: string | Buffer } = {}): Promise<Buffer> {
+/** `timeoutMs` and `signal` end git and every process it started (SIGKILL): a fetch from a stalled server otherwise never ends. */
+export function git(cwd: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; input?: string | Buffer; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const child = execFile("git", args as string[], {
-      cwd, env: { ...process.env, ...options.env }, encoding: "buffer", maxBuffer: 1 << 30,
-    }, (error, stdout, stderr) => {
-      if (error) reject(new Error(`git ${args.slice(0, 3).join(" ")}: ${stderr.toString().trim() || error.message}`));
-      else resolve(stdout);
-    });
-    if (options.input !== undefined) child.stdin!.end(options.input);
+    const bounded = options.timeoutMs !== undefined || options.signal !== undefined;
+    const child = spawn("git", args, { cwd, env: { ...process.env, ...options.env }, detached: bounded, stdio: ["pipe", "pipe", "pipe"] });
+    const out: Buffer[] = [], err: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    const end = () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ } };
+    const late = options.timeoutMs === undefined ? undefined : setTimeout(end, options.timeoutMs);
+    if (options.signal?.aborted) end();
+    else options.signal?.addEventListener("abort", end, { once: true });
+    const settle = (failure: string | null) => {
+      clearTimeout(late);
+      options.signal?.removeEventListener("abort", end);
+      if (failure === null) resolve(Buffer.concat(out));
+      else reject(new Error(`git ${args.slice(0, 3).join(" ")}: ${Buffer.concat(err).toString().trim() || failure}`));
+    };
+    child.once("error", (error) => settle(error.message));
+    child.once("close", (code, signal) => settle(code === 0 ? null : `exit ${code ?? signal}`));
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(options.input);
   });
 }
 

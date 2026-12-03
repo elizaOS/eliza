@@ -50,9 +50,11 @@ interface SaveState {
   readonly retired: readonly string[];
   /** The image the recorded one replaced: kept until the next save. */
   readonly kept: string | null;
+  /** The image the last save recorded; the next save removes it when it is neither recorded nor kept any more (an undo replaced it). */
+  readonly saved: string | null;
 }
 
-const IDLE: SaveState = { attemptAt: 0, failure: null, retired: [], kept: null };
+const IDLE: SaveState = { attemptAt: 0, failure: null, retired: [], kept: null, saved: null };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const stateKey = (provider: string, repoKey: string) => `${provider}.${repoKey}`;
 const readSave = (key: string): SaveState => ({ ...IDLE, ...readState<Partial<SaveState>>("image", key) });
@@ -234,11 +236,11 @@ export function saveImage({ provider, worktree, seal, force, now = Date.now }: S
       await recordImage(provider.name, worktree.repoKey, image);
       pending = [];
       const kept = previous?.name ?? null;
-      const old = [...new Set([...before.retired, ...(before.kept ? [before.kept] : [])])].filter((name) => name !== image.name && name !== kept);
+      const old = [...new Set([...before.retired, ...[before.kept, before.saved].filter((name) => name !== null && name !== undefined)])].filter((name) => name !== image.name && name !== kept);
       const existing = old.length ? await images.list().catch(() => old) : [];
       const retired: string[] = [];
       for (const name of old.filter((candidate) => existing.includes(candidate))) await images.remove(name).catch(() => retired.push(name));
-      writeState("image", key, { attemptAt: started, failure: null, retired, kept } satisfies SaveState);
+      writeState("image", key, { attemptAt: started, failure: null, retired, kept, saved: image.name } satisfies SaveState);
       return { kind: "saved", image, replaced: previous?.name ?? null, snapshotMs };
     } catch (error) {
       const failure = { at: now(), error: (error as Error).message.trim().split("\n")[0] ?? "unknown error", told: false };

@@ -117,7 +117,7 @@ the UI stories and the design theme before analysis reads their outputs.
 
 ## Changing the tools
 
-Eliza's vendored toolchain incorporates upstream changes through [Vibestack `dd0e3dc`](https://github.com/lalalune/vibestack/commit/dd0e3dcdd7cdd6cf7233ecb283dace9f916f1fa1) (0.3.2: kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327) and the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330)), except what only upstream's own repository uses: its template app and its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
+Eliza's vendored toolchain incorporates upstream changes through [Vibestack `bf28958`](https://github.com/lalalune/vibestack/commit/bf289582446ad9bd92a58a44013f79d28f471715) (0.3.2: kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330) and [#333](https://github.com/lalalune/vibestack/pull/333)), except what only upstream's own repository uses: its template app and its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
 Eliza also carries its product-specific proof rendering, positive guard probes, check phase reporting,
 and workspace and CI integration, and spec companions: `specCompanions` in the root `package.json`,
 read by `specCompanionPaths`, `areaDirs` and `codeDirs` (`vibestack/util.ts`), `mirrorGen`'s owner
