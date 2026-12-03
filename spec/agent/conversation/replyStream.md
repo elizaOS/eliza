@@ -247,7 +247,7 @@ pure def stepStepsNeverReplaceProgress(before: ReplyStream, via: str, after: Rep
   via == "showSteps" implies (after.progress == before.progress or (before.progress != NoProgress and not(before.inFlight)))
 pure def sometimesStepsWaitBehindProgress(s: ReplyStream): bool = s.inFlight and s.progress != NoProgress and s.steps != NoProgress
 pure val progressValues = Set(NoProgress, Activity({ activity: "thinking" }), Activity({ activity: "running_action" }), ToolUse({ name: "CALCULATE", label: "Working" }))
-pure val shownStepsValues = Set(List(), List({ name: "NOTES_LIST", label: "Using Notes", ended: P::StepDone }, { name: "CALCULATE", label: "Working", ended: P::StepRunning }))
+pure val shownStepsValues = Set(List(), List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: P::StepDone }, { at: 1, name: "CALCULATE", label: "Working", ended: P::StepRunning }))
 pure def stepProgressNeverTouchesTheText(before: ReplyStream, via: str, after: ReplyStream): bool =
   via == "showProgress" implies (after.text == before.text and after.held == before.held)
 ```

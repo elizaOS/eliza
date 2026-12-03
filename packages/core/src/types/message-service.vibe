@@ -42,6 +42,7 @@ export interface MessageProcessingOptions {
   }) => void | Promise<void>
 
   onSteps?: (steps: readonly {
+    readonly at: number
     readonly name: string
     readonly label: string
     readonly ended: "StepRunning" | "StepDone" | "StepProposed" | "StepNotDone"

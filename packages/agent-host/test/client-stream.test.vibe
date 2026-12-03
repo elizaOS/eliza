@@ -425,8 +425,8 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
     ruleInEverySystemPrompt: system.length > 0 && system.every((content) => content.includes(cueRule)),
     workRuleAfterTheCueRule: system.length > 0 && system.every((content) => content.indexOf(workRule) > content.indexOf(cueRule)),
     severalSteps: [several.at(-1), severalSplit.at(-1) === several.at(-1), several.every((entry, at) => at === 0 || entry.startsWith(several[at - 1]!.split(",").slice(0, -1).join(",")))],
-    widensBeforeTellingMissing: ["keep calling tools until every part is done", "a fruit covers a pineapple", "with no filter, judging each item by meaning", "Only then say it was not found"].map((words) => workRule.includes(words)),
-  }, { exemptionInRule: [true, true, true, true, false, true], ruleInEverySystemPrompt: true, workRuleAfterTheCueRule: true, severalSteps: ["steps:AGENDA_READ=done,CALCULATE=not_done,PLANNER_SHOW=done", true, true], widensBeforeTellingMissing: [true, true, true, true] }))
+    widensBeforeTellingMissing: ["keep calling tools until every part is done", "a fruit covers a pineapple", "with no filter, judging each item by meaning", "Look only with calls that read", "Only then say it was not found"].map((words) => workRule.includes(words)),
+  }, { exemptionInRule: [true, true, true, true, false, true], ruleInEverySystemPrompt: true, workRuleAfterTheCueRule: true, severalSteps: ["steps:AGENDA_READ=done,CALCULATE=not_done,PLANNER_SHOW=done", true, true], widensBeforeTellingMissing: [true, true, true, true, true] }))
   try Effect.try(() => assert.deepStrictEqual({
     instruction, question, politeAsk, answer, assentWithoutWork, promiseWithoutWork, workAfterPromise, promisedTwice, cueBesideWrittenCall, openAsPart, cutBeforeTheEnd, twoDecisions, navigationOnly, calendarOnly, sharedNamedInWords, sharedBothNamedInWords, sharedUnnamed, coached, directFast, directSlow, directQuiet, directStopped, modelQuiet,
   }, {

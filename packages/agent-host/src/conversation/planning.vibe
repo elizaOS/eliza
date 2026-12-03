@@ -13,7 +13,7 @@ import {
 } from "@elizaos/core"
 import {
   actionNoteSent, askedAgainAt, answerableLater, answeredAgain, callAdmission, callRunOf, cueDelivered, standsBy, cutOffReply, failedOpen, isTurnStep, maxPlanSteps, mayAnswer, nextMove, offered, openOutcomes, plannerOnlyCoaching, plansOn, resendWait, spokenFrom, toolActivity,
-  admitsPlannerWork, settleShown, shownOutcome, startShown, type ShownStep, contextRestoreOf, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
+  admitsPlannerWork, settleShown, shownOutcome, startShown, withdrawShown, type ShownStep, contextRestoreOf, loneObjectMove, maxRestoredHistoryBytes, nothingRan, offersContextRestore, plannerTemperature, terminalAnswerOf, toolDispatch, turnNarrowed, unavailableNotice, writtenMarkupOf, type CallFailure, type PlanStep, type QuoteSpan, type StepOutcome, type ToolSettlement,
 } from "../../gen/agent__conversation__planning.ts"
 import { originAfterResend } from "../../gen/agent__conversation__turns.ts"
 import { readTurnContext, unauthoredTurnAllowsCall } from "@elizaos/agent"
@@ -754,8 +754,8 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
     }
     const label = activityLabel(runtime, named.get(call.name), params)
     await input.onActivityStatus?.({ actionName: call.name, label })
-    const shownAt = shown.length
     shown = startShown(shown, call.name, label)
+    const shownAt = shown[shown.length - 1].at
     await input.onSteps?.(shown)
     return { kind: "run", call, params, identity, shownAt }
   }
@@ -776,9 +776,10 @@ function plannedToolRunner(input: PlanInput, named: ReadonlyMap<string, Action>,
     if (item.kind === "run") {
       settlements.set(item.identity, toolSettlement(result, named.get(item.call.name)))
       const outcomes = planStepsOf(item.call.name, item.params, result)
-      shown = settleShown(shown, item.shownAt, shownOutcome(result.success, outcomes.map(({ outcome }) => outcome)))
+      const coaching = plannerOnlyCoaching(result.transcriptVisibility === "internal", result.data?.coachingFailure === true, result.success, (result.effectReceipts?.length ?? 0) > 0)
+      shown = coaching ? withdrawShown(shown, item.shownAt) : settleShown(shown, item.shownAt, shownOutcome(result.success, outcomes.map(({ outcome }) => outcome)))
       await input.onSteps?.(shown)
-      if (!plannerOnlyCoaching(result.transcriptVisibility === "internal", result.data?.coachingFailure === true, result.success, (result.effectReceipts?.length ?? 0) > 0)) {
+      if (!coaching) {
         await input.onStepResult?.(result)
         steps.push({ action: item.call.name, cue: cues.get(item.call.id) ?? "", params: recordedParams(named.get(item.call.name), item.params), result, shown: shownBy(result, captured), outcomes, response })
         if (outcomes.some(({ outcome }) => outcome === "Failed" || outcome === "Rejected")) failedStep = steps.length

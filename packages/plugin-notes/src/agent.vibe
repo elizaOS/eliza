@@ -248,7 +248,7 @@ const unmatchedHint = "No note holds those words. These newest notes did not mat
 // spec/notes/records.md, "A search whose words no note holds offers the newest notes for the model to judge by meaning"
 effect function unmatchedNotes(notes: NotesCollection, query: NotesQuery, matched: number): StickyNote[]!NotesFailure {
   if (query.content === undefined || query.noteId !== undefined || matched > 0) return []
-  const { content: _content, ...unfiltered } = query
+  const { content: _content, latestBy: _latestBy, ...unfiltered } = query
   const { notes: saved } = try notes.list(unfiltered)
   return saved.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, unmatchedOffered(matched, saved.length))
 }

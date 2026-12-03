@@ -223,6 +223,10 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   assert.deepEqual([fruit.success, (fruit.data?.notes as readonly unknown[]).length, (fruit.data?.unmatchedNotes as readonly { id: string }[] | undefined)?.[0]?.id, fruit.text?.includes("None of them is a match"),
     named.data?.unmatchedNotes, nothingSaved.data?.unmatchedNotes],
     [true, 0, pineapple.id, true, undefined, undefined])
+  dated.clock.ms += day
+  try datedNotes.create({ content: "Errands\npost office" })
+  const latestFruit = try listing(message("my latest note about a fruit"), { content: "fruit", latestBy: "updatedAt" })
+  assert.include((latestFruit.data?.unmatchedNotes as readonly { id: string }[]).map(({ id }) => id), pineapple.id)
   assert.isTrue((plugin.actions ?? []).every((candidate) => satisfiesContextGate(["general"], { contexts: candidate.contexts }, ["OWNER"])))
   const farEast = { voiceUi: { uiTimeZone: "Pacific/Kiritimati" } }
   const zoned = [try action(plugin, "NOTES_GET")(message("when did I write note-1", farEast), { noteId: "note-1" }), try action(plugin, "NOTES_GET")(message("when did I write note-1"), { noteId: "note-1" }),
