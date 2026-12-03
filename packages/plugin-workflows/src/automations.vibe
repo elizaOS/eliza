@@ -2,7 +2,7 @@
 import { parseCronExpression, type IAgentRuntime } from "@elizaos/core"
 import {
   promptTriggersServiceType, scheduledTasksServiceType,
-  type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi,
+  type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi, type TriggerDraft,
 } from "@elizaos/agent-host"
 import { clockWords, spokenName, type Schedule } from "./when.ts"
 
@@ -47,6 +47,7 @@ export interface PromptDraft {
   readonly instructions: string
   readonly cron: string
   readonly timeZone: string
+  readonly deliveryConversationId: TriggerDraft["deliveryConversationId"]
 }
 
 function service<A>(runtime: IAgentRuntime, name: string, methods: readonly string[]): A | undefined {
@@ -179,7 +180,8 @@ export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft
     return { kind: "refused", code: "AUTOMATION_SCHEDULE_INVALID", text: `“${draft.cron}” is not a five-field cron expression (minute hour day-of-month month day-of-week). Nothing was created.` }
   }
   const written = (tryPromise(() => prompts.create({
-    displayName: draft.name, instructions: draft.instructions, timezone: draft.timeZone, timing: { kind: "cron", expression }, deliveryConversationId: undefined,
+    displayName: draft.name, instructions: draft.instructions, timezone: draft.timeZone, timing: { kind: "cron", expression },
+    deliveryConversationId: draft.deliveryConversationId,
   })) catch () => undefined)
   if (written === undefined) return { kind: "unconfirmed" }
   if (written.kind !== "saved") {

@@ -1,5 +1,5 @@
 // spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "Story: Get my on-demand dossier in chat from the phone source I chose"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose"; spec/workflow/hostedDigest.md, "A chat dossier is one run for each owner message and answers with its finished briefing"
-import { showsApp } from "@elizaos/agent-host"
+import { deviceConversation, showsApp } from "@elizaos/agent-host"
 import type { Action, ActionResult, ContextDefinition, EffectReceipt, IAgentRuntime, Memory, Provider } from "@elizaos/core"
 import { createdName, failureReport, retryAllowed, workflowListing, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import { dossierReply, dossierSource, dossierStarts } from "../gen/workflow__hostedDigest.effect.vibe"
@@ -238,12 +238,14 @@ effect function listWorkflows(
 }
 
 effect function perform(
-  runtime: IAgentRuntime, instance: WorkflowInstance, op: WorkflowOp, params: Bag, request: string, reading: Reading, messageId: string | undefined,
+  runtime: IAgentRuntime, instance: WorkflowInstance, op: WorkflowOp, params: Bag, message: Memory,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
   const { service, digests } = instance
   const nowMs = try service.now
   const at = new Date(nowMs).toISOString()
-  const zone = reading.timeZone
+  const request = typeof message.content.text === "string" ? message.content.text : ""
+  const zone = ownerZone(runtime, message)
+  const reading = { timeZone: zone }
   const nextCron = service.host.nextCron
   switch (op) {
     case "list":
@@ -280,7 +282,15 @@ effect function perform(
           `You already have a workflow called “${requested}”, so I didn’t create another. Give me a different name, or tell me what to do with that one.`)
       }
       if (cron !== undefined) {
-        const made = try schedulePrompt(runtime, { name: requested ?? unusedName(promptTitle(instruction), taken), instructions: instruction, cron, timeZone: zone })
+        const room = (tryPromise(() => runtime.getRoom(message.roomId)) catch () => null)
+        const conversation = room === null ? null : (Effect.try(() => deviceConversation(room)) catch () => null)
+        if (conversation === null || (message.content.source === "device" && conversation?.publication !== "Published")) {
+          return notApplied("AUTOMATION_CONVERSATION_UNAVAILABLE", "The conversation of this turn could not be read. Nothing was created.")
+        }
+        const made = try schedulePrompt(runtime, {
+          name: requested ?? unusedName(promptTitle(instruction), taken), instructions: instruction, cron, timeZone: zone,
+          deliveryConversationId: conversation?.id,
+        })
         if (made.kind === "unconfirmed") throw new WorkflowWriteFailed({ refused: new WorkflowRefused({ status: 502, message: "The scheduled prompt's save could not be confirmed." }), beforeWrite: false })
         if (made.kind === "refused") return notApplied(made.code, made.text, made.text, { retryable: made.code === "AUTOMATION_SCHEDULE_INVALID" })
         const { row } = made
@@ -447,6 +457,7 @@ effect function perform(
       }
     }
     case "dossier": {
+      const messageId = text(message.id)
       const sources = (try digests.sources()).sources.filter((source) => source.live?.provider === "native" && digestSourceState(source, nowMs) === "current")
       const named = text(params.sourceId)
       const source = named === undefined ? (sources.length === 1 ? sources[0] : undefined) : sources.find((candidate) => candidate.id === named)
@@ -520,8 +531,7 @@ export const workflowAction: Action = {
     const op = WORKFLOW_OPS.find((candidate) => candidate === params.action)
     if (instance === undefined) return respond(notApplied("WORKFLOW_UNAVAILABLE", "Workflows are unavailable on this agent.", "Workflows are unavailable on this agent."))
     if (op === undefined) return respond(notApplied("WORKFLOW_ACTION_INVALID", `Provide action=${WORKFLOW_OPS.join("|")}.`))
-    const request = typeof message.content.text === "string" ? message.content.text : ""
-    const outcome = await runPromise(Effect.result(perform(runtime, instance, op, params, request, { timeZone: ownerZone(runtime, message) }, text(message.id))))
+    const outcome = await runPromise(Effect.result(perform(runtime, instance, op, params, message)))
     if (!Result.isFailure(outcome)) return respond(outcome.success)
     const failure = outcome.failure
     if (failure._tag === "WorkflowReferenceRefused") {
