@@ -150,7 +150,8 @@ Slack search may group nearby
 matches and apply the account's search filters.
 
 For a recap, both UTC bounds name an interval of up to 26 hours ending
-by now. The search can use padded Slack date filters to collect candidates.
+by now. The search adds padded Slack date filters to collect candidates
+when the query has no unquoted date filter.
 A match belongs to the interval when its provider timestamp is at or
 after the start and before the end. A search result reports how many
 returned matches fell in the interval and keeps the provider's broader

@@ -33,6 +33,7 @@ const searchResultBudget = 3_600
 const searchExcerptLimit = 500
 const dateFilterPaddingMillis = 2 * 86_400_000
 const slackDateOperator = /(?:^|[\s(])(?:after|before|on|during):/i
+const slackQuotedPhrase = /"(?:[^"\\]|\\.)*(?:"|$)/g
 
 function given(options: unknown): Given {
   const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
@@ -126,7 +127,7 @@ effect function requestedWindow(parameters: Given): (SearchWindow | undefined)!S
 }
 
 function candidateQuery(query: string, window: SearchWindow | undefined): string {
-  if (window === undefined || slackDateOperator.test(query)) return query
+  if (window === undefined || slackDateOperator.test(query.replace(slackQuotedPhrase, '""'))) return query
   const firstDate = new Date(window.first - dateFilterPaddingMillis).toISOString().slice(0, 10)
   const untilDate = new Date(window.until + dateFilterPaddingMillis).toISOString().slice(0, 10)
   return [query, `after:${firstDate} before:${untilDate}`].filter(Boolean).join(" ")
