@@ -28,6 +28,7 @@ export interface FixtureApk {
   readonly name: string;
   readonly natives?: Readonly<Partial<Record<NativeAbi, Readonly<Record<string, Uint8Array>>>>>;
   readonly assets?: Readonly<Record<string, string | Uint8Array>>;
+  readonly resources?: Readonly<Record<string, string>>;
 }
 
 export interface BuiltApk {
@@ -81,8 +82,20 @@ export function buildApk(tools: Extract<AndroidTools, { kind: "present" }>, fixt
       mkdirSync(path.dirname(path.join(assets, file)), { recursive: true });
       writeFileSync(path.join(assets, file), content);
     }
+    const compiled: string[] = [];
+    if (fixture.resources !== undefined) {
+      const resources = path.join(work, "res");
+      for (const [file, content] of Object.entries(fixture.resources)) {
+        const target = path.join(resources, file);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, content);
+      }
+      const archive = path.join(work, "resources.zip");
+      execFileSync(tools.aapt2, ["compile", "--dir", resources, "-o", archive], { stdio: "pipe" });
+      compiled.push(archive);
+    }
     const linked = path.join(work, "linked.apk");
-    execFileSync(tools.aapt2, ["link", "--manifest", manifest, "-I", tools.androidJar, "-A", assets, "--min-sdk-version", "31", "--target-sdk-version", "36", "-o", linked], { stdio: "pipe" });
+    execFileSync(tools.aapt2, ["link", "--manifest", manifest, "-I", tools.androidJar, "-A", assets, "--min-sdk-version", "31", "--target-sdk-version", "36", "-o", linked, ...compiled], { stdio: "pipe" });
     const natives = Object.entries(fixture.natives ?? {}).flatMap(([abi, files]) => Object.entries(files ?? {}).map(([file, bytes]) => {
       const entry = `lib/${abi}/${file}`;
       mkdirSync(path.dirname(path.join(work, entry)), { recursive: true });

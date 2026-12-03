@@ -207,18 +207,54 @@ product-partition resource overlay; the host still needs a system install.
 ```quint
 type OverlayPolicy = SystemOrProductPolicy | OtherPolicy
 type HostResource = { defaultsFalse: bool, policies: List[OverlayPolicy] }
-type OverlayProblem = OverlayInDevelopment | ResourceDefaultsTrue | ResourceNotOverlayable | ResourceOverlayableByOthers
+type OverlayProblem = OverlayInDevelopment | OwnerApkNotAdmitted | ResourceDefaultsTrue | ResourceNotOverlayable | ResourceOverlayableByOthers
 type CapabilityOverlay = CapabilityOverlayWritten | CapabilityOverlayRefused({ problem: OverlayProblem })
-pure def capabilityOverlay(mode: StagingMode, resource: HostResource): CapabilityOverlay =
-  if (mode != StageProduction) CapabilityOverlayRefused({ problem: OverlayInDevelopment })
-  else if (not(resource.defaultsFalse)) CapabilityOverlayRefused({ problem: ResourceDefaultsTrue })
+pure def ruleForOverlayResource(resource: HostResource): CapabilityOverlay =
+  if (not(resource.defaultsFalse)) CapabilityOverlayRefused({ problem: ResourceDefaultsTrue })
   else if (resource.policies.length() == 0) CapabilityOverlayRefused({ problem: ResourceNotOverlayable })
   else if (resource.policies.some(p => p != SystemOrProductPolicy)) CapabilityOverlayRefused({ problem: ResourceOverlayableByOthers })
   else CapabilityOverlayWritten
+pure def capabilityOverlay(mode: StagingMode, resource: HostResource): CapabilityOverlay =
+  if (mode != StageProduction) CapabilityOverlayRefused({ problem: OverlayInDevelopment }) else ruleForOverlayResource(resource)
 pure val resourceValues = Set({ defaultsFalse: true, policies: List(SystemOrProductPolicy) }, { defaultsFalse: false, policies: List(SystemOrProductPolicy) },
   { defaultsFalse: true, policies: List() }, { defaultsFalse: true, policies: List(SystemOrProductPolicy, OtherPolicy) })
 pure def lawOverlayOnlyForAProtectedFalseDefault(mode: StagingMode, resource: HostResource): bool = capabilityOverlay(mode, resource) == CapabilityOverlayWritten implies
   (mode == StageProduction and resource.defaultsFalse and resource.policies.length() > 0 and resource.policies.every(p => p == SystemOrProductPolicy))
+```
+
+### Owner development stages the capability overlay only from the admitted release APK with packaged mocks off
+
+An explicit owner-development staging request reads the release manifest,
+signer, packaged build flags and compiled resource table from the same private
+APK copy. The resource must have a false default and only system or product
+may overlay it. The overlay and system feature declaration are written with
+the launcher. Composition checks the published stage against that recipe.
+The workflow preserves the owner's Home, assistant and Autofill defaults.
+Android still has to grant the image feature and apply the overlay.
+When owner telephony is requested, the same stage checks every disabled
+telephony handler and writes the approved component overrides. It identifies
+the launcher only as the default Dialer and SMS candidate for a fresh image.
+
+```quint
+type OwnerOverlayApk = { buildType: ApkBuildType, bundle: BundleFlags, signer: SignerObservation, reviewedSigner: Digest }
+pure def ownerTelephonyRequest(requires: ProductRequires): ProvisioningRequest = {
+  assistant: NoAssistant, requires: requires, telephonyRoles: true, lockScreen: SystemOwnsLockScreen
+}
+pure val ownerApkValues = {
+  val certificate = Sha256({ hex: "a1" })
+  val approved = { buildType: ReleaseBuild, bundle: MocksOff, signer: OneSigner({ certificate: certificate }), reviewedSigner: certificate }
+  Set(approved, { ...approved, buildType: DebuggableBuild }, { ...approved, bundle: MocksOn }, { ...approved, bundle: FlagsMissing },
+    { ...approved, signer: NoSigner }, { ...approved, reviewedSigner: Sha256({ hex: "c1" }) })
+}
+pure def ownerOverlayApkAdmitted(ownerApk: OwnerOverlayApk): bool =
+  ownerApk.buildType == ReleaseBuild and ownerApk.bundle == MocksOff and signedBy(ownerApk.signer, ownerApk.reviewedSigner)
+pure def ownerCapabilityOverlay(ownerApk: OwnerOverlayApk, resource: HostResource): CapabilityOverlay =
+  if (ownerOverlayApkAdmitted(ownerApk)) ruleForOverlayResource(resource)
+  else CapabilityOverlayRefused({ problem: OwnerApkNotAdmitted })
+pure def lawOwnerOverlayNeedsTheReviewedRelease(ownerApk: OwnerOverlayApk, resource: HostResource): bool =
+  ownerCapabilityOverlay(ownerApk, resource) == CapabilityOverlayWritten implies
+  (ownerApk.buildType == ReleaseBuild and ownerApk.bundle == MocksOff and signedBy(ownerApk.signer, ownerApk.reviewedSigner)
+    and resource.defaultsFalse and resource.policies.length() > 0 and resource.policies.every(p => p == SystemOrProductPolicy))
 ```
 
 ## Story: Start voice from the power button only on a listener image

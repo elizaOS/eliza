@@ -24,10 +24,10 @@ import {
 } from "../../gen/os__image__staging.effect.vibe"
 import type { Abi } from "../../gen/os__build__runtimePayload.effect.vibe"
 import { hexOf, type ApkBuildType, type SignerObservation } from "../../gen/os__image__apk.effect.vibe"
-import type { ProvisioningRequest } from "../../gen/os__image__provisioning.effect.vibe"
+import { ownerTelephonyRequest, type ProvisioningRequest } from "../../gen/os__image__provisioning.effect.vibe"
 import { artifactJson, hashArtifact, readArtifact } from "./artifact.vibe"
-import { aaptManifestTree, manifestFacts, parseDigest, parseXmlTree, readApkSigner, readApkSignerDigest, type Environment, type ManifestNode } from "./apk.vibe"
-import { provisioningComponents, writeProvisioningOverlay, type ProvisioningAdmitted } from "./provisioning.vibe"
+import { aaptManifestTree, manifestFacts, parseDigest, parseXmlTree, readApkBuildFlags, readApkSigner, readApkSignerDigest, type Environment, type ManifestNode } from "./apk.vibe"
+import { admitOwnerImageCapability, ownerImageCapabilityFiles, isImageCapabilityOverlay, isOwnerImageProvisioning, provisioningComponents, writeProvisioningOverlay, type ImageCapabilityOverlay, type OwnerImageProvisioning, type ProvisioningAdmitted } from "./provisioning.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -169,6 +169,8 @@ interface SoongPatchReceipt {
   readonly files: readonly unknown[]
 }
 
+type SoongPatchSource = "Pixel10a" | "Cuttlefish"
+
 export interface StageOptions {
   readonly descriptor: string
   readonly apk: string
@@ -182,7 +184,12 @@ export interface StageOptions {
   readonly deferSoong?: boolean
   readonly admissionOnly?: boolean
   readonly soongOnly?: boolean
+  readonly soongPatchSource?: SoongPatchSource
   readonly provisioning?: ProvisioningRequest
+  readonly ownerDevelopmentOverlay?: ImageCapabilityOverlay & {
+    readonly aapt2: string
+    readonly telephonyRequires?: ProvisioningRequest["requires"]
+  }
   readonly env?: Environment
 }
 
@@ -197,6 +204,7 @@ interface LauncherRecord {
   readonly development: boolean
   readonly evidence: StagingEvidence
   readonly state: LauncherStaging
+  readonly ownerCapability?: OwnerImageProvisioning
 }
 
 error StagingOptionsInvalid { message: string }
@@ -232,7 +240,10 @@ const REPORT = "native-libraries.json"
 const SOCKET_POLICY = "eliza_agent_socket.te"
 const SOCKET_RULE = "allow priv_app_all privapp_data_file:sock_file { create unlink getattr setattr write rename };\n"
 const PATCH_DIRECTORY = "aosp/patches/soong-app-native"
-const PATCH_BASELINE = "aosp/sources/pixel10a-stallion.json"
+const PATCH_SOURCES = {
+  Pixel10a: { baseline: "aosp/sources/pixel10a-stallion.json", manifest: "manifest.json" },
+  Cuttlefish: { baseline: "aosp/cuttlefish.lock.json", manifest: "cuttlefish-manifest.json" },
+} as const satisfies Readonly<Record<SoongPatchSource, { readonly baseline: string; readonly manifest: string }>>
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -416,6 +427,11 @@ effect function checkOptions(options: StageOptions) {
     : options.nativeInstall !== undefined && options.nativeAbi === undefined ? "A native install rule needs a native ABI"
     : options.deferSoong === true && (options.nativeAbi === undefined || options.nativeInstall === "make") ? "Deferring Soong needs a native ABI and Soong installation"
     : options.deferSoong === true && options.admissionOnly === true ? "Choose one of deferSoong and admissionOnly"
+    : options.soongPatchSource !== undefined && !Object.hasOwn(PATCH_SOURCES, options.soongPatchSource) ? "A Soong patch source must be a packaged image profile"
+    : options.ownerDevelopmentOverlay !== undefined && (!options.development || options.admissionOnly === true || options.provisioning !== undefined)
+      ? "An owner development capability needs development publication with first-boot defaults left alone"
+    : options.ownerDevelopmentOverlay !== undefined && (!isImageCapabilityOverlay(options.ownerDevelopmentOverlay) || !options.ownerDevelopmentOverlay.aapt2)
+      ? "An owner development capability needs valid overlay names and aapt2"
     : Object.keys(options.companions ?? {}).find((name) => !MODULE.test(name)) !== undefined ? "Each companion is keyed by its module name"
     : undefined
   if (problem !== undefined) throw new StagingOptionsInvalid({ message: problem })
@@ -433,18 +449,19 @@ effect function packageRoot() {
   return directory
 }
 
-effect function soongPatchReceipt() {
+effect function soongPatchReceipt(source: SoongPatchSource) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const root = try packageRoot()
   if (root === undefined) return undefined
   const directory = path.join(root, PATCH_DIRECTORY)
-  const manifestBytes = (files.readFile(path.join(directory, "manifest.json")) catch () => new Uint8Array())
+  const packaged = PATCH_SOURCES[source]
+  const manifestBytes = (files.readFile(path.join(directory, packaged.manifest)) catch () => new Uint8Array())
   const manifest = parseJson(new TextDecoder().decode(manifestBytes))
   if (!isRecord(manifest) || typeof manifest.patch !== "string" || manifest.patch.includes("/") || typeof manifest.patchSha256 !== "string") return undefined
   const patch = (files.readFile(path.join(directory, manifest.patch)) catch () => undefined)
   if (patch === undefined || sha256Hex(patch) !== manifest.patchSha256) return undefined
-  const baseline = (files.readFile(path.join(root, PATCH_BASELINE)) catch () => undefined)
+  const baseline = (files.readFile(path.join(root, packaged.baseline)) catch () => undefined)
   if (baseline === undefined || sha256Hex(baseline) !== manifest.baselineLockSha256) return undefined
   const receipt: SoongPatchReceipt = {
     name: "soong-app-native",
@@ -530,6 +547,13 @@ function syntheticCall(facts: DescriptorFacts, native: NativeOverlay | undefined
   }
 }
 
+function stagedOverlayFiles(call: StagingCall, native: NativeOverlay | undefined, ownerCapability: OwnerImageProvisioning | undefined) {
+  const { files, records } = overlayFiles(call.descriptor, overlayPlan(call), native)
+  if (ownerCapability === undefined) return { files, records }
+  const capability = ownerImageCapabilityFiles(call.descriptor.packageName, ownerCapability)
+  return { files: { ...files, ...capability.files, "product.mk": `${files["product.mk"]}${capability.product}` }, records }
+}
+
 export function renderOverlay(descriptor: LauncherDescriptor, native?: NativeOverlay): Record<string, string> {
   const { facts } = factsOf(descriptor)
   return overlayFiles(facts, overlayPlan(syntheticCall(facts, native)), native).files
@@ -553,6 +577,7 @@ interface Rendering {
   readonly tree: string
   readonly receipt: SoongPatchReceipt | undefined
   readonly provisioning: ProvisioningRequest | undefined
+  readonly ownerCapability: OwnerImageProvisioning | undefined
 }
 
 effect function renderInto(rendering: Rendering) {
@@ -560,11 +585,10 @@ effect function renderInto(rendering: Rendering) {
   const path = try Path.Path
   const { call, overlay } = rendering
   const request = call.nativeRequest
-  const plan = overlayPlan(call)
   const abi = request.tag === "NativeFor" ? (Object.keys(NATIVE_TARGETS) as NativeAbi[]).find((key) => NATIVE_TARGETS[key].abi === request.abi) : undefined
   const staged = rendering.natives.filter((native) => request.tag === "NativeFor" && native.library.abi === request.abi)
   const native: NativeOverlay | undefined = abi === undefined ? undefined : { abi, rule: request.tag === "NativeFor" && request.install === "SoongRules" ? "soong" : "make", libraries: staged.map((entry) => ({ name: entry.library.name, sha256: entry.sha256 })) }
-  const { files: written, records } = overlayFiles(call.descriptor, plan, native)
+  const { files: written, records } = stagedOverlayFiles(call, native, rendering.ownerCapability)
   try files.makeDirectory(overlay)
   for (const [name, source] of Object.entries(rendering.copies)) try files.copyFile(source, path.join(overlay, name))
   try writeFiles(overlay, written)
@@ -621,7 +645,7 @@ export effect function stageLauncher(options: StageOptions) {
   const { facts, descriptor } = factsOf(try readJson(options.descriptor))
   const parent = path.dirname(output)
   try mapError(files.makeDirectory(parent, { recursive: true }), (cause) => new OverlayWriteFailed({ output, message: `Could not create ${parent}: ${cause.message}` }))
-  const receipt = try soongPatchReceipt()
+  const receipt = try soongPatchReceipt(options.soongPatchSource ?? "Pixel10a")
   return try scoped(effect {
     const work = try acquireRelease(
       mapError(files.makeTempDirectory({ directory: parent, prefix: ".launcher-stage-" }), (cause) => new OverlayWriteFailed({ output, message: `Could not create a private directory beside ${output}: ${cause.message}` })),
@@ -659,8 +683,19 @@ export effect function stageLauncher(options: StageOptions) {
         const checked: StagedLauncher = { output, provisioning: null, evidence: evidenceOf(admitted) }
         return checked
       }
+      let ownerCapability: OwnerImageProvisioning | undefined
+      if (options.ownerDevelopmentOverlay !== undefined) {
+        const { aapt2, module, overlayable, resource, telephonyRequires } = options.ownerDevelopmentOverlay
+        const capability = { module, overlayable, resource }
+        const { buildType, signer } = call.apk
+        const bundle = try readApkBuildFlags(launcher.file, { artifactBytes: launcher.bytes })
+        try admitOwnerImageCapability(facts.packageName, launcher.file, { buildType, signer, bundle, reviewedSigner: facts.certificate }, capability, aapt2, options.env)
+        const telephony = telephonyRequires === undefined ? undefined
+          : (try provisioningComponents(seen.tree, facts.packageName, ownerTelephonyRequest(telephonyRequires))).overrides
+        ownerCapability = { overlay: capability, ...(telephony === undefined ? {} : { telephony }) }
+      }
       const overlay = path.join(work, "overlay")
-      const rendering: Rendering = { overlay, call, natives: seen.natives, copies: { [LAUNCHER_APK]: launcher.file, ...companionCopies }, tree: seen.tree, receipt, provisioning: options.provisioning }
+      const rendering: Rendering = { overlay, call, natives: seen.natives, copies: { [LAUNCHER_APK]: launcher.file, ...companionCopies }, tree: seen.tree, receipt, provisioning: options.provisioning, ownerCapability }
       const rendered = (renderInto(rendering) |> map(%, (provisioning) => ({ kind: "rendered" as const, provisioning }))) catch (cause) => ({ kind: "failed" as const, message: `${cause._tag}: ${"message" in cause ? cause.message : ""}` })
       try orDie(staging.send({ type: "render", ok: rendered.kind === "rendered" }))
       if (rendered.kind === "failed") {
@@ -676,7 +711,7 @@ export effect function stageLauncher(options: StageOptions) {
       const settled = try orDie(staging.send({ type: "cleanStaging", removed }))
       if (published.phase.tag !== "Published") throw new OutputNotPublished({ output, message: `${output} exists or could not be published; choose a new staging directory` })
       const evidence = evidenceOf(settled)
-      try record(output, { descriptor, development: options.development, evidence, state: settled })
+      try record(output, { descriptor, development: options.development, evidence, state: settled, ...(ownerCapability === undefined ? {} : { ownerCapability }) })
       const result: StagedLauncher = { output, provisioning: rendered.provisioning, evidence }
       return result
     }
@@ -692,15 +727,17 @@ effect function publishedRecord(directory: string) {
   if (!isRecord(recorded)) throw refused()
   const state = try mapError(decodeState(recorded.state), refused)
   if (state.phase.tag !== "Published" || state.publication.phase !== "Settled" || state.publication.receipt !== "SuccessReceipt") throw refused()
-  return { recorded, state }
+  const ownerCapability = recorded.ownerCapability
+  if (ownerCapability !== undefined && (!isOwnerImageProvisioning(ownerCapability) || state.call.stagingMode !== "StageDevelopment")) throw refused()
+  return { recorded, state, ownerCapability }
 }
 
 type ObservedOverlay =
   | { readonly kind: "plain" }
   | { readonly kind: "native"; readonly native: NativeOverlay; readonly report: Readonly<Record<string, unknown>> }
 
-effect function artifactMatches(file: string, digest: string): boolean!! {
-  const observed = tryPromise(() => hashArtifact(file, Number.MAX_SAFE_INTEGER)) catch () => undefined
+effect function artifactMatches(file: string, digest: string, maximum = Number.MAX_SAFE_INTEGER): boolean!! {
+  const observed = tryPromise(() => hashArtifact(file, maximum)) catch () => undefined
   return observed?.sha256 === digest
 }
 
@@ -716,7 +753,7 @@ function sameNativeReport(value: unknown, expected: ReadonlyArray<NativeRecord>)
   })
 }
 
-effect function observeStagedOverlay(output: string, state: LauncherStaging): (ObservedOverlay | undefined)!!(FileSystem.FileSystem | Path.Path) {
+effect function observeStagedOverlay(output: string, state: LauncherStaging, ownerCapability: OwnerImageProvisioning | undefined): (ObservedOverlay | undefined)!!(FileSystem.FileSystem | Path.Path) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const apkFile = path.join(output, LAUNCHER_APK)
@@ -745,12 +782,11 @@ effect function observeStagedOverlay(output: string, state: LauncherStaging): (O
     native = { abi, rule, libraries }
   }
 
-  const expected = overlayFiles(call.descriptor, overlayPlan(call), native)
-  const decoder = new TextDecoder()
+  const expected = stagedOverlayFiles(call, native, ownerCapability)
+  const encoder = new TextEncoder()
   for (const [name, content] of Object.entries(expected.files)) {
-    const file = path.join(output, name)
-    const bytes = try contentOf(file)
-    if (bytes === undefined || decoder.decode(bytes) !== content) return undefined
+    const bytes = encoder.encode(content)
+    if (!(try artifactMatches(path.join(output, name), sha256Hex(bytes), Math.max(1, bytes.byteLength)))) return undefined
   }
   if (expected.files["Android.mk"] === undefined && (files.lstat(path.join(output, "Android.mk")) catch () => undefined) !== undefined) return undefined
   if (native === undefined || request.tag !== "NativeFor") return { kind: "plain" }
@@ -766,26 +802,26 @@ effect function observeStagedOverlay(output: string, state: LauncherStaging): (O
 }
 
 export effect function inspectPublishedLauncher(output: string) {
-  const { state } = try publishedRecord(output)
-  if (state.conversion === "ConversionRefused" || (try observeStagedOverlay(output, state)) === undefined) {
+  const { state, ownerCapability } = try publishedRecord(output)
+  if (state.conversion === "ConversionRefused" || (try observeStagedOverlay(output, state, ownerCapability)) === undefined) {
     throw new NativeFinalizeRefused({ output, message: `The admitted launcher overlay at ${output} is incomplete or has changed` })
   }
-  return state
+  return { ...state, ...(ownerCapability === undefined ? {} : { ownerCapability }) }
 }
 
 export effect function finalizeNative(output: string) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const directory = path.resolve(output)
-  const { recorded, state: start } = try publishedRecord(directory)
+  const { recorded, state: start, ownerCapability } = try publishedRecord(directory)
   const descriptor = try validateDescriptor(recorded.descriptor)
   const request = start.call.nativeRequest
   if (request.tag !== "NativeFor") throw new NativeFinalizeRefused({ output: directory, message: `${directory} staged no native libraries` })
-  const checked = try observeStagedOverlay(directory, start)
+  const checked = try observeStagedOverlay(directory, start, ownerCapability)
   provide machine(start) {
     const staging = try Machine
     const finalized = try mapError(staging.send({ type: "finalizeNative", intact: checked?.kind === "native" }), () => new NativeFinalizeRefused({ output: directory, message: `${directory} is not a published overlay waiting for its deferred Soong conversion` }))
-    const result = { descriptor, development: recorded.development === true, evidence: evidenceOf(finalized), state: finalized }
+    const result = { descriptor, development: recorded.development === true, evidence: evidenceOf(finalized), state: finalized, ...(ownerCapability === undefined ? {} : { ownerCapability }) }
     if (finalized.conversion !== "Converted" || checked?.kind !== "native") {
       try record(directory, result)
       throw new NativeFinalizeRefused({ output: directory, message: `The admitted launcher or native bytes in ${directory} changed; this output must not be built` })
@@ -794,7 +830,7 @@ export effect function finalizeNative(output: string) {
     try files.writeFileString(path.join(directory, "Android.bp"), converted.files["Android.bp"] ?? "")
     try files.remove(path.join(directory, "Android.mk"))
     try files.writeFileString(path.join(directory, REPORT), `${JSON.stringify({ ...checked.report, installRule: "soong-app-native", deferred: false, libraries: converted.records }, null, 2)}\n`)
-    if ((try observeStagedOverlay(directory, finalized)) === undefined)
+    if ((try observeStagedOverlay(directory, finalized, ownerCapability)) === undefined)
       throw new NativeFinalizeRefused({ output: directory, message: `The converted launcher overlay could not be read back at ${directory}` })
     try record(directory, result)
     return { output: directory, evidence: result.evidence }

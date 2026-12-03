@@ -1,6 +1,6 @@
-// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/firstRun.md, "First run requires Home, the assistant the image declares, and the dialer and SMS app only where the image declares them and the device has telephony"
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/firstRun.md, "First run requires Home, the assistant the image declares, and the dialer and SMS app only where the image declares them and the device has telephony"; spec/os/image/provisioning.md, "The secure camera overlay is staged only from verified Camera2 source and points the power gesture at Camera2"
 import { parseDigest } from "./apk.vibe"
-import { clockLines } from "./provisioning.vibe"
+import { SECURE_CAMERA_DIRECTORY, clockLines, prepareSecureCameraOverlay, secureCameraProduct } from "./provisioning.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
 import { finalizeNative, inspectPublishedLauncher } from "./stage-launcher.vibe"
 import { hexOf, type Digest } from "../../gen/os__image__apk.effect.vibe"
@@ -202,6 +202,7 @@ export interface ComposeRequest {
   readonly purpose: BuildPurpose
   readonly provisioning: ProvisioningRequest
   readonly bootAnimation?: BootAnimationInput
+  readonly secureCamera?: "ReviewedSystemCamera"
   readonly aosp?: string
 }
 
@@ -303,7 +304,7 @@ const TARGET_KEYS: Readonly<Record<string, readonly string[]>> = {
   pixel10a: [...COMMON_KEYS, "pixelConfig"],
   cuttlefish_x86_64: [...COMMON_KEYS, "hostPackages", "platformCertificateSha256"],
 }
-const ALL_OUTPUTS: readonly CompositionOutput[] = ["ProductList", "ProductMakefile", "DeviceTemplates", "BrandAssets", "CompositionRecord", "SystemUpdaterSources", "FirstRunSources"]
+const ALL_OUTPUTS: readonly CompositionOutput[] = ["ProductList", "ProductMakefile", "DeviceTemplates", "BrandAssets", "CompositionRecord", "SystemUpdaterSources", "FirstRunSources", "SecureCameraSources"]
 const ROLE_ORDER: readonly DefaultRole[] = ["HomeRole", "AssistantRole", "DialerRole", "SmsRole"]
 const ROLE_NAMES: Readonly<Record<DefaultRole, string>> = { HomeRole: "home", AssistantRole: "assistant", DialerRole: "dialer", SmsRole: "sms" }
 
@@ -416,6 +417,8 @@ function outputName(d: ProductDescriptor, output: CompositionOutput): string {
       return "system-updater"
     case "FirstRunSources":
       return "first-run"
+    case "SecureCameraSources":
+      return SECURE_CAMERA_DIRECTORY
     default: {
       const _exhaustive: never = output
       return _exhaustive
@@ -459,7 +462,7 @@ function firstRunOverlay(roles: readonly string[]): string {
   return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="first_run_enabled">true</bool>\n    <string-array name="first_run_roles" translatable="false">\n${roles.map((role) => `        <item>${escapeXml(role)}</item>\n`).join("")}    </string-array>\n</resources>\n`
 }
 
-function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean }): string {
+function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean; readonly secureCamera: boolean }): string {
   const vendor = `vendor/${d.vendorDirectory}`
   const head = isPixel(d) ? `USE_STOCK_KERNEL := true\n$(call inherit-product, ${PIXEL_PRODUCT})\n` : `$(call inherit-product, ${CUTTLEFISH_PRODUCT})\n`
   return [
@@ -469,6 +472,7 @@ function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: 
     isPixel(d) ? "" : "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n",
     parts.bootAnimation ? `PRODUCT_COPY_FILES += ${vendor}/brand/bootanimation.zip:${BOOT_ANIMATION_DESTINATION}\n` : "",
     parts.clock ? "PRODUCT_PACKAGES += DeskClock\n" : "",
+    parts.secureCamera ? secureCameraProduct(`${vendor}/${SECURE_CAMERA_DIRECTORY}`) : "",
     d.systemUpdater ? `$(call inherit-product, ${vendor}/system-updater/product.mk)\n` : "",
     d.firstRun ? `$(call inherit-product, ${vendor}/first-run/product.mk)\nPRODUCT_PACKAGE_OVERLAYS += ${vendor}/first-run/overlay\n` : "",
   ].join("")
@@ -655,6 +659,7 @@ export effect function composeProduct(request: ComposeRequest) {
   const path = try Path.Path
   const aosp = request.aosp ?? (try packageAosp())
   const { descriptor: d, sha256: descriptorSha256 } = try readDescriptor(request.descriptor)
+  const secureCamera = request.secureCamera === "ReviewedSystemCamera"
   const existing: CompositionOutput[] = []
   for (const output of ALL_OUTPUTS) {
     if (try files.exists(path.join(request.output, outputName(d, output)))) existing.push(output)
@@ -679,7 +684,7 @@ export effect function composeProduct(request: ComposeRequest) {
   const planned = new Map<string, StagedFile>()
   const add = (relative: string, bytes: Uint8Array, mode = 0o644) => planned.set(relative, { bytes, mode })
   add("AndroidProducts.mk", utf8(productList(d)))
-  add(`${d.productName}.mk`, utf8(productMakefile(d, { bootAnimation: boot.bytes !== undefined, clock: clock === 0 })))
+  add(`${d.productName}.mk`, utf8(productMakefile(d, { bootAnimation: boot.bytes !== undefined, clock: clock === 0, secureCamera })))
   for (const file of deviceTemplates(d, templates)) add(file.path, file.bytes, file.mode)
   if (boot.bytes !== undefined) add("brand/bootanimation.zip", boot.bytes)
   for (const file of updater) add(`system-updater/${file.path}`, file.bytes, file.mode)
@@ -698,10 +703,14 @@ export effect function composeProduct(request: ComposeRequest) {
     bootArchive: boot.archive,
     clockLines: clock,
     updater: d.systemUpdater ? updaterState(updater) : "ReviewedDisabledUpdater",
+    secureCamera,
+    ownerDevelopment: staged.ownerCapability !== undefined,
     outputInCheckout: output.startsWith(`${checkout}${path.sep}`),
   }
   const problems = compositionProblems(call)
   if (problems.length) throw new ProductRefused({ product: d.productName, problems, message: `${d.productName} cannot be composed: ${problems.join(", ")}` })
+  if (secureCamera)
+    for (const [relative, content] of Object.entries(try prepareSecureCameraOverlay(checkout))) add(relative, utf8(content))
   if (staged.conversion === "ConversionPending") try finalizeNative(request.output)
   try publish(request.output, planned)
   const digest: Digest = { tag: "Sha256", hex: descriptorSha256 }

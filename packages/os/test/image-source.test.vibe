@@ -33,6 +33,7 @@ effect function repoAt(directory: string, tree: Tree) {
 }
 
 effect function checkout(work: string) {
+  const files = try FileSystem.FileSystem
   const path = try Path.Path
   const board = 'name: "RELEASE_BOARD_API_LEVEL"\nvalue: { string_value: "202604" }\n'
   const boardConfiguration = "build/release/flag_values/rel_fixture/RELEASE_BOARD_API_LEVEL.textproto"
@@ -63,13 +64,15 @@ effect function checkout(work: string) {
     kind: "physical", manifest, targets: ["fixture"], sourceInventory: { path: "sources/fixture.json", sha256: sha256(inventoryText) },
     device: { sourceTarget: "fixture", codename: "fixture", androidRelease: "17", vendorApiLevel: "202604" },
   }
-  const virtual = { kind: "virtual", manifest, manifestConfiguration: manifest.configuration, projects, targets: ["cf_x86_64_phone"], developmentOnly: true }
+  const configuredLink = { path: "source-rules", link: `${project}/etc/rules` }
+  const virtual = { kind: "virtual", manifest, manifestConfiguration: [...manifest.configuration, configuredLink], projects, targets: ["cf_x86_64_phone"], developmentOnly: true }
   const lockFile = path.join(work, "aosp.lock.json")
   const factory = path.join(work, factoryName)
   try writeTree(work, { "aosp.lock.json": JSON.stringify({ schemaVersion: 1, profiles: { physical, virtual } }), [factoryName]: factoryBytes, "sources/fixture.json": inventoryText })
   try writeTree(aosp, { ...configuration, [vendorManifest]: stockVendor })
+  try files.symlink(configuredLink.link, path.join(aosp, configuredLink.path))
   const profile = try loadProfile({ name: "physical", lockFile })
-  return { aosp, project, revision, board, lockFile, trackedPath, options: { profile, sourceRoot: aosp, boardConfiguration, vendorManifest, factory } }
+  return { aosp, project, revision, board, lockFile, trackedPath, configuredLink, options: { profile, sourceRoot: aosp, boardConfiguration, vendorManifest, factory } }
 }
 
 it.live('Verify actual release flags against pinned physical and virtual sources without mutating the checkout (spec/os/image/sourceLock.md, "Story: Build only from the source I pinned"; spec/os/image/sourceLock.md, "A physical device matches only with its factory archive and the vendor API level its stock vendor declares"; spec/os/image/sourceLock.md, "A reviewed patch is admitted only when every file has its preimage at the pinned revision and its postimage in the checkout")', effect () => {
@@ -77,7 +80,7 @@ it.live('Verify actual release flags against pinned physical and virtual sources
     const files = try FileSystem.FileSystem
     const path = try Path.Path
     const work = try scratch("image-source")
-    const { aosp, project, revision, board, lockFile, trackedPath, options } = try checkout(work)
+    const { aosp, project, revision, board, lockFile, trackedPath, configuredLink, options } = try checkout(work)
     const observed = try verifySource(options)
     assert.deepStrictEqual([observed.state.verdict, observed.problems, observed.state.read.boardApi, observed.releaseQualified], ["Match", [], 202604, false])
     const directory = path.join(aosp, project)
@@ -125,6 +128,12 @@ it.live('Verify actual release flags against pinned physical and virtual sources
     const virtual = { profile: try loadProfile({ name: "virtual", lockFile }), sourceRoot: aosp }
     const real = try verifySource(virtual)
     assert.deepStrictEqual([real.state.verdict, real.state.lock.developmentOnly, real.state.lock.targets], ["Match", true, ["cf_x86_64_phone"]])
+    const configuredPath = path.join(aosp, configuredLink.path)
+    try files.remove(configuredPath)
+    try files.writeFileString(configuredPath, configuredLink.link)
+    assert.strictEqual((try exit(verifySource(virtual)))._tag, "Failure")
+    try files.remove(configuredPath)
+    try files.symlink(configuredLink.link, configuredPath)
     try writeTree(aosp, { ".repo/local_manifests/extra.xml": "<manifest />\n" })
     assert.deepStrictEqual((try verifySource(virtual)).problems, ["ManifestConfigurationDiffers"])
     assert.isFalse(try files.exists(path.join(aosp, "review.patch")))
