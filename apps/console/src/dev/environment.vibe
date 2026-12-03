@@ -10,8 +10,9 @@ module node {
   import { tmpdir } from "node:os"
   import { dirname, join } from "node:path"
   import { fileURLToPath } from "node:url"
-  import { Duration, Effect, Exit, Fiber, ManagedRuntime } from "effect"
+  import { Duration, Effect, Exit, Fiber, ManagedRuntime, Schema } from "effect"
   import { DevEnvironment, createServer, type EnvironmentModuleNode, type HotPayload, type Plugin, type ViteDevServer } from "vite"
+  import { Schemas as LaunchSchemas } from "../../gen/agent__host__launch.effect.vibe"
   import { changeEffect } from "../../gen/agent__plugins__profile.ts"
   import { bearerAdded, declassifyBearer, devLoadAdmitted, parseEvent, respawnDelay, type Console, type Event as ConsoleEvent, type FetchSite, type RestartCause } from "../../gen/console.ts"
   import { Machine, machine } from "../../gen/console.effect.vibe"
@@ -28,6 +29,7 @@ module node {
     readonly directory: string
   }
 
+  const launchToken = Schema.decodeUnknownSync(LaunchSchemas.SecretLaunchToken)
   const sessionCookie = "eliza-console"
   const hostPackage = "@elizaos/agent-host"
   const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"])
@@ -152,7 +154,7 @@ module node {
     let child: ChildProcess | undefined
     let respawn: Fiber.Fiber<void> | undefined
     let modules: readonly PluginModule[] = []
-    let token = ""
+    let token = launchToken("")
     let epoch = 0
     let restarting = false
     let closing = false
@@ -175,7 +177,7 @@ module node {
       if (respawn !== undefined) Effect.runFork(Fiber.interrupt(respawn))
       respawn = undefined
       epoch += 1
-      token = randomBytes(32).toString("base64url")
+      token = launchToken(randomBytes(32).toString("base64url"))
       const spawned = fork(options.runner, ["serve", "--launch", options.launch, "--state", stateDirectory, "--socket", socket], {
         cwd: dirname(options.launch),
         execArgv: ["--conditions", "eliza-source", "--import", "vibelang/register"],
