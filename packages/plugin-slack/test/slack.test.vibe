@@ -2,12 +2,12 @@
 import { assert, describe, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
-import { ChannelType, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
+import { ChannelType, MESSAGE_SOURCE_TRIGGER_PROMPT, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import { SlackAccountsWire, SlackDraftWire, slackAgent, type SlackAgentFailed } from "@elizaos/plugin-slack-client"
 import { createSlackInbound, decodeSlackText, slackConversationOf, slackModuleWith, slackWriteRetries, type SlackChannelRecord, type SlackConnection } from "../src/index.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
-import { act, call, decoded, hostFor, keptAccounts, offered, serve } from "./slack-host.ts"
+import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -490,6 +490,97 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       if (left === 0) break
       try sleep("20 millis")
     }
+  }))
+
+  it.live("reads connected workspaces in a scheduled recap and keeps interactive workspace selection (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const { plugin } = try slackModuleWith({ api: slack.api, authorize: slack.authorize })(host.context)
+    try promise(() => Promise.resolve(plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(plugin.routes ?? [])), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    try promise(async () => {
+      const beta = { id: "T2", name: "Beta", user: "UBETA" }
+      slack.addUser({ id: beta.user, name: "beta-owner" })
+      slack.addChannel({ id: "CBETA", name: "beta", kind: "channel", members: [beta.user] })
+      const connect = async (workspace?: typeof beta) => {
+        const started = await Effect.runPromise(agent.startSignIn())
+        const callback = new URL(started.authorizeUrl).searchParams
+        const code = slack.consent(callback.get("code_challenge") ?? "", callback.get("redirect_uri") ?? "", workspace)
+        await Effect.runPromise(agent.finishSignIn(code, started.state))
+      }
+      await connect()
+      await connect(beta)
+      slack.postRaw("CGENERAL", { ts: "1793505600.000000", user: slack.owner, text: "Acme exact start" })
+      slack.postRaw("CBETA", { ts: "1793505601.000000", user: beta.user, text: `Beta excerpt ${"x".repeat(1600)}` })
+      slack.postRaw("CBETA", { ts: "1793595600.000000", user: beta.user, text: "Beta next day" })
+      const search = plugin.actions?.find(({ name }) => name === "SLACK_SEARCH_MESSAGES")
+      if (search === undefined) throw new Error("Slack search missing")
+      const parameters = { startAt: "2026-11-01T04:00:00Z", endAt: "2026-11-02T05:00:00Z", limit: 25 }
+      const scheduled = { ...ownerTurn, content: { ...ownerTurn.content, source: MESSAGE_SOURCE_TRIGGER_PROMPT } }
+      const forged = await search.handler(host.runtime, scheduled, undefined, {
+        parameters: { ...parameters, executionPurpose: "scheduled-communications-recap" },
+      })
+      const wrongTurn = await search.handler(host.runtime, ownerTurn, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      assert.deepEqual([forged?.data?.refusal, wrongTurn?.data?.refusal, slack.searchQueries], ["several-workspaces", "invalid-recap", []])
+
+      const recap = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      const evidence = decoded(Schema.Struct({
+        complete: Schema.Boolean, skippedWorkspaces: Schema.Int,
+        workspaces: Schema.Array(Schema.Struct({
+          workspace: Schema.String, coverage: Schema.String, incompleteBodies: Schema.Int,
+          matches: Schema.Array(Schema.Struct({ text: Schema.String })),
+        })),
+      }), recap?.data)
+      assert.deepEqual(evidence.workspaces.map(({ workspace, coverage, incompleteBodies }) => [workspace, coverage, incompleteBodies]), [
+        ["Acme", "complete", 0], ["Beta", "partial", 1],
+      ])
+      assert.deepEqual([recap?.success, evidence.complete, evidence.skippedWorkspaces], [true, false, 0])
+      assert.deepEqual(slack.searchQueries, ["after:2026-10-30 before:2026-11-04", "after:2026-10-30 before:2026-11-04"])
+      const observed = JSON.stringify(evidence)
+      assert.include(observed, "Acme exact start")
+      assert.include(observed, "Beta excerpt ")
+      assert.notInclude(observed, "Beta next day")
+      assert.isAtMost(observed.length, 5_250)
+
+      const selected = await search.handler(host.runtime, ownerTurn, undefined, { parameters: { ...parameters, workspace: "Beta" } })
+      assert.include(selected?.text, "Beta excerpt")
+      assert.notInclude(JSON.stringify(selected), "Acme exact start")
+
+      slack.refuseIn("search.messages", "T1", "internal_error")
+      const partial = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      const missing = decoded(Schema.Struct({
+        complete: Schema.Boolean, workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String, coverage: Schema.String })),
+      }), partial?.data)
+      assert.isFalse(missing.complete)
+      assert.deepEqual(missing.workspaces.map(({ workspace, coverage }) => [workspace, coverage]), [
+        ["Acme", "unavailable"], ["Beta", "partial"],
+      ])
+
+      for (const index of [3, 4, 5]) {
+        await connect({ id: `T${index}`, name: `Workspace ${index}`, user: `UTEAM${index}` })
+      }
+      slack.refuseIn("search.messages", "T1", undefined)
+      const previousReads = slack.searchQueries.length
+      const bounded = await search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      const boundedCoverage = decoded(Schema.Struct({
+        complete: Schema.Boolean, skippedWorkspaces: Schema.Int,
+        workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String })),
+      }), bounded?.data)
+      assert.deepEqual([
+        boundedCoverage.complete, boundedCoverage.skippedWorkspaces, boundedCoverage.workspaces.map(({ workspace }) => workspace),
+        slack.searchQueries.length - previousReads,
+      ], [false, 1, ["Acme", "Beta", "Workspace 3", "Workspace 4"], 4])
+      assert.isAtMost(JSON.stringify(bounded?.data).length, 10_250)
+    })
   }))
 
   it.live("resolves DM names, mentions, senders, threads and reactions, and reports Slack search coverage (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {

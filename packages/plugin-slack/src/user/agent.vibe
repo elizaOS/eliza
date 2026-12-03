@@ -1,7 +1,7 @@
 // spec/slack/accounts.md, "Slack's agent actions are offered exactly while a workspace is connected"; spec/slack/accounts.md, "Slack search reports partial coverage when matching rows or message text are missing"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/activity.md, "Each section lists the conversations it names"
-import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, parseIsoInstant, redactSensitiveLogText, truncateWellFormed, type Action, type ActionResult, type ContextDefinition, type IAgentRuntime, type Memory, type Provider, type ProviderResult } from "@elizaos/core"
+import { MESSAGE_SOURCE_TRIGGER_PROMPT, OWNER_EXCLUSIVE_DISCLOSURE_GATE, parseIsoInstant, redactSensitiveLogText, truncateWellFormed, type Action, type ActionResult, type ContextDefinition, type IAgentRuntime, type Memory, type Provider, type ProviderResult } from "@elizaos/core"
 import { SlackSectionName, type SlackMessageView, type SlackSearchPage, type SlackSectionName as Section } from "@elizaos/plugin-slack-client"
-import { slackSearchComplete, slackSearchInWindow, slackSearchOmitted, slackSearchWindow } from "../../gen/slack__accounts.effect.vibe"
+import { slackRecapComplete, slackRecapEvidencePerWorkspace, slackRecapReadAllowed, slackRecapWorkspaceLimit, slackSearchComplete, slackSearchInWindow, slackSearchOmitted, slackSearchWindow } from "../../gen/slack__accounts.effect.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
 import { slackTsMicros, type SlackFailure } from "./web.vibe"
@@ -150,7 +150,7 @@ function matchesInWindow(found: SlackSearchPage, window: SearchWindow) {
   } }
 }
 
-function searchReply(teamName: string, found: SlackSearchPage, limit: number, window: SearchWindow | undefined): ActionResult {
+function searchReply(teamName: string, found: SlackSearchPage, limit: number, window: SearchWindow | undefined, budget = searchResultBudget) {
   const workspace = truncateWellFormed(teamName, 120)
   const ranged = window === undefined ? undefined : matchesInWindow(found, window)
   const receivedMatches = ranged?.matches ?? found.matches
@@ -161,7 +161,7 @@ function searchReply(teamName: string, found: SlackSearchPage, limit: number, wi
   const invalidTimestamps = scope?.invalidTimestamps ?? 0
   const matches: Match[] = []
   let incompleteBodies = 0
-  const render = (shown: readonly Match[], incomplete: number): ActionResult => {
+  const render = (shown: readonly Match[], incomplete: number) => {
     const complete = !missingCandidates && invalidTimestamps === 0 && slackSearchComplete(total, received, shown.length, incomplete)
     const omittedMatches = slackSearchOmitted(total, received, shown.length)
     const bodyNotice = incomplete === 0 ? "" : ` Text was shortened, redacted or unavailable in ${incomplete} of the shown matches.`
@@ -175,7 +175,7 @@ function searchReply(teamName: string, found: SlackSearchPage, limit: number, wi
       text: scope === undefined && complete && shown.length === 0 ? "No Slack messages match." : [
         untrusted, report, ...shown.map((match) => `#${match.channelName} ${match.userName}: ${match.text.trim() === "" ? "[text unavailable]" : match.text} (ts ${match.ts}, sent ${timeOf(match.ts)})`),
       ].join("\n"),
-      data: { workspace, matches: shown, total, coverage: complete ? "complete" : "partial", omittedMatches, incompleteBodies: incomplete, ...(scope === undefined ? {} : { scope }) },
+      data: { workspace, matches: shown, total, coverage: complete ? "complete" as const : "partial" as const, omittedMatches, incompleteBodies: incomplete, ...(scope === undefined ? {} : { scope }) },
     }
   }
   for (const source of receivedMatches.slice(0, limit)) {
@@ -185,7 +185,7 @@ function searchReply(teamName: string, found: SlackSearchPage, limit: number, wi
       : [full]
     for (const match of candidates) {
       const incomplete = incompleteBodies + Number(match.text !== source.text || match.text.trim() === "")
-      if (JSON.stringify(render([...matches, match], incomplete)).length > searchResultBudget) continue
+      if (JSON.stringify(render([...matches, match], incomplete)).length > budget) continue
       matches.push(match)
       incompleteBodies = incomplete
       break
@@ -194,7 +194,48 @@ function searchReply(teamName: string, found: SlackSearchPage, limit: number, wi
   return render(matches, incompleteBodies)
 }
 
-function settle<A>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), shown: (value: A) => ActionResult): Promise<ActionResult> {
+type WorkspaceRecap = ReturnType<typeof searchReply>["data"]
+  | { readonly workspace: string; readonly coverage: "unavailable" }
+
+function recapWorkspaceLabel(teamName: string): string {
+  const plain = redactSensitiveLogText(teamName).replace(/[\p{C}\s]+/gu, " ").trim()
+  return truncateWellFormed(plain, 80) || "Unnamed workspace"
+}
+
+effect function recapWorkspace(ports: SlackAgentPorts, account: SlackAccount, query: string, limit: number, window: SearchWindow): WorkspaceRecap!! {
+  const workspace = recapWorkspaceLabel(account.teamName)
+  const missing = { workspace, coverage: "unavailable" } as const
+  const current = ports.accounts.get(account.accountId) catch () => undefined
+  if (current?.credential !== account.credential) return missing
+  const found = ports.workspaces.search(account.accountId, query) catch () => undefined
+  return found === undefined ? missing : searchReply(workspace, found, limit, window, slackRecapEvidencePerWorkspace).data
+}
+
+effect function recapSearch(ports: SlackAgentPorts, parameters: Given, scheduled: boolean): ActionResult!SlackAsked {
+  const limit = try boundedLimit(parameters)
+  const window = try requestedWindow(parameters)
+  const dateOnly = textOf(parameters.query) === "" && textOf(parameters.workspace) === ""
+  if (!slackRecapReadAllowed(scheduled, window !== undefined, dateOnly) || window === undefined) {
+    throw new SlackAsked({ text: "A scheduled Slack recap needs its exact UTC window without a workspace or query.", reason: "invalid-recap" })
+  }
+  const connected = try ports.accounts.list()
+  const attempted = connected.slice(0, slackRecapWorkspaceLimit)
+  const query = candidateQuery("", window)
+  const read = try all(attempted.map((account) => recapWorkspace(ports, account, query, limit, window)), { concurrency: 2 })
+  const current = new Map((try ports.accounts.list()).map((account) => [account.accountId, account.credential]))
+  const workspaces = read.map((entry, index): WorkspaceRecap => {
+    const account = attempted[index]
+    return account !== undefined && current.get(account.accountId) === account.credential
+      ? entry : { workspace: entry.workspace, coverage: "unavailable" }
+  })
+  const complete = slackRecapComplete(connected.length, workspaces.length, workspaces.every(({ coverage }) => coverage === "complete"))
+  return {
+    success: workspaces.some(({ coverage }) => coverage !== "unavailable"),
+    data: { complete, workspaces, skippedWorkspaces: connected.length - workspaces.length },
+  }
+}
+
+function settle<A>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), shown: (value: A) => ActionResult, signal?: AbortSignal): Promise<ActionResult> {
   return runPromise(Effect.match(work, {
     onSuccess: shown,
     onFailure: (failure) => {
@@ -210,7 +251,7 @@ function settle<A>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), shown: 
         }
       }
     },
-  }))
+  }), { signal })
 }
 
 const owned = { roleGate: { minRole: "OWNER" as const }, disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE, contexts: [slackContext.id, "general"] }
@@ -302,6 +343,12 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       const found = try workspaces.search(account.accountId, candidateQuery(query, window))
       return { account, found, limit, window }
     }, ({ account, found, limit, window }) => searchReply(account.teamName, found, limit, window))
+  const searchOne = search.handler
+  search.handler = (runtime, message, state, options, callback, responses) => {
+    if (options?.executionPurpose !== "scheduled-communications-recap") return searchOne(runtime, message, state, options, callback, responses)
+    const signal = options.abortSignal instanceof AbortSignal ? options.abortSignal : undefined
+    return settle(recapSearch(ports, given(options), message.content.source === MESSAGE_SOURCE_TRIGGER_PROMPT), (answer) => answer, signal)
+  }
   const send = slackAction({
     name: slackSendActionName,
     description: "Write a Slack message as the owner to a channel, a person or a thread. It is never posted until the owner approves the exact text in the review card.",

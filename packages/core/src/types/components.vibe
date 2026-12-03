@@ -460,6 +460,7 @@ export type StreamChunkCallback = (
 ) => void | Promise<void>
 
 export interface HandlerOptions {
+  executionPurpose?: "scheduled-communications-recap"
   abortSignal?: AbortSignal
 
   actionContext?: ActionContext

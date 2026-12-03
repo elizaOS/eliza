@@ -23,6 +23,39 @@ interface RecapRead {
   readonly evidence?: string
 }
 
+const coverageCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const slackReports = Schema.decodeUnknownOption(Schema.Struct({
+  workspaces: Schema.Array(Schema.Struct({
+    workspace: Schema.String,
+    coverage: Schema.Literals(["complete", "partial", "unavailable"]),
+    omittedMatches: Schema.optionalKey(coverageCount),
+    incompleteBodies: Schema.optionalKey(coverageCount),
+    scope: Schema.optionalKey(Schema.Struct({ reportedCandidates: coverageCount, returnedCandidates: coverageCount, invalidTimestamps: coverageCount })),
+  })),
+  skippedWorkspaces: coverageCount,
+}))
+
+function slackCoverage(data: unknown): string {
+  const reports = Option.getOrUndefined(slackReports(data))
+  if (reports === undefined) return ""
+  const details = reports.workspaces.map(({ workspace, coverage, omittedMatches, incompleteBodies, scope }) => {
+    const omitted = omittedMatches ?? 0
+    const incomplete = incompleteBodies ?? 0
+    const unreturned = scope === undefined ? 0 : Math.max(0, scope.reportedCandidates - scope.returnedCandidates)
+    const invalid = scope?.invalidTimestamps ?? 0
+    const gaps = [
+      ...(omitted === 0 ? [] : [`${omitted} omitted from the window`]),
+      ...(incomplete === 0 ? [] : [`${incomplete} with incomplete text`]),
+      ...(unreturned === 0 ? [] : [`${unreturned} indexed but not returned`]),
+      ...(invalid === 0 ? [] : [`${invalid} without a usable timestamp`]),
+    ]
+    const label = workspace.replace(/[!-/:-@[-`{-~]/g, "\\$&")
+    return `${label} ${coverage}${gaps.length === 0 ? "" : ` (${gaps.join(", ")})`}`
+  })
+  if (reports.skippedWorkspaces > 0) details.push(`${reports.skippedWorkspaces} unread ${reports.skippedWorkspaces === 1 ? "workspace" : "workspaces"}`)
+  return details.length === 0 ? "" : ` (${details.join(". ")})`
+}
+
 async function readPhoneMessages(read: ScheduledRecap["readPhoneMessages"], signal: AbortSignal): Promise<RecapRead> {
   const unavailable = { coverage: "Phone Messages: unavailable" }
   if (read === undefined) return unavailable
@@ -49,13 +82,20 @@ export async function readCommunicationsRecap(
     const params = limit === undefined ? { startAt, endAt } : { startAt, endAt, limit }
     const unavailable = { coverage: `${name}: unavailable` }
     try {
-      const read = Effect.tryPromise((abortSignal) => executePlannedToolCall(runtime, context, { name: action, params }, { actions, abortSignal }))
+      const read = Effect.tryPromise((abortSignal) => executePlannedToolCall(runtime, context, { name: action, params }, {
+        actions, abortSignal, ...(action === "SLACK_SEARCH_MESSAGES" ? { executionPurpose: "scheduled-communications-recap" as const } : {}),
+      }))
       const result = Option.getOrUndefined(await runPromise(Effect.timeoutOption(read, "30 seconds"), { signal }))
       const data = result?.data
       const covered = recapCoverage(result?.success === true && data !== undefined, data?.complete === true || data?.coverage === "complete")
-      if (data === undefined || covered === "RecapUnavailable") return unavailable
+      const slack = action === "SLACK_SEARCH_MESSAGES" ? slackCoverage(data) : ""
+      if (data === undefined || covered === "RecapUnavailable") {
+        const reason = action === "INBOX_READ" && data?.refusal === "several-accounts"
+          ? " (more than one Gmail account has read access)" : slack
+        return { coverage: unavailable.coverage + reason }
+      }
       return {
-        coverage: `${name}: ${covered === "RecapRead" ? scope : `partial ${scope}`}`,
+        coverage: `${name}: ${covered === "RecapRead" ? scope : `partial ${scope}`}${slack}`,
         evidence: wrapExternalContent(`${name}: ${JSON.stringify(data)}`, { source: "unknown" }),
       }
     } catch {

@@ -159,7 +159,22 @@ count separate. A short provider page, an unusable timestamp or a
 result limit makes coverage partial. Coverage describes indexed search
 evidence for the query.
 
+For the saved communications recap, the trusted scheduler can request a
+date-only search in the owner's connected workspaces. The agent tries one
+page in each of up to four workspaces and reserves a bounded share of the
+evidence for each workspace. A changed connection, unavailable provider
+read or skipped workspace leaves that part of coverage unavailable. The
+aggregate is complete only when every connected workspace was searched
+and every search reported complete coverage. Interactive searches still
+choose one workspace.
+
 ```quint
+pure val slackRecapWorkspaceLimit = 4
+pure val slackRecapEvidencePerWorkspace = 2500
+pure def slackRecapReadAllowed(scheduled: bool, bounded: bool, dateOnly: bool): bool =
+  scheduled and bounded and dateOnly
+pure def slackRecapComplete(connected: int, attempted: int, allComplete: bool): bool =
+  connected > 0 and attempted == connected and allComplete
 pure def slackSearchComplete(reported: int, received: int, shown: int, incompleteBodies: int): bool =
   shown == reported and shown == received and incompleteBodies == 0
 pure def slackSearchOmitted(reported: int, received: int, shown: int): int = {
