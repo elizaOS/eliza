@@ -327,15 +327,19 @@ function componentOverride(packageName: string, components: readonly string[]): 
   return `    <component-override package="${xml(packageName)}">\n${components.map((component) => `        <component class="${xml(component)}" enabled="true" />\n`).join("")}    </component-override>\n`
 }
 
-export effect function writeRoleOverrides(output: string, packageName: string, overrides: readonly string[]) {
-  try validPackage(packageName)
+function roleOverrideFiles(packageName: string, overrides: readonly string[]) {
   const name = `${packageName}-telephony-components.xml`
   const content = `<?xml version="1.0" encoding="utf-8"?>\n<config>\n${componentOverride(packageName, overrides)}</config>\n`
-  return try stage(output, { [`provisioning/sysconfig/${name}`]: content }, `\n${directoryLine("launcher_role_overrides_dir", "provisioning/sysconfig")}\nPRODUCT_COPY_FILES += $(launcher_role_overrides_dir)/${name}:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/${name}\n`)
+  return { files: { [`provisioning/sysconfig/${name}`]: content }, product: `\n${directoryLine("launcher_role_overrides_dir", "provisioning/sysconfig")}\nPRODUCT_COPY_FILES += $(launcher_role_overrides_dir)/${name}:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/${name}\n` }
 }
 
-export effect function writeProvisioningOverlay(output: string, packageName: string, admitted: ProvisioningAdmitted) {
+export effect function writeRoleOverrides(output: string, packageName: string, overrides: readonly string[]) {
   try validPackage(packageName)
+  const overlay = roleOverrideFiles(packageName, overrides)
+  return try stage(output, overlay.files, overlay.product)
+}
+
+export function provisioningOverlayFiles(packageName: string, admitted: ProvisioningAdmitted) {
   const component = `${xml(packageName)}/${xml(admitted.home)}`
   const assistant = admitted.assistant.tag === "DefaultOf" ? `    <string name="config_defaultAssistant" translatable="false">${xml(packageName)}</string>\n` : ""
   const autofill = admitted.autofill.tag === "DefaultOf" ? `    <string name="config_defaultAutofillService" translatable="false">${xml(packageName)}/${xml(admitted.autofill.name)}</string>\n` : ""
@@ -345,8 +349,15 @@ export effect function writeProvisioningOverlay(output: string, packageName: str
     ...(config === "" ? {} : { "provisioning/overlay/frameworks/base/core/res/res/values/config.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${config}</resources>\n` }),
   }
   const product = `\n${directoryLine("launcher_provisioning_dir", "provisioning")}\n${config === "" ? "" : "PRODUCT_PACKAGE_OVERLAYS += $(launcher_provisioning_dir)/overlay\n"}PRODUCT_COPY_FILES += $(launcher_provisioning_dir)/preferred-apps/launcher-home.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/preferred-apps/launcher-home.xml\n`
-  const staged = try stage(output, written, product)
-  return admitted.overrides.length === 0 ? staged : [...staged, ...(try writeRoleOverrides(output, packageName, admitted.overrides))]
+  if (admitted.overrides.length === 0) return { files: written, product }
+  const roles = roleOverrideFiles(packageName, admitted.overrides)
+  return { files: { ...written, ...roles.files }, product: product + roles.product }
+}
+
+export effect function writeProvisioningOverlay(output: string, packageName: string, admitted: ProvisioningAdmitted) {
+  try validPackage(packageName)
+  const overlay = provisioningOverlayFiles(packageName, admitted)
+  return try stage(output, overlay.files, overlay.product)
 }
 
 export effect function writeImageCapability(output: string, packageName: string) {

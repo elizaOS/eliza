@@ -108,7 +108,7 @@ lemma RecordAtFilter(s: Turns, room: int, key: string, p: KeyRecord -> bool)
   ensures recordAt(s, room, key) == (if 0 < |ProofLib.Filter(p, s.records)| then ProofLib.Filter(p, s.records)[0] else noRecord)
 {
   hide *;
-  reveal recordAt, ProofLib.Filter;
+  reveal recordAt, nthOr0_agent__conversation__turns, ProofLib.Filter;
   ProofLib.FilterSamePredicate(p, (q: KeyRecord) => ((q.room == room) && (q.key == key)), s.records);
 }
 
@@ -138,7 +138,7 @@ lemma TurnAtFilter(s: Turns, turn: int, p: Turn -> bool)
   ensures turnAt(s, turn) == (if 0 < |ProofLib.Filter(p, s.turns)| then ProofLib.Filter(p, s.turns)[0] else noTurn)
 {
   hide *;
-  reveal turnAt, ProofLib.Filter;
+  reveal turnAt, nthOr1_agent__conversation__turns, ProofLib.Filter;
   ProofLib.FilterSamePredicate(p, (t: Turn) => (t.id == turn), s.turns);
 }
 
@@ -168,7 +168,7 @@ lemma TurnInRoomFilter(s: Turns, room: int, p: Turn -> bool)
   ensures turnInRoom(s, room) == (if 0 < |ProofLib.Filter(p, s.turns)| then ProofLib.Filter(p, s.turns)[0] else noTurn)
 {
   hide *;
-  reveal turnInRoom, ProofLib.Filter;
+  reveal turnInRoom, nthOr1_agent__conversation__turns, ProofLib.Filter;
   ProofLib.FilterSamePredicate(p, (t: Turn) => (t.room == room), s.turns);
 }
 
@@ -198,7 +198,7 @@ lemma HeardReplyLookup(s: Turns, room: int, reply: int, report: HeardReport)
   ensures exists target :: target in s.replies && target.id == reply && target.room == room && reportedUnits(report) < boundaryOf(target)
 {
   hide *;
-  reveal inv, canReportHeard, heardVerdict, noReply, ProofLib.Filter;
+  reveal inv, canReportHeard, heardVerdict, nthOr2_agent__conversation__turns, noReply, ProofLib.Filter;
   TurnsExtract(s);
   var p := (x: Reply) => (x.id == reply);
   ProofLib.FilterSamePredicate(p, (x: Reply) => (x.id == reply), s.replies);

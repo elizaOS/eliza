@@ -202,7 +202,7 @@ written: it is never resolved against a session that did not write it.
 
 ```quint
 type ReplyPath = TurnReply | ReadCompletionReply | DraftedReply
-type ReferenceKind = ContactReference | CredentialReference
+type ReferenceKind = ContactReference | CredentialReference | ProtectedContactReference | UnwrittenReference
 type OwnerShown = ShownValue | ShownRedacted | ShownAsWritten
 type CallScope = NoScope | HeldScope({ session: str })
 pure def writingSession(scope: CallScope, fresh: str): str = match scope { | HeldScope(h) => h.session | NoScope => fresh }
@@ -227,6 +227,10 @@ pure def lawEveryReplyPathShowsAContactAsItsValue(path: ReplyPath, conversation:
   (conversation != "" and fresh != "") implies shownOnPath(path, ContactReference, conversation, fresh) == ShownValue
 pure def lawNoReplyPathShowsACredential(path: ReplyPath, conversation: str, fresh: str): bool =
   shownOnPath(path, CredentialReference, conversation, fresh) != ShownValue
+pure def lawAnUnrestorableReferenceAtThisNonceIsRedacted(kind: ReferenceKind, restoring: str): bool =
+  (restoring != "" and kind != ContactReference) implies ownerShown(kind, restoring, restoring) == ShownRedacted
+pure def lawAForeignReferenceStaysAsWritten(kind: ReferenceKind, writerSession: str, restoring: str): bool =
+  writerSession != restoring implies ownerShown(kind, writerSession, restoring) == ShownAsWritten
 pure def lawOnlyTheWritingSessionShowsAValue(kind: ReferenceKind, writerSession: str, restoring: str): bool =
   ownerShown(kind, writerSession, restoring) == ShownValue implies (writerSession != "" and writerSession == restoring and kind == ContactReference)
 pure def lawACallOutsideAScopeIsRestoredByNoSession(kind: ReferenceKind, fresh: str): bool =

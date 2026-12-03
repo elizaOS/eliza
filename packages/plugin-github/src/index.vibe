@@ -1,6 +1,7 @@
 // spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { requireConfirmation, stableStringify, type Action, type ActionResult, type HandlerCallback, type IAgentRuntime, type Memory, type Plugin } from "@elizaos/core"
+import { fileReceipt } from "../gen/_machine.ts"
 import { initial, machineOver, effectiveGitHubAuthor, githubMissingNames, validGitHubRead, validGitHubRequest, type GitHubMutation, type GitHubRequest } from "../gen/github.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
@@ -132,9 +133,10 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   if (!(try tryPromise(() => runtime.setCache(key, "dispatching")))) return failed("The GitHub request could not be saved before dispatch.")
   try journal.send({ type: "reserveGitHub", activeEpoch: 1 }, From.adapter)
   if (runtime.getSetting(tokenSetting) !== rawToken) return failed("The GitHub account changed before dispatch.")
-  try journal.send({ type: "dispatchGitHub", activeEpoch: 1 }, From.adapter)
+  const dispatched = try journal.send({ type: "dispatchGitHub", activeEpoch: 1 }, From.adapter)
   const request = requestFor(proposal)
   const observed = try githubRequest(token, request.method, request.path, request.body)
+  for (const sent of dispatched.out) fileReceipt("github", sent.tag, dispatched)
   if (op.tag === "LabelIssue") {
     const labels = try Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int, name: Schema.String })))(observed)
     const first = labels[0]

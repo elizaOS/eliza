@@ -2,7 +2,8 @@
 module node {
   import { Effect } from "effect"
   import { type AgentEventService, Service, type IAgentRuntime, type NotificationService, type ServiceClass } from "@elizaos/core"
-  import { Machine, machine, rendererOf, type Event, type FeedEvent, type Frame, type NoticeKind, type Source, type StreamName } from "../../gen/agent__conversation__events.effect.vibe"
+  import { fileReceipt, type Proven } from "../../gen/_machine.ts"
+  import { Machine, machine, rendererOf, type Event, type FeedEvent, type FeedStep, type Frame, type NoticeKind, type Source, type StreamName } from "../../gen/agent__conversation__events.effect.vibe"
   import type { FeedHub, FeedSink, LiveFeed } from "../access/event-feeds.vibe"
   import type { AgentEvent, FeedRequest, Refused } from "../access/events-port.vibe"
   import type { PublishEvent, ViewFeeds } from "../host/module.vibe"
@@ -25,6 +26,7 @@ module node {
   const errorWindow = 10 * 60_000
 
   type Delivered = Extract<Frame, { tag: "Delivered" }>
+  type Fed = Proven<FeedStep, "agent__conversation__events", Event>
   interface Connection { readonly sink: FeedSink; readonly clientId: string | undefined }
   interface StrikeClock { readonly at: number; readonly timer: AbortController }
   const noticeName = (kind: NoticeKind) => kind === "ModelUnavailable" ? "model-unavailable" : "runtime-error"
@@ -47,11 +49,10 @@ module node {
   export function createEventHub(): AgentEventHub {
     const holder = Effect.runSync(Effect.provide(Machine, machine()))
     const read = () => Effect.runSync(holder.get())
-    const apply = (event: Event) => {
+    const apply = (event: Event): Fed | undefined => {
       const outcome = Effect.runSync(Effect.result(holder.send(event)))
       return outcome._tag === "Success" ? outcome.success : undefined
     }
-    const send = (event: Event): readonly Frame[] => apply(event)?.out ?? []
     const connections = new Map<number, Connection>()
     const observers = new Map<string, Set<() => void>>()
     const outgoing = new WeakMap<object, { readonly feeds: readonly number[]; readonly ready: Promise<boolean> | undefined }>()
@@ -75,8 +76,9 @@ module node {
       },
     }
 
-    function closeEnded(frames: readonly Frame[]): void {
-      for (const frame of frames) {
+    function closeEnded(step: Fed | undefined): void {
+      if (step === undefined) return
+      for (const frame of step.out) {
         if (frame.tag !== "Ended") continue
         for (const id of frame.feeds) {
           const connection = connections.get(id)
@@ -90,10 +92,11 @@ module node {
             for (const callback of listeners ?? []) callback()
           }
         }
+        fileReceipt("agent__conversation__events", frame.tag, step)
       }
     }
 
-    function wire(frame: Delivered, stream: string, payload: unknown, ready?: Promise<boolean>): void {
+    function wire(step: Fed, frame: Delivered, stream: string, payload: unknown, ready?: Promise<boolean>): void {
       if (core === undefined || runId === undefined) return
       let captured = payload
       try { captured = JSON.parse(JSON.stringify({ payload })).payload }
@@ -105,13 +108,14 @@ module node {
       } finally {
         outgoing.delete(data)
       }
+      fileReceipt("agent__conversation__events", frame.tag, step)
     }
 
     function publish(source: Source, news: FeedEvent, stream: string, payload: unknown): boolean {
       const admitted = apply({ type: "publish", source, news })
       if (admitted === undefined) return false
       for (const frame of admitted.out) {
-        if (frame.tag === "Delivered") wire(frame, stream, payload)
+        if (frame.tag === "Delivered") wire(admitted, frame, stream, payload)
       }
       return true
     }
@@ -143,17 +147,19 @@ module node {
         }
         const clientId = request.clientId
         if (clientId !== undefined && !clientIdPattern.test(clientId)) return { kind: "refused", reason: "invalid_client" }
-        const opened = send({ type: "subscribe", streams: names, clientId: clientId ?? "" }).find((frame) => frame.tag === "Subscribed")
-        if (opened === undefined) return { kind: "refused", reason: "invalid_streams" }
+        const subscribed = apply({ type: "subscribe", streams: names, clientId: clientId ?? "" })
+        const opened = subscribed?.out.find((frame) => frame.tag === "Subscribed")
+        if (subscribed === undefined || opened === undefined) return { kind: "refused", reason: "invalid_streams" }
         const { feed } = opened
         connections.set(feed, { sink, clientId: names.includes("ViewInteractStream") ? clientId : undefined })
+        fileReceipt("agent__conversation__events", opened.tag, subscribed)
         return {
           kind: "live",
           backlog(queuedBytes, frameBytes) {
-            closeEnded(send({ type: "backlog", feed, queuedBytes, frameBytes }))
+            closeEnded(apply({ type: "backlog", feed, queuedBytes, frameBytes }))
             return connections.has(feed)
           },
-          close() { closeEnded(send({ type: "closeFeed", feed })) },
+          close() { closeEnded(apply({ type: "closeFeed", feed })) },
         }
       },
     }
@@ -170,10 +176,13 @@ module node {
     }
 
     function inboxChanged({ id, runId, seq }: Parameters<ObserveInbox>[0]): void {
-      for (const frame of send({ type: "publish", source: "AgentSource", news: { tag: "InboxChanged" } })) {
+      const published = apply({ type: "publish", source: "AgentSource", news: { tag: "InboxChanged" } })
+      if (published === undefined) return
+      for (const frame of published.out) {
         if (frame.tag !== "Delivered") continue
         const event: AgentEvent = { stream: "notification", runId, seq, payload: { id } }
         for (const feed of frame.feeds) connections.get(feed)?.sink.deliver(event)
+        fileReceipt("agent__conversation__events", frame.tag, published)
       }
     }
 
@@ -183,7 +192,7 @@ module node {
       const kept = current.filter(({ at, timer }) => {
         if (now - at < errorWindow) return true
         timer.abort()
-        send({ type: "expireStrike", code })
+        apply({ type: "expireStrike", code })
         return false
       })
       if (kept.length === 0) clocks.delete(code)
@@ -193,17 +202,17 @@ module node {
     function report(code: string, cause: string, quiet: boolean, store: (kind: ReturnType<typeof noticeName>) => Promise<void>): Promise<void> {
       const now = Date.now()
       expireDue(code, now)
-      const frames = send({ type: "reportError", code, cause, quiet })
-      const notice = frames.find((frame) => frame.tag === "StoreNotice")
-      if (notice !== undefined) {
+      const reported = apply({ type: "reportError", code, cause, quiet })
+      const notice = reported?.out.find((frame) => frame.tag === "StoreNotice")
+      if (reported !== undefined && notice !== undefined) {
         for (const { timer } of clocks.get(code) ?? []) timer.abort()
         clocks.delete(code)
         const kind = noticeName(notice.kind)
-        const kept = keepNotices.then(() => store(kind))
+        const kept = keepNotices.then(() => store(kind)).then(() => { fileReceipt("agent__conversation__events", notice.tag, reported) })
         keepNotices = kept.catch(() => undefined)
         const ready = kept.then(() => true, () => false)
-        for (const frame of frames) {
-          if (frame.tag === "Delivered") wire(frame, "conversation", { type: "system-notice", kind }, ready)
+        for (const frame of reported.out) {
+          if (frame.tag === "Delivered") wire(reported, frame, "conversation", { type: "system-notice", kind }, ready)
         }
         return kept
       }
@@ -217,7 +226,7 @@ module node {
     }
 
     function stop(): Promise<void> {
-      closeEnded(send({ type: "stop" }))
+      closeEnded(apply({ type: "stop" }))
       for (const triggers of clocks.values()) for (const { timer } of triggers) timer.abort()
       clocks.clear()
       observers.clear()

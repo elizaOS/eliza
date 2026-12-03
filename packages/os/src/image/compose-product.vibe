@@ -195,12 +195,18 @@ export type BootAnimationInput =
   | { readonly kind: "archive"; readonly file: string }
   | { readonly kind: "frames"; readonly directory: string }
 
+export interface ProductContribution {
+  readonly kind: "PreparedProductContribution"
+}
+
 export interface ComposeRequest {
   readonly output: string
   readonly descriptor: string
   readonly source: VerifySourceOptions
   readonly purpose: BuildPurpose
   readonly provisioning: ProvisioningRequest
+  readonly contribution?: ProductContribution
+  readonly aapt?: string
   readonly bootAnimation?: BootAnimationInput
   readonly aosp?: string
 }
@@ -270,6 +276,9 @@ interface StagedFile {
 interface SourceFile extends StagedFile {
   readonly path: string
 }
+
+const FEATURE_DIRECTORY = "brand/image-features"
+const preparedContributions = new WeakMap<ProductContribution, readonly SourceFile[]>()
 
 interface ReadDescriptor {
   readonly descriptor: ProductDescriptor
@@ -459,12 +468,13 @@ function firstRunOverlay(roles: readonly string[]): string {
   return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="first_run_enabled">true</bool>\n    <string-array name="first_run_roles" translatable="false">\n${roles.map((role) => `        <item>${escapeXml(role)}</item>\n`).join("")}    </string-array>\n</resources>\n`
 }
 
-function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean }): string {
+function productMakefile(d: ProductDescriptor, parts: { readonly bootAnimation: boolean; readonly clock: boolean; readonly features: boolean }): string {
   const vendor = `vendor/${d.vendorDirectory}`
   const head = isPixel(d) ? `USE_STOCK_KERNEL := true\n$(call inherit-product, ${PIXEL_PRODUCT})\n` : `$(call inherit-product, ${CUTTLEFISH_PRODUCT})\n`
   return [
     head,
     `$(call inherit-product, ${vendor}/product.mk)\n\n`,
+    parts.features ? `$(call inherit-product, ${vendor}/${FEATURE_DIRECTORY}/product.mk)\n\n` : "",
     `PRODUCT_NAME := ${d.productName}\nPRODUCT_DEVICE := ${deviceName(d)}\nPRODUCT_MODEL := ${d.model}\nPRODUCT_BRAND := ${d.brand}\nPRODUCT_MANUFACTURER := ${d.manufacturer}\n`,
     isPixel(d) ? "" : "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4\n",
     parts.bootAnimation ? `PRODUCT_COPY_FILES += ${vendor}/brand/bootanimation.zip:${BOOT_ANIMATION_DESTINATION}\n` : "",
@@ -523,6 +533,21 @@ effect function readSourceTree(root: string) {
     tree.push({ path: name.split(path.sep).join("/"), bytes: try readBytes(place), mode: info.mode & 0o777 })
   }
   return tree
+}
+
+export effect function prepareProductContribution<A, E, R>(render: (output: string) => A!E!R) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  return try scoped(effect {
+    const output = try files.makeTempDirectoryScoped({ prefix: "os-product-features-" })
+    try files.writeFileString(path.join(output, "product.mk"), "", { flag: "wx" })
+    try render(output)
+    const tree = try readSourceTree(output)
+    if (!tree.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: output, message: "A prepared product contribution must have a regular product.mk" })
+    const prepared: ProductContribution = Object.freeze({ kind: "PreparedProductContribution" })
+    preparedContributions.set(prepared, tree)
+    return prepared
+  })
 }
 
 effect function readDescriptor(place: string) {
@@ -655,16 +680,17 @@ export effect function composeProduct(request: ComposeRequest) {
   const path = try Path.Path
   const aosp = request.aosp ?? (try packageAosp())
   const { descriptor: d, sha256: descriptorSha256 } = try readDescriptor(request.descriptor)
-  const existing: CompositionOutput[] = []
-  for (const output of ALL_OUTPUTS) {
-    if (try files.exists(path.join(request.output, outputName(d, output)))) existing.push(output)
-  }
+  const features = request.contribution === undefined ? [] : preparedContributions.get(request.contribution)
+  if (features === undefined) throw new ProductInputUnreadable({ place: FEATURE_DIRECTORY, message: "The product contribution was not prepared by this process" })
+  const entries = try mapError(files.readDirectory(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
+  const existing = ALL_OUTPUTS.filter((output) => entries.includes(outputName(d, output)))
   const brandToken = d.brand.toLowerCase()
   const named = productName(d.productName)
   const checked = try verifySource(request.source)
   const checkout = try mapError(files.realPath(request.source.sourceRoot), (cause) => new ProductInputUnreadable({ place: request.source.sourceRoot, message: cause.message }))
   const output = try mapError(files.realPath(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
-  const staged = try mapError(inspectPublishedLauncher(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
+  const tools = { ...(request.aapt === undefined ? {} : { aapt: request.aapt }), expectedProvisioning: request.provisioning }
+  const staged = try mapError(inspectPublishedLauncher(request.output, tools), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
   if (request.purpose === "Production" && staged.call.stagingMode !== "StageProduction")
     throw new ProductRefused({ product: d.productName, problems: ["LauncherDiffers"], message: `${d.productName} needs a production launcher staging record` })
   const launcher = staged.call.descriptor
@@ -675,11 +701,16 @@ export effect function composeProduct(request: ComposeRequest) {
   if (d.firstRun && !firstRun.some((file) => file.path === "product.mk")) throw new ProductInputUnreadable({ place: path.join(aosp, "first-run"), message: "The first-run sources have no product.mk" })
   const templates = isPixel(d) ? try readSourceTree(path.join(aosp, "devices", "pixel10a")) : []
   const roles = d.firstRun ? firstRunRoles(d, request.provisioning) : []
-  const clock = consumer.reduce((total, makefile) => total + clockLines(makefile), 0)
+  const featureProduct = features.find((file) => file.path === "product.mk")
+  for (const file of features)
+    if (file.path !== "product.mk" && file.path.endsWith(".mk") && clockLines(textOf(file.bytes)) > 0)
+      throw new ProductInputUnreadable({ place: file.path, message: "Declare DeskClock in the product contribution's inherited product.mk" })
+  const clock = consumer.reduce((total, makefile) => total + clockLines(makefile), featureProduct === undefined ? 0 : clockLines(textOf(featureProduct.bytes)))
   const planned = new Map<string, StagedFile>()
   const add = (relative: string, bytes: Uint8Array, mode = 0o644) => planned.set(relative, { bytes, mode })
   add("AndroidProducts.mk", utf8(productList(d)))
-  add(`${d.productName}.mk`, utf8(productMakefile(d, { bootAnimation: boot.bytes !== undefined, clock: clock === 0 })))
+  add(`${d.productName}.mk`, utf8(productMakefile(d, { bootAnimation: boot.bytes !== undefined, clock: clock === 0, features: request.contribution !== undefined })))
+  for (const file of features) add(`${FEATURE_DIRECTORY}/${file.path}`, file.bytes, file.mode)
   for (const file of deviceTemplates(d, templates)) add(file.path, file.bytes, file.mode)
   if (boot.bytes !== undefined) add("brand/bootanimation.zip", boot.bytes)
   for (const file of updater) add(`system-updater/${file.path}`, file.bytes, file.mode)
@@ -702,7 +733,7 @@ export effect function composeProduct(request: ComposeRequest) {
   }
   const problems = compositionProblems(call)
   if (problems.length) throw new ProductRefused({ product: d.productName, problems, message: `${d.productName} cannot be composed: ${problems.join(", ")}` })
-  if (staged.conversion === "ConversionPending") try finalizeNative(request.output)
+  if (staged.conversion === "ConversionPending") try finalizeNative(request.output, tools)
   try publish(request.output, planned)
   const digest: Digest = { tag: "Sha256", hex: descriptorSha256 }
   const artifacts: StagedArtifact[] = [...planned.keys()].map((relative) => ({ path: relative, descriptorDigest: digest }))

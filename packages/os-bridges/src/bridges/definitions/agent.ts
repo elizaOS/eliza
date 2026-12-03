@@ -88,7 +88,6 @@ export type WalletPrivateKeyImport =
   | { readonly kind: "added" | "alreadyHeld"; readonly family: WalletKeyFamily; readonly address: string }
   | { readonly kind: "cancelled" | "unavailable" };
 
-/** The saved communications recap the owner reviews, as `GET /api/triggers` lists it; a revocation asks no expiry (0). */
 export interface ScheduledMessagesReviewSelection {
   readonly triggerId: string;
   readonly revision: number;

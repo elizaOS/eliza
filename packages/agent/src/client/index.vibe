@@ -2,7 +2,8 @@
 module node {
   import { Effect, Schema } from "effect"
   import { headersCarried, type Delivery, type Event, type HeaderName, type RequestHeader, type RetryAdvice, type Route, type StatusReport } from "../../gen/agent__client__runtimeClient.effect.vibe"
-  import { createRuntimeCoordinator, pollStartup } from "./coordination.vibe"
+  import { fileReceipt } from "../../gen/_machine.ts"
+  import { createRuntimeCoordinator, pollStartup, type ClientStepped } from "./coordination.vibe"
 
   export interface RuntimeStatus {
     readonly available: boolean
@@ -251,6 +252,12 @@ module node {
     }
   }
 
+  async function bridgeCall<A>(asked: ClientStepped, tag: "CallStart" | "CallRestart", run: () => Promise<A>): Promise<A> {
+    const answer = await run()
+    for (const call of asked.out) if (call.tag === tag) fileReceipt("agent__client__runtimeClient", call.tag, asked)
+    return answer
+  }
+
   export function createRuntimeJsonClient(options: RuntimeClientOptions) {
     for (const duration of [options.startupTimeoutMs, options.pollMs, options.requestTimeoutMs]) {
       if (!Number.isSafeInteger(duration) || duration <= 0 || duration > 2_147_483_647) throw new RangeError("Invalid runtime client duration")
@@ -285,6 +292,7 @@ module node {
             const input = pending.get(command.request)
             if (input?.delivery === "Stream") void open(command.request, input, command.over, generation.signal)
             else if (input) void dispatch(command.request, input, command.over, generation.signal)
+            if (input) fileReceipt("agent__client__runtimeClient", command.tag, update.step)
             break
           }
           case "Open": {
@@ -319,12 +327,12 @@ module node {
     }
 
     let startup: { gen: number; done: Promise<void> } | undefined
-    function start(bridge: RuntimeJsonBridge, gen: number, shouldStart: boolean, signal: AbortSignal): Promise<void> {
+    function start(bridge: RuntimeJsonBridge, gen: number, asked: ClientStepped, signal: AbortSignal): Promise<void> {
       if (startup?.gen === gen) return startup.done
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(options.startupTimeoutMs)])
       const done = (async () => {
         try {
-          const first = shouldStart ? status(await lifecycleCall(deadline, () => bridge.start())) : undefined
+          const first = asked.out.some((each) => each.tag === "CallStart") ? status(await bridgeCall(asked, "CallStart", () => lifecycleCall(deadline, () => bridge.start()))) : undefined
           const observation = await Effect.runPromise(pollStartup(first, options.pollMs, () =>
             Effect.tryPromise(async () => status(await bridge.status()))), { signal: deadline })
           if (observation.report.tag !== "Available" || observation.report.phase !== "Running") throw new Error("StartupFailed")
@@ -351,7 +359,7 @@ module node {
         if (bridge) input.bridge = bridge
         const update = send({ type: "requestStatus", id, report: found.report, fallback: httpOrigin ? "HttpFallback" : "NoFallback" })
         if (bridge && update?.state.startup === "StartingUp" && found.report.tag === "Available" && found.report.phase !== "Running") {
-          await start(bridge, gen, update.commands.some((command) => command.tag === "CallStart"), signal)
+          await start(bridge, gen, update.step, signal)
         }
       } catch {
         send({ type: "transportFailed", id })
@@ -463,12 +471,12 @@ module node {
         const bridge = options.bridge?.()
         const report: StatusReport = bridge ? status(await abortable(deadline, () => bridge.status())).report : { tag: "Unavailable" }
         const observed = send({ type: "refreshStatus", ofGen, report })
-        if (bridge && observed?.commands.some((command) => command.tag === "CallRestart")) {
-          const restarted = status(await lifecycleCall(deadline, () => bridge.restart()))
+        if (bridge && observed?.step.out.some((command) => command.tag === "CallRestart")) {
+          const restarted = status(await bridgeCall(observed.step, "CallRestart", () => lifecycleCall(deadline, () => bridge.restart())))
           if (restarted.report.tag === "Unavailable") throw new Error("RefreshFailed")
           const update = send({ type: "restarted", ofGen, phase: restarted.report.phase })
           if (update?.state.refresh === "AwaitRestart") {
-            await start(bridge, ofGen, update.commands.some((command) => command.tag === "CallStart"), deadline)
+            await start(bridge, ofGen, update.step, deadline)
           } else if (update) bodyLimit = restarted.limit
         }
         signal.throwIfAborted()

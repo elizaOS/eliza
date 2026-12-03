@@ -4891,7 +4891,7 @@ it.effect('An expired proposal takes its preview\'s row and the legend says a ne
   assert.isFalse(folded.some((segment) => segment.content.includes("Authoritative later proposal state")))
 })
 
-// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"; spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"
+// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"; spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"; spec/core/contexts.md, "The first-party contexts are one closed list"; spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"
 it.live('the packed tarball installs, imports, compiles and shares state across copies (spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => effect {
   const movedToCoreNode = new Set([
     "CachedImageDescription", "DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES", "DEFAULT_MEDIA_FETCH_TIMEOUT_MS",
@@ -4928,11 +4928,14 @@ console.log(JSON.stringify({
     ],
   })),
   files: surface.files.map(({ path, sha256 }) => ({ path, sha256 })),
+  values: Object.fromEntries(surface.entrypoints[0].exports.filter(({ name }) => name === "FIRST_PARTY_CONTEXT_IDS" || name === "CANONICAL_ROLE_RANK").map(({ name, declarations }) => [name, declarations[0].signature])),
   imports: consumers.imports.map(({ file, line, module, kind, names, text, v4RetiredNames = [] }) => ({ file, line, module, kind, names: names.filter(({ name }) => !v4RetiredNames.includes(name)).map(({ name, typeOnly }) => ({ name, typeOnly })), text })),
 }));`
   const NAMES = `const entries = JSON.parse(process.argv[1]); const names = {};
 for (const entry of entries) names[entry] = Object.keys(await import("@elizaos/core" + entry.slice(1), entry.endsWith(".json") ? { with: { type: "json" } } : undefined)).sort();
 console.log(JSON.stringify(names));`
+  const VALUES = `const { FIRST_PARTY_CONTEXT_IDS, CANONICAL_ROLE_RANK } = await import("@elizaos/core");
+console.log(JSON.stringify({ contexts: FIRST_PARTY_CONTEXT_IDS, ranks: Object.entries(CANONICAL_ROLE_RANK).map(([name, rank]) => name + "=" + rank) }));`
   // spec/core/taskEventReader.md, "Story: Observe complete task history without stale page replacement"; spec/core/taskEventReader.md, "A generation owns its pending read and every publish boundary rechecks it"
   const READER_RECOVERY = String.raw`import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -5230,9 +5233,10 @@ console.log(JSON.stringify({
   const consumer = `${root}/consumer`
   const packed = try acquireRelease(host(() => packCandidate(coreDir)), (made) => orDie(host(() => made.remove())))
   const selection = { attemptId: packed.attemptId, revision: packed.revision }
-  const { entrypoints: baseline, files: baselineFiles, imports: consumerImports } = (try node(coreDir, BASELINE, packed.sourceDir)) as {
+  const { entrypoints: baseline, files: baselineFiles, imports: consumerImports, values: baselineValues } = (try node(coreDir, BASELINE, packed.sourceDir)) as {
     entrypoints: Array<{ entry: string; conditions: Record<string, string>; exports: Array<{ name: string; typeOnly: boolean }> }>
     files: Array<{ path: string; sha256: string }>
+    values: Record<"FIRST_PARTY_CONTEXT_IDS" | "CANONICAL_ROLE_RANK", string>
     imports: Array<{ file: string; line: number; module: string; kind: string; names: Array<{ name: string; typeOnly: boolean }>; text: string }>
   }
   const selected = { ...selection, artifactDigest: packed.sha256 }
@@ -5269,6 +5273,12 @@ console.log(JSON.stringify({
   const runtimeNames = (try node(consumer, NAMES, ["."])) as Record<string, string[]>
   const names = try record("PackedImports", "runtime names",
     expectedRootRuntime.filter((name) => !runtimeNames["."].includes(name)).map((name) => `.: missing ${name}`))
+
+  const packedValues = (try node(consumer, VALUES, null)) as { contexts: string[]; ranks: string[] }
+  const generatedValues = try record("PackedImports", "spec-generated values", [
+    ...differences("FIRST_PARTY_CONTEXT_IDS", packedValues.contexts, [...baselineValues.FIRST_PARTY_CONTEXT_IDS.matchAll(/"([a-z_]+)"/g)].map((found) => found[1])),
+    ...differences("CANONICAL_ROLE_RANK", packedValues.ranks, [...baselineValues.CANONICAL_ROLE_RANK.matchAll(/([A-Z]+): (\d)/g)].map((found) => `${found[1]}=${found[2]}`)),
+  ])
 
   const sourceNames = (try node(consumer, NAMES, expectedEntries, ["eliza-source"])) as Record<string, string[]>
   const sourceImports = try record("PackedImports", "source-condition imports", [
@@ -5378,9 +5388,10 @@ console.log(JSON.stringify({
   ])
 
   const passed = (kind: string, check: string) => ({ kind, check, candidate: selected, ok: true, detail: [] as string[] })
-  try Effect.try(() => assert.deepStrictEqual([exportMap, names, sourceImports, nativeRecordChecks, endpointChecks, readerRecoveryChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, declarations, fields, copies], [
+  try Effect.try(() => assert.deepStrictEqual([exportMap, names, generatedValues, sourceImports, nativeRecordChecks, endpointChecks, readerRecoveryChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, declarations, fields, copies], [
     passed("PackedImports", "export map"),
     passed("PackedImports", "runtime names"),
+    passed("PackedImports", "spec-generated values"),
     passed("PackedImports", "source-condition imports"),
     passed("PackedImports", "native record observations"),
     passed("PackedImports", "screened endpoint configuration"),

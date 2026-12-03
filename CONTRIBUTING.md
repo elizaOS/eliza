@@ -76,6 +76,7 @@ signed submissions when its published closure and Points policy applies.
 | Path | Holds |
 |---|---|
 | `packages/` | Eliza's packages, each the owner of its `spec/<name>/`, and the toolchain's private `@repo/ui` (components) and `@repo/design-system` (tokens) |
+| `apps/console/` | `@repo/console`, the private developer console: one agent from its `launch.json`, its plugins swapped in place as they are saved, and a page of what each save did |
 | `vibestack/` | the tools: the `spec` command, Studio, and what any project uses but does not own (`vibestack/testing`, `vibestack/design`, `vibestack/stories`) |
 | `vibestack/examples/` | standalone projects, each with its own install; never part of the workspace |
 
@@ -88,7 +89,7 @@ does not import React, and a UI package holds no business rules. A shared type l
 
 | Command | Does |
 |---|---|
-| `pnpm dev` | Studio, and every package's `dev` script beside it |
+| `pnpm dev` | Studio, and every package's `dev` script beside it: the developer console runs an agent and swaps each listed plugin inside it as it is saved |
 | `pnpm quick` | the fast local check: types, tests, ESLint and Stylelint, in every package |
 | `pnpm verify` | what CI runs: build, types, tests, browser tests, every `check`, lint, `pnpm analyze` and `pnpm selftest`, which also installs and checks each example |
 | `pnpm all <task>…` | one or more kinds of task in every package: `pnpm all build typecheck test` |

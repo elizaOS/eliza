@@ -1,8 +1,9 @@
-// spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
+// spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type Provider, type ProviderResult } from "@elizaos/core"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
-import { canRunRead, dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, type Effect as AgentEffect, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
+import { canRunRead, dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, type Acted, type Event as AgentEvent, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
+import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import * as From from "../senders.auth.vibe"
 import type { DayHistory } from "./day-history.vibe"
 import type { TelegramAccount, TelegramAccountRefused } from "./service.vibe"
@@ -83,18 +84,19 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
     return { id: state.pending.id, chat: state.pending.chat, title, text: state.pending.text, revision: state.pending.revision }
   }
 
-  effect function carry(effects: readonly AgentEffect[], receipt?: SendReceipt): Told!! {
+  effect function carry(acted: Proven<Acted, "telegram__agent", AgentEvent>, receipt?: SendReceipt): Told!! {
     let last: Told = "Untold"
-    for (const effect of effects) {
+    for (const effect of acted.out) {
       switch (effect.tag) {
         case "SendText": {
           const observed: { message?: number } = {}
           const sent = account.send(effect.chat, effect.text, `telegram-proposal:${effect.id}`, 0, (message) => { observed.message = message }) catch () => ({ outcome: "unknown" as const })
+          fileReceipt("telegram__agent", effect.tag, acted)
           const answer = agent.send({ type: "answered", id: effect.id, ok: sent.outcome === "delivered", known: sent.outcome !== "unknown" }, From.network) catch () => undefined
-          if (answer !== undefined) last = try carry(answer.out)
+          if (answer !== undefined) last = try carry(answer)
           if (answer !== undefined && sent.outcome === "unknown") {
             const back = agent.send({ type: "readBackSend" }, From.agent) catch () => undefined
-            if (back !== undefined) last = try carry(back.out, observed.message === undefined ? undefined : { proposal: effect.id, message: observed.message })
+            if (back !== undefined) last = try carry(back, observed.message === undefined ? undefined : { proposal: effect.id, message: observed.message })
           }
           break
         }
@@ -102,13 +104,15 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
           const evidence = receipt?.proposal === effect.id
             ? { tag: "ExactSendReceipt" as const, message: receipt.message }
             : { tag: "NoExactSendReceipt" as const }
+          fileReceipt("telegram__agent", effect.tag, acted)
           const answer = agent.send({ type: "readBackAnswered", ticket: effect.ticket, evidence }, From.network) catch () => undefined
-          if (answer !== undefined) last = try carry(answer.out)
+          if (answer !== undefined) last = try carry(answer)
           break
         }
         case "Report":
           last = effect.told
           try told(effect.id, effect.told)
+          fileReceipt("telegram__agent", effect.tag, acted)
           break
         case "ShowProposal":
         case "RunRead":
@@ -138,6 +142,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
       if (shown === undefined || acted.state.pending.id !== id) throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_REFUSED", message: "A Telegram send cannot be proposed now." })
       Effect.try(() => publish({ kind: "proposal", pending: shown })) catch () => undefined
       try shade()
+      for (const effect of acted.out) if (effect.tag === "ShowProposal") fileReceipt("telegram__agent", effect.tag, acted)
       return shown
     },
     effect approve(id, revision) {
@@ -145,14 +150,14 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
         throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
       })
       try shade()
-      return { id, told: try carry(acted.out) }
+      return { id, told: try carry(acted) }
     },
     effect decline(id) {
       const acted = (agent.send({ type: "decline", id }, From.owner) catch effect () => {
         throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_STALE", message: "That Telegram send is no longer waiting for approval." })
       })
       try shade()
-      return { id, told: try carry(acted.out) }
+      return { id, told: try carry(acted) }
     },
     effect read(tool, chat, limit, query) {
       return canRunRead(try agent.get(), tool, chat, limit, query, "Agent")

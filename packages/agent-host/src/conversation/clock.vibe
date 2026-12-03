@@ -259,7 +259,6 @@ function waitsForThePhone(result: ActionResult): boolean {
   return result.success === true && data?.directRequest === true && data.state === "pending"
 }
 
-/** A reply that holds the whole words of an earlier answer the phone gave, given while a request of this turn still waits for the phone. */
 export function repeatedPhoneAnswer(reply: string, results: readonly ActionResult[], earlierAnswers: readonly string[]): Ungrounded | undefined {
   const waiting = results.find(waitsForThePhone)
   const repeated = earlierAnswers.find((answer) => answer.trim() !== "" && reply.includes(answer.trim()))
