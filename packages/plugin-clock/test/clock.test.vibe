@@ -244,6 +244,8 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   const zurich = await agent.act(clockWorldActionName, { action: "add_city", city: "Zürich" })
   assert.isTrue(zurich.success, zurich.text)
   assert.isTrue((await agent.act(clockWorldActionName, { action: "remove_city", city: "Zürich" })).success)
+  assert.isTrue((await agent.act(clockWorldActionName, { action: "add_city", city: "St. John's" })).success)
+  assert.isTrue((await agent.act(clockWorldActionName, { action: "remove_city", city: "St Johns" })).success)
   const removed = await agent.act(clockWorldActionName, { action: "remove_city", city: "tokyo" })
   assert.isTrue(removed.success, removed.text)
   assert.deepStrictEqual((await run(agent.phone.snapshot())).world.cities.map((id) => cityById(id)?.city), ["Paris"])
