@@ -45,7 +45,7 @@ export interface PluginReload {
 export type SwapResult =
   | { readonly kind: "settled"; readonly outcome: SwapOutcome }
   | { readonly kind: "notLoaded"; readonly cause: "NotAPlugin" | "Renamed" }
-  | { readonly kind: "restart" }
+  | { readonly kind: "restart"; readonly cause: "AdapterChanged" | "AgentCrashed" }
 
 interface ComposedAgent {
   readonly runtime: AgentRuntime
@@ -187,9 +187,14 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
   runtime.messageService = input.messageService(runtime, (action) =>
     allowed.has(action.name) ? undefined : `Action ${action.name} is not available in this product`)
   const restore = effect (previous: AgentPlugin) => {
-    tryPromise(() => runtime.reloadPlugin(previous)) catch (cause) => {
-      logger.error({ src: "agent", agentId: runtime.agentId, plugin: previous.name, error: String(cause) }, "The replaced plugin could not be registered again")
-    }
+    const restored = try exit(tryPromise(() => runtime.reloadPlugin(previous)))
+    if (Exit.isSuccess(restored)) return true
+    logger.error({ src: "agent", agentId: runtime.agentId, plugin: previous.name, error: String(Cause.squash(restored.cause)) }, "The replaced plugin could not be registered again")
+    return false
+  }
+  const failedSwap = effect (restored: boolean): SwapResult!! => {
+    const failed = try orDie(plan.send({ type: "failSwap", restored }))
+    return failed.swap.tag === "RetireForRecovery" ? { kind: "restart", cause: "AgentCrashed" } : { kind: "settled", outcome: failed.lastSwap }
   }
   return {
     runtime,
@@ -201,9 +206,9 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
       if (!isAgentPlugin(next)) return { kind: "notLoaded", cause: "NotAPlugin" }
       if (next.name !== reload.packageName) return { kind: "notLoaded", cause: "Renamed" }
       const previous = registered.get(next.name)
-      if (previous === undefined) return { kind: "restart" }
+      if (previous === undefined) return { kind: "restart", cause: "AdapterChanged" }
       const began = try exit(plan.send({ type: "beginSwap", name: next.name, priorActions: ownedActions(runtime, next.name) }))
-      if (Exit.isFailure(began)) return { kind: "restart" }
+      if (Exit.isFailure(began)) return { kind: "restart", cause: "AdapterChanged" }
       const declared = [...new Set((next.actions ?? []).map((action) => action.name))]
       const routes = routePrefixes(next)
       const candidate = new Map(routesByPlugin)
@@ -215,19 +220,16 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
       }
       const reloaded = try exit(tryPromise(() => runtime.reloadPlugin(next)))
       if (Exit.isFailure(reloaded)) {
-        if (adapterOwned(Cause.squash(reloaded.cause))) return { kind: "restart" }
+        if (adapterOwned(Cause.squash(reloaded.cause))) return { kind: "restart", cause: "AdapterChanged" }
         logger.error({ src: "agent", agentId: runtime.agentId, plugin: next.name, error: String(Cause.squash(reloaded.cause)) }, "The new plugin code could not be registered")
-        const failed = try orDie(plan.send({ type: "failSwap" }))
-        try restore(previous)
-        return { kind: "settled", outcome: failed.lastSwap }
+        return try failedSwap(try restore(previous))
       }
       const actions = [...new Set([...declared, ...ownedActions(runtime, next.name)])]
+      if (swapClaims(began.value, actions, routes, listAccepted).tag !== "Swapped" && !(try restore(previous))) return try failedSwap(false)
       const settledPlan = try orDie(plan.send({ type: "finishSwap", actions, routes, listAccepted }))
       if (settledPlan.lastSwap.tag === "Swapped") {
         registered.set(next.name, next)
         routesByPlugin.set(next.name, next.routes ?? [])
-      } else {
-        try restore(previous)
       }
       logger.info({ src: "agent", agentId: runtime.agentId, plugin: next.name, outcome: settledPlan.lastSwap.tag }, "Plugin swapped")
       return { kind: "settled", outcome: settledPlan.lastSwap }

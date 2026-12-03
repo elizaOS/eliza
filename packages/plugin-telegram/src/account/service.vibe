@@ -454,6 +454,7 @@ effect function accountStatus(
 
 type Verification = { readonly type: "codeVerified" | "passwordChecked" | "qrAnswered"; readonly ticket: number }
 type LocalOutcome = "recorded" | "cleanup-not-recorded" | "session-not-stored"
+type LogoutCleanup = "Superseded" | "NotRecorded" | "Pending" | "Removed"
 const acceptsVerification = { codeVerified: canCodeVerified, passwordChecked: canPasswordChecked, qrAnswered: canQrAnswered }
 
 function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, lobby: Ref.Ref<Lobby>, user: Ref.Ref<Person | undefined>) {
@@ -508,16 +509,17 @@ function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, l
       if (!(try recordCleanup(true))) return stored
       return (try removeLocalSession()) ? { kind: "Missing" } : stored
     })),
-    finishLogout: (ticket: number, remote: boolean) => Effect.uninterruptible(permit.withPermits(1)(effect {
+    finishLogout: (ticket: number, remote: boolean): LogoutCleanup!! => Effect.uninterruptible(permit.withPermits(1)(effect {
       const wiping = try account.get()
-      if (wiping.ticket !== ticket || wiping.work !== "LoggingOut") return true
+      if (wiping.ticket !== ticket || wiping.work !== "LoggingOut") return "Superseded"
       try Ref.set(user, undefined)
       try Ref.set(lobby, {})
       const stored = try read()
-      if (!(try recordCleanup(stored.kind === "CleanupOwed"))) return false
+      if (!(try recordCleanup(stored.kind === "CleanupOwed"))) return "NotRecorded"
       if (remote) call((api) => api.logOut()) catch () => undefined
-      if (try removeLocalSession()) account.send({ type: "loggedOut", ticket }) catch () => undefined
-      return true
+      if (!(try removeLocalSession())) return "Pending"
+      account.send({ type: "loggedOut", ticket }) catch () => undefined
+      return "Removed"
     })),
   }
 }
@@ -642,16 +644,17 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           if (moved !== undefined) try carry(moved)
           break
         }
-        case "LogOutRemote":
-          if (!(try sessions.finishLogout(effect.ticket, true))) {
-            local = "cleanup-not-recorded"
-            continue
-          }
+        case "LogOutRemote": {
+          const cleanup = try sessions.finishLogout(effect.ticket, true)
+          if (cleanup === "NotRecorded") local = "cleanup-not-recorded"
+          if (cleanup === "NotRecorded" || cleanup === "Superseded") continue
+          if (cleanup === "Removed" && moved.out.some((next) => next.tag === "WipeLocal")) fileReceipt("telegram__account", "WipeLocal", moved)
           break
+        }
         case "WipeLocal": {
+          if (moved.out.some((next) => next.tag === "LogOutRemote")) continue
           const wiping = try account.get()
-          if (wiping.credentialRev !== effect.credentialRev) continue
-          if (!moved.out.some((next) => next.tag === "LogOutRemote")) try sessions.finishLogout(wiping.ticket, false)
+          if (wiping.credentialRev !== effect.credentialRev || (try sessions.finishLogout(wiping.ticket, false)) !== "Removed") continue
           break
         }
         case "StartSync":
@@ -736,7 +739,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     effect signOut() {
       const current = try account.get()
       let recorded: boolean
-      if (current.work === "LoggingOut") recorded = try sessions.finishLogout(current.ticket, current.stage === "SignedOut" && current.trouble === "Fine")
+      if (current.work === "LoggingOut") recorded = (try sessions.finishLogout(current.ticket, current.stage === "SignedOut" && current.trouble === "Fine")) !== "NotRecorded"
       else {
         const moved = (account.send({ type: "signOut" }) catch effect () => { throw notSignedIn })
         recorded = (try carry(moved)) !== "cleanup-not-recorded"

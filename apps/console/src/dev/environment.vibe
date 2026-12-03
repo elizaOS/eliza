@@ -167,7 +167,7 @@ module node {
             return
           }
           case "restart":
-            return restart("AdapterChanged")
+            return restart(message.cause)
           default: {
             const unhandled: never = message
             return unhandled

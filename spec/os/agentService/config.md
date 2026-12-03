@@ -22,7 +22,11 @@ fields), `embeddings` and `embeddingDimensions`, `persistMemory`,
 views, at most 16384 bytes as JSON; a longer one refuses the start. The service forwards
 `hostContextRevision` as a positive safe integer when the host file
 provides it. A host file without `timeZone` launches with the device's zone
-at that start. There is no separate `cloud {…}` record. The character file is
+at that start. The host file names its backend exactly once. It accepts
+`model` or the schema 1 `cloud` record with `baseUrl` and optional
+`smallModel` and `largeModel`. A launch using the `cloud` record has a cloud
+backend, with empty strings for omitted model names and for the image model.
+The character file is
 `Launch`'s character and the policy file its `policy` (`actions.allowed`,
 `plugins.load`, optional `plugins.product`); a deny list or a refused-action
 list is not part of it. Reading the assets, JSON decoding, the class-name and
