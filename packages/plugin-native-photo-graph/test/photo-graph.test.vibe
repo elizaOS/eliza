@@ -144,7 +144,7 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
   })
 })
 
-it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadlines, ask actions, and memory context provider (spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits")', effect () => {
+it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadlines, ask actions, and memory context provider (spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"; spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner")', effect () => {
   const { port } = createFakePhotoGraphPort(25)
   const plugin = createPhotoGraphPlugin(port)
   const search = plugin.actions?.find((action) => action.name === "PHOTO_GRAPH_SEARCH")

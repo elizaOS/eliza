@@ -46,7 +46,7 @@ type ActsAs<B extends ActionBound> = B["instance"]["actsAs"][number]
 
 type Advertised<T> = T extends string | number | boolean ? true
   : T extends readonly (infer U)[] ? Advertised<U>
-  : T extends { readonly tag: string; readonly given?: string | number | boolean } ? true
+  : T extends { readonly tag: string; readonly given?: string | number | boolean | readonly (string | number | boolean)[] } ? true
   : false
 type Plain<In> = In extends unknown ? { [K in FieldOf<In>]: Advertised<In[K & keyof In]> }[FieldOf<In>] : never
 
