@@ -371,7 +371,11 @@ pure def lawWhatTheOwnerSaidIsShown(fromAgent: bool): bool = historyShows(fromAg
 
 When the owner's request positively lists Slack, Telegram and email for a
 scheduled recap, the trigger saves that program for its named
-conversation. Exclusions or ambiguous source lists are refused.
+conversation. The workflow action recognizes a list directly after the
+summary verb or introduced by a preposition, including a day qualifier.
+It applies the program after the planner proposes creating the schedule,
+even when the proposed arguments leave the program unspecified. An
+explicitly proposed program with an exclusion or ambiguous list is refused.
 The ordinary trigger and chat request bodies cannot supply this program.
 An edit can change its title and cron while keeping its existing
 instructions and conversation. Each run attempts those three reads
