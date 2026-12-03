@@ -407,7 +407,7 @@ it.effect('A scheduled communications recap accounts for each read when the mode
   }))
 }, 300_000)
 
-it.effect('A trigger is saved disabled, fires once on its saved clock, keeps edits made during its run, runs now while disabled, runs once per event, fails without its conversation and keeps 100 records (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run\'s prompt is told to the model as the trigger that fired, and the history never shows it as the owner\'s message")', effect () => {
+it.effect(`A trigger is saved disabled, fires once on its saved clock, keeps edits made during its run, runs now while disabled, runs once per event, fails without its conversation and keeps 100 records (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message")`, effect () => {
   const state = try scratch("schedule-triggers")
   const cloud = try cloudFake(deviceKey)
   const bench = try agent(state, cloud, "agent.sock", "user")
