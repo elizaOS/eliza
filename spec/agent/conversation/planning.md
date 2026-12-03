@@ -125,8 +125,9 @@ pure def lawOnlyTheCueIsRemovedFromActionFields(submittedFields: Set[str]): bool
 ### Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history
 
 The system prompt is the character's: its system text, bio, style and
-message examples, then one fixed rule for the cue a tool call carries
-(below), the same text in every call. The offered tools are sent in the order of their
+message examples, then two fixed rules, the same text in every call: one
+for the cue a tool call carries (below), then one for working a request
+through (below). The offered tools are sent in the order of their
 names, each in the form the turn gives it (below) with the same required
 `cue` field first (below), so they change only
 when what the turn offers does: no action's own check of a message
@@ -185,6 +186,52 @@ type ToolFact = LaunchAllowed | DeviceNegotiation | InstallationViews | BrowserC
 pure def shapesTools(f: ToolFact): bool = f == LaunchAllowed or f == DeviceNegotiation or f == InstallationViews or f == BrowserCommanded
 pure def carriedByMessage(f: ToolFact): bool = f == MessageWords or f == ScreenShown or f == ViewDelivery
 pure def lawNothingAMessageCarriesShapesTheTools(f: ToolFact): bool = carriedByMessage(f) implies not(shapesTools(f))
+```
+
+### A request of several parts is worked until each part is done or told, and what was not found is looked for wider before it is told missing
+
+A message may ask for several things at once: "text Sam I'm late, move my
+three o'clock to four, and remind me to buy milk". The second fixed rule
+of the system prompt tells the model to note every part asked for, in the
+person's order, to call tools for every part, with independent reads
+together in one response and a call that needs an earlier result after
+it, and after each tool result to check which parts are still open and
+keep calling tools until each is done or plainly cannot be done. The turn
+still plans at most eight steps (above), so six parts, or a part and the
+lookups it widens to, fit in one turn. The reply then tells each part in
+order: what was done, what was found, and what could not be done and why.
+
+The owner often names a thing by what it is about: "where was that thing
+about a fruit?" means the note titled "Pineapple". When a lookup finds
+nothing, fails, or leaves the model unsure what was meant, the rule tells
+it to look wider before saying so, one level at a time: the same place
+with broader or related words, where a category covers its members; the
+same place with no filter, judging each item by meaning; the other places
+it could be (notes, reminders, calendar, messages, mail, files and
+contacts); and then what the person's screen shows and what was said
+earlier in the conversation. Only after the last of them does it say the
+thing was not found, naming the best near matches it saw and asking which
+was meant; when several fit, it names the likeliest and the others
+briefly.
+
+```quint
+type Widening = SameWords | BroaderWords | WholeStore | OtherStores | TurnContext | AskWithNearest
+pure def wider(w: Widening): Widening = match w {
+  | SameWords => BroaderWords | BroaderWords => WholeStore | WholeStore => OtherStores
+  | OtherStores => TurnContext | TurnContext => AskWithNearest | AskWithNearest => AskWithNearest
+}
+pure def widening(w: Widening): int = match w {
+  | SameWords => 0 | BroaderWords => 1 | WholeStore => 2 | OtherStores => 3 | TurnContext => 4 | AskWithNearest => 5
+}
+pure def toldMissing(w: Widening): bool = w == AskWithNearest
+pure val wValues = Set(SameWords, BroaderWords, WholeStore, OtherStores, TurnContext, AskWithNearest)
+pure def lawEachLevelLooksWider(w: Widening): bool = not(toldMissing(w)) implies widening(wider(w)) == widening(w) + 1
+pure def lawEveryLookupEndsInAnAnswer(w: Widening): bool = toldMissing(wider(wider(wider(wider(wider(w))))))
+pure def lawMissingIsToldOnlyAfterTheWidestLook(w: Widening): bool = toldMissing(w) implies widening(w) == widening(AskWithNearest)
+type FixedRule = CueRule | WorkRule
+pure def rulePosition(r: FixedRule): int = match r { | CueRule => 0 | WorkRule => 1 }
+pure val rValues = Set(CueRule, WorkRule)
+pure def lawTheCueRuleComesFirst(r: FixedRule): bool = rulePosition(r) >= rulePosition(CueRule)
 ```
 
 ### A spoken message asks the model for one short spoken turn, and a typed message never does
@@ -1603,6 +1650,55 @@ pure def lawADeviceCallReachesAtMostItsFamilysApp(deviceFamily: DeviceFamilyApp)
   | FamilyApp(f) => deviceCallReach(deviceFamily).size() == 1 and deviceCallReach(deviceFamily).contains(f.app) | NoFamilyApp => deviceCallReach(deviceFamily).size() == 0 }
 pure def lawADeviceCallIsNamedOnlyByItsFamilysApp(deviceFamily: DeviceFamilyApp, labelled: int): bool =
   toolActivity(deviceCallReach(deviceFamily).size(), labelled) == UsingApp implies deviceFamily != NoFamilyApp
+```
+
+### The turn's steps are shown in the order they started, each running until its result says it was done, proposed or not done
+
+So the owner can follow a request of several parts, the turn keeps the
+list of the calls it ran, in the order they started, and hands the whole
+list to the reply stream when a call starts and again when its result is
+recorded. A call shows when it starts, under the action's name and the
+same label as its progress (above), and runs until its result is
+recorded: it was not done when any outcome of the result failed or was
+rejected, or the result did not succeed; else proposed when the result
+waits for the owner's approval; else done. A call refused before it runs
+never starts and is never shown, and a result changes only the call it
+belongs to. A list is at most the turn's calls, never their arguments or
+results, so it says what ran and how it ended, and the reply says what it
+found.
+
+```quint
+type ShownOutcome = StepRunning | StepDone | StepProposed | StepNotDone
+type ShownStep = { name: str, label: str, ended: ShownOutcome }
+type ShownWalk = { i: int, kept: bool }
+pure val walkStart: ShownWalk = { i: 0, kept: true }
+pure def shownOutcome(succeeded: bool, outcomes: List[StepOutcome]): ShownOutcome =
+  if (not(succeeded) or outcomes.some(o => o == Failed or o == Rejected)) StepNotDone
+  else if (outcomes.some(o => o == Proposed)) StepProposed
+  else StepDone
+pure def startShown(shownSteps: List[ShownStep], name: str, label: str): List[ShownStep] =
+  shownSteps.append({ name: name, label: label, ended: StepRunning })
+pure def settleShown(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): List[ShownStep] =
+  shownSteps.foldl(List(), (acc, x) => acc.append(if (acc.length() == shownAt and x.ended == StepRunning) { ...x, ended: settledAs } else x))
+pure def keptExceptAt(shownSteps: List[ShownStep], settledSteps: List[ShownStep], shownAt: int, onlyRunning: bool): bool =
+  shownSteps.length() == settledSteps.length() and shownSteps.foldl(walkStart, (acc, x) =>
+    { i: acc.i + 1, kept: acc.kept and ((acc.i == shownAt and not(onlyRunning)) or (onlyRunning and x.ended == StepRunning) or settledSteps.nth(acc.i) == x) }).kept
+pure val shownStepsValues = Set(List(), List({ name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }),
+  List({ name: "NOTES_LIST", label: "Using Notes", ended: StepDone }, { name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }))
+pure val settledStepsValues = shownStepsValues
+pure val onlyRunningValues = Set(true, false)
+pure val shownAtValues = Set(-1, 0, 1, 2)
+pure val settledAsValues = Set(StepDone, StepProposed, StepNotDone)
+pure val succeededValues = Set(true, false)
+pure def lawAFailedResultIsNeverShownDone(stepOutcomes: List[StepOutcome]): bool =
+  shownOutcome(false, stepOutcomes) == StepNotDone and (stepOutcomes.some(o => o == Failed) implies shownOutcome(true, stepOutcomes) == StepNotDone)
+pure def lawASettledStepIsNeverShownRunning(succeeded: bool, stepOutcomes: List[StepOutcome]): bool = shownOutcome(succeeded, stepOutcomes) != StepRunning
+pure def lawAStartedStepRunsLast(shownSteps: List[ShownStep]): bool =
+  startShown(shownSteps, "NOTES_LIST", "Using Notes").length() == shownSteps.length() + 1 and startShown(shownSteps, "NOTES_LIST", "Using Notes").nth(shownSteps.length()).ended == StepRunning
+pure def lawAResultChangesOnlyItsOwnStep(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): bool =
+  keptExceptAt(shownSteps, settleShown(shownSteps, shownAt, settledAs), shownAt, false)
+pure def lawASettledStepStaysSettled(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): bool =
+  keptExceptAt(shownSteps, settleShown(shownSteps, shownAt, settledAs), shownAt, true)
 ```
 
 ### A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other

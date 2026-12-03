@@ -15,7 +15,7 @@ import { ModelRefusal } from "../models/chat.vibe"
 import { emptyTextTurnAccepted, readTurnContext, type BrowserPage, type ReviewedEmail, type ScreenDescription } from "@elizaos/agent"
 import { plannerTemperature } from "../../gen/agent__conversation__planning.ts"
 import { actionNotes, agentCache, failureNote, offeredActions, plannerTools, planTurn, reportNote, type FailureNotice, type PlannedTurn, type Point, type Report } from "./planning.vibe"
-import { cueRule, hostNoteMark } from "./reply-text.vibe"
+import { cueRule, hostNoteMark, workRule } from "./reply-text.vibe"
 import { runTurnEvaluators } from "./turn-evaluators.vibe"
 import { recordedTurn, toolRecordOf } from "./tool-record.vibe"
 import { readCommunicationsRecap, type ScheduledRecap } from "../schedule/communications-recap.vibe"
@@ -88,7 +88,7 @@ function plannerSystem(character: AgentRuntime["character"]): string {
     examples.flatMap(({ name, content }) => content.text ? [`${name}: ${content.text}`] : []).join("\n"))
     .filter(Boolean)
   return [character.system, ...(character.bio ?? []), ...(character.style?.all ?? []),
-    ...(character.style?.chat ?? []), ...examples, cueRule].filter(Boolean).join("\n\n")
+    ...(character.style?.chat ?? []), ...examples, cueRule, workRule].filter(Boolean).join("\n\n")
 }
 
 export const plannerWarmUps = new WeakMap<AgentRuntime, (message: Memory, signal: AbortSignal) => Promise<unknown>>()
@@ -507,6 +507,7 @@ async function respond(
           } }),
           ...(options?.onPlanningAcknowledgment === undefined ? {} : { onPlanningAcknowledgment: options.onPlanningAcknowledgment }),
           ...(options?.onActivityStatus === undefined ? {} : { onActivityStatus: options.onActivityStatus }),
+          ...(options?.onSteps === undefined ? {} : { onSteps: options.onSteps }),
         }, recap === undefined ? actions : [])
         signal.throwIfAborted()
         const steps = planned?.steps ?? []
