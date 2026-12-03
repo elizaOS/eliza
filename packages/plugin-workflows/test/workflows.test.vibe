@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
-import { activityLabel, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTaskView, type TriggerDraft } from "@elizaos/agent-host"
+import { activityLabel, getScheduledTask, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTasksApi, type TriggerDraft } from "@elizaos/agent-host"
 import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
@@ -656,13 +656,29 @@ it.live(`Change only the workflow the planner's name and ID agree on (spec/workf
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
 })
 
-it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
+it.live(`Hear, run and schedule from chat everything my Workflows list holds (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced")`, effect () => {
   const rig = try harness()
   try saved(rig, manual("Weekday note", greeting.steps, { trigger: { kind: "time", localTime: "07:30", timeZone: "Asia/Tokyo", days: [0, 1, 2, 3, 4, 5, 6] } }))
-  const checkin: ScheduledTaskView = {
-    taskId: "task-1", kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions: "Morning check-in",
-    trigger: { kind: "cron", expression: "0 8 * * *", tz: "Asia/Tokyo" }, metadata: {}, status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
-  }
+  const state = try acquireRelease(promise(() => scratch("workflow-chat-tasks-")), (made) => promise(() => made.remove()))
+  const parsed = try parseLaunch(JSON.stringify({
+    schema: 1, character: { name: "Eliza", system: "Help the owner run scheduled tasks." },
+    policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: ["@elizaos/agent/scheduled-tasks"] } },
+    model: { backend: "none" }, embeddings: "none", persistMemory: false, callerRole: "owner",
+  }), JSON.stringify({ version: 1, token: "workflow-scheduled-task-journey", epoch: 1 }))
+  const socket = try Effect.try(() => joinPath(state.path, "agent.sock"))
+  const agent = try acquireRelease(
+    startAgent({ ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: socket } }),
+    (running) => promise(() => running.stop()),
+  )
+  const tasks = agent.runtime.getService<ScheduledTasksApi>(scheduledTasksServiceType)
+  if (tasks === null) return try die(new Error("The agent did not start its scheduled task service."))
+  try promise(() => tasks.stop())
+  const fired: string[] = []
+  const { task: checkin } = try promise(() => tasks.create({
+    kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions: "Morning check-in",
+    trigger: { kind: "cron", expression: "0 8 * * *", tz: "Asia/Tokyo" },
+    delivery: (task) => { fired.push(task.taskId); return Promise.resolve({ kind: "delivered" }) },
+  }))
   const requestingConversation = "requesting-chat"
   const newerConversation = "newer-chat"
   const chatRoom = (conversation: string, at: number): Room => ({
@@ -671,7 +687,6 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   })
   const requestingRoom = chatRoom(requestingConversation, 1)
   const newerRoom = chatRoom(newerConversation, 2)
-  const fired: string[] = []
   const started: { id: string; conversation: string }[] = []
   const prompts: SavedTrigger[] = []
   const save = (draft: TriggerDraft) => {
@@ -688,10 +703,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     return prompts[at]
   }
   const schedulers: Readonly<Record<string, unknown>> = {
-    [scheduledTasksServiceType]: {
-      list: () => Promise.resolve([checkin]),
-      fire: (taskId: string) => { fired.push(taskId); return Promise.resolve({ kind: "answered", outcome: "FireDelivered", task: checkin }) },
-    },
+    [scheduledTasksServiceType]: tasks,
     [promptTriggersServiceType]: {
       list: () => Promise.resolve([...prompts]),
       create: (draft: TriggerDraft) => Promise.resolve({ kind: "saved", trigger: save(draft) }),
@@ -714,6 +726,9 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     promise(() => workflowAction.handler(runtime, { roomId, content: { text: "", source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
   const listed = try act({ action: "list" })
   const ran = try act({ action: "run", workflowName: "the morning check in workflow" })
+  const delivered = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
+  const raced = try act({ action: "run", workflowName: "the morning check in workflow" })
+  const afterRace = try getScheduledTask(agent.runtime.adapter, checkin.taskId)
   const unknown = try act({ action: "run", workflowName: "evening wind down" })
   const badCron = try act({ action: "create", name: "Broken", instruction: "Say hello", cron: "every day at ten" })
   const missingChat = try act({ action: "create", name: "Missing chat", instruction: "Say hello", cron: "0 22 * * *" }, stringToUuid("missing-chat"))
@@ -726,7 +741,8 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
   try check(() => assert.deepStrictEqual({
     listed: [listed.success, scheduledOf(listed), (listed.text ?? "").includes('Morning check-in (scheduled task, has not run yet; on; cron "0 8 * * *" on Asia/Tokyo time')],
-    ran: [ran.success, fired, ran.effectReceipts?.length],
+    ran: [ran.success, ran.text?.startsWith("Ran “Morning check-in” now."), fired, ran.effectReceipts?.length, delivered?.state.status],
+    raced: [raced.success, code(raced), raced.userFacingText, raced.effectReceipts, afterRace],
     unknown: [unknown.success, (unknown.data as { readonly code?: string }).code, (unknown.text ?? "").includes("“Morning check-in”")],
     badCron: [badCron.success, (badCron.data as { readonly code?: string }).code],
     missingChat: [missingChat.success, code(missingChat), savedPrompts.some((prompt) => prompt.displayName === "Missing chat")],
@@ -736,7 +752,8 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     startedPrompt: [startedPrompt.success, started],
   }, {
     listed: [true, [{ name: "Morning check-in", times: ["8:00 AM"] }], true],
-    ran: [true, ["task-1"], 1],
+    ran: [true, true, [checkin.taskId], 1, "Fired"],
+    raced: [false, "AUTOMATION_ALREADY_RUNNING", "The scheduled occurrence for “Morning check-in” was already handled or had changed. This request started no new run.", undefined, delivered],
     unknown: [false, "WORKFLOW_NOT_FOUND", true],
     badCron: [false, "AUTOMATION_SCHEDULE_INVALID"],
     missingChat: [false, "AUTOMATION_CONVERSATION_UNAVAILABLE", false],
@@ -745,7 +762,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     after: [{ name: "Daily summary", times: ["10:00 PM"] }, { name: "Morning check-in", times: ["8:00 AM"] }],
     startedPrompt: [true, [{ id: "prompt-1", conversation: requestingConversation }]],
   }))
-})
+}, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
   const unsupportedDraft = JSON.stringify({ unsupported: "Cannot read phone notes from generated code" })

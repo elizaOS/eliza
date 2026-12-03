@@ -231,8 +231,9 @@ runs; several ask which; none lists every row. A prompt starts as its own
 turn without waiting for it, and the result says its reply appears in the
 conversation it posts to; a task is fired as its Run now is, and the
 result says what the scheduler answered: ran, deferred with its next
-attempt, skipped, failed or already running. Only a run that started
-carries a receipt.
+attempt, skipped, failed, or an occurrence that was already handled or
+had changed. A busy prompt says it is already running. Only a run that
+started carries a receipt.
 
 A create that carries a cron saves a prompt trigger named as the owner
 named it, else by its instruction's first sixty characters, on that

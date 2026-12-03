@@ -132,7 +132,7 @@ effect function fireTask(runtime: IAgentRuntime, row: AutomationRow, ownerZone: 
     }
     case "FireSkipped": return { started: false, code: "AUTOMATION_SKIPPED", text: `“${row.name}” did not run${fired.reason === undefined ? "" : `: ${fired.reason}`}.` }
     case "FireFailed": return { started: false, code: "AUTOMATION_FAILED", text: `“${row.name}” failed${fired.error === undefined ? "" : `: ${fired.error}`}.` }
-    case "FireRaced": return { started: false, code: "AUTOMATION_ALREADY_RUNNING", text: `“${row.name}” is already being run. Nothing new was started.` }
+    case "FireRaced": return { started: false, code: "AUTOMATION_ALREADY_RUNNING", text: `The scheduled occurrence for “${row.name}” was already handled or had changed. This request started no new run.` }
   }
 }
 
