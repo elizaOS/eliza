@@ -707,7 +707,9 @@ pure def lawAFollowUpIsTheReadFamilysOwn(delivered: bool, admitted: bool): bool 
 An owner turn of the enrolled device carries, beside the screen context, a
 note of the newest outcomes of this conversation's own requests: each one
 that settled applied and changed something on the phone, and each one the
-owner declined, or that expired or retired before it ran. An applied read,
+owner declined, that expired or retired before it ran, or that the phone
+reported it never ran (`ReportedNothingRan`: a direct request it refused,
+such as a tab switch no open tab matches). An applied read,
 listed screen-inspection step, or opened Photos review changes nothing
 ([device operations](./operations.md)) and is never named as an effect; an
 open, running, uncertain or otherwise settled request is not named either.
@@ -734,15 +736,16 @@ newest requests of this conversation that settled. It is a historical receipt, n
 a new effect, and it names at most six.
 
 ```quint
-type RequestEnding = EndedApplied | EndedDeclined | EndedExpired | EndedOtherwise | StillOpen
+type RequestEnding = EndedApplied | EndedDeclined | EndedExpired | EndedNothingRan | EndedOtherwise | StillOpen
 pure def requestEnding(requestPhase: RequestPhase): RequestEnding =
   if (settledApplied(requestPhase)) EndedApplied
   else if (requestPhase == Declined) EndedDeclined
   else if (requestPhase == Expired or requestPhase == Retired) EndedExpired
+  else if (requestPhase == Receipted({ reported: ReportedNothingRan })) EndedNothingRan
   else if (requestSettled(requestPhase)) EndedOtherwise
   else StillOpen
 pure def outcomeLearned(ending: RequestEnding, nothingChanged: bool, standing: bool): bool =
-  standing and ((ending == EndedApplied and not(nothingChanged)) or ending == EndedDeclined or ending == EndedExpired)
+  standing and ((ending == EndedApplied and not(nothingChanged)) or ending == EndedDeclined or ending == EndedExpired or ending == EndedNothingRan)
 pure val outcomesShown = 6
 pure def outcomesLearned(learnedCount: int): int = if (learnedCount < outcomesShown) learnedCount else outcomesShown
 pure def lawAtMostSixOutcomesAreLearned(learnedCount: int): bool = outcomesLearned(learnedCount) <= outcomesShown
@@ -759,4 +762,7 @@ pure def lawWithoutTheToolTheNoteIsAlwaysSent(learnedCount: int): bool = outcome
 pure def lawAnEndingThatNeverRanWasNeverDispatched(requestPhase: RequestPhase): bool =
   (requestEnding(requestPhase) == EndedDeclined or requestEnding(requestPhase) == EndedExpired) implies not(afterDispatch(requestPhase))
 pure def lawAnUncertainRequestIsStillOpen(requestPhase: RequestPhase): bool = requestPhase == uncertainPhase implies requestEnding(requestPhase) == StillOpen
+pure def lawOnlyAReportedRefusalEndsAsNothingRan(requestPhase: RequestPhase): bool =
+  requestEnding(requestPhase) == EndedNothingRan iff requestPhase == Receipted({ reported: ReportedNothingRan })
+pure def lawAStandingRefusalTheDeviceReportedIsLearned(nothingChanged: bool): bool = outcomeLearned(EndedNothingRan, nothingChanged, true)
 ```

@@ -445,7 +445,19 @@ function phoneAnswer(operation: DeviceOperation, result: unknown): string | unde
     const found = readResult(operation, result)
     return found === undefined ? undefined : editAnswer(found)
   }
+  if (operation.type === "calendar_create_local") {
+    const drafted = readResult(operation, result)
+    return drafted === undefined ? undefined : createAnswer(drafted.status, operation.fields.title)
+  }
   return undefined
+}
+
+function createAnswer(status: "opened" | "draft-open" | "unavailable", title: string | undefined): string {
+  switch (status) {
+    case "opened": return `${title === undefined ? "A new event" : `“${title}”`} is open in Calendar on your phone. Check it there and tap Save to keep it.`
+    case "draft-open": return "Calendar is still holding another event you haven't finished. Save or discard it there, then ask again; no new event opened."
+    case "unavailable": return "Calendar couldn't open a new event on your phone, so nothing changed."
+  }
 }
 
 effect function continueCalendar(runtime: IAgentRuntime, read: EarlierRequest, original: Pick<DeviceTurn, "ownerText" | "startedAt" | "timeZone">): (ReadContinuation | undefined)!! {
@@ -503,7 +515,6 @@ function settledCalendarText(operation: DeviceOperation, result: unknown): Propo
 
 function settledSentence(operation: DeviceOperation, result: unknown): string | undefined {
   switch (operation.type) {
-    case "calendar_create_local": return "Calendar's new-event form is open on the phone for the owner to check, complete and save. Nothing is saved until the owner saves it there."
     case "calendar_create": return `Your phone saved “${operation.fields.title}”.`
     case "calendar_update": return `Your phone updated “${operation.fields.title}”.`
     case "calendar_delete": return "Your phone deleted that event."

@@ -6,7 +6,7 @@ import type { ActionResult, Memory, UUID } from "@elizaos/core"
 import { wrapExternalContent } from "@elizaos/core"
 import { answerJson, cutOff, held, insufficientCredits, rateLimited, refusal, requestFault, text, toolCalls, unavailable, type CloudFake, type CloudReply } from "./support/cloud-fake.ts"
 import { cutOffReply, unavailableNotice } from "../gen/agent__conversation__planning.ts"
-import { turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
+import { repeatedPhoneAnswer, turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
 import { reportNote } from "../src/conversation/planning.vibe"
 import { composeReply } from "../src/conversation/reply-text.vibe"
 import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
@@ -2393,6 +2393,30 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
     reply("I pushed the reminder to Friday and also booked the dentist from 8 AM to 9 AM.", [changed("e1")]),
     reply("I pushed the reminder to Friday and your dentist was booked from 8 AM to 9 AM.", [changed("e1")]),
   ], [own, own, own, own, own, own, own, own]))
+})
+
+it.effect(`A reply that copies the phone's earlier answer while this message's request waits for the phone gives way to the request's own words (spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort")`, effect () => {
+  const earlier = "Your phone's calendar has 2 events on Wednesday, December 2:\n• “Standup”, 1:00 PM – 2:00 PM\n• “Lunch”, 2:00 PM – 3:00 PM"
+  const waiting = (state: string, directRequest = true, words = true): ActionResult => ({
+    success: true, text: "pending", ...(words ? { userFacingText: "Checking your phone's calendar." } : {}),
+    data: { proposalId: "p1", state, executed: false, awaitingDeviceExecution: true, directRequest },
+  })
+  const reply = (said: string, results: readonly ActionResult[], answers = [earlier]) => repeatedPhoneAnswer(said, results, answers)?.fixed ?? said
+  try Effect.try(() => assert.deepStrictEqual([
+    reply(earlier, [waiting("pending")]),
+    reply(`Here's your day.\n${earlier}`, [waiting("pending", true, false)]),
+    reply("I'm checking your calendar for today.", [waiting("pending")]),
+    reply("Your phone's calendar has 2 events on Wednesday, December 2.", [waiting("pending")]),
+    reply(earlier, [waiting("done")]),
+    reply(earlier, [waiting("pending", false)]),
+    reply(earlier, [waiting("pending")], []),
+  ], [
+    "Checking your phone's calendar.",
+    "Your phone is checking that now.",
+    "I'm checking your calendar for today.",
+    "Your phone's calendar has 2 events on Wednesday, December 2.",
+    earlier, earlier, earlier,
+  ]))
 })
 
 it.live(`A reply that misstates the time a calendar change got is asked for once more, a right second answer is kept and a still-wrong one gives way to the change's own words (${planning}, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {

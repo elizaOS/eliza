@@ -343,6 +343,8 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
     try after(byTime, { ...editResult, status: "no-match", events: [] }),
     try after(byTime, { ...editResult, status: "several", events: [event, { ...event, title: "Pickup" }] }),
     try after(byTime, { ...editResult, status: "draft-open", events: [] }),
+    try after(lunch, { kind: "calendar-draft", status: "opened" }),
+    try after(lunch, { kind: "calendar-draft", status: "draft-open" }),
   ], [
     "Your phone's calendar has 1 event on Sunday, November 22:\n• “test event”, 5:00 PM – 6:00 PM",
     "Nothing is on your phone's calendar on Sunday, November 22.",
@@ -351,6 +353,8 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
     "I couldn't find that event on your phone's calendar. Nothing was changed.",
     "More than one event on your phone's calendar matches:\n• “test event”, 5:00 PM – 6:00 PM on Sunday, November 22\n• “Pickup”, 5:00 PM – 6:00 PM on Sunday, November 22\nTell me which one, by its title or its time. Nothing was changed.",
     "Calendar has an unsaved event open on your phone. Save or discard it there, then ask again. Nothing was changed.",
+    `“${proposedFields.title}” is open in Calendar on your phone. Check it there and tap Save to keep it.`,
+    "Calendar is still holding another event you haven't finished. Save or discard it there, then ask again; no new event opened.",
   ])
   assert.deepStrictEqual(asked, [])
 })

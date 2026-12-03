@@ -537,12 +537,10 @@ owner's own message asked for runs without a review.
 
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
-phone kept, or the text size it applied. Android keeps an alarm audible, so a
-muted alarm may read back its lowest level and not zero, and the result says
-that level: the agent says it is turning the alarm to its lowest, never that
-it is muting it, and a readback that is not muted is told as the lowest
-level Android allows. The agent's reply to the message never says the change is made:
-the phone makes it after the reply, and a later message learns the readback.
+phone kept, or the text size it applied. A mute attempt may leave the
+stream's volume and mute state unchanged. The agent says it is trying to
+mute the stream, and a later readback gives the actual level and whether
+the stream is muted. The phone makes the change after the reply.
 
 What the phone reads of itself as a message is sent (battery level and
 charging, the three volumes, the appearance, the text size, and the account
@@ -624,7 +622,10 @@ voicemail, open contact, latest SMS sender, recent Messages conversations or rec
 applied result answers the message that asked for it. So does the search
 for the event the owner asked to change on the phone's calendar
 (`calendar_edit_local`): its result says that the event's form opened with
-the change, that no event matched, or that several did. The calendar range
+the change, that no event matched, or that several did. So does opening
+Calendar's new-event form (`calendar_create_local`): its result says that
+the form opened, or that another unsaved event held Calendar, so the owner
+hears which before anything else. The calendar range
 read completes only as the standalone agenda read of the owner's message
 or a proposal with no binding. No edit, send or presentation does, and
 neither does any read a workflow bound, which answers its workflow.
@@ -632,7 +633,7 @@ neither does any read a workflow bound, which answers its workflow.
 ```quint
 pure def completableRead(t: OperationType, binding: ReadBinding): bool =
   binding != WorkflowBinding and (
-    t == CalendarNamedRead or t == CalendarReadDay or t == CalendarEditLocal or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
+    t == CalendarNamedRead or t == CalendarReadDay or t == CalendarCreateLocal or t == CalendarEditLocal or t == CalendarAvailability or t == NotesQuery or t == NotesReadSelected or t == ReadCalendarRange
     or t == CalendarReadSelected or t == CalendarReadNext or t == ReminderReadSelected or t == MapsReadSelected
     or t == MessagesReadSelected or t == SmsLatestSender or t == VoicemailReadSelected or t == ContactReadSelected
     or t == MessagesReadRecent or t == CallsReadRecent)
