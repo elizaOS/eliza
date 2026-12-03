@@ -33,6 +33,7 @@ module node {
     readonly enabled: boolean
     readonly revision: number
     readonly scheduledAtIso?: string
+    readonly program?: "communications-recap-v1"
   }
 
   interface WireRun {
@@ -134,9 +135,12 @@ module node {
     const history = await ask<{ readonly messages: readonly { readonly role: string; readonly text: string }[] }>(bench, "GET", path)
     const ordinaryReply = history.body.messages.find(({ text }) => text.startsWith("Good evening."))
     const recapReply = history.body.messages.find(({ text }) => text.startsWith("I couldn't read the sources"))
+    const listed = await ask<Replies["triggers"]>(bench, "GET", "/api/triggers")
+    const opened = await ask<Replies["trigger"]>(bench, "GET", `/api/triggers/${id}`)
     return {
       forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status, changedReads: changedReads.status,
       runs: shape(run.body.runs), storedProgram: (await prompts.list()).find((trigger) => trigger.id === id)?.program,
+      readPrograms: [listed.body.triggers.find((trigger) => trigger.id === id)?.program, opened.body.trigger.program],
       recapInferences: inferences(bench.cloud) - before,
       ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text,
     }
@@ -403,6 +407,7 @@ it.effect('A scheduled communications recap accounts for each read when the mode
   try Effect.try(() => assert.deepStrictEqual(observed, {
     forgedTrigger: 400, forgedTurn: 400, ordinary: 200, changedReads: 400,
     runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
+    readPrograms: ["communications-recap-v1", "communications-recap-v1"],
     recapInferences: 0, ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
   }))
 }, 300_000)
