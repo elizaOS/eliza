@@ -53,18 +53,18 @@ public final class LiveVadHangoverTest {
     float[] probabilities = {0.7f, 0.7f, 0.7f, 0.7f, 0.4f, 0.7f, 0.7f, 0.7f, 0.7f, 0.7f, 0.7f};
     for (float probability : probabilities) {
       gate.accept(probability);
-      SoFarClock.Step step = clock.window(gate.speaking(), probability >= LiveVadGate.START);
+      SoFarClock.Step step = clock.window(gate.speaking(), probability >= LiveVadGate.START, () -> true);
       asked.add(step.ask());
       clock = step.taken();
     }
     assertEquals(List.of(false, false, false, false, false, false, false, false, false, false, true), asked);
     assertTrue(gate.close());
-    SoFarClock.Step ended = clock.window(gate.speaking(), false);
+    SoFarClock.Step ended = clock.window(gate.speaking(), false, () -> true);
     assertFalse(ended.ask());
     clock = ended.taken();
     List<Boolean> next = new ArrayList<>();
     for (int i = 0; i < 9; i++) {
-      SoFarClock.Step step = clock.window(true, true);
+      SoFarClock.Step step = clock.window(true, true, () -> true);
       next.add(step.ask());
       clock = step.taken();
     }

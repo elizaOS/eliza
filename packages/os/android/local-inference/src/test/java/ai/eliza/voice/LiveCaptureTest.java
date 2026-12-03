@@ -41,7 +41,7 @@ public final class LiveCaptureTest {
     SoFarClock clock = SoFarClock.first(LiveCaptureOptions.of(true, null, null, true, null).bargeInWindows);
     List<Integer> asked = new ArrayList<>();
     for (int i = 0; i < windows.length(); i++) {
-      SoFarClock.Step step = clock.window(windows.charAt(i) != '_', windows.charAt(i) == 'v');
+      SoFarClock.Step step = clock.window(windows.charAt(i) != '_', windows.charAt(i) == 'v', () -> true);
       if (step.ask()) asked.add(i);
       clock = step.taken();
     }
@@ -107,9 +107,9 @@ public final class LiveCaptureTest {
       assertTrue(started.await(2, TimeUnit.SECONDS));
       assertTrue(route.get().ready().get(5, TimeUnit.SECONDS));
       LiveCaptureController.Sink sink = capture.get();
-      assertFalse(sink.replying(id));
+      assertFalse(sink.canHearSoFar(id));
       playing.set(true);
-      assertTrue(sink.replying(id));
+      assertTrue(sink.canHearSoFar(id));
       sink.frames(id, frames(2, 1_000), new JSONArray().put(new JSONObject().put("type", "speech-start").put("timestampMs", 1_000)), 0.5f);
       assertTrue(sink.hearSoFar(id));
       assertTrue(answered.await(5, TimeUnit.SECONDS));
@@ -124,6 +124,66 @@ public final class LiveCaptureTest {
     } finally {
       controller.shutdown();
     }
+  }
+
+  @Test public void theCaptureLoopAsksOnlyOverAPlayingReplyAfterItsFramesAndNeverWhileAnAskWaits() throws Exception {
+    int total = 160;
+    AtomicInteger window = new AtomicInteger(-1), answeredAt = new AtomicInteger(-1), asked = new AtomicInteger();
+    CountDownLatch drained = new CountDownLatch(1), released = new CountDownLatch(1), ended = new CountDownLatch(1);
+    List<String> log = Collections.synchronizedList(new ArrayList<>());
+    LiveVoiceCapture.Source source = new LiveVoiceCapture.Source() {
+      @Override public int read(short[] buffer, int offset, int length) {
+        if (window.get() + 1 < total) { window.incrementAndGet(); return length; }
+        drained.countDown();
+        try { released.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+        return 0;
+      }
+      @Override public long captureTimeNs(long frame) { return VoiceLatencyTrials.UNSET; }
+      @Override public String clock() { return "scripted"; }
+      @Override public void requestStop() { released.countDown(); }
+      @Override public void close() {}
+    };
+    LiveVoiceCapture.Detector detector = new LiveVoiceCapture.Detector() {
+      @Override public float[] process(float[] samples) { int at = window.get(); return new float[] {at < 20 || at >= 40 ? 0.9f : 0f}; }
+      @Override public void reset() {}
+      @Override public void close() {}
+    };
+    LiveCaptureController.Sink sink = new LiveCaptureController.Sink() {
+      @Override public void frames(String id, JSONArray frames, JSONArray vad, float peak) { log.add("frames@" + window.get()); }
+      @Override public void ended(String id, String error) { log.add("ended " + error); ended.countDown(); }
+      @Override public boolean canHearSoFar(String id) { return window.get() >= 40 && window.get() >= answeredAt.get(); }
+      @Override public boolean hearSoFar(String id) {
+        boolean accepted = asked.incrementAndGet() != 3;
+        log.add((accepted ? "ask@" : "refused@") + window.get());
+        if (accepted) answeredAt.set(window.get() + 20);
+        return accepted;
+      }
+    };
+    LiveVoiceCapture capture = new LiveVoiceCapture(null, "00000000-0000-4000-8000-000000000008", sink, LiveVoiceCapture.DICTATION,
+        () -> source, () -> detector, LiveCaptureOptions.of(true, null, null, true, 288), new LocalMicrophoneLease.Slot());
+    capture.start();
+    assertTrue(drained.await(5, TimeUnit.SECONDS));
+    capture.stopAndWait();
+    assertTrue(ended.await(5, TimeUnit.SECONDS));
+    List<String> events = new ArrayList<>(log);
+    List<String> asks = new ArrayList<>(), unflushed = new ArrayList<>();
+    long waitingFlushes = 0;
+    for (int i = 0; i < events.size(); i++) {
+      String event = events.get(i);
+      if (event.startsWith("ask@") || event.startsWith("refused@")) {
+        asks.add(event);
+        String at = event.substring(event.indexOf('@'));
+        if (!events.get(i - 1).equals("frames" + at)) unflushed.add(event);
+      }
+      if (event.startsWith("frames@")) {
+        int at = Integer.parseInt(event.substring(7));
+        if (at > 49 && at < 69) waitingFlushes++;
+      }
+    }
+    assertEquals(List.of("ask@49", "ask@69", "refused@89", "ask@90", "ask@110", "ask@130", "ask@150"), asks);
+    assertEquals(List.of(), unflushed);
+    assertEquals(6, waitingFlushes);
+    assertEquals("ended null", events.get(events.size() - 1));
   }
 
   @Test(expected = IllegalArgumentException.class) public void aStartRunLongerThanThePrerollIsRefused() {

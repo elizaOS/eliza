@@ -57,9 +57,10 @@ public final class LiveSegmentPipe implements LiveCaptureController.Pipe {
   }catch(Exception invalid){fail("INVALID_AUDIO");return false;}
  }
  @Override public synchronized void cutoff(double at){cutoff=Math.min(cutoff,at);}
+ @Override public synchronized boolean canHearSoFar(){return !(closing||finished||soFarWaiting||cutoff<Double.POSITIVE_INFINITY);}
  /** Marks the last queued batch, or queues an empty one, to ask for the words heard so far; false while one waits, after a cutoff, or once closing. */
  @Override public synchronized boolean hearSoFar(){
-  if(closing||finished||soFarWaiting||cutoff<Double.POSITIVE_INFINITY)return false;
+  if(!canHearSoFar())return false;
   Batch last=queued.pollLast();
   if(last==null&&queuedChars+EMPTY_BATCH.length()>MAX_QUEUED_CHARS)return false;
   if(last==null)queuedChars+=EMPTY_BATCH.length();

@@ -68,8 +68,8 @@ public final class LiveCaptureController {
  public interface Sink {
   void frames(String captureId,JSONArray frames,JSONArray vad,float peak);
   void ended(String captureId,String error);
-  /** A reply is still playing over this capture, which is routed to the owner's agent. Runs on the capture thread. */
-  default boolean replying(String captureId){return false;}
+  /** A reply is still playing over this capture, which is routed to the owner's agent, and no ask for the words heard so far waits for its answer. Runs on the capture thread. */
+  default boolean canHearSoFar(String captureId){return false;}
   /** Asks the owner's agent for the words heard so far, after every frame already delivered; false when the capture is not routed or an ask still waits. */
   default boolean hearSoFar(String captureId){return false;}
  }
@@ -81,6 +81,8 @@ public final class LiveCaptureController {
   /** The warm-up deadline passed: fail once as {@code TRANSPORT} unless {@link #ready} already succeeded or the pipe was cancelled or finished. */
   void expire();
   boolean offer(JSONArray frames,JSONArray vad);
+  /** No ask waits for its answer, and the pipe is neither cut off nor closing. */
+  boolean canHearSoFar();
   /** Asks for the words heard so far after every frame offered; false while an ask waits, after the cutoff, or once closing. */
   boolean hearSoFar();
   void cutoff(double atMs);
@@ -100,7 +102,7 @@ public final class LiveCaptureController {
   void ended(String id,String error);
   /** A piped final transcript ({@code error} null) or a pipe failure code ({@code value} null). */
   default void transcript(String id,JSONObject value,String error){}
-  /** A reply is still playing; see {@link Sink#replying}. Runs on the capture thread. */
+  /** A reply is still playing; see {@link Sink#canHearSoFar}. Runs on the capture thread. */
   default boolean replying(String id){return false;}
   /** The words the owner's agent heard so far in the open segment of capture {@code id}: {@code {turnId, text, heardMs, levelDbfs}}. */
   default void heardSoFar(String id,JSONObject value){}
@@ -202,7 +204,7 @@ public final class LiveCaptureController {
      private boolean admitted(){return host.open(epoch)&&admission.events(ticket);}
      public void frames(String captureId,JSONArray frames,JSONArray vad,float peak){if(!admitted())return;host.frames(captureId,pipe==null?frames:new JSONArray(),vad,peak);if(pipe!=null)pipe.offer(frames,vad);}
      public void ended(String captureId,String error){if(!host.open(epoch)||!admission.end(ticket))return;host.ended(captureId,error);if(error!=null&&pipe!=null)pipe.close(true,now());}
-     public boolean replying(String captureId){return admitted()&&pipe!=null&&host.replying(captureId);}
+     public boolean canHearSoFar(String captureId){return admitted()&&pipe!=null&&pipe.canHearSoFar()&&host.replying(captureId);}
      public boolean hearSoFar(String captureId){return admitted()&&pipe!=null&&pipe.hearSoFar();}
     },options.reopening(reopen));
    }catch(Exception|Error unavailable){closePipe(id,true,now());result.refused("Live capture could not start",CAPTURE);return;}

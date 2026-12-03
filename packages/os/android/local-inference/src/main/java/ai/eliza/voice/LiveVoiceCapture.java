@@ -9,8 +9,8 @@ import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.AudioEffect;
 import android.media.audiofx.NoiseSuppressor;
-import android.util.Base64;
 import java.util.ArrayDeque;
+import java.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -243,7 +243,7 @@ public final class LiveVoiceCapture implements LiveCaptureController.Capture {
     for(int i=0;i<window.length;i++){short sample=window[i];pcm[i]=sample/32768f;bytes[i*2]=(byte)(sample&0xff);bytes[i*2+1]=(byte)((sample>>8)&0xff);peak=Math.max(peak,Math.abs(pcm[i]));}
     float[] probability=vad.process(pcm);
     JSONObject frame=new JSONObject();
-    frame.put("pcm16",Base64.encodeToString(bytes,Base64.NO_WRAP));frame.put("sampleRate",SAMPLE_RATE);frame.put("channels",1);frame.put("samples",window.length);frame.put("timestamp",at);
+    frame.put("pcm16",Base64.getEncoder().encodeToString(bytes));frame.put("sampleRate",SAMPLE_RATE);frame.put("channels",1);frame.put("samples",window.length);frame.put("timestamp",at);
     float speech=probability!=null&&probability.length>0?probability[0]:0f;
     LiveVadGate.Edge edge=gate.accept(speech);
     if((gate.speaking()||edge==LiveVadGate.Edge.SPEECH_START)&&speech>=LiveVadGate.END){lastSpeechNs=windowEndNs;lastSpeechClock=windowClock;}
@@ -255,13 +255,12 @@ public final class LiveVoiceCapture implements LiveCaptureController.Capture {
     }else if(gate.speaking()){frames.put(frame);}
     else if(edge==LiveVadGate.Edge.SPEECH_END){frames.put(frame);edges.put(new JSONObject().put("type","speech-end").put("timestampMs",at));}
     else{preroll.addLast(frame);while(preroll.size()>LiveVadGate.PREROLL_WINDOWS)preroll.removeFirst();}
-    SoFarClock.Step step=clock.window(gate.speaking(),speech>=LiveVadGate.START);
-    boolean ask=options.bargeIn&&step.ask()&&sink.replying(captureId);
-    if(++windows>=EMIT_WINDOWS||edges.length()>0||ask){
+    SoFarClock.Step step=clock.window(gate.speaking(),speech>=LiveVadGate.START,()->options.bargeIn&&sink.canHearSoFar(captureId));
+    if(++windows>=EMIT_WINDOWS||edges.length()>0||step.ask()){
      sink.frames(captureId,frames,edges,Math.min(1f,peak));
      frames=new JSONArray();edges=new JSONArray();windows=0;peak=0f;
     }
-    clock=ask&&sink.hearSoFar(captureId)?step.taken():step.clock();
+    clock=step.ask()&&sink.hearSoFar(captureId)?step.taken():step.clock();
    }
    // Frames of an open segment read before the stop still belong to the utterance.
    if(frames.length()>0||edges.length()>0)sink.frames(captureId,frames,edges,Math.min(1f,peak));

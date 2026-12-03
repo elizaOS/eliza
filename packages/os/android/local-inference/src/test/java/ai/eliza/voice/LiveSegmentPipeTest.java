@@ -71,7 +71,9 @@ public final class LiveSegmentPipeTest {
     Heard heard = new Heard();
     LiveSegmentPipe pipe = new LiveSegmentPipe(agent, heard, "00000000-0000-4000-8000-0000000000a1", null);
     assertTrue(pipe.offer(frames(2, 1_000), edge("speech-start", 1_000)));
+    assertTrue(pipe.canHearSoFar());
     assertTrue(pipe.hearSoFar());
+    assertFalse(pipe.canHearSoFar());
     assertFalse(pipe.hearSoFar());
     assertTrue(pipe.offer(frames(1, 1_100), new JSONArray()));
     assertTrue(pipe.start(Executors.newSingleThreadExecutor()));
