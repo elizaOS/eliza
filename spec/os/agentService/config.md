@@ -18,7 +18,8 @@ The host file holds os's own fields, `service` (the subclass's class name),
 (backend, `cloudBaseUrl`, `smallModel`, `largeModel`, `imageModel`, own-key
 fields), `embeddings` and `embeddingDimensions`, `persistMemory`,
 `callerRole`, `views`, `timeZone`, `hostContextRevision`, `privacy`,
-`google`, `retention` and `environment`. The service forwards
+`google`, `retention` and `environment`. `views` is a list of at most 64
+views, at most 16384 bytes as JSON; a longer one refuses the start. The service forwards
 `hostContextRevision` as a positive safe integer when the host file
 provides it. A host file without `timeZone` launches with the device's zone
 at that start. There is no separate `cloud {…}` record. The character file is
