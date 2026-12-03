@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { NotificationService, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
-import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
+import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadDayActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
 module host {
@@ -83,7 +83,7 @@ interface Agent {
   stop(): Promise<void>
 }
 
-const names = [telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName]
+const names = [telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramReadDayActionName, telegramSendMessageActionName]
 const turn = { content: { text: "" } } as Memory
 
 async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLate = false): Promise<Agent> {
@@ -176,7 +176,7 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
     const fake = fakeTelegram()
     const agent = await startAgent(dir, fake)
     assert.strictEqual((await run(agent.phone.status())).auth.stage, "SignedOut")
-    assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
+    assert.deepStrictEqual(await agent.offered(), [false, false, false, false, false])
     assert.deepStrictEqual(
       [(await agent.act(telegramListChatsActionName, { limit: 5 })).userFacingText, (await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "hi" })).userFacingText],
       Array.from({ length: 2 }, () => "Telegram is not signed in on this phone. Open Telegram on the phone and sign in there, then ask again."),
@@ -191,7 +191,7 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
   }), sync(() => forget(dir)))
 })
 
-it.live(`Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (${stories.signIn}; ${stories.agent}; ${stories.notices}; ${stories.chats}; ${stories.conversation}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")`, () => effect {
+it.live(`Sign in with a code and the two-factor password, browse and read, send only what the owner approved, hear of new messages, and sign out (${stories.signIn}; ${stories.agent}; ${stories.notices}; ${stories.chats}; ${stories.conversation}; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"; spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage")`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
@@ -218,11 +218,14 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.strictEqual(sessionMode(dir), 0o600)
     assert.deepStrictEqual([...agent.connectors.keys()], ["1001:personal"])
     assert.deepStrictEqual([agent.connectors.get("1001:personal")?.capabilities, agent.connectors.get("1001:personal")?.sendHandler], [["read_messages", "search_messages"], undefined])
-    assert.deepStrictEqual(await agent.offered(), [true, true, true, true])
+    assert.deepStrictEqual(await agent.offered(), [true, true, true, true, true])
 
     const jpeg = { mime: "image/jpeg", base64: encodedPhoto } as const
     assert.deepStrictEqual([signed.user?.photoVersion, await run(phone.chatPhoto("user:1001", "901"))], ["901", jpeg])
     const allChats = await run(phone.chats({}))
+    const pinned = await run(phone.chats({ limit: 1 }))
+    const afterPinned = await run(phone.chats({ limit: 1, cursor: pinned.cursor }))
+    assert.deepStrictEqual([pinned.chats.map((chat) => chat.chat), afterPinned.chats.map((chat) => chat.chat)], [["user:2001"], ["channel:4002"]])
     assert.deepStrictEqual(allChats.chats.filter((chat) => chat.photoVersion !== undefined).map((chat) => [chat.chat, chat.photoVersion]).sort(), [
       ["channel:4001", "904"], ["chat:3001", "903"], ["user:2001", "902"],
     ])
@@ -256,6 +259,29 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.include((await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
     assert.notInclude((await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })).text ?? "", "54321")
     assert.include((await agent.act(telegramSearchMessagesActionName, { query: "dessert", limit: 5 })).text ?? "", "Family")
+
+    const day = { startAt: "2024-10-27T03:33:20Z", endAt: "2024-10-27T04:56:40Z" }
+    const historiesBefore = fake.asked.get("messages.getHistory")
+    assert.strictEqual((await agent.act(telegramReadDayActionName, { startAt: day.endAt, endAt: day.startAt })).data?.refusal, "day-bounds")
+    assert.strictEqual(fake.asked.get("messages.getHistory"), historiesBefore)
+    const recap = await agent.act(telegramReadDayActionName, day)
+    assert.deepStrictEqual([recap.success, recap.data?.complete], [true, true])
+    assert.include(JSON.stringify(recap.data), "[Telegram service message withheld]")
+    assert.notInclude(JSON.stringify(recap), "54321")
+    assert.notInclude(JSON.stringify(recap), "Catching up next month!")
+    const includesArchived = await agent.act(telegramReadDayActionName, { ...day, endAt: "2024-10-27T04:56:41Z" })
+    assert.include(JSON.stringify(includesArchived.data), "Catching up next month!")
+    const recapRows = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ out: Schema.Boolean, text: Schema.String })))
+    const rows = recapRows(includesArchived.data?.messages)
+    assert.deepInclude(rows, { out: true, text: "Are we still on for lunch?" })
+    assert.deepInclude(rows, { out: false, text: "Yes, see you at noon!" })
+
+    fake.refuseNextHistory("user:2002")
+    const partial = await agent.act(telegramReadDayActionName, { ...day, endAt: "2024-10-27T04:56:41Z" })
+    assert.deepStrictEqual([partial.success, partial.data?.complete], [true, false])
+    assert.include(JSON.stringify(partial.data), "Bring the map")
+    assert.notInclude(JSON.stringify(partial), "Catching up next month!")
+    assert.deepStrictEqual([fake.asked.get("messages.readHistory"), fake.asked.get("channels.readHistory"), fake.sent], [undefined, undefined, []])
 
     assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "Release Notes", text: "hello" })).success)
     assert.isTrue((await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "On my way" })).success)
@@ -387,6 +413,30 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     await until(() => heard("user:2001") > bo)
     assert.strictEqual(agent.posted.length, 1)
 
+    const recent = Date.now() - 60_000
+    const recentRecap = () => agent.act(telegramReadDayActionName, { startAt: new Date(recent).toISOString(), endAt: new Date().toISOString() })
+    const beforeLong = await recentRecap()
+    assert.strictEqual(beforeLong.data?.complete, true)
+    fake.deliver("channel:4002", `One long body: ${"details ".repeat(90)}end of the long body`)
+    await runPromise(sleep("10 millis"))
+    const shortened = await recentRecap()
+    const shortenedRows = recapRows(shortened.data?.messages)
+    const shortenedBody = shortenedRows.find(({ text }) => text.startsWith("One long body:"))?.text
+    assert.deepStrictEqual([shortened.success, shortened.data?.complete, shortenedRows.length, shortenedBody?.length],
+      [true, false, recapRows(beforeLong.data?.messages).length + 1, 640])
+    assert.notInclude(shortenedBody ?? "", "end of the long body")
+
+    for (let index = 0; index < 6; index += 1) {
+      fake.deliver("channel:4002", `Recap excerpt ${index}: ${"details ".repeat(70)}`)
+    }
+    await runPromise(sleep("10 millis"))
+    const capped = await recentRecap()
+    assert.deepStrictEqual([capped.success, capped.data?.complete], [true, false])
+    const excerpts = JSON.stringify(capped.data?.messages)
+    assert.include(excerpts, "Recap excerpt")
+    assert.isAtMost(excerpts.length, 3_000)
+    assert.isBelow(recapRows(capped.data?.messages).filter(({ text }) => text.startsWith("Recap excerpt")).length, 6)
+
     const heldSend = fake.holdNextSendAnswer()
     await agent.act(telegramSendMessageActionName, { to: "Family", text: "See you at lunch" })
     const pendingSend = (await run(phone.proposals())).pending!
@@ -398,10 +448,13 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const heldPhoto = fake.holdNextPhoto()
     const oldPhoto = refusal(phone.chatPhoto("user:2001", "905"))
     await heldPhoto.started
+    const heldHistory = fake.holdNextHistory("channel:4001")
+    const oldRecap = agent.act(telegramReadDayActionName, { ...day, endAt: "2024-10-27T04:56:41Z" })
+    await heldHistory.started
     try {
       const out = await run(phone.signOut())
       assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut], ["SignedOut", undefined, [], 1])
-      assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
+      assert.deepStrictEqual(await agent.offered(), [false, false, false, false, false])
       assert.strictEqual(await refusal(phone.chats({})), 409)
       assert.strictEqual(await refusal(phone.chatPhoto("user:2001", "905")), 409)
       assert.isTrue(await runPromise(list.send({ type: "refresh" })))
@@ -415,8 +468,11 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
       held.finish()
       heldSend.finish()
       heldPhoto.finish()
+      heldHistory.finish()
       assert.strictEqual(await oldRead, 409)
       assert.strictEqual(await oldPhoto, 409)
+      const recapAfterReplacement = await oldRecap
+      assert.deepStrictEqual([recapAfterReplacement.success, recapAfterReplacement.data?.refusal, recapAfterReplacement.data?.messages], [false, "TELEGRAM_ACCOUNT_CHANGED", undefined])
       assert.notEqual((await lateSend).told, "Delivered")
       assert.isFalse(agent.events.some((event) => event.kind === "proposal" && event.decided?.id === pendingSend.id && event.decided.told === "Delivered"))
       assert.strictEqual(fake.sent.filter((m) => m.text === "See you at lunch").length, 1)
@@ -466,7 +522,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
         }))
         assert.strictEqual(result, "TELEGRAM_SESSION_NOT_STORED")
         assert.deepStrictEqual([(await run(storageFailure.phone.status())).auth.stage, [...storageFailure.connectors.keys()]], ["SignedOut", []])
-        assert.deepStrictEqual(await storageFailure.offered(), [false, false, false, false])
+        assert.deepStrictEqual(await storageFailure.offered(), [false, false, false, false, false])
         assert.strictEqual(await refusal(storageFailure.phone.chats({})), 409)
         assert.isFalse(storageFailure.events.some((event) => event.kind === "status" && event.status.auth.stage === "Authenticated"))
       } finally { unblockWrite() }

@@ -91,6 +91,38 @@ pure def stepReadsChangeNothing(before: AgentTelegram, via: str, after: AgentTel
   via == "runRead" implies (after == before and not(out.some(e => match e { | SendText(x) => true | _ => false })))
 ```
 
+### A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage
+
+In a conversation only the owner can read, a recap can read the owner's
+regular and archived Telegram chats for a half-open time range no longer
+than 26 hours. This includes messages both received and sent in that range.
+It shows up to 50 text excerpts of up to 640 characters each, never Telegram
+service codes, and changes nothing in Telegram. It sets aside up to 3,000
+characters of serialized message records so the agent sees the result without
+the conversation truncating it. It says when a read fails, reaches its time,
+page or output limit, shortens a message body, or otherwise leaves some
+history unread. If the sign-in changes while reading it gives no messages
+from that read.
+
+```quint
+pure val dayReadSpanMs = 93600000
+pure val dayReadBudgetMs = 12000
+pure val dayReadDialogPages = 4
+pure val dayReadHistoryPages = 32
+pure val dayReadTextLimit = 640
+pure val dayReadOutputLimit = 3000
+
+pure def dayReadAdmitted(s: AgentTelegram, first: int, until: int, now: int, by: Actor): bool =
+  by == Agent and offered(s) and 0 <= first and first < until and until <= now and until - first <= dayReadSpanMs
+
+pure def inDayRead(at: int, first: int, until: int): bool = first <= at and at < until
+
+pure def dayReadComplete(queriesCovered: bool, messagesFound: int): bool =
+  queriesCovered and messagesFound <= maxReadLimit
+
+pure def lawDayReadOmitsTheEnd(first: int, until: int): bool = not(inDayRead(until, first, until))
+```
+
 ### A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review
 
 ```quint
