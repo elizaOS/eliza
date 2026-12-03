@@ -86,7 +86,7 @@ Run `pnpm check`, `pnpm lint`, and `pnpm analyze` (where defined) first so you n
 
 ### 5. Supply chain, environment, and CI
 
-- **Dependencies:** Unpinned or suspicious new packages, unnecessary `allowBuilds` entries in `pnpm-workspace.yaml`, or unaddressed high/critical advisories (run pnpm's dependency audit when network is available).
+- **Dependencies:** Unpinned or suspicious new packages, unnecessary `onlyBuiltDependencies` entries in `pnpm-workspace.yaml`, or unaddressed high/critical advisories (run pnpm's dependency audit when network is available).
 - **Secrets hygiene & CI boundaries:** Committed `.env*`, keys, tokens, `.alchemy/`, `.wrangler/`, or insecure fallback secrets (`env.SECRET ?? "dev-secret"`); untrusted PR CI jobs touching deploy secrets or poisoning privileged deploy caches ([alchemy](../alchemy/SKILL.md)).
 
 ## Triage, remediation, and verification

@@ -27,7 +27,7 @@ import { pendingSpecs, showPending, writeLedger } from "./review.ts";
 import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
 import { profile } from "./testing/profile.ts";
 import { generateTests } from "./testing/generate.ts";
-import { installChromium } from "./chromium.ts";
+import { depsInstaller, installChromium } from "./chromium.ts";
 import { hostedCachedFixture, isolatedInstalls } from "./selftests/install.ts";
 import { verifySimulatorParity } from "./selftests/examples.ts";
 import { PACKED, toolShards } from "./selftests/tools.ts";
@@ -40,7 +40,7 @@ import { explore, explored, pageInputs } from "./explore.ts";
 import { harnessFiles, search, simulate, simulation } from "./simulate.ts";
 import { acceptContracts, acceptReviews, NODE, check, checkVerifiedSource, danglingCitations, expandListHelpers, generated, init, parseSpec, pending, pendingContracts, readSpecs, replay, show, typecheckAll, type Result, type Spec } from "./pipeline.ts";
 import { assertStageGuard, createHyperdriveRef, createR2BucketClient, hashAssetDirectory, HYPERDRIVE_LOOKUP_TYPE_ID, makeR2BucketObjects, resolveStage, StageGuardError, verifyDeploymentEndpoints } from "./alchemy.ts";
-import { checkAlchemy } from "./doctor.ts";
+import { checkAlchemy, installQuintEvaluator } from "./doctor.ts";
 import { buildTokenProject } from "./design/project.ts";
 import { GITIGNORE_ENTRIES } from "./upgrade.ts";
 import { designTokens, vibelangHmrGuard } from "./vite.ts";
@@ -646,7 +646,7 @@ pure def finish(entry: Entry): Entry = match entry {
     const broken = explored(2, `${run}\nnoConsoleErrors was violated:\n\nas of 00:00.000, it should always be the case that …\n\nTest finished, finding 1 violation!\n`, "", false);
     assert.deepEqual(broken.kind === "broke" && broken.properties, ["noConsoleErrors"]);
     assert.match((broken as { report: string }).report, /Reloading page\n\nnoConsoleErrors was violated:/);
-    assert.match((explored(1, "", "Error: failed to locate chromium/chrome executable", false) as { why: string }).why, /^Bombadil found no Chromium: run `pnpm exec playwright install chromium`/);
+    assert.match((explored(1, "", "Error: failed to locate chromium/chrome executable", false) as { why: string }).why, /^Bombadil found no Chromium: run `pnpm exec vibestack doctor --install`/);
     assert.match((explored(1, "", "Error: failed to locate chromium/chrome executable", true) as { why: string }).why, /^Bombadil found no Chromium/);
     assert.match((explored(1, "Test stopped after the browser stalled!", "", false) as { why: string }).why, /^the browser stalled/);
     assert.deepEqual(explored(1, "", "Error: reproduction and original test diverged!", true).kind, "diverged");
@@ -5761,7 +5761,7 @@ pure def left(a: int, b: int): int = a % b`);
     assert.equal(JSON.parse(corruptThird.stdout), "default", "subsequent direct act() after recovery must continue succeeding");
   });
 
-  test("worktrees are registered and classed, and clean removes the merged, squashed, cherry-picked and pruned ones and agents' orphans while dirty, locked, recent, gone, fresh, long-lived, stranded, forgotten, main and current ones stay and moved ones are relinked", { skip: process.platform === "win32" }, async () => {
+  test("worktrees are registered and classed, and clean removes the merged, squashed, cherry-picked and pruned ones and agents' orphans while dirty, locked, recent, gone, fresh, long-lived, stranded, forgotten, main and current ones and those holding a nested repository's unpushed work stay and moved ones are relinked", { skip: process.platform === "win32" }, async () => {
     const cli = path.join(project, "vibestack/spec.ts");
     const home = scratch({});
     const repo = path.join(scratch({}), "repo");
@@ -5831,10 +5831,15 @@ pure def left(a: int, b: int): int = a % b`);
     const unmounted = path.join(home, ".codex/worktrees/def/repo");
     const clone = path.join(home, ".codex/worktrees/clone");
     const unlinked = path.join(home, ".codex/worktrees/ghi/repo");
-    for (const [dir, gitdir] of [[orphan, path.join(home, "deleted/.git/worktrees/repo")], [unmounted, "/Volumes/no-such-disk/repo/.git/worktrees/repo"], [unlinked, path.join(clone, ".git/worktrees/repo")]]) {
+    const held = path.join(home, ".codex/worktrees/jkl/repo");
+    const heldLib = path.join(held, "vendor/lib");
+    for (const [dir, gitdir] of [[orphan, path.join(home, "deleted/.git/worktrees/repo")], [path.join(orphan, "sub"), path.join(home, "deleted/.git/worktrees/sub")], [held, path.join(home, "deleted/.git/worktrees/held")], [unmounted, "/Volumes/no-such-disk/repo/.git/worktrees/repo"], [unlinked, path.join(clone, ".git/worktrees/repo")]]) {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${gitdir}\n`);
     }
+    fs.mkdirSync(heldLib, { recursive: true });
+    git(heldLib, "init", "-q");
+    const libHead = commit(heldLib, "unpushed");
     fs.mkdirSync(path.join(home, ".codex/worktrees/shell"));
     git(home, "init", "-q", clone);
     fs.mkdirSync(path.join(clone, "nested"));
@@ -5862,12 +5867,19 @@ pure def left(a: int, b: int): int = a % b`);
     const listed = git(repo, "worktree", "list", "--porcelain");
     const planned = JSON.parse(await vibestack(at("here"), "clean", "--json"));
     assert.deepEqual(planned.worktrees.filter((w: { does: string }) => w.does === "remove").map((w: { path: string }) => path.basename(w.path)).sort(), ["cherry", "merged", "pruned", "squash"]);
-    assert.deepEqual(planned.orphans.map((o: { path: string }) => o.path), [path.dirname(orphan)]);
+    assert.deepEqual(planned.orphans.map((o: { path: string; nested?: string }) => [o.path, o.nested]).sort(), [[path.dirname(orphan), undefined], [path.dirname(held), heldLib]], "an orphan holding a nested repository's unpushed commit names it, and a checkout of the gone repository inside an orphan holds nothing");
     assert.equal(git(repo, "worktree", "list", "--porcelain"), listed, "a dry run changes nothing");
+    const simulators = ["Library/Developer/CoreSimulator/Devices", "Library/Developer/Xcode/DerivedData"];
+    for (const dir of simulators) fs.mkdirSync(path.join(home, dir, "x"), { recursive: true });
+    const machine = JSON.parse(await vibestack(at("here"), "clean", "--machine", "--json")).machine.map((m: { path: string }) => m.path);
+    assert.deepEqual(simulators.filter((dir) => machine.includes(path.join(home, dir))), process.platform === "darwin" ? simulators : [], "--machine sizes the iOS Simulator's devices and Xcode's DerivedData on a Mac");
+    fs.mkdirSync(path.join(env.XDG_CACHE_HOME || path.join(home, ".cache"), "vibestack"), { recursive: true });
+    assert.match(await vibestack(at("here"), "clean", "--machine"), /^Vibestack cache .* pnpm exec vibestack clean --machine --apply \(removes stale/m, "the cache's row says what frees it as a command a project has");
     assert.match((await exec(process.execPath, [cli, "doctor"], at("here"), env)).stdout, /worktrees\s+4 stale worktrees/);
 
     const applied = JSON.parse(await vibestack(at("here"), "clean", "--apply", "--orphans", "--json"));
     assert.deepEqual(applied.failed, []);
+    assert.deepEqual([applied.orphans.find((o: { path: string }) => o.path === path.dirname(held))?.removes, git(heldLib, "rev-parse", "HEAD")], [false, libHead], "clean --apply --orphans keeps an orphan holding a nested repository's unpushed commit");
     const remaining = Object.keys(entries()).map((p) => path.basename(p)).sort();
     assert.deepEqual(remaining, ["active", "dirty", "fresh", "gone", "here", "idle", "locked", "recent", "release", "stranded"]);
     assert.deepEqual(git(repo, "branch", "--format=%(refname:short)").split("\n").sort(), ["active", "dirty", "forgot", "fresh", "gone", "here", "idle", "locked", "main", "pruned", "recent", "release/1"]);
@@ -5875,7 +5887,12 @@ pure def left(a: int, b: int): int = a % b`);
     assert.deepEqual([unmounted, unlinked, path.join(at("forgot"), "draft"), at("dirty"), at("locked"), path.join(home, ".codex/worktrees/shell"), clone].filter((p) => !fs.existsSync(p)), []);
 
     git(repo, "branch", "rescued", strandedHead);
-    await vibestack(repo, "clean", "--apply", "--idle");
+    const libRemote = path.join(path.dirname(repo), "lib.git");
+    git(path.dirname(repo), "init", "-q", "--bare", libRemote);
+    git(heldLib, "remote", "add", "origin", libRemote);
+    git(heldLib, "push", "-q", "origin", "HEAD");
+    await vibestack(repo, "clean", "--apply", "--idle", "--orphans");
+    assert.equal(fs.existsSync(path.dirname(held)), false, "an orphan goes once its nested repository's commits are pushed");
     assert.deepEqual([fs.existsSync(at("idle")), fs.existsSync(at("release"))], [false, true], "an idle worktree goes, one on a long-lived branch stays");
     assert.equal(git(repo, "worktree", "list", "--porcelain").includes(at("stranded")), false, "a stranded worktree goes once a branch holds its commits");
     assert.match(git(repo, "branch", "--list", "idle"), /idle/, "an idle worktree goes, its pushed branch stays");
@@ -5901,6 +5918,55 @@ pure def left(a: int, b: int): int = a % b`);
     for (const name of ["outer", "inner"]) for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees", name, file), twoHoursAgo, twoHoursAgo));
     const nested = JSON.parse(await vibestack(moved, "clean", "--apply", "--json"));
     assert.deepEqual([nested.worktrees.find((w: { path: string }) => path.basename(w.path) === "outer")?.class, fs.readFileSync(path.join(inner, "draft"), "utf8")], ["holds", "unsaved\n"], "a merged worktree that another worktree sits inside stays");
+
+    const vendored = path.join(moved, ".worktrees/vendored");
+    const lib = path.join(vendored, "vendor/lib");
+    git(moved, "worktree", "add", "-q", "-b", "vendored", vendored, "main");
+    commit(vendored, "vendored");
+    git(moved, "merge", "-q", "--no-ff", "-m", "vendored", "vendored");
+    git(moved, "push", "-q", "origin", "main");
+    fs.appendFileSync(path.join(moved, ".git/info/exclude"), "/vendor/\n");
+    git(vendored, "clone", "-q", remote, lib);
+    commit(lib, "precious");
+    for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees/vendored", file), twoHoursAgo, twoHoursAgo));
+    const vendoredClass = async (...flags: string[]) => JSON.parse(await vibestack(moved, "clean", ...flags, "--json")).worktrees.find((w: { path: string }) => w.path === vendored);
+    assert.deepEqual([(await vendoredClass("--apply"))?.class, (await vendoredClass())?.detail, git(lib, "log", "-1", "--format=%s")], ["nested", lib, "precious"], "a merged worktree whose ignored files hold a repository with unpushed commits stays");
+    git(lib, "push", "-q", "origin", "HEAD:refs/heads/lib");
+    const tip = git(moved, "rev-parse", "main");
+    git(moved, "tag", "v1.2", tip);
+    git(moved, "push", "-q", "origin", "v1.2");
+    const [pinned, tracked, tagged] = ["pinned", "tracked", "tagged"].map((name) => path.join(vendored, "vendor", name));
+    for (const dir of [pinned, tracked]) git(vendored, "init", "-q", dir);
+    git(pinned, "fetch", "-q", remote, tip);
+    git(tracked, "remote", "add", "origin", remote);
+    git(tracked, "fetch", "-q", "origin", tip);
+    for (const dir of [pinned, tracked]) git(dir, "checkout", "-q", "--detach", tip);
+    git(vendored, "clone", "-q", "--depth", "1", "--branch", "v1.2", `file://${remote}`, tagged);
+    const nestedIn = async () => { const w = await vendoredClass(); return [w?.class, w?.detail]; };
+    assert.deepEqual(await nestedIn(), ["integrated", "ancestor"], "a nested commit fetched and checked out by hash, with no remote or one that tracks nothing, and a shallow clone of a tag hold no work");
+    const newer = commit(moved, "newer");
+    git(moved, "push", "-q", "origin", "main");
+    git(pinned, "fetch", "-q", remote, newer);
+    git(pinned, "merge", "-q", "--ff-only", "FETCH_HEAD");
+    git(tracked, "fetch", "-q", "origin", newer);
+    git(tracked, "merge", "-q", "--ff-only", newer);
+    git(tracked, "fetch", "-q", "origin", tip);
+    assert.deepEqual(await nestedIn(), ["integrated", "ancestor"], "a nested pinned checkout fast-forwarded to a newer fetched commit, from the last fetch or an earlier one, holds no work");
+    fs.appendFileSync(path.join(tagged, "readme"), "edited\n");
+    assert.deepEqual(await nestedIn(), ["nested", tagged], "a nested pinned checkout with an edited file holds work");
+    git(tagged, "stash", "-q");
+    assert.deepEqual(await nestedIn(), ["nested", tagged], "a nested pinned checkout with a stash holds work");
+    git(tagged, "stash", "drop", "-q");
+    fs.writeFileSync(path.join(tracked, "draft"), "unsaved\n");
+    assert.deepEqual(await nestedIn(), ["nested", tracked], "a nested pinned checkout with an untracked file holds work");
+    fs.rmSync(path.join(tracked, "draft"));
+    commit(pinned, "local");
+    assert.deepEqual(await nestedIn(), ["nested", pinned], "a nested pinned checkout with a commit made in it and no remote holds work");
+    git(pinned, "reflog", "expire", "--expire=now", "--all");
+    assert.deepEqual(await nestedIn(), ["nested", pinned], "a nested commit with no remote holds work once its reflog has expired");
+    fs.rmSync(pinned, { recursive: true });
+    assert.equal((await vendoredClass("--apply"))?.class, "integrated");
+    assert.equal(fs.existsSync(vendored), false, "once the nested repository's commits are pushed, the merged worktree goes");
   });
 
   test("the hook link installs registers each git worktree add with who made it, as a config hook on git 2.54 or later and else a script only where none is, leaves another tool's hook where it is and names the line for it, runs the Vibestack the main worktree installed and never one that is not there, never fails git, asks an agent's session for a missing purpose with a command that needs no install, and uninstalls for good", { skip: process.platform === "win32" }, () => {
@@ -5961,11 +6027,12 @@ pure def left(a: int, b: int): int = a % b`);
     assert.equal(git(repo, ["worktree", "add", "-q", "-b", "feat", at("feat")], { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "s-1" }), 3, "the other hook's status stands");
     assert.equal(fs.readFileSync(log, "utf8"), "1\n", "the other hook runs");
     git(repo, ["worktree", "add", "-q", "--detach", path.join(repo, "../plain")]);
+    git(repo, ["worktree", "add", "-q", "--detach", path.join(repo, ".muse/worktrees/child")]);
     git(repo, ["worktree", "add", "-q", "-b", "grok", path.join(repo, "../grok")], { GROK_SESSION_ID: "g-1" });
     const registry = () => JSON.parse(fs.readFileSync(path.join(repo, ".worktrees.json"), "utf8")).worktrees as Record<string, { branch?: string; purpose?: string; createdAt: string; createdBy: { agent: string; session?: string } }>;
     const entry = (name: string) => Object.entries(registry()).find(([where]) => path.basename(where) === name)?.[1];
     const made = () => Object.fromEntries(Object.entries(registry()).map(([where, { createdBy }]) => [path.basename(where), createdBy]));
-    assert.deepEqual(made(), { feat: { agent: "claude", session: "s-1" }, plain: { agent: "unknown" }, grok: { agent: "grok", session: "g-1" } });
+    assert.deepEqual(made(), { feat: { agent: "claude", session: "s-1" }, plain: { agent: "unknown" }, child: { agent: "muse" }, grok: { agent: "grok", session: "g-1" } });
     assert.ok(Object.values(registry()).every(({ createdAt }) => Date.now() - Date.parse(createdAt) < 600_000), "each is registered as it is made");
 
     const start = (cwd: string, host: string, input = "{}") => run(cwd, launcher, ["worktrees", "hook", "session-start", "--host", host], {}, input).stdout;
@@ -5974,6 +6041,13 @@ pure def left(a: int, b: int): int = a % b`);
     assert.match(JSON.parse(start(at("feat"), "antigravity")).injectSteps[0].systemMessage.systemMessage, /has no purpose/);
     start(path.join(repo, "../plain"), "codex", JSON.stringify({ session_id: "c-1" }));
     assert.deepEqual(made().plain, { agent: "codex", session: "c-1" }, "a session started in a worktree nobody claimed records its agent");
+    assert.match(JSON.parse(start(at("feat"), "gemini")).hookSpecificOutput.additionalContext, /has no purpose/);
+    assert.match(start(at("feat"), "droid"), /^This worktree, .* has no purpose/);
+    const viaGrok = path.join(repo, "../viagrok");
+    git(repo, ["worktree", "add", "-q", "--detach", viaGrok]);
+    const grokStart = (host: string) => run(viaGrok, launcher, ["worktrees", "hook", "session-start", "--host", host], { GROK_SESSION_ID: "g-2" }, "{}").stdout;
+    assert.deepEqual([grokStart("claude"), made().viagrok], ["", { agent: "unknown" }], "Grok Build records nothing through Claude Code's hook, which it runs beside Cursor's");
+    assert.deepEqual([grokStart("cursor"), made().viagrok], ["{}", { agent: "grok", session: "g-2" }], "through Cursor's it records its session once and asks nothing, as it reads no SessionStart output");
     fs.mkdirSync(path.join(at("feat"), "deep"));
     const noted = run(path.join(at("feat"), "deep"), "sh", ["-c", `${asked} "prove the hook"`]);
     assert.equal(noted.status, 0, `the command the hook asks for runs anywhere in a worktree with no install: ${noted.stderr}`);
@@ -6000,7 +6074,7 @@ pure def left(a: int, b: int): int = a % b`);
     link({}, bundled);
     assert.equal(read(".git/vibestack-hook", repo), working, "a program that bundled the link writes the launcher for the installed Vibestack, never for itself");
     fs.rmSync(installed, { recursive: true });
-    assert.match(doctorSays(), /vibestack-hook runs a Vibestack that is not there: run `vibestack link`/);
+    assert.match(doctorSays(), /vibestack-hook runs a Vibestack that is not there: run `pnpm exec vibestack link`/);
     const lost = run(repo, "git", ["worktree", "add", "-q", "-b", "lost", at("lost")]);
     assert.deepEqual([lost.status, lost.stderr, entry("lost")], [3, "", undefined], "a launcher whose Vibestack is gone fails nothing and says nothing");
     const quiet = run(at("feat"), launcher, ["worktrees", "hook", "session-start", "--host", "cursor"], {}, "{}");
@@ -6015,7 +6089,7 @@ pure def left(a: int, b: int): int = a % b`);
     fs.writeFileSync(path.join(installed, "dist/spec.js"), "process.exit(1);\n");
     assert.deepEqual([link(), read(".git/vibestack-hook", repo)], ["", own], "an installed Vibestack from before the hook is never named");
     fs.writeFileSync(launcher, working);
-    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run `vibestack link`/);
+    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run `pnpm exec vibestack link`/);
 
     assert.match(vibestack(repo, ["worktrees", "hook", "uninstall"]), /removed: .*vibestack-hook, vibestack\.worktreeHook=false/);
     assert.deepEqual([hookFiles(), fs.existsSync(launcher)], [["post-checkout"], false]);
@@ -6052,7 +6126,7 @@ pure def left(a: int, b: int): int = a % b`);
     fs.writeFileSync(path.join(hooks, "post-checkout"), preCommit, { mode: 0o755 });
     assert.deepEqual([link(before254), doctorSays(before254).replace(registered, "registered")], ["", "registered"], "pre-commit runs the copy it keeps, so that one counts");
     fs.writeFileSync(path.join(hooks, "post-checkout.legacy"), stale);
-    assert.match(doctorSays(before254), /^not installed: run `vibestack link`$/);
+    assert.match(doctorSays(before254), /^not installed: run `pnpm exec vibestack link`$/);
     assert.equal(link(before254), "post-checkout.legacy (worktree hook)");
     assert.deepEqual([hookFiles(), read(".git/hooks/post-checkout.legacy", repo), read(".git/hooks/post-checkout", repo)], [["post-checkout", "post-checkout.legacy"], script, preCommit], "an older copy is made current where it is, and no hook is moved");
     fs.renameSync(path.join(hooks, "post-checkout.legacy"), path.join(hooks, "post-checkout.old"));
@@ -6491,6 +6565,34 @@ pure def left(a: int, b: int): int = a % b`);
     const alchemyOffline = checkAlchemy(alchemyRoot, {});
     assert.equal(alchemyOffline?.name, "alchemy");
     assert.equal(alchemyOffline?.status, "warn");
+
+    if (process.platform !== "win32") {
+      const quintHome = scratch({ "pack/quint_evaluator": "#!/bin/sh\necho evaluator\n" });
+      fs.chmodSync(path.join(quintHome, "pack/quint_evaluator"), 0o755);
+      assert.equal(spawnSync("tar", ["-czf", "evaluator.tar.gz", "-C", "pack", "quint_evaluator"], { cwd: quintHome }).status, 0);
+      const evaluator = { version: "v9.9.9", file: path.join(quintHome, "rust-evaluator-v9.9.9", "quint_evaluator") };
+      const asked: string[] = [];
+      const release = (status: number) => (url: RequestInfo | URL) => {
+        asked.push(String(url));
+        return Promise.resolve(new Response(status === 200 ? new Uint8Array(fs.readFileSync(path.join(quintHome, "evaluator.tar.gz"))) : "Not Found", { status }));
+      };
+      await assert.rejects(installQuintEvaluator(evaluator, release(404)), /HTTP 404/);
+      assert.equal(fs.existsSync(path.dirname(evaluator.file)), false, "a failed download leaves no evaluator directory");
+      await installQuintEvaluator(evaluator, release(200));
+      assert.match(asked[1], /^https:\/\/github\.com\/quint-co\/quint\/releases\/download\/evaluator\/v9\.9\.9\/quint_evaluator-[\w-]+\.tar\.gz$/, "doctor --install downloads the release itself, never through GitHub's rate-limited API");
+      assert.deepEqual([spawnSync(evaluator.file).stdout.toString(), fs.readdirSync(quintHome).sort()], ["evaluator\n", ["evaluator.tar.gz", "pack", "rust-evaluator-v9.9.9"]]);
+    }
+  });
+
+  test("doctor --install runs Chromium's install-deps where sudo can ask for a password, and otherwise names the command", () => {
+    const deps = ["/opt/node 26/bin/node", "/p/playwright/cli.js", "install-deps", "chromium"];
+    const unasked = () => { throw new Error("sudo is asked only of a Linux user who is not root"); };
+    const by = (linux: boolean, root: boolean, passwordless: boolean | (() => boolean), terminal: boolean) =>
+      depsInstaller({ linux, root, terminal, passwordlessSudo: typeof passwordless === "function" ? passwordless : () => passwordless }, deps);
+    assert.deepEqual(
+      [by(false, false, unasked, false), by(true, true, unasked, false), by(true, false, true, false), by(true, false, false, true), by(true, false, false, false)],
+      [{ by: "check" }, { by: "check" }, { by: "check" }, { by: "terminal" }, { by: "person", command: "sudo '/opt/node 26/bin/node' /p/playwright/cli.js install-deps chromium" }],
+    );
   });
 
   test("proof stage precompiles ProofLib into a cached .doo library and reuses it across proofs", async () => {
@@ -6606,6 +6708,15 @@ pure def left(a: int, b: int): int = a % b`);
     const rewarmed = await runCli(specCli, root, "check", "--timings");
     assert.equal(rewarmed.status, 0, rewarmed.stdout + rewarmed.stderr);
     assert.match(rewarmed.stdout, /\n  manifest\s+/);
+
+    for (const worktrees of [".claude/worktrees", ".muse/worktrees", ".worktrees"]) {
+      fs.mkdirSync(path.join(root, worktrees, "child/src"), { recursive: true });
+      fs.writeFileSync(path.join(root, worktrees, "child/src/edit.ts"), "export const edited = 1;\n");
+    }
+    await pause();
+    const afterWorktreeEdit = await runCli(specCli, root, "check", "--timings");
+    assert.equal(afterWorktreeEdit.status, 0, afterWorktreeEdit.stdout + afterWorktreeEdit.stderr);
+    assert.match(afterWorktreeEdit.stdout, /\n  manifest\s+/, "an edit inside a child worktree of an agent or of vibestack keeps the main checkout's fast path");
 
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
     fs.writeFileSync(path.join(root, "src/broken.ts"), 'export const bad: number = "nope";\n');
@@ -6838,6 +6949,12 @@ function eachCheck() {
     const pkgManifest = json(project, "package.json");
     const pins: Record<string, string> = { ...pkgManifest.dependencies, ...pkgManifest.peerDependencies, ...pkgManifest.devDependencies };
     const pinned = (...names: string[]) => Object.fromEntries(names.map((n) => [n, pins[n]]));
+    const workspaceBlock = (workspace: string, key: string): [string, string][] => [...new RegExp(`^${key}:\\n((?: {2}.+\\n)+)`, "m").exec(read(workspace))![1].matchAll(/^ {2}"?([^":]+)"?: (\S+)$/gm)].map(([, name, version]) => [name, version]);
+    const catalog = Object.fromEntries(workspaceBlock("pnpm-workspace.yaml", "catalog"));
+    const sharedCatalog = workspaceBlock("vibestack/template/pnpm-workspace.yaml", "catalog").filter(([name]) => name in pins);
+    const effectOverrides = workspaceBlock("vibestack/template/pnpm-workspace.yaml", "overrides").filter(([name]) => name.startsWith("@effect/"));
+    assert.ok(sharedCatalog.length > 0 && effectOverrides.length > 0);
+    assert.deepEqual([sharedCatalog, effectOverrides], [sharedCatalog.map(([name]) => [name, pins[name] === "catalog:" ? catalog[name] : pins[name]]), effectOverrides.map(([name]) => [name, pins.effect])], "the template's catalog pins what vibestack pins, and its overrides of Effect's own packages pin vibestack's Effect, which an upgrade aligns them to");
     const [runtime, tooling] = [["effect", "@effect/platform-node", "vibelang-runtime"], ["vibelang", "vibelang-vite", "vite", "vitest", "@effect/vitest", "@types/node", "@antithesishq/bombadil"]];
     // VibeLang's packages move together, and with one version of Effect: each is pinned exactly.
     for (const name of [...runtime, ...tooling].filter((n) => n !== "@types/node")) assert.match(pins[name], /^\d+\.\d+\.\d+$/, name);
@@ -6849,7 +6966,7 @@ function eachCheck() {
 
     const fresh = scratch({ "package.json": '{"name":"fresh"}' });
     assert.deepEqual([...new Set(init(fresh).filter((file) => !/^\.[^/]+\/skills(?:\/|$)/.test(file)))].sort(), [
-      "SPEC.md", ".agents/.vibestack-manifest.json", ".agents/claude-settings.json", ".agents/hooks.json", ".codex/hooks.json", ".cursor/hooks.json", ".claude/settings.json", "AGENTS.md (Vibestack instructions)", "CLAUDE.md",
+      "SPEC.md", ".agents/.vibestack-manifest.json", ".agents/claude-settings.json", ".agents/hooks.json", ".codex/hooks.json", ".cursor/hooks.json", ".gemini/settings.json", ".factory/hooks.json", ".claude/settings.json", "AGENTS.md (Vibestack instructions)", "CLAUDE.md",
       "tsconfig.json", "vitest.config.ts", "spec/index.md", ".gitignore", "package.json scripts: check, gen, accept, new, studio, dev, build, test, postinstall",
       `package.json VibeLang toolchain: ${[...runtime, ...tooling].join(", ")} (run pnpm install)`, "package.json packageManager: pnpm@10.24.0", "package.json engines.node: >=26", 'package.json "type": "module"',
     ].sort());
@@ -7619,7 +7736,8 @@ await win.close();
     init(fresh);
     const { permissions, hooks } = json(project, ".agents/claude-settings.json");
     assert.deepEqual(json(fresh, ".claude/settings.json"), { permissions: { ...permissions, deny: permissions.deny.filter((rule: string) => !/\/(?:vibestack|packages\/studio|template|examples)\//.test(rule)) }, hooks });
-    for (const file of [".agents/hooks.json", ".cursor/hooks.json"]) assert.equal(read(file, fresh), read(file), file);
+    const others = [".agents/hooks.json", ".cursor/hooks.json", ".gemini/settings.json", ".factory/hooks.json"];
+    for (const file of others) assert.equal(read(file, fresh), read(file), file);
     assert.deepEqual(json(fresh, ".codex/hooks.json"), { hooks: { SessionStart: [{ hooks: [mine] }, ...json(project, ".codex/hooks.json").hooks.SessionStart] } });
     assert.deepEqual(init(fresh), [], "a second init leaves every hook file as it is");
     const beside = { type: "command", command: "echo beside" };
@@ -7629,7 +7747,7 @@ await win.close();
     assert.deepEqual([init(fresh), json(fresh, ".codex/hooks.json")], [[], codex], "a command put in Vibestack's group stays, beside Vibestack's");
     const { unlinkWorktreeHook } = await import("./skill-links.ts");
     unlinkWorktreeHook(fresh, () => {});
-    assert.deepEqual([json(fresh, ".codex/hooks.json"), [".agents/hooks.json", ".cursor/hooks.json"].map((file) => fs.existsSync(path.join(fresh, file)))], [{ hooks: { SessionStart: [{ hooks: [mine] }, { hooks: [beside] }] } }, [false, false]], "uninstalling takes out Vibestack's command and nothing else");
+    assert.deepEqual([json(fresh, ".codex/hooks.json"), others.map((file) => fs.existsSync(path.join(fresh, file)))], [{ hooks: { SessionStart: [{ hooks: [mine] }, { hooks: [beside] }] } }, others.map(() => false)], "uninstalling takes out Vibestack's command and nothing else");
     const own = scratch({ ".claude/settings.json": "{}\n" });
     assert.ok(!init(own).includes(".claude/settings.json"));
     assert.equal(read(".claude/settings.json", own), "{}\n");
@@ -8196,12 +8314,70 @@ await win.close();
     assert.match(memberUpgrade.stderr, /^note: signOff now defaults to false: apps\/web records reviews in its spec lock\.json/m, "a workspace package that checks its own spec tree is told by name");
     fs.rmSync(path.join(catalogWs, "apps/web/spec"), { recursive: true });
     assert.match(localUpgrade.stdout, /apps\/web\/package\.json devDependencies\.vibestack -> file:/, localUpgrade.stdout);
-    const defaultUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run");
+    const releases = "https://github.com/lalalune/vibestack/releases";
+    const latestIs = (version: string) => `data:text/javascript,${encodeURIComponent(`globalThis.fetch = async (url, init) => ({ status: 200, url: String(url) === "${releases}/latest" && init.method === "HEAD" ? "${releases}/tag/v${version}" : "" });`)}`;
+    const upgradeLatest = (root: string, version: string, ...args: string[]) => exec(process.execPath, ["--import", latestIs(version), cli, "upgrade", ...args], root);
+    const defaultUpgrade = await upgradeLatest(catalogWs, "0.2.1", "--dry-run");
     assert.equal(defaultUpgrade.status, 0, defaultUpgrade.stdout + defaultUpgrade.stderr);
-    assert.match(defaultUpgrade.stdout, /https:\/\/github\.com\/lalalune\/vibestack\/releases\/latest\/download\/vibestack\.tgz/, defaultUpgrade.stdout);
+    assert.match(defaultUpgrade.stdout, /package\.json devDependencies\.vibestack -> https:\/\/github\.com\/lalalune\/vibestack\/releases\/download\/v0\.2\.1\/vibestack-0\.2\.1\.tgz/, "an upgrade to the latest release pins that release's own tarball, which pnpm installs, never the latest URL whose first download it keeps");
     const versionUpgrade = await runCli(cli, catalogWs, "upgrade", "0.2.0", "--dry-run");
     assert.equal(versionUpgrade.status, 0, versionUpgrade.stdout + versionUpgrade.stderr);
     assert.match(versionUpgrade.stdout, /https:\/\/github\.com\/lalalune\/vibestack\/releases\/download\/v0\.2\.0\/vibestack-0\.2\.0\.tgz/, versionUpgrade.stdout);
+
+    const v032Workspace = read("vibestack/fixtures/v0.3.2-pnpm-workspace.yaml");
+    const v032Package = (vibestack: string) => JSON.stringify({ name: "made-at-0.3.2", private: true, type: "module", devDependencies: { effect: "catalog:", vibelang: "catalog:", "vibelang-vite": "catalog:", vibestack } }, null, 2) + "\n";
+    const v032Repaired = v032Workspace.replace(/\noverrides:\n[\s\S]*$/, '\noverrides:\n  "@effect/platform-node-shared": 4.1.1\n  "@effect/platform-bun": 4.1.1\n  "@effect/sql-d1": 4.1.1\n  unenv: 2.0.0-rc.24\n\nonlyBuiltDependencies:\n  - esbuild\n  - workerd\n\nignoredBuiltDependencies:\n  - protobufjs\n');
+    const v032 = scratch({ "package.json": v032Package(`${releases}/latest/download/vibestack.tgz`), "pnpm-workspace.yaml": v032Workspace, "spec/index.md": "" });
+    fs.mkdirSync(path.join(v032, "node_modules"));
+    fs.symlinkSync(project, path.join(v032, "node_modules/vibestack"), "dir");
+    const v032Upgrade = await upgradeLatest(v032, "0.3.3", "--dry-run");
+    assert.equal(v032Upgrade.status, 0, v032Upgrade.stdout + v032Upgrade.stderr);
+    assert.match(v032Upgrade.stdout, /aligned pins: pnpm-workspace\.yaml allowBuilds -> onlyBuiltDependencies, ignoredBuiltDependencies, pnpm-workspace\.yaml overrides\.@effect\/platform-bun -> 4\.1\.1, pnpm-workspace\.yaml overrides\.@effect\/sql-d1 -> 4\.1\.1, pnpm-workspace\.yaml overrides\.unenv -> 2\.0\.0-rc\.24, package\.json devDependencies\.vibelang-runtime -> catalog:$/m, v032Upgrade.stdout);
+    const fakePnpm = scratch({});
+    fs.writeFileSync(path.join(fakePnpm, "pnpm"), `#!/bin/sh\necho "$*" >> '${path.join(fakePnpm, "calls")}'\n`, { mode: 0o755 });
+    const repaired = await exec(process.execPath, ["--import", latestIs("0.3.3"), cli, "upgrade"], v032, { ...process.env, PATH: [fakePnpm, path.dirname(process.execPath)].join(path.delimiter) });
+    const installs = (calls: string) => read("calls", calls).split("\n").filter((call) => call === "install").length;
+    assert.deepEqual([read("pnpm-workspace.yaml", v032), JSON.parse(read("package.json", v032)).devDependencies, installs(fakePnpm)], [
+      v032Repaired.replace("  vibestack: ^0.2.0\n", ""),
+      { effect: "catalog:", vibelang: "catalog:", "vibelang-vite": "catalog:", vibestack: `${releases}/download/v0.3.3/vibestack-0.3.3.tgz`, "vibelang-runtime": "catalog:" },
+      1,
+    ], `a project an upgrade left on the latest URL moves to the latest release's own tarball, gains the vibelang-runtime its generated code imports, the template's overrides it lacked, and build lists pnpm reads, all in one install: ${repaired.stdout}${repaired.stderr}`);
+
+    const olderUpgraded = scratch({ "package.json": v032Package(`${releases}/download/v0.3.3/vibestack-0.3.3.tgz`), "pnpm-workspace.yaml": v032Workspace, "spec/index.md": "", ".agents/.vibestack-manifest.json": JSON.stringify({ version: "0.3.1", files: {} }) });
+    const linkPnpm = scratch({ calls: "" });
+    fs.writeFileSync(path.join(linkPnpm, "pnpm"), `#!/bin/sh\necho "$*" >> '${path.join(linkPnpm, "calls")}'\n`, { mode: 0o755 });
+    const postinstallLink = (root = olderUpgraded) => exec(process.execPath, [cli, "link"], root, { ...process.env, PATH: [linkPnpm, path.dirname(process.execPath)].join(path.delimiter) });
+    const firstLink = await postinstallLink();
+    assert.deepEqual([firstLink.status, read("pnpm-workspace.yaml", olderUpgraded), JSON.parse(read("package.json", olderUpgraded)).devDependencies["vibelang-runtime"], installs(linkPnpm)], [0, v032Repaired, "catalog:", 1],
+      `the link an older release's upgrade runs, through pnpm's postinstall, once it has installed this one repairs the root and installs again: ${firstLink.stdout}${firstLink.stderr}`);
+    fs.writeFileSync(path.join(olderUpgraded, "pnpm-workspace.yaml"), v032Repaired.replace('"@effect/sql-d1": 4.1.1', '"@effect/sql-d1": 4.1.0'));
+    const secondLink = await postinstallLink();
+    assert.deepEqual([secondLink.status, read("pnpm-workspace.yaml", olderUpgraded).includes('"@effect/sql-d1": 4.1.0'), installs(linkPnpm)], [0, true, 1], `a repaired root's next link changes nothing, and a pin the root names stays: ${secondLink.stdout}${secondLink.stderr}`);
+    const managedAt = (version: string, workspace: string) => scratch({ "package.json": v032Package(`${releases}/download/v0.3.3/vibestack-0.3.3.tgz`), "pnpm-workspace.yaml": workspace, "spec/index.md": "", ".agents/.vibestack-manifest.json": JSON.stringify({ version, files: {} }) });
+    const withoutUnenv = v032Repaired.replace("  unenv: 2.0.0-rc.24\n", "");
+    for (const version of ["0.3.3", "99.0.0"]) {
+      const later = managedAt(version, withoutUnenv);
+      const before = [read("pnpm-workspace.yaml", later), read("package.json", later)];
+      const linked = await postinstallLink(later);
+      assert.deepEqual([linked.status, read("pnpm-workspace.yaml", later), read("package.json", later), installs(linkPnpm)], [0, ...before, 1], `a root ${version} made or upgraded keeps the override its owner removed, and its link installs nothing: ${linked.stdout}${linked.stderr}`);
+    }
+    const commented = managedAt("0.3.2", v032Workspace.replace("\noverrides:\n", "\noverrides: # pinned for alchemy\n"));
+    const commentedLink = await postinstallLink(commented);
+    assert.deepEqual([commentedLink.status, read("pnpm-workspace.yaml", commented), installs(linkPnpm)], [0, v032Repaired.replace("\noverrides:\n", "\noverrides: # pinned for alchemy\n"), 2], `overrides opened with a comment gain the template's in place: ${commentedLink.stdout}${commentedLink.stderr}`);
+    const flowWorkspace = v032Workspace.replace(/\noverrides:\n[^\n]*\n/, "\noverrides: {}\n");
+    const flow = managedAt("0.3.2", flowWorkspace);
+    const flowLink = await postinstallLink(flow);
+    assert.deepEqual([flowLink.status, read("pnpm-workspace.yaml", flow).match(/^overrides:.*$/gm), installs(linkPnpm)], [0, ["overrides: {}"], 3], `overrides written in flow style are left as they are: ${flowLink.stdout}${flowLink.stderr}`);
+    assert.match(flowLink.stderr, /overrides is not a block of indented lines, so it was left as it is; add @effect\/platform-bun: 4\.1\.1, @effect\/platform-node-shared: 4\.1\.1, @effect\/sql-d1: 4\.1\.1, unenv: 2\.0\.0-rc\.24 to it/, flowLink.stderr);
+    const moved = managedAt("0.3.3", withoutUnenv.replace('"@effect/platform-bun": 4.1.1', '"@effect/platform-bun": 4.1.0').replace("\nonlyBuiltDependencies:", "  unenv: 2.0.0-rc.30\n\nonlyBuiltDependencies:").replace('  "@effect/sql-d1": 4.1.1\n', ""));
+    const movedUpgrade = await upgradeLatest(moved, "0.3.3", "--dry-run");
+    assert.match(movedUpgrade.stdout, /^ {2}aligned pins: overrides\.@effect\/platform-bun -> 4\.1\.1$/m, `an upgrade of a root a later release made moves a stale Effect override to its Effect, adds nothing back, and leaves the overrides that do not follow Effect: ${movedUpgrade.stdout}${movedUpgrade.stderr}`);
+
+    const unreachable = (thrown: string) => exec(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(`globalThis.fetch = async () => { throw ${thrown}; };`)}`, cli, "upgrade", "--dry-run"], catalogWs);
+    const [offline, timedOut] = await Promise.all([unreachable('new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND github.com") })'), unreachable('new DOMException("The operation was aborted due to timeout", "TimeoutError")')]);
+    assert.deepEqual([offline.status, timedOut.status], [1, 1]);
+    assert.match(offline.stderr, /releases\/latest could not be reached \(fetch failed: getaddrinfo ENOTFOUND github\.com\); name the release: pnpm exec vibestack upgrade <version>/, offline.stderr);
+    assert.match(timedOut.stderr, /releases\/latest could not be reached \(The operation was aborted due to timeout\); name the release: pnpm exec vibestack upgrade <version>/, timedOut.stderr);
 
     const doctorRes = await runCli(cli, brownfield, "doctor");
     assert.equal(doctorRes.status, 0, doctorRes.stdout + doctorRes.stderr);

@@ -1164,14 +1164,14 @@ describe("run links", () => {
 
   it.skipIf(!hasXz)("installs the Node a project pins beside the box's, hands commands the depot's stores, and leaves an install command to install", async () => {
     const turbo = JSON.stringify({ remoteCache: { apiUrl: "https://cache.example" } });
-    const { home, request, advance } = boxFor("true", [], { "a.txt": "a\n", "package.json": "{}\n", "pnpm-lock.yaml": "v1\n", "tools/vibestack/turbo.json": turbo });
+    const { home, request, advance } = boxFor("true", [], { "a.txt": "a\n", ".gitignore": ".turbo/\n", "package.json": "{}\n", "pnpm-lock.yaml": "v1\n", "tools/vibestack/turbo.json": turbo });
     write(home, ".config/vibestack/turbo-cache.json", JSON.stringify({ apiUrl: "https://cache.example", writeToken: "write", boxToken: "box" }));
     const env = { PATH: `${fakeToolchain()}:${process.env.PATH}` };
     const log = path.join(home, "log");
     const says = (word: string) => `echo ${word} >> ${log}`;
     const needs: Requirements = { ...request.needs, node: FAKE_NODE, setup: [says("A")], provision: [says("P")], start: [says("S")] };
     const install = { ...request, needs, argv: ["pnpm", "install"] };
-    const shows = "node -v; echo $npm_config_store_dir; echo $TURBO_CACHE_DIR; echo $XDG_CACHE_HOME; echo $TURBO_API $TURBO_TOKEN";
+    const shows = "node -v; echo $npm_config_store_dir; echo ${TURBO_CACHE_DIR:-unset} $(readlink .turbo/cache); echo $XDG_CACHE_HOME; echo $TURBO_API $TURBO_TOKEN";
 
     expect((await finish(home, "node-1", install, env)).record).toMatchObject({ exitCode: 0 });
     expect([lines(log), lines(path.join(home, "pnpm-calls")), lines(path.join(home, "curl-calls"))]).toEqual([[], ["-v", "install"], ["none"]]);
@@ -1179,7 +1179,7 @@ describe("run links", () => {
     expect(lines(log)).toEqual(["A"]);
     const shown = await finish(home, "node-3", { ...request, needs, argv: ["sh", "-c", shows] }, env);
     const depot = path.join(home, ".vibestack-depot");
-    expect(shown.out.split("\n")).toEqual([`v${FAKE_NODE}`, path.join(depot, "pnpm-store"), path.join(depot, "turbo", "r"), path.join(depot, "cache"), "https://cache.example box", ""]);
+    expect(shown.out.split("\n")).toEqual([`v${FAKE_NODE}`, path.join(depot, "pnpm-store"), `unset ${path.join(depot, "turbo", "r")}`, path.join(depot, "cache"), "https://cache.example box", ""]);
     expect(lines(log)).toEqual(["A", "P", "S"]);
     const state = advance({ "pnpm-lock.yaml": "v2\n" });
     await finish(home, "node-4", { ...install, state }, env);

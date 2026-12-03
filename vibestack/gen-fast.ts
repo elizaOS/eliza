@@ -5,14 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { cacheDirectory, isExcludedSpecPath, loadConfig, type ResolvedVibestackConfig } from "./config.ts";
 import { findBin, findDafny, formatStamp, tryLock, writeWhole } from "./run.ts";
+import { IN_REPO_WORKTREES, TOOL_IGNORE_DIRS } from "./skill-links.ts";
 
 const ext = path.extname(import.meta.filename);
 const TOOL_DIRS = ["", "gen", "testing", "stories", "design"] as const;
-const SKIP_DIRS = new Set([
-  "node_modules", "dist", "build", "out", "coverage", "storybook-static",
-  "__traces__", "__screenshots__", ".git", ".spec-cache", ".turbo", ".cache",
-  ".vibe", ".studio", ".claude", ".cursor", ".agents", ".codex", ".DS_Store",
-  ".next", ".wrangler", ".alchemy", ".shared",
+const SKIP_DIRS = new Set<string>([
+  ...TOOL_IGNORE_DIRS.filter((dir) => dir !== "gen"),
+  ...Object.values(IN_REPO_WORKTREES).map((dir) => dir.split("/")[0]),
+  "node_modules", "build", "out", "coverage", "storybook-static",
+  "__traces__", "__screenshots__", ".git", ".cursor", ".agents", ".codex", ".DS_Store",
+  ".next", ".shared",
 ]);
 const CHECK_ENV_KEYS = [
   "NODE_PATH", "NODE_OPTIONS", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN",
