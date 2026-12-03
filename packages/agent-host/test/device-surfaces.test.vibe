@@ -130,7 +130,7 @@ module node {
       reviewed: [
         await ask("Tap that button", "camera", flash),
         await ask("Tap Delete event", "calendar", { role: "button", label: "Delete event", consequence: "destructive" }),
-        await ask("Delete this event", "calendar", { role: "button", label: "Delete event", consequence: "destructive" }),
+        await ask("Delete this event", "calendar", { role: "button", label: "Remove event", consequence: "destructive" }),
         await ask("Hit Search", "inbox", { role: "button", label: "Search" }),
       ],
       refusals: refusals.slice(),
