@@ -211,8 +211,8 @@ pure def replyScope(path: ReplyPath, conversation: str, fresh: str): CallScope =
   | DraftedReply => HeldScope({ session: fresh })
   | _ => HeldScope({ session: conversation })
 }
-pure def ownerShown(kind: ReferenceKind, written: str, restoring: str): OwnerShown =
-  if (written == "" or written != restoring) ShownAsWritten
+pure def ownerShown(kind: ReferenceKind, writerSession: str, restoring: str): OwnerShown =
+  if (writerSession == "" or writerSession != restoring) ShownAsWritten
   else if (kind == ContactReference) ShownValue
   else ShownRedacted
 pure def shownOnPath(path: ReplyPath, kind: ReferenceKind, conversation: str, fresh: str): OwnerShown = {
@@ -221,14 +221,14 @@ pure def shownOnPath(path: ReplyPath, kind: ReferenceKind, conversation: str, fr
 }
 pure val conversationValues = Set("", "room")
 pure val freshValues = Set("", "fresh")
-pure val writtenValues = Set("", "room", "fresh")
+pure val writerSessionValues = Set("", "room", "fresh")
 pure val restoringValues = Set("", "room", "fresh")
 pure def lawEveryReplyPathShowsAContactAsItsValue(path: ReplyPath, conversation: str, fresh: str): bool =
   (conversation != "" and fresh != "") implies shownOnPath(path, ContactReference, conversation, fresh) == ShownValue
 pure def lawNoReplyPathShowsACredential(path: ReplyPath, conversation: str, fresh: str): bool =
   shownOnPath(path, CredentialReference, conversation, fresh) != ShownValue
-pure def lawOnlyTheWritingSessionShowsAValue(kind: ReferenceKind, written: str, restoring: str): bool =
-  ownerShown(kind, written, restoring) == ShownValue implies (written != "" and written == restoring and kind == ContactReference)
+pure def lawOnlyTheWritingSessionShowsAValue(kind: ReferenceKind, writerSession: str, restoring: str): bool =
+  ownerShown(kind, writerSession, restoring) == ShownValue implies (writerSession != "" and writerSession == restoring and kind == ContactReference)
 pure def lawACallOutsideAScopeIsRestoredByNoSession(kind: ReferenceKind, fresh: str): bool =
   ownerShown(kind, writingSession(NoScope, fresh), restoringSession(NoScope)) == ShownAsWritten
 ```
