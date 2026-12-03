@@ -144,9 +144,11 @@ export const derivedField = (rule: string) => rule[7].toLowerCase() + rule.slice
 
 /**
  * An instance in gen/<name>.ts: an interface of exactly its value, named after it, so that a compiler's message names
- * the instance and does not print it, and the constant of that type.
+ * the instance and does not print it, and the constant of that type. A proof has nothing to say of an instance, which
+ * the kind's rules checked at gen, and LemmaScript cannot read a tuple of records: it knows the type by a name alone
+ * and leaves the constant out.
  */
 export function instanceTs(name: string, value: Json, doc: string): string[] {
   const fields = Object.entries(value).map(([k, x]) => `readonly ${JSON.stringify(k)}: ${literalType(x)}`).join("; ");
-  return [``, `${doc}export interface ${instanceType(name)} { ${fields} }`, `${doc}export const ${name}: ${instanceType(name)} = ${JSON.stringify(value)};`];
+  return [``, `${doc}//@ declare-type ${instanceType(name)} = string`, `export interface ${instanceType(name)} { ${fields} }`, `${doc}//@ skip`, `export const ${name}: ${instanceType(name)} = ${JSON.stringify(value)};`];
 }

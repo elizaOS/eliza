@@ -126,8 +126,11 @@ directories (`vibestack/units.ts`) and the companion counting in `vibestack/test
 (SPEC.md, "One spec tree"), and the sealing of a secret that is a record, a list or a set, or holds
 secrets: `sealing` and `sealedSig` in `vibestack/gen/secrecy.ts`, read by `vibestack/gen/print.ts` and
 `vibestack/gen/typescript.ts`, which reveal and conceal such a secret wherever generated code reads or
-makes one, element by element where a list crosses (SPEC.md, "Secrets"). These are not upstream yet; a
-sync from Vibestack keeps them.
+makes one, element by element where a list crosses (SPEC.md, "Secrets"), and a kind's instances kept
+out of LemmaScript, which cannot read a tuple of records such as an action's effects: `instanceTs` in
+`vibestack/gen/kinds.ts` names each instance's type to it as a string (`//@ declare-type`) and leaves
+its constant out (`//@ skip`), as `vibestack/kinds.ts` leaves out the list of every instance. These
+are not upstream yet; a sync from Vibestack keeps them.
 
 | File | Role |
 |---|---|
