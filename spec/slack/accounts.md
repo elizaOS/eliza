@@ -106,7 +106,7 @@ connection is still current.
 
 ```quint
 pure def slackConnectionOf(stored: int, credential: int): int = if (stored > 0) stored else credential
-pure def slackConnectionCurrent(expected: int, current: int): bool = expected == current
+pure def slackConnectionCurrent(expected: int, presentConnection: int): bool = expected == presentConnection
 pure def canRotated(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def rotated(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, credentialOf: s.credentialOf.put(team, s.credentials + 1), credentials: s.credentials + 1 }
 pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => s.credentialOf.keys().contains(team) and s.credentialOf.get(team) >= 2)
