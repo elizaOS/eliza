@@ -256,9 +256,8 @@ effect function perform(
       const workflow = try resolve(service, params, op, reading)
       return {
         success: true, text: `${workflow.name} is ${workflow.active ? "on" : "off"} and has ${workflow.steps.length} steps: ${workflow.steps.map((step) => step.label).join(", ")}.`,
-        data: { workflow },
+        data: { workflow }, promptDataMode: "replace-data",
         promptData: { workflow: { ...compactWorkflowItem(workflow), stepLabels: workflow.steps.map((step) => step.label) } },
-        promptDataMode: "replace-data",
       }
     }
     case "executions": {
@@ -343,10 +342,8 @@ effect function perform(
       const clash = ((try service.list(false)) as WorkflowView[]).find((workflow) => workflow.id !== current.id && normalizeWorkflowName(workflow.name) === normalizeWorkflowName(name))
       if (clash !== undefined) return notApplied("WORKFLOW_NAME_TAKEN", `Another workflow is already named “${clash.name}”. Nothing was changed. Ask the owner for another name.`, `You already have a workflow called “${clash.name}”, so I left ${current.name} as it is. What else should I call it?`)
       const row = (try service.definitionOf(current.id)).row
-      if (row.origin === "digest") {
-        const settings = `${current.name} is a digest. Rename it in the digest settings.`
-        return notApplied("WORKFLOW_RENAME_IN_SETTINGS", settings, settings)
-      }
+      const inSettings = `${current.name} is a digest. Rename it in the digest settings.`
+      if (row.origin === "digest") return notApplied("WORKFLOW_RENAME_IN_SETTINGS", inSettings, inSettings)
       const changedVersion = row.origin === "generated"
         ? String((try writing(service.metadata(current.id, { mutationId: try workflowUuid(), expectedVersionId: current.versionId, name, description: row.description }))).receipt.versionId)
         : String((try writing(service.save({ spec: { ...row.spec, name }, catalogRevision: service.catalog().catalogRevision, compilerRevision: service.catalog().compilerRevision, mutationId: try workflowUuid(), expectedVersionId: current.versionId }, current.id))).receipt.versionId)
