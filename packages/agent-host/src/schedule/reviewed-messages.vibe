@@ -8,7 +8,7 @@ import {
 } from "../../gen/agent__schedule__triggers.effect.vibe"
 import { getTrigger } from "./store.vibe"
 import type { ReviewedPhoneMessages, ScheduledMessagesReader } from "./scheduled-messages-reader.vibe"
-export type { ReviewedPhoneMessages, ReviewedPhoneText, ScheduledMessagesReader, ScheduledMessagesWindow } from "./scheduled-messages-reader.vibe"
+export type { ReviewedPhoneMessages, ScheduledMessagesReader, ScheduledMessagesWindow } from "./scheduled-messages-reader.vibe"
 
 module node {
   import { createHash } from "node:crypto"
