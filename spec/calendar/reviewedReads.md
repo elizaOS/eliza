@@ -196,10 +196,15 @@ words name a day, never which; a start comes with its end after it and its zone.
 form opens with no repeat, guests or all-day time, which the owner sets
 there before saving. A description or location is kept only when its
 words are among the owner's, and is otherwise left empty. A start or end
-the model wrote with its offset ("2026-11-27T12:00:00-08:00") is that same
-instant, written in UTC before the operation is checked, for a new event
-and for an availability window alike; a time with no offset names no
-instant and is checked as sent.
+in a new-event form is read from the owner's request as a civil date and
+wall-clock time (`YYYY-MM-DDTHH:mm`) with the phone's IANA time zone.
+Calendar converts it to the unique instant in that zone before checking the
+operation. A nonexistent or ambiguous local time does not open a form.
+If the proposed clock contradicts the owner's wording, the model can try
+the explicit local clock again without dispatching the contradicted draft.
+A start or end already written with its offset is still that same instant,
+normalized to UTC before the operation is checked. Availability windows and
+direct calendar writes still use instants.
 
 ```quint
 pure def newEventStated(phoneZoneKnown: bool, onPhoneZone: bool, startUncontradicted: bool, startAhead: bool, titleInOwnerWords: bool): bool =

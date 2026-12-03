@@ -284,6 +284,28 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
     try create("put lunch with Ana on my phone calendar Friday at noon", { ...ana, start: "2026-11-27T11:00:00Z" }), try create("put lunch with Ana on my phone calendar Friday at noon", { ...ana, start: "2026-11-27T12:00:00" })],
     [{ type: "calendar_create_local", fields: { ...proposedFields, ...ana } }, { type: "calendar_create_local", fields: { ...proposedFields, ...ana } }, "DEVICE_OPERATION_INVALID"])
 
+  const timeZone = "America/New_York"
+  const afterFive = {
+    ...turn('Create a new event for 5pm "test event" today', { ...onHome, timeZone }),
+    startedAt: Date.parse("2026-12-02T23:06:00.000Z"),
+  }
+  const draft = { type: "calendar_create_local", fields: { title: "test event", timeZone, start: "2026-12-02T17:00", end: "2026-12-02T18:00" } }
+  const gap = { ...draft, fields: { ...draft.fields, start: "2026-03-08T02:30", end: "2026-03-08T03:30" } }
+  const fold = { ...draft, fields: { ...draft.fields, start: "2026-11-01T01:30", end: "2026-11-01T02:30" } }
+  const normalizedDraft = try grounded(draft, afterFive)
+  assert.deepStrictEqual([
+    normalizedDraft, try grounded(draft, { ...afterFive, timeZone: undefined }),
+    try grounded({ ...draft, fields: { ...draft.fields, timeZone: "Europe/Berlin" } }, afterFive),
+    try grounded(gap, { ...afterFive, ownerText: 'Create "test event" at 2:30am on March 8, 2026' }),
+    try grounded(fold, { ...afterFive, ownerText: 'Create "test event" at 1:30am on November 1, 2026' }),
+  ], [
+    { ...draft, fields: { ...draft.fields, start: "2026-12-02T22:00:00.000Z", end: "2026-12-02T23:00:00.000Z" } },
+    "CALENDAR_ZONE_UNAVAILABLE", "CALENDAR_OTHER_ZONE_NAMED", "DEVICE_OPERATION_INVALID", "DEVICE_OPERATION_INVALID",
+  ])
+  assert.notStrictEqual(afterFive.admit(normalizedDraft), undefined)
+  const wrongClock = readOperation({ ...draft, fields: { ...draft.fields, start: "2026-12-03T00:00:00.000Z", end: "2026-12-03T01:00:00.000Z" } })!
+  assert.include(try family.ground(wrongClock, afterFive), { kind: "Coached", code: "CALENDAR_CLOCK_UNSAID" })
+
   const window = { type: "calendar_availability", start: "2026-11-23T14:00:00.000Z", end: "2026-11-23T15:00:00.000Z", timeZone: "Europe/Berlin" }
   const morning = { ...window, start: "2026-11-22T23:00:00.000Z", end: "2026-11-23T11:00:00.000Z" }
   const free = (words: string, proposed: typeof window = window, observation: DeviceTurn["observation"] = onHome) => grounded(proposed, turn(words, observation))
