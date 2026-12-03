@@ -114,15 +114,20 @@ module node {
     const prompts = runtime.getService<PromptTriggersApi>(promptTriggersServiceType)
     if (prompts === null) throw new Error("The prompt triggers module is unavailable")
     const due = new Date(Math.ceil(Date.now() / 60_000) * 60_000)
+    const cronExpression = `${due.getUTCMinutes()} ${due.getUTCHours()} * * *`
     const created = await prompts.create({
       displayName: "Nightly recap", instructions: "Summarize Slack, Telegram and email for the day.", timezone: "UTC",
-      timing: { kind: "cron", expression: `${due.getUTCMinutes()} ${due.getUTCHours()} * * *` },
+      timing: { kind: "cron", expression: cronExpression },
       deliveryConversationId: conversationId, program: "communications-recap-v1",
     })
     if (created.kind !== "saved") throw new Error("The recap was not saved")
     const { id, revision } = created.trigger
     const enabled = await prompts.setEnabled(id, true, { tag: "AtRevision", revision })
     if (enabled.kind !== "saved" || !enabled.trigger.enabled) throw new Error("The recap was not enabled")
+    const changedReads = await ask<Replies["any"]>(bench, "PUT", `/api/triggers/${id}`, {
+      kind: "prompt", displayName: "Nightly recap", instructions: "Summarize Slack only", timezone: "UTC",
+      triggerType: "cron", cronExpression, expectedRevision: enabled.trigger.revision,
+    })
     const before = inferences(bench.cloud)
     vi.setSystemTime(due.getTime() + 1_000)
     const run = await settle("the scheduled recap", () => runsOf(bench, id), ({ body }) => body.runs.length > 0)
@@ -130,7 +135,7 @@ module node {
     const ordinaryReply = history.body.messages.find(({ text }) => text.startsWith("Good evening."))
     const recapReply = history.body.messages.find(({ text }) => text.startsWith("I couldn't read the sources"))
     return {
-      forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status,
+      forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status, changedReads: changedReads.status,
       runs: shape(run.body.runs), storedProgram: (await prompts.list()).find((trigger) => trigger.id === id)?.program,
       recapInferences: inferences(bench.cloud) - before,
       ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text,
@@ -396,7 +401,7 @@ it.effect('A scheduled communications recap accounts for each read when the mode
   const bench = try agent(state, cloud, "agent.sock")
   const observed = try host("communications recap journey", () => communicationsRecapJourney(bench))
   try Effect.try(() => assert.deepStrictEqual(observed, {
-    forgedTrigger: 400, forgedTurn: 400, ordinary: 200,
+    forgedTrigger: 400, forgedTurn: 400, ordinary: 200, changedReads: 400,
     runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
     recapInferences: 0, ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
   }))

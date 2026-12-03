@@ -246,7 +246,6 @@ effect function perform(
   const request = typeof message.content.text === "string" ? message.content.text : ""
   const zone = ownerZone(runtime, message)
   const reading = { timeZone: zone }
-  const nextCron = service.host.nextCron
   switch (op) {
     case "list":
     case "search": return try listWorkflows(runtime, service, op, params, zone, nowMs)
@@ -296,7 +295,7 @@ effect function perform(
         if (made.kind === "unconfirmed") throw new WorkflowWriteFailed({ refused: new WorkflowRefused({ status: 502, message: "The scheduled prompt's save could not be confirmed." }), beforeWrite: false })
         if (made.kind === "refused") return notApplied(made.code, made.text, made.text, { retryable: made.code === "AUTOMATION_SCHEDULE_INVALID" })
         const { row } = made
-        const next = row.on ? nextOccurrence(row.schedule, nowMs, nextCron) : undefined
+        const next = row.on ? nextOccurrence(row.schedule, nowMs, service.host.nextCron) : undefined
         const standing = row.on
           ? `It is on.${next === undefined ? "" : ` Its next scheduled time is ${instantWords(next, zone)}.`}`
           : `It was saved and is off${made.offBecause === undefined ? "" : ` because ${made.offBecause}`}. Turn it on in Workflows.`
@@ -495,8 +494,15 @@ export const workflowsContext: ContextDefinition = {
 }
 
 function explicitRecapRequest(request: string): boolean {
-  return /\b(?:recap|digest|summari[sz](?:e|ing)|summary)\b/i.test(request)
-    && /\bSlack\b/i.test(request) && /\bTelegram\b/i.test(request) && /\b(?:e-?mail|Gmail)\b/i.test(request)
+  const statement = request.trim().replace(/\b([ap])\.m\.?/gi, "$1m").replace(/[.!?]+$/, "")
+  if (statement.length > 512 || /[.!?;\n]|n['’]t\b|\b(?:no|not|never|without|except|excepting|excluding|exclude|only|skip|omit|avoid|ignore|leave|instead|rather|forbid|forbidden|prohibit|unless|whether|if|or)\b/i.test(statement)) return false
+  const list = /\b(?:recap|digest|summari[sz](?:e|ing)|summary)\b.*?\b(?:in|of|from|across)\s+(?=(?:(?:my|the|our)\s+)?(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)\b)(.+)$/i.exec(statement)?.[1]
+  if (list === undefined || /\b(?:slack|telegram|gmail|e-?mail)\b/i.test(statement.slice(0, statement.length - list.length))) return false
+  const sources = list.replace(/\s+(?:today|for (?:today|the day)|(?:every|each) (?:day|night))(?:\s+at \d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$/i, "")
+    .split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s+&\s+/i)
+    .map((source) => source.trim().toLowerCase().replace(/^(?:my|the|our)\s+/, ""))
+  return sources.every((source) => /^(?:slack|telegram|gmail|e-?mail|messages|(?:phone|text)\s+messages|sms)$/.test(source))
+    && sources.includes("slack") && sources.includes("telegram") && sources.some((source) => /^(?:gmail|e-?mail)$/.test(source))
 }
 
 export const workflowAction: Action = {
@@ -519,13 +525,13 @@ export const workflowAction: Action = {
   parameters: [
     { name: "action", required: true, description: "", descriptionCompressed: "Operation", schema: { type: "string", enum: [...WORKFLOW_OPS] } },
     { name: "cron", required: false, description: "create a scheduled prompt: five-field cron on the owner's clock (minute hour day-of-month month day-of-week), e.g. '0 22 * * *' for every day at 10pm.", descriptionCompressed: "Scheduled prompt cron", schema: { type: "string" } },
-    { name: "program", required: false, description: "Set communications-recap-v1 with create and cron when the owner explicitly requests a scheduled summary of Slack, Telegram, and email.", descriptionCompressed: "Explicit communications recap", schema: { type: "string", enum: ["communications-recap-v1"] } },
     { name: "date", required: false, description: "list/search: the day (YYYY-MM-DD, owner's clock) whose scheduled times to report; default today.", descriptionCompressed: "Day to report", schema: { type: "string" } },
     { name: "executionId", required: false, description: "Run ID (cancel_run).", descriptionCompressed: "Run ID to cancel", schema: { type: "string" } },
     { name: "input", required: false, description: "run: input values keyed by the workflow's own input names.", descriptionCompressed: "Run input JSON", schema: { type: "object", additionalProperties: true } },
     { name: "instruction", required: false, description: "What one run does (create/modify); for a scheduled prompt, what the agent does at each run, in full.", descriptionCompressed: "What one run does", schema: { type: "string" } },
     { name: "limit", required: false, description: "Max items: list/search (<=50), executions, revisions.", descriptionCompressed: "Max items", schema: { type: "number" } },
     { name: "name", required: false, description: "New name (create/rename); a short title for a scheduled prompt.", descriptionCompressed: "New or created name", schema: { type: "string" } },
+    { name: "program", required: false, description: "Set communications-recap-v1 with create and cron when the owner explicitly requests a scheduled summary of Slack, Telegram, and email.", descriptionCompressed: "Explicit communications recap", schema: { type: "string", enum: ["communications-recap-v1"] } },
     { name: "query", required: false, description: "Search words (name/desc).", descriptionCompressed: "Search terms", schema: { type: "string" } },
     { name: "sourceId", required: false, description: "Reviewed phone source ID (dossier, when choosing).", descriptionCompressed: "Dossier source ID", schema: { type: "string" } },
     { name: "versionId", required: false, description: "Version ID (required: restore; optional current-version guard: deactivate).", descriptionCompressed: "Revision/expected version", schema: { type: "string" } },
