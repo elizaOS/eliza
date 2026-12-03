@@ -198,7 +198,15 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   Navigation engineNavigation;
   EngineDocument engineDocument;
   HistoryMove historyMove;
+  FailedPage failedPage;
   BrowserReadingWorld readingWorld; BrowserBlobCapture capture; ActiveFind find; /** Latest main-frame request or redirect target (any thread). */ volatile String pendingMain; /** Origin of a submitted HTTP sign-in whose result is pending; Save waits for it. */ String authSaveOrigin; int authAttempts; boolean passkeys; String id, profile, opener, url = "", error = "", finishedUrl = "", lastCommittedUrl = ""; WebView web; OccludingSurfaceLayout frame; TextView message; /** Engine-attested login fields (null when the WebView cannot attest field origins). */ BrowserLoginFields fields; boolean priv, handedOff, loading, dead, committed, documentStarted, autofillEnabled; int httpStatus, autofillVirtualId=View.NO_ID; long navigation, loadStartNavigation; Runnable timeout;
+ }
+
+ private record FailedPage(String session, String tab, String navigation, String url) {
+  boolean matches(PluginCall call) {
+   return session.equals(call.getString("session")) && tab.equals(call.getString("id"))
+       && navigation.equals(call.getString("navigation")) && url.equals(call.getString("url"));
+  }
  }
 
  private static final class EngineDocument {
@@ -336,11 +344,16 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   if(!startedCallback)t.authAttempts=0;
   if(t.readingWorld!=null&&!startedCallback&&!keepReading)t.readingWorld.invalidate();
   t.navigation++;
+  t.failedPage=null;
   if(!startedCallback||!t.loading)t.loadStartNavigation=t.navigation;
   if(fileTab==t)cancelFile();
   clearTimeout(t); t.loading=true; t.committed=false; t.documentStarted=startedCallback; t.error=""; t.httpStatus=0; t.finishedUrl="";
   t.web.setVisibility(View.INVISIBLE); t.message.setText("Loading website…"); t.message.setVisibility(View.VISIBLE);
-  t.timeout=()->{if(t.loading&&!t.dead)fail(t,"This page is taking too long. Check your connection, then reload from the menu.");};
+  long navigation=t.navigation;
+  t.timeout=()->{
+   if(liveDocumentTab(t)&&t.loading&&t.navigation==navigation)
+    fail(t,"This page is taking too long. Check your connection, then reload from the menu.",t.documentStarted?t.url:null);
+  };
   navigationHandler.postDelayed(t.timeout,30000);
  }
  private void dispose(Tab t) {
@@ -391,8 +404,37 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  private boolean safe(String value) {
   try { Uri u = Uri.parse(value); return ("https".equalsIgnoreCase(u.getScheme()) || "http".equalsIgnoreCase(u.getScheme())) && u.getHost() != null && u.getUserInfo() == null && !value.contains("\n") && !value.contains("\r"); } catch (Exception e) { return false; }
  }
- private void fail(Tab t, String message) { finishAuthSave(t,null); disableAutofill(t); clearTimeout(t); t.error = message; t.loading = false; t.committed = false; t.web.stopLoading(); t.web.setVisibility(View.INVISIBLE); t.message.setText(message); t.message.setVisibility(View.VISIBLE); emit(t); }
- private JSObject state(Tab t) { JSObject s = new JSObject(); s.put("session", session); s.put("id", t.id); s.put("sequence", ++sequence); s.put("navigation", String.valueOf(t.navigation)); s.put("url", t.url); s.put("title", t.dead ? "" : t.web.getTitle()); s.put("loading", t.loading); s.put("committed", t.committed); s.put("httpStatus", t.httpStatus); s.put("progress", t.dead ? 0 : t.web.getProgress()); s.put("canBack", !t.dead && t.web.canGoBack()); s.put("canForward", !t.dead && t.web.canGoForward()); s.put("error", t.error); s.put("private", t.priv); return s; }
+ private void fail(Tab t, String message) { fail(t,message,null); }
+ // spec/browser/screen/share.md, "Only an unreachable HTTPS address makes a failed page leave, and only from a normal tab"
+ private void fail(Tab t, String message, String failedUrl) {
+  t.failedPage=!t.priv&&session!=null&&Objects.equals(t.url,failedUrl)&&canHandoff(failedUrl)
+      ? new FailedPage(session,t.id,String.valueOf(t.navigation),failedUrl) : null;
+  finishAuthSave(t,null); disableAutofill(t); clearTimeout(t); t.error = message; t.loading = false; t.committed = false;
+  t.web.stopLoading(); t.web.setVisibility(View.INVISIBLE); t.message.setText(message); t.message.setVisibility(View.VISIBLE); emit(t);
+ }
+ private boolean canHandoff(String url) {
+  Bridge bridge=getBridge();
+  return url!=null&&bridge!=null&&bridge.getWebView()!=null&&BrowserExternalPage.allowed(url,bridge.getWebView().getUrl());
+ }
+ private static boolean unreachable(int code) {
+  return code==WebViewClient.ERROR_HOST_LOOKUP||code==WebViewClient.ERROR_CONNECT
+      ||code==WebViewClient.ERROR_IO||code==WebViewClient.ERROR_TIMEOUT;
+ }
+ private static boolean reportsNavigationErrors() {
+  return WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)
+      &&WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)
+      &&WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_GET_WEB_RESOURCE_ERROR);
+ }
+ private void networkFailure(Tab tab,int code,String url) {
+  if(config().debugLogging)android.util.Log.w(config().logTag,"Main-frame network failure code="+code);
+  if(code==WebViewClient.ERROR_FAILED_SSL_HANDSHAKE){fail(tab,"Secure connection failed. The certificate was not accepted.");return;}
+  fail(tab,"Page could not load. Check the address and connection, then reload.",unreachable(code)?url:null);
+ }
+ private JSObject state(Tab t) {
+  JSObject s = new JSObject(); s.put("session", session); s.put("id", t.id); s.put("sequence", ++sequence); s.put("navigation", String.valueOf(t.navigation)); s.put("url", t.url); s.put("title", t.dead ? "" : t.web.getTitle()); s.put("loading", t.loading); s.put("committed", t.committed); s.put("httpStatus", t.httpStatus); s.put("progress", t.dead ? 0 : t.web.getProgress()); s.put("canBack", !t.dead && t.web.canGoBack()); s.put("canForward", !t.dead && t.web.canGoForward()); s.put("error", t.error); s.put("private", t.priv);
+  if(!t.dead&&t.failedPage!=null)s.put("elsewhereUrl",t.failedPage.url());
+  return s;
+ }
  private void emit(Tab t) { if (tabs.get(t.id) == t) notifyListeners("stateChanged", state(t)); }
 
  private boolean liveDocumentTab(Tab t) { return !destroyed && !t.dead && tabs.get(t.id) == t; }
@@ -417,6 +459,14 @@ public abstract class BrowserTabHostPlugin extends Plugin {
 
  // spec/browser/screen/address.md, "A page that replaces its own address at its own origin, without loading another document, is still the same load"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"
  private void completedNavigation(Tab t,Navigation navigation) {
+  if(liveDocumentTab(t)&&t.loading&&navigation.equals(t.engineNavigation)&&reportsNavigationErrors()){
+   androidx.webkit.WebResourceErrorCompat error=navigation.getWebResourceError();
+   if(error!=null&&unreachable(error.getErrorCode())){
+    t.url=navigation.getUrl();
+    networkFailure(t,error.getErrorCode(),t.url);
+    return;
+   }
+  }
   if (!liveDocumentTab(t) || !navigation.didCommit() || navigation.didCommitErrorPage() || !t.error.isEmpty()) return;
   Page page=navigation.getPage();
   String url=navigation.getUrl();
@@ -539,7 +589,14 @@ public abstract class BrowserTabHostPlugin extends Plugin {
     @Override public void onPageFinished(WebView v, String url) { if (!t.error.isEmpty() || !safe(url) || !url.equals(t.url)) return; t.finishedUrl=url; if(t.committed) { clearTimeout(t); t.loading=false; syncAutofill(t); emit(t); } }
     @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler handler, String host, String realm) { httpAuth(t,handler,host,realm); }
     @Override public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError error) { handler.cancel(); fail(t,"Secure connection failed. The certificate was not accepted."); }
-    @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) { if (config().debugLogging) android.util.Log.w(config().logTag, "Main-frame network failure code=" + e.getErrorCode()); fail(t,"Page could not load. Check the address and connection, then reload."); } }
+    @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+     String failedUrl=r.getUrl().toString();
+     if(!r.isForMainFrame()||!liveDocumentTab(t)||!t.loading
+      ||!(Objects.equals(t.url,failedUrl)||Objects.equals(t.pendingMain,failedUrl)))return;
+     int code=e.getErrorCode();
+     if(unreachable(code)&&reportsNavigationErrors())return;
+     networkFailure(t,code,failedUrl);
+    }
     @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse response) {
      // An HTTP response is still a document: preserve the site's explanation,
      // retry links and traffic challenges. Transport/TLS failures remain fatal.
@@ -1187,7 +1244,31 @@ public abstract class BrowserTabHostPlugin extends Plugin {
    ||!Objects.equals(presentedId,t.id)||!t.web.isShown()||!t.committed||t.loading||!t.error.isEmpty()
    ||!Objects.equals(call.getString("navigation"),String.valueOf(t.navigation))||!Objects.equals(call.getString("url"),t.url)||!Objects.equals(t.web.getUrl(),t.url)
    ||!BrowserExternalPage.allowed(t.url,getBridge().getWebView().getUrl())||(t.priv&&!Boolean.TRUE.equals(call.getBoolean("privateConfirmed")))){call.reject("The visible HTTPS page changed. Review it again before leaving "+config().hostName+".");return;}
-  Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse(t.url)).addCategory(Intent.CATEGORY_BROWSABLE);
+  launchExternalBrowser(call,t.url,"No other installed browser can open this page. Use a password or another sign-in method.");
+ }); }
+
+ // spec/browser/screen/share.md, "The next load of the page ends the offer for a failed page"
+ @PluginMethod public void openFailedPage(PluginCall call) {
+  android.app.Activity activity=getActivity();
+  if(activity==null){call.reject("The page changed. Try again from the page.");return;}
+  activity.runOnUiThread(()->{
+   if(closed(call))return;
+   Tab t=tabs.get(presentedId);
+   FailedPage failure=t==null?null:t.failedPage;
+   android.app.KeyguardManager lock=activity.getSystemService(android.app.KeyguardManager.class);
+   if(failure==null||!failure.matches(call)||!Objects.equals(session,failure.session())||t.dead||t.priv
+    ||t.loading||t.committed||t.error.isEmpty()||!failure.navigation().equals(String.valueOf(t.navigation))
+    ||!failure.url().equals(t.url)||!t.message.isShown()||!canHandoff(failure.url())
+    ||paused||shareOutstanding||pickerOutstanding||siteDialog!=null||fullscreen!=null
+    ||activity.isFinishing()||activity.isDestroyed()||!activity.hasWindowFocus()||lock==null||lock.isDeviceLocked()){
+    call.reject("The page changed. Try again from the page.");return;
+   }
+   launchExternalBrowser(call,failure.url(),"No other installed browser can open this page.");
+  });
+ }
+
+ private void launchExternalBrowser(PluginCall call,String url,String noBrowser) {
+  Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
   java.util.ArrayList<Intent> candidates=new java.util.ArrayList<>();java.util.HashSet<String> seen=new java.util.HashSet<>();
   for(android.content.pm.ResolveInfo info:externalBrowserResolver.apply(BrowserExternalHandoff.browserProbe())){
    android.content.pm.ActivityInfo activity=info.activityInfo;
@@ -1196,12 +1277,12 @@ public abstract class BrowserTabHostPlugin extends Plugin {
     if(seen.add(component.flattenToString()))candidates.add(new Intent(view).setComponent(component));
    }
   }
-  if(candidates.isEmpty()){call.reject("No other installed browser can open this page. Use a password or another sign-in method.");return;}
+  if(candidates.isEmpty()){call.reject(noBrowser);return;}
   Intent chooser=Intent.createChooser(candidates.remove(0),"Open in another browser");
   chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS,candidates.toArray(new Intent[0]));
   for(Tab tab:tabs.values())disableAutofill(tab);
   try{getActivity().startActivity(chooser);call.resolve();}catch(RuntimeException unavailable){call.reject("The other browser could not be opened. Your page remains in "+config().hostName+".");}
- }); }
+ }
  @PluginMethod public void downloads(PluginCall call) { getActivity().runOnUiThread(()->{if(closed(call))return;String requested=call.getString("session");if(requested==null||(session!=null&&!Objects.equals(session,requested))){call.reject("Expired browser session");return;}session=requested;for(Tab tab:tabs.values())disableAutofill(tab);downloads.show();call.resolve();}); }
  /** Whether website password fill can work in this browser (no secrets, no tab state). */
  @PluginMethod public void loginFillStatus(PluginCall call) { JSObject result=new JSObject(); boolean available=BrowserLoginFields.supported(); result.put("available",available); if(!available)result.put("reason",BrowserFieldOrigin.UNSUPPORTED); call.resolve(result); }
