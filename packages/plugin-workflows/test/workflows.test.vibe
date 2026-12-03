@@ -1173,6 +1173,25 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual([reflected.status, drafts], ["failed", 1]))
 })
 
+it.live('Refuse a generate prompt over 16000 characters instead of cutting it', effect () => {
+  const rig = try harness({ draft: () => "Your summary" })
+  const sourceFor = (length: number) => `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  return await ctx.generate("draft", { prompt: "x".repeat(${length}) })
+}
+`
+  for (const length of [16001, 16000]) {
+    const created = try rig.request("/api/workflow/workflows", { name: `Prompt${length}`, description: "Drafts a summary", source: sourceFor(length), mutationId: length === 16001 ? "55555555-5555-4555-8555-555555555555" : "66666666-6666-4666-8666-666666666666" })
+    const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+    try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+    const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+    const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+    const done = try settled(rig.client, run)
+    try check(() => assert.equal(done.status, length === 16001 ? "failed" : "finished", done.error))
+    if (length === 16001) try check(() => assert.isTrue((done.error ?? "").includes("at most 16000 characters")))
+  }
+})
+
 it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
   const rig = try harness()
   const request = (path: string, body: object) => promise(() => call(rig.routes, path, body))
