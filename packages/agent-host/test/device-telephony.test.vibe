@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
 import { groundTelephonyTarget, telephonyTargetRefusalReply } from "../src/device-actions/proposal/telephony/grounding.vibe"
+import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
 import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 
@@ -665,6 +666,23 @@ it.effect(`A text keeps the recipient's name when the words to send are inside i
     requests.map(([query, body, request]): readonly [string, unknown] => [request, groundTelephonyTarget(named(query, body), request, [], false)]),
     requests.map(([query, body, request]): readonly [string, unknown] => [request, { kind: "grounded", operation: named(query, body) }]),
   ))
+})
+
+it(`A denial or a report of an emergency is never itself an emergency request, while a plain need and a written emergency number stay ones (${telephony}, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad")`, () => {
+  const requests: ReadonlyArray<readonly [string, boolean]> = [
+    ["call an ambulance", true], ["I need an ambulance", true], ["please get the police now", true], ["call for help", true],
+    ["I need help, call emergency services now", true], ["call 911", true],
+    ["don't wait, I need an ambulance", true], ["don't forget I need an ambulance at 4", true], ["no, I need an ambulance now", true],
+    ["I don't think I need an ambulance", false], ["don't think I need an ambulance, just reschedule my 3pm", false],
+    ["he didn't need an ambulance", false], ["you won't need an ambulance", false], ["I don't really need an ambulance", false],
+    ["she doesn't believe we need the police", false], ["no need for an ambulance", false],
+    ["they called the police yesterday", false], ["don't call the police", false], ["do not call 911", false],
+    ["please don't call an ambulance", false],
+  ]
+  assert.deepStrictEqual(
+    requests.map(([text]) => [text, emergencyServicesRequest(text)]),
+    requests.map(([text, emergency]) => [text, emergency]),
+  )
 })
 
 it(`The text tool tells the model that a draft the owner asks to see here is its own reply, never a proposal (${telephony}, "A draft is the model's to ask for, to the recipient it proposed or to the sender the agent just read")`, () => {
