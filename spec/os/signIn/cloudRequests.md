@@ -10,8 +10,10 @@ classes and the headers each admits are `spec/cloud/client.md`'s
 `deviceRoutes`; this spec decides only what the device may forward and with
 which credential. The same requests serve the on-device agent's mail broker,
 the last story here. Sockets, URL parsing, hashing, files and HTTP stay in the
-Java shell, which sends up to sixteen of a page's calls at once, so a burst
-of small reads such as map tiles is not queued four at a time; sources are develop's `CloudConnectionPolicy.java` and
+Java shell, which sends up to sixteen map tile reads at once and, beside
+them, up to ten of a page's other calls at once, and keeps up to sixteen
+connections to the cloud alive for reuse, so a burst of tiles keeps
+pace with the map and neither waits behind other calls nor holds them up; sources are develop's `CloudConnectionPolicy.java` and
 `NativeAppRequestPolicy.java`, which this replaces.
 
 ## Story: Reach my account's cloud services without holding my key
@@ -288,9 +290,11 @@ pure def lawARequestCarriesOnlyAPositiveKeyVersion(h: Holding, d: DeviceRoute): 
 ### A cancel disconnects only the page's own call still in flight, which then settles once as cancelled
 
 The page may name a call when it sends it; a name already in flight is
-refused. Cancelling that name disconnects the call's connection, and the
-call settles as `cancelled` even when an answer was already arriving, so a
-cancelled call never resolves. A cancel of a name that is unknown, or of a
+refused. A named call is in flight from the moment the page sends it, while
+it still waits its turn as well. Cancelling that name keeps a waiting call
+from ever being sent, or disconnects the connection of a call already sent,
+and the call settles as `cancelled` even when an answer was already
+arriving, so a cancelled call never resolves. A cancel of a name that is unknown, or of a
 call that has settled, changes nothing. Source: develop's
 `PendingRequests.java`.
 
