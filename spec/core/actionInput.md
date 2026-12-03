@@ -18,4 +18,5 @@ spec states for one is a `pure val` of the spec that reads it.
 ```quint
 type MaybeInt = NoInt | SomeInt({ given: int })
 type MaybeText = NoText | SomeText({ given: str })
+type MaybeFlag = NoFlag | SomeFlag({ given: bool })
 ```

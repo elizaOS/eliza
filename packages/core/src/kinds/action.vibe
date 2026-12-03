@@ -1,7 +1,7 @@
 // spec/kinds/agent.md, "An action is offered in contexts to callers of a least role, and does what its effects name"; spec/kinds/agent.md, "A caller the gate lets through acts as one of the senders the action derives"; spec/core/actionInput.md, "An optional field of an action's input is absent or holds a value"
 import { gateRoleKey, gateRoleRank, type Role } from "../../gen/core__roles.effect.vibe"
 import type { Context } from "../../gen/core__contexts.effect.vibe"
-import { readSubaction } from "../actions/subaction-dispatch.vibe"
+import { normalizeSubaction, readSubaction } from "../actions/subaction-dispatch.vibe"
 import type { RoleGateRole } from "../access-control/role-primitives.vibe"
 import { resolveActionCallerRolesPromise } from "../runtime/action-gate.vibe"
 import type { Action, ActionParameter, ActionResult, HandlerCallback, Validator } from "../types/components.vibe"
@@ -60,9 +60,7 @@ export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["ef
 
 export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string })
 
-export interface Refused {
-  readonly refused: string
-}
+export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText">
 
 export interface ActionTools<By> {
   readonly by: By
@@ -74,15 +72,15 @@ export interface ActionTools<By> {
 
 export type ActionShell<B extends ActionBound, By> = Omit<Action, "name" | "contexts" | "contextGate" | "roleGate" | "parameters" | "handler" | "validate"> & {
   readonly validate?: Validator
-  readonly describe: { readonly [F in FieldOf<InputOf<B>> | "action"]: string }
-  readonly sign: [ActsAs<B>] extends [never] ? undefined : (sender: ActsAs<B>) => By
+  readonly describe: { readonly [F in FieldOf<InputOf<B>>]: string } & { readonly action?: string }
   readonly handle: { readonly [V in TagOf<InputOf<B>>]: (value: Extract<InputOf<B>, { readonly tag: V }>, tools: ActionTools<By>) => Promise<Handled<FiledOn<B, V>> | Refused> }
-}
+} & ([ActsAs<B>] extends [never] ? { readonly sign?: undefined } : { readonly sign: (sender: ActsAs<B>) => By })
 
 interface Field {
   readonly name: string
   readonly schema: ActionParameterSchema
   readonly optional: { readonly none: string; readonly some: string } | undefined
+  readonly literals: readonly string[]
 }
 
 interface Variant {
@@ -112,6 +110,13 @@ function optionalOf(ast: SchemaAST.AST): { readonly none: string; readonly some:
   return noneTag && someTag && given && none._tag === "Objects" && none.propertySignatures.length === 1 && some._tag === "Objects" && some.propertySignatures.length === 2 ? { none: noneTag, some: someTag, given } : undefined
 }
 
+function literalsOf(ast: SchemaAST.AST): readonly string[] {
+  if (ast._tag !== "Union") return []
+  const literals = ast.types.flatMap((t) => (t._tag === "Literal" && typeof t.literal === "string" ? [t.literal] : []))
+  const given = optionalOf(ast)?.given
+  return literals.length === ast.types.length ? literals : given ? literalsOf(given) : []
+}
+
 function advertise(ast: SchemaAST.AST): ActionParameterSchema {
   switch (ast._tag) {
     case "String":
@@ -124,7 +129,7 @@ function advertise(ast: SchemaAST.AST): ActionParameterSchema {
       return { type: "array", ...(ast.rest[0] ? { items: advertise(ast.rest[0]) } : {}) }
     case "Union": {
       const literals = ast.types.flatMap((t) => (t._tag === "Literal" && typeof t.literal === "string" ? [t.literal] : []))
-      if (literals.length === ast.types.length) return { type: "string", enum: literals }
+      if (literals.length === ast.types.length) return { type: "string", enum: literals.map(snake) }
       const optional = optionalOf(ast)
       return optional ? advertise(optional.given) : {}
     }
@@ -140,7 +145,7 @@ function variantsOf(input: Schema.Decoder<unknown>): readonly Variant[] {
     if (!tag || member._tag !== "Objects") return []
     const fields = member.propertySignatures.filter((p) => p.name !== "tag").map((p): Field => {
       const optional = optionalOf(p.type)
-      return { name: String(p.name), schema: advertise(p.type), optional: optional && { none: optional.none, some: optional.some } }
+      return { name: String(p.name), schema: advertise(p.type), optional: optional && { none: optional.none, some: optional.some }, literals: literalsOf(p.type) }
     })
     return [{ tag, wire: snake(tag), fields }]
   })
@@ -148,6 +153,9 @@ function variantsOf(input: Schema.Decoder<unknown>): readonly Variant[] {
 
 function parametersOf(variants: readonly Variant[], describe: Readonly<Record<string, string>>): ActionParameter[] {
   const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].sort()
+  if (variants.length === 1) {
+    return variants[0].fields.map((f): ActionParameter => ({ name: f.name, description: describe[f.name] ?? "", required: !f.optional, schema: f.schema }))
+  }
   return [
     { name: "action", description: describe.action ?? "", required: true, schema: { type: "string", enum: variants.map((v) => v.wire) } },
     ...names.map((name): ActionParameter => {
@@ -174,14 +182,15 @@ function parametersIn(options: unknown): Record<string, unknown> {
 
 function raw(variant: Variant, params: Record<string, unknown>): Record<string, unknown> {
   const absent = (value: unknown) => value === undefined || value === null || value === ""
+  const literal = (f: Field, value: unknown) => (f.literals.length === 0 ? value : f.literals.find((l) => snake(l) === normalizeSubaction(value)) ?? value)
   return {
     tag: variant.tag,
-    ...Object.fromEntries(variant.fields.map((f) => [f.name, f.optional ? (absent(params[f.name]) ? { tag: f.optional.none } : { tag: f.optional.some, given: params[f.name] }) : params[f.name]])),
+    ...Object.fromEntries(variant.fields.map((f) => [f.name, f.optional ? (absent(params[f.name]) ? { tag: f.optional.none } : { tag: f.optional.some, given: literal(f, params[f.name]) }) : literal(f, params[f.name])])),
   }
 }
 
-function refusal(text: string): ActionResult {
-  return { success: false, text, error: text }
+function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText"> = {}): ActionResult {
+  return { ...told, success: false, text, error: text }
 }
 
 function applied(instance: ActionInstance, effect: string, resourceId: string): AppliedEffectReceipt {
@@ -228,7 +237,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
     validate: validate ?? (() => Promise.resolve(true)),
     handler: async (runtime, message, state, options, callback) => {
       const params = parametersIn(options)
-      const wire = readSubaction(params, { allowed: variants.map((v) => v.wire) })
+      const wire = readSubaction(params, { allowed: variants.map((v) => v.wire), defaultValue: variants.length === 1 ? variants[0].wire : undefined })
       const variant = variants.find((v) => v.wire === wire)
       if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(params.action ?? params.op ?? "")}".`)
       const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params))
@@ -237,7 +246,10 @@ export function defineAction<B extends ActionBound, By = undefined>(
       if (instance.actsAs.length > 0 && (sender === undefined || signed === undefined)) return refusal(`${instance.name} is not available to this caller.`)
       const by = (sender === undefined || signed === undefined ? undefined : signed(sender)) as By
       const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback })
-      if ("refused" in done) return refusal(done.refused)
+      if ("refused" in done) {
+        const { refused, ...told } = done
+        return refusal(refused, told)
+      }
       const { filed, ...result } = done
       const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
       return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId)) }

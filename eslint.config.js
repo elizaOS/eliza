@@ -122,8 +122,6 @@ const handBuilt = {
   "packages/plugin-assistant/src/reminders.vibe": 1,
   "packages/plugin-assistant/src/routines.vibe": 1,
   "packages/plugin-assistant/src/todos.vibe": 1,
-  "packages/plugin-browser/src/native-browser.vibe": 1,
-  "packages/plugin-browser/src/screen-open.vibe": 1,
   "packages/plugin-calendar/src/plugin/actions.vibe": 1,
   "packages/plugin-coding-tools/src/actions/file-ops.vibe": 4,
   "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
@@ -137,7 +135,6 @@ const handBuilt = {
   "packages/plugin-native-safari-extension/src/agent.vibe": 3,
   "packages/plugin-reminders/src/agent.vibe": 1,
   "packages/plugin-telegram/src/account/agent.vibe": 5,
-  "packages/plugin-vision/src/index.vibe": 1,
   "packages/plugin-web-search/src/index.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
