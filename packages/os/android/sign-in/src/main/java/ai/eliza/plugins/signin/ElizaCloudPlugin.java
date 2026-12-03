@@ -31,7 +31,7 @@ public class ElizaCloudPlugin extends Plugin {
 
   private static final String TAG = "ElizaCloud";
   private static final String CALL_NAME = "[A-Za-z0-9-]{8,64}";
-  private static final int WORKERS = 4;
+  private static final int WORKERS = 16;
 
   private final ExecutorService workers = Executors.newFixedThreadPool(WORKERS);
   private SignInRegistration registration;

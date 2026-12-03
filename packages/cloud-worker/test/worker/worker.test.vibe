@@ -663,6 +663,14 @@ module cachedJourney {
           await drain()
         }
         // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
+        const idleSince = Date.now() - 60_000
+        await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: idleSince, decision }), "PX", 60_000])
+        const callsBeforeReturn = calls()
+        const returned = await call("chat/completions", json(prompt), env)
+        assert.match(await returned.text(), /"choices"/)
+        const observation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))(await runtime.cache.command(["GET", grantKey]))
+        assert.deepEqual([returned.status, calls() - callsBeforeReturn, observation.checkedAt > idleSince], [200, 1, true])
+        await drain()
         for (const deadline of ["credential", "funding", "observation"]) {
           const observedNow = Date.now()
           const expiresAt = observedNow + 2_000
@@ -701,8 +709,7 @@ module cachedJourney {
             }
           })
         }
-        await runtime.lookup(credential, true)
-        await drain()
+        await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: Date.now(), decision }), "PX", 60_000])
         const liveTicket = await mintSpeechTicket(bearer.authorization)
         const liveSocket = await openSpeechRelay(liveTicket.sessionId)
         const liveSince = Date.now() - 1_000
