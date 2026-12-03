@@ -99,7 +99,26 @@ const countedConsole = {
     return { ...visitor, "Program:exit": (node) => { visitor["Program:exit"]?.(node); excess(context, node, found, "logged") } }
   },
 }
-const code = { rules: { comments, effects, console: countedConsole } }
+const sealed = 'spec/core/settings.md, "A key declared secret never reads as text"'
+const credentialSuffixes = ["API_KEY", "_TOKEN", "_SECRET", "_SECRET_KEY", "_ACCESS_KEY", "_PASSWORD", "_PRIVATE_KEY", "_PAT", "_MNEMONIC", "_SEED_PHRASE"]
+const credentialNames = new Set(["API_TOKEN", "BOT_TOKEN", "DATABASE_URL", "POSTGRES_URL", "ENCRYPTION_KEY"])
+const credential = (key) => typeof key === "string" && /^[A-Z][A-Z0-9_]*$/.test(key) && (credentialNames.has(key) || credentialSuffixes.some((suffix) => key.endsWith(suffix)))
+const settingReader = /^(?:getSetting|get\w*Setting|resolveSetting|readEnv|rawEnv|getStr)$/
+const secretSettings = {
+  meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+  create: (context) => {
+    const found = []
+    return {
+      CallExpression: (node) => {
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee?.type !== "Identifier" || !settingReader.test(callee.name)) return
+        for (const argument of node.arguments) if (argument.type === "Literal" && credential(argument.value)) found.push({ node: argument, message: `${argument.value} is a credential: its owner's spec declares it a secret setting and the package reads it with getSecret, never as text (${sealed}).` })
+      },
+      "Program:exit": (node) => excess(context, node, found, "credential read"),
+    }
+  },
+}
+const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings } }
 const own = ["apps/**", "packages/**"]
 const commented = {
   "packages/agent/src/voice/capture.worklet.mjs": 1,
@@ -125,6 +144,7 @@ const scheduled = {
   "packages/core/src/utils/retry.vibe": 1,
 }
 const consoleCounts = { "packages/core/src/logger.vibe": 3 }
+const credentialReads = { "packages/core/test/core.test.vibe": 2, "packages/plugin-pty/src/routes.vibe": 2 }
 
 const unused = { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }
 const coreUnused = { ...unused, ignoreRestSiblings: true }
@@ -270,7 +290,7 @@ export default withWorkspaceBarrels(defineConfig(
   { files: ["{apps,packages}/**/*.{vibe,vibex}"], languageOptions: { parser: guarded(vibelang) } },
   // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
   machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
-  { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }] } },
+  { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
 ), {
