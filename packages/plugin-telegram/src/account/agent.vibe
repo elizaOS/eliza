@@ -47,7 +47,9 @@ const serviceAccount = "user:777000"
 const withheld = "[Telegram service message withheld]"
 
 export function scrubbed(message: TelegramMessage): TelegramMessage {
-  return message.chat === serviceAccount || message.from === serviceAccount ? { ...message, text: withheld } : message
+  if (message.chat !== serviceAccount && message.from !== serviceAccount) return message
+  const { media: _withheld, ...rest } = message
+  return { ...rest, text: withheld }
 }
 
 export effect function openTelegramAgent(account: TelegramAccount, publish: (event: AccountEvent) => void, notices: ProposalNotices): TelegramAgent!! {
@@ -207,7 +209,9 @@ function chatLine(chat: TelegramChat): string {
 
 function messageLine(message: TelegramMessage): string {
   const shown = scrubbed(message)
-  return `${shown.out ? "Owner" : shown.fromName ?? shown.from ?? "Someone"} (${new Date(shown.date * 1000).toISOString()}) [message ${shown.id}]: ${shown.text === "" ? "(no text)" : shown.text}`
+  const attachment = shown.media === undefined ? "" : shown.media.kind === "photo" ? "[photo]" : `[file: ${shown.media.name ?? shown.media.mime}]`
+  const body = [attachment, shown.text].filter((part) => part !== "").join(" ")
+  return `${shown.out ? "Owner" : shown.fromName ?? shown.from ?? "Someone"} (${new Date(shown.date * 1000).toISOString()}) [message ${shown.id}]: ${body === "" ? "(no text)" : body}`
 }
 
 function dayResult(found: DayHistory): ActionResult {
