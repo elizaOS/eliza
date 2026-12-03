@@ -4,6 +4,7 @@ import {
   readResult, type DeviceOperation,
 } from "@elizaos/agent"
 import type { DeviceProposalFamily, DeviceTurn, EarlierRequest, Grounding, NegotiatedDevice, ProposalForm, ProposalText, ReadContinuation } from "@elizaos/agent-host"
+import { createEndMs, createLength, longestLengthMinutes } from "../../gen/calendar__actions.effect.vibe"
 import { availabilityWindowed } from "../../gen/calendar__availability.effect.vibe"
 import { statedClockCheck } from "../../gen/calendar__readClock.effect.vibe"
 import {
@@ -50,8 +51,9 @@ const fieldsSchema = object(fieldsShape)
 const draftSchema = { ...object({
   ...fieldsShape,
   start: { type: "string", description: "Start on the phone's calendar date and wall clock, YYYY-MM-DDTHH:mm, no offset or Z. For 5pm on December 2 use 2026-12-02T17:00. Preserve an explicit today when the time already passed." },
-  end: { type: "string", description: "End in the same phone-local YYYY-MM-DDTHH:mm format, without an offset, after start. If no end or duration is given, use one hour after start." },
-}, []), description: "Only what the owner gave; {} when nothing. start, end and timeZone go together. Calendar converts these local times to instants." } satisfies ActionParameterSchema
+  end: { type: "string", description: "Only a stated end clock, in the same phone-local YYYY-MM-DDTHH:mm format as start." },
+  durationMinutes: { type: "integer", minimum: 1, maximum: longestLengthMinutes, description: "Elapsed minutes when the owner gave a duration instead of an end clock. Omit both for one hour." },
+}, []), description: "Only what the owner gave; {} when nothing. Include timeZone with start. Calendar converts the time and fills the end when omitted." } satisfies ActionParameterSchema
 const clockSchema = (description: string) => ({ type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description }) satisfies ActionParameterSchema
 const daySchema = (description: string) => ({ type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", description }) satisfies ActionParameterSchema
 const askedEventSchema = { ...object({
@@ -154,7 +156,7 @@ const forms: readonly ProposalForm[] = [
   form("next", object({ type: typed("calendar_read_next") }), "calendar_read_next",
     "calendar_read_next: next event in 30 local days via phone review; never infer from screen."),
   form("createLocal", object({ type: typed("calendar_create_local"), fields: draftSchema }), "calendar_create_local",
-    "calendar_create_local (add/create/new event): opens Calendar's new-event form, filled only with what the owner gave. Write start and end as YYYY-MM-DDTHH:mm on the phone's own calendar date and wall clock. Calendar does the conversion. Preserve an explicit date such as today even after its time passed. End = stated end/length, else +1h. Any or none may be given: propose at once with no invented details. The owner checks and saves it there. opened confirms only that the form is showing, so say it is ready to save."),
+    "calendar_create_local (add/create/new event): opens Calendar's new-event form, filled only with what the owner gave. Write start and end as YYYY-MM-DDTHH:mm on the phone's own calendar date and wall clock. Calendar does the conversion. Preserve an explicit date such as today even after its time passed. Send end only for a stated end clock, or durationMinutes for an elapsed length. Omit both for the default hour. Any or none may be given: propose at once with no invented details. The owner checks and saves it there. opened confirms only that the form is showing, so say it is ready to save."),
   form("readDay", object({
     type: typed("calendar_read_day"),
     date: daySchema("First phone-local day asked about, YYYY-MM-DD (today if no day was said; a day said without a year is its next occurrence)."),
@@ -542,13 +544,26 @@ function inUtc<Held extends object>(held: Held, zone?: string): Held {
   return { ...held, ...("start" in held ? { start: utc(held.start, zone) } : {}), ...("end" in held ? { end: utc(held.end, zone) } : {}) }
 }
 
+function draftInstants(fields: object): object {
+  const { durationMinutes, ...draft } = "durationMinutes" in fields ? fields : { ...fields, durationMinutes: undefined }
+  const zone = "timeZone" in draft && knownTimeZone(draft.timeZone) ? draft.timeZone : undefined
+  const canonical = inUtc(draft, zone)
+  const localStart = "start" in draft && typeof draft.start === "string" && wallClock.test(draft.start)
+  if ("end" in draft || (!localStart && durationMinutes === undefined)) return canonical
+  const start = "start" in canonical && typeof canonical.start === "string" && offsetInstant.test(canonical.start) ? Date.parse(canonical.start) : Number.NaN
+  const minutes = typeof durationMinutes === "number" ? durationMinutes : 0
+  const length = createLength(false, durationMinutes !== undefined, Number.isInteger(minutes), minutes)
+  const end = Number.isFinite(start) && length !== "RefuseLength" ? new Date(createEndMs(start, false, start, minutes, false)).toISOString() : null
+  return { ...canonical, end }
+}
+
 function instantsInUtc(operation: unknown): unknown {
   if (typeof operation !== "object" || operation === null) return operation
   if (!("fields" in operation)) return inUtc(operation)
   const { fields } = operation
   if (typeof fields !== "object" || fields === null) return operation
-  const zone = "type" in operation && operation.type === "calendar_create_local" && "timeZone" in fields && knownTimeZone(fields.timeZone) ? fields.timeZone : undefined
-  return { ...operation, fields: inUtc(fields, zone) }
+  const localDraft = "type" in operation && operation.type === "calendar_create_local"
+  return { ...operation, fields: localDraft ? draftInstants(fields) : inUtc(fields) }
 }
 
 export function calendarProposalFamily(runtime: IAgentRuntime): DeviceProposalFamily {

@@ -200,6 +200,13 @@ in a new-event form is read from the owner's request as a civil date and
 wall-clock time (`YYYY-MM-DDTHH:mm`) with the phone's IANA time zone.
 Calendar converts it to the unique instant in that zone before checking the
 operation. A nonexistent or ambiguous local time does not open a form.
+A stated end is resolved on its own. When the planner sends only a start
+or also sends the owner's requested duration in minutes, the form derives
+its end by adding the duration or a default hour to the resolved start.
+The elapsed length holds across a daylight saving transition, using
+[Calendar's duration rule](./actions.md#a-new-event-with-a-start-and-no-end-lasts-the-asked-minutes-else-one-hour).
+An invalid duration cannot fill the form. The resulting operation holds
+start and end as instants and has no duration field.
 If the proposed clock contradicts the owner's wording, the model can try
 the explicit local clock again without dispatching the contradicted draft.
 A start or end already written with its offset is still that same instant,
