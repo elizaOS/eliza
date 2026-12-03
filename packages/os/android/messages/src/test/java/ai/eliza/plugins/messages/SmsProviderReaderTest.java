@@ -1,5 +1,11 @@
 package ai.eliza.plugins.messages;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.Manifest;
+import android.app.AppOpsManager;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.pm.ProviderInfo;
@@ -7,10 +13,12 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.CancellationSignal;
+import android.os.Process;
 
 import com.getcapacitor.JSObject;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +43,9 @@ public final class SmsProviderReaderTest {
 
  /** Rows by table: "sms", "mms", "conversations", "canonical", "part:<mid>", "addr:<mid>". */
  static final Map<String, List<Map<String, Object>>> tables = new HashMap<>();
+ static final List<String> scheduledQueries = new ArrayList<>();
+ static boolean denyScheduledMms;
+ static final ScheduledMessageReader.Window RECAP = new ScheduledMessageReader.Window(1001, 5001);
  static Map<String, Object> row(Object... pairs) {
   Map<String, Object> row = new HashMap<>();
   for (int i = 0; i < pairs.length; i += 2) row.put((String) pairs[i], pairs[i + 1]);
@@ -47,6 +58,9 @@ public final class SmsProviderReaderTest {
   @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
    List<String> path = uri.getPathSegments();
    String table; String match = null, key = null;
+   if (path.isEmpty() && selection != null && selection.startsWith("date >= ? AND date < ?")) {
+    return scheduledRows(uri.getAuthority(), projection, selection, args, order);
+   }
    if ("sms".equals(uri.getAuthority()) && path.equals(List.of("inbox"))) {
     require(Arrays.equals(projection, new String[] { "address" }) || Arrays.equals(projection, new String[] { "address", "thread_id" }), "sender read requests no body");
     require("date DESC, _id DESC".equals(order), "sender read requests newest first and breaks ties");
@@ -62,7 +76,11 @@ public final class SmsProviderReaderTest {
     if (table.equals("canonical")) key = "_id";
    } else if ("sms".equals(uri.getAuthority())) { table = "sms"; key = "thread_id"; match = args[0]; }
    else if (path.isEmpty()) { table = "mms"; key = "thread_id"; match = args[0]; }
-   else if (path.get(0).equals("part")) table = "part:" + args[0];
+   else if (path.get(0).equals("part")) {
+    table = "part:" + args[0];
+    require(Arrays.equals(projection, new String[] { "_id", "ct", "text" }), "MMS read never projects the attachment path");
+    if (!scheduledQueries.isEmpty()) scheduledQueries.add(table);
+   }
    else table = "addr:" + path.get(0);
    // A page cursor's "date < N" bound (the fixtures have no equal dates).
    java.util.regex.Matcher bound = java.util.regex.Pattern.compile("date < ([0-9]+)").matcher(selection == null ? "" : selection);
@@ -82,10 +100,33 @@ public final class SmsProviderReaderTest {
   @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
   @Override public int delete(Uri uri, String selection, String[] args) { throw new UnsupportedOperationException(); }
   @Override public int update(Uri uri, ContentValues values, String selection, String[] args) { throw new UnsupportedOperationException(); }
+  @Override public android.os.ParcelFileDescriptor openFile(Uri uri, String mode) { throw new AssertionError("No attachment bytes may be opened"); }
+  private Cursor scheduledRows(String table, String[] projection, String selection, String[] args, String order) {
+   scheduledQueries.add(table);
+   String box = table.equals("sms") ? "type" : "msg_box";
+   require(("date >= ? AND date < ? AND " + box + " IN (1,2)").equals(selection), "window query excludes unsettled messages");
+   require("date DESC, _id DESC".equals(order), "newest settled rows first");
+   require(!Arrays.asList(projection).contains("address") && !Arrays.asList(projection).contains("read"), "recap projects neither addresses nor read state");
+   if (table.equals("mms") && denyScheduledMms) throw new SecurityException("MMS provider refused access");
+   long start = Long.parseLong(args[0]), end = Long.parseLong(args[1]);
+   MatrixCursor cursor = new MatrixCursor(projection);
+   tables.getOrDefault(table, List.of()).stream()
+    .filter(r -> {
+     long date = (Long) r.get("date");
+     int type = (Integer) r.get(box);
+     return date >= start && date < end && (type == SmsRecords.INBOX || type == SmsRecords.SENT);
+    })
+    .sorted(Comparator.<Map<String, Object>>comparingLong(r -> (Long) r.get("date"))
+     .thenComparingLong(r -> (Long) r.get("_id")).reversed())
+    .forEach(r -> cursor.addRow(Arrays.stream(projection).map(r::get).toArray()));
+   return cursor;
+  }
  }
 
  @Before public void providers() {
   tables.clear();
+  scheduledQueries.clear();
+  denyScheduledMms = false;
   // One registration per authority: the rows are shared through the static tables.
   for (String authority : new String[] { "sms", "mms", "mms-sms" }) {
    ProviderInfo info = new ProviderInfo();
@@ -100,6 +141,85 @@ public final class SmsProviderReaderTest {
   require(row.optString("id").equals(id), id + " in page order");
   require(row.optBoolean("incomplete") && row.optString("reason").equals(reason), id + " is " + reason);
   require(row.length() == keys && !row.has("body") && !row.has("addresses") && !row.has("snippet"), id + " carries no content");
+ }
+
+ private static void settledMms(long id, long seconds, int box) {
+  add("mms", row("_id", id, "thread_id", 4L, "date", seconds, "msg_box", box));
+ }
+
+ private static ScheduledMessageReader.Result recap() {
+  return ScheduledMessageReader.read(RuntimeEnvironment.getApplication(), RECAP, () -> true, new CancellationSignal());
+ }
+
+ @Test public void scheduledRecapReadsSettledLocalDaySmsAndMmsWithoutAttachmentBytes() {
+  shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.READ_SMS);
+  sms(1, 4, 1000, "before");
+  sms(2, 4, 1001, "since midnight");
+  sms(3, 4, 5001, "at cutoff");
+  add("sms", row("_id", 4L, "thread_id", 4L, "date", 5000L, "type", SmsRecords.SENT, "body", "sent\nreply"));
+  add("sms", row("_id", 5L, "thread_id", 4L, "date", 3000L, "type", SmsRecords.DRAFT, "body", "private draft"));
+  add("sms", row("_id", 6L, "thread_id", 4L, "date", 3000L, "type", SmsRecords.OUTBOX, "body", "pending draft"));
+  add("sms", row("_id", 7L, "thread_id", 4L, "date", 3000L, "type", SmsRecords.FAILED, "body", "unsent text"));
+  settledMms(1, 1, SmsRecords.INBOX);
+  settledMms(2, 2, SmsRecords.INBOX);
+  settledMms(3, 5, SmsRecords.SENT);
+  settledMms(4, 3, SmsRecords.DRAFT);
+  settledMms(5, 6, SmsRecords.INBOX);
+  add("part:2", row("_id", 2L, "ct", "text/plain", "text", "received picture"));
+  add("part:2", row("_id", 3L, "ct", "image/jpeg", "_data", "/data/private-message-attachment"));
+  add("part:3", row("_id", 4L, "ct", "text/plain", "text", "sent photo\u202e"));
+  assertEquals(new ScheduledMessageReader.Snapshot(List.of(
+   new ScheduledMessageReader.Text("mms:3", "thread:4", ScheduledMessageReader.Kind.MMS, ScheduledMessageReader.Direction.OUTGOING, 5000, "sent photo", 0),
+   new ScheduledMessageReader.Text("sms:4", "thread:4", ScheduledMessageReader.Kind.SMS, ScheduledMessageReader.Direction.OUTGOING, 5000, "sent reply", 0),
+   new ScheduledMessageReader.Text("mms:2", "thread:4", ScheduledMessageReader.Kind.MMS, ScheduledMessageReader.Direction.INCOMING, 2000, "received picture", 1),
+   new ScheduledMessageReader.Text("sms:2", "thread:4", ScheduledMessageReader.Kind.SMS, ScheduledMessageReader.Direction.INCOMING, 1001, "since midnight", 0)), false), recap());
+  assertEquals(List.of("sms", "mms", "part:3", "part:2"), scheduledQueries);
+  assertThrows(IllegalArgumentException.class, () -> new ScheduledMessageReader.Window(0, 27 * 60 * 60 * 1000L));
+ }
+
+ @Test public void scheduledRecapReportsIncompleteContentAndCapsTheResult() {
+  shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.READ_SMS);
+  sms(1, 4, 1200, "other conversation text");
+  settledMms(1, 4, SmsRecords.INBOX);
+  add("part:1", row("_id", 1L, "ct", "text/plain", "_data", "/data/private-message-text"));
+  assertEquals(new ScheduledMessageReader.Snapshot(List.of(new ScheduledMessageReader.Text(
+   "sms:1", "thread:4", ScheduledMessageReader.Kind.SMS, ScheduledMessageReader.Direction.INCOMING, 1200, "other conversation text", 0)), true), recap());
+  tables.get("mms").clear();
+  sms(2, 4, 4900, "x".repeat(499) + "🌕 and more");
+  ScheduledMessageReader.Snapshot clipped = (ScheduledMessageReader.Snapshot) recap();
+  require(clipped.partial(), "clipping is reported as partial");
+  assertEquals("x".repeat(499), clipped.texts().get(0).body());
+  tables.get("sms").clear();
+  for (int i = 1; i <= 51; i++) sms(i, 4, 1100L + i, "other conversation text");
+  ScheduledMessageReader.Snapshot capped = (ScheduledMessageReader.Snapshot) recap();
+  require(capped.partial(), "dropping rows is reported as partial");
+  assertEquals(50, capped.texts().size());
+  assertEquals("sms:2", capped.texts().get(49).id());
+ }
+
+ @Test public void scheduledRecapWithholdsAllContentWhenAndroidDeniesOrTheScopeEnds() {
+  var app = RuntimeEnvironment.getApplication();
+  shadowOf(app).denyPermissions(Manifest.permission.READ_SMS);
+  sms(1, 4, 2000, "owner message");
+  assertEquals(new ScheduledMessageReader.Unavailable(ScheduledMessageReader.Reason.PERMISSION_DENIED), recap());
+  assertEquals(List.of(), scheduledQueries);
+  shadowOf(app).grantPermissions(Manifest.permission.READ_SMS);
+  var appOps = shadowOf(app.getSystemService(AppOpsManager.class));
+  appOps.setMode(AppOpsManager.OPSTR_READ_SMS, Process.myUid(), app.getPackageName(), AppOpsManager.MODE_IGNORED);
+  assertEquals(new ScheduledMessageReader.Unavailable(ScheduledMessageReader.Reason.PERMISSION_DENIED), recap());
+  assertEquals(List.of(), scheduledQueries);
+  appOps.setMode(AppOpsManager.OPSTR_READ_SMS, Process.myUid(), app.getPackageName(), AppOpsManager.MODE_ALLOWED);
+  assertEquals(new ScheduledMessageReader.Unavailable(ScheduledMessageReader.Reason.SCOPE_ENDED),
+   ScheduledMessageReader.read(app, RECAP, () -> false, new CancellationSignal()));
+  assertEquals(List.of(), scheduledQueries);
+  denyScheduledMms = true;
+  assertEquals(new ScheduledMessageReader.Unavailable(ScheduledMessageReader.Reason.PERMISSION_DENIED), recap());
+  assertEquals(List.of("sms", "mms"), scheduledQueries);
+  denyScheduledMms = false;
+  scheduledQueries.clear();
+  assertEquals(new ScheduledMessageReader.Unavailable(ScheduledMessageReader.Reason.SCOPE_ENDED),
+   ScheduledMessageReader.read(app, RECAP, () -> !scheduledQueries.contains("mms"), new CancellationSignal()));
+  assertEquals(List.of("sms", "mms"), scheduledQueries);
  }
 
  @Test public void latestIncomingSenderIgnoresOutgoingAndDoesNotReadBodies() {
@@ -178,12 +298,14 @@ public final class SmsProviderReaderTest {
  }
 
  @Test public void anUnavailableProviderStillFailsTheRead() {
+  var app = RuntimeEnvironment.getApplication();
+  shadowOf(app).grantPermissions(Manifest.permission.READ_SMS);
+  assertEquals(new ScheduledMessageReader.Snapshot(List.of(), false), recap());
   ProviderInfo info = new ProviderInfo();
   info.authority = "sms";
   Robolectric.buildContentProvider(Missing.class).create(info);
-  try { SmsProviderReader.messages(RuntimeEnvironment.getApplication(), 4, 50, 0, null, new CancellationSignal()); }
-  catch (IllegalStateException expected) { return; }
-  throw new AssertionError("an unavailable provider is not an empty page");
+  assertThrows(IllegalStateException.class, () -> SmsProviderReader.messages(app, 4, 50, 0, null, new CancellationSignal()));
+  assertEquals(new ScheduledMessageReader.Unavailable(ScheduledMessageReader.Reason.PROVIDER_UNAVAILABLE), recap());
  }
  public static final class Missing extends ContentProvider {
   @Override public boolean onCreate() { return true; }
