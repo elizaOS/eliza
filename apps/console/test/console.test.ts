@@ -186,6 +186,15 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     const claim = verdictOf((await claimed).data);
     const stillV2 = (await call(port, "/agent/api/fixture/ping", session)).json;
 
+    const returning = await browser.newPage();
+    await returning.goto(url);
+    const history = returning.getByRole("list", { name: "Changes" });
+    await history.getByText("RouteClaimed").waitFor();
+    expect(await history.getByText(/generation 2/).count()).toBe(1);
+    await returning.reload();
+    await history.getByText("RouteClaimed").waitFor();
+    expect(await history.getByText(/generation 2/).count()).toBe(1);
+    await returning.close();
 
     const reports = JSON.stringify(hmr.seen.filter((message) => message.event === "eliza:agent"));
     expect({
@@ -231,3 +240,35 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 900_000);
+
+it('Fresh and returning console tabs show all five failed boots and the stopped agent (spec/console/index.md, "Restarting leads to Serving or Down"; spec/console/index.md, "Opening or reconnecting a tab shows the server\'s current link and recent reports")', async () => {
+  const scratch = scratchConsole();
+  const launch = join(scratch, "launch.json");
+  const document = JSON.parse(readFileSync(launch, "utf8"));
+  writeFileSync(launch, JSON.stringify({ ...document, schema: 0 }));
+  const port = await freePort();
+  const root = pathToFileURL(scratch + "/");
+  const { server } = await serveConsole({ root, launch: pathToFileURL(launch), port });
+  const url = "http://localhost:" + port + "/";
+  const hmr = hmrMessages(url, server.config.webSocketToken);
+  const exited = hmr.agent("agentExited");
+  const down = hmr.next((message) => exited(message) && hmr.seen.filter(exited).length === 5);
+  const browser = await chromium.launch({ args: ["--no-sandbox"] });
+  try {
+    const returning = await browser.newPage();
+    await returning.goto(url);
+    await down;
+    const fresh = await browser.newPage();
+    await fresh.goto(url);
+    await returning.reload();
+    for (const tab of [fresh, returning]) {
+      await tab.getByRole("heading", { name: "Down" }).waitFor({ timeout: 15_000 });
+      expect(await tab.getByRole("list", { name: "Changes" }).getByRole("listitem").count()).toBe(5);
+    }
+  } finally {
+    hmr.close();
+    await browser.close();
+    await server.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 180_000);

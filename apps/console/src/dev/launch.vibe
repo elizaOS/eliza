@@ -1,4 +1,4 @@
-// spec/console/index.md, "The dev agent never loads a plugin that writes files"
+// spec/console/index.md, "The console excludes its listed file-writing agent tools from a launch"
 module node {
   import { readFileSync } from "node:fs"
 

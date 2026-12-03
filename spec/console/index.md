@@ -17,7 +17,11 @@ agent's link and what each change did. It is never published or deployed.
 
 Each report from the agent goes first in the log; the oldest beyond 50 is
 dropped. A report holds only names, enumerations and numbers, never text the
-agent or a plugin wrote.
+agent or a plugin wrote. When the agent comes up, the console shows it as
+serving, with its instance, epoch and plugins, and its count of exits in a
+row goes back to zero. The console takes a report of a swap, or of a plugin
+that did not load, only while the agent is serving. The page can focus only
+on a plugin that the serving agent loaded.
 
 ```quint
 import profile as P from "../agent/plugins/profile"
@@ -93,11 +97,41 @@ pure def sometimesDown(c: Console): bool = isDown(c.link)
 pure val eval_witness_sometimesDown = (("agentExited", 1), ("agentExited", 1), ("agentExited", 1), ("agentExited", 1), ("agentExited", 1))
 ```
 
-### The dev agent never loads a plugin that writes files
+### Opening or reconnecting a tab shows the server's current link and recent reports
 
-The console swaps the code it watches, so the agent it runs loads no plugin
-that can write files: no write the agent makes, by a prompt or a tool, ever
-reaches the swap.
+A tab receives the current link, consecutive failed starts and the newest
+50 reports together when it connects. It replaces its previous copy, so
+reconnecting adds no duplicate report. It keeps its selected plugin when
+that plugin is still served. Subsequent reports continue from the state
+the server sent.
+
+```quint
+type ServerSnapshot = { link: AgentLink, failures: int, log: List[DevReport] }
+pure def serverSnapshot(c: Console): ServerSnapshot = { link: c.link, failures: c.failures, log: c.log }
+pure val snapshotValues = Set(
+  serverSnapshot(initial), { link: Serving({ instance: "i1", epoch: 1, plugins: List("product-fixture") }), failures: 0, log: List() },
+  { link: Restarting({ cause: AgentCrashed }), failures: 2, log: List(AgentExited({ code: 1 })) },
+  { link: Down({ code: 1 }), failures: 5, log: List(AgentExited({ code: 1 })) },
+  { link: Down({ code: 1 }), failures: 1, log: List() })
+pure def canSynchronize(c: Console, snapshot: ServerSnapshot): bool =
+  snapshot.log.length() <= logLimit and snapshot.failures >= 0 and snapshot.failures <= restartLimit
+  and ((snapshot.failures == restartLimit) iff isDown(snapshot.link))
+  and ((isServing(snapshot.link) or snapshot.link == Connecting) implies snapshot.failures == 0)
+pure def synchronize(c: Console, snapshot: ServerSnapshot): Console = {
+  link: snapshot.link, failures: snapshot.failures, log: snapshot.log,
+  focus: if (servedPlugins(snapshot.link).includes(c.focus)) c.focus else ""
+}
+pure def lawARepeatedSnapshotChangesNothing(c: Console, snapshot: ServerSnapshot): bool =
+  canSynchronize(c, snapshot) implies
+    (serverSnapshot(synchronize(c, snapshot)) == snapshot and synchronize(synchronize(c, snapshot), snapshot) == synchronize(c, snapshot))
+```
+
+### The console excludes its listed file-writing agent tools from a launch
+
+Before starting the dev agent, the console checks both its load list and its
+product plugin. A launch that names the coding tools, terminal, Files, native
+filesystem, agent orchestrator or computer-use plugin is refused. A developer’s
+own plugins run as project code in the agent process.
 
 ```quint
 pure val agentWritablePlugins = Set("@elizaos/plugin-coding-tools", "@elizaos/plugin-pty", "@elizaos/plugin-files", "@elizaos/plugin-native-filesystem", "@elizaos/plugin-agent-orchestrator", "@elizaos/plugin-computeruse")
