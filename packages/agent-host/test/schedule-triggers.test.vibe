@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { parseLaunch } from "../src/host/launch.vibe"
 import { startAgent } from "../src/host/process.vibe"
+import type { ScheduledMessagesReader } from "../src/schedule/reviewed-messages.vibe"
 import { triggersModuleName } from "../src/schedule/trigger-routes.vibe"
 import { cloudFake, deviceKey, host, scratch } from "./support/kernel.vibe"
 import { launchDocument, launchFrame, messagesReviewTestKey, type Scratch } from "./support/scratch.ts"
@@ -17,6 +18,7 @@ module node {
   import { enrollmentIncarnationIn } from "../src/device-actions/store.vibe"
   import { withinTransaction } from "../src/storage/transaction.vibe"
   import { authorizeScheduledMessagesRead, commitScheduledMessagesReview, readScheduledMessagesOccurrence, savedScheduledMessagesSource, scheduledMessagesReviewDigest } from "../src/schedule/reviewed-messages.vibe"
+  import type { ScheduledMessagesReader, ScheduledMessagesWindow } from "../src/schedule/reviewed-messages.vibe"
   import { promptTriggersServiceType, type PromptTriggersApi } from "../src/schedule/triggers.vibe"
   import { getTrigger, triggerKeeping } from "../src/schedule/store.vibe"
   import type { ScheduledCommunicationsSource, ScheduledMessagesAuthority } from "../gen/agent__schedule__triggers.effect.vibe"
@@ -105,7 +107,17 @@ module node {
   const runsOf = (bench: Bench, id: string) => ask<Replies["runs"]>(bench, "GET", `/api/triggers/${id}/runs`)
   const shape = (runs: readonly WireRun[]) => runs.map(({ status, source, error }) => ({ status, source, ...(error === undefined ? {} : { error }) }))
 
-  export async function communicationsRecapJourney(bench: Bench) {
+  export function fixturePhoneMessages() {
+    const windows: ScheduledMessagesWindow[] = []
+    const reader: ScheduledMessagesReader = async (window, current, signal) => {
+      if (signal.aborted || !await current()) return { kind: "Unavailable" }
+      windows.push(window)
+      return { kind: "Read", texts: [{ kind: "SMS", direction: "INCOMING", date: window.endAt - 1, body: "Ferry leaves at seven." }], partial: true }
+    }
+    return { reader, windows }
+  }
+
+  export async function communicationsRecapJourney(bench: Bench, windows: readonly ScheduledMessagesWindow[]) {
     const room = await ask<Replies["conversation"]>(bench, "POST", "/api/conversations", { title: "Nightly recap" })
     const conversationId = room.body.conversation.id
     const path = `/api/conversations/${conversationId}/messages`
@@ -118,7 +130,9 @@ module node {
     const runtime = bench.running.runtime
     const prompts = runtime.getService<PromptTriggersApi>(promptTriggersServiceType)
     if (prompts === null) throw new Error("The prompt triggers module is unavailable")
-    const due = new Date(Math.ceil(Date.now() / 60_000) * 60_000)
+    const due = new Date(Date.now() + 60_000)
+    due.setUTCHours(22, 0, 0, 0)
+    if (due.getTime() <= Date.now() + 60_000) due.setUTCDate(due.getUTCDate() + 1)
     const cronExpression = `${due.getUTCMinutes()} ${due.getUTCHours()} * * *`
     const created = await prompts.create({
       displayName: "Nightly recap", instructions: "Summarize Slack, Telegram and email for the day.", timezone: "UTC",
@@ -167,12 +181,28 @@ module node {
     const history = await ask<{ readonly messages: readonly { readonly role: string; readonly text: string }[] }>(bench, "GET", path)
     const ordinaryReply = history.body.messages.find(({ text }) => text.startsWith("Good evening."))
     const recapReply = history.body.messages.find(({ text }) => text.startsWith("I couldn't read the sources"))
+    const withoutFreshReview = { inferences: inferences(bench.cloud) - before, reads: windows.length }
+    const current = await withinTransaction(runtime.adapter, "Messages fixture enrollment", enrollmentIncarnationIn)
+    if (current === undefined || current.id === incarnation.id) throw new Error("The fixture did not create a new enrollment")
+    const next = due.getTime() + 24 * 3_600_000
+    const renewed = { ...stale, enrollmentId: current.id, grantExpiresAt: next + 60_000, expiresAt: Date.now() + 25_000 }
+    const fresh = await native(renewed, signMessagesReview(renewed, bench.frame.epoch).proof)
+    const manual = await ask<Replies["execute"]>(bench, "POST", `/api/triggers/${id}/execute`, {})
+    const manualRead = windows.length
+    bench.cloud.script(text("The ferry leaves at seven."))
+    vi.setSystemTime(next + 1_000)
+    await settle("the recap with its renewed review", () => runsOf(bench, id), ({ body }) => body.runs.length === 3)
+    const delivered = await ask<{ readonly messages: readonly { readonly role: string; readonly text: string }[] }>(bench, "GET", path)
+    const reviewedReply = delivered.body.messages.find(({ text }) => text.startsWith("The ferry leaves at seven."))
+    const modelRequest = lastModelRequest(bench.cloud)
     return {
       forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status, changedReads: changedReads.status,
-      reviewed: [registered, forged.status, older.status, trusted.status, revoked, reenrolled, superseded.status],
+      reviewed: [registered, forged.status, older.status, trusted.status, revoked, reenrolled, superseded.status, fresh.status],
       runs: shape(run.body.runs), storedProgram: (await prompts.list()).find((trigger) => trigger.id === id)?.program,
-      recapInferences: inferences(bench.cloud) - before,
-      ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text,
+      withoutFreshReview, manual: { status: manual.status, reads: manualRead },
+      ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text, reviewedReply: reviewedReply?.text,
+      nativeWindow: windows.map(({ startAt, endAt }) => [startAt - next, endAt - next]),
+      scopeKept: modelRequest.includes("Ferry leaves at seven.") && !modelRequest.includes(renewed.id) && !modelRequest.includes(current.id),
     }
   }
 
@@ -493,17 +523,18 @@ module node {
   }
 }
 
-import { communicationsRecapJourney, fakeClock, missedAfterRestart, observeLegacyEvent, planMissed, realClock, seedLegacyEvent, triggerJourney, type Bench } from node
+import { communicationsRecapJourney, fakeClock, fixturePhoneMessages, missedAfterRestart, observeLegacyEvent, planMissed, realClock, seedLegacyEvent, triggerJourney, type Bench } from node
 
-effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner", nativeMessages = false) {
+effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner", scheduledMessagesReader?: ScheduledMessagesReader) {
   const frame = launchFrame({ credential: { version: 1, value: deviceKey },
-    ...(nativeMessages ? { storageKey: "workflow-device-key", nativeMessagesReviewKey: messagesReviewTestKey, nativeMessagesReviewOwnerGeneration: 5 } : {}) })
+    ...(scheduledMessagesReader === undefined ? {} : { storageKey: "workflow-device-key", nativeMessagesReviewKey: messagesReviewTestKey, nativeMessagesReviewOwnerGeneration: 5 }) })
   const config = try Effect.try(() => launchDocument({
     callerRole, persistMemory: true, load: [triggersModuleName], backend: { kind: "cloud", origin: cloud.origin },
   }))
   const parsed = try parseLaunch(JSON.stringify(config), JSON.stringify(frame))
   const running = try acquireRelease(
-    startAgent({ ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: state.file(socket) } }),
+    startAgent({ ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: state.file(socket) },
+      ...(scheduledMessagesReader === undefined ? {} : { scheduledMessagesReader }) }),
     (started) => orDie(host("retire agent", () => started.stop())),
   )
   return { running, cloud, socket: state.file(socket), frame } satisfies Bench
@@ -511,17 +542,21 @@ effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRo
 
 const unavailable = "Prompt automation delivery conversation is unavailable"
 
-it.effect('A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")', effect () => {
+it.effect('A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner\'s current review of the exact occurrence"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")', effect () => {
   const state = try scratch("scheduled-communications-recap")
   const cloud = try cloudFake(deviceKey)
   try acquireRelease(Effect.sync(() => fakeClock(Date.now())), () => Effect.sync(() => realClock()))
-  const bench = try agent(state, cloud, "agent.sock", "owner", true)
-  const observed = try host("communications recap journey", () => communicationsRecapJourney(bench))
+  const { reader, windows } = try Effect.sync(fixturePhoneMessages)
+  const bench = try agent(state, cloud, "agent.sock", "owner", reader)
+  const observed = try host("communications recap journey", () => communicationsRecapJourney(bench, windows))
   try Effect.try(() => assert.deepStrictEqual(observed, {
     forgedTrigger: 400, forgedTurn: 400, ordinary: 200, changedReads: 400,
-    reviewed: [200, 403, 403, 200, 200, 200, 409],
+    reviewed: [200, 403, 403, 200, 200, 200, 409, 200],
     runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
-    recapInferences: 0, ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
+    withoutFreshReview: { inferences: 0, reads: 0 }, manual: { status: 200, reads: 0 },
+    ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
+    reviewedReply: "The ferry leaves at seven.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: partial text excerpts",
+    nativeWindow: [[-22 * 3_600_000, 0]], scopeKept: true,
   }))
 }, 300_000)
 

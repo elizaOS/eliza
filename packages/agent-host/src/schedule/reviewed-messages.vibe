@@ -11,14 +11,21 @@ module node {
   import { createHash } from "node:crypto"
   import { Schema } from "effect"
   import type { IDatabaseAdapter } from "@elizaos/core"
-  import { scheduledMessagesReviewFor, type ScheduledMessagesGrant } from "../../gen/agent__schedule__triggers.ts"
+  import { admitsScheduledMessages, scheduledMessagesReviewFor, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence } from "../../gen/agent__schedule__triggers.ts"
   import type { VerifiedMessagesReview } from "../access/auth.vibe"
   import { enrollmentIncarnationIn } from "../device-actions/store.vibe"
   import { withinTransaction, type Sql } from "../storage/transaction.vibe"
   import { triggerIn, type StoredTrigger } from "./store.vibe"
 
   export type MessagesReviewScope = Pick<VerifiedMessagesReview, "ownerId" | "organizationId" | "deviceId" | "enrollmentId" | "ownerGeneration">
+  export type MessagesReaderOwner = Pick<MessagesReviewScope, "ownerId" | "deviceId" | "ownerGeneration">
   export type MessagesReviewWrite = { readonly kind: "granted"; readonly grant: ScheduledMessagesGrant } | { readonly kind: "revoked" }
+
+  export interface ScheduledMessagesRead {
+    readonly grant: ScheduledMessagesGrant
+    readonly scheduledAt: number
+    readonly timeZone: string
+  }
 
   const Grant = Schema.Struct({
     grantId: Schema.NonEmptyString, triggerId: Schema.NonEmptyString, revision: Schema.Int, conversationId: Schema.NonEmptyString,
@@ -42,6 +49,29 @@ module node {
     return withinTransaction(adapter, "scheduled Messages review", (sql) => grantIn(sql, id))
   }
 
+  async function deviceEnrollmentId(sql: Sql, deviceId: string, ownerId: string): Promise<string | undefined> {
+    const enrolled = await enrollmentIncarnationIn(sql)
+    return enrolled?.owner.agentId === deviceId && enrolled.owner.connector === deviceId && enrolled.owner.actorId === ownerId
+      ? enrolled.id : undefined
+  }
+
+  export function reviewedOccurrence(
+    adapter: IDatabaseAdapter, occurrence: ScheduledMessagesOccurrence, owner: MessagesReaderOwner, serving: () => boolean, time: () => number,
+  ): Promise<ScheduledMessagesRead | undefined> {
+    return withinTransaction(adapter, "scheduled Messages occurrence", async (sql) => {
+      if (!serving()) return undefined
+      const trigger = await triggerIn(sql, occurrence.triggerId, true)
+      if (trigger?.details.program !== "communications-recap-v1") return undefined
+      const enrollmentId = await deviceEnrollmentId(sql, owner.deviceId, owner.ownerId)
+      if (enrollmentId === undefined) return undefined
+      const grant = await grantIn(sql, occurrence.triggerId)
+      if (grant === undefined || !serving()) return undefined
+      const authority = { tag: "CurrentMessagesAuthority", ...owner, grantId: grant.grantId, enrollmentId, conversationId: occurrence.conversationId } as const
+      return admitsScheduledMessages({ ...trigger.state, now: time() }, { tag: "ReviewedMessages", grant }, authority, occurrence)
+        ? { grant, scheduledAt: occurrence.scheduledAt, timeZone: trigger.details.timezone } : undefined
+    })
+  }
+
   export function commitMessagesReview(
     adapter: IDatabaseAdapter, review: VerifiedMessagesReview, scope: () => MessagesReviewScope | undefined, time: () => number,
     nativeDevice?: string,
@@ -51,9 +81,7 @@ module node {
       if (currentTrigger === undefined || !scheduledMessagesReviewFor(currentTrigger.state, review.revision, review.conversationId)) return undefined
       if (nativeDevice !== undefined) {
         if (currentTrigger.details.program !== "communications-recap-v1") return undefined
-        const enrolled = await enrollmentIncarnationIn(sql)
-        if (enrolled === undefined || enrolled.id !== review.enrollmentId || enrolled.owner.agentId !== nativeDevice ||
-            enrolled.owner.connector !== nativeDevice || enrolled.owner.actorId !== review.ownerId) return undefined
+        if (await deviceEnrollmentId(sql, nativeDevice, review.ownerId) !== review.enrollmentId) return undefined
       }
       const previous = await grantIn(sql, review.triggerId)
       const current = () => {
@@ -87,7 +115,7 @@ module node {
   }
 }
 
-import { commitMessagesReview, readMessagesGrant, type MessagesReviewScope, type MessagesReviewWrite } from node
+import { commitMessagesReview, readMessagesGrant, reviewedOccurrence, type MessagesReaderOwner, type MessagesReviewScope, type MessagesReviewWrite, type ScheduledMessagesRead } from node
 export { scheduledMessagesReviewDigest } from node
 
 const NativeReview = Schema.Struct({
@@ -138,12 +166,6 @@ export effect function savedScheduledMessagesSource(adapter: IDatabaseAdapter, i
   return grant === undefined ? { tag: "OrdinaryPrompt" } : { tag: "ReviewedMessages", grant }
 }
 
-interface ScheduledMessagesRead {
-  readonly grant: ScheduledMessagesGrant
-  readonly scheduledAt: number
-  readonly timeZone: string
-}
-
 export effect function authorizeScheduledMessagesRead(
   adapter: IDatabaseAdapter,
   occurrence: ScheduledMessagesOccurrence,
@@ -182,14 +204,40 @@ export type ScheduledMessagesReader = (
   window: ScheduledMessagesWindow, current: () => Promise<boolean>, signal: AbortSignal,
 ) => Promise<ReviewedPhoneMessages>
 
+export type ScheduledMessagesOccurrenceReader = (occurrence: ScheduledMessagesOccurrence, signal: AbortSignal) => Promise<ReviewedPhoneMessages>
+
+export function reviewedMessagesReader(
+  adapter: IDatabaseAdapter, reader: ScheduledMessagesReader, owner: MessagesReaderOwner, serving: () => boolean,
+): ScheduledMessagesOccurrenceReader {
+  return (occurrence, signal) => runPromise(effect () => {
+    const clock = try Clock.Clock
+    const admit = effect () => {
+      const check = tryPromise({
+        try: () => reviewedOccurrence(adapter, occurrence, owner, () => serving() && !signal.aborted, () => clock.currentTimeMillisUnsafe()),
+        catch: (cause) => cause,
+      })
+      return check catch () => undefined
+    }
+    return try readAdmittedMessages(admit, reader, signal)
+  }, { signal })
+}
+
 export effect function readScheduledMessagesOccurrence(
   adapter: IDatabaseAdapter, occurrence: ScheduledMessagesOccurrence, currentAuthority: () => ScheduledMessagesAuthority,
   reader: ScheduledMessagesReader, signal: AbortSignal,
 ): ReviewedPhoneMessages!! {
+  return try readAdmittedMessages(effect () => {
+    const source = try savedScheduledMessagesSource(adapter, occurrence.triggerId)
+    return try authorizeScheduledMessagesRead(adapter, occurrence, source, currentAuthority)
+  }, reader, signal)
+}
+
+effect function readAdmittedMessages(
+  admit: () => (ScheduledMessagesRead | undefined)!!, reader: ScheduledMessagesReader, signal: AbortSignal,
+): ReviewedPhoneMessages!! {
   const unavailable = { kind: "Unavailable" } as const
   if (signal.aborted) return unavailable
-  const source = try savedScheduledMessagesSource(adapter, occurrence.triggerId)
-  const admitted = try authorizeScheduledMessagesRead(adapter, occurrence, source, currentAuthority)
+  const admitted = try admit()
   if (admitted === undefined || !knownZone(admitted.timeZone)) return unavailable
   const endAt = admitted.scheduledAt
   const civil = new Date(endAt).toLocaleDateString("en-CA", { timeZone: admitted.timeZone })
@@ -197,8 +245,7 @@ export effect function readScheduledMessagesOccurrence(
   if (!Number.isSafeInteger(startAt) || startAt < 0 || endAt < startAt || endAt - startAt > 26 * 3_600_000) return unavailable
   const isCurrent = effect () => {
     if (signal.aborted) return false
-    const latest = try savedScheduledMessagesSource(adapter, occurrence.triggerId)
-    const live = try authorizeScheduledMessagesRead(adapter, occurrence, latest, currentAuthority)
+    const live = try admit()
     return !signal.aborted && live?.grant.grantId === admitted.grant.grantId
   }
   if (startAt === endAt) return (try isCurrent()) ? { kind: "Read", texts: [], partial: false } : unavailable

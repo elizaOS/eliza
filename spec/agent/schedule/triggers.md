@@ -192,6 +192,11 @@ local day to the scheduled instant. It rechecks the active review during
 the read. The scheduler checks the same grant again before handing the
 result to the turn. An out-of-window result or a stale grant supplies no
 message data.
+Only the scheduled occurrence of the communications recap passes an
+admitted result to recap synthesis. The current sealed owner and enrollment
+are checked during the read. With no available native reader the recap
+reports Phone Messages as unavailable. A successful read reports whether
+its text excerpts were partial.
 
 ```quint
 type ScheduledMessagesGrant = { grantId: str, triggerId: str, revision: int, conversationId: str, ownerId: str, deviceId: str, enrollmentId: str, ownerGeneration: int, reviewedAt: int, expiresAt: int }
