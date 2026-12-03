@@ -61,9 +61,9 @@ export effect function conversationScreen(client: TelegramAccountClient): Conver
           const answer = page === undefined
             ? { type: "pageRead" as const, ticket: effect.ticket, ok: false, following: "", unread: 0, upTo: 0 }
             : { type: "pageRead" as const, ticket: effect.ticket, ok: true, following: page.cursor, unread: page.unread, upTo: page.messages[0]?.id ?? 0 }
+          if (page !== undefined) fileReceipt("telegram__conversation", effect.tag, moved)
           const taken = machine.send(answer) catch () => undefined
           if (taken === undefined || page === undefined) break
-          fileReceipt("telegram__conversation", effect.tag, moved)
           try Ref.update(rows, (shown) => effect.cursor === "" ? page.messages : [...shown, ...page.messages])
           if (effect.cursor === "" && taken.state.front) try report(effect.chat)
           try carry(taken)
@@ -74,9 +74,9 @@ export effect function conversationScreen(client: TelegramAccountClient): Conver
           break
         default: {
           const answer = change(effect) catch (failure) => failedChange(failure)
+          if (answer.outcome === "delivered") fileReceipt("telegram__conversation", effect.tag, moved)
           const taken = machine.send({ type: "changeAnswered", id: effect.id, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }) catch () => undefined
           if (taken === undefined) break
-          fileReceipt("telegram__conversation", effect.tag, moved)
           try Ref.set(told, answer)
           try Ref.update(rows, (shown) => shownAfter(shown, effect, answer))
         }
