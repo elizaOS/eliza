@@ -31,11 +31,15 @@ public final class CredentialReplay {
   private static final class MemorySlots implements DeviceCredentialStore.Slots {
     final Map<String, String> held = new HashMap<>();
     KeyWrite next = KeyWrite.WRITE;
+    private String unreadableConfirmation;
 
     private static boolean key(String slot) { return slot.contains(":key:") || slot.contains(":lease:"); }
 
     @Override public String read(String slot) throws IOException {
-      if (key(slot) && next == KeyWrite.UNREADABLE) throw new IOException("unreadable");
+      if (slot.equals(unreadableConfirmation)) {
+        unreadableConfirmation = null;
+        throw new IOException("unreadable");
+      }
       return held.get(slot);
     }
 
@@ -45,6 +49,7 @@ public final class CredentialReplay {
         throw new IOException("lost");
       }
       held.put(slot, value);
+      if (key(slot) && next == KeyWrite.UNREADABLE) unreadableConfirmation = slot;
     }
 
     @Override public void remove(String slot) { held.remove(slot); }
