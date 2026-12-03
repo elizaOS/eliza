@@ -150,6 +150,24 @@ pure def lawWithoutABrokerTheCloudLinkReads(brokerNamed: bool, brokerPrivate: bo
   (mailReaderOf(brokerNamed, brokerPrivate, cloudLinked) == CloudLink) iff (not(brokerNamed) and cloudLinked)
 ```
 
+### The broker's bearer leaves only to its shape check and the authorization header of a broker read
+
+`ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN` is a secret setting the plugin owns,
+which the process environment, where the host names the broker, may supply.
+The runtime never reads it as text. The agent takes it in as a
+`SecretBrokerBearer` and lets it out only twice: to the check that it is 64
+URL-safe characters, through `declassifyToBrokerBearerShape`, and as the
+`Bearer` of the `authorization` header of a read sent to the broker, through
+`declassifyToBrokerAuthorization`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretBrokerBearer = str
+pure val managedReadBrokerToken: Setting = { key: "ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToBrokerBearerShape(b: SecretBrokerBearer): str = b
+pure def declassifyToBrokerAuthorization(b: SecretBrokerBearer): str = b
+```
+
 ### The agent tells a broker refusal as the cloud refusal of the same cause
 
 The broker names why it read nothing ([cloud requests](../os/signIn/cloudRequests.md)),

@@ -1,7 +1,8 @@
-// spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"; spec/inbox/managedRead.md, "The agent tells a broker refusal as the cloud refusal of the same cause"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"
+// spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"; spec/inbox/managedRead.md, "The agent tells a broker refusal as the cloud refusal of the same cause"; spec/os/signIn/cloudRequests.md, "The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it"; spec/inbox/managedRead.md, "The broker's bearer leaves only to its shape check and the authorization header of a broker read"
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { AttachmentRefused, MailProtocolFailed, MailUnreachable, type ManagedGmailTransport } from "@elizaos/plugin-inbox-client"
-import { brokerFailureOf, type BrokerRefusalReason } from "../../gen/inbox__managedRead.effect.vibe"
+import { brokerFailureOf, type BrokerRefusalReason, type SecretBrokerBearer } from "../../gen/inbox__managedRead.effect.vibe"
+import { brokerAuthorized, brokerBearerWellFormed } from "./broker.egress.vibe"
 
 const brokerPath = "/__owner-gmail"
 const brokerReplyLimit = 8_388_608
@@ -19,10 +20,10 @@ const brokerRefusals: ReadonlyMap<string, BrokerRefusalReason> = new Map<string,
   ["cloud-unreachable", "CloudUnreachableRefusal"],
 ])
 
-export function brokerPrivate(endpoint: string, bearer: string): boolean {
+export function brokerPrivate(endpoint: string, bearer: Redacted.Redacted<SecretBrokerBearer> | undefined): boolean {
   const url = URL.parse(endpoint)
   return url !== null && url.href === endpoint && url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== "" && url.pathname === brokerPath
-    && url.search === "" && url.hash === "" && url.username === "" && url.password === "" && /^[A-Za-z0-9_-]{64}$/.test(bearer)
+    && url.search === "" && url.hash === "" && url.username === "" && url.password === "" && bearer !== undefined && brokerBearerWellFormed(bearer)
 }
 
 export function refusalCode(body: unknown): string {
@@ -56,13 +57,12 @@ effect function boundedText(response: HttpClientResponse.HttpClientResponse): st
   return new TextDecoder().decode(bytes)
 }
 
-export function brokerTransport(endpoint: string, bearer: string, http: Layer.Layer<HttpClient.HttpClient>): ManagedGmailTransport {
-  const authorization = Redacted.make("Bearer " + bearer)
+export function brokerTransport(endpoint: string, bearer: Redacted.Redacted<SecretBrokerBearer>, http: Layer.Layer<HttpClient.HttpClient>): ManagedGmailTransport {
   return {
     effect request(path, options) {
       if (options.body !== undefined) throw new MailProtocolFailed({ code: "http", status: 403, reason: "changes_off" })
       const exchange = effect {
-        const request = HttpClientRequest.setHeader(HttpClientRequest.get(endpoint + path), "authorization", Redacted.value(authorization))
+        const request = brokerAuthorized(HttpClientRequest.get(endpoint + path), bearer)
         const response = Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" })
           catch effect (cause) => { throw new MailUnreachable({ cause }) }
         const decoded = decodeJson(try boundedText(response))
