@@ -37,6 +37,7 @@ module node {
   interface WireRun {
     readonly status: string
     readonly source: string
+    readonly startedAt: number
     readonly error?: string
     readonly missedOccurrenceAt?: number
   }
@@ -71,6 +72,7 @@ module node {
   }
 
   const inferences = (cloud: CloudFake) => cloud.calls.filter((call) => call.path.endsWith("/chat/completions")).length
+  const lastModelRequest = (cloud: CloudFake) => JSON.stringify(cloud.calls.findLast((call) => call.path.endsWith("/chat/completions"))?.body ?? null)
 
   async function settle<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
     const until = performance.now() + 30_000
@@ -118,7 +120,8 @@ module node {
   }
 
   async function cronFiresOnceAndEditsStand(bench: Bench, start: number) {
-    const created = await ask<Replies["trigger"]>(bench, "POST", "/api/triggers", prompt(everyMinute))
+    const timezone = "Asia/Kathmandu"
+    const created = await ask<Replies["trigger"]>(bench, "POST", "/api/triggers", prompt({ ...everyMinute, timezone }))
     const id = created.body.trigger.id
     const listed = await ask<Replies["triggers"]>(bench, "GET", "/api/triggers")
     const enabled = await ask<Replies["trigger"]>(bench, "PUT", `/api/triggers/${id}`, { enabled: true, expectedRevision: 1 })
@@ -130,6 +133,11 @@ module node {
     const due = Math.ceil(start / 60_000) * 60_000
     vi.setSystemTime(due + 1_000)
     await settle("the scheduled run to reach the model", async () => inferences(bench.cloud), (count) => count > before)
+    const offset = 345 * 60_000
+    const localDay = new Date(due + offset).toISOString().slice(0, 10)
+    const midnight = new Date(Date.parse(localDay) - offset).toISOString()
+    const scheduled = new Date(due).toISOString()
+    const request = lastModelRequest(bench.cloud)
     const edit = { kind: "prompt", displayName: "Water", instructions: "Remind me to drink tea", timezone: "UTC", ...everyMinute, expectedRevision: 2 }
     const edited = await ask<Replies["trigger"]>(bench, "PUT", `/api/triggers/${id}`, edit)
     const staleEdit = await ask<Replies["any"]>(bench, "PUT", `/api/triggers/${id}`, edit)
@@ -148,6 +156,7 @@ module node {
         edited: { status: edited.status, revision: edited.body.trigger.revision },
         staleEdit: `${staleEdit.status} ${staleEdit.body.error ?? ""}`,
         fired: shape(runs.body.runs), inferences: inferences(bench.cloud) - before,
+        modelSawSavedZoneAndWindow: request.includes(`${localDay} in ${timezone}`) && request.includes(`[${midnight}, ${scheduled})`),
         kept: { instructions: after.body.trigger.instructions, revision: after.body.trigger.revision, enabled: after.body.trigger.enabled },
       },
     }
@@ -160,10 +169,16 @@ module node {
     const keyed = await ask<Replies["any"]>(bench, "POST", `/api/triggers/${id}/execute`, { idempotencyKey: "k1" })
     const unknown = await ask<Replies["any"]>(bench, "POST", "/api/triggers/no-such-trigger/execute", {})
     const runs = await runsOf(bench, id)
+    const manual = runs.body.runs.findLast((run) => run.source === "manual")
+    if (manual === undefined) throw new Error("The trigger did not record a manual run")
+    const started = new Date(manual.startedAt).toISOString()
+    const localDay = started.slice(0, 10)
+    const request = lastModelRequest(bench.cloud)
     return {
       disabled: { enabled: disabled.body.trigger.enabled, revision: disabled.body.trigger.revision },
       executed: { status: executed.status, body: executed.body }, keyed: keyed.status, unknown: unknown.status,
       runs: shape(runs.body.runs),
+      modelSawEditedZoneAndRunTime: request.includes(`${localDay} in UTC`) && request.includes(`[${localDay}T00:00:00.000Z, ${started})`),
     }
   }
 
@@ -334,7 +349,7 @@ effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRo
 
 const unavailable = "Prompt automation delivery conversation is unavailable"
 
-it.effect('A trigger is saved disabled, fires once on schedule, keeps edits made during its run, runs now while disabled, runs once per event, fails without its conversation and keeps 100 records (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits")', effect () => {
+it.effect('A trigger is saved disabled, fires once on its saved clock, keeps edits made during its run, runs now while disabled, runs once per event, fails without its conversation and keeps 100 records (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run\'s prompt is told to the model as the trigger that fired, and the history never shows it as the owner\'s message")', effect () => {
   const state = try scratch("schedule-triggers")
   const cloud = try cloudFake(deviceKey)
   const bench = try agent(state, cloud, "agent.sock", "user")
@@ -354,6 +369,7 @@ it.effect('A trigger is saved disabled, fires once on schedule, keeps edits made
       staleEdit: "409 stale_revision",
       fired: [{ status: "success", source: "scheduler" }],
       inferences: 1,
+      modelSawSavedZoneAndWindow: true,
       kept: { instructions: "Remind me to drink tea", revision: 3, enabled: true },
     },
     runNow: {
@@ -361,6 +377,7 @@ it.effect('A trigger is saved disabled, fires once on schedule, keeps edits made
       executed: { status: 200, body: { ok: true, result: { status: "success" } } },
       keyed: 400, unknown: 404,
       runs: [{ status: "success", source: "scheduler" }, { status: "success", source: "manual" }],
+      modelSawEditedZoneAndRunTime: true,
     },
     event: { said: 200, runs: [{ status: "success", source: "event" }], inferences: 2, ranFor: [observed.event.message], message: observed.event.message },
     gone: {
