@@ -39,8 +39,9 @@ export interface ActionBound {
 }
 
 type InputOf<B extends ActionBound> = B["input"]["Type"]
-type TagOf<In> = In extends { readonly tag: infer T extends string } ? T : never
-type FieldOf<In> = In extends unknown ? Exclude<keyof In, "tag"> : never
+type TagOf<In> = In extends string ? In : In extends { readonly tag: infer T extends string } ? T : never
+type FieldOf<In> = In extends string ? never : Exclude<keyof In, "tag">
+type ValueOf<In, V> = In extends string ? Extract<In, V> : Extract<In, { readonly tag: V }>
 type ActsAs<B extends ActionBound> = B["instance"]["actsAs"][number]
 
 type Advertised<T> = T extends string | number | boolean ? true
@@ -70,10 +71,13 @@ export interface ActionTools<By> {
   readonly callback: HandlerCallback | undefined
 }
 
+export type Bounds = Pick<ActionParameterSchema, "minimum" | "maximum" | "minLength" | "maxLength" | "pattern">
+
 export type ActionShell<B extends ActionBound, By> = Omit<Action, "name" | "contexts" | "contextGate" | "roleGate" | "parameters" | "handler" | "validate"> & {
   readonly validate?: Validator
   readonly describe: { readonly [F in FieldOf<InputOf<B>>]: string } & { readonly action?: string }
-  readonly handle: { readonly [V in TagOf<InputOf<B>>]: (value: Extract<InputOf<B>, { readonly tag: V }>, tools: ActionTools<By>) => Promise<Handled<FiledOn<B, V>> | Refused> }
+  readonly bounds?: { readonly [F in FieldOf<InputOf<B>>]?: Bounds }
+  readonly handle: { readonly [V in TagOf<InputOf<B>>]: (value: ValueOf<InputOf<B>, V>, tools: ActionTools<By>) => Promise<Handled<FiledOn<B, V>> | Refused> }
 } & ([ActsAs<B>] extends [never] ? { readonly sign?: undefined } : { readonly sign: (sender: ActsAs<B>) => By })
 
 interface Field {
@@ -87,6 +91,7 @@ interface Variant {
   readonly tag: string
   readonly wire: string
   readonly fields: readonly Field[]
+  readonly bare: boolean
 }
 
 const roleOfGate: { readonly [K in "OWNER" | "ADMIN" | "MEMBER" | "GUEST"]: Role } = { OWNER: "Owner", ADMIN: "Admin", MEMBER: "User", GUEST: "Guest" }
@@ -140,21 +145,22 @@ function advertise(ast: SchemaAST.AST): ActionParameterSchema {
 
 function variantsOf(input: Schema.Decoder<unknown>): readonly Variant[] {
   const ast = input.ast
-  return (ast._tag === "Union" ? ast.types : [ast]).flatMap((member) => {
+  return (ast._tag === "Union" ? ast.types : [ast]).flatMap((member): Variant[] => {
+    if (member._tag === "Literal" && typeof member.literal === "string") return [{ tag: member.literal, wire: snake(member.literal), fields: [], bare: true }]
     const tag = tagOf(member)
     if (!tag || member._tag !== "Objects") return []
     const fields = member.propertySignatures.filter((p) => p.name !== "tag").map((p): Field => {
       const optional = optionalOf(p.type)
       return { name: String(p.name), schema: advertise(p.type), optional: optional && { none: optional.none, some: optional.some }, literals: literalsOf(p.type) }
     })
-    return [{ tag, wire: snake(tag), fields }]
+    return [{ tag, wire: snake(tag), fields, bare: false }]
   })
 }
 
-function parametersOf(variants: readonly Variant[], describe: Readonly<Record<string, string>>): ActionParameter[] {
+function parametersOf(variants: readonly Variant[], describe: Readonly<Record<string, string>>, bounds: Readonly<Record<string, Bounds | undefined>>): ActionParameter[] {
   const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].sort()
   if (variants.length === 1) {
-    return variants[0].fields.map((f): ActionParameter => ({ name: f.name, description: describe[f.name] ?? "", required: !f.optional, schema: f.schema }))
+    return variants[0].fields.map((f): ActionParameter => ({ name: f.name, description: describe[f.name] ?? "", required: !f.optional, schema: { ...f.schema, ...bounds[f.name] } }))
   }
   return [
     { name: "action", description: describe.action ?? "", required: true, schema: { type: "string", enum: variants.map((v) => v.wire) } },
@@ -168,7 +174,7 @@ function parametersOf(variants: readonly Variant[], describe: Readonly<Record<st
         required: false,
         subactions: using.map((v) => v.wire),
         ...(needing.length ? { requiredForSubactions: needing.map((v) => v.wire) } : {}),
-        schema: field.schema,
+        schema: { ...field.schema, ...bounds[name] },
       }
     }),
   ]
@@ -180,7 +186,8 @@ function parametersIn(options: unknown): Record<string, unknown> {
   return typeof record.parameters === "object" && record.parameters !== null && !Array.isArray(record.parameters) ? record.parameters as Record<string, unknown> : record
 }
 
-function raw(variant: Variant, params: Record<string, unknown>): Record<string, unknown> {
+function raw(variant: Variant, params: Record<string, unknown>): unknown {
+  if (variant.bare) return variant.tag
   const absent = (value: unknown) => value === undefined || value === null || value === ""
   const literal = (f: Field, value: unknown) => (f.literals.length === 0 ? value : f.literals.find((l) => snake(l) === normalizeSubaction(value)) ?? value)
   return {
@@ -221,7 +228,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
   bound: B,
   shell: false extends Plain<InputOf<B>> ? "an action's input fields are text, whole numbers, flags, lists of them or optional ones, never a secret" : ActionShell<B, By>,
 ): Action {
-  const { describe, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
+  const { describe, bounds, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
   const instance = bound.instance
   const variants = variantsOf(bound.input)
   const contexts = instance.contexts.map((context) => snake(context) as AgentContext)
@@ -233,7 +240,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
     contexts,
     contextGate: { anyOf: contexts },
     roleGate: { minRole: instance.role.toUpperCase() as RoleGateRole },
-    parameters: parametersOf(variants, describe),
+    parameters: parametersOf(variants, describe, bounds ?? {}),
     validate: validate ?? (() => Promise.resolve(true)),
     handler: async (runtime, message, state, options, callback) => {
       const params = parametersIn(options)
