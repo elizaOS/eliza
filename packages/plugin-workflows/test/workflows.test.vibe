@@ -724,7 +724,7 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const ran = try act({ action: "run", workflowName: "the morning check in workflow" })
   const unknown = try act({ action: "run", workflowName: "evening wind down" })
   const badCron = try act({ action: "create", name: "Broken", instruction: "Say hello", cron: "every day at ten" })
-  const missingChat = try act({ action: "create", name: "Missing chat", instruction: "Say hello", cron: "0 22 * * *" }, stringToUuid("missing-chat"))
+  const missingChat = try act({ action: "create", name: "Missing chat", instruction: "Say hello", cron: "0 22 * * *" }, chatRoom("missing-chat", 3).id)
   const created = try act({ action: "create", name: "Daily summary", instruction: "Summarize everything that happened in Slack, Telegram, email and messages today", cron: "0 22 * * *", deliveryConversationId: newerConversation })
   const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId }) => ({ displayName, enabled, timezone, timing, deliveryConversationId }))
   const sameName = try act({ action: "create", name: "Daily summary", instruction: "Again", cron: "0 21 * * *" })
