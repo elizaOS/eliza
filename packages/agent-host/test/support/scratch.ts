@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { NativeMessagesReviewTerms } from "../../src/access/auth.vibe";
 
 export function signMessagesReview(terms: NativeMessagesReviewTerms, epoch: number) {
-  const key = Buffer.alloc(32, 6);
+  const key = Buffer.from(messagesReviewTestKey, "base64url");
   const content = [
     "eliza.native.scheduled-messages-review.v1", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
     terms.enrollmentId, terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
@@ -14,6 +14,8 @@ export function signMessagesReview(terms: NativeMessagesReviewTerms, epoch: numb
   ].join("\n");
   return { key: key.toString("base64url"), proof: createHmac("sha256", key).update(content).digest("hex") };
 }
+
+export const messagesReviewTestKey = Buffer.alloc(32, 6).toString("base64url");
 
 export interface Scratch {
   readonly path: string;

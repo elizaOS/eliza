@@ -4,7 +4,7 @@ import { parseLaunch } from "../src/host/launch.vibe"
 import { startAgent } from "../src/host/process.vibe"
 import { triggersModuleName } from "../src/schedule/trigger-routes.vibe"
 import { cloudFake, deviceKey, host, scratch } from "./support/kernel.vibe"
-import { launchDocument, launchFrame, type Scratch } from "./support/scratch.ts"
+import { launchDocument, launchFrame, messagesReviewTestKey, type Scratch } from "./support/scratch.ts"
 import type { CloudFake } from "./support/cloud-fake.ts"
 
 module node {
@@ -14,6 +14,8 @@ module node {
   import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, stringToUuid, validateUuid, type UUID } from "@elizaos/core"
   import type { RunningAgent } from "../src/host/process.vibe"
   import { nativeMessagesReviewAuthorizations, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
+  import { enrollmentIncarnationIn } from "../src/device-actions/store.vibe"
+  import { withinTransaction } from "../src/storage/transaction.vibe"
   import { authorizeScheduledMessagesRead, commitScheduledMessagesReview, readScheduledMessagesOccurrence, savedScheduledMessagesSource, scheduledMessagesReviewDigest } from "../src/schedule/reviewed-messages.vibe"
   import { promptTriggersServiceType, type PromptTriggersApi } from "../src/schedule/triggers.vibe"
   import { getTrigger, triggerKeeping } from "../src/schedule/store.vibe"
@@ -131,6 +133,34 @@ module node {
       kind: "prompt", displayName: "Nightly recap", instructions: "Summarize Slack only", timezone: "UTC",
       triggerType: "cron", cronExpression, expectedRevision: enabled.trigger.revision,
     })
+    const deviceId = runtime.agentId
+    const enrollmentHeaders = { "x-eliza-device-id": deviceId, "x-eliza-device-key": "a".repeat(64) }
+    const deviceCall = async (verb: "register" | "revoke") => {
+      const response = await request(bench.socket, { method: "POST", path: `/api/client-devices/${verb}`, token: bench.frame.token,
+        headers: enrollmentHeaders, ...(verb === "register" ? { body: { capabilities: [] } } : {}) })
+      if ("refused" in response) throw new Error("The fixture could not reach device enrollment")
+      return response.status
+    }
+    const registered = await deviceCall("register")
+    const incarnation = await withinTransaction(runtime.adapter, "Messages fixture enrollment", enrollmentIncarnationIn)
+    const row = await Effect.runPromise(getTrigger(runtime.adapter, id))
+    if (incarnation === undefined || row === undefined) throw new Error("The fixture could not read the enrolled recap")
+    const terms: NativeMessagesReviewTerms = {
+      id: "5eac28ab-ec6d-4042-923b-67c8f35595de", ownerId: account.userId, organizationId: account.organizationId,
+      deviceId, enrollmentId: incarnation.id, ownerGeneration: 5, triggerId: id, revision: enabled.trigger.revision, conversationId,
+      digest: scheduledMessagesReviewDigest(row, undefined), decision: "authorize", grantExpiresAt: due.getTime() + 60_000,
+      expiresAt: Date.now() + 25_000,
+    }
+    const native = (review: NativeMessagesReviewTerms, proof: string) =>
+      ask<Replies["any"]>(bench, "POST", "/api/host/scheduled-messages-review", { terms: review, proof })
+    const forged = await native(terms, "0".repeat(64))
+    const previousTenure = { ...terms, ownerGeneration: 4 }
+    const older = await native(previousTenure, signMessagesReview(previousTenure, bench.frame.epoch).proof)
+    const trusted = await native(terms, signMessagesReview(terms, bench.frame.epoch).proof)
+    const revoked = await deviceCall("revoke")
+    const reenrolled = await deviceCall("register")
+    const stale = { ...terms, id: "40c8c562-23ff-4b36-8996-b9ab100b5374", digest: scheduledMessagesReviewDigest(row, terms.id) }
+    const superseded = await native(stale, signMessagesReview(stale, bench.frame.epoch).proof)
     const before = inferences(bench.cloud)
     vi.setSystemTime(due.getTime() + 1_000)
     const run = await settle("the scheduled recap", () => runsOf(bench, id), ({ body }) => body.runs.length > 0)
@@ -139,6 +169,7 @@ module node {
     const recapReply = history.body.messages.find(({ text }) => text.startsWith("I couldn't read the sources"))
     return {
       forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status, changedReads: changedReads.status,
+      reviewed: [registered, forged.status, older.status, trusted.status, revoked, reenrolled, superseded.status],
       runs: shape(run.body.runs), storedProgram: (await prompts.list()).find((trigger) => trigger.id === id)?.program,
       recapInferences: inferences(bench.cloud) - before,
       ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text,
@@ -464,8 +495,9 @@ module node {
 
 import { communicationsRecapJourney, fakeClock, missedAfterRestart, observeLegacyEvent, planMissed, realClock, seedLegacyEvent, triggerJourney, type Bench } from node
 
-effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner") {
-  const frame = launchFrame({ credential: { version: 1, value: deviceKey } })
+effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner", nativeMessages = false) {
+  const frame = launchFrame({ credential: { version: 1, value: deviceKey },
+    ...(nativeMessages ? { storageKey: "workflow-device-key", nativeMessagesReviewKey: messagesReviewTestKey, nativeMessagesReviewOwnerGeneration: 5 } : {}) })
   const config = try Effect.try(() => launchDocument({
     callerRole, persistMemory: true, load: [triggersModuleName], backend: { kind: "cloud", origin: cloud.origin },
   }))
@@ -479,14 +511,15 @@ effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRo
 
 const unavailable = "Prompt automation delivery conversation is unavailable"
 
-it.effect('A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads")', effect () => {
+it.effect('A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review")', effect () => {
   const state = try scratch("scheduled-communications-recap")
   const cloud = try cloudFake(deviceKey)
   try acquireRelease(Effect.sync(() => fakeClock(Date.now())), () => Effect.sync(() => realClock()))
-  const bench = try agent(state, cloud, "agent.sock")
+  const bench = try agent(state, cloud, "agent.sock", "owner", true)
   const observed = try host("communications recap journey", () => communicationsRecapJourney(bench))
   try Effect.try(() => assert.deepStrictEqual(observed, {
     forgedTrigger: 400, forgedTurn: 400, ordinary: 200, changedReads: 400,
+    reviewed: [200, 403, 403, 200, 200, 200, 409],
     runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
     recapInferences: 0, ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
   }))

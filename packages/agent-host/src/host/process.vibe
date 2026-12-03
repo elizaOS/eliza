@@ -53,7 +53,8 @@ module node {
   import { builtinModules, hostServicesAdmitted, storagePlugin } from "../../gen/agent__plugins__profile.effect.vibe"
   import { hostModulesAdmitted } from "../../gen/agent__plugins__bundle.effect.vibe"
   import { runStateOf, statusRoutes } from "./status.vibe"
-  import { authRoutes, nativeWalletAuthorizations } from "../access/auth.vibe"
+  import { authRoutes, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations } from "../access/auth.vibe"
+  import { nativeMessagesReviewRoute } from "../schedule/reviewed-messages.vibe"
   import { createRouter } from "../access/router.vibe"
   import { listenOnSocket } from "../access/socket.vibe"
   import { feedsOver } from "../access/event-feeds.vibe"
@@ -225,6 +226,10 @@ module node {
       hasStorageKey: authority.storageKey !== undefined, account: modeledLaunch.account })
     const nativeWallet = walletOwner.tag === "SignedIn" && authority.nativeWalletKey !== undefined
       ? nativeWalletAuthorizations({ nativeWalletKey: authority.nativeWalletKey, epoch: authority.epoch, userId: walletOwner.userId, organizationId: walletOwner.organizationId }) : undefined
+    const nativeMessagesReview = walletOwner.tag === "SignedIn" && authority.nativeMessagesReviewKey !== undefined &&
+      authority.nativeMessagesReviewOwnerGeneration !== undefined
+      ? nativeMessagesReviewAuthorizations(authority.nativeMessagesReviewKey, authority.epoch, walletOwner.userId,
+        walletOwner.organizationId, authority.nativeMessagesReviewOwnerGeneration) : undefined
     const events = createEventHub()
     let detachReports = () => {}
     let detachInbox = () => {}
@@ -332,6 +337,8 @@ module node {
         routes: [
           ...statusRoutes({ agentId, name: launch.character.name, serverInstanceId: status.serverInstanceId, backend: backendOf(launch.model), embeddings: launch.embeddings, state: () => runStateOf(lifecycle.get()), binding: () => Effect.runSync(models.state()), now: Date.now }),
           ...authRoutes(agentId),
+          ...(nativeMessagesReview === undefined ? [] : [nativeMessagesReviewRoute(adapter, agentId, nativeMessagesReview,
+            () => runStateOf(lifecycle.get()) === "running")]),
           ...conversationRoutes(runtime, conversationOwner, launch.character.name, events.conversationUpdated, device),
           ...enrollment.routes,
           ...(launch.callerRole === "owner" ? proposalReviewRoutes(adapter, enrollment.deviceSender, agenda === undefined ? "workflow" : "agenda-and-workflow") : []),

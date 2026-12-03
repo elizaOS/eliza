@@ -1,7 +1,7 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
-import { firstOfLocalDay, knownZone } from "@elizaos/agent"
+import { firstOfLocalDay, knownZone, type LocalRoute } from "@elizaos/agent"
 import type { IDatabaseAdapter } from "@elizaos/core"
-import type { VerifiedMessagesReview } from "../access/auth.vibe"
+import type { nativeMessagesReviewAuthorizations, VerifiedMessagesReview } from "../access/auth.vibe"
 import {
   admitsScheduledMessages, type ScheduledCommunicationsSource, type ScheduledMessagesAuthority, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence,
 } from "../../gen/agent__schedule__triggers.effect.vibe"
@@ -13,6 +13,7 @@ module node {
   import type { IDatabaseAdapter } from "@elizaos/core"
   import { scheduledMessagesReviewFor, type ScheduledMessagesGrant } from "../../gen/agent__schedule__triggers.ts"
   import type { VerifiedMessagesReview } from "../access/auth.vibe"
+  import { enrollmentIncarnationIn } from "../device-actions/store.vibe"
   import { withinTransaction, type Sql } from "../storage/transaction.vibe"
   import { triggerIn, type StoredTrigger } from "./store.vibe"
 
@@ -43,10 +44,17 @@ module node {
 
   export function commitMessagesReview(
     adapter: IDatabaseAdapter, review: VerifiedMessagesReview, scope: () => MessagesReviewScope | undefined, time: () => number,
+    nativeDevice?: string,
   ): Promise<MessagesReviewWrite | undefined> {
     return withinTransaction(adapter, "scheduled Messages review", async (sql) => {
       const currentTrigger = await triggerIn(sql, review.triggerId, true)
       if (currentTrigger === undefined || !scheduledMessagesReviewFor(currentTrigger.state, review.revision, review.conversationId)) return undefined
+      if (nativeDevice !== undefined) {
+        if (currentTrigger.details.program !== "communications-recap-v1") return undefined
+        const enrolled = await enrollmentIncarnationIn(sql)
+        if (enrolled === undefined || enrolled.id !== review.enrollmentId || enrolled.owner.agentId !== nativeDevice ||
+            enrolled.owner.connector !== nativeDevice || enrolled.owner.actorId !== review.ownerId) return undefined
+      }
       const previous = await grantIn(sql, review.triggerId)
       const current = () => {
         const now = time()
@@ -81,6 +89,40 @@ module node {
 
 import { commitMessagesReview, readMessagesGrant, type MessagesReviewScope, type MessagesReviewWrite } from node
 export { scheduledMessagesReviewDigest } from node
+
+const NativeReview = Schema.Struct({
+  terms: Schema.Struct({
+    id: Schema.String, ownerId: Schema.String, organizationId: Schema.String, deviceId: Schema.String, enrollmentId: Schema.String,
+    ownerGeneration: Schema.Int, triggerId: Schema.String, revision: Schema.Int, conversationId: Schema.String, digest: Schema.String,
+    decision: Schema.Literals(["authorize", "revoke"]), grantExpiresAt: Schema.Int, expiresAt: Schema.Int,
+  }),
+  proof: Schema.String,
+})
+const decodeNativeReview = Schema.decodeUnknownOption(NativeReview, { onExcessProperty: "error" })
+
+export function nativeMessagesReviewRoute(
+  adapter: IDatabaseAdapter, deviceId: string,
+  verify: NonNullable<ReturnType<typeof nativeMessagesReviewAuthorizations>>, serving: () => boolean,
+): LocalRoute {
+  return {
+    method: "POST", path: "/api/host/scheduled-messages-review",
+    async handler(input) {
+      const claim = Option.getOrUndefined(decodeNativeReview(input.body))
+      if (claim === undefined) return { status: 400, body: { error: "invalid_native_review" } }
+      const active = () => serving() && !input.signal.aborted
+      const verified = active() && claim.terms.deviceId === deviceId
+        ? verify(claim.terms, claim.proof, Date.now()) : undefined
+      if (verified === undefined) return { status: 403, body: { error: "native_review_refused" } }
+      try {
+        const written = await commitMessagesReview(adapter, verified, () => active() ? verified : undefined, Date.now, deviceId)
+        return written === undefined ? { status: 409, body: { error: "native_review_stale" } }
+          : { status: 200, body: { status: written.kind } }
+      } catch {
+        return { status: 503, body: { error: "native_review_unavailable" } }
+      }
+    },
+  }
+}
 
 export effect function commitScheduledMessagesReview(
   adapter: IDatabaseAdapter, review: VerifiedMessagesReview, currentScope: () => MessagesReviewScope | undefined,
