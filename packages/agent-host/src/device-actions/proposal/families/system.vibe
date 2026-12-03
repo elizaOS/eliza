@@ -13,7 +13,7 @@ type Volume = Extract<DeviceOperation, { readonly type: "system_volume" }>
 
 const systemTypes = ["system_volume", "system_appearance", "system_text_size"] as const satisfies readonly DeviceOperationType[]
 
-const volumeGuidance = "system_volume changes one volume of the owner's phone: stream media (music, video, games, \"the sound\" or \"the volume\" with no other word), ring (ringtone and notifications; \"silent\" or \"silence the phone\" is ring with change mute) or alarm. Give change (max, up, down, mute, unmute) for a step, or percent 0-100 for a level the owner named, never both."
+const volumeGuidance = "system_volume changes one volume of the owner's phone: stream media (music, video, games, \"the sound\" or \"the volume\" with no other word), ring (ringtone and notifications; \"silent\" or \"silence the phone\" is ring with change mute) or alarm. Give change (max, up, down, mute, unmute) for a step, or percent 0-100 for a level the owner named, never both. A mute may leave the level and mute state unchanged. Say you are making the attempt and report only the state the phone returns."
 const appearanceGuidance = "system_appearance sets the phone's display to light mode, dark mode, or system (follow the phone's own setting)."
 const textSizeGuidance = "system_text_size makes the phone's text larger or smaller by one step, or sets percent (50-200, 100 is normal) when the owner named a size."
 const outcomeGuidance = "A system change runs on the phone right after your reply: say that you are making it, never that it is done or what level resulted. A later phone status shows what the phone read back."
@@ -60,7 +60,7 @@ function volumeDoing(operation: Volume): string {
     case "max": return `Setting the ${stream} to maximum.`
     case "up": return `Turning the ${stream} up.`
     case "down": return `Turning the ${stream} down.`
-    case "mute": return operation.stream === "ring" ? "Silencing the ringer." : `Muting the ${stream}.`
+    case "mute": return operation.stream === "ring" ? "Trying to silence the ringer." : `Trying to mute the ${stream}.`
     case "unmute": return `Unmuting the ${stream}.`
     case undefined: return `Changing the ${stream}.`
   }
@@ -85,7 +85,7 @@ function readback(operation: SystemOperation, result: unknown): string | undefin
   switch (operation.type) {
     case "system_volume": {
       const read = readResult(operation, result)
-      return read === undefined ? undefined : `The phone read the ${streamWords[read.stream]} back at ${read.percent}%${read.muted ? ", muted" : ""}.`
+      return read === undefined ? undefined : `The phone read the ${streamWords[read.stream]} back at ${read.percent}%${read.muted ? ", muted" : operation.change === "mute" ? ", unmuted" : ""}.`
     }
     case "system_appearance": {
       const read = readResult(operation, result)
@@ -119,8 +119,7 @@ function statusWords(status: PhoneStatus): readonly string[] {
   ]
 }
 
-/** The phone status a message carries, as the model reads it beside that message; nothing when the message carries none. */
-export function phoneStatusNote(turn: Pick<DeviceTurn, "message">): string | undefined {
+function phoneStatusNote(turn: Pick<DeviceTurn, "message">): string | undefined {
   const status = readPhoneStatus(turn.message.content.metadata)
   const words = status === undefined ? [] : statusWords(status)
   return words.length === 0 ? undefined : `${statusLead}: ${words.join("; ")}. ${statusUse}`

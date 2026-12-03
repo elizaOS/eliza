@@ -575,10 +575,16 @@ card only for that message, so a later message that asks again, such as
 
 The reply follows the choice. A pending request that carries the message
 tells the model that it is a handoff that has not run yet, so the model
-never claims what it found or shows; where the family gives the owner a
-sentence for it ("Opening example.com."), the model gets that sentence as
-what the phone shows and words the reply itself, so the owner never hears
-the family's sentence beside the model's. One kept for review asks the
+never claims what it found or shows, nor repeats what an earlier message
+said of it, which may be out of date. Where the family gives the owner a
+sentence for it ("Opening example.com.", "Switching to the “reddit”
+tab."), that sentence, which says what the phone is about to do and never
+what it did, is the whole reply, as a review's is: the phone answers after
+the reply, so no words written before it may say the request was done,
+found or shown. Only where the family gives none does the model word the
+reply, told the same. What the phone then did reaches the owner as its
+receipt does: a read's completion, the phone's own note, or what a later
+turn learns. One kept for review asks the
 owner to review it on the phone, in the family's words and in the turn's
 time zone, since the review is the owner's own step. An approved or
 running one only tells the model its state. The emergency keypad's safety

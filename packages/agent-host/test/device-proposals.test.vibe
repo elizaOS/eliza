@@ -419,7 +419,7 @@ it.live(`A warm-up the enrolled phone asks for sends the system prompt, tools an
   }, { warmed: 202, answered: 200, sameSystem: true, sameTools: true, deviceTool: true, sameKey: true, caps: [undefined, undefined, undefined, undefined] }))
 }, 120_000)
 
-it(`A Browser open grounded as asked carries the owner's message only on a phone that negotiated opening it at once, and that capability binds no other operation or family (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {
+it(`A Browser open or control grounded as asked carries the owner's message only on a phone that negotiated opening it at once, a tab close never, and that capability binds no other family (spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card")`, () => {
   const message = (metadata: unknown) => ({ id: "00000000-0000-4000-8000-000000000021" as UUID, content: { text: "Open https://www.acme.ai/ in Browser.", metadata } }) as unknown as Memory & { readonly id: UUID }
   const opens = negotiation(true, "files.browser.v1,browser.open-direct.v1")
   const reviews = negotiation(true, "files.browser.v1")
@@ -430,14 +430,15 @@ it(`A Browser open grounded as asked carries the owner's message only on a phone
   assert.deepStrictEqual({
     opensAtOnce: directRequests({ message: plain, negotiation: opens }, "browser", navigate),
     reviewedWithout: directRequests({ message: plain, negotiation: reviews }, "browser", navigate),
-    searchStaysReviewed: directRequests({ message: plain, negotiation: opens }, "browser", { type: "browser_search", query: "acme" }),
+    searchOpensAtOnce: directRequests({ message: plain, negotiation: opens }, "browser", { type: "browser_search", query: "acme" }),
+    tabCloseStaysReviewed: directRequests({ message: plain, negotiation: opens }, "browser", { type: "browser_tab_close", target: "acme" }),
     otherFamily: directRequests({ message: plain, negotiation: opens }, "telephony", { type: "sms_send", recipients: ["4155550100"], body: "hi", subscriptionId: 1 }),
     conversationOpens: directRequests({ message: filesOnly, negotiation: reviews }, "telephony", conversation),
     draftStaysReviewed: directRequests({ message: filesOnly, negotiation: reviews }, "telephony", { ...conversation, body: "hi" }),
     filesStillDirect: directRequests({ message: filesOnly, negotiation: opens }, "files", { type: "files_open", path: "a.txt" }),
     filesModeOpensNothing: directRequests({ message: filesOnly, negotiation: reviews }, "browser", navigate),
   }, {
-    opensAtOnce: true, reviewedWithout: false, searchStaysReviewed: false, otherFamily: false, conversationOpens: true, draftStaysReviewed: false,
+    opensAtOnce: true, reviewedWithout: false, searchOpensAtOnce: true, tabCloseStaysReviewed: false, otherFamily: false, conversationOpens: true, draftStaysReviewed: false,
     filesStillDirect: true, filesModeOpensNothing: false,
   })
 })

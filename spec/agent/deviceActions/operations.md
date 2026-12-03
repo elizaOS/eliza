@@ -485,8 +485,21 @@ The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
 refused. A control marked consequential (it sends, calls, pays, signs out
 or deletes) runs only after the owner approves a review card that names it;
-every other press or fill of a control on screen is bound to the owner's
-message and runs at once. A control inside a review or approval card, the
+every other press or fill of a control on screen runs at once only for a
+whole affirmative instruction that names the same control, using its
+screen label or a known phrase for that view. A direct fill also names the
+same field and gives the exact value to write. In an Inbox draft showing
+both editable Subject and Message fields, "edit the email title to be"
+and "draft email text" name Subject and Message respectively, with their
+quoted value copied exactly. An affirmative request to rewrite that email
+draft more professionally can propose replacement text for Message only
+while its current text is visible, nonempty and uncut. The owner reviews
+the replacement before it can go in. A description, quotation or negated
+instruction results in no proposal. An affirmative press whose
+control cannot be matched to the owner's words waits for review. Calls,
+texts, emails and chat messages go only through their own operations: the
+agent refuses a generic press of a Call or Send control for those apps,
+even if the phone described the control. A control inside a review or approval card, the
 assistant's own chat, a password or other secret field and a withheld
 screen are never described, so never named, and the phone refuses them
 whatever label arrives. A fill never submits: sending what was typed is a
@@ -496,6 +509,7 @@ press of its own.
 type LabelMatch = NoControlMatches | OneControlMatches | SeveralControlsMatch
 type ControlConsequence = NoConsequence | OutwardConsequence | DestructiveConsequence
 type ScreenRun = ControlRunsNow | ControlNeedsReview | ControlNotRun
+type ScreenRequest = ScreenNotAsked | ScreenUnclear | ScreenExplicit | ScreenDedicated
 pure val screenLabelUnits = 120
 pure val screenValueUnits = 4000
 pure val exactValues = Set(0, 1, 2)
@@ -510,6 +524,10 @@ pure def screenRun(found: LabelMatch, consequence: ControlConsequence, usable: b
   if (found != OneControlMatches or not(usable)) ControlNotRun
   else if (consequence == NoConsequence or reviewed) ControlRunsNow
   else ControlNeedsReview
+pure def screenRequestRun(request: ScreenRequest, control: ScreenRun): ScreenRun =
+  if (request == ScreenNotAsked or request == ScreenDedicated or control == ControlNotRun) ControlNotRun
+  else if (request == ScreenExplicit and control == ControlRunsNow) ControlRunsNow
+  else ControlNeedsReview
 pure def lawAnExactLabelWins(sameLetters: int, beginnings: int): bool = labelMatch(1, sameLetters, beginnings) == OneControlMatches
 pure def lawAnAmbiguousLabelRunsNothing(consequence: ControlConsequence, usable: bool, reviewed: bool): bool =
   screenRun(SeveralControlsMatch, consequence, usable, reviewed) == ControlNotRun
@@ -517,6 +535,10 @@ pure def lawAConsequentialControlRunsOnlyReviewed(found: LabelMatch, consequence
   screenRun(found, consequence, usable, false) == ControlRunsNow implies consequence == NoConsequence
 pure def lawADisabledControlNeverRuns(found: LabelMatch, consequence: ControlConsequence, reviewed: bool): bool =
   screenRun(found, consequence, false, reviewed) == ControlNotRun
+pure def lawOnlyAnExplicitAvailableScreenRequestRunsNow(request: ScreenRequest, control: ScreenRun): bool =
+  (screenRequestRun(request, control) == ControlRunsNow) iff (request == ScreenExplicit and control == ControlRunsNow)
+pure def lawAnUnaskedOrDedicatedScreenRequestIsNeverProposed(control: ScreenRun): bool =
+  screenRequestRun(ScreenNotAsked, control) == ControlNotRun and screenRequestRun(ScreenDedicated, control) == ControlNotRun
 ```
 
 ### A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back
@@ -533,10 +555,10 @@ owner's own message asked for runs without a review.
 
 An applied result is the phone's own readback and never the level asked: the
 stream's level in percent and whether it reads muted, the appearance the
-phone kept, or the text size it applied. Android keeps an alarm audible, so a
-muted alarm may read back its lowest level and not zero, and the result says
-that level. The agent's reply to the message never says the change is made:
-the phone makes it after the reply, and a later message learns the readback.
+phone kept, or the text size it applied. A mute attempt may leave the
+stream's volume and mute state unchanged. The agent says it is trying to
+mute the stream, and a later readback gives the actual level and whether
+the stream is muted. The phone makes the change after the reply.
 
 What the phone reads of itself as a message is sent (battery level and
 charging, the three volumes, the appearance, the text size, and the account

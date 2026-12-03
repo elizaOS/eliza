@@ -57,12 +57,13 @@ provider draft is made and no chat confirmation is armed. The draft holds
 only what the owner gave, any or none of it: recipients by the addresses
 the owner wrote, people the owner named in place of an address, a subject
 and a body. A named person travels as the name: the phone looks it up in
-its own contacts, which the agent never reads, so the answer says the draft
-is opening and never that an address was found. Where the agent could check
-Gmail and found no account connected for reading, the answer says no draft
-opened and that the phone offers Inbox to connect Gmail first; where it
-could not check, the answer says the draft is on its way to Inbox and that
-the phone's card shows whether it opened, never that it is open. When the current
+its own contacts, which the agent never reads. Only the phone's card under
+the reply knows whether the draft opened, whom it is addressed to, or what
+Inbox needs first, such as a draft already open there, so the reply is the
+action's own sentence and never the model's: that a new email is opening in
+Inbox, never that it is open or that an address was found, or, where the
+agent could check Gmail and found no account connected for reading, that no
+draft opened and that Gmail must be connected in Inbox first. When the current
 owner turn has both a Gmail source and an available composer, a thread,
 channel or another world, or a request naming an account, sender, copies,
 attachments or a send time, is sent to Inbox instead; without an active
