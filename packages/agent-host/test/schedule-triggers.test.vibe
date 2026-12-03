@@ -107,6 +107,7 @@ module node {
   const runsOf = (bench: Bench, id: string) => ask<Replies["runs"]>(bench, "GET", `/api/triggers/${id}/runs`)
   const shape = (runs: readonly WireRun[]) => runs.map(({ status, source, error }) => ({ status, source, ...(error === undefined ? {} : { error }) }))
 
+  /** @throws {never} */
   export function fixturePhoneMessages() {
     const windows: ScheduledMessagesWindow[] = []
     const reader: ScheduledMessagesReader = async (window, current, signal) => {
