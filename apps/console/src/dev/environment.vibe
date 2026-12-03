@@ -13,6 +13,7 @@ module node {
   import { Duration, Effect, Exit, Fiber, ManagedRuntime, Schema } from "effect"
   import { DevEnvironment, createServer, type EnvironmentModuleNode, type HotPayload, type Plugin, type ViteDevServer } from "vite"
   import { Schemas as LaunchSchemas } from "../../gen/agent__host__launch.effect.vibe"
+  import type { SecretLaunchToken } from "../../gen/agent__host__launch.ts"
   import { changeEffect } from "../../gen/agent__plugins__profile.ts"
   import { bearerAdded, declassifyBearer, devLoadAdmitted, parseEvent, respawnDelay, type Console, type Event as ConsoleEvent, type FetchSite, type RestartCause } from "../../gen/console.ts"
   import { Machine, machine } from "../../gen/console.effect.vibe"
@@ -29,8 +30,8 @@ module node {
     readonly directory: string
   }
 
-  const launchToken = Schema.decodeUnknownSync(LaunchSchemas.SecretLaunchToken)
   const sessionCookie = "eliza-console"
+  const launchToken = Schema.decodeUnknownSync(LaunchSchemas.SecretLaunchToken)
   const hostPackage = "@elizaos/agent-host"
   const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"])
   const loopbackPeers = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
@@ -154,7 +155,7 @@ module node {
     let child: ChildProcess | undefined
     let respawn: Fiber.Fiber<void> | undefined
     let modules: readonly PluginModule[] = []
-    let token = launchToken("")
+    let token: SecretLaunchToken | undefined
     let epoch = 0
     let restarting = false
     let closing = false
@@ -259,7 +260,7 @@ module node {
         response.statusCode = 403
         return response.end()
       }
-      if (child === undefined || !socketOwned()) {
+      if (child === undefined || token === undefined || !socketOwned()) {
         response.statusCode = 503
         return response.end()
       }
