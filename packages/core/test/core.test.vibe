@@ -13,6 +13,7 @@ import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
 import { redactSensitiveText } from "../src/security/redact.vibe"
+import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 
 module traceBoundary {
   import { types } from "node:util"
@@ -282,7 +283,7 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
     waiterStates,
   }
 
-  // spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"; spec/core/settings.md, "Setting and clearing align live secret and constructor slots"; spec/core/settings.md, "Story: Isolate settings between agents and keys"
+  // spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"; spec/core/settings.md, "Setting and clearing align live secret and constructor slots"; spec/core/settings.md, "Story: Isolate settings between agents and keys"; spec/core/settings.md, "Story: Keep credentials sealed from the boundary inward"
   const keys = ["API_TOKEN", "SHADOWED", "FLAG_OFF", "ZERO", "EMPTY", "BOOL_TEXT", "NESTED_TOKEN", "EXTRA_ONLY", "ENV_DIRECT", "ENV_VAR_ONLY", "CTOR_ONLY", "J01_PROCESS_ONLY", "FRESH_KEY", "P_DIRECT_EXTRA", "P_ENV_CTOR", "P_VARS_CTOR"]
   const read = effect (target: AgentRuntime) => {
     const values: Record<string, string | boolean | number | null> = {}
@@ -305,6 +306,20 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
     other: try read(other),
     linkedSecrets: runtime.character.secrets === runtime.character.settings?.secrets,
     settingsSlot: [runtime.settings.API_TOKEN, runtime.settings.CTOR_ONLY, runtime.settings.FRESH_KEY],
+  }
+
+  // spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
+  const sealedSetting = { key: "J01_SEALED_KEY", aliases: ["J01_SEALED_ALIAS"], secret: true, fromProcess: true } as const
+  runtime.setSetting("J01_SEALED_ALIAS", "  sealed-credential  ", true)
+  try host(() => runtime.registerPlugin({ name: "j01-sealed", description: "j01", settings: [sealedSetting, { key: "J01_SEALED_ALIAS", aliases: [], secret: false, fromProcess: false }] }))
+  const held = try Effect.try(() => runtime.getSecret(sealedSetting, SettingsSchemas.SecretSettingText))
+  try withEnv({ J01_PROCESS_SEALED: "from-process" })
+  const sealed = {
+    refused: ["J01_SEALED_KEY", "J01_SEALED_ALIAS"].map((key) => Effect.runSync(Effect.match(Effect.try(() => runtime.getSetting(key)), { onFailure: () => "refused", onSuccess: () => "read" }))),
+    held: held === undefined ? "absent" : String(held),
+    fromProcess: String(try Effect.try(() => runtime.getSecret({ key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: true }, SettingsSchemas.SecretSettingText))),
+    notFromProcess: (try Effect.try(() => runtime.getSecret({ key: "J01_PROCESS_SEALED", aliases: [], secret: true, fromProcess: false }, SettingsSchemas.SecretSettingText))) === undefined,
+    redacted: runtime.redactSecrets("key sealed-credential here").includes("sealed-credential"),
   }
 
   // spec/core/connectionLocks.md, "Story: Reconcile overlapping records without lost in-process updates"
@@ -417,8 +432,9 @@ it.live("Host a runtime from construction to close and restart (spec/core/runtim
   const failure = { rejectedWithBoom: initFailures.map((rejection) => rejection === boom), failedWaiter, failedLifecycle, closeLog: [...failingStore.closeLog] }
 
   try Effect.try(() => assert.deepStrictEqual(
-    { registered, keptFirst, stored, resolved, rotated, cleared, connected, fresh, modelFailure, shutdown, restart, failure },
+    { registered, keptFirst, stored, resolved, rotated, cleared, sealed, connected, fresh, modelFailure, shutdown, restart, failure },
     {
+      sealed: { refused: ["refused", "refused"], held: "<redacted>", fromProcess: "<redacted>", notFromProcess: true, redacted: false },
       registered: true,
       keptFirst: true,
       stored: { agents: ["Eliza"], entities: [["Eliza"]], lifecycle: "running", waiterStates: ["running", "running"] },
