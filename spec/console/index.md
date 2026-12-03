@@ -142,8 +142,10 @@ pure def lawAWriteNamesTheConsole(call: ProxyCall): bool = (bearerAdded(call) an
 
 The console mints the token in memory for each agent it spawns and writes it
 only in the launch frame on the agent's standard input; it is never in a
-file, an argument, the environment, a report or a page.
+file, an argument, the environment, a report or a page. The proxy lets it out
+whole only to the `Authorization` header of the request it forwards to the
+agent, through `declassifyToAuthorization`.
 
 ```quint
-pure def declassifyBearer(t: L::SecretLaunchToken): str = t
+pure def declassifyToAuthorization(t: L::SecretLaunchToken): str = t
 ```
