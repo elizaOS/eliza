@@ -467,6 +467,15 @@ public final class DeviceKeyJourney {
       seen.add(take("oldKeyAfterCancel", oldKey.equals(store.current().credentialId())));
       seen.add(take("mailAfterCancel", outcome(requests.send(origin, custody, "GET", feed, Map.of(), null))));
       seen.add(take("inferenceBeforeUpgrade", outcome(requests.send(origin, custody, "GET", models, Map.of(), null))));
+      int modelsSent = cloud.modelBearers.size();
+      CloudRequests.Call waiting = requests.open("waiting");
+      seen.add(take("waitingRequestCancelled", requests.cancel("waiting")));
+      seen.add(take("waitingNameHeld", requests.open("waiting") == null));
+      seen.add(take("waitingRequestSettled", outcome(requests.sendOpened(waiting, origin, custody, "GET", models, Map.of(), null, null, false))));
+      seen.add(take("waitingRequestNeverSent", cloud.modelBearers.size() == modelsSent));
+      seen.add(take("waitingNameFreed", requests.open("waiting") != null));
+      requests.release(requests.open("unqueued"));
+      seen.add(take("unqueuedNameFreed", requests.open("unqueued") != null));
       int priorAcks = cloud.ackAsks.get();
       seen.add(take("upgradeWithoutLease", client.exchange(store.beginMailLeaseUpgrade(expected), BINDING, proof()).name()));
       cloud.leases = true;

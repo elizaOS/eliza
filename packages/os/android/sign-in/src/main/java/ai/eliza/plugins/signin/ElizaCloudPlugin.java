@@ -33,7 +33,9 @@ public class ElizaCloudPlugin extends Plugin {
   private static final String CALL_NAME = "[A-Za-z0-9-]{8,64}";
   private static final String MAPS_TILE_PREFIX = "/api/v1/maps/tiles/";
   private static final int API_WORKERS = 10;
-  private static final int TILE_WORKERS = 6;
+  private static final int TILE_WORKERS = 16;
+
+  static { System.setProperty("http.maxConnections", Integer.toString(TILE_WORKERS)); }
 
   private final ExecutorService workers = Executors.newFixedThreadPool(API_WORKERS);
   private final ExecutorService tileWorkers = Executors.newFixedThreadPool(TILE_WORKERS);
@@ -93,13 +95,16 @@ public class ElizaCloudPlugin extends Plugin {
       return;
     }
     byte[] bytes = body instanceof String text ? text.getBytes(StandardCharsets.UTF_8) : null;
+    CloudRequests.Call sending = requests.open(name);
+    if (sending == null) { call.reject(wire(CloudRequests.Failure.NAME_IN_USE), wire(CloudRequests.Failure.NAME_IN_USE)); return; }
     ExecutorService pool = isTileTarget(method, target) ? tileWorkers : workers;
-    run(pool, call, () -> {
-      switch (requests.send(name, environment.apiOrigin, custody(getContext(), environment), method.toUpperCase(Locale.ROOT), target, headers, bytes, expectedCredentialId, billingSession)) {
+    boolean queued = run(pool, call, () -> {
+      switch (requests.sendOpened(sending, environment.apiOrigin, custody(getContext(), environment), method.toUpperCase(Locale.ROOT), target, headers, bytes, expectedCredentialId, billingSession)) {
         case CloudRequests.Answered answered -> call.resolve(answered(answered));
         case CloudRequests.Failed failed -> call.reject(wire(failed.failure()), wire(failed.failure()));
       }
     });
+    if (!queued) requests.release(sending);
   }
 
   @PluginMethod public void cancel(PluginCall call) {
@@ -139,11 +144,13 @@ public class ElizaCloudPlugin extends Plugin {
     }
   }
 
-  private void run(ExecutorService pool, PluginCall call, Runnable work) {
+  private boolean run(ExecutorService pool, PluginCall call, Runnable work) {
     try {
       pool.execute(work);
+      return true;
     } catch (RejectedExecutionException closed) {
       call.reject(NOT_CONFIGURED, NOT_CONFIGURED);
+      return false;
     }
   }
 
