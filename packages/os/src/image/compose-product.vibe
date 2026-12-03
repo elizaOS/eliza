@@ -535,7 +535,6 @@ effect function readSourceTree(root: string) {
   return tree
 }
 
-/** Captures the reviewed product writer's files in a fresh private directory before publishing any into the AOSP checkout. */
 export effect function prepareProductContribution<A, E, R>(render: (output: string) => A!E!R) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
