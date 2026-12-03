@@ -4,20 +4,24 @@ import type { IDatabaseAdapter } from "@elizaos/core"
 import { apply, initial, noOwner, step } from "../gen/agent__deviceActions.effect.vibe"
 import { enrollmentId } from "../src/device-actions/enrollment.vibe"
 import {
-  changeEnrollment, changeViewProfile, enrollment, enrollmentIncarnationIn, listRequests, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, viewProfile,
+  changeEnrollment, changeViewProfile, enrollment, listRequests, offerRequest, openRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, viewProfile,
   type AdmittedRequestReceipt, type OfferEvent, type RequestEvent, type RequestTerms,
 } from "../src/device-actions/store.vibe"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
 import { openDeviceStorage } from "../src/storage/index.vibe"
 import { migrations } from "../src/storage/schema.vibe"
-import { withinTransaction } from "../src/storage/transaction.vibe"
 import { host, scratch } from "./support/kernel.vibe"
 
 module node {
   import { PGlite } from "@electric-sql/pglite"
   import type { IDatabaseAdapter } from "@elizaos/core"
   import type { DeviceRequest } from "../gen/agent__deviceActions.ts"
-  import type { RequestTerms } from "../src/device-actions/store.vibe"
+  import { enrollmentIncarnationIn, type RequestTerms } from "../src/device-actions/store.vibe"
+  import { withinTransaction } from "../src/storage/transaction.vibe"
+
+  export function storedIncarnation(adapter: IDatabaseAdapter) {
+    return withinTransaction(adapter, "enrollment", enrollmentIncarnationIn)
+  }
 
   export async function seedLegacyWorkflow(adapter: IDatabaseAdapter, enrolled: DeviceRequest, state: DeviceRequest, terms: RequestTerms) {
     const db = await adapter.getConnection()
@@ -40,7 +44,7 @@ module node {
   }
 }
 
-import { refuseRequestRetirement, seedLegacyWorkflow } from node
+import { refuseRequestRetirement, seedLegacyWorkflow, storedIncarnation } from node
 
 const capability = "calendar.create.v1"
 const owner = deviceOwner("agent-1", "owner-1")
@@ -73,7 +77,7 @@ effect function closed(adapter: IDatabaseAdapter) {
 }
 
 effect function incarnationOf(adapter: IDatabaseAdapter) {
-  return try host("read the live enrollment in a transaction", () => withinTransaction(adapter, "enrollment", enrollmentIncarnationIn))
+  return try host("read the live enrollment in a transaction", () => storedIncarnation(adapter))
 }
 
 effect function failure<A, E extends { readonly _tag: string }>(work: A!E) {
