@@ -152,6 +152,7 @@ public class ElizaCloudPlugin extends Plugin {
     if (answered.etag() != null) reply.put("etag", answered.etag());
     if (answered.contentType() != null) reply.put("contentType", answered.contentType());
     if (answered.retryAfter() != null) reply.put("retryAfter", answered.retryAfter());
+    if (answered.cacheControl() != null) reply.put("cacheControl", answered.cacheControl());
     LargeBodyGrant.Grant grant = answered.grant();
     if (grant == null) return reply.put("body", Base64.encodeToString(answered.body(), Base64.NO_WRAP));
     return reply.put("grant", new JSObject().put("id", grant.id()).put("size", grant.size()).put("sha256", grant.sha256()));

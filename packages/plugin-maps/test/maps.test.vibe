@@ -54,7 +54,7 @@ function cloudFake() {
     async mapsPlaceDetails() { calls.push("details"); return { providerId: "google", attribution: "Google", place: null } },
     async mapsRoutes() { calls.push("routes"); return { providerId: "google", attribution: "Google", routes: [] } },
     async mapsViewport() { calls.push("viewport"); return { providerId: "google", copyright: "Map data ©2026 Google" } },
-    async mapsTile() { calls.push("tile"); return { contentType: "image/png", bytes: new Uint8Array([1, 2, 3]) } },
+    async mapsTile() { calls.push("tile"); return { contentType: "image/png", bytes: new Uint8Array([1, 2, 3]), maxAgeSeconds: 0 } },
   } as unknown as MapsCloud
   return { client, calls, gates }
 }
