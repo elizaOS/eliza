@@ -574,9 +574,13 @@ module node {
 
 import { communicationsRecapJourney, fakeClock, fixturePhoneMessages, missedAfterRestart, observeLegacyEvent, planMissed, realClock, seedLegacyEvent, triggerJourney, type Bench } from node
 
-effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner", scheduledMessagesReader?: ScheduledMessagesReader) {
+effect function agent(
+  state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner",
+  nativeMessages?: { readonly reader?: ScheduledMessagesReader },
+) {
+  const scheduledMessagesReader = nativeMessages?.reader
   const frame = launchFrame({ credential: { version: 1, value: deviceKey },
-    ...(scheduledMessagesReader === undefined ? {} : { storageKey: "workflow-device-key", nativeMessagesReviewKey: messagesReviewTestKey, nativeMessagesReviewOwnerGeneration: 5 }) })
+    ...(nativeMessages === undefined ? {} : { storageKey: "workflow-device-key", nativeMessagesReviewKey: messagesReviewTestKey, nativeMessagesReviewOwnerGeneration: 5 }) })
   const config = try Effect.try(() => launchDocument({
     callerRole, persistMemory: true, load: [triggersModuleName], backend: { kind: "cloud", origin: cloud.origin },
   }))
@@ -596,7 +600,7 @@ it.effect(`A scheduled communications recap accounts for each read when the mode
   const cloud = try cloudFake(deviceKey)
   try acquireRelease(Effect.sync(() => fakeClock(Date.now())), () => Effect.sync(() => realClock()))
   const { reader, windows } = try Effect.sync(fixturePhoneMessages)
-  const bench = try agent(state, cloud, "agent.sock", "owner", reader)
+  const bench = try agent(state, cloud, "agent.sock", "owner", { reader })
   const observed = try host("communications recap journey", () => communicationsRecapJourney(bench, windows))
   try Effect.try(() => assert.deepStrictEqual(observed, {
     forgedTrigger: 400, forgedTurn: 400, ordinary: 200, changedReads: 400,
@@ -620,7 +624,7 @@ it.effect(`A scheduled communications recap accounts for each read when the mode
 it.effect(`A trigger fires once on its saved clock and keeps its reviewed Messages grant scoped to that occurrence (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run's prompt is told to the model as the trigger that fired, and the history never shows it as the owner's message"; spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence")`, effect () => {
   const state = try scratch("schedule-triggers")
   const cloud = try cloudFake(deviceKey)
-  const bench = try agent(state, cloud, "agent.sock", "user", true)
+  const bench = try agent(state, cloud, "agent.sock", "user", {})
   const observed = try host("trigger journey", () => triggerJourney(bench))
   try Effect.try(() => assert.deepStrictEqual(observed, {
     refused: [
