@@ -1,4 +1,4 @@
-// spec/console/index.md, "Story: See each saved change reach my running agent"; spec/console/index.md, "Restarting leads to Serving or Down"; spec/console/index.md, "The dev agent never loads a plugin that writes files"
+// spec/console/index.md, "Story: See each saved change reach my running agent"; spec/console/index.md, "Restarting leads to Serving or Down"; spec/console/index.md, "Opening or reconnecting a tab shows the server's current link and recent reports"; spec/console/index.md, "The console excludes its listed file-writing agent tools from a launch"
 // spec/console/index.md, "Story: Reach my running agent only from my own console"; spec/console/index.md, "The proxy adds the bearer only for a same-origin caller holding the console session"; spec/console/index.md, "The launch token leaves the console server only in the launch frame and the proxied bearer"
 // spec/agent/plugins/profile.md, "A change the host reaches restarts the agent; any other swaps exactly the plugins that reach it"
 module node {
@@ -12,7 +12,7 @@ module node {
   import { Duration, Effect, Exit, Fiber, ManagedRuntime, Schema } from "effect"
   import { DevEnvironment, createServer, type EnvironmentModuleNode, type HotPayload, type Plugin, type ViteDevServer } from "vite"
   import { changeEffect } from "../../gen/agent__plugins__profile.ts"
-  import { bearerAdded, devLoadAdmitted, parseEvent, respawnDelay, type Console, type Event as ConsoleEvent, type FetchSite, type RestartCause } from "../../gen/console.ts"
+  import { bearerAdded, devLoadAdmitted, parseEvent, respawnDelay, serverSnapshot, type Console, type Event as ConsoleEvent, type FetchSite, type RestartCause } from "../../gen/console.ts"
   import { Machine, machine } from "../../gen/console.effect.vibe"
   import { Schemas as LaunchSchemas, type SecretLaunchToken } from "../../gen/agent__host__launch.effect.vibe"
   import { fromAgent, launchPlugins, type PluginModule, type ToAgent } from "./launch.vibe"
@@ -126,7 +126,6 @@ module node {
     let epoch = 0
     let restarting = false
     let closing = false
-    let lastLink: ConsoleEvent | undefined
 
     const toChild = (message: ToAgent) => {
       if (child?.connected === true) child.send(message)
@@ -135,7 +134,6 @@ module node {
     function apply(event: ConsoleEvent): Console {
       const sent = consoleState.runSync(Effect.exit(Machine.use((current) => current.send(event))))
       if (Exit.isFailure(sent)) return consoleState.runSync(Machine.use((current) => current.get()))
-      if (event.type !== "swapDone" && event.type !== "notLoaded" && event.type !== "focusOn") lastLink = event
       server?.environments.client.hot.send({ type: "custom", event: "eliza:agent", data: event })
       return sent.value
     }
@@ -163,7 +161,7 @@ module node {
             return void server?.environments.agent.hot.handleInvoke(message.payload as HotPayload).then((answer) => toChild({ kind: "invoked", id: message.id, answer }))
           case "console": {
             const event = parseEvent(message.event)
-            if (event !== undefined) apply(event)
+            if (event?.type === "agentUp" || event?.type === "swapDone" || event?.type === "notLoaded") apply(event)
             return
           }
           case "restart":
@@ -255,7 +253,8 @@ module node {
       configureServer(devServer) {
         server = devServer
         devServer.environments.client.hot.on("eliza:console", (_data: unknown, client: { send(payload: HotPayload): void }) => {
-          if (lastLink !== undefined) client.send({ type: "custom", event: "eliza:agent", data: lastLink })
+          const state = consoleState.runSync(Machine.use((current) => current.get()))
+          client.send({ type: "custom", event: "eliza:agent", data: { type: "synchronize", snapshot: serverSnapshot(state) } satisfies ConsoleEvent })
         })
         devServer.middlewares.use((request, response, next) => {
           const path = (request.url ?? "/").split("?")[0]
