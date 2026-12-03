@@ -1,6 +1,6 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 import { assert, afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
-import type { ElizaError, IAgentRuntime, Memory } from "@elizaos/core"
+import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
   PtyConsoleBridge,
@@ -279,6 +279,7 @@ function makeHarness(opts?: { settings?: Record<string, string>; noService?: boo
   const settings = opts?.settings ?? {}
   const runtime = {
     getSetting: (k: string) => settings[k],
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
     getService: (t: string) => (t === "PTY_SERVICE" ? svc : null),
   } as unknown as IAgentRuntime
   return { runtime, svc, calls: fake.calls, fake }

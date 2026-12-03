@@ -31,6 +31,22 @@ pure def lawInvalidTokenRejected(inProcess: bool): bool =
   evaluateRouteAccess(true, inProcess, false, true, false) == AccessUnauthorizedInvalid
 ```
 
+### The terminal run token is compared only by digest in constant time
+
+`ELIZA_TERMINAL_RUN_TOKEN`, also configured as `PTY_TERMINAL_RUN_TOKEN`, is a
+secret setting the plugin owns, which the process environment may supply. The
+runtime never reads it as text; the routes take it in through
+`SecretTerminalRunToken` and let it out only to the SHA-256 digest that is
+compared, in constant time, with the digest of the token a caller presents,
+through `declassifyToTerminalTokenCheck`.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretTerminalRunToken = str
+pure val terminalRunToken: Setting = { key: "ELIZA_TERMINAL_RUN_TOKEN", aliases: ["PTY_TERMINAL_RUN_TOKEN"], secret: true, fromProcess: true }
+pure def declassifyToTerminalTokenCheck(t: SecretTerminalRunToken): str = t
+```
+
 ### Store sessions belong to the operator, not to a self-reported client
 
 The route gate authenticates the operator who holds the terminal token, not an
