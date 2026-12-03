@@ -1,5 +1,5 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"; spec/clock/stopwatch.md, "Story: Time laps with the stopwatch"
-export { AlarmIntent, ClockLabel, ClockSnapshotUnreadable, ClockSound, TimerIntent, WorldIntent, decodeSnapshot, type ClockSnapshot } from "./wire.vibe"
+export { AlarmIntent, ClockLabel, ClockSnapshotUnreadable, TimerIntent, WorldIntent, decodeSnapshot, type ClockSnapshot } from "./wire.vibe"
 export { ClockInvalid, ClockRefused, ClockUnreachable, clockClient, clockRoot, type ClockClient, type ClockFailure, type ClockReply, type ClockTransport } from "./client.vibe"
 export { alarmEvent, timerEvent, worldEvent, type Moment } from "./events.vibe"
 export { deviceAlerts, ringingAlarm, ringingTimer } from "./alerts.vibe"

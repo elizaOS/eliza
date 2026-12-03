@@ -1,7 +1,7 @@
 // spec/assistant/checkin.md, "Story: Summarize my day only from a real answer"; spec/assistant/checkin.md, "Story: Mention only calendar events that changed recently"; spec/assistant/checkin.md, "A recent check-in keeps an event that is today or whose provider change is recent"; spec/assistant/checkin.md, "A summary is stored only after the model returns text for the reported day"; spec/assistant/checkin.md, "A failed check-in leaves storage unchanged, and a summary is stored at most once"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"; spec/assistant/checkin.md, "A check-in comes at the time the owner chose, the morning one at eight until they choose, and the night one only once chosen"
 import { createReminderPresentation, type ActionResult, type IAgentRuntime, type UUID } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { Machine, checkinAfterDismissal, checkinMinuteValid, checkinSchedule, machine, projectChange, type CheckinSetting, type CheckinSlot, type EventClocks, type RenderResult } from "../gen/assistant__checkin.effect.vibe"
+import { Machine, checkinAfterDismissal, checkinMinuteValid, checkinSchedule, machine, projectChange, type CheckinSetting, type CheckinSlot, type EventClocks, type RenderResult, Schemas } from "../gen/assistant__checkin.effect.vibe"
 import type { ChangeClock } from "../gen/calendar__managedFeed.effect.vibe"
 import { Calendar, Facts, Model, Scheduler, SchedulerUnavailable, onAgent, presentOnce, readRecord, writeRecord, type CalendarEventFacts, type DeliveryAnswer, type TaskRow, type VerbAnswer } from "./host.vibe"
 import { appliedReceipt, attributed, failedReceipt } from "./replies.vibe"
@@ -135,13 +135,8 @@ export effect function deliverCheckin(task: TaskRow) {
   return try presentOnce({ taskId: task.taskId, kind: task.kind, roomId: typeof room === "string" ? room as UUID : undefined, presentation })
 }
 
-const Setting = Schema.Union([
-  Schema.Struct({ tag: Schema.Literal("CheckinUnset") }),
-  Schema.Struct({ tag: Schema.Literal("CheckinOff") }),
-  Schema.Struct({ tag: Schema.Literal("CheckinAt"), minute: Schema.Int }),
-])
 const CheckinTimes = Schema.Struct({
-  morning: Setting, night: Setting, tasks: Schema.Record(Schema.String, Schema.String), generations: Schema.Record(Schema.String, Schema.Number),
+  morning: Schemas.CheckinSetting, night: Schemas.CheckinSetting, tasks: Schema.Record(Schema.String, Schema.String), generations: Schema.Record(Schema.String, Schema.Number),
 })
 const decodeTimes = Schema.decodeUnknownOption(CheckinTimes)
 const timesKey = "checkin-times"

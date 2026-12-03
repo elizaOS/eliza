@@ -1,4 +1,7 @@
 // spec/telegram/account.md, "Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble"; spec/telegram/chats.md, "The chat list holds the signed-in credential, the selection, the ticketed read, the cursor, the spent cursors, the mute attempt, the muted chats and the counts"; spec/telegram/agent.md, "The agent holds whether the account is signed in, the review of its proposed send, the proposal pending and the one being sent, the send attempt, its read-back and what the owner was told"
+import { Schemas as AgentSchemas, type Told } from "../gen/telegram__agent.effect.vibe"
+import { Schemas as ConversationSchemas, type ChatKind } from "../gen/telegram__conversation.effect.vibe"
+import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Id = Schema.Int.check(Schema.isGreaterThan(0))
@@ -48,13 +51,9 @@ export const MessageMediaDataWire = Schema.Struct({
 })
 export const MessageMediaReplyWire = Schema.Struct({ media: Schema.optionalKey(MessageMediaDataWire) })
 
-export const StepWire = Schema.Literals(["SignedOut", "PhoneEntry", "CodePending", "QrPending", "TwoFactorRequired", "Authenticated", "SessionExpired"])
-export const WorkWire = Schema.Literals(["Idle", "Restoring", "SendingCode", "VerifyingCode", "CheckingPassword", "PollingQr", "LoggingOut"])
-export const TroubleWire = Schema.Literals(["Fine", "InvalidPhone", "WrongCode", "ExpiredCode", "WrongPassword", "FloodWait", "Unreachable", "BotRefused", "SessionRevoked"])
-
 export const AuthWire = Schema.Struct({
-  stage: StepWire, work: WorkWire, ticket: Count, account: Count, credentialRev: Count,
-  floodUntil: Count, resendAt: Count, qrExpiresAt: Count, clock: Count, trouble: TroubleWire,
+  stage: AccountSchemas.Step, work: AccountSchemas.Work, ticket: Count, account: Count, credentialRev: Count,
+  floodUntil: Count, resendAt: Count, qrExpiresAt: Count, clock: Count, trouble: AccountSchemas.Trouble,
 })
 
 export const PersonWire = Schema.Struct({
@@ -74,8 +73,6 @@ export const StatusWire = Schema.Struct({
   qrUrl: Schema.optionalKey(Text),
 })
 
-export const ChatKindWire = Schema.Literals(["DirectMessage", "GroupChat", "Supergroup", "BroadcastChannel"])
-
 export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
 
 export const MessageWire = Schema.Struct({
@@ -85,7 +82,7 @@ export const MessageWire = Schema.Struct({
 })
 
 export const ChatWire = Schema.Struct({
-  chat: PeerKeyWire, title: Text, kind: ChatKindWire, username: Schema.optionalKey(Text),
+  chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   unread: Count, mentions: Count, pinned: Schema.Boolean, archived: Schema.Boolean, muteUntil: Count, canPost: Schema.Boolean,
   readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
@@ -115,9 +112,7 @@ export const ProposalWire = Schema.Struct({ id: Id, chat: PeerKeyWire, title: Te
 
 export const ProposalsWire = Schema.Struct({ pending: Schema.optionalKey(ProposalWire) })
 
-export const ToldWire = Schema.Literals(["Untold", "Delivered", "NotDelivered", "Unsure", "Stale"])
-
-export const DecisionWire = Schema.Struct({ id: Id, told: ToldWire })
+export const DecisionWire = Schema.Struct({ id: Id, told: AgentSchemas.Told })
 
 export const AccountEventWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("status"), status: StatusWire }),
@@ -129,7 +124,6 @@ export const AccountEventWire = Schema.Union([
 export type Status = typeof StatusWire.Type
 export type Auth = typeof AuthWire.Type
 export type Person = typeof PersonWire.Type
-export type ChatKind = typeof ChatKindWire.Type
 export type TelegramMessage = typeof MessageWire.Type
 export type TelegramChat = typeof ChatWire.Type
 export type TelegramChatPhoto = typeof ChatPhotoWire.Type
@@ -148,5 +142,5 @@ export type Muted = typeof MuteWire.Type
 export type Marked = typeof ReadWire.Type
 export type Proposal = typeof ProposalWire.Type
 export type Proposals = typeof ProposalsWire.Type
-export type Told = typeof ToldWire.Type
 export type AccountEvent = typeof AccountEventWire.Type
+export type { ChatKind, Told }
