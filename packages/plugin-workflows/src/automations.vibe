@@ -48,6 +48,7 @@ export interface PromptDraft {
   readonly cron: string
   readonly timeZone: string
   readonly deliveryConversationId: TriggerDraft["deliveryConversationId"]
+  readonly program?: TriggerDraft["program"]
 }
 
 function service<A>(runtime: IAgentRuntime, name: string, methods: readonly string[]): A | undefined {
@@ -174,7 +175,7 @@ const enableRefusals: Readonly<Record<string, string>> = {
 
 function sameSchedule(saved: SavedTrigger, current: SavedTrigger): boolean {
   return current.deliveryConversationId === saved.deliveryConversationId
-    && current.displayName === saved.displayName && current.instructions === saved.instructions
+    && current.displayName === saved.displayName && current.instructions === saved.instructions && current.program === saved.program
     && current.timezone === saved.timezone && saved.timing.kind === "cron" && current.timing.kind === "cron"
     && current.timing.expression === saved.timing.expression
 }
@@ -189,6 +190,7 @@ export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft
   const written = (tryPromise(() => prompts.create({
     displayName: draft.name, instructions: draft.instructions, timezone: draft.timeZone, timing: { kind: "cron", expression },
     deliveryConversationId: draft.deliveryConversationId,
+    ...(draft.program === undefined ? {} : { program: draft.program }),
   })) catch () => undefined)
   if (written === undefined) return { kind: "unconfirmed" }
   if (written.kind !== "saved") {

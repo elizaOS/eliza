@@ -274,6 +274,27 @@ pure def lawAFiredPromptIsNeverShownAsTheOwners(fromAgent: bool): bool = history
 pure def lawWhatTheOwnerSaidIsShown(fromAgent: bool): bool = historyShows(fromAgent, SaidByOwner)
 ```
 
+### A communications recap accounts for its three owner-scoped reads
+
+When the owner explicitly asks Workflows to schedule a Slack, Telegram and
+email recap, the trigger saves that program for its named conversation.
+The ordinary trigger and chat routes cannot select this program. It stays
+with that conversation when edited. Each run attempts those three reads
+through the current owner's existing action gates, using the local day's
+start and the admitted run's cutoff. The model writes the briefing from
+the returned evidence. The host accounts for each source in the reply even
+when the model omits it. A refused or missing read is unavailable and a
+bounded response with omissions is partial.
+
+```quint
+type RecapCoverage = RecapRead | RecapPartial | RecapUnavailable
+pure def recapTriggerAdmitted(cron: bool, conversationNamed: bool): bool = cron and conversationNamed
+pure def recapCoverage(readSucceeded: bool, allReportedEvidence: bool): RecapCoverage =
+  if (not(readSucceeded)) RecapUnavailable else if (allReportedEvidence) RecapRead else RecapPartial
+pure def lawAnUnreadRecapSourceIsUnavailable(allReportedEvidence: bool): bool =
+  recapCoverage(false, allReportedEvidence) == RecapUnavailable
+```
+
 ### A delivered run tells the open screen its conversation changed and sends each reply it stored, and a run without its room tells nothing
 
 A run's prompt and reply arrive with no request from the screen, so the
