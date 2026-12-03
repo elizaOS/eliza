@@ -307,6 +307,14 @@ pure def restored(s: Auth, ticket: int, authOutcome: AuthOutcome): Moved =
 
 ### Only a user account is ever signed in, under a positive credential revision, and work in flight matches its stage
 
+A signed-in account has no work in flight, and every other stage has no
+account. Each sign-in advances the credential revision by one and starts
+the update loop under that revision. A sign-out or a revocation clears the
+account, advances the revision, wipes the stored session, stops the update
+loop and keeps sign-in closed until cleanup ends. Tickets, credential
+revisions and the clock never go back. While Telegram's flood wait runs,
+neither a phone number nor a QR sign-in can be started.
+
 ```quint
 pure def alwaysUserAccountOnly(s: Auth): bool =
   s.account >= 0 and s.credentialRev >= 0 and s.ticket >= 0
@@ -364,7 +372,7 @@ pure val fair_loggedOut = "weak"
 pure val fair_restored = "weak"
 ```
 
-### The owner can sign in by code, by two-factor password or by QR, meet a flood wait, be revoked, sign out and be restored
+### The owner can be signed in, be asked for the two-factor password, be shown a QR code, meet a flood wait, have a bot account refused, be revoked, and be signed out again after a sign-in
 
 ```quint
 pure def sometimesAuthenticated(s: Auth): bool = s.stage == Authenticated
