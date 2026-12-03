@@ -202,6 +202,49 @@ errors in subscribers, since Node reports a thrown subscriber error as an uncaug
 Set `version` in the root `package.json`, merge to the default branch, and push the tag `vibestack-v<version>` from it.
 `.github/workflows/release.yml` builds, packs with `pnpm pack`, materializes the shard prerequisites and runs `pnpm selftest --only --concurrency=1` using the same keys as CI, and attaches the tarball to a GitHub release of that tag.
 A project installs it as [the Vibestack guide, "Using it from another package"](vibestack/README.md#using-it-from-another-package) says.
+
+### Eliza Cloud database migration 0135
+
+The [reviewed migration job](.github/workflows/cloud-reviewed-migration.yml)
+applies the sponsored Maps constraint to an identified Eliza Cloud database.
+The Worker deployment checks the migration ledger before it serves traffic.
+
+A repository administrator configures the `eliza-cloud-v4-staging-migrations`
+and `eliza-cloud-v4-production-migrations` environments for the `staging` and
+`main` branches respectively. Each needs its own operator PostgreSQL URL in
+`ELIZA_CLOUD_V4_MIGRATOR_DATABASE_URL`, the private TLS root in
+`ELIZA_CLOUD_V4_DATABASE_CA`, and the deployment's expected SHA-256 identity
+in the `ELIZA_CLOUD_V4_DATABASE_IDENTITY` environment variable. Use a
+hostname covered by the server certificate. The database role needs to read
+the identity and ledger, alter the usage table constraint, create a temporary
+table, and record the migration in the ledger.
+
+After the workflow has reached the default branch and both deployment
+branches, review their full commit SHAs. Run staging first.
+
+```sh
+gh workflow run cloud-reviewed-migration.yml --repo elizaOS/eliza --ref staging \
+  -f stage=staging -f source_sha="$STAGING_SHA"
+```
+
+After staging reports `applied` or `already applied`, run the normal staging
+Worker deployment. Use its successful run ID for production. The job checks
+the recorded staging Worker version and verifies that both branches still
+point to the reviewed source tree.
+
+```sh
+gh workflow run deploy-cloud-worker.yml --repo elizaOS/eliza --ref staging -f stage=staging
+gh workflow run cloud-reviewed-migration.yml --repo elizaOS/eliza --ref main \
+  -f stage=production -f source_sha="$MAIN_SHA" -f staging_run="$STAGING_DEPLOY_RUN"
+```
+
+After the production migration succeeds, run the normal production Worker
+deployment and verify the serving version in its deployment receipt.
+
+```sh
+gh workflow run deploy-cloud-worker.yml --repo elizaOS/eliza --ref main -f stage=production
+```
+
 ## Architecture
 
 The spec owns the rules and state; generated code is its runtime contract.

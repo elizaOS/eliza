@@ -545,7 +545,8 @@ public final class DeviceKeyJourney {
       String installed = written.replace(",\"binding\":" + CredentialJson.quote(legacyBinding), "");
       if (written.equals(installed)) throw new IllegalStateException("The test did not restore the pre-binding record shape");
       slots.write(keySlot, installed);
-      seen.add(take("legacyVaultBindingMatches", legacyBinding.equals(store.accountBinding(beforeRenewal.value()))));
+      var upgraded = new DeviceCredentialStore(slots, DeviceCredentialStore.authorityDigest(origin), clock::get);
+      seen.add(take("legacyVaultBindingMatches", legacyBinding.equals(upgraded.accountBinding(beforeRenewal.value()))));
 
       cloud.beforeMailReply.set(() -> {
         clock.addAndGet(16 * DAY_MS);

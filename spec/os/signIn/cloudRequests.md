@@ -10,7 +10,8 @@ classes and the headers each admits are `spec/cloud/client.md`'s
 `deviceRoutes`; this spec decides only what the device may forward and with
 which credential. The same requests serve the on-device agent's mail broker,
 the last story here. Sockets, URL parsing, hashing, files and HTTP stay in the
-Java shell; sources are develop's `CloudConnectionPolicy.java` and
+Java shell, which sends up to sixteen of a page's calls at once, so a burst
+of small reads such as map tiles is not queued four at a time; sources are develop's `CloudConnectionPolicy.java` and
 `NativeAppRequestPolicy.java`, which this replaces.
 
 ## Story: Reach my account's cloud services without holding my key

@@ -36,6 +36,7 @@ export interface CloudCall {
   readonly idempotencyKey: string | undefined;
   readonly body: unknown;
   readonly aborted: Promise<void>;
+  readonly receivedAt: number;
 }
 
 export type RouteReply =
@@ -53,6 +54,7 @@ export interface CloudFake {
   acceptKey(key: string): void;
   nextCompletion(): Promise<CloudCall>;
   script(...replies: CloudReply[]): void;
+  replaceScript(...replies: CloudReply[]): void;
   route(method: string, path: string, reply: RouteReply): void;
   close(): Promise<void>;
 }
@@ -276,7 +278,7 @@ export async function startCloudFake(options: { deviceKey: string; ownKey?: stri
     const aborted = new Promise<void>((resolve) => response.once("close", () => resolve()));
     const authorization = request.headers.authorization;
     const idempotencyKey = request.headers["idempotency-key"];
-    const call = { method: request.method ?? "", path: request.url ?? "", authorization, idempotencyKey: typeof idempotencyKey === "string" ? idempotencyKey : undefined, body, aborted };
+    const call = { method: request.method ?? "", path: request.url ?? "", authorization, idempotencyKey: typeof idempotencyKey === "string" ? idempotencyKey : undefined, body, aborted, receivedAt: Date.now() };
     calls.push(call);
     const pathname = new URL(request.url ?? "/", "https://localhost").pathname;
     if (call.method === "POST" && pathname.endsWith("/chat/completions")) completions.shift()?.(call);
@@ -330,6 +332,9 @@ export async function startCloudFake(options: { deviceKey: string; ownKey?: stri
     },
     script: (...replies) => {
       queue.push(...replies);
+    },
+    replaceScript: (...replies) => {
+      queue.splice(0, queue.length, ...replies);
     },
     close: async () => {
       tls.setDefaultCACertificates(tls.getCACertificates("default").filter((trusted) => trusted.trim() !== cert.trim()));

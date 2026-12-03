@@ -32,7 +32,7 @@ public class ElizaCloudPlugin extends Plugin {
   private static final String TAG = "ElizaCloud";
   private static final String CALL_NAME = "[A-Za-z0-9-]{8,64}";
   private static final String MAPS_TILE_PREFIX = "/api/v1/maps/tiles/";
-  private static final int API_WORKERS = 8;
+  private static final int API_WORKERS = 10;
   private static final int TILE_WORKERS = 6;
 
   private final ExecutorService workers = Executors.newFixedThreadPool(API_WORKERS);

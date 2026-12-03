@@ -21,7 +21,6 @@ export const screenOperations = {
   screen_fill: withoutResult(ScreenFill, "ScreenFill"),
 } satisfies FamilySchemas
 
-/** What a label names among the controls on screen: the one control, the several it could mean, or none with the labels that hold its words. */
 export type ControlChoice<C> =
   | { readonly kind: "one"; readonly control: C }
   | { readonly kind: "several"; readonly candidates: readonly C[] }
@@ -29,7 +28,6 @@ export type ControlChoice<C> =
 
 const folded = (label: string) => spaced(label).toLowerCase()
 
-/** The control `label` names among `controls`: exactly, else alone when letter case is ignored, else as the only label it begins. A fill names only fields, and a press never a field. */
 export function chooseScreenControl<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string, fill: boolean): ControlChoice<C> {
   const wanted = spaced(label)
   const lower = folded(label)
@@ -46,7 +44,6 @@ export function chooseScreenControl<C extends { readonly label: string; readonly
   }
 }
 
-/** Whether a press or fill of the one control a label named runs at once, waits for the owner's review, or does not run: a disabled control never runs, and one that sends, calls, pays, signs out or deletes runs only once `reviewed`. */
 export function screenControlRun(control: { readonly disabled?: boolean; readonly consequence?: "outward" | "destructive" }, reviewed: boolean): ScreenRun {
   const consequence = control.consequence === "outward" ? "OutwardConsequence" : control.consequence === "destructive" ? "DestructiveConsequence" : "NoConsequence"
   return screenRun("OneControlMatches", consequence, control.disabled !== true, reviewed)
