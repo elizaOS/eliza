@@ -1,7 +1,7 @@
-// spec/agent/voice/clientAudio.md, "Story: Have my words recognised on this device while I speak"; spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"; spec/agent/conversation/events.md, "Only the voice-transcript stream is open to plugins"
+// spec/agent/voice/clientAudio.md, "Story: Have my words recognised on this device while I speak"; spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"; spec/agent/voice/clientAudio.md, "A live session recognises the newest three seconds of its open segment on request, at most every 250 ms, without ending it"; spec/agent/conversation/events.md, "Only the voice-transcript stream is open to plugins"
 import { Base64 } from "effect/encoding"
 import { type AgentRuntime, logger, ModelType } from "@elizaos/core"
-import { admitsSession, keptAfter, liveSessionExpired, maxLiveSessions } from "../../gen/agent__voice__clientAudio.ts"
+import { admitsSession, keptAfter, liveSessionExpired, maxLiveSessions, soFarAdmitted, soFarGapMs, soFarSamples } from "../../gen/agent__voice__clientAudio.ts"
 import type { LocalRoute } from "@elizaos/agent"
 import { publishEventServiceType, type PublishEventService } from "../conversation/events.vibe"
 import { encodeMonoPcm16BytesWav } from "@elizaos/agent"
@@ -11,6 +11,8 @@ export const liveAsrPath = "/api/asr/local-inference/live"
 export const liveAsrStatusPath = "/api/asr/local-inference/live/status"
 
 const sampleRate = 16_000
+const levelWindowSamples = 512
+const levelFloorDbfs = -120
 const maxSessionIdCharacters = 128
 const maxRequestBytes = 1_048_576
 
@@ -32,13 +34,23 @@ interface LiveSession {
   segment: Segment | undefined
   framesReceived: number
   schedule: SessionSchedule
+  soFarAt: number
 }
 
-interface Final {
-  readonly turnId: string
+interface Heard {
   readonly text: string
+  readonly levelDbfs: number
+}
+
+interface Final extends Heard {
+  readonly turnId: string
   readonly mode: "batch"
   readonly asrFinalFromSpeechEndMs: number
+}
+
+interface SoFar extends Heard {
+  readonly turnId: string
+  readonly heardMs: number
 }
 
 const FrameSchema = Schema.Struct({ pcm16: Schema.String, sampleRate: Schema.Number, channels: Schema.Number, samples: Schema.Number, timestamp: Schema.Number })
@@ -49,6 +61,7 @@ const decodeBody = Schema.decodeUnknownOption(Schema.Struct({
   frames: Schema.optionalKey(Schema.Array(FrameSchema)),
   vad: Schema.optionalKey(Schema.Array(EdgeSchema)),
   close: Schema.optionalKey(Schema.Boolean),
+  soFar: Schema.optionalKey(Schema.Literal(true)),
 }))
 
 const refused = (status: number, error: string, code?: string): Answer => ({ status, body: { error, ...(code === undefined ? {} : { code }) } })
@@ -61,6 +74,40 @@ function pcmOf(frame: Frame): Uint8Array | string {
   const bytes = decoded.success
   if (bytes.length % 2 !== 0) return `PCM byte length ${bytes.length} is odd`
   return bytes
+}
+
+function levelDbfsOf(chunks: readonly Uint8Array[]): number {
+  const windows: number[] = []
+  let power = 0
+  let count = 0
+  for (const chunk of chunks) {
+    const view = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    for (let at = 0; at + 1 < chunk.byteLength; at += 2) {
+      const sample = view.getInt16(at, true) / 32_768
+      power += sample * sample
+      count += 1
+      if (count === levelWindowSamples) {
+        windows.push(Math.sqrt(power / count))
+        power = 0
+        count = 0
+      }
+    }
+  }
+  if (count > 0) windows.push(Math.sqrt(power / count))
+  const rms = windows.sort((a, b) => a - b)[Math.max(0, Math.ceil(windows.length * 0.9) - 1)] ?? 0
+  return rms > 0 ? Math.max(levelFloorDbfs, Math.round(40 * Math.log10(rms)) / 2) : levelFloorDbfs
+}
+
+function newestSamples(chunks: readonly Uint8Array[], samples: number): Uint8Array[] {
+  const tail: Uint8Array[] = []
+  let bytes = samples * 2
+  for (const chunk of chunks.toReversed()) {
+    if (bytes <= 0) break
+    const part = chunk.slice(Math.max(0, chunk.byteLength - bytes))
+    tail.unshift(part)
+    bytes -= part.byteLength
+  }
+  return tail
 }
 
 function localTranscriber(runtime: AgentRuntime): string | undefined {
@@ -84,18 +131,34 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
     }
   }
 
-  async function recognise(sessionId: string, segment: Segment, endedAt: number, signal: AbortSignal): Promise<Final> {
+  async function transcribe(chunks: readonly Uint8Array[], purpose: "final" | "interim", signal: AbortSignal): Promise<Heard> {
     const provider = localTranscriber(runtime)
     if (provider === undefined) throw new Error("No local transcription model is registered")
-    const audio = encodeMonoPcm16BytesWav(segment.chunks, sampleRate)
-    const wav = await runPromise(audio)
-    const text = await runtime.useModel(ModelType.TRANSCRIPTION, { audioUrl: "", audio: wav, mimeType: "audio/wav", signal, transcriptionPurpose: "final" }, provider)
-    const final: Final = { turnId: segment.turnId, text: String(text).trim(), mode: "batch", asrFinalFromSpeechEndMs: Math.max(0, now() - endedAt) }
+    const wav = await runPromise(encodeMonoPcm16BytesWav(chunks, sampleRate))
+    const text = await runtime.useModel(ModelType.TRANSCRIPTION, { audioUrl: "", audio: wav, mimeType: "audio/wav", signal, transcriptionPurpose: purpose }, provider)
+    return { text: String(text).trim(), levelDbfs: levelDbfsOf(chunks) }
+  }
+
+  async function recognise(sessionId: string, segment: Segment, endedAt: number, signal: AbortSignal): Promise<Final> {
+    const heard = await transcribe(segment.chunks, "final", signal)
+    const final: Final = { turnId: segment.turnId, ...heard, mode: "batch", asrFinalFromSpeechEndMs: Math.max(0, now() - endedAt) }
     publish(sessionId, { phase: "final", turnId: final.turnId, text: final.text, mode: final.mode, asrFinalFromSpeechEndMs: final.asrFinalFromSpeechEndMs })
     return final
   }
 
-  async function apply(sessionId: string, session: LiveSession, edges: readonly Edge[], pcm: readonly Uint8Array[], closing: boolean, signal: AbortSignal): Promise<Answer> {
+  async function hearSoFar(sessionId: string, session: LiveSession, segment: Segment, signal: AbortSignal): Promise<SoFar | undefined> {
+    try {
+      const heard = await transcribe(newestSamples(segment.chunks, soFarSamples(segment.kept)), "interim", signal)
+      return { turnId: segment.turnId, ...heard, heardMs: Math.floor(segment.kept / (sampleRate / 1000)) }
+    } catch (cause: unknown) {
+      logger.warn({ src: "agent", sessionId, turnId: segment.turnId, error: String(cause) }, "Live recognition so far failed")
+      return undefined
+    } finally {
+      session.soFarAt = now()
+    }
+  }
+
+  async function apply(sessionId: string, session: LiveSession, edges: readonly Edge[], pcm: readonly Uint8Array[], closing: boolean, soFar: boolean, signal: AbortSignal): Promise<Answer> {
     if (edges.includes("speech-start") && session.segment === undefined) {
       turns += 1
       session.segment = { turnId: `turn-${turns}-${now()}`, chunks: [], kept: 0 }
@@ -112,6 +175,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
     const ended = edges.includes("speech-end")
     const segment = session.segment
     let final: Final | undefined
+    let heardSoFar: SoFar | undefined
     if (segment !== undefined && (ended || closing)) {
       session.segment = undefined
       publish(sessionId, { phase: "speech-end", turnId: segment.turnId })
@@ -122,8 +186,16 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         logger.warn({ src: "agent", sessionId, turnId: segment.turnId, error: String(cause) }, "Live recognition failed")
         return { status: 502, body: { error: "Live recognition failed", code: "ASR_FAILED", ...(closing ? { closed: true } : {}) } }
       }
+    } else if (segment !== undefined && soFar && soFarAdmitted(now() - session.soFarAt)) {
+      heardSoFar = await hearSoFar(sessionId, session, segment, signal)
     }
-    return { status: 200, body: { ok: true, sessionId, mode: "batch", framesReceived: session.framesReceived, ...(final === undefined ? {} : { final }), ...(closing ? { closed: true } : {}) } }
+    return {
+      status: 200,
+      body: {
+        ok: true, sessionId, mode: "batch", framesReceived: session.framesReceived,
+        ...(final === undefined ? {} : { final }), ...(heardSoFar === undefined ? {} : { soFar: heardSoFar }), ...(closing ? { closed: true } : {}),
+      },
+    }
   }
 
   return [
@@ -131,7 +203,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
       method: "GET", path: liveAsrStatusPath,
       handler: () => {
         sweep()
-        return { status: 200, body: { ready: localTranscriber(runtime) !== undefined, streaming: false, sessions: sessions.size, maxSessions: maxLiveSessions } }
+        return { status: 200, body: { ready: localTranscriber(runtime) !== undefined, streaming: false, soFar: true, sessions: sessions.size, maxSessions: maxLiveSessions } }
       },
     },
     {
@@ -140,7 +212,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         sweep()
         if (localTranscriber(runtime) === undefined) return refused(503, "Live recognition needs a local transcription model", "LIVE_ASR_UNAVAILABLE")
         const input = Option.getOrUndefined(decodeBody(body))
-        if (input === undefined) return refused(400, "The body must be {sessionId, roomId?, frames?, vad?, close?}")
+        if (input === undefined) return refused(400, "The body must be {sessionId, roomId?, frames?, vad?, close?, soFar?}")
         const sessionId = input.sessionId.trim()
         if (!sessionId || sessionId.length > maxSessionIdCharacters) return refused(400, "sessionId must be a non-empty string of at most 128 characters")
         const pcm: Uint8Array[] = []
@@ -155,7 +227,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         if (session === undefined) {
           if (closing) return { status: 200, body: { ok: true, sessionId, closed: true } }
           if (!admitsSession(sessions.size, false)) return refused(429, `At most ${maxLiveSessions} live recognition sessions`, "LIVE_ASR_SESSIONS_FULL")
-          session = { segment: undefined, framesReceived: 0, schedule: { phase: "idle", since: now() } }
+          session = { segment: undefined, framesReceived: 0, schedule: { phase: "idle", since: now() }, soFarAt: now() - soFarGapMs }
           sessions.set(sessionId, session)
         }
         const current = session
@@ -164,7 +236,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
           return closing ? scheduled.answer : refused(409, "Live recognition is closing", "LIVE_ASR_SESSION_CLOSING")
         }
         const previous = scheduled.phase === "idle" ? Promise.resolve() : scheduled.answer.catch(() => undefined)
-        const answer = previous.then(() => apply(sessionId, current, edges, pcm, closing, signal)).finally(() => {
+        const answer = previous.then(() => apply(sessionId, current, edges, pcm, closing, input.soFar === true, signal)).finally(() => {
           const latest = current.schedule
           if (latest.phase === "idle" || latest.answer !== answer || sessions.get(sessionId) !== current) return
           if (closing) sessions.delete(sessionId)
