@@ -61,7 +61,7 @@ export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["ef
 
 export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string })
 
-export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText">
+export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing">
 
 export interface ActionTools<By> {
   readonly by: By
@@ -196,7 +196,7 @@ function raw(variant: Variant, params: Record<string, unknown>): unknown {
   }
 }
 
-function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText"> = {}): ActionResult {
+function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing"> = {}): ActionResult {
   return { ...told, success: false, text, error: text }
 }
 

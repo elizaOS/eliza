@@ -148,7 +148,6 @@ const handBuilt = {
   "packages/plugin-computeruse/src/actions.vibe": 4,
   "packages/plugin-github/src/index.vibe": 1,
   "packages/plugin-inbox/src/agent/compose.vibe": 1,
-  "packages/plugin-inbox/src/agent/read.vibe": 1,
   "packages/plugin-reminders/src/agent.vibe": 1,
   "packages/plugin-telegram/src/account/agent.vibe": 5,
   "packages/plugin-web-search/src/index.vibe": 1,
