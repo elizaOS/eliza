@@ -183,8 +183,8 @@ model's reply, not the result's own sentence beside it.
 
 > As the owner, I want chat to answer for every row my Workflows list
 > shows, not only the workflows: to name the scheduled prompts and tasks
-> too, to tell me what runs on a day, to run the one I name, and to save a
-> prompt on the schedule I said.
+> too, to tell me what runs on a day, to run, switch off or remove the one
+> I name, and to save a prompt on the schedule I said.
 
 The Workflows list holds three kinds of row: workflows, the prompt
 triggers of `@elizaos/agent/triggers`, and the owner's scheduled tasks
@@ -216,6 +216,16 @@ conversation it posts to; a task is fired as its Run now is, and the
 result says what the scheduler answered: ran, deferred with its next
 attempt, skipped, failed or already running. Only a run that started
 carries a receipt.
+
+A remove or a switch off whose name matches no workflow looks among them
+the same way, but only a row's whole name will do, as for a workflow. A
+prompt is removed, or switched off, at the revision the list read, and the
+result says what its triggers answered: done, already gone, or changed
+since it was read; a task is neither removed nor switched off from chat,
+and the result says to dismiss or skip it in Workflows. Only a change that
+applied carries a receipt. A name that matches no row of any kind is
+answered with every row the list holds, so a remove never says the list is
+empty while a prompt or a task is in it.
 
 A create that carries a cron saves a prompt trigger named as the owner
 named it, else by its instruction's first sixty characters, on that

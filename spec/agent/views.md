@@ -43,7 +43,7 @@ installationId}`; the shell refuses any other `viewType`. Wire shapes:
 
 ### Views are declared once at boot with distinct ids, paths and names, and never change after
 
-A launch declaration (`launch.views`, at most 32 entries and 16384 bytes)
+A launch declaration (`launch.views`, at most 48 entries and 16384 bytes)
 is exactly `{id, label, path, aliases?}`: `id` matches
 `^[a-z][a-z0-9_-]{0,63}$`; `label` is trimmed, nonempty, at most 80
 characters, with no control character; `path` matches

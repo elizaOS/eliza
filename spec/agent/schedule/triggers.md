@@ -10,7 +10,8 @@ core scheduling (`spec/core/scheduling.md`) and its task service owners
 window after which a late occurrence is missed. Workflow schedules are not
 triggers. A plugin of the same agent reaches the same triggers through the
 module's `prompt-triggers` service: it lists them, saves one under the
-create rule, switches one on or off under the enable rule, and starts a
+create rule, switches one on or off under the enable rule, removes one
+under the removal rule, and starts a
 run now without waiting for the run's turn to end, which answers started,
 busy while a run of that trigger is in progress, or gone.
 
