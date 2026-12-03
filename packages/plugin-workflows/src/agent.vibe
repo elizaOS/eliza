@@ -410,8 +410,7 @@ effect function perform(
       }
       const current = resolved.success
       const input = typeof params.input === "object" && params.input !== null && !Array.isArray(params.input) ? params.input as Bag : {}
-      const started = try writing(service.run(current.id, { input, submissionId: try workflowUuid(), expectedVersionId: current.versionId }))
-      const execution = started.execution
+      const { execution } = try writing(service.run(current.id, { input, submissionId: try workflowUuid(), expectedVersionId: current.versionId }))
       const card = JSON.stringify({
         id: execution.id, workflowId: current.id, runId: execution.id, title: current.name,
         steps: current.steps.map((step) => ({ label: step.label, nodeId: step.id, status: "pending" })), widgets: [],
