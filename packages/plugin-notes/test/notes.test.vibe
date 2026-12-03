@@ -639,7 +639,15 @@ it.effect('Read and save through the owner\'s client, adopting only the committe
   assert.deepEqual(deleted.target, { id: note.id, revision: updated.state.revision + 1 })
   assert.deepEqual(state, { ...deleted.state, deleteAtRevision: true })
   const row = state.trash![0]!
-  const erased = try promise(() => client.eraseTrash({ scope: "entry", expectedRevision: state.revision, id: row.note.id, deletedAt: row.deletedAt }))
+  const mismatchedRestore = try exit(promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision, deletedAt: "2020-01-01T00:00:00.000Z" })))
+  assert.isTrue(Exit.isFailure(mismatchedRestore))
+  const restored = try promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision, deletedAt: row.deletedAt }))
+  assert.deepEqual([restored.note, restored.state.trash], [updated.note, []])
+  const redeleted = try promise(() => client.interact("delete-note", { id: note.id, expectedRevision: restored.state.revision }))
+  const stateAfterRedelete = try promise(() => client.readState())
+  const redeletedRow = stateAfterRedelete.trash![0]!
+  assert.equal(redeleted.target?.revision, stateAfterRedelete.revision)
+  const erased = try promise(() => client.eraseTrash({ scope: "entry", expectedRevision: stateAfterRedelete.revision, id: redeletedRow.note.id, deletedAt: redeletedRow.deletedAt }))
   assert.deepEqual([erased.erased, erased.recordingCleanup, erased.state.trash], [1, [], []])
   assert.deepEqual(try promise(() => client.readTrashRecordingCleanup()), [])
 })
