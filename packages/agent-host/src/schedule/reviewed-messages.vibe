@@ -209,7 +209,7 @@ export type ScheduledMessagesOccurrenceReader = (occurrence: ScheduledMessagesOc
 export function reviewedMessagesReader(
   adapter: IDatabaseAdapter, reader: ScheduledMessagesReader, owner: MessagesReaderOwner, serving: () => boolean,
 ): ScheduledMessagesOccurrenceReader {
-  return (occurrence, signal) => runPromise(effect () => {
+  return (occurrence, signal) => runPromise(effect {
     const clock = try Clock.Clock
     const admit = effect () => {
       const check = tryPromise({
