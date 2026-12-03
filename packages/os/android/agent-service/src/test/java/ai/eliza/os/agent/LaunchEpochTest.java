@@ -102,7 +102,7 @@ public final class LaunchEpochTest {
   @Test public void aNativeMessagesReviewUsesTheSameCanonicalBytesAsTheHost() throws Exception {
     var owner = new AgentCredentials.Account("owner", "org");
     var current = active(owner, 2);
-    var review = review(AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000);
+    var review = review(NativeMessagesReview.Decision.AUTHORIZE, 80_000);
     var canonical = String.join("\n", "eliza.native.scheduled-messages-review.v1", "4", "owner", "org", "phone",
       "enrollment", "2", "daily", "3", "origin", "a".repeat(64), "authorize", "80000", review.id().toString(), "35000");
     assertEquals(canonical, new String(review.canonical(4, owner, 2), StandardCharsets.UTF_8));
@@ -120,15 +120,15 @@ public final class LaunchEpochTest {
     assertEquals(key, Base64.getUrlEncoder().withoutPadding().encodeToString(Base64.getUrlDecoder().decode(key)));
     var signature = frame.messagesSigner().sign(review, current, 5_000).orElseThrow();
     assertEquals(proof(key, canonical), signature);
-    assertNotEquals(signature, frame.messagesSigner().sign(review(AgentService.ScheduledMessagesReviewDecision.REVOKE, 80_000), current, 5_000).orElseThrow());
-    assertNotEquals(signature, frame.messagesSigner().sign(review(AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_001), current, 5_000).orElseThrow());
+    assertNotEquals(signature, frame.messagesSigner().sign(review(NativeMessagesReview.Decision.REVOKE, 80_000), current, 5_000).orElseThrow());
+    assertNotEquals(signature, frame.messagesSigner().sign(review(NativeMessagesReview.Decision.AUTHORIZE, 80_001), current, 5_000).orElseThrow());
     assertTrue(frame.messagesSigner().sign(review, current, 4_999).isEmpty());
     assertTrue(frame.messagesSigner().sign(review, current, 35_000).isEmpty());
     assertThrows(IllegalArgumentException.class, () -> new NativeMessagesReview("phone\nrole", "enrollment", "daily",
-      3, "origin", "a".repeat(64), AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000, review.id(), 35_000));
+      3, "origin", "a".repeat(64), NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000));
 
     var prepare = new NativeMessagesReview.Preparation("phone", "daily", 3, "origin",
-      AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000, review.id(), 35_000);
+      NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000);
     var prepareBytes = new String(prepare.canonical(4, owner, 2), StandardCharsets.UTF_8);
     assertEquals("bcf8d61b5ad08474e6136c1024277a3b3e76e878a48b0ccfd5be7cbc35adcff8", proof(encodedFixture, prepareBytes));
     var preparationProof = frame.messagesSigner().sign(prepare, current, 5_000).orElseThrow();
@@ -142,7 +142,7 @@ public final class LaunchEpochTest {
     var owner = new AgentCredentials.Account("owner", "org");
     var other = new AgentCredentials.Account("other", "org");
     var current = active(owner, 2);
-    var review = review(AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000);
+    var review = review(NativeMessagesReview.Decision.AUTHORIZE, 80_000);
     var wallet = LaunchFrame.newToken();
     var first = LaunchFrame.first(LaunchFrame.newToken(), 4, null, "sealed")
       .withNativeMessagesReviews(current).withNativeWalletKey(wallet);
@@ -182,7 +182,7 @@ public final class LaunchEpochTest {
     assertTrue(first.messagesSigner().sign(review, current, 5_000).isEmpty());
   }
 
-  private static NativeMessagesReview review(AgentService.ScheduledMessagesReviewDecision decision, long grantExpiry) {
+  private static NativeMessagesReview review(NativeMessagesReview.Decision decision, long grantExpiry) {
     return new NativeMessagesReview("phone", "enrollment", "daily", 3, "origin", "a".repeat(64), decision,
       grantExpiry, UUID.fromString("b9faa1ab-338f-49f4-a9b4-3615880a290f"), 35_000);
   }

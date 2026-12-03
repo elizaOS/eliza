@@ -96,9 +96,9 @@ public class AgentService extends Service {
 
   public record Review(String token, int retainedCount) {}
   public enum ScheduledMessagesReviewDecision {
-    AUTHORIZE("authorize"), REVOKE("revoke");
-    final String wire;
-    ScheduledMessagesReviewDecision(String wire) { this.wire = wire; }
+    AUTHORIZE(NativeMessagesReview.Decision.AUTHORIZE), REVOKE(NativeMessagesReview.Decision.REVOKE);
+    private final NativeMessagesReview.Decision protocolDecision;
+    ScheduledMessagesReviewDecision(NativeMessagesReview.Decision protocolDecision) { this.protocolDecision = protocolDecision; }
   }
   public enum ScheduledMessagesReviewResult { AUTHORIZED, REVOKED, STALE, UNAVAILABLE, DISMISSED }
   public record ScheduledMessagesReviewSelection(String triggerId, long revision, String conversationId,
@@ -217,7 +217,7 @@ public class AgentService extends Service {
         try {
           String device = NativeMessagesReviewConnection.installedDevice(launch.state());
           var preparation = new NativeMessagesReview.Preparation(device, selection.triggerId(), selection.revision(),
-            selection.conversationId(), selection.decision(), selection.grantExpiresAt(), UUID.randomUUID(),
+            selection.conversationId(), selection.decision().protocolDecision, selection.grantExpiresAt(), UUID.randomUUID(),
             System.currentTimeMillis() + NativeMessagesReview.FRESH_MILLIS);
           MessagesReviewPresenter.DIALOG.present(activity, preparation, new NativeMessagesReviewConnection(launch.signer(),
             () -> service.messagesReviewCurrent(launch), () -> service.credentials().current(), CHANNEL, service.work), completion);

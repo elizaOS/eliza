@@ -1,8 +1,8 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
 package ai.eliza.os.agent;
 
-import static ai.eliza.os.agent.AgentService.ScheduledMessagesReviewDecision.AUTHORIZE;
-import static ai.eliza.os.agent.AgentService.ScheduledMessagesReviewDecision.REVOKE;
+import static ai.eliza.os.agent.NativeMessagesReview.Decision.AUTHORIZE;
+import static ai.eliza.os.agent.NativeMessagesReview.Decision.REVOKE;
 import static ai.eliza.os.agent.AgentService.ScheduledMessagesReviewResult.AUTHORIZED;
 import static ai.eliza.os.agent.AgentService.ScheduledMessagesReviewResult.DISMISSED;
 import static ai.eliza.os.agent.AgentService.ScheduledMessagesReviewResult.REVOKED;
@@ -307,7 +307,7 @@ public final class NativeMessagesReviewDialogTest {
     final NativeMessagesReview.Preparation request;
     final long grantExpiry = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(7);
 
-    Fixture(AgentService.ScheduledMessagesReviewDecision decision) {
+    Fixture(NativeMessagesReview.Decision decision) {
       request = new NativeMessagesReview.Preparation("phone", "recap", 7, "origin-chat", decision,
         decision == AUTHORIZE ? grantExpiry : 0, UUID.randomUUID(), System.currentTimeMillis() + 30_000);
       new NativeMessagesReviewDialog().present(activity.get(), request, port, outcomes::add);

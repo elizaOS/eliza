@@ -1,7 +1,7 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
 package ai.eliza.os.agent;
 
-import ai.eliza.os.agent.AgentService.ScheduledMessagesReviewDecision;
+import ai.eliza.os.agent.NativeMessagesReview.Decision;
 import ai.eliza.os.agent.AgentService.ScheduledMessagesReviewResult;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -97,7 +97,7 @@ final class NativeMessagesReviewConnection implements NativeMessagesReviewDialog
   }
 
   private static JSONObject scope(LaunchFrame.MessagesSigner signer, String deviceId, String triggerId, long revision,
-      String conversationId, ScheduledMessagesReviewDecision decision, long grantExpiresAt, UUID id, long expiresAt)
+      String conversationId, Decision decision, long grantExpiresAt, UUID id, long expiresAt)
       throws JSONException {
     return new JSONObject().put("ownerId", signer.owner.userId()).put("organizationId", signer.owner.organizationId())
       .put("ownerGeneration", signer.ownerGeneration).put("deviceId", deviceId).put("triggerId", triggerId)
@@ -164,10 +164,10 @@ final class NativeMessagesReviewConnection implements NativeMessagesReviewDialog
     }
   }
 
-  private static ScheduledMessagesReviewDecision choice(String word) throws JSONException {
+  private static Decision choice(String word) throws JSONException {
     return switch (word) {
-      case "authorize" -> ScheduledMessagesReviewDecision.AUTHORIZE;
-      case "revoke" -> ScheduledMessagesReviewDecision.REVOKE;
+      case "authorize" -> Decision.AUTHORIZE;
+      case "revoke" -> Decision.REVOKE;
       default -> throw new JSONException("Invalid review decision");
     };
   }

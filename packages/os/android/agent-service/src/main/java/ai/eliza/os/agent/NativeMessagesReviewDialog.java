@@ -1,7 +1,7 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
 package ai.eliza.os.agent;
 
-import ai.eliza.os.agent.AgentService.ScheduledMessagesReviewDecision;
+import ai.eliza.os.agent.NativeMessagesReview.Decision;
 import ai.eliza.os.agent.AgentService.ScheduledMessagesReviewResult;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -35,7 +35,7 @@ final class NativeMessagesReviewDialog {
         && terms.triggerId().equals(request.triggerId())
         && terms.revision() == request.revision() && terms.conversationId().equals(request.conversationId())
         && terms.conversationId().equals(display.conversationId())
-        && (terms.decision() == ScheduledMessagesReviewDecision.REVOKE || terms.grantExpiresAt() == request.grantExpiresAt());
+        && (terms.decision() == Decision.REVOKE || terms.grantExpiresAt() == request.grantExpiresAt());
     }
   }
 
@@ -110,7 +110,7 @@ final class NativeMessagesReviewDialog {
     var expiresAt = Instant.ofEpochMilli(prepared.terms().grantExpiresAt()).atZone(display.zone());
     String expiry = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
       .format(expiresAt) + " " + expiresAt.getOffset().getId();
-    int details = prepared.terms().decision() == ScheduledMessagesReviewDecision.REVOKE
+    int details = prepared.terms().decision() == Decision.REVOKE
       ? R.string.eliza_messages_review_revoke_details : R.string.eliza_messages_review_approve_details;
     return activity.getString(details, inline(display.workflowName()), schedule, display.zone().getId(),
       inline(display.conversationTitle()), display.conversationId(), expiry);
@@ -158,7 +158,7 @@ final class NativeMessagesReviewDialog {
       if (!(preview instanceof Prepared prepared)) { finish(ScheduledMessagesReviewResult.UNAVAILABLE); return; }
       try {
         if (!prepared.matches(request)) { finish(ScheduledMessagesReviewResult.STALE); return; }
-        boolean revoke = prepared.terms().decision() == ScheduledMessagesReviewDecision.REVOKE;
+        boolean revoke = prepared.terms().decision() == Decision.REVOKE;
         dialog = new AlertDialog.Builder(activity)
           .setTitle(revoke ? R.string.eliza_messages_review_revoke_title : R.string.eliza_messages_review_approve_title)
           .setMessage(message(activity, prepared))
@@ -215,7 +215,7 @@ final class NativeMessagesReviewDialog {
         }
         hide();
         main.postDelayed(receiptDeadline, RECEIPT_TIMEOUT_MILLIS);
-        ScheduledMessagesReviewResult expected = prepared.terms().decision() == ScheduledMessagesReviewDecision.REVOKE ? ScheduledMessagesReviewResult.REVOKED : ScheduledMessagesReviewResult.AUTHORIZED;
+        ScheduledMessagesReviewResult expected = prepared.terms().decision() == Decision.REVOKE ? ScheduledMessagesReviewResult.REVOKED : ScheduledMessagesReviewResult.AUTHORIZED;
         receipt.whenComplete((result, failure) -> main.post(() -> {
           finish(failure == null && current(port) && (result == expected || result == ScheduledMessagesReviewResult.STALE) ? result : ScheduledMessagesReviewResult.UNAVAILABLE);
         }));
