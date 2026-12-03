@@ -246,6 +246,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
   const common = {
     roleGate: { minRole: "OWNER" as const },
     disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+    contexts: [telegramContext.id, "general"],
     validate: async () => true,
   }
   effect function signedOut(): (ActionResult | undefined)!! {

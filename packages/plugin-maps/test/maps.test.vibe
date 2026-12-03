@@ -12,7 +12,7 @@ import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
-import type { MapsCloudLink } from "../src/service.vibe"
+import { mapsService, type MapsCloudLink } from "../src/service.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
 const tower = { latitude: 37.8024, longitude: -122.4058 }
@@ -54,7 +54,7 @@ function cloudFake() {
     async mapsPlaceDetails() { calls.push("details"); return { providerId: "google", attribution: "Google", place: null } },
     async mapsRoutes() { calls.push("routes"); return { providerId: "google", attribution: "Google", routes: [] } },
     async mapsViewport() { calls.push("viewport"); return { providerId: "google", copyright: "Map data ©2026 Google" } },
-    async mapsTile() { calls.push("tile"); return { contentType: "image/png", bytes: new Uint8Array([1, 2, 3]) } },
+    async mapsTile() { calls.push("tile"); return { contentType: "image/png", bytes: new Uint8Array([1, 2, 3]), maxAgeSeconds: 0 } },
   } as unknown as MapsCloud
   return { client, calls, gates }
 }
@@ -1250,4 +1250,67 @@ it.live(`Keep a settled start across an asked destination, match kept ends by th
     sameDestWords: [false, true, "union-dc", "walk", 0],
     keyedOverride: [true, "coordinates:37.8,-122.4"],
   }))
+})
+
+it.live('Cache Cloud Maps capabilities per cloud link for five minutes and retry after failures or unavailability (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"; spec/maps/phonePosition.md, "A search around a point asks Cloud for the closest places whenever Cloud ranks by distance")', effect () => {
+  const baseClock = try Clock.Clock
+  let now = 1_000_000
+  const clock: Clock.Clock = {
+    ...baseClock,
+    currentTimeMillis: sync(() => now),
+    currentTimeMillisUnsafe: () => now,
+  }
+  let mode: "fail" | "unavailable" | "available" = "fail"
+  let directCalls = 0
+  const baseDirect = linkFake({ ...offer, capabilities: { ...offer.capabilities, distanceRank: true } })
+  const directLink: MapsCloudLink = {
+    async request(request) {
+      if (request.path === "/api/v1/maps/capabilities") {
+        directCalls += 1
+        if (mode === "fail") throw new Error("temporary outage")
+        if (mode === "unavailable") return { kind: "answered", status: 200, body: { available: false } }
+      }
+      return await baseDirect.link.request(request)
+    }
+  }
+  let actionCalls = 0
+  const baseAction = linkFake({ ...offer, capabilities: { ...offer.capabilities, distanceRank: true } })
+  const actionLink: MapsCloudLink = {
+    async request(request) {
+      if (request.path === "/api/v1/maps/capabilities") actionCalls += 1
+      return await baseAction.link.request(request)
+    }
+  }
+  const plugin = createMapsPlugin({ cloud: () => actionLink, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
+  const runtime = {} as IAgentRuntime
+  const act = actionRunner(plugin, runtime)
+  const recent = messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 25, capturedAt: Date.now() - 1000 })
+  const nearby = try act("MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
+  const routed = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk" })
+  const covered = try act("MAPS_COVERAGE", recent, {})
+  provide Clock.Clock = clock {
+    const failed = mapsService(directLink).offer() catch (failure) => failure.code
+    mode = "unavailable"
+    const unavailable = try mapsService(directLink).offer()
+    mode = "available"
+    const first = try mapsService(directLink).offer()
+    const warm = try mapsService(directLink).offer()
+    const callsWhileWarm = directCalls
+    now += 5 * 60_000
+    const refreshed = try mapsService(directLink).offer()
+    const callsAfterExpiry = directCalls
+    try Effect.try(() => assert.deepStrictEqual({
+      failed,
+      unavailable,
+      offers: [first?.distanceRank, warm?.distanceRank, refreshed?.distanceRank],
+      directCalls: [callsWhileWarm, callsAfterExpiry],
+      actions: [nearby.success, routed.success, covered.success, actionCalls],
+    }, {
+      failed: "offline",
+      unavailable: undefined,
+      offers: [true, true, true],
+      directCalls: [3, 4],
+      actions: [true, true, true, 1],
+    }))
+  }
 })

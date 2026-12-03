@@ -20,6 +20,7 @@ export type CloudReply =
   | { readonly kind: "hang" }
   | { readonly kind: "partial"; readonly chunks: readonly string[] }
   | { readonly kind: "held"; readonly gate: Promise<void>; readonly reply: CloudReply }
+  | { readonly kind: "answering"; readonly compose: (body: unknown) => string }
   | { readonly kind: "tools"; readonly content: string; readonly calls: readonly { readonly name: string; readonly arguments: unknown }[]; readonly cut?: boolean };
 
 export type ScriptedReply = () => CloudReply;
@@ -54,6 +55,7 @@ export interface CloudFake {
   acceptKey(key: string): void;
   nextCompletion(): Promise<CloudCall>;
   script(...replies: CloudReply[]): void;
+  replaceScript(...replies: CloudReply[]): void;
   route(method: string, path: string, reply: RouteReply): void;
   close(): Promise<void>;
 }
@@ -85,6 +87,7 @@ export const echoImages = (): CloudReply => ({ kind: "images" });
 export const toolCalls = (content: string, ...calls: { name: string; arguments: unknown }[]): CloudReply => ({ kind: "tools", content, calls });
 export const cutToolCalls = (content: string, ...calls: { name: string; arguments: unknown }[]): CloudReply => ({ kind: "tools", content, calls, cut: true });
 export const held = (gate: Promise<void>, reply: CloudReply): CloudReply => ({ kind: "held", gate, reply });
+export const answering = (compose: (body: unknown) => string): CloudReply => ({ kind: "answering", compose });
 export const answerJson = (body: unknown, status = 200): RouteReply => ({ kind: "json", status, body });
 export const answerStatus = (status: number): RouteReply => ({ kind: "status", status });
 
@@ -178,6 +181,8 @@ function answerCompletion(response: ServerResponse, reply: CloudReply, body: unk
     case "held":
       void reply.gate.then(() => answerCompletion(response, reply.reply, body, dialect));
       return;
+    case "answering":
+      return answerCompletion(response, text(reply.compose(body)), body, dialect);
     case "drop":
       response.destroy();
       return;
@@ -331,6 +336,9 @@ export async function startCloudFake(options: { deviceKey: string; ownKey?: stri
     },
     script: (...replies) => {
       queue.push(...replies);
+    },
+    replaceScript: (...replies) => {
+      queue.splice(0, queue.length, ...replies);
     },
     close: async () => {
       tls.setDefaultCACertificates(tls.getCACertificates("default").filter((trusted) => trusted.trim() !== cert.trim()));

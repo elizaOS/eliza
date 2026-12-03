@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, it } from "@effect/vitest"
-import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
+import { NotificationService, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
@@ -144,7 +144,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   return {
     phone, events, posted, proposed, withdrawn, inbox, connectors,
     act,
-    offered: async () => (await Promise.all(names.map((name) => act(name, {})))).map((answer) => !signedOutRefusals.has(String(answer.data?.refusal))),
+    offered: async () => (await Promise.all(names.map(async (name) => satisfiesContextGate(ownerConversation, { contexts: actions.find((a) => a.name === name)?.contexts }, ["OWNER"]) && !signedOutRefusals.has(String((await act(name, {})).data?.refusal))))),
     noticesReady() { noticesUp = true },
     async settled() {
       let shown = await run(phone.status())
@@ -160,6 +160,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   }
 }
 
+const ownerConversation = ["general"]
 const signedOutRefusals: ReadonlySet<string> = new Set(["TELEGRAM_SIGNED_OUT", "TELEGRAM_NOT_CONFIGURED"])
 const run = <A>(work: A!TelegramAccountFailure) => runPromise(work)
 const refusal = (work: unknown!TelegramAccountFailure) => runPromise(Effect.map(Effect.flip(work), (failure) => failure._tag === "TelegramAccountRefused" ? failure.status : 0))

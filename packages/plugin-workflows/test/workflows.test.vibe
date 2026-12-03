@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { activityLabel, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTaskView, type TriggerDraft } from "@elizaos/agent-host"
-import { assertModelOutputComplete, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
+import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
@@ -663,18 +663,36 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     taskId: "task-1", kind: "personal-assistant.checkin", ownerVisible: true, promptInstructions: "Morning check-in",
     trigger: { kind: "cron", expression: "0 8 * * *", tz: "Asia/Tokyo" }, metadata: {}, status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
   }
+  const requestingConversation = "requesting-chat"
+  const newerConversation = "newer-chat"
+  const chatRoom = (conversation: string, at: number): Room => ({
+    id: stringToUuid(`${conversation}-room`), source: "device", type: ChannelType.DM,
+    metadata: { deviceConversation: { id: conversation, createdAt: at, updatedAt: at } },
+  })
+  const requestingRoom = chatRoom(requestingConversation, 1)
+  const newerRoom = chatRoom(newerConversation, 2)
   const fired: string[] = []
-  const started: string[] = []
+  const started: { id: string; conversation: string }[] = []
   const prompts: SavedTrigger[] = []
   const save = (draft: TriggerDraft) => {
-    const trigger: SavedTrigger = { id: `prompt-${prompts.length + 1}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone, timing: draft.timing, enabled: false, revision: 1, deliveryConversationId: "room" }
+    const trigger: SavedTrigger = {
+      id: `prompt-${prompts.length + 1}`, displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone,
+      timing: draft.timing, enabled: false, revision: 1, deliveryConversationId: draft.deliveryConversationId ?? newerConversation,
+    }
     prompts.push(trigger)
     return trigger
   }
-  const switchOn = (id: string) => {
+  const switchTo = (id: string, enabled: boolean) => {
     const at = prompts.findIndex((prompt) => prompt.id === id)
-    prompts[at] = { ...prompts[at], enabled: true, revision: 2 }
+    prompts[at] = { ...prompts[at], enabled, revision: prompts[at].revision + 1 }
     return prompts[at]
+  }
+  const removeAt = (id: string, expected: { readonly tag: string; readonly revision?: number }) => {
+    const at = prompts.findIndex((prompt) => prompt.id === id)
+    if (at < 0) return { kind: "notFound" }
+    if (expected.revision !== prompts[at].revision) return { kind: "refused", reason: "StaleRevision" }
+    prompts.splice(at, 1)
+    return { kind: "removed" }
   }
   const schedulers: Readonly<Record<string, unknown>> = {
     [scheduledTasksServiceType]: {
@@ -684,40 +702,72 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     [promptTriggersServiceType]: {
       list: () => Promise.resolve([...prompts]),
       create: (draft: TriggerDraft) => Promise.resolve({ kind: "saved", trigger: save(draft) }),
-      setEnabled: (id: string) => Promise.resolve({ kind: "saved", trigger: switchOn(id) }),
-      runNow: (id: string) => { started.push(id); return Promise.resolve("started") },
+      setEnabled: (id: string, enabled: boolean) => Promise.resolve({ kind: "saved", trigger: switchTo(id, enabled) }),
+      remove: (id: string, expected: { readonly tag: string; readonly revision?: number }) => Promise.resolve(removeAt(id, expected)),
+      runNow: (id: string) => {
+        const found = prompts.find((prompt) => prompt.id === id)
+        if (found === undefined) return Promise.resolve("gone")
+        started.push({ id, conversation: found.deliveryConversationId })
+        return Promise.resolve("started")
+      },
     },
   }
-  const runtime = { getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null, getService: (name: string) => schedulers[name] ?? null } as unknown as IAgentRuntime
+  const runtime = {
+    getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null,
+    getService: (name: string) => schedulers[name] ?? null,
+    getRoom: (id: UUID) => Promise.resolve([requestingRoom, newerRoom].find((room) => room.id === id) ?? null),
+  } as unknown as IAgentRuntime
   workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
-  const act = (parameters: JsonObject) => promise(() => workflowAction.handler(runtime, { content: { text: "" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
+  const act = (parameters: JsonObject, roomId = requestingRoom.id) =>
+    promise(() => workflowAction.handler(runtime, { roomId, content: { text: "", source: "device" } } as Memory, undefined, { parameters }) as Promise<ActionResult>)
   const listed = try act({ action: "list" })
   const ran = try act({ action: "run", workflowName: "the morning check in workflow" })
   const unknown = try act({ action: "run", workflowName: "evening wind down" })
   const badCron = try act({ action: "create", name: "Broken", instruction: "Say hello", cron: "every day at ten" })
-  const created = try act({ action: "create", name: "Daily summary", instruction: "Summarize everything that happened in Slack, Telegram, email and messages today", cron: "0 22 * * *" })
+  const missingChat = try act({ action: "create", name: "Missing chat", instruction: "Say hello", cron: "0 22 * * *" }, chatRoom("missing-chat", 3).id)
+  const created = try act({ action: "create", name: "Daily summary", instruction: "Summarize everything that happened in Slack, Telegram, email and messages today", cron: "0 22 * * *", deliveryConversationId: newerConversation })
+  const savedPrompts = prompts.map(({ displayName, enabled, timezone, timing, deliveryConversationId }) => ({ displayName, enabled, timezone, timing, deliveryConversationId }))
   const sameName = try act({ action: "create", name: "Daily summary", instruction: "Again", cron: "0 21 * * *" })
   const after = try act({ action: "list" })
-  const startedPrompt = try act({ action: "run", workflowName: "daily summary" })
+  const startedPrompt = try act({ action: "run", workflowName: "daily summary" }, newerRoom.id)
+  const taskRemoved = try act({ action: "remove", workflowName: "Morning check-in" })
+  const partRemoved = try act({ action: "remove", workflowName: "summary" })
+  const switchedOff = try act({ action: "deactivate", workflowName: "daily summary" })
+  const offState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
+  const removed = try act({ action: "remove", workflowName: "the Daily summary workflow" })
+  const removedAgain = try act({ action: "remove", workflowName: "Daily summary" })
+  const code = (result: ActionResult) => (result.data as { readonly code?: string }).code
   const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
   try check(() => assert.deepStrictEqual({
     listed: [listed.success, scheduledOf(listed), (listed.text ?? "").includes('Morning check-in (scheduled task, has not run yet; on; cron "0 8 * * *" on Asia/Tokyo time')],
     ran: [ran.success, fired, ran.effectReceipts?.length],
     unknown: [unknown.success, (unknown.data as { readonly code?: string }).code, (unknown.text ?? "").includes("“Morning check-in”")],
     badCron: [badCron.success, (badCron.data as { readonly code?: string }).code],
-    created: [created.success, prompts.map(({ displayName, enabled, timezone, timing }) => ({ displayName, enabled, timezone, timing }))],
+    missingChat: [missingChat.success, code(missingChat), savedPrompts.some((prompt) => prompt.displayName === "Missing chat")],
+    created: [created.success, savedPrompts],
     sameName: (sameName.data as { readonly code?: string }).code,
     after: scheduledOf(after),
     startedPrompt: [startedPrompt.success, started],
+    taskRemoved: [taskRemoved.success, code(taskRemoved), fired.length],
+    partRemoved: [partRemoved.success, code(partRemoved), (partRemoved.text ?? "").includes("“Daily summary”")],
+    switchedOff: [switchedOff.success, offState, switchedOff.effectReceipts?.length],
+    removed: [removed.success, prompts.length, removed.effectReceipts?.length],
+    removedAgain: [removedAgain.success, code(removedAgain), removedAgain.userFacingText],
   }, {
     listed: [true, [{ name: "Morning check-in", times: ["8:00 AM"] }], true],
     ran: [true, ["task-1"], 1],
     unknown: [false, "WORKFLOW_NOT_FOUND", true],
     badCron: [false, "AUTOMATION_SCHEDULE_INVALID"],
-    created: [true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" } }]],
+    missingChat: [false, "AUTOMATION_CONVERSATION_UNAVAILABLE", false],
+    created: [true, [{ displayName: "Daily summary", enabled: true, timezone: "Asia/Tokyo", timing: { kind: "cron", expression: "0 22 * * *" }, deliveryConversationId: requestingConversation }]],
     sameName: "WORKFLOW_NAME_TAKEN",
     after: [{ name: "Daily summary", times: ["10:00 PM"] }, { name: "Morning check-in", times: ["8:00 AM"] }],
-    startedPrompt: [true, ["prompt-1"]],
+    startedPrompt: [true, [{ id: "prompt-1", conversation: requestingConversation }]],
+    taskRemoved: [false, "AUTOMATION_CHANGE_IN_VIEW", 1],
+    partRemoved: [false, "WORKFLOW_NOT_FOUND", true],
+    switchedOff: [true, [{ enabled: false, revision: 3 }], 1],
+    removed: [true, 0, 1],
+    removedAgain: [false, "WORKFLOW_NOT_FOUND", "I couldn't find that in your Workflows. You have: “Weekday note”, “Morning check-in”."],
   }))
 })
 

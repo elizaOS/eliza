@@ -106,13 +106,16 @@ function settle<A>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), shown: 
         case "SlackTokenEnded": return { success: false, text: "That Slack account is no longer signed in. Sign in again on the device.", ...told("That Slack account is no longer signed in. Sign in again on the device."), data: { failure: "signed-out" } }
         case "SlackLost": return { success: false, text: "Slack could not be reached. Try again shortly.", ...told("Slack could not be reached. Try again shortly."), data: { failure: "unreachable" } }
         case "SlackRefused":
-        case "SlackTokenExpired": return { success: false, text: `Slack refused: ${failure.code}.`, data: { failure: failure.code } }
+        case "SlackTokenExpired": {
+          const said = `Slack refused that request (${failure.code}), so nothing was read, drafted or sent. Open Slack on the phone to check it there.`
+          return { success: false, text: said, ...told(said), data: { failure: failure.code } }
+        }
       }
     },
   }))
 }
 
-const owned = { roleGate: { minRole: "OWNER" as const }, disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE }
+const owned = { roleGate: { minRole: "OWNER" as const }, disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE, contexts: [slackContext.id, "general"] }
 
 const workspaceParameter = { name: "workspace", required: false, schema: { type: "string" as const }, description: "Workspace name when several are connected." }
 const channelParameter = { name: "channel", required: false, schema: { type: "string" as const }, description: "Channel name or id." }

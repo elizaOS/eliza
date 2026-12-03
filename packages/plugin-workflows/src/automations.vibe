@@ -1,12 +1,11 @@
-// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "Run now starts one run of the saved trigger, even a disabled one, after any run in progress"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced"
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "Run now starts one run of the saved trigger, even a disabled one, after any run in progress"; spec/agent/schedule/triggers.md, "An edit, enable or removal is refused when it names a revision that has moved on"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, deferred, failed or raced"
 import { parseCronExpression, type IAgentRuntime } from "@elizaos/core"
 import {
   promptTriggersServiceType, scheduledTasksServiceType,
-  type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi,
+  type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi, type TriggerDraft,
 } from "@elizaos/agent-host"
 import { clockWords, spokenName, type Schedule } from "./when.ts"
 
-/** A row the Workflows list holds beside the workflows: a prompt the agent sends on a schedule, or a task it keeps for the owner. */
 export interface AutomationRow {
   readonly kind: "prompt" | "task"
   readonly label: "scheduled prompt" | "reminder" | "scheduled task"
@@ -15,7 +14,6 @@ export interface AutomationRow {
   readonly on: boolean
   readonly schedule: Schedule
   readonly revision: number
-  /** When it last ran: an instant, never since it was saved, or not known to this list. */
   readonly lastRan: number | "never" | "unknown"
 }
 
@@ -26,11 +24,17 @@ export interface OtherAutomations {
   readonly unread: readonly UnreadSource[]
 }
 
-/** How a run asked from chat ended: `code` is empty when it started. */
 export interface AutomationRun {
   readonly started: boolean
   readonly code: string
   readonly text: string
+}
+
+export interface AutomationChange {
+  readonly applied: boolean
+  readonly code: string
+  readonly text: string
+  readonly version: string
 }
 
 export type ScheduledPrompt =
@@ -43,6 +47,7 @@ export interface PromptDraft {
   readonly instructions: string
   readonly cron: string
   readonly timeZone: string
+  readonly deliveryConversationId: TriggerDraft["deliveryConversationId"]
 }
 
 function service<A>(runtime: IAgentRuntime, name: string, methods: readonly string[]): A | undefined {
@@ -51,7 +56,7 @@ function service<A>(runtime: IAgentRuntime, name: string, methods: readonly stri
   return typeof found === "object" && found !== null && methods.every((method) => method in found && typeof Reflect.get(found, method) === "function") ? found as A : undefined
 }
 
-const promptsOf = (runtime: IAgentRuntime) => service<PromptTriggersApi>(runtime, promptTriggersServiceType, ["list", "create", "setEnabled", "runNow"])
+const promptsOf = (runtime: IAgentRuntime) => service<PromptTriggersApi>(runtime, promptTriggersServiceType, ["list", "create", "setEnabled", "remove", "runNow"])
 const tasksOf = (runtime: IAgentRuntime) => service<ScheduledTasksApi>(runtime, scheduledTasksServiceType, ["list", "fire"])
 
 function promptRow(saved: SavedTrigger): AutomationRow {
@@ -80,7 +85,6 @@ function sorted(rows: readonly AutomationRow[]): AutomationRow[] {
   return [...rows].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
-/** The scheduled prompts and the owner's tasks the Workflows list shows: every prompt, and each task that still waits or repeats. */
 export effect function otherAutomations(runtime: IAgentRuntime, ownerZone: string): OtherAutomations!! {
   const prompts = promptsOf(runtime)
   const tasks = tasksOf(runtime)
@@ -98,15 +102,14 @@ function withoutFiller(spoken: string): string {
   return bare || spoken
 }
 
-/** The rows a name names: every row whose name it is as spoken, else with the, my, workflow and automation set aside on both sides, else every row that holds it as whole words. */
-export function namedAutomations(rows: readonly AutomationRow[], reference: string): AutomationRow[] {
+export function namedAutomations(rows: readonly AutomationRow[], reference: string, whole = false): AutomationRow[] {
   const given = spokenName(reference)
   if (given === "") return []
   const exact = rows.filter((row) => spokenName(row.name) === given)
   if (exact.length > 0) return exact
   const bare = withoutFiller(given)
   const full = rows.filter((row) => withoutFiller(spokenName(row.name)) === bare)
-  return full.length > 0 ? full : rows.filter((row) => ` ${spokenName(row.name)} `.includes(` ${bare} `))
+  return full.length > 0 || whole ? full : rows.filter((row) => ` ${spokenName(row.name)} `.includes(` ${bare} `))
 }
 
 effect function startPrompt(runtime: IAgentRuntime, row: AutomationRow): AutomationRun!! {
@@ -140,9 +143,27 @@ effect function fireTask(runtime: IAgentRuntime, row: AutomationRow, ownerZone: 
   }
 }
 
-/** Start one run of a scheduled prompt or task now, and say only what its scheduler answered. */
 export function runAutomation(runtime: IAgentRuntime, row: AutomationRow, ownerZone: string): AutomationRun!! {
   return row.kind === "prompt" ? startPrompt(runtime, row) : fireTask(runtime, row, ownerZone)
+}
+
+export effect function changeAutomation(runtime: IAgentRuntime, row: AutomationRow, change: "remove" | "switchOff"): AutomationChange!! {
+  const what = change === "remove" ? "removed" : "switched off"
+  const refused = (code: string, text: string): AutomationChange => ({ applied: false, code, text: `${text} Nothing was ${what}.`, version: "" })
+  if (row.kind === "task") return refused("AUTOMATION_CHANGE_IN_VIEW", `“${row.name}” is a ${row.label}, which chat cannot ${change === "remove" ? "remove" : "switch off"}; dismiss or skip it in Workflows.`)
+  const prompts = promptsOf(runtime)
+  if (prompts === undefined) return refused("AUTOMATION_UNAVAILABLE", "Scheduled prompts are unavailable on this agent.")
+  const expected = { tag: "AtRevision", revision: row.revision } as const
+  const written = change === "remove"
+    ? (tryPromise(() => prompts.remove(row.id, expected)) catch () => undefined)
+    : (tryPromise(() => prompts.setEnabled(row.id, false, expected)) catch () => undefined)
+  if (written === undefined) return { applied: false, code: "AUTOMATION_CHANGE_UNKNOWN", text: `It could not be confirmed whether “${row.name}” was ${what}. Check Workflows before trying again.`, version: "" }
+  switch (written.kind) {
+    case "removed": return { applied: true, code: "", text: `Removed the scheduled prompt “${row.name}”. It will not run again.`, version: String(row.revision) }
+    case "saved": return { applied: true, code: "", text: `“${row.name}” is now off. It runs again only once it is switched on in Workflows.`, version: String(written.trigger.revision) }
+    case "notFound": return refused("AUTOMATION_NOT_FOUND", `“${row.name}” no longer exists.`)
+    case "refused": return refused("AUTOMATION_NOT_APPLIED", written.reason === "StaleRevision" ? `“${row.name}” changed after the list was read; read it again first.` : `The change to “${row.name}” was refused.`)
+  }
 }
 
 const enableRefusals: Readonly<Record<string, string>> = {
@@ -151,7 +172,6 @@ const enableRefusals: Readonly<Record<string, string>> = {
   StaleRevision: "it changed while it was being switched on",
 }
 
-/** Save a prompt the agent carries out on a cron in the owner's zone, then switch it on. */
 export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft): ScheduledPrompt!! {
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return { kind: "refused", code: "AUTOMATION_UNAVAILABLE", text: "Scheduled prompts are unavailable on this agent. Nothing was created." }
@@ -160,7 +180,8 @@ export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft
     return { kind: "refused", code: "AUTOMATION_SCHEDULE_INVALID", text: `“${draft.cron}” is not a five-field cron expression (minute hour day-of-month month day-of-week). Nothing was created.` }
   }
   const written = (tryPromise(() => prompts.create({
-    displayName: draft.name, instructions: draft.instructions, timezone: draft.timeZone, timing: { kind: "cron", expression }, deliveryConversationId: undefined,
+    displayName: draft.name, instructions: draft.instructions, timezone: draft.timeZone, timing: { kind: "cron", expression },
+    deliveryConversationId: draft.deliveryConversationId,
   })) catch () => undefined)
   if (written === undefined) return { kind: "unconfirmed" }
   if (written.kind !== "saved") {
