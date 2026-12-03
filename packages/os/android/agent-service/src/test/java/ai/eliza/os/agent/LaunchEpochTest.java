@@ -1,12 +1,25 @@
 // spec/os/agentService/lifecycle.md, "A start begins a new launch only from Stopped or Failed, and a start asked during a stop runs after the exit"; spec/os/agentService/lifecycle.md, "A failure no check names fails a checking launch as Runtime at once, and a spawned or running one after its child exits"; spec/os/agentService/channel.md, "Retiring the serving launch fails every pending call with Restarted and drops its late frames"
+// spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review"; spec/agent/host/launch.md, "Only the epoch and the credential version of a frame may be shown, never the token, the credential or the storage key"
 package ai.eliza.os.agent;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.OptionalLong;
+import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.junit.Test;
 
 public final class LaunchEpochTest {
@@ -64,5 +77,80 @@ public final class LaunchEpochTest {
     AgentPolicy.Status status = policy.status(0);
     assertEquals("failed", status.state());
     assertEquals("runtime", status.failure());
+  }
+
+  @Test public void aNativeMessagesReviewUsesTheSameCanonicalBytesAsTheHost() throws Exception {
+    var owner = new AgentCredentials.Account("owner", "org");
+    var review = review(NativeMessagesReview.Decision.AUTHORIZE, 80_000);
+    var canonical = String.join("\n", "eliza.native.scheduled-messages-review.v1", "4", "owner", "org", "phone",
+      "enrollment", "2", "daily", "3", "origin", "a".repeat(64), "authorize", "80000", review.id().toString(), "35000");
+    assertEquals(canonical, new String(review.canonical(4, owner), StandardCharsets.UTF_8));
+
+    byte[] hostFixtureKey = new byte[32];
+    Arrays.fill(hostFixtureKey, (byte) 6);
+    var encodedFixture = Base64.getUrlEncoder().withoutPadding().encodeToString(hostFixtureKey);
+    assertEquals("9a948e75538d3b377d3401ce777a9c0868093c048f61b2add48536314139c8c4", proof(encodedFixture, canonical));
+
+    var frame = LaunchFrame.first(LaunchFrame.newToken(), 4, null, "sealed").withNativeMessagesReviews(owner);
+    var stdin = stdin(frame);
+    var key = stdin.getString("nativeMessagesReviewKey");
+    assertEquals(32, Base64.getUrlDecoder().decode(key).length);
+    assertEquals(key, Base64.getUrlEncoder().withoutPadding().encodeToString(Base64.getUrlDecoder().decode(key)));
+    var signature = frame.signMessagesReview(review, 5_000).orElseThrow();
+    assertEquals(proof(key, canonical), signature);
+    assertNotEquals(signature, frame.signMessagesReview(review(NativeMessagesReview.Decision.REVOKE, 80_000), 5_000).orElseThrow());
+    assertNotEquals(signature, frame.signMessagesReview(review(NativeMessagesReview.Decision.AUTHORIZE, 80_001), 5_000).orElseThrow());
+    assertTrue(frame.signMessagesReview(review, 4_999).isEmpty());
+    assertTrue(frame.signMessagesReview(review, 35_000).isEmpty());
+    assertThrows(IllegalArgumentException.class, () -> new NativeMessagesReview("phone\nrole", "enrollment", 2, "daily",
+      3, "origin", "a".repeat(64), NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000));
+  }
+
+  @Test public void theMessagesKeyIsIndependentOfWalletAndStaysInTheCurrentPrivateFrame() throws Exception {
+    var owner = new AgentCredentials.Account("owner", "org");
+    var other = new AgentCredentials.Account("other", "org");
+    var review = review(NativeMessagesReview.Decision.AUTHORIZE, 80_000);
+    var wallet = LaunchFrame.newToken();
+    var first = LaunchFrame.first(LaunchFrame.newToken(), 4, null, "sealed")
+      .withNativeMessagesReviews(owner).withNativeWalletKey(wallet);
+    var firstStdin = stdin(first);
+    var firstKey = firstStdin.getString("nativeMessagesReviewKey");
+    var firstProof = first.signMessagesReview(review, 5_000).orElseThrow();
+    assertNotEquals(wallet, firstKey);
+    assertEquals(wallet, firstStdin.getString("nativeWalletKey"));
+    assertFalse(first.holdsToken(firstKey));
+    assertEquals("LaunchFrame(epoch=4, credentialVersion=0)", first.toString());
+    assertFalse(first.toString().contains(firstKey));
+    assertThrows(IllegalArgumentException.class, () -> first.withNativeMessagesReviews(other));
+    assertFalse(stdin(LaunchFrame.first(LaunchFrame.newToken(), 4, null, null).withNativeMessagesReviews(owner))
+      .has("nativeMessagesReviewKey"));
+
+    var after = first.next(LaunchFrame.newToken(), null, "sealed");
+    assertEquals(5, after.epoch);
+    assertFalse(stdin(after).has("nativeWalletKey"));
+    assertFalse(stdin(after).has("nativeMessagesReviewKey"));
+    assertTrue(after.signMessagesReview(review, 5_000).isEmpty());
+    var second = after.withNativeMessagesReviews(owner);
+    var secondKey = stdin(second).getString("nativeMessagesReviewKey");
+    var secondTerms = new String(review.canonical(second.epoch, owner), StandardCharsets.UTF_8);
+    assertNotEquals(firstKey, secondKey);
+    assertNotEquals(firstProof, proof(firstKey, secondTerms));
+    assertNotEquals(firstProof, second.signMessagesReview(review, 5_000).orElseThrow());
+    assertEquals(proof(secondKey, secondTerms), second.signMessagesReview(review, 5_000).orElseThrow());
+  }
+
+  private static NativeMessagesReview review(NativeMessagesReview.Decision decision, long grantExpiry) {
+    return new NativeMessagesReview("phone", "enrollment", 2, "daily", 3, "origin", "a".repeat(64), decision,
+      grantExpiry, UUID.fromString("b9faa1ab-338f-49f4-a9b4-3615880a290f"), 35_000);
+  }
+
+  private static JSONObject stdin(LaunchFrame frame) throws JSONException {
+    return new JSONObject(new String(frame.encode(), StandardCharsets.UTF_8));
+  }
+
+  private static String proof(String encodedKey, String payload) throws Exception {
+    var hmac = Mac.getInstance("HmacSHA256");
+    hmac.init(new SecretKeySpec(Base64.getUrlDecoder().decode(encodedKey), "HmacSHA256"));
+    return HexFormat.of().formatHex(hmac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
   }
 }
