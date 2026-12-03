@@ -2,12 +2,18 @@
 package ai.eliza.os.agent;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 public final class LaunchFrame {
   public static final int VERSION = 1;
@@ -24,8 +30,12 @@ public final class LaunchFrame {
   public final long epoch;
   private final String token, storageKey, nativeWalletKey;
   private final Credential credential;
+  private final NativeMessagesReviewKey nativeMessagesReviewKey;
 
-  private LaunchFrame(String token, long epoch, Credential credential, String storageKey, String nativeWalletKey) {
+  private record NativeMessagesReviewKey(AgentCredentials.Account owner, byte[] bytes) {}
+
+  private LaunchFrame(String token, long epoch, Credential credential, String storageKey, String nativeWalletKey,
+      NativeMessagesReviewKey nativeMessagesReviewKey) {
     if (!AgentConfig.nonblank(token) || epoch < 1 || (storageKey != null && !AgentConfig.nonblank(storageKey)))
       throw new IllegalArgumentException("A launch frame needs a token, a positive epoch and a nonblank storage key when it has one");
     this.token = token;
@@ -33,18 +43,38 @@ public final class LaunchFrame {
     this.credential = credential;
     this.storageKey = storageKey;
     this.nativeWalletKey = nativeWalletKey;
+    this.nativeMessagesReviewKey = nativeMessagesReviewKey;
   }
 
   public static LaunchFrame first(String token, long epoch, Credential credential, String storageKey) {
-    return new LaunchFrame(token, epoch, credential, storageKey, null);
+    return new LaunchFrame(token, epoch, credential, storageKey, null, null);
   }
 
-  LaunchFrame withNativeWalletKey(String key) { return new LaunchFrame(token, epoch, credential, storageKey, key); }
+  LaunchFrame withNativeWalletKey(String key) { return new LaunchFrame(token, epoch, credential, storageKey, key, nativeMessagesReviewKey); }
+
+  LaunchFrame withNativeMessagesReviews(AgentCredentials.Account owner) {
+    if (nativeMessagesReviewKey != null) {
+      if (!nativeMessagesReviewKey.owner().equals(owner)) throw new IllegalArgumentException("A native Messages key belongs to one launch owner");
+      return this;
+    }
+    if (storageKey == null || !NativeMessagesReview.eligible(epoch, owner)) return this;
+    byte[] key = new byte[32];
+    RANDOM.nextBytes(key);
+    return new LaunchFrame(token, epoch, credential, storageKey, nativeWalletKey, new NativeMessagesReviewKey(owner, key));
+  }
+
+  Optional<String> signMessagesReview(NativeMessagesReview review, long now) throws GeneralSecurityException {
+    if (nativeMessagesReviewKey == null || !review.fresh(now)) return Optional.empty();
+    Mac hmac = Mac.getInstance("HmacSHA256");
+    hmac.init(new SecretKeySpec(nativeMessagesReviewKey.bytes(), "HmacSHA256"));
+    byte[] signature = hmac.doFinal(review.canonical(epoch, nativeMessagesReviewKey.owner()));
+    return Optional.of(String.format(Locale.ROOT, "%064x", new BigInteger(1, signature)));
+  }
 
   public LaunchFrame next(String token, Credential credential, String storageKey) {
     if (credential != null && credential.version() < credentialVersion())
       throw new IllegalArgumentException("A later launch never names an older credential version");
-    return new LaunchFrame(token, epoch + 1, credential, storageKey, null);
+    return new LaunchFrame(token, epoch + 1, credential, storageKey, null, null);
   }
 
   public static String newToken() {
@@ -74,6 +104,8 @@ public final class LaunchFrame {
     }
     if (storageKey != null) frame.put("storageKey", storageKey);
     if (nativeWalletKey != null) frame.put("nativeWalletKey", nativeWalletKey);
+    if (nativeMessagesReviewKey != null)
+      frame.put("nativeMessagesReviewKey", Base64.getUrlEncoder().withoutPadding().encodeToString(nativeMessagesReviewKey.bytes()));
     return (AgentConfig.json(frame) + "\n").getBytes(StandardCharsets.UTF_8);
   }
 

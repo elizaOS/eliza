@@ -766,6 +766,7 @@ public class AgentService extends Service {
     LaunchFrame readyFrame;
     try {
       LaunchFrame initial = config.initialFrame(launchToken, epoch, framed, storageKey);
+      if (active != null) initial = initial.withNativeMessagesReviews(active.account());
       readyFrame = nativeWallet == null ? initial : initial.withNativeWalletKey(nativeWallet.key());
     } catch (AgentConfig.Refused refused) {
       step(new AgentPolicy.Refuse(AgentPolicy.Cause.CONFIG, refused.getMessage()));
@@ -786,20 +787,24 @@ public class AgentService extends Service {
     try {
       Path launch = writeLaunch(document);
       Path agentSocket = directories.prepareSocket();
-      byte[] frame = readyFrame.encode();
       synchronized (EPOCH_LOCK) {
         if (live != this) return;
         spawned = brokerLaunch.spawn(config.needsAccount(), active.account(), unavailable ->
           Log.w(TAG, "The mail broker could not open, so the agent starts without it", unavailable), handed -> {
           AgentSupervisor.Command command = new AgentSupervisor.Command(prepared.node(), prepared.bundleDir(), launch, stateDir, agentSocket,
             directories.runtime().resolve("agent.log"), handed == null ? Map.of() : handed.environment());
-          return AgentSupervisor.spawn(epoch, command, frame, (spawnedEpoch, pid) -> journal.record(Math.toIntExact(pid), spawnedEpoch),
-            readyEpoch -> HealthPolicy.classify(probe(agentSocket, launchToken, () -> true), readyEpoch) == HealthPolicy.Probe.OK,
-            new AgentSupervisor.Listener() {
-              @Override public void ready(long readyEpoch) { later(() -> settled(() -> AgentService.this.ready(readyEpoch))); }
-              @Override public void readinessTimedOut(long timedOut) { later(() -> settled(() -> { if (owns(timedOut)) step(new AgentPolicy.ReadyTimeout()); })); }
-              @Override public void exited(long exitedEpoch, int code) { later(() -> settled(() -> AgentService.this.exited(exitedEpoch, code))); }
-            });
+          byte[] frame = readyFrame.encode();
+          try {
+            return AgentSupervisor.spawn(epoch, command, frame, (spawnedEpoch, pid) -> journal.record(Math.toIntExact(pid), spawnedEpoch),
+              readyEpoch -> HealthPolicy.classify(probe(agentSocket, launchToken, () -> true), readyEpoch) == HealthPolicy.Probe.OK,
+              new AgentSupervisor.Listener() {
+                @Override public void ready(long readyEpoch) { later(() -> settled(() -> AgentService.this.ready(readyEpoch))); }
+                @Override public void readinessTimedOut(long timedOut) { later(() -> settled(() -> { if (owns(timedOut)) step(new AgentPolicy.ReadyTimeout()); })); }
+                @Override public void exited(long exitedEpoch, int code) { later(() -> settled(() -> AgentService.this.exited(exitedEpoch, code))); }
+              });
+          } finally {
+            Arrays.fill(frame, (byte) 0);
+          }
         });
       }
       socket = agentSocket;
