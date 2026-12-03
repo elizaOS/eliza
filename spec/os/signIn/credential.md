@@ -12,7 +12,11 @@ the shell and handed only to the resident agent service (never to a web
 page), while the model sees versions, accounts, times and outcomes. The shell keeps keys and lease refresh secrets
 in secure store slots (`../android/secureStore.md`) prefixed with the
 deployment's authority digest, and this machine's state, except the session
-and the lease's access token, durably beside them. Times are epoch
+and the lease's access token, durably beside them. A key's slot is read
+once: the shell holds that record in its own memory while this machine
+still holds the version (active, awaiting acknowledgement or owed a revoke)
+and forgets it when the version leaves or its slot is written again, so a
+cloud request never waits on the secure store. Times are epoch
 milliseconds. `Announce`, `SignedOutNotice` and `ExpiredNotice` go to the
 agent service; the shell acts on `VerifyAccount` and `RenewKey`.
 
