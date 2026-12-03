@@ -553,12 +553,34 @@ module cachedJourney {
           assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
           assert.match(await decision.text(), /"kind":"mode"/)
         })
-        await withBlockedWrites(1, 1, async () => {
+        await drain()
+        const tilesBefore = maps.count("tile")
+        const tileCommands: string[] = []
+        const laterCommands = Promise.withResolvers<void>()
+        beforeCommand = (name) => {
+          tileCommands.push(name)
+          if (tileCommands.length > 1) return laterCommands.promise
+        }
+        try {
           const tile = await call("maps/tiles/3/4/2", { headers: bearer })
           const phases = (tile.headers.get("server-timing") ?? "").replace(/;dur=\d+/g, "")
-          assert.deepEqual([tile.status, tile.headers.get("cache-control"), phases], [200, "no-store", "maps_auth, maps_admission, maps_provider"])
+          assert.deepEqual([tile.status, tile.headers.get("cache-control"), phases, tileCommands[0]], [200, "no-store", "maps_auth, maps_admission, maps_provider", "EVAL"])
           assert.ok((await tile.arrayBuffer()).byteLength > 0)
-        })
+        } finally {
+          beforeCommand = undefined
+          laterCommands.resolve()
+          await drain()
+        }
+        const tileCache = (await Effect.runPromise(computeRuntime(env, keepWorking(lifetime), Promise.resolve()))).cache
+        const tileCredential = inferenceCredential(bearer.authorization)
+        assert.ok(tileCredential)
+        const tileWindow = windowEndOf(Date.now(), minute)
+        const tileCounters = [tileWindow, tileWindow + minute].map((end) => `${tileCache.prefix}:rate:${end}:credential:maps-tiles:${tileCredential.digest}`)
+        for (const counter of tileCounters) await tileCache.command(["SET", counter, 300, "PX", 2 * minute])
+        const overLimit = await call("maps/tiles/3/4/2", { headers: bearer })
+        assert.deepEqual([overLimit.status, maps.count("tile") - tilesBefore], [429, 1], await overLimit.clone().text())
+        await overLimit.text()
+        for (const counter of tileCounters) await tileCache.command(["DEL", counter])
         await worker.scheduled({ scheduledTime: Date.now() }, env)
         const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
         assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:5}])

@@ -13,7 +13,7 @@ import { requestDigest } from "../shared/dispatch-once.vibe"
 import { newId } from "../shared/sealing.vibe"
 import { MapsFundingRequired, markDispatched, renderHoldKey, reserveMapsFromLeaseIn, reserveMapsIn, settle, type HoldTicket, type MapsFundingReturn, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { dispatchCachedTile, reclaimFundingForMaps, type CachedInference } from "./inference-metering.vibe"
-import { admitCheck, admitAll, minute, perWindow } from "../shared/rate-limit.vibe"
+import { admitAll, minute, perWindow } from "../shared/rate-limit.vibe"
 import { Store, toInt, toText, type Tx } from "../store/connection.vibe"
 
 type Metered = Exclude<MapsOperation, "Capabilities" | "Viewport">
@@ -146,8 +146,8 @@ function asJson<A>(reply: MapsReply<A>!!MapsContext): MapsReply<Answer>!!MapsCon
 }
 
 effect function admitLimits(caller: Signed, credential: string, op: MapsOperation): void!Refused!Store {
+  if (op === "Tile") return
   const operation = { subject: credential, rule: limitOf(op) }
-  if (op === "Tile") return try admitCheck(operation)
   const store = try Store
   const now = try Clock.currentTimeMillis
   const policy = store.transaction((tx) => readPolicy(tx, caller.organizationId, now)) catch () => undefined
@@ -169,7 +169,7 @@ effect function enter(context: RouteContext, op: MapsOperation): Entered!Refused
   const provider = mapsProvider(maps)
   if (provider === undefined) throw refused("CapabilityUnavailable")
   const credential = credentialOf(caller)
-  if (context.inference === undefined) try admitLimits(caller, credential, op)
+  try admitLimits(caller, credential, op)
   return { enteredAt, caller, credential, provider, kind, funding: mapsFundingOf(maps), key }
 }
 
@@ -237,7 +237,7 @@ effect function meteredFromCache(context: RouteContext, access: CachedInference,
   const ticket = try dispatchCachedTile(access, mapsHoldKey(entered.credential, key), quote)
   try ticket.beforeProviderStart
   const dispatchedAt = try Clock.currentTimeMillis
-  const reply = try call.run
+  const reply = try Effect.onInterrupt(call.run, () => Effect.ignore(ticket.finish({ kind: "unknown" })))
   const now = try Clock.currentTimeMillis
   try ticket.finish(try chargeFor(call, reply, quote, ticket.key))
   return { answer: try answerOf(reply, now), phases: phasesOf(context, entered, dispatchedAt, now) }
@@ -377,7 +377,7 @@ effect function forgetKept() {
 
 const operation = (path: `/${string}`, handler: Route["handler"]): Route => ({ method: "POST", path, auth: "ServiceAccess", area: "MapsOperationRoutes", handler })
 
-export const tileRoute: Route = { method: "GET", path: "/api/v1/maps/tiles/:z/:x/:y", auth: "ServiceAccess", area: "MapsOperationRoutes", credentialPerMinute: tilesLimit.limit, handler: tile }
+export const tileRoute: Route = { method: "GET", path: "/api/v1/maps/tiles/:z/:x/:y", auth: "ServiceAccess", area: "MapsOperationRoutes", credentialLimit: { scope: tilesLimit.name, limit: tilesLimit.limit }, handler: tile }
 
 export const mapsRoutes: ReadonlyArray<Route> = [
   { method: "GET", path: "/api/v1/maps/capabilities", auth: "ServiceAccess", area: "MapsCapabilityRoute", handler: capabilities },

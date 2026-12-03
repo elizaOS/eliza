@@ -68,6 +68,7 @@ sends `rank: "distance"` only when the deployment advertises it.
 import types.* from "../shared/types"
 import metering as M from "../shared/metering"
 import rateLimit as R from "../shared/rateLimit"
+import requestAuth as RA from "../identity/requestAuth"
 type MapsProvider = GoogleMaps | OsmMaps | NoMaps
 type MapsOperation = Geocode | Reverse | PlacesSearch | PlaceDetails | Routes | Tile | Viewport | Capabilities
 type TravelMode = Drive | Walk | Bicycle | Transit
@@ -91,9 +92,11 @@ them is ignored. A tile is metered but keyed by the cloud: its hold is named
 by a fresh request id the cloud draws for it, so no two tiles share a hold
 and none is ever a repeat, and a key sent with a tile is ignored. Any other
 operation without a well-formed `Idempotency-Key` is refused
-`400 invalid_request`. That hold's caller is the calling credential (a
-device key or a session), so two credentials of one organization never
-share a maps hold.
+`400 invalid_request`. A hold's caller is the calling credential (a device
+key or a session), so two credentials of one organization never share a
+maps hold; a tile's cache receipt on a Worker with the deployment's cache
+names the organization instead, as an inference receipt does, which its
+fresh request id keeps apart.
 
 ```quint
 type MapsEntry = EnterUnmetered | EnterMetered | RefuseEntry({ code: RefusalCode })
@@ -117,13 +120,15 @@ The subject of both limits is the calling credential. A map draws many tiles
 for one gesture, so tiles spend only the tile limit: neither the limit of the
 other operations nor the plan's standard request limit of
 [plans](../billing/plans.md). Capabilities and viewport count as operations
-and are standard requests. A device key's requests, tiles included, first
-pass the per-key ingress limit of [request auth](../identity/requestAuth.md).
-A request over a limit is refused `429 rate_limited` by
+and are standard requests. The tile limit is the tile route's own ingress
+of [request auth](../identity/requestAuth.md): a tile is counted against it
+before its credential is looked up, so an unknown key is limited too, and
+never against the per-key ingress limit that a device key's other requests
+first pass, so a map and the agent's other calls never starve each other. A
+request over a limit is refused `429 rate_limited` by
 [the rate limiter](../shared/rateLimit.md). A Worker with the deployment's
-cache counts a tile against the tile limit in the cache operation that
-reads its decision, beside the device key's limit, and never in the
-database.
+cache counts a tile in the one cache operation that reads its decision,
+adding it and comparing in the same step, and never in the database.
 
 ```quint
 pure val operationsLimit: R::RateLimit = R::perMinute("maps-operations", 60)
@@ -131,6 +136,9 @@ pure val tilesLimit: R::RateLimit = R::perMinute("maps-tiles", 300)
 pure def limitOf(op: MapsOperation): R::RateLimit = if (op == Tile) tilesLimit else operationsLimit
 pure def lawTilesHaveTheirOwnValidLimit(op: MapsOperation): bool =
   R::validLimit(limitOf(op)) and (limitOf(op).name == tilesLimit.name iff op == Tile) and operationsLimit.name != tilesLimit.name
+pure val tileIngress: RA::RouteIngress = RA::OwnCredentialIngress({ rule: tilesLimit })
+pure def lawATileSpendsOnlyTheTileLimit(window: R::Window): bool =
+  RA::keyIngressOn(tileIngress, window) == List({ window: window, rule: tilesLimit }) and tilesLimit.name != RA::keyIngressLimit.name
 ```
 
 ### A request is quoted from the provider's price table with no markup
@@ -192,15 +200,20 @@ pure def mayDispatch(credentialLive: bool, accountActive: bool, laneUnchanged: b
 A Worker with the deployment's cache serves tiles beside inference. The one
 cache operation of
 [request auth](../identity/requestAuth.md#inference-reads-one-cached-decision-and-refreshes-it-outside-the-request)
-counts the tile against the device key's and the tile limits and reads the
-credential's cached decision, which names the account's Maps lane
+adds the tile to its credential's count in the tile limit's current window,
+on a read-only Worker too, and reads the credential's cached decision,
+which names the account's Maps lane
 (`mapsFundingLane` of [entitlements](../billing/entitlements.md)). A
 decision that does not name one yet asks for a retry while it is
-refreshed. The tile is admitted only while that decision authorizes a call
-and its lane funds the tile's quote from what the cache offers: the
-allowance and credits the decision observed on a read-only Worker, the
-organization's open funding lease on a Worker with durable reservations.
-Sponsored Maps needs only the decision. The decision is checked again at
+refreshed. The tile is admitted only when that count, its own included, is
+within the tile limit, that decision authorizes a call and its lane funds
+the tile's quote from what the cache offers: the allowance and credits the
+decision observed on a read-only Worker, the organization's open funding
+lease on a Worker with durable reservations. On a read-only Worker,
+Sponsored Maps needs only the count and the decision; a durable Worker
+still needs the organization's open funding lease for it. A tile whose
+caller goes away while the provider works is settled as a lost reply,
+charged its quote. The decision is checked again at
 the provider boundary, and a tile whose decision no longer authorizes a
 call is refused what the decision answers and charged nothing. The provider's
 answer is settled once on the tile's cache receipt by `settlementOf`: a
@@ -210,30 +223,31 @@ the database records it outside the request.
 
 A read-only Worker admits tiles against one observation of the account's
 funds until the next, and an observation authorizes calls for under 60
-seconds, so across at most two minute windows. What one credential's tiles
-can spend beyond that observation is therefore at most
-`cachedTileOverspendCap`, twice the tile limit at the tile price (0.36 USD),
-besides tiles already in flight together when the limit is reached. A
-charge the account cannot pay is recorded uncollected.
+seconds, so across at most two minute windows. Each window admits at most
+the tile limit's tiles of one credential, so what one credential's tiles
+can spend beyond that observation is at most `cachedTileOverspendCap`,
+twice the tile limit at the tile price (0.36 USD). A charge the account
+cannot pay is recorded uncollected.
 
 ```quint
-import requestAuth as RA from "../identity/requestAuth"
-pure def cachedTileAdmitted(checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
-  RA::cachedProviderStartAllowed(checkedAt, expiresAt, now) and M::fundable(lane, quote, allowanceAvailable, creditAvailable)
+pure def cachedTileAdmitted(counted: int, checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  counted >= 1 and counted <= tilesLimit.limit and RA::cachedProviderStartAllowed(checkedAt, expiresAt, now) and M::fundable(lane, quote, allowanceAvailable, creditAvailable)
 pure val tilesPerObservation: int = 2 * tilesLimit.limit
 pure val cachedTileOverspendCap: Micros = tilesPerObservation * tilePrice
-pure val admittedValues = Set(0, 1, 600, 601)
-pure def lawNoCachedTilePastItsDecision(checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
-  cachedTileAdmitted(checkedAt, expiresAt, now, lane, quote, allowanceAvailable, creditAvailable) implies
+pure val countedValues = Set(0, 1, 300, 301)
+pure def lawNoCachedTilePastItsDecision(counted: int, checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  cachedTileAdmitted(counted, checkedAt, expiresAt, now, lane, quote, allowanceAvailable, creditAvailable) implies
     (checkedAt <= now and now - checkedAt < RA::cacheMaxAgeMs and now < expiresAt)
-pure def lawASponsoredTileNeedsOnlyItsDecision(checkedAt: Millis, expiresAt: Millis, now: Millis, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+pure def lawASponsoredTileOnAReadOnlyWorkerNeedsOnlyItsCountAndDecision(counted: int, checkedAt: Millis, expiresAt: Millis, now: Millis, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
   M::validAmounts(quote, allowanceAvailable, creditAvailable) implies
-    (cachedTileAdmitted(checkedAt, expiresAt, now, M::SponsoredMaps, quote, allowanceAvailable, creditAvailable) iff RA::cachedProviderStartAllowed(checkedAt, expiresAt, now))
-pure def lawAnAccountFundedTileIsCoveredByWhatTheCacheOffers(checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
-  (cachedTileAdmitted(checkedAt, expiresAt, now, lane, quote, allowanceAvailable, creditAvailable) and not(M::deploymentFunded(lane))) implies
+    (cachedTileAdmitted(counted, checkedAt, expiresAt, now, M::SponsoredMaps, quote, allowanceAvailable, creditAvailable)
+      iff (counted >= 1 and counted <= tilesLimit.limit and RA::cachedProviderStartAllowed(checkedAt, expiresAt, now)))
+pure def lawAnAccountFundedTileIsCoveredByWhatTheCacheOffers(counted: int, checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  (cachedTileAdmitted(counted, checkedAt, expiresAt, now, lane, quote, allowanceAvailable, creditAvailable) and not(M::deploymentFunded(lane))) implies
     (lane != M::Refused and M::laneOffers(lane, allowanceAvailable, creditAvailable) >= quote)
-pure def lawCachedTileOverspendIsBounded(admitted: int): bool =
-  (admitted >= 0 and admitted <= tilesPerObservation) implies admitted * tilePrice <= cachedTileOverspendCap
+pure def lawAWindowAdmitsAtMostTheTileLimitsWorth(counted: int, checkedAt: Millis, expiresAt: Millis, now: Millis, lane: M::FundingLane, allowanceAvailable: Micros, creditAvailable: Micros): bool =
+  cachedTileAdmitted(counted, checkedAt, expiresAt, now, lane, tilePrice, allowanceAvailable, creditAvailable) implies
+    (counted * tilePrice <= tilesLimit.limit * tilePrice and 2 * counted * tilePrice <= cachedTileOverspendCap)
 ```
 
 ### A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing
