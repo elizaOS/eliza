@@ -23,14 +23,14 @@ lemma readBookmarks_ensures(s: NativeBrowserStore, ticket: int, found: BookmarkR
 }
 
 lemma BookmarkFold(titles: seq<BookmarkName>, urls: seq<os__browser__address_WebAddress>)
-  ensures |Std.Collections.Seq.FoldLeft((entries: seq<BookmarkEntry>, address: os__browser__address_WebAddress) => (entries + [BookmarkEntry(address.href, (if ((0 <= |entries|) && (|entries| < |titles|)) then titles[|entries|] else BookmarkName.Untitled))]), [], urls)| == |urls|
-  ensures |titles| == 0 ==> (forall entry :: entry in Std.Collections.Seq.FoldLeft((entries: seq<BookmarkEntry>, address: os__browser__address_WebAddress) => (entries + [BookmarkEntry(address.href, (if ((0 <= |entries|) && (|entries| < |titles|)) then titles[|entries|] else BookmarkName.Untitled))]), [], urls) ==> entry.title.Untitled?)
+  ensures |Std.Collections.Seq.FoldLeft((entries: seq<BookmarkEntry>, address: os__browser__address_WebAddress) => (entries + [BookmarkEntry(address.href, nthOr1_os__browser__tabHost__storage(titles, |entries|, BookmarkName.Untitled))]), [], urls)| == |urls|
+  ensures |titles| == 0 ==> (forall entry :: entry in Std.Collections.Seq.FoldLeft((entries: seq<BookmarkEntry>, address: os__browser__address_WebAddress) => (entries + [BookmarkEntry(address.href, nthOr1_os__browser__tabHost__storage(titles, |entries|, BookmarkName.Untitled))]), [], urls) ==> entry.title.Untitled?)
   decreases |urls|
 {
   if |urls| > 0 {
     var prefix := urls[..|urls| - 1];
     var address := urls[|urls| - 1];
-    var add := (entries: seq<BookmarkEntry>, address: os__browser__address_WebAddress) => (entries + [BookmarkEntry(address.href, (if ((0 <= |entries|) && (|entries| < |titles|)) then titles[|entries|] else BookmarkName.Untitled))]);
+    var add := (entries: seq<BookmarkEntry>, address: os__browser__address_WebAddress) => (entries + [BookmarkEntry(address.href, nthOr1_os__browser__tabHost__storage(titles, |entries|, BookmarkName.Untitled))]);
     BookmarkFold(titles, prefix);
     ProofLib.FoldLeftAppend(add, [], prefix, address);
     assert urls == prefix + [address];

@@ -52,15 +52,15 @@ pure val weight_approve = 3
 pure def busy(s: AgentTelegram): bool = s.attempt.outcome == O::Sent or s.readback.status == O::Loading
 ```
 
-### The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown
+### Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown
 
-While the account is signed out the actions read and propose nothing. One
+The owner can ask for Telegram even while signed out. The actions then read and propose nothing. One
 asked for then tells the owner that Telegram is not signed in on the
 phone, or that Telegram is not set up on it, so the owner hears why and
 what to do instead of only that it could not be done.
 
 ```quint
-pure def offered(s: AgentTelegram): bool = s.signedIn
+pure def accountAvailable(s: AgentTelegram): bool = s.signedIn
 
 pure def canSessionChanged(s: AgentTelegram, signedIn: bool, by: Actor): bool = by == Agent and signedIn != s.signedIn
 
@@ -81,7 +81,7 @@ owner is told to say a username with `@`.
 
 ```quint
 pure def canRunRead(s: AgentTelegram, tool: ReadTool, chat: str, limit: int, query: str, by: Actor): bool =
-  by == Agent and offered(s) and 1 <= limit and limit <= maxReadLimit
+  by == Agent and accountAvailable(s) and 1 <= limit and limit <= maxReadLimit
     and (tool == ReadMessages implies chat != "") and (tool == SearchMessages implies query != "")
 
 pure def runRead(s: AgentTelegram, tool: ReadTool, chat: str, limit: int, query: str, by: Actor): Acted =
@@ -113,7 +113,7 @@ pure val dayReadTextLimit = 640
 pure val dayReadOutputLimit = 3000
 
 pure def dayReadAdmitted(s: AgentTelegram, first: int, until: int, now: int, by: Actor): bool =
-  by == Agent and offered(s) and 0 <= first and first < until and until <= now and until - first <= dayReadSpanMs
+  by == Agent and accountAvailable(s) and 0 <= first and first < until and until <= now and until - first <= dayReadSpanMs
 
 pure def inDayRead(at: int, first: int, until: int): bool = first <= at and at < until
 
@@ -127,7 +127,7 @@ pure def lawDayReadOmitsTheEnd(first: int, until: int): bool = not(inDayRead(unt
 
 ```quint
 pure def canPropose(s: AgentTelegram, id: int, chat: str, text: str, postable: bool, by: Actor): bool =
-  by == Agent and offered(s) and not(busy(s)) and id > 0 and id > s.pending.id and id > s.carrying.id
+  by == Agent and accountAvailable(s) and not(busy(s)) and id > 0 and id > s.pending.id and id > s.carrying.id
     and chat != "" and text != "" and postable
 
 pure def propose(s: AgentTelegram, id: int, chat: str, text: str, postable: bool, by: Actor): Acted =
@@ -161,7 +161,7 @@ pure def lawANewProposalIsNoticed(s: AgentTelegram, id: int, chat: str, text: st
 
 ```quint
 pure def canApprove(s: AgentTelegram, id: int, revision: int, by: Actor): bool =
-  by == Owner and offered(s) and not(busy(s)) and s.review.showing and id == s.pending.id and id > 0
+  by == Owner and accountAvailable(s) and not(busy(s)) and s.review.showing and id == s.pending.id and id > 0
 
 pure def approve(s: AgentTelegram, id: int, revision: int, by: Actor): Acted =
   val p = s.pending
@@ -197,7 +197,7 @@ pure def answered(s: AgentTelegram, id: int, ok: bool, known: bool, by: Actor): 
   { state: { ...s, attempt: ended, told: told }, out: List(Report({ id: id, told: told })) }
 
 pure def canReadBackSend(s: AgentTelegram, by: Actor): bool =
-  by == Agent and offered(s) and s.attempt.outcome == O::Unknown and s.carrying.id > 0 and s.readbacks == 0 and s.readback.status != O::Loading
+  by == Agent and accountAvailable(s) and s.attempt.outcome == O::Unknown and s.carrying.id > 0 and s.readbacks == 0 and s.readback.status != O::Loading
 
 pure def readBackSend(s: AgentTelegram, by: Actor): Acted =
   val rb = O::ask(s.readback)
