@@ -299,6 +299,8 @@ pure val acmeEnrollment: Enrollment = { manifestUrl: { scheme: "https", host: "u
 pure val eValues = Set(acmeEnrollment, { ...acmeEnrollment, manifestUrl: { scheme: "http", host: "updates.acme.test" } }, { ...acmeEnrollment, hosts: List() },
   { ...acmeEnrollment, hosts: List("cdn.acme.test") }, { ...acmeEnrollment, device: "vsoc_x86_64_only" }, { ...acmeEnrollment, otaCertificate: Sha256({ hex: "o2" }) })
 pure val dValues = Set(acmePixel, acmeCuttlefish)
+pure val nameValues = V::productValues.union(Set({ brand: "acme", target: "stallion_phone" },
+  { brand: "other", target: "stallion_phone" }, { brand: "acme", target: "stallion_phone_phone" }))
 pure val channelCertificateValues = Set(Sha256({ hex: "o1" }), NotADigest)
 pure val certificateReadValues = Set(Sha256({ hex: "o1" }), Sha256({ hex: "o2" }))
 pure def lawEnrollmentTrustsOnlyTheChannel(e: Enrollment, d: ProductDescriptor, channelCertificate: Digest, certificateRead: Digest): bool =
