@@ -199,6 +199,16 @@ effect function listWorkflows(
   }
 }
 
+function workflowDetails(workflow: WorkflowView): ActionResult {
+  const stepLabels = workflow.steps.map((step) => step.label)
+  return {
+    success: true, text: `${workflow.name} is ${workflow.active ? "on" : "off"} and has ${workflow.steps.length} steps: ${stepLabels.join(", ")}.`,
+    data: { workflow },
+    promptData: { workflow: { ...compactWorkflowItem(workflow), stepLabels } },
+    promptDataMode: "replace-data",
+  }
+}
+
 effect function perform(
   runtime: IAgentRuntime, instance: WorkflowInstance, op: WorkflowOp, params: Bag, message: Memory,
 ): ActionResult!(WorkflowRefused | WorkflowReferenceRefused | WorkflowWriteFailed) {
@@ -212,15 +222,7 @@ effect function perform(
   switch (op) {
     case "list":
     case "search": return try listWorkflows(runtime, service, op, params, zone, nowMs)
-    case "get": {
-      const workflow = try resolve(service, params, op, reading)
-      return {
-        success: true, text: `${workflow.name} is ${workflow.active ? "on" : "off"} and has ${workflow.steps.length} steps: ${workflow.steps.map((step) => step.label).join(", ")}.`,
-        data: { workflow },
-        promptData: { workflow: { ...compactWorkflowItem(workflow), stepLabels: workflow.steps.map((step) => step.label) } },
-        promptDataMode: "replace-data",
-      }
-    }
+    case "get": return workflowDetails(try resolve(service, params, op, reading))
     case "executions": {
       const workflow = try resolve(service, params, op, reading)
       const { executions } = try service.executions(workflow.id)
