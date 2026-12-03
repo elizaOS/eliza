@@ -267,8 +267,7 @@ The native supervisor supplies the Messages key and the positive owner
 generation from active native custody together. A review cannot choose the
 owner generation for its own proof.
 The signed-in local owner process may also receive the port and distinct
-32-byte secret for the scheduled Messages exchange
-(`spec/os/agentService/channel.md`). A frame carrying the exchange needs
+32-byte secret for the scheduled Messages exchange below. A frame carrying the exchange needs
 an active native review key and the sealed storage key. The supervisor
 admits the exchange only for the ready child of that owner generation and
 retires it with that child.
@@ -332,6 +331,30 @@ pure def lawFrameViewDependsOnlyOnThePublicVersions(first: LaunchFrame, second: 
 pure val firstValues = fValues
 pure val secondValues = fValues
 pure val tokenValues = Set("t", "u")
+```
+
+### A scheduled Messages read uses a private launch exchange and rechecks its live grant
+
+The native host exposes a finite loopback exchange for one interval at a
+time. The resident process receives a credential unique to that launch and
+this exchange type through its private launch frame. Each side proves
+knowledge of the credential using a different keyed signature over both
+fresh nonces and the exact requested interval. The credential
+itself never crosses the exchange. Before the reader starts, at each
+reader custody check, and before returning any rows, the
+native host requires the same launch to remain current and the resident
+process to confirm the `spec/agent/schedule/triggers.md` grant on that
+connection. Losing the grant, canceling, or retiring the launch closes the
+read against later permission checks and prevents the exchange from
+returning any message rows. The reply includes only message kind,
+direction, timestamp and bounded text within the requested interval.
+
+```quint
+pure def scheduledMessagesExchangeAdmitted(provesLaunchSecret: bool, launchLive: bool, grantLive: bool, ended: bool): bool =
+  provesLaunchSecret and launchLive and grantLive and not(ended)
+pure def lawScheduledMessagesNeedLiveAuthority(provesLaunchSecret: bool, launchLive: bool, grantLive: bool, ended: bool): bool =
+  scheduledMessagesExchangeAdmitted(provesLaunchSecret, launchLive, grantLive, ended) implies
+    provesLaunchSecret and launchLive and grantLive and not(ended)
 ```
 
 ## Story: Tell the supervisor why the process ended

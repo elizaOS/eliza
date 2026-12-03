@@ -1,4 +1,4 @@
-// spec/os/agentService/channel.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
+// spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
 module node {
   import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
   import { connect, type Socket } from "node:net"

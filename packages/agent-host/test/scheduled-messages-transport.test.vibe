@@ -1,4 +1,4 @@
-// spec/os/agentService/channel.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
+// spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
 module node {
   import { createHmac, randomBytes } from "node:crypto"
   import { createServer, type Socket } from "node:net"
@@ -97,6 +97,6 @@ module node {
 import { it } from "@effect/vitest"
 import { cancelsWhileCheckingGrant, readsThroughCheckedPeer, rejectsSpoofedPeer } from node
 
-it('The resident verifies native authority before admittance and accepts only a checked result (spec/os/agentService/channel.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', readsThroughCheckedPeer)
-it('A spoofed native proof leaves the resident grant untouched (spec/os/agentService/channel.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', rejectsSpoofedPeer)
-it('Canceling the occurrence closes the native peer even during a pending grant read (spec/os/agentService/channel.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', cancelsWhileCheckingGrant)
+it('The resident verifies native authority before admittance and accepts only a checked result (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', readsThroughCheckedPeer)
+it('A spoofed native proof leaves the resident grant untouched (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', rejectsSpoofedPeer)
+it('Canceling the occurrence closes the native peer even during a pending grant read (spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant")', cancelsWhileCheckingGrant)
