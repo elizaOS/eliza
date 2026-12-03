@@ -21,6 +21,10 @@ const RUNTIME = "adapter_runtime";
 const INT = "adapter_int";
 /** What a declaration adds to an integer or a string the spec named (`declaration` in types.ts). */
 const NAMED = new RegExp(` & \\{ readonly ${FLAVOR}\\?: "[^"]*" \\}$`);
+/** How a declaration opens a secret's brand, before what the secret holds (`declaration` in types.ts). */
+const SECRET = /^Secret<"[^"]*", /;
+/** A check's brand (`Checked` in machine.ts), by the predicate that gives it and what it checks (typescript.ts). */
+const CHECKED = /^Checked<"[^"]*\.([\w$]+)", (.+)>$/;
 
 interface ParsedParam { name: string; type: string }
 interface ParsedConst { name: string; type: string; doc: string }
@@ -259,9 +263,22 @@ function schemaLines(name: string, declared: Declared[], foreignTypes: Map<strin
     return `(${CODEC}.Record(${CODEC}.String, ${value}).check(${CODEC}.makeFilter((held) => Object.keys(held).every((k) => ${CODEC}.is(${keySchema})(k)))).pipe(${CODEC}.decodeTo(${CODEC}.Record(${keySchema} as any, ${CODEC}.optionalKey(${value})))) as unknown as ${CODEC}.Codec<any>)`;
   };
   const struct = (fields: Field[], tagged: string[] = []) => `${CODEC}.Struct({ ${[...tagged, ...fields.map((f) => `${f.name}: ${of(f.type)}`)].join(", ")} })`;
-  const schema = ({ shape }: Declared): string =>
+  /** What a secret holds, spelled on one line (`declaration` in types.ts): a record, variants, literals or another type. */
+  const held = (body: string): string => {
+    const parts = splitTopLevel(body, "|");
+    if (parts.every((part) => part.startsWith('"'))) return `${CODEC}.Literals(${JSON.stringify(parts.map((part) => JSON.parse(part) as string))})`;
+    if (!parts.every((part) => part.startsWith("{"))) return of(body);
+    const structs = parts.map((part) => fieldsOf(part.slice(1, -1))).map((fields) => (parts.length > 1 ? struct(fields.slice(1), [`${fields[0].name}: ${CODEC}.Literal(${fields[0].type})`]) : struct(fields)));
+    return parts.length > 1 ? `${CODEC}.Union([${structs.join(", ")}])` : structs[0];
+  };
+  // A secret decodes into its brand, and encodes into nothing plainer: only its declassify functions let it out. A
+  // check's decodes what its predicate holds of, and refuses the rest.
+  const checked = (type: string) => type.match(CHECKED);
+  const schema = ({ name: type, shape }: Declared): string =>
     shape.kind === "literals" ? `${CODEC}.Literals(${JSON.stringify(shape.values)})`
+    : shape.kind === "alias" && checked(shape.type) ? `(${of(checked(shape.type)![2])}.check(${CODEC}.makeFilter((held) => ${checked(shape.type)![1]}(held))) as unknown as ${CODEC}.Codec<T.${type}>)`
     : shape.kind === "record" ? struct(shape.fields)
+    : shape.kind === "alias" && SECRET.test(shape.type) ? `(${held(shape.type.replace(SECRET, "").slice(0, -1))} as unknown as ${CODEC}.Codec<T.${type}>)`
     : shape.kind === "alias" ? of(shape.type)
     : shape.kind === "instance" ? fail(`internal: ${name} has no Schema for an instance`)
     : `${CODEC}.Union([${shape.variants.map((v) => struct(v.fields, [`${shape.key}: ${CODEC}.Literal(${JSON.stringify(v.name)})`])).join(", ")}])`;

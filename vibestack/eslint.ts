@@ -1321,7 +1321,19 @@ function createCodePlugin(root: string) {
 /** Whether an import names a copy of the machine runtime, under any extension it resolves by: the rules hold every spelling to them. */
 const isRuntime = (source: unknown): source is string => typeof source === "string" && /(?:^|\/)_machine(?:\.[cm]?[jt]s)?$/.test(source)
 const MACHINE_REF = 'SPEC.md, "Proofs, receipts and senders"'
-const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender"])
+const SECRETS_REF = 'SPEC.md, "Secrets"'
+const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender", "Secret"])
+/** A type the spec names secret, as its generated module exports it (SPEC.md, "Secrets"). */
+const SECRET_TYPE = /^Secret[A-Z0-9_]/
+const CHECKS_REF = 'SPEC.md, "Checked values"'
+/** The type of the values a spec predicate `valid<Name>` held of, as its generated module exports it. */
+const CHECKED_TYPE = /^Valid[A-Z0-9_]/
+/** Whether an import is of a generated module, whose `Valid…` types are checks. */
+const isGenerated = (source: unknown): boolean => typeof source === "string" && /(?:^|\/)gen\/[^/]+$/.test(source)
+/** Where a value goes out as text: a log, or a string made of it. */
+const SPOKEN = /^(?:console|Console)\.\w+$|^Effect\.log\w*$|^String$/
+/** What makes text of a list or a record by its elements: a secret among them goes out with it. */
+const TEXT_OF = new Set(["join", "toString", "toLocaleString"])
 const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
 const REQUEST_NAMES = /^(?:req|request|body|payload|params|query|headers|form|input)$/i
 const REQUEST_READS = new Set(["json", "formData", "text"])
@@ -1396,17 +1408,72 @@ function createMachinePlugin(root?: string) {
       const branded = (type: any) => within(type, (inner) =>
         (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && brands.has(inner.typeName.name))
         || (inner.type === "TSQualifiedName" && inner.left?.type === "Identifier" && spaces.has(inner.left.name) && BRANDS.has(inner.right?.name)))
+      const secretNames = new Set<string>()
+      const secretType = (type: any) => within(type, (inner) =>
+        (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && (SECRET_TYPE.test(inner.typeName.name) || secretNames.has(inner.typeName.name)))
+        || (inner.type === "TSQualifiedName" && SECRET_TYPE.test(inner.right?.name ?? "")))
+      // Where the file has the program's types, what a value holds is known: a secret in a field or an element of it, to a depth of three.
+      const services = context.sourceCode.parserServices
+      const checker = services?.program?.getTypeChecker()
+      const secretIn = (type: any, depth: number): boolean => type.isUnion?.() ? type.types.some((member: any) => secretIn(member, depth))
+        : type.getSymbol()?.getName() === "Secret" && (type.getSymbol()?.declarations ?? []).some((d: any) => isRuntime(d.getSourceFile().fileName))
+          || (depth > 0 && [...checker.getPropertiesOfType(type).map((property: any) => checker.getTypeOfSymbol(property)), type.getNumberIndexType?.(), type.getStringIndexType?.()]
+            .some((inner: any) => inner && secretIn(inner, depth - 1)))
+      const typed = (node: any) => Boolean(checker && services.esTreeNodeToTSNodeMap?.has(node))
+      const holds = (node: any) => typed(node) && secretIn(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node)), 3)
+      const holdsType = (type: any) => typed(type) && secretIn(checker.getTypeFromTypeNode(services.esTreeNodeToTSNodeMap.get(type)), 3)
+      // A check, by the names a generated module or the runtime gives it, by another the file gives it, or, where the file
+      // has the program's types, by its brand wherever it is in the type.
+      const checkNames = new Set<string>()
+      const checkSpaces = new Set<string>()
+      const checkType = (type: any) => within(type, (inner) =>
+        (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && checkNames.has(inner.typeName.name))
+        || (inner.type === "TSQualifiedName" && inner.left?.type === "Identifier" && ((checkSpaces.has(inner.left.name) && CHECKED_TYPE.test(inner.right?.name ?? "")) || (spaces.has(inner.left.name) && inner.right?.name === "Checked"))))
+      const checkedIn = (type: any, depth: number): boolean => type.isUnion?.() || type.isIntersection?.() ? type.types.some((member: any) => checkedIn(member, depth))
+        : type.getSymbol()?.getName() === "Holds" && (type.getSymbol()?.declarations ?? []).some((d: any) => isRuntime(d.getSourceFile().fileName))
+          || (depth > 0 && checker.getPropertiesOfType(type).some((property: any) => checkedIn(checker.getTypeOfSymbol(property), depth - 1)))
+      const checkedTo = (type: any) => checkType(type) || (typed(type) && checkedIn(checker.getTypeFromTypeNode(services.esTreeNodeToTSNodeMap.get(type)), 3))
+      const checkMessage = `A checked value is never asserted with \`as\` or a type guard of the program's own: the spec's \`valid…\` predicate, which narrows to it, or its Schema gives it (${CHECKS_REF}).`
+      const secretMessage = `A secret is never asserted with \`as\`, nor spoken in a log or a string: it comes from a decode or a parse, and goes out only through the spec's declassify functions (${SECRETS_REF}).`
       const refuse = (node: any) => {
         if (branded(node.typeAnnotation)) context.report({ node, message: `A proof, a receipt or a sender is never asserted with \`as\`: each comes from the one function that makes it (${MACHINE_REF}).` })
+        else if (node.typeAnnotation?.type === "TSTypeReference" && node.typeAnnotation.typeName?.name === "const") return
+        else if (checkedTo(node.typeAnnotation)) context.report({ node, message: checkMessage })
+        else if (secretType(node.typeAnnotation) || holds(node.expression) || holdsType(node.typeAnnotation)) context.report({ node, message: secretMessage })
       }
+      const spoken = (node: any) => context.report({ node, message: secretMessage })
       return {
         ImportDeclaration(node: any) {
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && SECRET_TYPE.test(specifier.imported?.name ?? specifier.imported?.value ?? "")) secretNames.add(specifier.local.name)
+          if (isGenerated(node.source?.value)) for (const specifier of node.specifiers ?? []) {
+            if (specifier.type === "ImportSpecifier" && CHECKED_TYPE.test(specifier.imported?.name ?? specifier.imported?.value ?? "")) checkNames.add(specifier.local.name)
+            if (specifier.type === "ImportNamespaceSpecifier") checkSpaces.add(specifier.local.name)
+          }
           if (!isRuntime(node.source?.value)) return
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && (specifier.imported?.name ?? specifier.imported?.value) === "Checked") checkNames.add(specifier.local.name)
           for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && BRANDS.has(specifier.imported?.name ?? specifier.imported?.value)) brands.add(specifier.local.name)
           for (const name of namespaces(node)) spaces.add(name)
         },
+        TSTypeAliasDeclaration(node: any) {
+          if (secretType(node.typeAnnotation)) secretNames.add(node.id.name)
+          if (checkType(node.typeAnnotation)) checkNames.add(node.id.name)
+        },
         TSAsExpression: refuse,
         TSTypeAssertion: refuse,
+        TSTypePredicate(node: any) {
+          if (secretType(node.typeAnnotation)) spoken(node)
+          else if (node.typeAnnotation && checkedTo(node.typeAnnotation.typeAnnotation ?? node.typeAnnotation)) context.report({ node, message: checkMessage })
+        },
+        CallExpression(node: any) {
+          if (checker && SPOKEN.test(context.sourceCode.getText(node.callee))) for (const argument of node.arguments) if (holds(argument)) spoken(argument)
+          if (node.callee?.type === "MemberExpression" && TEXT_OF.has(memberPropName(node.callee) ?? "") && holds(node.callee.object)) spoken(node.callee)
+        },
+        TemplateLiteral(node: any) {
+          for (const expression of node.expressions) if (holds(expression)) spoken(expression)
+        },
+        BinaryExpression(node: any) {
+          if (node.operator === "+") for (const side of [node.left, node.right]) if (holds(side)) spoken(side)
+        },
       }
     },
   }

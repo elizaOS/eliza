@@ -138,6 +138,40 @@ const clientFiles = (dir: string) => [
   ...fs.readdirSync(dir).filter((name) => /\.(?:ts|js|sh)$/.test(name) && !name.endsWith(".d.ts") && name !== "shim.sh").sort(), "shim.sh",
 ].map((name) => path.join(dir, name));
 
+const SHELL_BLOCK_START = "# >>> vibestack remote >>>";
+const SHELL_BLOCK_END = "# <<< vibestack remote <<<";
+
+/**
+ * `text` (a shell startup file) with the block that sends pnpm, npx, pnpx and vsr to the shims in `bin`: as functions,
+ * which a command that puts another Node's bin first on PATH (`nvm use`, `export PATH=...`) cannot pass by. Outside
+ * an enabled repository a shim runs the next program of its name on PATH, so nothing else changes. Replaces an
+ * earlier block, so running it again changes nothing.
+ */
+export function withShellBlock(text: string, bin: string): string {
+  const block = [
+    SHELL_BLOCK_START,
+    `case ":$PATH:" in *":${bin}:"*) ;; *) PATH="${bin}:$PATH"; export PATH ;; esac`,
+    `for __vs_tool in ${SHIMMED.join(" ")}; do [ -x "${bin}/$__vs_tool" ] && eval "$__vs_tool() { \\"${bin}/$__vs_tool\\" \\"\\$@\\"; }"; done; unset __vs_tool`,
+    SHELL_BLOCK_END,
+  ].join("\n");
+  const start = text.indexOf(SHELL_BLOCK_START);
+  const end = text.indexOf(SHELL_BLOCK_END, start);
+  if (start >= 0 && end > start) return text.slice(0, start) + block + text.slice(end + SHELL_BLOCK_END.length);
+  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}${block}\n`;
+}
+
+/** Writes the shim block into zsh's file for every shell and bash's login file; says which it changed. */
+function routeShells(): string[] {
+  const home = os.homedir();
+  const files = [path.join(home, ".zshenv"), path.join(home, fs.existsSync(path.join(home, ".bash_profile")) ? ".bash_profile" : ".profile")];
+  return files.filter((file) => {
+    const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    const after = withShellBlock(before, binDir());
+    if (after !== before) fs.writeFileSync(file, after);
+    return after !== before;
+  });
+}
+
 async function setup(): Promise<number> {
   const { agentDigest } = await import("./agent.ts");
   // The installed client reinstalls from the checkout it came from, so `vibestack-remote setup` picks up an updated vibestack.
@@ -176,6 +210,8 @@ async function setup(): Promise<number> {
     }
     fs.writeFileSync(file, shim, { mode: 0o755 });
   }
+  const routed = routeShells();
+  if (routed.length) console.log(`pnpm, npx, pnpx and vsr now reach the shims in every shell: ${routed.map((file) => file.replace(os.homedir(), "~")).join(", ")}`);
   const resolved = spawnSync("sh", ["-lc", "command -v pnpm"], { encoding: "utf8" }).stdout.trim();
   console.log(`installed the client from ${source} in ${target}`);
   console.log(`shims: ${SHIMMED.map((tool) => path.join(binDir(), tool)).join(", ")}; manage with ${admin}`);

@@ -145,7 +145,10 @@ export async function snapshot(repo: Repo, options: SnapshotOptions): Promise<Sn
       try { return fs.lstatSync(path.join(worktree, file)).size > options.maxFileBytes; } catch { return false; }
     });
     const skippedSet = new Set(skipped);
-    const pathspec = [".", ...skipped.map((file) => `:(exclude,literal)${file}`)];
+    // An untracked nested repository (git lists it as "dir/") would become a gitlink no box can check out, and one with no
+    // commit yet makes `git add` fail outright: neither belongs in the snapshot.
+    const nested = untracked.filter((file) => file.endsWith("/")).map((dir) => dir.slice(0, -1));
+    const pathspec = [".", ...[...skipped, ...nested].map((file) => `:(exclude,literal)${file}`)];
     await git(worktree, ["-c", "core.untrackedCache=true", "add", "-A", "--", ...pathspec], { env });
     const included = includedAll.filter((file) => !skippedSet.has(file));
     if (included.length) await git(worktree, ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input: included.join(NUL) });

@@ -72,10 +72,13 @@ The device client exposes the same normalizer. Invalid input returns `null`.
 define the mappings; `core/streamUnits` supplies the whitespace predicate.
 
 Only `declassifyGrantCodeValid` reveals whether the result is exactly 16
-Crockford characters. The offered and canonical units remain secret; the
-public validity bit supports the `400 grant_code_invalid` refusal before
-any code row is read. Only a keyed digest is stored. The operator sees a
-new code once, after its mint transaction commits.
+Crockford characters. The offered units remain secret; the public validity
+bit supports the `400 grant_code_invalid` refusal before any code row is
+read. `declassifyCanonicalGrantCode` lets out the canonical units of a valid
+code alone, and nothing of an invalid one: the shell keys its digest with
+them, and shows a minted code to the operator. Only a keyed digest is
+stored. The operator sees a new code once, after its mint transaction
+commits.
 
 ```quint
 import types.* from "../shared/types"
@@ -114,6 +117,7 @@ pure def normalizeGrantCodeUnits(units: SecretCodeUnits): SecretCodeUnits = {
 }
 pure def declassifyGrantCodeValid(units: SecretCodeUnits): bool =
   units.length() == grantCodeLength and units.every(code => crockfordAlphabetUnits.includes(code))
+pure def declassifyCanonicalGrantCode(units: SecretCodeUnits): List[int] = if (declassifyGrantCodeValid(units)) units else List()
 pure def appendGrantDraw(units: SecretCodeUnits, code: SecretCodeUnit): List[SecretCodeUnit] =
   units.append(crockfordAlphabetUnits.nthOr(code % 32, -1))
 pure def encodeGrantCodeDraws(draws: SecretCodeUnits): SecretCodeUnits =

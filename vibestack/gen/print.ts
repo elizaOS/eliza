@@ -1,4 +1,5 @@
 // Quint expressions as TypeScript. Anything outside the supported subset throws with the name of the construct.
+import type { Sealing } from "./secrecy.ts";
 import { fail, typeOfIn, type Json, type Types } from "./types.ts";
 
 // Operator precedence, loosest first. Mixed `&&`/`||` is always parenthesised.
@@ -57,6 +58,8 @@ export interface Scope {
    * infer it (`Expected`). Otherwise the two are the same text.
    */
   proof: boolean;
+  /** In the module Node runs, where a secret is a brand: the expressions whose type changes there (secrecy.ts). */
+  sealing?: Sealing;
 }
 
 /**
@@ -127,8 +130,8 @@ const formatJoined = ([first, ...rest]: (string | string[])[]): string => {
   return `${first as string}.concat(${args.map((p) => (Array.isArray(p) ? `[${p.join(", ")}]` : p)).join(", ")})`;
 };
 
-export function printer({ types, inferred, importedConstantType, ref, helper, bind, variants, definitions, simulatorOnly, proof }: Scope) {
-  const { resolve, tagged, isScalar, setElem, keyOf, storedKey, holdsSet, named, ownerOf, typeName, tsType } = types;
+export function printer({ types, inferred, importedConstantType, ref, helper, bind, variants, definitions, simulatorOnly, proof, sealing }: Scope) {
+  const { isSecret, resolve, tagged, isScalar, setElem, keyOf, storedKey, holdsSet, named, ownerOf, typeName, tsType } = types;
   const typeOf = typeOfIn(inferred);
   const forSimulator = (n: string): never => fail(`\`${n}\` is for the simulator only (a sample set or a weight_, fair_ or within_ setting) and cannot be used in a definition`);
   const helpers = new Set<string>();
@@ -163,9 +166,23 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
     try { return render(); } finally { locals = outer; }
   };
 
+  /** An expression whose type the sealed module changes (Scope.sealing), through the helper of that name. */
+  const sealed = (e: Json, printed: [string, number]): [string, number] => {
+    if (!sealing) return printed;
+    const call = (which: "reveal" | "conceal", inner: string, typeArg = "") => `${helper(which)}${typeArg}(${(helpers.add(which), inner)})`;
+    const operand = ([text, prec]: [string, number]) => (prec < ATOM ? `(${text})` : text);
+    const each = sealing.concealEach.get(e.id);
+    let out = printed;
+    if (sealing.reveal.has(e.id)) out = [call("reveal", out[0]), ATOM];
+    if (sealing.revealEach.has(e.id)) out = [`${operand(out)}.map((x) => ${call("reveal", "x")})`, ATOM];
+    if (each) out = [`${operand(out)}.map((x) => ${call("conceal", "x", `<${tsType(each)}>`)})`, ATOM];
+    if (sealing.conceal.has(e.id)) out = [call("conceal", out[0]), ATOM];
+    return out;
+  };
+
   const ex = (e: Json, min = ARROW): string => {
     nesting++;
-    const [text, prec] = print(e);
+    const [text, prec] = sealed(e, print(e));
     nesting--;
     return prec < min ? `(${text})` : text;
   };
@@ -196,6 +213,7 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
   const equal = (a: string, b: string) => `${helper("equal")}(${(helpers.add("equal"), a)}, ${b})`;
   const typed = (text: string, e: Json): string => {
     const d = nesting > 1 ? named(typeOf(e.id), "rec") : undefined;
+    if (sealing && d && isSecret({ kind: "const", name: d.name })) return text;
     return !d ? text : proof && expected === "strings" ? ascribe(text, typeName(d)) : `(${text} as ${typeName(d)})`;
   };
   const pairs = (args: Json[]) => at(within(), () => args.flatMap((_, i) => (i % 2 ? [] : [`${args[i].value}: ${ex(args[i + 1], TERNARY)}`])));
@@ -221,7 +239,7 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
     for (const [n] of hidden) { renamed.delete(n); matchedAs.delete(n); }
     const text = scoped(params.map((p) => p.name), () => not ? `!${ex(result, ATOM)}` : ex(result, TERNARY));
     for (const [n, r, m] of hidden) { restore(renamed, n, r); restore(matchedAs, n, m); }
-    const param = (p: Json) => (inferred(p.id) ? `${bind(p.name)}: ${tsType(typeOf(p.id))}` : bind(p.name));
+    const param = (p: Json) => (inferred(p.id) ? `${bind(p.name)}: ${tsType(sealing?.params.get(p.id) ?? typeOf(p.id))}` : bind(p.name));
     return `(${params.map(param).join(", ")}) => ${text.startsWith("{") ? `(${text})` : text}`;
   };
 
@@ -304,7 +322,8 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
       // Empty lists and lists inside another expression carry their inferred type.
       case "List": {
         const items = `[${at(within(), () => a.map((x) => ex(x, TERNARY))).join(", ")}]`;
-        return [a.length && nesting <= 1 ? items : `(${items} as ${tsType(typeOf(e.id))})`, ATOM];
+        const sealedAs = sealing?.literals.get(e.id);
+        return [sealedAs ? `(${items} as ${tsType(sealedAs)}[])` : a.length && nesting <= 1 ? items : `(${items} as ${tsType(typeOf(e.id))})`, ATOM];
       }
       case "append": case "concat": return [joined(e), ATOM];
       case "length": return [`${recv()}.length`, ATOM];
@@ -328,7 +347,8 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
           const value = at("none", () => ex(v, TERNARY));
           return [isScalar(t) || (comparable(v) && proof) ? `${recv()}.includes(${value})` : `${recv()}.some((x0: ${tsType(t)}) => ${equal("x0", value)})`, ATOM];
         }
-        return [`${recv()}.reduce(${at("typed", () => ex(a[2]))}, ${at("none", () => ex(a[1], TERNARY))})`, ATOM];
+        const into = sealing?.folds.get(e.id);
+        return [`${recv()}.reduce${into ? `<${tsType(into)}>` : ""}(${at("typed", () => ex(a[2]))}, ${at("none", () => ex(a[1], TERNARY))})`, ATOM];
       }
     }
     if (variants.has(op)) {
@@ -379,7 +399,8 @@ export function printer({ types, inferred, importedConstantType, ref, helper, bi
       if (a.length > 1 && !a.every(literal)) fail("Set(…) with several members that are not literals could hold the same value twice; write Set(a).union(Set(b))");
       // Keep variant sets typed where TypeScript would otherwise infer string[]. LemmaScript reads the original literals.
       const items = `[${distinct.join(", ")}]`;
-      return [distinct.length && nesting <= 1 && (proof || resolve(el).kind !== "sum") ? items : `(${items} as ${tsType(el)}[])`, ATOM];
+      const sealedAs = sealing?.literals.get(e.id);
+      return [sealedAs ? `(${items} as ${tsType(sealedAs)}[])` : distinct.length && nesting <= 1 && (proof || resolve(el).kind !== "sum") ? items : `(${items} as ${tsType(el)}[])`, ATOM];
     }
     return [`${reference(op)}(${at("typed", () => a.map((x) => ex(x, TERNARY))).join(", ")})`, ATOM];
   };

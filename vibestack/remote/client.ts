@@ -287,10 +287,29 @@ async function historyRefusal(box: Box, worktree: Worktree, sha: string): Promis
   const theirs = (await git(worktree.path, ["ls-remote", repoUrl(box.ssh, worktree.repoKey)], { env: gitEnv(box) })).toString().split("\n").flatMap((line) => line.split("\t")[0] || []);
   const bytes = await uploadBytes(worktree, sha, theirs);
   if (!refusesUpload(bytes, process.env)) return null;
+  const mb = (n: number) => `${(n / 1024 ** 2).toFixed(0)} MB`;
+  // The snapshot's own files (untracked ones above all) count too: say which part is which, since the remedies differ.
+  const history = await uploadBytes(worktree, `${sha}^`, theirs).catch(() => bytes);
+  const files = bytes - history;
   const origin = originOf(worktree);
-  return `not uploading ${(bytes / 1024 ** 2).toFixed(0)} MB of this repository's history that the box lacks, and nothing has run. ` +
-    `${origin ? `The box fetches it from ${origin} itself when it can: \`gh auth login\` on this machine gives it a token for GitHub.` : "This repository has no origin the box could fetch it from."} ` +
-    "VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead.";
+  const why = [
+    files > HISTORY_BYTES / 2 ? `${mb(files)} of this worktree's untracked files${(await largestUntracked(worktree, sha)).map((dir) => `, most under ${dir}/`).join("")}: ignore build outputs in .gitignore` : null,
+    history > HISTORY_BYTES / 2 ? `${mb(history)} of history the box lacks${origin ? `, which the box fetches from ${origin} itself when it can (\`gh auth login\` on this machine gives it a token for GitHub)` : ", and this repository has no origin the box could fetch it from"}` : null,
+  ].filter(Boolean).join("; ");
+  return `not uploading ${mb(bytes)} to the box, and nothing has run: ${why}. VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead.`;
+}
+
+/** The top-level directory holding most of what the snapshot `sha` adds to its parent, by bytes; none when it is spread out. */
+async function largestUntracked(worktree: Worktree, sha: string): Promise<string[]> {
+  const added = (await git(worktree.path, ["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=A", `${sha}^`, sha])).toString().split("\0");
+  const entries: { blob: string; dir: string }[] = [];
+  for (let i = 0; i + 1 < added.length; i += 2) entries.push({ blob: added[i]!.split(" ")[3]!, dir: added[i + 1]!.split("/")[0]! });
+  if (!entries.length) return [];
+  const sizes = (await git(worktree.path, ["cat-file", "--batch-check=%(objectsize)"], { input: entries.map((e) => e.blob).join("\n") + "\n" })).toString().split("\n");
+  const byDir = new Map<string, number>();
+  entries.forEach((e, i) => byDir.set(e.dir, (byDir.get(e.dir) ?? 0) + Number(sizes[i] ?? 0)));
+  const [dir, size] = [...byDir].sort((a, b) => b[1] - a[1])[0]!;
+  return size * 2 > [...byDir.values()].reduce((sum, n) => sum + n, 0) ? [dir] : [];
 }
 
 /** Contents this machine last received from a box, per path: a file still holding one was not edited here. */
@@ -322,10 +341,22 @@ type Offer = Pick<Extract<FromBox, { t: "result" }>, "base" | "result" | "ref">;
  * client sent is not applied at all: nothing here changes, and the box keeps the outputs for the next run.
  * Resolves with whether it was applied.
  */
+/**
+ * Commits this machine holds that the box holds too: the snapshots it pushed there, what it was last delivered, and
+ * HEAD. A fetch offers only their history, so a repository whose other worktrees hold many commits the box never saw
+ * still agrees with the box in one round, instead of giving up and fetching nearly all of history.
+ */
+async function sharedTips(box: Box, worktree: Worktree): Promise<string[]> {
+  const known = [...(readState<string[]>("pushed", pushedKey(box, worktree)) ?? []).slice(-8), readState<string>("delivered", worktree.key), "HEAD"];
+  const held = await Promise.all(known.map(async (tip) => tip && (await git(worktree.path, ["rev-parse", "--verify", "-q", `${tip}^{commit}`]).then((out) => out.toString().trim(), () => ""))));
+  return [...new Set(held.filter((sha): sha is string => Boolean(sha)))].map((sha) => `--negotiation-tip=${sha}`);
+}
+
 async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Offer, runId: string, sent: Sent | null): Promise<boolean> {
   const local = `refs/vibestack-remote/${worktree.key}/${runId}`;
   const until = Date.now() + 180_000;
-  await retrying(() => git(worktree.path, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", repoUrl(boxOf().ssh, worktree.repoKey), `+${frame.ref}:${local}`], { env: gitEnv(boxOf()) }), () => until);
+  const tips = await sharedTips(boxOf(), worktree);
+  await retrying(() => git(worktree.path, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", ...tips, repoUrl(boxOf().ssh, worktree.repoKey), `+${frame.ref}:${local}`], { env: gitEnv(boxOf()) }), () => until);
   try {
     if (sent && !(await basedOn(worktree, frame.base, sent.tree, sent.needs))) return false;
     // What runs brought and what pulls brought are kept apart, so thousands of pulled traces never push out a record of a run's.
