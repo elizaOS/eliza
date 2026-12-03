@@ -190,6 +190,30 @@ pure def lawWalletApprovalClockNeverGoesBack(s: NativeWalletReplay, now: int): b
   observeNativeWalletTime(s, now).observedAt >= s.observedAt
 ```
 
+### An approval of scheduled Messages names the launch, owner, device, and exact review
+
+A fresh native proof confirms the exact source review and the decision the
+owner saw. It uses the launch's Messages review key and the signed purpose
+`eliza.native.scheduled-messages-review.v1`, separate from the wallet.
+The proof names the launch epoch, account, device enrollment and owner
+generation, exact trigger, revision and delivery conversation, the digest
+of the displayed review, the decision, and its review ID and expiry. The
+proof is current for up to 30 seconds by the last observed time of that
+launch. A valid signature verifies those fields for the grant store, which
+alone consumes the review ID and changes the approved grant.
+
+```quint
+pure val nativeMessagesReviewPurpose = "eliza.native.scheduled-messages-review.v1"
+pure def observeNativeMessagesReviewTime(observedAt: int, now: int): int =
+  if (now > observedAt) now else observedAt
+pure def nativeMessagesReviewFresh(observedAt: int, expiresAt: int): bool =
+  observedAt < expiresAt and expiresAt - observedAt <= 30000
+pure def lawNativeMessagesReviewDoesNotUseAnExpiredProof(observedAt: int, expiresAt: int): bool =
+  nativeMessagesReviewFresh(observedAt, expiresAt) implies expiresAt > observedAt
+pure def lawNativeMessagesReviewClockNeverGoesBack(observedAt: int, now: int): bool =
+  observeNativeMessagesReviewTime(observedAt, now) >= observedAt
+```
+
 ### The Root caller is the local owner of this agent
 
 `GET /api/auth/me` is Root-only and answers
