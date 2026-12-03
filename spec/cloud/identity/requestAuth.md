@@ -95,16 +95,30 @@ pure def lawAMissingOrUnknownCredentialIsUnknown(route: RouteClass, window: R::W
     and admit(route, LeaseBearer({ window: window, familyLookup: NoFamily, grantLookup: NoGrant }), standing, now) == deniedFor(CredentialUnknown))
 ```
 
-### A device key is limited to 120 requests a minute before it is looked up
+### A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit
 
 The subject is a keyed digest of the presented key, never the key. A device
 lease's access token is limited the same way, before its family is read. Over the
 limit the answer is `429 rate_limited` with its retry time, and `503` when
-the limiter cannot count; either way the key's row is not read.
+the limiter cannot count; either way the key's row is not read. A route
+that names its own per-credential limit, as map tiles do, counts the
+presented credential, a device key, a lease or a session, only against that
+limit, in the same place and before the same lookup, and never against the
+key's 120.
 
 ```quint
+type RouteIngress = SharedKeyIngress | OwnCredentialIngress({ rule: R::RateLimit })
 pure val keyIngressLimit: R::RateLimit = R::perMinute("deviceKeyIngress", 120)
-pure def keyIngress(window: R::Window): List[R::Check] = List({ window: window, rule: keyIngressLimit })
+pure def keyIngressRule(ingress: RouteIngress): R::RateLimit = match ingress {
+  | SharedKeyIngress => keyIngressLimit
+  | OwnCredentialIngress(x) => x.rule
+}
+pure def keyIngressOn(ingress: RouteIngress, window: R::Window): List[R::Check] = List({ window: window, rule: keyIngressRule(ingress) })
+pure def keyIngress(window: R::Window): List[R::Check] = keyIngressOn(SharedKeyIngress, window)
+pure val ownRuleValues: Set[R::RateLimit] = Set(R::perMinute("maps-tiles", 300), keyIngressLimit)
+pure def lawARouteWithItsOwnLimitIsCountedOnlyByIt(ownRule: R::RateLimit, window: R::Window): bool =
+  keyIngressOn(OwnCredentialIngress({ rule: ownRule }), window) == List({ window: window, rule: ownRule })
+    and keyIngressOn(SharedKeyIngress, window) == List({ window: window, rule: keyIngressLimit })
 pure def keyAdmission(route: RouteClass, window: R::Window, lookup: KeyLookup, standing: Standing, now: Millis): Admission =
   if (not(R::admitsAll(keyIngress(window), now))) Denied({ refusal: R::groupRefusal(keyIngress(window), now) })
   else match lookup {
@@ -311,8 +325,8 @@ pure def lawALiveKeyOnAMailRouteIsToldItIsNotAllowed(window: R::Window, lookup: 
 
 ### Inference reads one cached decision and refreshes it outside the request
 
-Chat, models, speech and Clef share the account decision for a credential
-and deployment. One cache operation admits against the applicable ingress,
+Chat, models, speech, Clef and map tiles share the account decision for a
+credential and deployment. One cache operation admits against the applicable ingress,
 credential and organization rates and reads that decision. A cached
 decision carries complimentary approval only for the verified account that
 owns the direct grant. That approval skips the organization plan counter

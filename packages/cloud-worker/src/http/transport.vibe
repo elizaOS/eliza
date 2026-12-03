@@ -1,4 +1,4 @@
-// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up"; spec/cloud/identity/requestAuth.md, "A failed credential or revocation lookup is an outage, never a credential refusal"; spec/cloud/shared/types.md, "Story: Speak one refusal language"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit"; spec/cloud/identity/requestAuth.md, "A failed credential or revocation lookup is an outage, never a credential refusal"; spec/cloud/shared/types.md, "Story: Speak one refusal language"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
 // spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan"
 import { allowedMethods, allowedRequestHeaders, exposedResponseHeaders, gateOf, routeOpen } from "../../gen/cloud__deployment.effect.vibe"
 import { lookupRetryMs } from "../../gen/cloud__identity__requestAuth.effect.vibe"
@@ -112,14 +112,15 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   let synthesis: PreparedSynthesis | undefined
   let replay: string | undefined
   if (compute !== undefined && route.auth !== "Public") {
+    const credential = inferenceCredential(authorization)
     const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
-    const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && inferenceCredential(authorization) !== undefined
+    const preparation = compute.readOnly && route.path === "/api/v1/voice/tts" && offered && request.headers["idempotency-key"] !== undefined && credential !== undefined
       ? try exit(provideService(prepareSynthesis({ request }), HttpServerRequest.MaxBodySize, ByteSize.bytes(limit))) : undefined
     if (preparation && Exit.isSuccess(preparation)) synthesis = preparation.value
     const receipt: InferenceRate["replay"] = !compute.readOnly ? undefined : synthesis ? { service: "speech", requestId: synthesis.requestId }
       : route.area === "ChatCompletionRoutes" ? { service: "inference", requestId: request.headers["idempotency-key"] ?? requestId } : undefined
     const decision = try tryPromise({
-      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, complimentaryComputeRoute: complimentaryComputeRoute(route), replay: receipt }),
+      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, credentialLimit: route.credentialLimit, complimentaryComputeRoute: complimentaryComputeRoute(route), replay: receipt }),
       catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)
     })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
@@ -128,14 +129,16 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     grant = decision.grant
     caller = grant.caller
   } else {
-    if (rateCache !== undefined && route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily") {
-      const credential = inferenceCredential(authorization)
+    const own = route.credentialLimit
+    const credential = inferenceCredential(authorization)
+    if (own !== undefined && credential !== undefined) try admit({ subject: credential.digest, scope: own.scope, limit: own.limit, widthMs: minute })
+    if (own === undefined && rateCache !== undefined && route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily") {
       if (credential?.kind === "deviceKey" || credential?.kind === "lease") {
         const denied = try tryPromise({ try: () => countInferenceRate(rateCache, now, { kind: "credential", digest: credential.digest }), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
         if (denied) throw new Refused({ refusal: denied })
       }
     }
-    caller = authenticate(authorization, route.auth, rateCache === undefined) catch effect (failure) => match (failure) {
+    caller = authenticate(authorization, route.auth, rateCache === undefined && own === undefined) catch effect (failure) => match (failure) {
       when Refused: throw failure;
       default: throw refused("ServiceUnavailable", "NoReason", now + lookupRetryMs);
     }
