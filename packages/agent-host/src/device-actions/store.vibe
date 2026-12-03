@@ -20,6 +20,8 @@ module node {
   import type { SessionOwner } from "../../gen/core__sessions.ts"
   import { allCapabilities, canSetViewProfile, setViewProfile, type DeviceView, type Need, type RevisionRead, type ViewProfile } from "../../gen/agent__deviceActions__capabilities.ts"
   import type { ReadBinding } from "../../gen/agent__deviceActions__operations.ts"
+  import { Schemas as OperationSchemas } from "../../gen/agent__deviceActions__operations.effect.vibe"
+  import { Schemas as CapabilitySchemas } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
   import { CalendarSource, DeviceReceiptSchema, readOperation, type DeviceOperationReceipt } from "@elizaos/agent"
   import { sqlConnection, withinTransaction, type Sql } from "../storage/transaction.vibe"
 
@@ -100,11 +102,8 @@ module node {
   const View = Schema.Literals(Object.keys(views) as DeviceView[])
   const Capabilities = Schema.Array(Schema.Literals(allCapabilities))
   const Terms = Schema.Struct({
-    binding: Schema.Literals(["NoBinding", "WorkflowBinding", "AgendaBinding"]),
-    boundProfile: Schema.Union([
-      Schema.Struct({ tag: Schema.Literal("NoRevisionRead") }),
-      Schema.Struct({ tag: Schema.Literal("ReadAt"), revision: Schema.String }),
-    ]),
+    binding: OperationSchemas.ReadBinding,
+    boundProfile: CapabilitySchemas.RevisionRead,
     need: Schema.Struct({ required: Capabilities, oneOf: Capabilities }),
   })
   const Views = Schema.Array(View)

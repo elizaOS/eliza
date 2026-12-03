@@ -4,6 +4,7 @@ import { runSquashed } from "../models/run-squashed.vibe"
 import {
   canLapse, decodeState, initial, machineOver, rowAt, verdict,
   type ApprovalKind, type Decision, type Event, type PageQuery, type Phase, type Queue, type Refusal, type ResolveKind, type RouteStep,
+  Schemas,
 } from "../../gen/agent__approvals.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 
@@ -41,7 +42,7 @@ const Details = Schema.Struct({ ...requestFields, createdAt: Schema.String, upda
 const Kept = Schema.Struct({ queue: Schema.Unknown, details: Schema.Array(Details) })
 const ResolveFailure = Schema.Struct({ code: Schema.String, retryable: Schema.Boolean, acceptance: Schema.Literals(["not_accepted", "unknown"]) })
 const LedgerOutcome = Schema.Struct({
-  result: Schema.Literals(["ChangeSucceeded", "ChangeInvalidated", "ChangeRetryable", "ChangeUnconfirmed"]),
+  result: Schemas.LedgerResult,
   text: Schema.String,
   failure: Schema.optionalKey(ResolveFailure),
 })
