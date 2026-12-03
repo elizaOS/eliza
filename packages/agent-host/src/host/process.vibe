@@ -131,6 +131,25 @@ module node {
     return { bundled, modules: new Map([...(input.modules ?? builtinModuleFactories), ...hosted]) }
   }
 
+  type Router = ReturnType<typeof createRouter>
+
+  function delegatingRouter(make: () => Router): { readonly router: Router; rebuild(): void } {
+    let current = make()
+    const router = Object.assign((request: Parameters<Router>[0], signal: AbortSignal) => current(request, signal), {
+      delivery: (call: Parameters<Router["delivery"]>[0]) => current.delivery(call),
+    })
+    return { router, rebuild: () => { current = make() } }
+  }
+
+  function timedSwap(swap: (reload: PluginReload) => Effect.Effect<SwapResult>, swapped: () => void): (reload: PluginReload) => Promise<SwapReport> {
+    return async (reload) => {
+      const started = performance.now()
+      const result = await Effect.runPromise(swap(reload))
+      if (result.kind === "settled" && result.outcome.tag === "Swapped") swapped()
+      return { ...result, packageName: reload.packageName, ms: Math.round(performance.now() - started), handles: process.getActiveResourcesInfo().length }
+    }
+  }
+
   function causeOf(state: AgentProcess): BootFailure {
     return state.failure.tag === "FailedWith" ? state.failure.cause : "Agent"
   }
@@ -350,7 +369,7 @@ module node {
       if (agenda !== undefined) await Effect.runPromise(retireAbandonedAgenda(adapter))
       const device = launch.callerRole === "owner"
         ? deviceTurnPort(runtime, enrollment.deviceSender, { completesReads, viewsAllowed: composed.allowed.has(viewsActionName), ...(agenda === undefined ? {} : { agenda }) }) : undefined
-      const routerOf = () => createRouter({
+      const routing = delegatingRouter(() => createRouter({
         token: authority.token, epoch: authority.epoch, instanceId: status.serverInstanceId,
         health: () => healthAnswer(lifecycle.get()),
         routes: [
@@ -366,15 +385,11 @@ module node {
           ...readCompletionRoutes({ runtime, owner: conversationOwner, sender: enrollment.deviceSender }),
           ...composed.routes(),
         ],
-      })
-      let current = routerOf()
-      rebuildRouter = () => { current = routerOf() }
-      const router = Object.assign((request: Parameters<typeof current>[0], signal: AbortSignal) => current(request, signal), {
-        delivery: (call: Parameters<typeof current.delivery>[0]) => current.delivery(call),
-      })
+      }))
+      rebuildRouter = routing.rebuild
       const feeds = { token: authority.token, events: feedsOver(events.hub) }
-      if (binding.kind === "socket") return { binding, close: await listenOnSocket(binding.path, router, feeds) }
-      const { port, close } = await listenOnHttp(binding.port, router, feeds)
+      if (binding.kind === "socket") return { binding, close: await listenOnSocket(binding.path, routing.router, feeds) }
+      const { port, close } = await listenOnHttp(binding.port, routing.router, feeds)
       return { binding: { kind: "http" as const, port }, close }
     })().then((listener) => ({ kind: "bound" as const, ...listener }), (error: unknown) => ({ kind: "refused" as const, error }))
     if (bound.kind === "refused") {
@@ -391,12 +406,7 @@ module node {
         { token: authority.token, credential: authority.credential?.value, storageKey: authority.storageKey },
         (offered) => Effect.runPromise(composed.workerEnvironment(offered)))
     installedWorker = workflowWorker
-    const swap = async (reload: PluginReload): Promise<SwapReport> => {
-      const started = performance.now()
-      const result = await Effect.runPromise(composed.swap(reload))
-      if (result.kind === "settled" && result.outcome.tag === "Swapped") rebuildRouter()
-      return { ...result, packageName: reload.packageName, ms: Math.round(performance.now() - started), handles: process.getActiveResourcesInfo().length }
-    }
+    const swap = timedSwap(composed.swap, () => rebuildRouter())
     return Result.succeed({ runtime, status, binding: bound.binding, phase: () => lifecycle.get(), stop, swap, ...(workflowWorker === undefined ? {} : { workflowWorker }) })
   }
   export { boot }

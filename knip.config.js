@@ -9,7 +9,9 @@
 //   root lemmascript                       run as an executable by vibestack/prove.ts
 //   root @vitest/browser                    loaded by Vitest's browser mode, beside @vitest/browser-playwright
 //   root @repo/design-system                read as files by vibestack/design/test/design.test.ts
-//   tailwindcss (ui, design-system, studio, cloud)  resolved by @tailwindcss/vite and the lint plugin from CSS
+//   tailwindcss (ui, design-system, studio, cloud, console)  resolved by @tailwindcss/vite and the lint plugin from CSS
+//   console @elizaos/plugin-inbox           named in apps/console/launch.json and imported by the agent the console runs
+//   entry console src/dev/runner.vibe       forked by path by the console's agent environment, never imported
 //   core @biomejs/biome                     resolved by path in src/catalog/generate.vibe
 //   entry *.meta.tsx, *.css (ui, cloud)     read by the design tool and the page's index.html
 //   entry *.schema, *.contract              imported by the tests vibestack/testing/generate.ts writes under .cache/
@@ -87,6 +89,21 @@ export default {
         "lemmascript",
         "@vitest/browser",
         "@repo/design-system"
+      ]
+    },
+    "apps/console": {
+      "entry": [
+        "src/serve.vibe",
+        "src/dev/runner.vibe",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,vibe,css}",
+        "test/**/*.ts"
+      ],
+      "ignoreDependencies": [
+        "@elizaos/plugin-inbox",
+        "tailwindcss"
       ]
     },
     "packages/ui": {
