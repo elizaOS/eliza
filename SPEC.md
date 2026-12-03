@@ -340,6 +340,27 @@ be public. `vibestack/fixtures/card.md` in the vibestack repository is the
 example, and `vibestack/examples/assistant` keeps a saved card out of speech
 this way.
 
+A secret the outside world must receive whole, such as a key for an
+`Authorization` header or a signer, goes out through a definition named
+`declassifyTo<Sink>`, which names that one sink:
+`pure def declassifyToAuthorization(k: SecretApiKey): str = k`. What it
+returns is public only to the model; the lint (`machine/egress`) holds it to
+a call in an egress module, and review reads that the call is its sink. Only
+a module named `*.egress.ts` or `*.egress.vibe`, which review reads as it
+reads a `*.auth.*` module, may name one, and there what it returns, directly
+or through a `const`, goes into the argument of the call that sends it,
+inside a template, a record or a list if it must: it is never kept
+elsewhere, returned (by `return` or `Effect.succeed…`), exported, thrown or
+`yield*`ed in a `new` error, nor given, even through another call, to
+`console`, `Console`, `Effect.log…`, `Effect.fail…`, `Effect.die…`,
+`Effect.annotate…`, `String`, `JSON.stringify` or an `…Error`, under a
+`const` of another name too. A function
+the module declares, with `function` or as a `const`, is followed into:
+what it returns of its argument is held as the argument was.
+It is imported under its own name, and passed bare only as an argument, a
+`release` function another function calls: what that call returns is held
+as the release itself is.
+
 In `gen/<name>.ts` a secret is a brand, `Secret<"<module>.<Type>", <what it
 holds>>` of `gen/_machine.ts`: `type SecretCard = Secret<"index.SecretCard",
 string>`. The program holds it, keeps it in a state and sends it in an
@@ -412,7 +433,7 @@ and gen checks every instance against its kind before it generates anything.
 
 | Where | What | Example |
 |---|---|---|
-| `spec/kinds/<kind>.md`, or the tools' `std/kinds/<kind>.md` | the kind: a library spec with a record type and its rules | `vibestack/std/kinds/endpoint.md` |
+| `spec/kinds/<kind>.md`, or the tools' `std/kinds/<kind>.md` | the kind: a library spec with a record type and its rules | `vibestack/std/kinds/endpoint.md`: a route's method (`Get`, `Post`, `Put`, `Patch` or `Delete`) and path, where a `Get` drives no step and has no sender, and each other method drives one |
 | the spec of the machine it binds, under a rule of its own | the instance: `pure val <name>: <Type> = { …, machine: reflected }`, after `import <kind>.* from "./kinds/<kind>"` | `holdRoute` in `vibestack/examples/order/spec/index.md` |
 | `src/kinds/<kind>.vibe` | the kind's lowering: the one function that turns an instance into what the program runs | `route()` in `vibestack/examples/order/src/kinds/endpoint.vibe` |
 
@@ -450,7 +471,7 @@ model, with why, which is a debt the program files as one (`fileDebt`).
   rule of every instance, then every `wfAll` rule on the project's instances.
   A problem fails the `model` stage at the instance's line, with the rule, its
   heading and its line in the kind:
-  `spec/index.md:339: holdRoute breaks wfSenderAdmitted, "An endpoint's sender is one its step's guard admits, or none where its machine names no sender" (std/kinds/endpoint.md:31): ("hold", "Shopper")`.
+  `spec/index.md:339: holdRoute breaks wfSenderAdmitted, "An endpoint's sender is one its step's guard admits, or none where it is a GET or its machine names no sender" (std/kinds/endpoint.md:31): ("hold", "Shopper")`.
   Nothing of that spec is then written, and its last modules stay.
 - **A guard the table cannot read is refused.** An instance that names a step
   whose guard says something of `by` together with the state or another
@@ -462,10 +483,18 @@ model, with why, which is a debt the program files as one (`fileDebt`).
   fields are its values exactly, with the fields its kind derives and, of its
   machine, its name alone; and `instances`, every instance of the spec by its
   type's name (`instances.Endpoint`). The Effect adapter exports each bound
-  for the kind's lowering, as `Bound<HoldRoute, Input, Event>` of
+  for the kind's lowering, as `Bound<HoldRoute, Input, Event, "index">` of
   `gen/_machine.ts`: the instance, the Schema of a type the spec names
-  `<Name>Input` (`HoldRouteInput`) where it declares one, and its machine's
-  events.
+  `<Name>Input` (`HoldRouteInput`) where it declares one, its machine's
+  events, and `receipt(effect, proof)` and `debt(effect)`, which are
+  `fileReceipt` and `fileDebt` of the package whose `gen/` exports it, for
+  that machine. A lowering in another package, which may not import that
+  package's runtime, files that package's receipts through them: it takes
+  the bound by its shape, never naming another package's `Receipt`, and the
+  receipts as what `receipt` and `debt` return, so that a receipt written as
+  a plain object, filed from another machine's proof or by another package's
+  runtime does not fit. `Bound<I, In, Ev>`, with any machine's name, still
+  takes the bounds of its own package.
 - **Review.** An instance relies on every rule of its kind, so a change to any
   of them re-opens the review of every instance of it, as `model changed
   through` it. A kind from `std/` is never reviewed itself.
@@ -758,15 +787,23 @@ package imports no other package for it and publishes it with its `gen/`:
   (`machine/proofs`), an import of `authenticated` outside a `*.auth.*` module
   (`machine/senders`), an `as` to a proof, a receipt, a sender, a secret or a check
   (`machine/casts`, which also holds secrets to [Secrets](#secrets) and
-  checks to [Checked values](#checked-values)), and `parseSender` or `decodeSender` on what a request
+  checks to [Checked values](#checked-values)), a
+  `declassifyTo…` function outside a `*.egress.*` module or its result
+  anywhere but its sink (`machine/egress`, [Secrets](#secrets)), and `parseSender` or `decodeSender` on what a request
   carried, read by the names `request`, `req`, `body`, `payload`, `params`,
   `query`, `headers`, `form` and `input` and by `.json()`, `.formData()` and
   `.text()` (`machine/requests`).
+- **Traces compare receipts.** A driver that reports the receipts its shell
+  filed has each compared with the event the spec accepted, and, where its
+  options say so, every accepted event of a transition made to file its
+  receipts ([Receipts in traces](#receipts-in-traces)).
 - **A proof or a sender belongs to its package.** Each package's copy of the
   runtime is its own, so a proof or a sender made through one package's
   `gen/` does not fit another's types, and `fileReceipt` throws on another's
   proof. The lint refuses an import of a `_machine.ts` from any `gen/` but
-  the importing package's own (`machine/own`), under any spelling of it.
+  the importing package's own (`machine/own`), under any spelling of it. A
+  kind's lowering in another package files through the instance's `Bound`
+  ([Kinds and instances](#kinds-and-instances)).
 - **`Schemas.<Type>`** of the adapter is an Effect Schema for each type the
   spec declares and for `Event`, typed by the generated type: what the
   parsers accept of a value of that type, to decode, encode or generate one
@@ -786,8 +823,8 @@ spec, in the package whose code it is, with the events the simulator found.
 | | Is | Runs |
 |---|---|---|
 | `test/drivers/<name>.ts` | exports `driver` and, if it chooses, `options`, typed by `gen/<name>.conformance.ts`; imports `gen/` as types only | in a Node of its own that runs VibeLang: the saved counterexamples, a journey to each `sometimes` rule, deterministic model-based paths covering reachable modes and accepted/refused transitions, malformed inputs, then random walks |
-| `test/traces/<name>.jsonl` | recorded lines: `{state}` starts, `{event, by?, state?, out?}` steps; at least one state observed | compared line by line |
-| `driver:<name>` script | a program, in any language, that answers each `{}` (reset) or `{event, by?}` line with one `{state, out?}` line | on deterministic model-based paths and the simulated traces |
+| `test/traces/<name>.jsonl` | recorded lines: `{state}` starts, `{event, by?, state?, out?, receipts?}` steps; at least one state observed | compared line by line |
+| `driver:<name>` script | a program, in any language, that answers each `{}` (reset) or `{event, by?}` line with one `{state, out?, receipts?}` line | on deterministic model-based paths and the simulated traces |
 
 `<name>` is the module's name in the root's `gen/`, and the paths are the
 package's own: an owner of `spec/agent/cart.md` writes
@@ -799,7 +836,9 @@ Run conformance standalone with `pnpm exec spec conformance [<module>] [--nightl
 
 A `Driver` has `reset`, `dispatch` (sends an event through the
 application's own entry point and returns `"accepted"` or `"refused"`),
-`observe` and, for a spec that emits effects, `observeOutput`. With
+`observe`, for a spec that emits effects, `observeOutput`, and, for a
+shell that files receipts, `observeReceipts` (the receipts it filed for the
+event it was last sent, [below](#receipts-in-traces)). With
 `receive(key, raw, by?)`, which sends an untrusted value through the
 decoding `dispatch` skips, the check also sends each kind of event with an
 unknown type, a field of `1.5` or `2^53`, or a field missing, each of which
@@ -809,7 +848,9 @@ are `view` (what of the state `observe` shows), `keys` (the entities walks
 interleave), `walks` (at most this many; `0` for a slow driver, which still runs
 the journeys and deterministic model-based paths), `steps`, `paths` (`"transitions"`
 by default, `"shortest"`, `"simple"`, or `false` to skip generated model paths) and
-`stateKey` (an optional state abstraction for path planning).
+`stateKey` (an optional state abstraction for path planning) and `receipts`
+(for a transition, the effects whose receipts each event of it the spec
+accepts files, [below](#receipts-in-traces)).
 The walks use the fixed normal or nightly profile
 ([budgets](CONTRIBUTING.md#seeds-and-budgets)). The passing summary reports how
 many transitions the real application accepted and refused.
@@ -825,6 +866,27 @@ many transitions the real application accepted and refused.
   state itself, and `check` writes a `test/drivers/<name>.ts` that fails
   until its `reset`, `dispatch` and `observe` are filled in. It never
   replaces a driver. A shell on the generated `machine()` needs none.
+
+#### Receipts in traces
+
+A receipt says an effect happened for an event the machine accepted, and
+carries that event ([Proofs, receipts and
+senders](#proofs-receipts-and-senders)); `traces` compares the receipts the
+application files with what the spec did with each event it was sent. A
+driver's `observeReceipts(key)` returns what `fileReceipt` and `fileDebt`
+made for the last `dispatch` or `receive` for `key`, and a recorded line or
+a `driver:` program's answer may carry them as `receipts`. Each must be of
+the machine checked, and either a debt or the receipt of the event just
+sent, which the spec accepted: a receipt for an event the spec refuses, from
+the proof of an earlier event unlike this one (a receipt carries the event,
+not when it was sent), or of another machine departs from the spec. Where
+a driver's `options.receipts` names the effects of a transition, as
+`{ hold: ["notice"] }`, every event of it the spec accepts files exactly
+those receipts, once each, so a mutating path that files none, or files one
+twice, departs too; the names of `options.receipts` are the spec's
+transitions, which the compiler and the check hold them to. A debt is never
+compared with the spec, which does not model it, and what a receipt claims
+happened in the world, as an email sent, is the application's word.
 
 ### Exploring the page
 

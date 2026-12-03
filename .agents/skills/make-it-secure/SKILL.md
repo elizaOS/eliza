@@ -52,7 +52,7 @@ Run `pnpm check`, `pnpm lint`, and `pnpm analyze` (where defined) first so you n
 - **Bypasses & side-effect leaks:** Out-of-order transitions, privilege escalation paths, or `out` effects emitted before payment, approval, or verification completes.
 - **Replay, race & TOCTOU:** Missing idempotency keys/nonces; security-sensitive shared state kept in `stored(key)` (unlocked read-modify-write across concurrent writers) instead of a serialized SQLite Durable Object.
 - **Economic & DoS bounds:** Missing non-negative/ceiling invariants on amounts, counts, or rates; unbounded lists/maps/sets in state enabling memory or storage exhaustion.
-- **Secrets & opaque functions:** Over-broad `declassify…` outputs; `opaque.f` runtime implementations in `src/` whose assumed spec laws are unproved (`//@`) or callable before wiring.
+- **Secrets & opaque functions:** Over-broad `declassify…` outputs; a `*.egress.*` module whose sink is not the one its `declassifyTo<Sink>` names; `opaque.f` runtime implementations in `src/` whose assumed spec laws are unproved (`//@`) or callable before wiring.
 
 ### 2. VibeLang shell and Effect boundaries (`src/`, package scripts)
 

@@ -22,7 +22,7 @@ the shims run the real binary. `vibestack-remote <command>` is the same as
 | A command prints `[remote]` lines or exits 75 | [Failures](#failures) |
 | Out of memory, or limits to tune | `stats`, then `stats --write` |
 | After `vibestack clean --apply` | `gc`; show the user what it lists as unrecorded, and run `gc --yes` only when they ask |
-| What is running, or what it costs | `status` (never starts a sandbox), or `runs` / `attach [run] [--tail N]` / `cancel [run]` (`vsr runs`, `vsr attach`, `vsr cancel` in an enabled repo) |
+| What is running, or what it costs | `status` (never starts a sandbox), or `runs` / `attach [run] [--tail N]` / `cancel [run]` (`vsr status`, `vsr runs`, `vsr attach`, `vsr cancel` in an enabled repo) |
 | Leaving remote | `disable` |
 
 `setup`, `add`, `enable` and `disable` change this machine or open a browser
@@ -93,7 +93,7 @@ it runs:
 | `outputs` | `gen/**`, `**/gen/**` | ignored files that only come back |
 | `lazyOutputs` | `gen/traces/**`, `**/gen/traces/**` | ignored or generated files a run writes that stay on the box until `vsr pull` asks for them |
 | `env` | none | a variable name copied from the invoking shell, or `NAME=value`, which wins over the shell |
-| `setup` | `pnpm install --frozen-lockfile --prefer-offline` | runs step by step when `setupInputs`, Node or store change or `node_modules` is missing |
+| `setup` | `pnpm install --frozen-lockfile --prefer-offline` | runs step by step when `setupInputs`, Node or store change or `node_modules` is missing; a plain install step followed by another step runs only when what it installs changes (lockfiles, manifests, `.npmrc`, pnpmfile, patches) |
 | `setupInputs` | the lockfile, `pnpm-workspace.yaml`, `package.json`, `.npmrc`, `patches/**` | |
 | `provision` | Dafny, Playwright's Chromium and Quint's evaluator, as the project uses them | installs box tools; runs when commands, lockfiles among `setupInputs`, `provisionInputs` or tool homes change |
 | `provisionInputs` | `**/vibestack/doctor.ts` | files beside lockfiles that decide what `provision` installs |
@@ -161,7 +161,7 @@ it runs:
   running, on a mix of both, and its files do not come back; the same command
   run again replaces it. A client that cannot reach the box detaches after 30
   minutes awake, never counting a sleep of this machine. `runs`, `attach`,
-  `cancel` and `pull` (or `vsr runs` / `attach` / `cancel` / `pull`) inspect
+  `cancel` and `pull` (or `vsr runs` / `attach` / `cancel` / `pull`; `vsr status`, `vsr --help`) inspect
   or control jobs.
 - **On the box** `VIBESTACK_REMOTE_SIDE=1` turns the shims off, the Turbo
   remote cache is shared, and the box's Chrome is passed as `CHROME` for
@@ -212,9 +212,11 @@ plus 30%, never more than 90% of the largest box, from the runs recorded in
 | `ssh boxes are always on`, `ssh boxes are not created by vibestack` | `stop` and `destroy` are boat's; manage SSH boxes with their host |
 | `vibestack.json: remote …` | fix the block, then `doctor` |
 
-`VIBESTACK_REMOTE=off` runs one command here. Never use it for builds, tests
-or proofs; it is for making the local install that `worktrees`, `clean` and
-`remote` need (`VIBESTACK_REMOTE=off pnpm install`).
+`VIBESTACK_REMOTE=off` runs one command here, and what it starts: the shim puts
+`/vibestack-remote-off` on PATH, which task runners such as turbo pass on when they drop
+the variable (a `VIBESTACK_REMOTE` that is set wins over it: `VIBESTACK_REMOTE=on`). Never use it for builds, tests or proofs, nor write it into a prompt or
+brief for other agents; it is for making the local install that `worktrees`, `clean`
+and `remote` need (`VIBESTACK_REMOTE=off pnpm install`).
 
 ## Clean up and cost
 

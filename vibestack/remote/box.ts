@@ -1302,6 +1302,7 @@ async function serve(session: Session) {
   const killedBefore = sliceOomKills();
   const unprepared = await prepare({
     run, worktree: wt, stateDir, depot, boot: bootId(), say, stopped: () => session.cancelled,
+    restored: run.stayOn ? () => restored({ cli: run.stayOn!.argv[0]!, say, stop: session.whenCancelled }) : undefined,
     shell: (command) => runShell(session, command, wt, setupEnv, setupLimit),
     phase: (phase, detail) => send({ t: "phase", phase, detail }),
   });
@@ -1311,7 +1312,7 @@ async function serve(session: Session) {
     const outOfMemory = sliceOomKills() > killedBefore;
     say(outOfMemory
       ? `[remote] ${unprepared.phase} ran out of memory at its ${gb(setupLimit)} GB limit (exit ${unprepared.code}); raise remote.memoryGb, or the memoryGb of the project's largest command, in vibestack.json\n`
-      : `[remote] ${unprepared.phase} failed with exit ${unprepared.code}\n`);
+      : `[remote] ${unprepared.phase} failed with exit ${unprepared.code}: \`${unprepared.command}\` (remote.${unprepared.phase}); its output is above\n`);
     send({ t: "exit", record: record("failed", unprepared.code) });
     return;
   }

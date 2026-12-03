@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { depotPaths, type Depot } from "./depot.ts";
 import { withLock } from "./lock.ts";
+import { pnpmSubcommand } from "./project.ts";
 import { expandInclude } from "./tree.ts";
 import type { RunRequest } from "./wire.ts";
 
@@ -27,10 +28,15 @@ const RETRY_MS = 20_000;
 /** Lockfile digests a provision record remembers, so worktrees on different lockfiles do not reprovision each other. */
 const PROVISION_LOCKS = 32;
 const LOCKFILE = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?)$/;
+/** Besides the lockfiles, what decides what an install installs: manifests, workspace and registry settings, hooks and patches. */
+const INSTALL_INPUT = /(?:^|\/)(?:package\.json5?|package\.yaml|pnpm-workspace\.yaml|\.npmrc|\.pnpmfile\.c?m?js|\.yarnrc(?:\.yml)?)$|(?:^|\/)patches\//;
 const BOOTSTRAP = path.join(import.meta.dirname, "bootstrap.sh");
 const RESTORE_WAIT_MS = 10 * 60_000;
 const RESTORE_POLL_MS = 3_000;
 const RESTORE_SAY_MS = 60_000;
+/** Questions to boat in a row that may go unanswered (several runs asking at once) before the restore wait gives up asking. */
+const RESTORE_UNANSWERED = 3;
+const RESTORE_ASK_AGAIN_MS = 1_000;
 
 const digest = (...parts: readonly string[]) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -114,8 +120,11 @@ const writeJson = (file: string, value: unknown) => {
   fs.renameSync(`${file}.${process.pid}`, file);
 };
 
-const run = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv, timeout = 10 * 60_000) => new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
-  execFile(command, args, { env, timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => resolve({ ok: !error, stdout, stderr }));
+const run = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv, timeout = 10 * 60_000) => new Promise<{ ok: boolean; stdout: string; stderr: string; missing: boolean }>((resolve) => {
+  execFile(command, args, { env, timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
+    const code = (error as { code?: unknown } | null)?.code;
+    resolve({ ok: !error, stdout, stderr, missing: code === "ENOENT" || code === 126 || code === 127 });
+  });
 });
 
 /**
@@ -144,17 +153,18 @@ function uptimeSeconds(): number | null {
 }
 
 /**
- * What `<cli> info self --json` says of this box's disk: whether boat is still copying it in and how far it is; null
- * when it cannot be asked. `known`: the answer this process got from boat moments ago, if any, asked instead.
+ * What `<cli> info self --json` says of this box's disk: whether boat is still copying it in and how far it is, done
+ * when its answer says nothing of that (a box not made from a snapshot, an older boat) or it cannot ask (no such
+ * command), and null when it did not answer. `known`: the answer this process got from boat moments ago, if any, asked instead.
  */
 async function restoring(cli = "boat", known: string | null = null): Promise<{ readonly done: boolean; readonly percent: number | null } | null> {
-  const info = known !== null ? { ok: true, stdout: known } : await run(cli, ["info", "self", "--json"], { ...process.env, BOAT_NO_UPDATE: "1" }, 30_000);
-  if (!info.ok) return null;
+  const info = known !== null ? { ok: true, stdout: known, missing: false } : await run(cli, ["info", "self", "--json"], { ...process.env, BOAT_NO_UPDATE: "1" }, 30_000);
+  if (!info.ok) return info.missing ? { done: true, percent: null } : null;
   try {
     const { sandbox } = JSON.parse(info.stdout) as { sandbox?: { hydrated?: unknown; hydration?: { percent?: unknown } | null } };
-    if (typeof sandbox?.hydrated !== "boolean") return null;
+    if (typeof sandbox?.hydrated !== "boolean") return { done: true, percent: null };
     return { done: sandbox.hydrated, percent: typeof sandbox.hydration?.percent === "number" ? Math.floor(sandbox.hydration.percent) : null };
-  } catch { return null; }
+  } catch { return { done: true, percent: null }; }
 }
 
 /**
@@ -163,8 +173,8 @@ async function restoring(cli = "boat", known: string | null = null): Promise<{ r
  * install again what is on its way, and a check would see its tools replaced
  * under it. Asked through the CLI that keeps the box on, on every run: a
  * resume can keep the boot while the disk is copied in again. Says so each
- * minute it waits; gives up after `waitMs`, when `stop` resolves, or when the
- * CLI cannot say.
+ * minute it waits; gives up after `waitMs`, when `stop` resolves, when the CLI
+ * cannot say, or when it leaves `RESTORE_UNANSWERED` questions in a row unanswered.
  */
 export async function restored(
   want: { readonly cli: string; readonly say: (text: string) => void; readonly stop: Promise<unknown>; readonly known?: string | null },
@@ -174,10 +184,13 @@ export async function restored(
   void want.stop.then(() => { stopped = true; });
   const began = Date.now();
   let known = want.known ?? null;
-  for (let saidAt = -Infinity; !stopped; await Promise.race([sleep(pollMs), want.stop])) {
+  let unanswered = 0;
+  for (let saidAt = -Infinity; !stopped; await Promise.race([sleep(unanswered ? Math.min(pollMs, RESTORE_ASK_AGAIN_MS) : pollMs), want.stop])) {
     const disk = await restoring(want.cli, known);
     known = null;
-    if (!disk || disk.done) return;
+    if (!disk) { if (++unanswered >= RESTORE_UNANSWERED) return; continue; }
+    unanswered = 0;
+    if (disk.done) return;
     if (Date.now() - began >= waitMs) {
       want.say(`[remote] the box's disk is still restoring after ${Math.round(waitMs / 60_000)} minutes; starting anyway\n`);
       return;
@@ -190,27 +203,42 @@ export async function restored(
 }
 
 /**
- * Digests of names and contents, files inside submodules included: `setup` of the setup inputs, `provision` of the
- * lockfiles among them and of the provision inputs, which decide what provision installs.
+ * Digests of names and contents, files inside submodules included: `setup` of the setup inputs, `install` of the
+ * ones among them that decide what a package install installs, and `provision` of the lockfiles among them and of
+ * the provision inputs, which decide what provision installs.
  */
-function inputDigests(worktree: string, setupInputs: readonly string[], provisionInputs: readonly string[]): { readonly setup: string; readonly provision: string } {
+function inputDigests(worktree: string, setupInputs: readonly string[], provisionInputs: readonly string[]): { readonly setup: string; readonly install: string; readonly provision: string } {
   const setup = createHash("sha256");
+  const install = createHash("sha256");
   const provision = createHash("sha256");
   const add = (hash: ReturnType<typeof createHash>, file: string, body: Buffer) => hash.update(file).update("\0").update(body).update("\0");
   const among = (file: string, globs: readonly string[]) => globs.some((glob) => path.matchesGlob(file, glob));
   for (const file of expandInclude(worktree, [...setupInputs, ...provisionInputs], { submodules: true })) {
     const body = fs.readFileSync(path.join(worktree, file));
     if (among(file, setupInputs)) add(setup, file, body);
+    if ((LOCKFILE.test(file) || INSTALL_INPUT.test(file)) && among(file, setupInputs)) add(install, file, body);
     if ((LOCKFILE.test(file) && among(file, setupInputs)) || among(file, provisionInputs)) add(provision, file, body);
   }
-  return { setup: setup.digest("hex").slice(0, 24), provision: provision.digest("hex").slice(0, 24) };
+  return { setup: setup.digest("hex").slice(0, 24), install: install.digest("hex").slice(0, 24), provision: provision.digest("hex").slice(0, 24) };
+}
+
+/**
+ * A setup step that only installs packages (`pnpm --dir tools install --frozen-lockfile`). Followed by a step that
+ * does more, it runs again when what it installs changes, not on every edit of a setup input: the steps after it
+ * answer for the rest, so what an install's lifecycle scripts make from other inputs belongs in such a step.
+ */
+function installsPackages(command: string): boolean {
+  if (/[;&|<>`$()]/.test(command)) return false;
+  const [tool, ...args] = command.trim().split(/\s+/);
+  if (tool === "pnpm") return ["install", "i"].includes(pnpmSubcommand(args).name ?? "");
+  return (tool === "npm" && ["ci", "install", "i"].includes(args[0] ?? "")) || (tool === "yarn" && (args.length === 0 || args[0] === "install"));
 }
 
 const isInstall = (argv: readonly string[]) => /^(?:pnpm|npm|yarn)$/.test(argv[0] ?? "") && ["install", "i", "add", "remove", "rm", "update", "up"].includes(argv[1] ?? "");
 
 export type PreparePhase = "setup" | "provision" | "start";
 /** The command list that stopped a run before its command, and its exit code. */
-export interface PrepareFailure { readonly phase: PreparePhase; readonly code: number }
+export interface PrepareFailure { readonly phase: PreparePhase; readonly command: string; readonly code: number }
 
 export interface PrepareWant {
   readonly run: RunRequest;
@@ -225,6 +253,8 @@ export interface PrepareWant {
   readonly phase: (phase: PreparePhase, detail: string) => void;
   readonly say: (text: string) => void;
   readonly stopped: () => boolean;
+  /** Resolves once the box's disk is restored (or cannot be asked); a step that failed on a young box waits for it before trying again. */
+  readonly restored?: () => Promise<void>;
 }
 
 /**
@@ -246,7 +276,9 @@ export async function prepare(want: PrepareWant): Promise<PrepareFailure | null>
   return withLock(path.join(stateDir, "lock"), async () => {
     await withLock(paths.storeLock, () => undefined);
     const digests = inputDigests(worktree, needs.setupInputs, needs.provisionInputs);
-    const wanted: SetupRecord = { epoch: digest(needs.node, paths.store), steps: needs.setup.map((command) => ({ command, inputs: digests.setup })) };
+    const later = (i: number) => needs.setup.slice(i + 1).some((command) => !installsPackages(command));
+    const steps = needs.setup.map((command, i) => ({ command, inputs: installsPackages(command) && later(i) ? digests.install : digests.setup }));
+    const wanted: SetupRecord = { epoch: digest(needs.node, paths.store), steps };
     const installed = fs.existsSync(path.join(worktree, "node_modules")) || !fs.existsSync(path.join(worktree, "package.json"));
     const recorded = readJson(file, parseSetup);
     const plan = planSetup(recorded, wanted, installed);
@@ -255,7 +287,7 @@ export async function prepare(want: PrepareWant): Promise<PrepareFailure | null>
       for (const [i, step] of plan.run.entries()) {
         want.phase("setup", step.command);
         const code = await want.shell(step.command);
-        if (code !== 0) return { phase: "setup", code };
+        if (code !== 0) return { phase: "setup", command: step.command, code };
         writeJson(file, { epoch: wanted.epoch, steps: wanted.steps.slice(0, plan.keep + i + 1) } satisfies SetupRecord);
       }
       return null;
@@ -283,7 +315,7 @@ async function provisionIfDue(want: PrepareWant, inputs: string): Promise<Prepar
       for (const command of provision) {
         want.phase("provision", command);
         const code = await patiently(want, "provision", command);
-        if (code !== 0) return { phase: "provision", code };
+        if (code !== 0) return { phase: "provision", command, code };
       }
       const earlier = recorded?.commands === commands ? recorded.locks.filter((seen) => seen !== inputs) : [];
       writeJson(file, { commands, locks: [inputs, ...earlier].slice(0, PROVISION_LOCKS), tools: toolFingerprint(cache), at: new Date().toISOString() } satisfies ProvisionRecord);
@@ -305,7 +337,7 @@ async function startIfDue(want: PrepareWant): Promise<PrepareFailure | null> {
   for (const command of start) {
     want.phase("start", command);
     const code = await patiently(want, "start", command);
-    if (code !== 0) return { phase: "start", code };
+    if (code !== 0) return { phase: "start", command, code };
   }
   fs.writeFileSync(file, mark);
   return null;
@@ -318,8 +350,8 @@ async function patiently(want: PrepareWant, what: "provision" | "start", command
     if (code === 0 || retry === RETRIES || want.stopped()) return code;
     const uptime = uptimeSeconds();
     if (uptime === null || uptime >= YOUNG_S) return code;
-    want.say(`[remote] ${what} step failed with exit ${code} while the box started minutes ago; retrying in ${RETRY_MS / 1000}s\n`);
-    await sleep(RETRY_MS);
+    want.say(`[remote] ${what} step failed with exit ${code} while the box started minutes ago; retrying once its disk is restored and ${RETRY_MS / 1000}s have passed\n`);
+    await Promise.all([want.restored?.(), sleep(RETRY_MS)]);
     if (want.stopped()) return code;
   }
 }

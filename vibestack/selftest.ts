@@ -2593,6 +2593,63 @@ export const driver = {
       { reset() {}, dispatch: () => "accepted", observe: () => 0 }, { walks: 1, steps: 2 });
   });
 
+  test("traces compare each receipt the application files with the event the spec accepted, and the receipts a driver says each accepted step files", async () => {
+    const root = oneRule("till", "A till", "pure val initial: int = 0\npure def canAdd(n: int, k: int): bool = k > 0 and n + k <= 4\npure def add(n: int, k: int): int = n + k\npure def alwaysWithin(n: int): bool = 0 <= n and n <= 4");
+    const spec = parseSpec(root, "spec/till.md");
+    const model = await gen(root, spec);
+    const domain = await import(path.join(root, "gen/till.ts"));
+    const { fileDebt, fileReceipt, prove } = await import(path.join(root, "gen/_machine.ts"));
+    const simulated = [{ state: 0 }, { event: { type: "add", k: 1 }, state: 1 }, { event: { type: "add", k: 2 }, state: 3 }, { event: { type: "add", k: 2 }, state: 3 }];
+    const found = conformanceFound(model, spec, [simulated], []);
+    type Bug = "refused" | "stale" | "other" | "missing" | "twice" | "unlisted";
+    const filing = (bug?: Bug) => {
+      const tills = new Map<string, number>(), filed = new Map<string, unknown>();
+      let last: object | undefined;
+      const dispatch = (key: string, event: { type: "add"; k: number }) => {
+        const n = tills.get(key) ?? 0;
+        if (!domain.enabled(n, event)) {
+          filed.set(key, bug === "refused" && last ? [fileReceipt("till", "cash", last)] : []);
+          return "refused" as const;
+        }
+        tills.set(key, n + event.k);
+        const proof = prove(bug === "other" ? "hall" : "till", { n: n + event.k }, event), held = bug === "stale" && last ? last : proof;
+        last = proof;
+        const cash = bug === "other" ? fileReceipt("hall", "cash", proof) : fileReceipt("till", "cash", held);
+        filed.set(key, bug === "unlisted" ? undefined : [...bug === "missing" ? [] : [cash], ...bug === "twice" ? [cash] : [], fileDebt("till", "bell")]);
+        return "accepted" as const;
+      };
+      return {
+        reset: () => { tills.clear(); filed.clear(); last = undefined; },
+        dispatch,
+        receive: (key: string, raw: unknown) => { const event = domain.parseEvent(raw); return event ? dispatch(key, event) : (filed.set(key, []), "refused" as const); },
+        observe: (key: string) => tills.get(key) ?? 0,
+        observeReceipts: (key: string) => filed.get(key) as never,
+      };
+    };
+    const options = { keys: ["a"], walks: 4, steps: 6, receipts: { add: ["cash"] } };
+    const good = await conformanceCheck(domain, found, filing(), options);
+    assert.ok((good.receipts ?? 0) > 0 && good.probes > 0, JSON.stringify(good));
+    for (const [bug, why] of [
+      ["refused", /the application filed a receipt of cash for an event the spec refuses/],
+      ["stale", /the application filed a receipt of cash for \{"type":"add","k":\d\}, not for the event the spec accepted/],
+      ["other", /the application filed a receipt of cash for hall, not for till/],
+      ["missing", /the application filed receipts of \[\], where each add the spec accepts files \["cash"\]/],
+      ["twice", /the application filed receipts of \["cash","cash"\], where each add the spec accepts files \["cash"\]/],
+      ["unlisted", /the application's receipts are undefined, not a list/],
+    ] as const) await assert.rejects(conformanceCheck(domain, found, filing(bug), options), (error: unknown) => error instanceof ConformanceError && why.test(error.message), bug);
+    await conformanceCheck(domain, found, filing("missing"), { ...options, receipts: {} });
+    await assert.rejects(conformanceCheck(domain, found, { ...filing(), observeReceipts: undefined }, options), /conformance receipts needs a driver with observeReceipts/);
+    await assert.rejects(conformanceCheck(domain, found, filing(), { ...options, receipts: { ad: ["cash"] } as never }), /conformance receipts names "ad", which is not a transition of till/);
+    const accepted = fileReceipt("till", "cash", prove("till", { n: 1 }, { type: "add", k: 1 }));
+    assert.equal(departure(domain, found, [{ state: 0 }, { event: { type: "add", k: 1 }, state: 1, receipts: [accepted, fileDebt("till", "bell")] }]), undefined);
+    assert.match(departure(domain, found, [{ state: 0 }, { event: { type: "add", k: 5 }, state: 0, receipts: [accepted] }])?.why ?? "", /for an event the spec refuses/);
+    assert.match(departure(domain, found, [{ state: 0 }, { event: { type: "add", k: 2 }, state: 2, receipts: [accepted] }])?.why ?? "", /not for the event the spec accepted/);
+    assert.match(departure(domain, found, [{ state: 0, receipts: [] }])?.why ?? "", /a start line has no sender, emitted effects or receipts/);
+    fs.writeFileSync(path.join(root, "options.ts"), 'import type { Options } from "./gen/till.conformance.ts";\nexport const listed: Options = { receipts: { add: ["cash"] } };\n// @ts-expect-error\nexport const misspelt: Options = { receipts: { ad: ["cash"] } };\n');
+    const typed = await tool("vibelang", ["--noEmit", "--strict", "--target", "es2023", "--allowImportingTsExtensions", "options.ts"], root);
+    assert.ok(typed.ok, typed.out);
+  });
+
   test("a concrete witness uses the original guards and rules and supplies its steps to replay", async () => {
     const runJourneyGroup = async () => {
       const modelSource = `pure val initial: int = 0
@@ -4075,7 +4132,7 @@ export function signedIn<const By extends Who>(by: By): Sender<By> { return auth
     assert.deepEqual([...new Set(lines)].sort((a, b) => a - b), refused.map((_, at) => 12 + at), miscompiled.out);
   });
 
-  test("an instance that breaks a rule of its kind fails where it is declared, with the rule: a step its machine has not, a sender the step's guard refuses, a path another spec's instance has, a read that drives a step; so does one that names a step whose guard says of the sender what no table holds, and a rule no instance can be asked", async () => {
+  test("an instance that breaks a rule of its kind fails where it is declared, with the rule: a step its machine has not, a sender the step's guard refuses, a path another spec's instance has, a read that drives a step or is sent as someone, a write that drives none, a method the kind has not; so does one that names a step whose guard says of the sender what no table holds, and a rule no instance can be asked", async () => {
     const kind = read("vibestack/std/kinds/endpoint.md");
     const route = (name: string, method: string, at: string, does: string, as: string) => `pure val ${name}: Endpoint = { method: ${method}, path: "${at}", does: "${does}", as: ${as}, machine: reflected }`;
     const till = (routes: string[]) => ruleSpec(`type Who = Clerk | Guest
@@ -4096,6 +4153,7 @@ import endpoint.* from "./kinds/endpoint"
 ${route("flipRoute", "Post", at, "flip", "senderName(Owner)")}`, "A desk");
     const taking = route("takeRoute", "Post", "/take", "take", "senderName(Clerk)");
     const reading = route("readRoute", "Get", "/till", "", '""');
+    const replacing = route("replaceRoute", "Put", "/take", "take", "senderName(Clerk)");
     const generating = async (files: Record<string, string>) => {
       const root = scratch({ "package.json": PACKAGE["package.json"], ...files });
       const ran = await runCli(path.join(project, "vibestack/spec.ts"), root, "gen");
@@ -4103,21 +4161,24 @@ ${route("flipRoute", "Post", at, "flip", "senderName(Owner)")}`, "A desk");
     };
     const line = (text: string, has: string) => text.split("\n").findIndex((entry) => entry.includes(has)) + 1;
     const rule = (name: string) => `(std/kinds/endpoint.md:${line(kind, `### ${name}`)})`;
-    const [drives, admitted, distinct] = ["A POST drives a step of its machine, and a GET drives none", "An endpoint's sender is one its step's guard admits, or none where its machine names no sender", "No two endpoints of the project share a method and a path"];
-    const valid = await generating({ "spec/till.md": till([taking, reading]), "spec/desk.md": desk("/flip") });
+    const [drives, admitted, distinct] = ["A POST, PUT, PATCH or DELETE drives a step of its machine, and a GET drives none", "An endpoint's sender is one its step's guard admits, or none where it is a GET or its machine names no sender", "No two endpoints of the project share a method and a path"];
+    const valid = await generating({ "spec/till.md": till([taking, reading, replacing]), "spec/desk.md": desk("/flip") });
     assert.equal(valid.status, 0, valid.said);
     const generated = read("gen/till.ts", valid.root);
     assert.match(generated, /^export const takeRoute: TakeRoute = \{"as":"Clerk","does":"take","machine":\{"spec":"till"\},"method":"Post","path":"\/take"\};$/m);
-    assert.match(generated, /^export const instances: \{ readonly Endpoint: readonly \[TakeRoute, ReadRoute\] \} = \{ Endpoint: \[takeRoute, readRoute\] \};$/m);
-    assert.match(read("gen/till.effect.vibe", valid.root), /^export const takeRoute: adapter_runtime\.Bound<T\.TakeRoute, undefined, T\.Event> = /m);
+    assert.match(generated, /^export const instances: \{ readonly Endpoint: readonly \[TakeRoute, ReadRoute, ReplaceRoute\] \} = \{ Endpoint: \[takeRoute, readRoute, replaceRoute\] \};$/m);
+    assert.match(generated, /^export const replaceRoute: ReplaceRoute = \{"as":"Clerk","does":"take","machine":\{"spec":"till"\},"method":"Put","path":"\/take"\};$/m);
+    assert.match(read("gen/till.effect.vibe", valid.root), /^export const takeRoute: adapter_runtime\.Bound<T\.TakeRoute, undefined, T\.Event, "till"> = /m);
     assert.deepEqual(fs.readdirSync(path.join(valid.root, "gen")).filter((f) => /reflect|kinds|machine/.test(f)).sort(), ["_machine.ts", "desk.reflect.qnt", "kinds__endpoint.qnt", "machine.qnt", "till.reflect.qnt"]);
     const broken: [string[], string, string[]][] = [
       [[route("takeRoute", "Post", "/take", "tak", "senderName(Clerk)")], "takeRoute", [`: takeRoute breaks wfDrives, "${drives}" ${rule(drives)}: "tak"`, `: takeRoute breaks wfSenderAdmitted, "${admitted}" ${rule(admitted)}: ("tak", "Clerk")`]],
       [[route("takeRoute", "Post", "/take", "take", "senderName(Guest)")], "takeRoute", [`: takeRoute breaks wfSenderAdmitted, "${admitted}" ${rule(admitted)}: ("take", "Guest")`]],
       [[route("takeRoute", "Post", "/flip", "take", "senderName(Clerk)")], "flipRoute", [`: flipRoute breaks wfAllDistinct beside the project's other Endpoints, "${distinct}" ${rule(distinct)}: "/flip"`]],
-      [[route("takeRoute", "Get", "/take", "take", "senderName(Clerk)")], "takeRoute", [`: takeRoute breaks wfDrives, "${drives}" ${rule(drives)}: "take"`]],
+      [[route("takeRoute", "Get", "/take", "take", "senderName(Clerk)")], "takeRoute", [`: takeRoute breaks wfDrives, "${drives}" ${rule(drives)}: "take"`, `: takeRoute breaks wfSenderAdmitted, "${admitted}" ${rule(admitted)}: ("take", "Clerk")`]],
+      [[taking, route("readRoute", "Get", "/till", "", "senderName(Clerk)")], "readRoute", [`: readRoute breaks wfSenderAdmitted, "${admitted}" ${rule(admitted)}: ("", "Clerk")`]],
       [[taking, route("peekRoute", "Post", "/peek", "peek", "senderName(Clerk)")], "peekRoute", [": peekRoute names the step peek, whose guard canPeek says something of `by` together with the state or another parameter, so who it admits cannot be listed and no rule can be checked against it: write what depends on `by` alone as a conjunct of its own"]],
-      [[route("takeRoute", "Put", "/take", "take", "senderName(Clerk)")], "takeRoute", ["  [QNT404] Name 'Put' not found"]],
+      [[route("dropRoute", "Delete", "/take", "", '""')], "dropRoute", [`: dropRoute breaks wfDrives, "${drives}" ${rule(drives)}: ""`, `: dropRoute breaks wfSenderAdmitted, "${admitted}" ${rule(admitted)}: ("", "")`]],
+      [[route("takeRoute", "Head", "/take", "take", "senderName(Clerk)")], "takeRoute", ["  [QNT404] Name 'Head' not found"]],
     ];
     // `gen` stops at the first spec that is not valid: of two specs whose routes share a path, that is the desk's.
     for (const [routes, named, said] of broken) {
@@ -4161,13 +4222,92 @@ ${route("flipRoute", "Post", at, "flip", "senderName(Owner)")}`, "A desk");
     assert.deepEqual([shadowing.status, shadowing.said], [1, "spec/machine.md: the module name machine is the tools' std/machine.md, which every kind imports; name this spec otherwise"]);
   });
 
+  test("a kind's lowering in another package files the receipts and debts of the instance's own package through its Bound, and is refused a plain object, the proof of another machine of its package or of another package, or another package's receipt", async () => {
+    const refused = [
+      `lower(takeRoute, () => [{ spec: "till", effect: "cash", step: "take", event: { type: "take" } }])`,
+      `lower(takeRoute, (bound) => [bound.receipt("cash", flip)])`,
+      `lower(takeRoute, (bound) => [bound.receipt("cash", pull)])`,
+      `lower(takeRoute, () => [owed])`,
+    ];
+    const use = (marked: boolean) => [
+      citing("spec/till/index.md", "A till").trimEnd(),
+      `import { takeRoute } from "../gen/till.effect.vibe"`,
+      `import { flipped, lower, owed } from "../../desk/src/lower.vibe"`,
+      `import { pulled } from "./filed.vibe"`,
+      `export effect function refused() {`,
+      `  const flip = try flipped()`,
+      `  const pull = try pulled()`,
+      ...refused.flatMap((line) => [...marked ? ["  // @ts-expect-error"] : [], `  ${line}`]),
+      `}`,
+      ``,
+    ].join("\n");
+    const packages = (marked: boolean) => {
+      const root = scratch({
+        "package.json": PACKAGE["package.json"],
+        "tsconfig.json": JSON.stringify({ ...JSON.parse(PACKAGE["tsconfig.json"]), include: ["packages/*/src", "packages/*/gen/*.ts", "packages/*/gen/*.vibe"] }),
+        "spec/till/index.md": ruleSpec(`type Who = Clerk | Guest
+type Till = { taken: int }
+pure val initial: Till = { taken: 0 }
+pure def canTake(t: Till, amount: int, by: Who): bool = by == Clerk and amount > 0
+pure def take(t: Till, amount: int, by: Who): Till = { taken: t.taken + amount }
+import endpoint.* from "../kinds/endpoint"
+pure val takeRoute: Endpoint = { method: Post, path: "/take", does: "take", as: senderName(Clerk), machine: reflected }`, "A till"),
+        "spec/till/drawer.md": ruleSpec("type Drawer = { open: bool }\npure val initial: Drawer = { open: false }\npure def pull(d: Drawer): Drawer = { open: true }", "A drawer"),
+        "spec/desk/index.md": ruleSpec("type Desk = { open: bool }\npure val initial: Desk = { open: false }\npure def flip(d: Desk): Desk = { open: not(d.open) }", "A desk"),
+        "packages/till/package.json": JSON.stringify({ type: "module" }),
+        "packages/till/src/till.auth.vibe": `${citing("spec/till/index.md", "A till")}import { type Sender, authenticated } from "../gen/_machine.ts"
+import type { Who } from "../gen/till.effect.vibe"
+export function signedIn<const By extends Who>(by: By): Sender<By> { return authenticated(by) }
+`,
+        "packages/till/src/use.vibe": use(marked),
+        "packages/till/src/filed.vibe": `${citing("spec/till/index.md", "A till")}import { Machine, machine, takeRoute } from "../gen/till.effect.vibe"
+import { Machine as Drawer, machine as drawer } from "../gen/till__drawer.effect.vibe"
+import { lower } from "../../desk/src/lower.vibe"
+import { signedIn } from "./till.auth.vibe"
+export effect function pulled() {
+  provide drawer() { return try (try Drawer).send({ type: "pull" }) }
+}
+export effect function filed() {
+  provide machine() {
+    const taken = try (try Machine).send({ type: "take", amount: 1 }, signedIn("Clerk"))
+    return lower(takeRoute, (bound) => [bound.receipt("cash", taken), bound.debt("bell")])
+  }
+}
+`,
+        "packages/desk/package.json": JSON.stringify({ type: "module" }),
+        "packages/desk/src/lower.vibe": `${citing("spec/desk/index.md", "A desk")}import { fileDebt } from "../gen/_machine.ts"
+import { Machine, machine } from "../gen/desk.effect.vibe"
+type Filed<B> = B extends { receipt(...args: never[]): infer R; debt(...args: never[]): infer D } ? R | D : never
+export function lower<B extends { readonly instance: { readonly does: string } }>(bound: B, handle: (bound: B) => readonly Filed<B>[]): readonly Filed<B>[] { return handle(bound) }
+export const owed = fileDebt("desk", "bell")
+export effect function flipped() {
+  provide machine() { return try (try Machine).send({ type: "flip" }) }
+}
+`,
+      });
+      fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+      return root;
+    };
+    const [fits, unfit] = [packages(true), packages(false)];
+    for (const root of [fits, unfit]) {
+      const ran = await runCli(path.join(project, "vibestack/spec.ts"), root, "gen");
+      assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+    }
+    const [compiled, miscompiled] = await Promise.all([fits, unfit].map((root) => tool("vibelang", ["--noEmit", "-p", "."], root)));
+    assert.ok(compiled.ok, compiled.out);
+    const ran = await exec(process.execPath, ["--import", "vibelang/register", "--input-type=module", "-e", 'import { Effect } from "effect"; import { filed } from "./packages/till/src/filed.vibe"; process.stdout.write(JSON.stringify(await Effect.runPromise(filed())))'], fits);
+    assert.deepEqual(JSON.parse(ran.stdout), [{ spec: "till", effect: "cash", step: "take", event: { type: "take", amount: 1 } }, { spec: "till", effect: "bell", step: null, event: null }], ran.stderr);
+    const lines = [...stripVTControlCharacters(miscompiled.out).matchAll(/packages\/till\/src\/use\.vibe(?:\((\d+),\d+\):|:(\d+):\d+ -) error TS/g)].map((found) => Number(found[1] ?? found[2]));
+    assert.deepEqual([...new Set(lines)].sort((a, b) => a - b), refused.map((_, at) => 8 + at), miscompiled.out);
+  });
+
   test("a change to any rule of a kind reopens the review of every instance of it", () => {
     // A project's own kind of a name wins over the one the tools ship, as a project's own spec does.
     const root = copyOfProject("spec/kinds/endpoint.md", () => read("vibestack/std/kinds/endpoint.md").replace('if (e.does == "") Set() else Set(e.does)', "Set()"));
     const reopened = pendingItems(root);
-    assert.ok(reopened.includes("An endpoint / A POST drives a step of its machine, and a GET drives none: new"), reopened.join("\n"));
+    assert.ok(reopened.includes("An endpoint / A POST, PUT, PATCH or DELETE drives a step of its machine, and a GET drives none: new"), reopened.join("\n"));
     for (const instance of ["An order can be read by anyone who has its address", "Holding an order and releasing it each have a route of their own, sent as staff"])
-      assert.ok(reopened.some((item) => item.startsWith(`Story: Reach the shop over HTTP / ${instance}: model changed through `) && item.includes("(spec/kinds/endpoint.md: An endpoint / A POST drives a step of its machine, and a GET drives none)")), reopened.join("\n"));
+      assert.ok(reopened.some((item) => item.startsWith(`Story: Reach the shop over HTTP / ${instance}: model changed through `) && item.includes("(spec/kinds/endpoint.md: An endpoint / A POST, PUT, PATCH or DELETE drives a step of its machine, and a GET drives none)")), reopened.join("\n"));
   });
 
   test("a machine that binds a name of its Effect adapter is refused, and a library, which has no such names, may bind it", async () => {
@@ -7614,7 +7754,7 @@ await win.close();
   });
 
   test("the lint keeps proofs to generated code and senders to the sign-in module, refuses a cast to either, refuses a sender parsed from what a request carried, and keeps each package to its own copy of the runtime", async () => {
-    const [{ ESLint }, { default: js }, { default: tseslint }, { default: vibelang }, { vibestackConfig }] = await Promise.all([
+    const [{ ESLint }, { default: js }, { default: tseslint }, { default: vibelang }, { vibestackConfig, machineRules }] = await Promise.all([
       import("eslint"),
       import("@eslint/js"),
       import("typescript-eslint"),
@@ -7696,6 +7836,41 @@ await win.close();
       "export const own = {} as ValidRange;",
     ]), ["3 machine/casts", "3 machine/casts", "4 machine/casts", "7 machine/casts", "9 machine/casts"]);
     assert.deepEqual(await hits("apps/app/src/checked.vibe", ['import type { ValidGeometry } from "../gen/terminal.effect.vibe"', "export const made = { cols: 80, rows: 24 } as ValidGeometry"]), ["2 machine/casts"]);
+    // What a declassifyTo… function releases is named only in an egress module, and goes there straight into its sink.
+    const released = [
+      'import { declassifyToAuthorization, declassifyToSigning, declassifyCardSaved } from "../gen/index.ts"',
+      'import * as Model from "../gen/index.ts"',
+      "export const authorize = (key, request) => HttpClientRequest.bearerToken(request, declassifyToAuthorization(key))",
+      'export const headed = (key) => fetch("/v1", { headers: { authorization: `Bearer ${declassifyToAuthorization(key)}` } })',
+      "export const signed = (key, body) => { const secret = Model.declassifyToSigning(key); return hmac(secret, body) }",
+      "export const handed = (key, request) => send(signing(request, key, declassifyToSigning))",
+      "export const logged = (key) => console.log(declassifyToAuthorization(key))",
+      'export const posted = (key) => fetch("/v1", { body: JSON.stringify({ key: declassifyToAuthorization(key) }) })',
+      "export const failed = (key) => { throw new Error(`bad key ${declassifyToAuthorization(key)}`) }",
+      "export const returned = (key) => `Bearer ${declassifyToAuthorization(key)}`",
+      "export const kept = (key) => { const token = declassifyToAuthorization(key); console.info(hash(token)); return token }",
+      "export const { declassifyToSigning: aliased } = Model",
+      "export const spoken = (key) => String(declassifyToAuthorization(key).slice(0, 4))",
+      "export const shown = (card) => console.log(declassifyCardSaved(card))",
+      "export const listed = (keys) => keys.map(declassifyToSigning)",
+      'export const named = Model["declassifyToSigning"]',
+      'import { declassifyToSigning as renamed } from "../gen/index.ts"',
+      "export const piped = (key) => pipe(declassifyToAuthorization(key), Effect.fail)",
+      "export const chained = (key) => globalThis.console?.log(declassifyToAuthorization(key))",
+      "export const spelled = Model[`declassifyToSigning`]",
+      "export const yielded = (key) => Effect.gen(function* () { yield* new KeyRejected({ key: declassifyToAuthorization(key) }) })",
+      "export const succeeded = (key) => Effect.succeed(declassifyToAuthorization(key))",
+      "export const tapped = (key) => pipe(declassifyToAuthorization(key), Effect.tap(Effect.log))",
+      "const bearer = (token) => `Bearer ${token}`, said = (token) => Effect.logInfo(token), say = globalThis.console.warn, sign = (request, key, release) => hmac(release(key), request)",
+      'export const helped = (key, request) => [fetch("/v1", { headers: { authorization: bearer(declassifyToAuthorization(key)) } }), send(sign(request, key, declassifyToSigning)), Effect.succeed(HttpClientRequest.bearerToken(request, declassifyToAuthorization(key)))]',
+      "export const told = (key) => [said(declassifyToAuthorization(key)), say(declassifyToAuthorization(key)), console.log(bearer(declassifyToAuthorization(key))), bearer(declassifyToAuthorization(key))]",
+    ];
+    const egress = (lines: number[]) => lines.map((line) => `${line} machine/egress`).sort();
+    assert.deepEqual(await hits("apps/app/src/openai.egress.vibe", released), egress([7, 8, 9, 10, 11, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 26, 26]));
+    assert.deepEqual(await hits("apps/app/src/openai.egress.ts", released), egress([7, 8, 9, 10, 11, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 26, 26]));
+    assert.deepEqual(await hits("apps/app/src/openai.vibe", released), egress([1, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 25, 25, 26, 26, 26, 26]));
+    const generated = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: machineRules(["**/*.js"], root) as never });
+    assert.deepEqual((await generated.lintText("export const declassifyToSigning = (key) => key;\nexport const signed = declassifyToSigning(\"k\");", { filePath: path.join(root, "apps/app/gen/index.js") }))[0]!.messages, []);
     // Where the file has the program's types, a value that holds a secret is neither asserted nor spoken.
     const typed = scratch({
       "package.json": JSON.stringify({ name: "secret-probe", type: "module" }),

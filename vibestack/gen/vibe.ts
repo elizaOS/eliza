@@ -395,7 +395,7 @@ function snapshotHelperLines(name: string): string[] {
 function buildTemplate(name: string, source: string, text: string): CachedTemplate {
   const { types: declared, foreign, foreignTypes, consts: constants, funs } = parseGeneratedTs(text);
   const types = declared.map((d) => d.name);
-  // An instance of a kind is exported bound to the Schema of its input and the events of its machine (`Bound`), not bare.
+  // An instance of a kind is exported bound to the Schema of its input, the events of its machine and its package's filers (`Bound`), not bare.
   const isInstance = (c: ParsedConst) => declared.find((d) => d.name === c.type)?.shape.kind === "instance";
   const instances = constants.filter(isInstance);
   const consts = constants.filter((c) => !isInstance(c));
@@ -435,8 +435,8 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
   ] : [];
   const inputOf = (c: ParsedConst) => (declared.some((d) => d.name === `${c.type}Input` && d.shape.kind !== "instance") ? `adapter_schema_${c.type}Input` : undefined);
   const bound = instances.flatMap((c) => [
-    `/** ${c.doc ? `${c.doc} ` : ""}The instance, the Schema of its input and, as a type, the events of its machine, for its kind's lowering. */`,
-    `export const ${c.name}: ${RUNTIME}.Bound<T.${c.type}, ${inputOf(c) ? `typeof ${inputOf(c)}` : "undefined"}, ${step ? "T.Event" : "never"}> = { instance: ${held(c)}, input: ${inputOf(c) ?? "undefined"} }`,
+    `/** ${c.doc ? `${c.doc} ` : ""}The instance, the Schema of its input, as a type the events of its machine, and this package's filers of its receipts, for its kind's lowering. */`,
+    `export const ${c.name}: ${RUNTIME}.Bound<T.${c.type}, ${inputOf(c) ? `typeof ${inputOf(c)}` : "undefined"}, ${step ? "T.Event" : "never"}, ${JSON.stringify(name)}> = { instance: ${held(c)}, input: ${inputOf(c) ?? "undefined"}, receipt: (effect, proof) => ${RUNTIME}.fileReceipt(${JSON.stringify(name)}, effect, proof), debt: (effect) => ${RUNTIME}.fileDebt(${JSON.stringify(name)}, effect) }`,
   ]);
   // `T` is how the adapter names the module's types beside the definitions it brings in under their own names.
   const reserved = (step ? [...OWN, SCHEMAS] : types.length ? [SCHEMAS] : []).find((n) => names.includes(n) || types.includes(n)) ?? (types.length && names.includes("T") ? "T" : undefined);
@@ -446,7 +446,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `// gen/${name}.ts for Effect code: its definitions as functions that throw nothing${types.length ? ", a Schema for each of its types" : ""}${step ? ", and its state machine as typed failures and a service" : ""}.`,
     `export type * from "./${name}.ts"`,
     ...(types.length ? [`import type * as T from "./${name}.ts"`] : []),
-    ...(step || instances.length ? [`import type * as ${RUNTIME} from "./_machine.ts"`] : []),
+    ...(step || instances.length ? [`import ${instances.length ? "" : "type "}* as ${RUNTIME} from "./_machine.ts"`] : []),
     ``,
     ...body,
     ...schemaLines(name, declared, foreignTypes),

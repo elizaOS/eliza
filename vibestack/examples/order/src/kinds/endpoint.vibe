@@ -3,7 +3,7 @@ import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
 
 /** An instance of the Endpoint kind, as gen writes one into gen/<name>.ts. */
 export interface Endpoint {
-  readonly method: "Get" | "Post"
+  readonly method: "Get" | "Post" | "Put" | "Patch" | "Delete"
   readonly path: string
   readonly does: string
   readonly as: string

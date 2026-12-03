@@ -101,6 +101,15 @@ describe("command names", () => {
     expect(scriptOf("pnpm", ["dlx", "cowsay", "hi"])).toBe("cowsay");
     expect(scriptOf("vsr", ["/usr/local/bin/dafny", "verify"])).toBe("dafny");
     expect(scriptOf("vsr", ["node", "vibestack/spec.ts", "check"])).toBe("node");
+    expect([
+      scriptOf("pnpm", ["exec", "env", "-u", "TURBO_CACHE_DIR", "pnpm", "verify"]),
+      scriptOf("pnpm", ["exec", "env", "NODE_OPTIONS=--max-old-space-size=4608", "eslint", "."]),
+      scriptOf("vsr", ["pnpm", "--filter", "web", "test"]),
+      scriptOf("vsr", ["env", "-i", "CI=1", "/usr/bin/env", "VITEST_MAX_WORKERS=2", "pnpm", "run", "check"]),
+      scriptOf("vsr", ["env", "CI=1"]),
+      scriptOf("pnpm", ["exec", "env", "-S", "CI=1 pnpm --dir x verify"]),
+      scriptOf("vsr", ["env", "-P", "/usr/local/bin", "-u", "X", "--", "pnpm", "lint"]),
+    ]).toEqual(["verify", "eslint", "test", "check", null, "verify", "lint"]);
     const needs = (script: string | null): Requirements => requirementsFor([{ commands: { dafny: { memoryGb: 16 } } }], script);
     expect(needs(scriptOf("vsr", ["dafny", "verify"]))).toMatchObject({ memoryBytes: 16 * GB });
     expect(route("pnpm", ["exec", "vitest"], needs)).toEqual({ where: "remote", argv: ["pnpm", "exec", "vitest"], script: "vitest" });

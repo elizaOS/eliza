@@ -1334,6 +1334,14 @@ const isGenerated = (source: unknown): boolean => typeof source === "string" && 
 const SPOKEN = /^(?:console|Console)\.\w+$|^Effect\.log\w*$|^String$/
 /** What makes text of a list or a record by its elements: a secret among them goes out with it. */
 const TEXT_OF = new Set(["join", "toString", "toLocaleString"])
+/** A declassify function that hands what a secret holds to one sink, which its name says: `declassifyToAuthorization`. */
+const RELEASE = /^declassifyTo[A-Z0-9_]/
+/** The modules that may call one, as `*.auth.*` alone makes a sender. */
+const EGRESS = /\.egress\.(?:[cm]?[jt]sx?|vibex?)$/
+/** Where released text never goes: a log or a string, a JSON body, an error. */
+const UNSAID = /^(?:console|Console)\.\w+$|^Effect\.(?:log|fail|die|annotate)\w*$|^(?:String|JSON\.stringify)$|(?:^|\.)\w*Error$/
+/** What passes a value on whole or as part of a larger one, rather than handing it to a function. */
+const CARRIES = new Set(["TemplateLiteral", "BinaryExpression", "LogicalExpression", "ConditionalExpression", "ArrayExpression", "ObjectExpression", "Property", "SpreadElement", "MemberExpression", "ChainExpression", "SequenceExpression", "AwaitExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression"])
 const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
 const REQUEST_NAMES = /^(?:req|request|body|payload|params|query|headers|form|input)$/i
 const REQUEST_READS = new Set(["json", "formData", "text"])
@@ -1347,8 +1355,9 @@ const packageOf = (file: string): string => {
  * What only the types cannot hold the machine runtime to, which each package imports from its own gen/_machine.ts
  * (units.ts). A proof is made by generated code alone, and a sender by a module named `*.auth.*` alone; neither a
  * proof, a receipt nor a sender is asserted with `as`; `parseSender`, which reads the sender a stored log recorded,
- * is never given what a request carried; and a package imports no other package's copy, whose proofs and senders
- * its own would not accept.
+ * is never given what a request carried; what a `declassifyTo<Sink>` function releases is named in a module named
+ * `*.egress.*` alone, and goes there into its sink alone; and a package imports no other package's copy, whose proofs
+ * and senders its own would not accept.
  */
 function createMachinePlugin(root?: string) {
   const canonicalRoot = root ? canonicalPath(root) : undefined
@@ -1503,6 +1512,90 @@ function createMachinePlugin(root?: string) {
       }
     },
   }
+  const egressRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const file = relativePosixPath(canonicalRoot ?? canonicalPath(context.cwd), context.cwd, context.filename) ?? toPosix(context.filename).split("/").pop()!
+      if (/(?:^|\/)gen\//.test(file)) return {}
+      const reported = new Set<number>()
+      const report = (node: any, message: string) => {
+        if (!reported.has(node.range[0])) context.report({ node, message })
+        reported.add(node.range[0])
+      }
+      const outside = (node: any, name: string) => report(node, `${name} hands what a secret holds to its sink: only a module named *.egress.ts or *.egress.vibe, which review reads, calls it (${SECRETS_REF}).`)
+      const refuse = (node: any, name: string) => report(node, `What ${name} releases goes straight into the call that sends it to its sink: never kept, returned or exported, nor given to a log, String, JSON.stringify or an error (${SECRETS_REF}).`)
+      const definition = (name: any) => {
+        let scope = context.sourceCode.getScope(name)
+        while (scope && !scope.set.has(name.name)) scope = scope.upper
+        const def = scope?.set.get(name.name).defs[0]
+        return def?.type === "FunctionName" ? def.node : def?.node.parent?.kind === "const" && def.node.id.type === "Identifier" ? def.node.init : undefined
+      }
+      const dotted = (node: any, seen = new Set<unknown>()): string | undefined => {
+        const at = node?.type === "ChainExpression" ? node.expression : node
+        const alias = at?.type === "Identifier" ? definition(at) : undefined
+        if (at?.type === "Identifier") return /^(?:Identifier|MemberExpression|ChainExpression)$/.test(alias?.type) && !seen.has(alias) ? dotted(alias, seen.add(alias)) : at.name
+        const object = at?.type === "MemberExpression" ? dotted(at.object, seen) : undefined
+        const property = object && memberPropName(at)
+        return property && (/^(?:globalThis|window|self)$/.test(object) ? property : `${object}.${property}`)
+      }
+      const says = (node: any): boolean => UNSAID.test(dotted(node) ?? "") || (node?.type === "CallExpression" && unsaid(node))
+      const unsaid = (call: any) => (call.type === "CallExpression" || call.type === "NewExpression") && (says(call.callee) || call.arguments.some((argument: any) => says(argument) && !/Error$/.test(dotted(argument) ?? "")))
+      const helper = (call: any, at: any) => {
+        const fn = call.type === "CallExpression" && call.callee.type === "Identifier" ? definition(call.callee) : undefined
+        if (!/Function/.test(fn?.type)) return undefined
+        const param = fn.params[call.arguments.indexOf(at)]
+        const own = param?.type === "AssignmentPattern" ? param.left : param
+        return { fn, variable: context.sourceCode.getDeclaredVariables(fn).find((variable: any) => variable.identifiers.includes(own)) }
+      }
+      const inside = (call: any, at: any, name: string, seen: Set<unknown>, back: any, each: (reference: any, seen: Set<unknown>, back: any) => void) => {
+        const local = helper(call, at)
+        if (!local || seen.has(call)) return local
+        if (!local.variable) {
+          refuse(at, name)
+          return local
+        }
+        const within = new Set(seen).add(call)
+        for (const reference of local.variable.references) if (reference.isRead()) each(reference.identifier, within, { fn: local.fn, call, back })
+        return local
+      }
+      const follow = (node: any, name: string, seen: Set<unknown>, back?: any) => {
+        for (let at = node; at.parent && !/Function/.test(at.type); at = at.parent)
+          if (at.parent.type === "ThrowStatement" || (at.parent.type === "YieldExpression" && at.parent.delegate && at.type === "NewExpression") || (unsaid(at.parent) && at.parent.arguments.includes(at))) return refuse(node, name)
+        let at = node
+        while (CARRIES.has(at.parent?.type) || (["CallExpression", "NewExpression"].includes(at.parent?.type) && at.parent.callee === at)) at = at.parent
+        const into = at.parent
+        if ((into?.type === "CallExpression" || into?.type === "NewExpression") && into.arguments.includes(at) && !/^Effect\.succeed\w*$/.test(dotted(into.callee) ?? "")) return void inside(into, at, name, seen, back, (reference, within, next) => follow(reference, name, within, next))
+        const fn = into?.type === "ReturnStatement" ? context.sourceCode.getAncestors(into).findLast((node: any) => /Function/.test(node.type)) : into?.body === at && into
+        if (back && fn === back.fn) return follow(back.call, name, seen, back.back)
+        if (into?.type !== "VariableDeclarator" || into.init !== at || into.id.type !== "Identifier" || into.parent?.parent?.type === "ExportNamedDeclaration") return refuse(node, name)
+        for (const variable of context.sourceCode.getDeclaredVariables(into)) {
+          if (seen.has(variable)) continue
+          seen.add(variable)
+          for (const reference of variable.references) if (reference.isRead()) follow(reference.identifier, name, seen, back)
+        }
+      }
+      const released = (node: any, name: string, seen = new Set<unknown>(), back?: any): unknown => {
+        if (node.parent?.type === "ImportSpecifier") return node.parent.local.name === name || refuse(node.parent, name)
+        const named = node.parent?.type === "MemberExpression" && node.parent.property === node ? node.parent : node
+        const call = named.parent
+        if (call?.type === "CallExpression" && call.callee === named) return follow(call, name, seen, back)
+        if (!["CallExpression", "NewExpression"].includes(call?.type) || !call.arguments.includes(named) || unsaid(call)) return refuse(named, name)
+        if (!inside(call, named, name, seen, back, (reference, within, next) => released(reference, name, within, next))) follow(call, name, seen, back)
+      }
+      const visit = (node: any, name: unknown) => {
+        if (typeof name === "string" && RELEASE.test(name)) (EGRESS.test(file) ? released : outside)(node, name)
+      }
+      return {
+        Identifier: (node: any) => visit(node, node.name),
+        Literal(node: any) {
+          if ([node.parent?.key, node.parent?.property, node.parent?.imported, node.parent?.local].includes(node)) visit(node, node.value)
+        },
+        TemplateLiteral(node: any) {
+          if ([node.parent?.key, node.parent?.property].includes(node)) visit(node, extractStaticString(node))
+        },
+      }
+    },
+  }
   const ownRule = {
     meta: { type: "problem" as const, schema: [] },
     create(context: any) {
@@ -1514,7 +1607,7 @@ function createMachinePlugin(root?: string) {
       return { ImportDeclaration: refuse, ExportNamedDeclaration: refuse, ExportAllDeclaration: refuse, ImportExpression: refuse }
     },
   }
-  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, own: ownRule } }
+  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, egress: egressRule, own: ownRule } }
 }
 
 /** The machine rules on `files`: what `vibestackConfig` applies to every script, for a project that writes its own config. */
@@ -1522,7 +1615,7 @@ export function machineRules(files: string[], root?: string): FlatConfig {
   return {
     files,
     plugins: { machine: createMachinePlugin(root) },
-    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/own": "error" },
+    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/egress": "error", "machine/own": "error" },
   }
 }
 

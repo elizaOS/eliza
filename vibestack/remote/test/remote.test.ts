@@ -317,8 +317,12 @@ describe("project", () => {
     expect(route("pnpm", ["cli", "status"], needs)).toEqual({ where: "remote", argv: ["pnpm", "cli", "status"], script: "cli" });
   });
 
-  it("has vsr answer runs, attach and cancel about this worktree's runs itself, and run anything else on the box", () => {
+  it("has vsr answer status, help, runs, attach and cancel about this worktree's box and runs itself, and run anything else on the box", () => {
     const needs = (script: string | null): Requirements => requirementsFor([], script);
+    expect([[], ["--help"], ["-h"], ["help"], ["status"]].map((args) => route("vsr", args, needs))).toEqual([
+      { where: "runner", command: "help", args: [] }, { where: "runner", command: "help", args: [] }, { where: "runner", command: "help", args: [] },
+      { where: "runner", command: "help", args: [] }, { where: "runner", command: "status", args: [] },
+    ]);
     expect(route("vsr", ["runs"], needs)).toEqual({ where: "runner", command: "runs", args: [] });
     expect(route("vsr", ["attach", "r8k2f1", "--tail", "200"], needs)).toEqual({ where: "runner", command: "attach", args: ["r8k2f1", "--tail", "200"] });
     expect(route("vsr", ["cancel"], needs)).toEqual({ where: "runner", command: "cancel", args: [] });
@@ -735,6 +739,7 @@ describe("run links", () => {
     fs.rmSync(failing);
     await until(() => (told().length === 2 ? true : undefined), "the box to say it keeps itself on again");
     expect(told()).toEqual(["laptop", "self"]);
+    await until(() => run.find("synced"), "the worktree");
     fs.writeFileSync(path.join(worktree, "go"), "");
     await until(() => run.find("exit"), "the exit frame");
     run.send({ t: "bye" }, 2);
@@ -1049,8 +1054,9 @@ describe("run links", () => {
     const needs = (setup: string[], provision: string[], start = [says("S")]): Requirements => ({ ...request.needs, setupInputs: ["pnpm-lock.yaml", "src/**"], setup, provision, start });
     const ran: string[] = [];
     let state = request.state;
+    let env: NodeJS.ProcessEnv = {};
     const next = async (id: string, setup: string[], provision: string, expected: string[], start?: string[]) => {
-      const done = await finish(home, id, { ...request, state, needs: needs(setup, provision.includes(" ") ? [provision] : [says(provision)], start) });
+      const done = await finish(home, id, { ...request, state, needs: needs(setup, provision.includes(" ") ? [provision] : [says(provision)], start) }, env);
       ran.push(...expected);
       expect({ id, log: lines(log) }).toEqual({ id, log: ran });
       return done;
@@ -1074,7 +1080,7 @@ describe("run links", () => {
     state = advance({ "pnpm-lock.yaml": "bad\n" });
     const failed = await next("setup-10", [install, says("B")], "P2", ["A bad"]);
     expect(failed.record).toMatchObject({ outcome: "failed", exitCode: 1 });
-    expect(failed.err).toContain("[remote] setup failed with exit 1");
+    expect(failed.err).toContain(`[remote] setup failed with exit 1: \`${install}\``);
     state = advance({ "pnpm-lock.yaml": "v2\n" });
     await next("setup-11", [install, says("B")], "P2", ["A v2", "B", "S"]);
 
@@ -1086,15 +1092,32 @@ describe("run links", () => {
     expect((await next("setup-13", [install, says("B"), tools], doctor, ["T", "D"])).record).toMatchObject({ outcome: "exited", exitCode: 0 });
     expect(fs.existsSync(path.join(worktree, "tools-installed"))).toBe(true);
     const unprovisioned = await next("setup-14", [install, says("B"), tools], "exit 7", []);
-    expect([unprovisioned.record?.exitCode, unprovisioned.err]).toEqual([7, expect.stringContaining("[remote] provision failed with exit 7")]);
+    expect([unprovisioned.record?.exitCode, unprovisioned.err]).toEqual([7, expect.stringContaining("[remote] provision failed with exit 7: `exit 7`")]);
     const unstarted = await next("setup-15", [install, says("B"), tools], doctor, [], ["exit 9"]);
-    expect([unstarted.record?.exitCode, unstarted.err]).toEqual([9, expect.stringContaining("[remote] start failed with exit 9")]);
+    expect([unstarted.record?.exitCode, unstarted.err]).toEqual([9, expect.stringContaining("[remote] start failed with exit 9: `exit 9`")]);
 
     const dafny = `mkdir -p "\${XDG_CACHE_HOME:-$HOME/.cache}/vibestack/dafny/4.11" && ${says("D")}`;
     await next("setup-16", [install, says("B"), tools], dafny, ["D"]);
     fs.rmSync(path.join(home, ".cache"), { recursive: true, force: true });
     anotherBoot();
     expect((await next("setup-17", [install, says("B"), tools], dafny, ["S"])).phases).toEqual(["provision: up to date", `start: ${says("S")}`]);
+
+    // A step that only installs packages runs again when what it installs changes, not on every edit of a setup input.
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-pnpm-"));
+    dirs.push(bin);
+    write(bin, "pnpm", `#!/bin/sh\necho "I $*" >> ${log}\n`);
+    fs.chmodSync(path.join(bin, "pnpm"), 0o755);
+    env = { PATH: `${bin}:${process.env.PATH}` };
+    const pnpmInstall = "pnpm --dir . install --frozen-lockfile";
+    await next("setup-18", [pnpmInstall, says("B")], dafny, ["I --dir . install --frozen-lockfile", "B"]);
+    state = advance({ "src/a.ts": "3\n" });
+    await next("setup-19", [pnpmInstall, says("B")], dafny, ["B"]);
+    state = advance({ "pnpm-lock.yaml": "v3\n" });
+    await next("setup-20", [pnpmInstall, says("B")], dafny, ["I --dir . install --frozen-lockfile", "B", "D"]);
+    // With no step after it to answer for the other inputs, the install itself does.
+    await next("setup-21", [pnpmInstall], dafny, ["I --dir . install --frozen-lockfile"]);
+    state = advance({ "src/a.ts": "4\n" });
+    await next("setup-22", [pnpmInstall], dafny, ["I --dir . install --frozen-lockfile"]);
   }, 900_000);
 
   it("waits for boat to finish restoring a resumed box's disk before it touches the repository or the worktree, and asks on every run, as a resume can keep the boot, once with whether the box is shutting down", async () => {
@@ -1102,7 +1125,7 @@ describe("run links", () => {
     const tools = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-boat-"));
     dirs.push(tools);
     const restoring = '{"sandbox":{"hydrated":false,"hydration":{"percent":43.5,"phase":"hydrating"}}}';
-    write(tools, "boat", `#!/bin/sh\necho "$*" >> "$HOME/boat-calls"\n[ "$1" = info ] || exit 0\nif [ -f "$HOME/restored" ]; then echo '{"sandbox":{"hydrated":true,"hydration":null}}'; else echo '${restoring}'; fi\n`);
+    write(tools, "boat", `#!/bin/sh\necho "$*" >> "$HOME/boat-calls"\n[ "$1" = info ] || exit 0\nn=$(cat "$HOME/unanswered" 2>/dev/null || echo 0); if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$HOME/unanswered"; exit 1; fi\nif [ -f "$HOME/restored" ]; then echo '{"sandbox":{"hydrated":true,"hydration":null}}'; else echo '${restoring}'; fi\n`);
     fs.chmodSync(path.join(tools, "boat"), 0o755);
     const env = { PATH: `${tools}:${process.env.PATH}` };
     const stayOn = { argv: ["boat", "extend", "self"], everyMs: 60_000, idleMs: 60_000 };
@@ -1117,11 +1140,12 @@ describe("run links", () => {
     await run.closed;
     expect(text(run.frames())).toBe("ran\n");
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the owner to exit");
-    // A resume can keep the boot while boat copies the disk in again: the next run asks too, and waits again.
+    // A resume can keep the boot while boat copies the disk in again: the next run asks too, and waits again, even when boat, asked by several runs at once, leaves its first questions unanswered.
     fs.rmSync(path.join(home, "restored"));
+    fs.writeFileSync(path.join(home, "unanswered"), "2");
     const again = await startRun(home, "restore-2", { ...request, stayOn, argv: ["sh", "-c", "echo again"], job: jobKey("b") }, true, env);
     await until(() => (text(again.frames(), "err").includes("[remote] the box's disk is still restoring (43%); waiting for it") ? true : undefined), "the box to say its disk is restoring again");
-    expect(again.find("synced")).toBeUndefined();
+    expect([again.find("synced"), fs.readFileSync(path.join(home, "unanswered"), "utf8").trim()]).toEqual([undefined, "0"]);
     fs.writeFileSync(path.join(home, "restored"), "");
     await until(() => again.find("exit"), "the second exit frame");
     again.send({ t: "bye" }, 2);
@@ -2332,7 +2356,10 @@ describe("images", () => {
     const laptop = fs.mkdtempSync("/tmp/vsl-");
     const home = fs.mkdtempSync("/tmp/vsb-");
     dirs.push(laptop, home);
-    const dir = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], include: [], provision: [], node: process.versions.node } }) });
+    const made = repo({ "a.txt": "a\n", "vibestack.json": JSON.stringify({ remote: { setup: [], include: [], provision: [], node: process.versions.node } }) });
+    const dir = `${made}.My_App.JS`;
+    fs.renameSync(made, dir);
+    dirs.push(dir);
     write(dir, ".git/vibestack-remote.json", "{}");
     const config = path.join(laptop, ".config", "vibestack", "remote.json");
     write(laptop, ".config/vibestack/remote.json", JSON.stringify({ defaultProvider: "boat", providers: { boat: { kind: "boat" } }, homeFiles: [] }));
@@ -2379,6 +2406,7 @@ case "$1" in
     echo "{\\"sandbox\\":{\\"id\\":\\"$2\\",\\"state\\":\\"running\\",\\"type\\":\\"large\\",\\"ip\\":\\"127.0.0.1\\"}}" ;;
   snapshot)
     if [ "$2" = rm ]; then rm -f "$state/snaps/$3.tar" "$state/snaps/$3.depot"
+    elif ! printf '%s' "$3" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then echo '{"error":"Snapshot names are 1-63 lowercase letters, digits, or dashes, starting with a letter or digit."}'; exit 1
     else tar -cf "$state/snaps/$3.depot" -C "${depot}" . && { tar -cf "$state/snaps/$3.tar" -C "${home}" . 2>/dev/null || true; } && touch "$state/snaps/$3.pending"
     fi ;;
   snapshots)
