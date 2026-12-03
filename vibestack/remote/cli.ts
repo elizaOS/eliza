@@ -53,7 +53,8 @@ its box; files the command writes come back; ports are forwarded to localhost.
   cancel [run]              stop a run on the box (default: the newest live one); naming a finished one drops it;
                             never starts or resumes a sandbox
   pull [glob...]            bring back the files a run left on the box (remote.lazyOutputs, by default
-                            gen/traces): all of them, or the ones the globs match; resumes a stopped sandbox
+                            gen/traces): all of them, or the ones the globs match, relative to the current
+                            directory; resumes a stopped sandbox
                             (in an enabled repository also \`vsr runs\`, \`vsr attach\`, \`vsr cancel\` and \`vsr pull\`)
   template --refresh        boat: save this worktree's sandbox as the repository's image now. New sandboxes
                             start from the image; it is saved by itself after a green run when it is behind
@@ -617,12 +618,14 @@ async function cancel(args: string[], cwd: string): Promise<number> {
   }, () => "; there is nothing to cancel");
 }
 
+/** `vsr pull [glob...]`: the globs are relative to the current directory, as a shell's are. */
 async function pull(args: string[], cwd: string): Promise<number> {
   const worktree = remoteWorktree(cwd);
   const bad = args.find((glob) => glob.startsWith("/") || glob.split("/").includes(".."));
-  if (bad) throw new Error(`pull takes globs relative to the worktree, not ${bad}`);
+  if (bad) throw new Error(`pull takes globs relative to this directory, inside the worktree, not ${bad}`);
+  const here = path.relative(fs.realpathSync(worktree.path), fs.realpathSync(cwd)).split(path.sep).join("/");
   const { pullOutputs } = await import("./client.ts");
-  return pullOutputs(worktree, args);
+  return pullOutputs(worktree, here ? args.map((glob) => `${here}/${glob}`) : args);
 }
 
 // ------------------------------------------------------------- main

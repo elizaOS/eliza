@@ -221,8 +221,10 @@ function argvOf(pid: number): string[] {
 /** Whether `pid` is a process of the run `runId`: its owner, or the relay that starts it. Another process that got the pid later is not. */
 export const runs = (pid: number, runId: string) => argvOf(pid).includes(runId);
 
-/** A finished job waits this long for a client to collect it. */
+/** A finished job waits this long for a client to collect it by its id. */
 const KEEP_MS = 7 * 24 * 60 * 60_000;
+/** A finished job no client took is joined by a start of the same command on the same files for this long; later that start runs anew. */
+export const JOIN_FINISHED_MS = 60 * 60_000;
 
 /** What a job is, fixed by its start. `client` is the client that started it. */
 export interface JobInfo {
@@ -258,7 +260,7 @@ export interface JobListing {
   readonly exitCode: number | null;
 }
 
-/** Why another process asks a job's owner to stop. `moved`: a start moved its worktree to other files, which stops it when no client follows it. */
+/** Why another process signals a job's owner: to stop it, or (`moved`) to tell it a start moved its worktree to other files. */
 export type StopWhy = "cancelled" | "superseded" | "moved";
 const STOP_WHYS: readonly StopWhy[] = ["cancelled", "superseded", "moved"];
 
@@ -311,8 +313,8 @@ function onItsFiles(runId: string, state: JobState): boolean {
 }
 
 /**
- * The job a start with `job` joins: one that is live, or finished with a result no client has taken, on the
- * files the worktree holds now. Null: start a new job. Once a client took the exit, a start runs anew: every
+ * The job a start with `job` joins: one that is live, or finished within JOIN_FINISHED_MS with a result no client
+ * has taken, on the files the worktree holds now. Null: start a new job. Once a client took the exit, a start runs anew: every
  * retry is a new client, so one agent that detached and came back would otherwise be served the same result
  * again; the clients still owed it collect it by its id.
  */
@@ -320,7 +322,7 @@ export function findJob(job: JobKey): { readonly runId: string; readonly state: 
   let runId: string;
   try { runId = fs.readFileSync(byJob(job), "utf8"); } catch { return null; }
   const state = readJob(runId);
-  if (state && ((state.s === "finished" && (state.collectedAt ?? null) === null) || isLive(runId, state)) && onItsFiles(runId, state)) return { runId, state };
+  if (state && ((state.s === "finished" && (state.collectedAt ?? null) === null && Date.now() - state.at < JOIN_FINISHED_MS) || isLive(runId, state)) && onItsFiles(runId, state)) return { runId, state };
   forgetKey(job, runId);
   return null;
 }
@@ -408,15 +410,14 @@ export function replaces(next: Replacing, job: Replacing): boolean {
 }
 
 /**
- * The live jobs with no linked client that the start `next`, running as `self`, ends, and why: `superseded`
- * for the ones it replaces, `moved` for a check of its worktree whose files were moved under it, which no
- * start can join any more.
+ * The live jobs with no linked client that the start `next`, running as `self`, replaces. A job whose worktree
+ * another start moved runs on a mix of files, which no start's tree names: the same command replaces it whatever its files.
  */
-export function superseded(self: string, next: Replacing): { readonly runId: string; readonly startedAt: number; readonly why: StopWhy }[] {
+export function superseded(self: string, next: Replacing): { readonly runId: string; readonly startedAt: number }[] {
   return listJobs().flatMap(({ runId, state }) => {
     if (runId === self || state.s !== "live" || state.linked || state.info === null) return [];
-    const why = replaces(next, state.info) ? "superseded" : state.info.key === next.key && state.info.kind === "result" && fs.existsSync(movedMark(runId)) ? "moved" : null;
-    return why !== null && isLive(runId, state) ? [{ runId, startedAt: state.startedAt, why }] : [];
+    const info = fs.existsSync(movedMark(runId)) ? { ...state.info, tree: "" } : state.info;
+    return replaces(next, info) && isLive(runId, state) ? [{ runId, startedAt: state.startedAt }] : [];
   });
 }
 
@@ -472,25 +473,23 @@ export function worktreeAt(key: string): WorktreeAt | null {
 /**
  * Records that the job `runId` moved the worktree `key` to `to`; call it under the worktree's lock, with the
  * move. When these are other files than the worktree held, the jobs that ran on those lose their key, so no
- * start joins a job whose result would describe files it did not start on, and each such check is told
- * (`moved`): its owner stops it unless a client follows it. Returns the checks that had no client.
+ * start joins a job whose result would describe files it did not start on, and each live check is told
+ * (`moved`): it goes on, on a mix of both, and its files are not brought back. Only a newer start of the same
+ * command stops it (`superseded`).
  */
-export function moveWorktree(key: string, to: Omit<WorktreeAt, "runs">, runId: string): { readonly runId: string; readonly startedAt: number; readonly info: JobInfo }[] {
+export function moveWorktree(key: string, to: Omit<WorktreeAt, "runs">, runId: string) {
   const before = worktreeAt(key);
   const same = before?.tree === to.tree;
-  const unfollowed: { runId: string; startedAt: number; info: JobInfo }[] = [];
   for (const other of same ? [] : before?.runs ?? []) {
     const state = readJob(other);
     if (!state?.info) continue;
     forgetKey(state.info.job, other);
     if (other === runId) continue;
     try { fs.writeFileSync(movedMark(other), ""); } catch { continue; }
-    if (state.s !== "live" || state.info.kind !== "result" || !stopJob(other, "moved")) continue;
-    if (!state.linked) unfollowed.push({ runId: other, startedAt: state.startedAt, info: state.info });
+    if (state.s === "live" && state.info.kind === "result") stopJob(other, "moved");
   }
   const riding = same ? before.runs.filter((other) => other !== runId && fs.existsSync(jobDir(other))) : [];
   writeAtomically(atFile(key), JSON.stringify({ ...to, runs: [...riding, runId] } satisfies WorktreeAt));
-  return unfollowed;
 }
 
 // ------------------------------------------------------------- staying on

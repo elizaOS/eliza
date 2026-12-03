@@ -129,8 +129,28 @@ function failure(result: { code: number; stdout: string; stderr: string }): stri
 
 async function boat(args: readonly string[], options: { quiet?: boolean } = {}): Promise<string> {
   const result = await runBoat(args, options);
-  if (result.code !== 0) throw new Error(`boat ${args[0]}: ${result.stderr.trim() || `exit ${result.code}`}`);
+  if (result.code !== 0) throw new Error(`boat ${args[0]}: ${failure(result)}`);
   return result.stdout;
+}
+
+/** What boat or ssh says when this machine has no network, or not yet: after a wake from sleep, Wi-Fi takes a while. */
+const UNREACHABLE = /could not reach the Boat API|Could not resolve hostname|Network is unreachable|No route to host|Connection timed out|Operation timed out/i;
+/** How long a box is asked for while the network is away, and how long between tries at most. */
+const UNREACHABLE_MS = 60_000;
+const UNREACHABLE_POLL_MS = 8000;
+
+/** `work`, tried again for up to UNREACHABLE_MS while it fails for want of a network; any other failure is thrown at once. */
+export async function whileUnreachable<T>(work: () => Promise<T>, limitMs = UNREACHABLE_MS): Promise<T> {
+  const started = Date.now();
+  for (let pollMs = 1000, told = false; ; pollMs = Math.min(UNREACHABLE_POLL_MS, pollMs * 2)) {
+    try { return await work(); } catch (error) {
+      const message = (error as Error).message;
+      if (!UNREACHABLE.test(message) || Date.now() - started + pollMs > limitMs) throw error;
+      if (!told) note(`cannot reach boat (${message.split("\n")[0]}); trying again for a minute`);
+      told = true;
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
 }
 
 /** Every JSON value in `--json` output, whether one object or JSON lines. */
@@ -275,9 +295,28 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
     }
   }
 
+  /** A sandbox of this label that boat still keeps: one an earlier `boat new` made though its answer never came. */
+  async function labelled(label: string): Promise<string | null> {
+    const values = jsonValues(await boat(["list", "--all", "--json"], { quiet: true }));
+    const items = values.flatMap((value) => (Array.isArray(value) ? value : Array.isArray(findKey(value, "sandboxes")) ? findKey(value, "sandboxes") as unknown[] : [value]));
+    const found = items.find((item) => findKey(item, "name") === label && !/delet|destroy|error|fail|expired/i.test(stateOf(item)));
+    const id = findKey(found, "id");
+    return typeof id === "string" ? id : null;
+  }
+
+  /** Records a sandbox before it is woken, so a crash mid-wake leaves one the next command resumes, not an orphan. */
+  const adopt = (want: BoxWant, id: string, type: BoatType) =>
+    writeState("boat", want.worktree.key, { id, worktree: want.worktree.path, host: null, port: null, extendedAt: Date.now(), type } satisfies Sandbox);
+
   async function create(want: BoxWant): Promise<Sandbox> {
     let image = imageOf(loadMachine(), name, want.worktree.repoKey)?.name;
     const label = `vs ${path.basename(want.worktree.path)} ${want.worktree.key.slice(-10)}`;
+    const earlier = await labelled(label).catch(() => null);
+    if (earlier) {
+      note(`adopting boat sandbox ${earlier}, which an earlier command made for this worktree`);
+      adopt(want, earlier, "default");
+      return wake(want, earlier);
+    }
     // Plans refuse some sizes (xlarge needs $100/month, trials stop at default): step down until boat accepts one.
     const types = boatTypesToTry(boatTypeFor(want.memoryBytes, want.cpus, config.maxType), (await boatPlan()).available);
     for (const type of types) {
@@ -294,15 +333,17 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
         image = undefined;
         result = await make(image);
       }
-      if (result.code !== 0) {
-        if (type !== types.at(-1)) { note(`boat refused ${type}: ${failure(result)}`); continue; }
+      // A `new` that never answered may still make its sandbox: no smaller one is asked for beside it, and the next command adopts it.
+      const late = result.code === 124 ? await labelled(label).catch(() => null) : null;
+      if (result.code === 124 && !late) throw new Error(`boat new: ${failure(result)}; the next command adopts the sandbox if boat made it`);
+      if (result.code !== 0 && !late) {
+        if (type !== types.at(-1) && !UNREACHABLE.test(failure(result))) { note(`boat refused ${type}: ${failure(result)}`); continue; }
         throw new Error(`boat new: ${failure(result)}`);
       }
       const events = jsonValues(result.stdout);
-      const id = findKey(events.find((event) => findKey(event, "event") === "ready") ?? events.at(-1), "id");
+      const id = late ?? findKey(events.find((event) => findKey(event, "event") === "ready") ?? events.at(-1), "id");
       if (typeof id !== "string") throw new Error(`boat new did not report a sandbox id: ${result.stdout.slice(0, 200)}`);
-      // Recorded before waking so a crash mid-wake leaves a sandbox the next command resumes, not an orphan.
-      writeState("boat", want.worktree.key, { id, worktree: want.worktree.path, host: null, port: null, extendedAt: Date.now(), type } satisfies Sandbox);
+      adopt(want, id, type);
       if (spec.memoryGb * 1024 ** 3 < want.memoryBytes * 1.25) {
         note(`this project wants ${Math.round(want.memoryBytes / 1024 ** 3 * 10) / 10} GB; your boat plan allows ${type} (${spec.memoryGb} GB)`);
       }
@@ -317,7 +358,7 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
       const fast = readState<Sandbox>("boat", want.worktree.key);
       if (fast?.host && (await sshControl(boxOf(fast).ssh, "check")) && (await on(fast))) return boxOf(fast);
       // One creator per worktree: concurrent first commands share one sandbox.
-      return withLocalLock(`boat-${want.worktree.key}`, async () => {
+      return whileUnreachable(() => withLocalLock(`boat-${want.worktree.key}`, async () => {
         const known = readState<Sandbox>("boat", want.worktree.key);
         if (known?.host) {
           const running = await on(known);
@@ -333,14 +374,14 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
           }
         }
         return boxOf(await create(want));
-      });
+      }));
     },
     async existing(want, resume) {
       const known = readState<Sandbox>("boat", want.worktree.key);
       if (!known) return { kind: "none" };
       if (resume) {
         if (known.host && (await sshControl(boxOf(known).ssh, "check")) && (await on(known))) return { kind: "box", box: boxOf(known) };
-        return withLocalLock(`boat-${want.worktree.key}`, async () => ({ kind: "box", box: boxOf(await wake(want, known.id)) }));
+        return whileUnreachable(() => withLocalLock(`boat-${want.worktree.key}`, async () => ({ kind: "box", box: boxOf(await wake(want, known.id)) })));
       }
       const state = await info(known.id).then(stateOf, async (error: unknown) => { if (await gone(known.id)) return null; throw error; });
       if (state === null) return { kind: "none" };
@@ -348,7 +389,7 @@ export function boatProvider(name: string, config: Extract<ProviderConfig, { kin
     },
     async recover(want, failed) {
       await sshControl(failed.ssh, "exit");
-      return withLocalLock(`boat-${want.worktree.key}`, async () => boxOf(await wake(want, failed.name)));
+      return whileUnreachable(() => withLocalLock(`boat-${want.worktree.key}`, async () => boxOf(await wake(want, failed.name))));
     },
     stayOn: () => ({ argv: ["boat", "extend", "self", "--ttl", String(ttlSeconds)], everyMs: Math.min(ttlMs / 3, RENEW_MS), idleMs: ttlMs }),
     /** boat's TTL counts from the last start or extend, not from idleness: renew it while runs last. */

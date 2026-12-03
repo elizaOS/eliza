@@ -11,10 +11,10 @@ import { agentDigest, agentFiles } from "../agent.ts";
 import { addressOf, boatProvider, boatTypeFor, findKey, jsonValues } from "../boat.ts";
 import { jobKey as jobKeyOf } from "../client.ts";
 import { depotPaths, forgetOldState, gcDepot, openDepot, upkeep } from "../depot.ts";
-import { afterRun, debt, describeImage, imageName, imageOf, saveDue, saveImage, type ImageDebt, type ImageFacts } from "../image.ts";
-import { bootId, judge, keepOn, openJournal, OWED_MS, PREPARE_MS, replaces, stallCpuMs, type JobClock, type JobState, type Lifetime, type Replacing } from "../job.ts";
+import { afterRun, debt, describeImage, imageName, imageOf, recordImage, saveDue, saveImage, type ImageDebt, type ImageFacts } from "../image.ts";
+import { bootId, JOIN_FINISHED_MS, judge, keepOn, openJournal, OWED_MS, PREPARE_MS, replaces, stallCpuMs, type JobClock, type JobState, type Lifetime, type Replacing } from "../job.ts";
 import { withLock, withLockBy } from "../lock.ts";
-import { digest, EXIT_UNAVAILABLE, findWorktree, loadMachine, normalizeOrigin } from "../machine.ts";
+import { digest, EXIT_UNAVAILABLE, findWorktree, loadMachine, normalizeOrigin, readState } from "../machine.ts";
 import { emptyLedger, type Ledger, type PackRemote } from "../packs.ts";
 import { planSetup, provisionDue, toolFingerprint, type ProvisionRecord, type SetupRecord } from "../prepare.ts";
 import { BOX_NODE, parseRemoteProject, requirementsFor, route, scriptOf, type Requirements } from "../project.ts";
@@ -43,6 +43,15 @@ const write = (dir: string, file: string, body: string) => {
   fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
   fs.writeFileSync(path.join(dir, file), body);
 };
+
+/** A cache home and a directory of stand-in programs (`boat`, `ssh`) a test puts first on PATH. */
+function fakeTools() {
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-cache-"));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-bin-"));
+  dirs.push(cache, bin);
+  const script = (name: string, body: string) => { write(bin, name, `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(bin, name), 0o755); };
+  return { cache, bin, script };
+}
 const read = (dir: string, file: string) => fs.readFileSync(path.join(dir, file), "utf8");
 const git = (dir: string, ...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
 const opts = { include: ["**/.env"], maxFileBytes: 1024 };
@@ -538,6 +547,38 @@ describe("run links", () => {
     await fifth.closed;
   }, 300_000);
 
+  it("runs a check anew for the same command once a client that acknowledged its exit lost its link before its bye, and once it finished more than an hour ago with no client taking it", async () => {
+    const { home, request, worktree } = boxFor(`echo run; ${GATE}`);
+    const job = { ...request, job: jobKey("7") };
+    const attached = (run: ReturnType<typeof link>) => run.lines.find((line): line is Extract<Link, { t: "attached" }> => !("frame" in line) && line.t === "attached");
+    const gateThen = async (run: ReturnType<typeof link>) => {
+      await until(() => (text(run.frames()).includes("run\n") || run.find("exit") ? true : undefined), "the run to reach its gate");
+      fs.writeFileSync(path.join(worktree, "go"), "");
+      return until(() => run.find("exit"), "the exit frame");
+    };
+
+    const first = await startRun(home, "took-1", job);
+    await gateThen(first);
+    await until(() => (JSON.parse(read(home, ".vibestack/runs/took-1/job.json")) as JobState).s === "finished" || undefined, "the job to finish");
+    await sleep(500);
+    first.child.kill("SIGKILL");
+    await first.closed;
+    const second = await startRun(home, "took-2", job);
+    await gateThen(second);
+    expect(attached(second)).toBeUndefined();
+
+    second.send({ t: "detach" }, 2);
+    await second.closed;
+    await until(() => (owned(home, "took-2") ? undefined : true), "the owner to leave");
+    const left = JSON.parse(read(home, ".vibestack/runs/took-2/job.json")) as Extract<JobState, { s: "finished" }>;
+    write(home, ".vibestack/runs/took-2/job.json", JSON.stringify({ ...left, at: Date.now() - JOIN_FINISHED_MS - 1000 }));
+    const third = await startRun(home, "took-3", job);
+    await gateThen(third);
+    expect(attached(third)).toBeUndefined();
+    third.send({ t: "bye" }, 2);
+    await third.closed;
+  }, 300_000);
+
   it("stops a dev server whose client went silent for its orphan window, and forgets it", async () => {
     const { home, request, worktree } = boxFor("echo started; sleep 20; touch late");
     const lifetime: Lifetime = { kind: "service", orphanMs: 2000 };
@@ -555,7 +596,7 @@ describe("run links", () => {
     expect(again.lines).toEqual([{ t: "gone", why: "stopped", detail: "no client for 0 h; stopping it (remote.detachHours in vibestack.json)" }]);
   }, 300_000);
 
-  it("replaces an abandoned check by the same command in the same directory on other files and says so, leaves it for another command or directory on its own files, stops it for any command on other files, and runs a replaced, cancelled or stopped check anew when it is asked for again", async () => {
+  it("replaces an abandoned check by the same command in the same directory on other files and says so, leaves it for another command or directory on its own files and for another command on other files, which it is told of, and runs a replaced, cancelled or moved check anew when it is asked for again", async () => {
     const { dir, home, bare, request } = boxFor("true", [], { "sub/a.txt": "sub\n" });
     const pushed = (branch: string) => {
       execFileSync("git", ["push", "-q", bare, `HEAD:refs/heads/${branch}`], { cwd: dir });
@@ -604,20 +645,21 @@ describe("run links", () => {
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the cancelled check to be forgotten");
     expect(await quick("old-3", { job: jobKey("2") })).toMatchObject({ out: "a\n", joined: false });
 
-    // Any command that moves the worktree to other files ends a check nobody follows: its verdict would be about files it did not start on.
+    // Another command that moves the worktree to other files leaves a check nobody follows running, and tells it so: its verdict
+    // is about a mix of files, so no start joins it, and the same command, whatever the files, runs anew and replaces it.
     await abandoned("old-4");
     const mover = await quick("mover-1", { ...next, argv: ["sh", "-c", "echo other"], job: jobKey("5") });
-    expect(mover).toMatchObject({ out: "other\n", joined: false });
-    expect(mover.said).toMatch(/\[remote\] stopped run old-4 \(`sh -c .*`, started \d+m ago\): this worktree has other files now, and no client followed it/);
-    await until(() => (runsLeft(home).length === 0 ? true : undefined), "the stopped check to be forgotten");
+    expect([mover.out, mover.joined, /(?:replaced|stopped) run/.test(mover.said), owned(home, "old-4")]).toEqual(["other\n", false, false, true]);
     const back = link(home, "old-4", false);
     back.hello(0);
+    await until(() => (text(back.frames(), "err").includes("[remote] another command moved this worktree to other files on the box: this run goes on, on a mix of both") ? true : undefined), "the check to say it was moved");
+    back.child.kill("SIGKILL");
     await back.closed;
-    expect(back.lines).toEqual([{ t: "gone", why: "stopped", detail: "stopped: another command moved this worktree to other files on the box and no client followed this run" }]);
-    expect(await quick("old-5", { job: jobKey("2") })).toMatchObject({ out: "a\n", joined: false });
+    const old5 = await quick("old-5", { job: jobKey("2") });
+    expect([old5.out, old5.joined, old5.said]).toEqual(["a\n", false, expect.stringMatching(/\[remote\] replaced run old-4 \(started \d+m ago\)/)]);
     expect(records(home).map((r) => [r.runId, r.outcome])).toEqual([
       ["same-1", "exited"], ["sub-1", "exited"], ["other-1", "exited"], ["old-1", "cancelled"], ["new-1", "exited"], ["old-2", "cancelled"], ["old-3", "exited"],
-      ["old-4", "cancelled"], ["mover-1", "exited"], ["old-5", "exited"],
+      ["mover-1", "exited"], ["old-4", "cancelled"], ["old-5", "exited"],
     ]);
   }, 300_000);
 
@@ -867,10 +909,10 @@ describe("run links", () => {
     };
   }
 
-  it("leaves lazy outputs on the box, says once what stayed and how to pull it, and hands over on a pull only the ones asked for", async () => {
+  it("leaves lazy outputs on the box, says once what stayed and how to pull it, and hands over on a pull only the ones asked for, also of a lazy glob outside outputs, and takes traces that once came back and are lazy now as not on the laptop", async () => {
     const { home, bare, request } = boxFor("true", [], { ".gitignore": "gen/\ncoverage/\n" });
     const needs = { ...request.needs, lazyOutputs: [...request.needs.lazyOutputs, "coverage/**"] };
-    const run = (runId: string, script: string, delivered: string | null) => finish(home, runId, { ...request, needs, delivered, argv: ["sh", "-c", script] });
+    const run = (runId: string, script: string, delivered: string | null, own = needs) => finish(home, runId, { ...request, needs: own, delivered, argv: ["sh", "-c", script] });
     const changed = (base: string, result: string) => git(bare, "diff", "--name-only", base, result).split("\n").filter(Boolean);
     const stayed = (err: string) => err.split("\n").filter((line) => line.includes("stayed on the box"));
 
@@ -895,6 +937,12 @@ describe("run links", () => {
     expect(all).toMatchObject({ files: 4, names: ["coverage/report.json", "gen/traces/t/1.json", "gen/traces/t/2.json", "gen/traces/t/3.json"] });
     expect(git(bare, "show", `${all.ref}:gen/traces/t/3.json`)).toBe("three");
     expect(pull("gen/model.ts", "a.txt")).toEqual({ files: 0, names: [], ref: undefined });
+
+    const eager = await run("lazy-4", "echo eager > gen/model.ts", third.result!.result, { ...needs, lazyOutputs: ["coverage/**"] });
+    expect(eager.result && changed(eager.result.base, eager.result.result)).toEqual(["gen/model.ts", "gen/traces/t/1.json", "gen/traces/t/2.json", "gen/traces/t/3.json"]);
+    const lazyAgain = await run("lazy-5", "echo lazy > gen/model.ts", eager.result!.result);
+    expect(lazyAgain.result && git(bare, "ls-tree", "-r", "--name-only", lazyAgain.result.base).split("\n").filter((file) => file.startsWith("gen/traces/"))).toEqual([]);
+
   }, 300_000);
 
   it("fetches what origin has from origin, with a token it asks its client for, before it asks the laptop for anything, and not again once it holds it", async () => {
@@ -936,6 +984,21 @@ describe("run links", () => {
     await until(() => second.find("exit"), "the exit frame");
     second.send({ t: "bye" }, 3);
     await second.closed;
+
+    // An origin that never answers: cancelling the run ends the fetch and whatever it started.
+    write(home, ".gitconfig", `[url "ext::sleep 6071"]\n\tinsteadOf = https://example.test/acme/stalled\n[protocol "ext"]\n\tallow = always\n`);
+    const ahead = commit("ahead.txt");
+    const stalled = await startRun(home, "origin-3", { ...request, origin: "https://example.test/acme/stalled", upstream: ahead, state: ahead, tree: git(dir, "rev-parse", `${ahead}^{tree}`), job: jobKey(digest("origin-3", 32)) });
+    await until(() => stalled.find("ask-token"), "the box to ask for a token");
+    stalled.send({ t: "token", token: null }, 2);
+    const fetching = () => spawnSync("pgrep", ["-f", "sleep 6071"], { encoding: "utf8" }).stdout.trim();
+    await until(() => fetching() || undefined, "the fetch to start");
+    stalled.send({ t: "signal", name: "SIGINT" }, 3);
+    const cancelled = await until(() => stalled.find("exit"), "the cancelled run's exit");
+    expect([cancelled.frame.t === "exit" && cancelled.frame.record.outcome, stalled.find("need")]).toEqual(["cancelled", undefined]);
+    await until(() => (fetching() ? undefined : true), "the stalled fetch to end");
+    stalled.send({ t: "bye" }, 4);
+    await stalled.closed;
   }, 300_000);
 
   const lines = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : []);
@@ -1021,7 +1084,7 @@ describe("run links", () => {
     expect((await next("setup-17", [install, says("B"), tools], dafny, ["S"])).phases).toEqual(["provision: up to date", `start: ${says("S")}`]);
   }, 900_000);
 
-  it("waits for boat to finish restoring a resumed box's disk before it touches the repository or the worktree, and asks on every run, as a resume can keep the boot", async () => {
+  it("waits for boat to finish restoring a resumed box's disk before it touches the repository or the worktree, and asks on every run, as a resume can keep the boot, once with whether the box is shutting down", async () => {
     const { home, request, worktree } = boxFor("echo ran");
     const tools = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-boat-"));
     dirs.push(tools);
@@ -1051,6 +1114,15 @@ describe("run links", () => {
     again.send({ t: "bye" }, 2);
     await again.closed;
     expect(text(again.frames())).toBe("again\n");
+
+    // On a sandbox, whether it is shutting down and whether its disk is restored come from one answer of boat's in each process.
+    await until(() => (runsLeft(home).length === 0 ? true : undefined), "the second owner to exit");
+    const before = asked();
+    const third = await startRun(home, "restore-3", { ...request, stayOn, argv: ["sh", "-c", "echo third"], job: jobKey("c") }, true, { ...env, BOAT_ID: "bx_test" });
+    await until(() => third.find("exit"), "the third exit frame");
+    third.send({ t: "bye" }, 2);
+    await third.closed;
+    expect([text(third.frames()), asked() - before]).toEqual(["third\n", 2]);
   }, 300_000);
 
   it.skipIf(!hasXz)("installs the Node a project pins beside the box's, hands commands the depot's stores, and leaves an install command to install", async () => {
@@ -1188,9 +1260,9 @@ describe("run links", () => {
       for (const file of agentFiles()) write(home, path.join(".vibestack", "agent", agent, path.basename(file)), fs.readFileSync(file, "utf8"));
       write(laptop, path.join(".cache", "vibestack", "remote", "box", `${digest(box)}.json`), JSON.stringify({ agent, homeFiles: digest("") }));
     }
-    const startCli = (args: readonly string[], env: NodeJS.ProcessEnv = {}) => {
+    const startCli = (args: readonly string[], env: NodeJS.ProcessEnv = {}, cwd = dir) => {
       const child = spawn(process.execPath, [path.join(import.meta.dirname, "..", "cli.ts"), ...args], {
-        cwd: dir, stdio: ["ignore", "pipe", "pipe"],
+        cwd, stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, HOME: laptop, XDG_CONFIG_HOME: "", XDG_CACHE_HOME: "", VIBESTACK_REMOTE: "", PATH: `${path.join(laptop, "bin")}:${process.env.PATH}`, ...env },
       });
       const said = { out: "", err: "" };
@@ -1271,7 +1343,7 @@ cd "${home}" && HOME="${home}" ${boxEnv} exec sh -c "$*"
     expect(read(dir, "gen/out.txt")).toBe("made\n");
   }, 300_000);
 
-  it("runs a detached check anew, on this worktree's files, once another command has moved the box's copy to other files, whether the check still ran or had finished, and never lands that move here as the check's output", async () => {
+  it("runs a detached check anew, on this worktree's files, once another command has moved the box's copy to other files, which leaves it running, whether the check still ran or had finished, and never lands that move here as the check's output", async () => {
     const { home, dir, client, boxWorktree } = laptopFor({ "src.txt": "baseline\n" });
     const work = "an hour of uncommitted work\n";
     const check = `echo checking; ${GATE}; echo "checked: $(cat src.txt)"`;
@@ -1306,7 +1378,7 @@ cd "${home}" && HOME="${home}" ${boxEnv} exec sh -c "$*"
     git(dir, "stash");
     const onBaseline = client("cat src.txt");
     expect({ code: await onBaseline.code, out: onBaseline.said.out }).toEqual({ code: 0, out: "baseline\n" });
-    expect(onBaseline.said.err).toContain(`stopped run ${first} (`);
+    expect(onBaseline.said.err).not.toContain(`stopped run ${first}`);
     git(dir, "stash", "pop");
     expect(await again(first)).toEqual(fresh);
     expect([read(dir, "src.txt"), git(dir, "stash", "list")]).toEqual([work, ""]);
@@ -1519,7 +1591,7 @@ cd "${home}" && HOME="${home}" ${boxEnv} exec sh -c "$*"
     expect({ code: await plain.code, out: plain.said.out, ran: read(vm.home, "ran") }).toEqual({ code: 0, out: "ran\n", ran: "once\n" });
   }, 300_000);
 
-  it("prepares a box once when two commands reach it unprepared at the same time, and clears a git index lock a stopped box left", async () => {
+  it("prepares a box once when two commands reach it unprepared at the same time, and clears the git index and ref locks a stopped box left", async () => {
     const { home, dir, client, boxWorktree } = laptopFor({}, {
       prepared: false,
       before: 'case "$*" in "bash -s --"*) echo bootstrap >> "$BOX/bootstraps"; cat > /dev/null; sleep 2; echo ok; exit 0 ;; esac',
@@ -1527,10 +1599,17 @@ cd "${home}" && HOME="${home}" ${boxEnv} exec sh -c "$*"
     const [one, two] = [client("echo one"), client("echo two")];
     expect([await one.code, one.said.out, (await one.code) === 0 ? "" : one.said.err, await two.code, two.said.out, (await two.code) === 0 ? "" : two.said.err]).toEqual([0, "one\n", "", 0, "two\n", ""]);
     expect(read(home, "bootstraps")).toBe("bootstrap\n");
-    // A box stopped in the middle of a git reset leaves the worktree's index.lock behind: once it is old, the next run clears it.
-    const lock = path.join(path.resolve(boxWorktree(), read(boxWorktree(), ".git").replace(/^gitdir:\s*/, "").trim()), "index.lock");
-    fs.writeFileSync(lock, "");
-    fs.utimesSync(lock, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+    // A box stopped in the middle of a git reset or a ref update leaves the worktree's index.lock or a ref lock behind: once it is old, the next run clears it.
+    const bare = path.join(home, ".vibestack", "repos", fs.readdirSync(path.join(home, ".vibestack", "repos")).find((name) => name.endsWith(".git"))!);
+    const locks = [
+      path.join(path.resolve(boxWorktree(), read(boxWorktree(), ".git").replace(/^gitdir:\s*/, "").trim()), "index.lock"),
+      path.join(bare, "refs", "vs", path.basename(boxWorktree()), "in.lock"),
+      path.join(bare, "packed-refs.lock"),
+    ];
+    for (const lock of locks) {
+      fs.writeFileSync(lock, "");
+      fs.utimesSync(lock, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+    }
     git(dir, "commit", "-q", "--allow-empty", "-m", "moves HEAD, so the box resets its worktree");
     const after = client("echo after");
     expect([await after.code, after.said.out]).toEqual([0, "after\n"]);
@@ -1556,15 +1635,15 @@ done
 shift
 cd "${home}" && HOME="${home}" exec sh -c "$*"
 `);
-    const cli = async (args: readonly string[], env: NodeJS.ProcessEnv = {}) => {
-      const run = startCli(args, { VSR_UPLOAD_HISTORY: "", ...env });
+    const cli = async (args: readonly string[], env: NodeJS.ProcessEnv = {}, cwd = dir) => {
+      const run = startCli(args, { VSR_UPLOAD_HISTORY: "", ...env }, cwd);
       return { code: await run.code, ...run.said };
     };
-    return { laptop, home, dir, tool, cli, vsr: (args: readonly string[], env: NodeJS.ProcessEnv = {}) => cli(["exec", "vsr", ...args], env) };
+    return { laptop, home, dir, tool, cli, vsr: (args: readonly string[], env: NodeJS.ProcessEnv = {}, cwd = dir) => cli(["exec", "vsr", ...args], env, cwd) };
   }
 
   it("sets what remote.env sets over the shell's, leaves lazy outputs on the box until vsr pull brings them, never over a file edited here, and asks GitHub for a token only when the box fetches origin", async () => {
-    const { laptop, home, dir, tool, vsr } = laptopWith({ env: ["PINNED=from the project", "PASSED"] }, { ".gitignore": "gen/\n" });
+    const { laptop, home, dir, tool, vsr } = laptopWith({ env: ["PINNED=from the project", "PASSED", "CI=project", "NODE_OPTIONS=--no-warnings"] }, { ".gitignore": "gen/\n" });
     // The box fetches github.com/acme/app from a repository beside it; this machine only reads the URL and its own record of origin's branch.
     const origin = path.join(home, "origin.git");
     execFileSync("git", ["init", "-q", "--bare", origin]);
@@ -1575,12 +1654,12 @@ cd "${home}" && HOME="${home}" exec sh -c "$*"
     tool("gh", 'echo "$*" >> "$HOME/gh-calls"\necho t0k\n');
     const here = (file: string) => (fs.existsSync(path.join(dir, file)) ? read(dir, file) : null);
 
-    const first = await vsr(["sh", "-c", 'echo "$PINNED, $PASSED"; mkdir -p gen/traces; echo model > gen/model.ts; echo trace > gen/traces/t.json'], { PINNED: "from the shell", PASSED: "from the shell" });
-    expect({ code: first.code, out: first.out }).toEqual({ code: 0, out: "from the project, from the shell\n" });
+    const first = await vsr(["sh", "-c", 'echo "$PINNED, $PASSED, $CI, $NODE_OPTIONS"; mkdir -p gen/traces; echo model > gen/model.ts; echo trace > gen/traces/t.json'], { PINNED: "from the shell", PASSED: "from the shell", CI: "shell", NODE_OPTIONS: "--trace-warnings" });
+    expect({ code: first.code, out: first.out }).toEqual({ code: 0, out: "from the project, from the shell, project, --no-warnings\n" });
     expect(first.err).toContain("1 file (1 kB) matching gen/traces/** stayed on the box; `vsr pull` brings them all back");
     expect({ model: here("gen/model.ts"), trace: here("gen/traces/t.json"), gh: read(laptop, "gh-calls") }).toEqual({ model: "model\n", trace: null, gh: "auth token\n" });
 
-    const pulled = await vsr(["pull", "gen/traces/**"]);
+    const pulled = await vsr(["pull", "traces/**"], {}, path.join(dir, "gen"));
     expect({ code: pulled.code, trace: here("gen/traces/t.json") }).toEqual({ code: 0, trace: "trace\n" });
 
     write(dir, "gen/traces/t.json", "mine\n");
@@ -1628,27 +1707,36 @@ esac
     expect(await cli(["runs"])).toMatchObject({ code: 1, err: expect.stringContaining("remote is not enabled for this repository") });
   }, 300_000);
 
-  it("refuses to upload a large history to a box that holds none of it, running nothing, until VSR_UPLOAD_HISTORY=1 asks for it", async () => {
+  it("refuses to upload a large history the box lacks, running nothing, until VSR_UPLOAD_HISTORY=1 asks for it, also to a box that holds the history before it", async () => {
     const { home, dir, vsr } = laptopWith({});
-    for (const name of ["one.bin", "two.bin"]) fs.writeFileSync(path.join(dir, name), randomBytes(26 * 1024 * 1024));
-    git(dir, "add", "-A");
-    git(dir, "commit", "-qm", "52 MB that no origin holds");
+    const commitLarge = (message: string) => {
+      for (const name of ["one.bin", "two.bin"]) fs.writeFileSync(path.join(dir, name), randomBytes(26 * 1024 * 1024));
+      git(dir, "add", "-A");
+      git(dir, "commit", "-qm", message);
+    };
+    commitLarge("52 MB that no origin holds");
 
     const refused = await vsr(["sh", "-c", "echo ran"]);
     expect({ code: refused.code, out: refused.out }).toEqual({ code: EXIT_UNAVAILABLE, out: "" });
-    expect(refused.err).toMatch(/not uploading 5\d MB of this repository's history to a box that holds none of it, and nothing has run\. This repository has no origin the box could fetch it from\. VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead\./);
+    expect(refused.err).toMatch(/not uploading 5\d MB of this repository's history that the box lacks, and nothing has run\. This repository has no origin the box could fetch it from\. VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead\./);
     await until(() => (runsLeft(home).length === 0 ? true : undefined), "the refused job to be dropped");
     expect(fs.existsSync(path.join(home, "vs"))).toBe(false);
 
     expect(await vsr(["sh", "-c", "echo ran"], { VSR_UPLOAD_HISTORY: "1" })).toMatchObject({ code: 0, out: "ran\n" });
+    expect(await vsr(["sh", "-c", "echo small"])).toMatchObject({ code: 0, out: "small\n" });
+
+    commitLarge("52 MB more on top of what the box holds");
+    const again = await vsr(["sh", "-c", "echo ran"]);
+    expect({ code: again.code, out: again.out, refused: /not uploading 5\d MB/.test(again.err) }).toEqual({ code: EXIT_UNAVAILABLE, out: "", refused: true });
+    expect(await vsr(["sh", "-c", "echo ran"], { VSR_UPLOAD_HISTORY: "1" })).toMatchObject({ code: 0, out: "ran\n" });
   }, 300_000);
 
-  it("sends only this machine's own commits to a box that fetched a large history from origin, though origin moved past what this machine last fetched", async () => {
-    const { home, dir, tool, vsr } = laptopWith({});
+  it("sends only this machine's own commits to a box that fetched a large history from origin, though origin moved past what this machine last fetched, and has the box fetch what origin gained since", async () => {
+    const { laptop, home, dir, tool, vsr } = laptopWith({});
     const origin = path.join(home, "origin.git");
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
     write(home, ".gitconfig", `[url "${origin}"]\n\tinsteadOf = https://github.com/acme/app\n`);
-    tool("gh", "echo t0k\n");
+    tool("gh", 'echo "$*" >> "$HOME/gh-calls"\necho t0k\n');
     for (const name of ["one.bin", "two.bin"]) fs.writeFileSync(path.join(dir, name), randomBytes(26 * 1024 * 1024));
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "52 MB that origin holds");
@@ -1666,6 +1754,17 @@ esac
 
     const ran = await vsr(["sh", "-c", "cat mine.txt"]);
     expect({ code: ran.code, out: ran.out, refused: ran.err.includes("not uploading") }).toEqual({ code: 0, out: "mine\n", refused: false });
+
+    // The teammate pushes again and this machine takes it, which the box has never seen: the box fetches it from origin, and is not sent it early from here.
+    write(teammate, "later.txt", "later\n");
+    git(teammate, "add", "-A");
+    git(teammate, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a commit after the box fetched origin");
+    git(teammate, "push", "-q", "origin", "HEAD:main");
+    git(dir, "fetch", "-q", origin, "+refs/heads/main:refs/remotes/origin/main");
+    git(dir, "merge", "-q", "--ff-only", "origin/main");
+    const asked = lines(path.join(laptop, "gh-calls")).length;
+    const again = await vsr(["sh", "-c", "cat later.txt"]);
+    expect({ code: again.code, out: again.out, asked: lines(path.join(laptop, "gh-calls")).length - asked }).toEqual({ code: 0, out: "later\n", asked: 1 });
   }, 300_000);
 
   it.runIf(process.platform === "linux")("forwards a watched port immediately and skips short-lived non-watch ports", async () => {
@@ -1878,6 +1977,21 @@ describe("lock", () => {
     expect(fs.readFileSync(log, "utf8")).toMatch(/^a in\na out\n(?:b in\nb out\nc in\nc out|c in\nc out\nb in\nb out)\n$/);
   }, 90_000);
 
+  it("never takes over a live holder's lock that looks old because the machine was suspended, while its holder touches it again", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-lock-"));
+    dirs.push(dir);
+    const lock = path.join(dir, "lock");
+    const holder = spawn(process.execPath, ["--input-type=module", "-e",
+      `import fs from "node:fs"; import { withLock } from ${JSON.stringify(path.join(import.meta.dirname, "..", "lock.ts"))};
+      await withLock(${JSON.stringify(lock)}, async () => { fs.writeFileSync(${JSON.stringify(path.join(dir, "in"))}, ""); await new Promise((r) => setTimeout(r, 6000)); }, 2000);`,
+    ], { stdio: "ignore" });
+    for (let waited = 0; !fs.existsSync(path.join(dir, "in")) && waited < 60_000; waited += 25) await new Promise((resolve) => setTimeout(resolve, 25));
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(lock, hourAgo, hourAgo);
+    expect(await withLockBy(lock, Date.now() + 3000, () => "ran", "missed", 2000)).toBe("missed");
+    await new Promise((resolve) => holder.on("close", resolve));
+  }, 60_000);
+
   it("recovers empty/zero pid locks and preserves a replacement holder's lock on release", async () => {
     for (const corruptPid of ["", "0", "nan"]) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-lock-pid-"));
@@ -1945,10 +2059,7 @@ describe("providers", () => {
   });
 
   it("believes an answer over ssh from a sandbox it renewed within its lifetime, asks boat about an older one, and resumes one boat has stopped though it still answers", async () => {
-    const cache = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-cache-"));
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-bin-"));
-    dirs.push(cache, bin);
-    const script = (name: string, body: string) => { write(bin, name, `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(bin, name), 0o755); };
+    const { cache, bin, script } = fakeTools();
     // A sandbox that answers ssh whatever its state, as a stopped one does for minutes, and a boat that resumes it when told to.
     script("ssh", `echo "$*" >> "${bin}/ssh-calls"`);
     script("boat", `echo "$1 $2" >> "${bin}/boat-calls"
@@ -1975,6 +2086,44 @@ echo '{"sandbox":{"id":"bx_1","state":"'$state'","type":"large","sshEndpoint":"b
       expect(calls("ssh").some((line) => line.includes("-O exit"))).toBe(true);
       renewed(2 * 60 * 60_000);
       expect([await acquire(), calls("boat")]).toEqual(["bx_1", ["info bx_1"]]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 120_000);
+
+  it("asks boat again for a minute while this machine has no network, adopts a sandbox a `boat new` that never answered made instead of making a smaller one beside it, and names what boat said", async () => {
+    const { cache, bin, script } = fakeTools();
+    script("ssh", "exit 0");
+    // Offline for the first two questions; a `new` that is killed for taking too long, though its sandbox comes up.
+    script("boat", `echo "$1 $2" >> "${bin}/boat-calls"
+n=$(($(cat "${bin}/n" 2>/dev/null || echo 0) + 1)); echo $n > "${bin}/n"
+if [ $n -le 2 ] && [ ! -f "${bin}/online" ]; then echo '{"error":"could not reach the Boat API at https://boat.dev: tcp connect error","event":"error"}'; exit 1; fi
+case "$1" in
+  limits) echo '{"machineTypes":[{"type":"default","available":true},{"type":"large","available":true}]}' ;;
+  list) if [ -f "${bin}/made" ]; then echo '[{"id":"bx_9","name":"vs w2 k2","state":"running"}]'; else echo '[]'; fi ;;
+  new) : > "${bin}/made"; exit 124 ;;
+  info) echo '{"sandbox":{"id":"'$2'","state":"running","type":"large","sshEndpoint":"box.test:22"}}' ;;
+esac`);
+    const calls = () => fs.readFileSync(path.join(bin, "boat-calls"), "utf8").trim().split("\n");
+    const want = (name: string, key: string) => ({ worktree: { path: `/${name}`, gitDir: "/w/.git", commonDir: "/w/.git", repoKey: "r", key, origin: null }, memoryBytes: 10 * 1024 ** 3, cpus: 2, pinned: null });
+    vi.stubEnv("XDG_CACHE_HOME", cache);
+    vi.stubEnv("XDG_CONFIG_HOME", cache);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    try {
+      const provider = boatProvider("boat", { kind: "boat" });
+      write(cache, "vibestack/remote/boat/k1.json", JSON.stringify({ id: "bx_1", worktree: "/w", host: null, port: null, extendedAt: 0, type: "large" }));
+      expect((await provider.acquire(want("w", "k1"))).name).toBe("bx_1");
+      expect(calls().slice(0, 3)).toEqual(["info bx_1", "info bx_1", "info bx_1"]);
+
+      fs.writeFileSync(path.join(bin, "online"), "");
+      fs.rmSync(path.join(bin, "boat-calls"));
+      expect((await provider.acquire(want("w2", "k2"))).name).toBe("bx_9");
+      expect(calls().filter((call) => call.startsWith("new "))).toHaveLength(1);
+      expect(readState<{ id: string }>("boat", "k2")?.id).toBe("bx_9");
+
+      fs.rmSync(path.join(bin, "online"));
+      fs.writeFileSync(path.join(bin, "n"), "0");
+      await expect(provider.existing(want("w", "k1"), false)).rejects.toThrow(/^boat info: could not reach the Boat API/);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -2136,7 +2285,14 @@ describe("images", () => {
       stored.splice(0, stored.length, "vs-r");
       clock += 11 * MINUTE;
       expect(greenRun(more)).toEqual({ started: 1, said: [expect.stringContaining("(it was saved by an older vibestack)")] });
-      expect([await save(more), stored, recorded()?.name]).toEqual([expect.objectContaining({ kind: "saved", replaced: "vs-r" }), ["vs-r", imageName("r", clock)], imageName("r", clock)]);
+      const third = imageName("r", clock);
+      expect([await save(more), stored, recorded()?.name]).toEqual([expect.objectContaining({ kind: "saved", replaced: "vs-r" }), ["vs-r", third], third]);
+
+      // Undone by recording the kept image again: the next save removes the one the undo replaced, and keeps the undone one.
+      await recordImage("boat", "r", { ...more, name: "vs-r", savedAt: new Date(clock).toISOString() });
+      clock += 7 * HOUR;
+      const fourth = imageName("r", clock);
+      expect([await save(more, true), [...stored].sort()]).toEqual([expect.objectContaining({ kind: "saved", replaced: "vs-r" }), ["vs-r", fourth].sort()]);
     } finally {
       vi.unstubAllEnvs();
     }

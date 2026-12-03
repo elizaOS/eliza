@@ -143,9 +143,12 @@ function uptimeSeconds(): number | null {
   try { return Number(fs.readFileSync("/proc/uptime", "utf8").split(" ")[0]); } catch { return null; }
 }
 
-/** What `<cli> info self --json` says of this box's disk: whether boat is still copying it in and how far it is; null when it cannot be asked. */
-async function restoring(cli = "boat"): Promise<{ readonly done: boolean; readonly percent: number | null } | null> {
-  const info = await run(cli, ["info", "self", "--json"], { ...process.env, BOAT_NO_UPDATE: "1" }, 30_000);
+/**
+ * What `<cli> info self --json` says of this box's disk: whether boat is still copying it in and how far it is; null
+ * when it cannot be asked. `known`: the answer this process got from boat moments ago, if any, asked instead.
+ */
+async function restoring(cli = "boat", known: string | null = null): Promise<{ readonly done: boolean; readonly percent: number | null } | null> {
+  const info = known !== null ? { ok: true, stdout: known } : await run(cli, ["info", "self", "--json"], { ...process.env, BOAT_NO_UPDATE: "1" }, 30_000);
   if (!info.ok) return null;
   try {
     const { sandbox } = JSON.parse(info.stdout) as { sandbox?: { hydrated?: unknown; hydration?: { percent?: unknown } | null } };
@@ -164,14 +167,16 @@ async function restoring(cli = "boat"): Promise<{ readonly done: boolean; readon
  * CLI cannot say.
  */
 export async function restored(
-  want: { readonly cli: string; readonly say: (text: string) => void; readonly stop: Promise<unknown> },
+  want: { readonly cli: string; readonly say: (text: string) => void; readonly stop: Promise<unknown>; readonly known?: string | null },
   waitMs = RESTORE_WAIT_MS, pollMs = RESTORE_POLL_MS,
 ): Promise<void> {
   let stopped = false;
   void want.stop.then(() => { stopped = true; });
   const began = Date.now();
+  let known = want.known ?? null;
   for (let saidAt = -Infinity; !stopped; await Promise.race([sleep(pollMs), want.stop])) {
-    const disk = await restoring(want.cli);
+    const disk = await restoring(want.cli, known);
+    known = null;
     if (!disk || disk.done) return;
     if (Date.now() - began >= waitMs) {
       want.say(`[remote] the box's disk is still restoring after ${Math.round(waitMs / 60_000)} minutes; starting anyway\n`);

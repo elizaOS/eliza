@@ -256,37 +256,47 @@ async function push(box: Box, worktree: Worktree, sha: string, ref = `refs/vs/${
  * Sends the snapshot while the agent installs, so a box that already has the
  * repository rarely asks for it. One ref per worktree keeps the box's refs
  * bounded; a push that loses a race for it only means the box asks again.
+ * Only what this machine knows the box holds is left out, and a push past
+ * the history limit waits for the box to ask, which measures it exactly.
  */
-async function pushEarly(box: Box, worktree: Worktree, sha: string): Promise<{ box: Box; ref: string } | null> {
-  if (readState<string[]>("pushed", pushedKey(box, worktree))?.includes(sha)) return null;
+async function pushEarly(box: Box, worktree: Worktree, sha: string, upstream: string | null): Promise<{ box: Box; ref: string } | null> {
+  const pushed = readState<string[]>("pushed", pushedKey(box, worktree)) ?? [];
+  if (pushed.includes(sha) || refusesUpload(await uploadBytes(worktree, sha, [...pushed, ...(upstream ? [upstream] : [])]), process.env)) return null;
   return { box, ref: await push(box, worktree, sha, `refs/vs/${worktree.key}/early`) };
 }
 
-/** The most history this machine uploads, unasked, to a box that holds none of the repository. */
+/** The most history this machine uploads unasked. */
 const HISTORY_BYTES = 50 * 1024 * 1024;
 
-/** Pure. Whether an upload of `bytes` of history is refused: only to a box that shares none of it, past the limit, and not when the user asked for it. */
-export const refusesUpload = (bytes: number, boxHasHistory: boolean, env: NodeJS.ProcessEnv): boolean =>
-  !boxHasHistory && bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/.test(env.VSR_UPLOAD_HISTORY ?? "");
+/** Pure. Whether an upload of `bytes` of history the box lacks is refused: past the limit, and not when the user asked for it. */
+export const refusesUpload = (bytes: number, env: NodeJS.ProcessEnv): boolean =>
+  bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/.test(env.VSR_UPLOAD_HISTORY ?? "");
+
+/** What a push of `sha` takes on disk beyond the commits of `held` this clone has: the history a box holding `held` lacks. */
+async function uploadBytes(worktree: Worktree, sha: string, held: readonly string[]): Promise<number> {
+  const types = held.length ? (await git(worktree.path, ["cat-file", "--batch-check=%(objecttype)"], { input: held.join("\n") + "\n" })).toString().split("\n") : [];
+  const known = held.filter((_, i) => types[i] === "commit");
+  return Number((await git(worktree.path, ["rev-list", "--objects", "--disk-usage", "--stdin"], { input: [sha, ...(known.length ? ["--not", ...known] : [])].join("\n") + "\n" })).toString().trim());
+}
 
 /**
- * Why `sha` is not pushed to a box, or null when it may be: a box that holds none of this repository's
- * commits (it could not fetch origin) would take the whole history over this machine's link.
+ * Why `sha` is not pushed to a box, or null when it may be: the history the box lacks is past the limit, as
+ * for a box that could not fetch origin, or one made from an old image whose origin it cannot reach.
  */
 async function historyRefusal(box: Box, worktree: Worktree, sha: string): Promise<string | null> {
   const theirs = (await git(worktree.path, ["ls-remote", repoUrl(box.ssh, worktree.repoKey)], { env: gitEnv(box) })).toString().split("\n").flatMap((line) => line.split("\t")[0] || []);
-  const known = theirs.length ? (await git(worktree.path, ["cat-file", "--batch-check=%(objecttype)"], { input: theirs.join("\n") + "\n" })).toString() : "";
-  const shared = /^commit$/m.test(known);
-  const bytes = shared ? 0 : Number((await git(worktree.path, ["rev-list", "--objects", "--disk-usage", sha])).toString().trim());
-  if (!refusesUpload(bytes, shared, process.env)) return null;
+  const bytes = await uploadBytes(worktree, sha, theirs);
+  if (!refusesUpload(bytes, process.env)) return null;
   const origin = originOf(worktree);
-  return `not uploading ${(bytes / 1024 ** 2).toFixed(0)} MB of this repository's history to a box that holds none of it, and nothing has run. ` +
+  return `not uploading ${(bytes / 1024 ** 2).toFixed(0)} MB of this repository's history that the box lacks, and nothing has run. ` +
     `${origin ? `The box fetches it from ${origin} itself when it can: \`gh auth login\` on this machine gives it a token for GitHub.` : "This repository has no origin the box could fetch it from."} ` +
     "VSR_UPLOAD_HISTORY=1 before the command uploads it over this link instead.";
 }
 
 /** Contents this machine last received from a box, per path: a file still holding one was not edited here. */
 type Applied = Record<string, string>;
+/** The most paths each record of what came from a box keeps, oldest dropped first. */
+const APPLIED_PATHS = 20_000;
 
 /**
  * Whether a result's `base` stands for the files this client sent (`tree`): the same files, plus only
@@ -318,16 +328,22 @@ async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Offer,
   await retrying(() => git(worktree.path, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", repoUrl(boxOf().ssh, worktree.repoKey), `+${frame.ref}:${local}`], { env: gitEnv(boxOf()) }), () => until);
   try {
     if (sent && !(await basedOn(worktree, frame.base, sent.tree, sent.needs))) return false;
-    const applied = readState<Applied>("applied", worktree.key) ?? {};
+    // What runs brought and what pulls brought are kept apart, so thousands of pulled traces never push out a record of a run's.
+    const records = { applied: readState<Applied>("applied", worktree.key) ?? {}, pulled: readState<Applied>("pulled", worktree.key) ?? {} };
+    const [mine, other] = sent ? [records.applied, records.pulled] : [records.pulled, records.applied];
     const { steps, keptContent } = await applyDelta(worktree.path, frame.base, frame.result, "keep-if-edited",
-      (file, entry) => entry !== null && applied[file] === entry.blob);
+      (file, entry) => entry !== null && (mine[file] ?? other[file]) === entry.blob);
     for (const step of steps) {
-      if (step.kind === "write") applied[step.path] = step.entry.blob;
-      else if (step.kind === "delete") delete applied[step.path];
+      if (step.kind !== "write" && step.kind !== "delete") continue;
+      delete other[step.path];
+      if (step.kind === "write") mine[step.path] = step.entry.blob;
+      else delete mine[step.path];
     }
-    const names = Object.keys(applied);
-    for (const name of names.slice(0, Math.max(0, names.length - 20_000))) delete applied[name];
-    writeState("applied", worktree.key, applied);
+    for (const [kind, record] of Object.entries(records)) {
+      const names = Object.keys(record);
+      for (const name of names.slice(0, Math.max(0, names.length - APPLIED_PATHS))) delete record[name];
+      writeState(kind, worktree.key, record);
+    }
     if (sent) writeState("delivered", worktree.key, frame.result);
     const changed = steps.filter((step) => step.kind === "write" || step.kind === "delete");
     if (changed.length) note(`${changed.length} file${changed.length === 1 ? "" : "s"} updated from the box${changed.length <= 5 ? `: ${changed.map((s) => s.path).join(", ")}` : ""}`);
@@ -347,7 +363,8 @@ async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Offer,
           if (stat && stat.mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
         }
       } catch { /* best-effort kept pruning */ }
-      note(`kept your local edits to ${[...keptContent.keys()].join(", ")}; the box's versions are in ${dir}`);
+      const kept = [...keptContent.keys()];
+      note(`kept your local edits to ${kept.slice(0, 5).join(", ")}${kept.length > 5 ? ` and ${kept.length - 5} more` : ""}; the box's versions are in ${dir}`);
     }
     return true;
   } finally {
@@ -409,8 +426,7 @@ interface Session {
   readonly argv: readonly string[];
   /** A new run (which joins the job with its key if the box has one), or a job on the box to attach to. */
   readonly target:
-    /** `seeded`: a run of this repository has finished on this box, so the box holds its history. */
-    | { readonly start: RunRequest; readonly early: Promise<{ box: Box; ref: string } | null>; readonly seeded: boolean }
+    | { readonly start: RunRequest; readonly early: Promise<{ box: Box; ref: string } | null> }
     | { readonly attach: string; readonly tail: number | undefined };
   /** The worktree's files as this client sees them: what it sends a new run, and what any result must be based on. */
   readonly snap: Snapshot;
@@ -457,7 +473,30 @@ const JOIN_TAIL = 400;
 /** How long a client keeps reconnecting to a run that keeps its box on before it leaves the run, which goes on, to a later command. */
 const GIVE_UP_MS = 30 * 60_000;
 
-const ago = (since: number) => `${Math.max(0, Math.round((Date.now() - since) / 60_000))}m`;
+const ago = (since: number, now = Date.now()) => `${Math.max(0, Math.round((now - since) / 60_000))}m`;
+/** Time this machine was awake: it stands still while the laptop sleeps, so an outage is never counted through a sleep. */
+const awake = () => performance.now();
+/** Failed reconnects since this machine last woke, at least, before a client gives up: Wi-Fi takes a while to come back. */
+const GIVE_UP_TRIES = 6;
+
+/** How long the box has been out of reach, in awake time, and how often it failed since this machine last woke. */
+export class Outage {
+  began: number | null = null;
+  private tries = 0;
+  private clocks = { wall: Date.now(), awake: awake() };
+
+  failed() {
+    const slept = Date.now() - this.clocks.wall - (awake() - this.clocks.awake) > 60_000;
+    this.clocks = { wall: Date.now(), awake: awake() };
+    this.tries = slept ? 1 : this.tries + 1;
+    this.began ??= awake();
+  }
+
+  over() { this.began = null; this.tries = 0; }
+  lasted(ms: number) { return this.began !== null && awake() > this.began + ms; }
+  hopeless() { return this.lasted(GIVE_UP_MS) && this.tries >= GIVE_UP_TRIES; }
+  get length() { return ago(this.began ?? awake(), awake()); }
+}
 
 /**
  * One run, over as many ssh links as it takes. Frames to the box are numbered
@@ -512,8 +551,8 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
   const whenInterrupted = new Promise<void>((resolve) => {
     interrupt = () => { interrupted = true; link?.kill(); resolve(); };
   });
-  // Per outage: when it began, how many reconnects, when it was last reported and the box last re-acquired.
-  let outage: number | null = null;
+  // Per outage: how long and how many reconnects, when it was last reported and the box last re-acquired.
+  const outage = new Outage();
   let reconnects = 0;
   let toldAt = 0;
   let recoveredAt = 0;
@@ -532,7 +571,7 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
         try {
           const sent = start && frame.state === snap.commit ? await start.early : null;
           // Nothing of the user's has run and nothing will: the job is dropped, not left waiting for these files.
-          ending.refused = sent || start?.seeded ? null : await historyRefusal(box, worktree, frame.state);
+          ending.refused = sent ? null : await historyRefusal(box, worktree, frame.state);
           if (ending.refused) {
             bye();
             setTimeout(interrupt, 5000).unref();
@@ -541,7 +580,7 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
           // The time to send it counts from the box's request, and only while the box answers: an outage is waited out.
           let until = Date.now() + TRANSFER_MS;
           const deadline = () => {
-            if (outage !== null) until = Date.now() + TRANSFER_MS;
+            if (outage.began !== null) until = Date.now() + TRANSFER_MS;
             return leaving || interrupted ? 0 : until;
           };
           toBox({ t: "pushed", state: frame.state, ref: sent?.box === box ? sent.ref : await retrying(() => push(box, worktree, frame.state), deadline) });
@@ -586,6 +625,8 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
         if (message.n > seen + 1 && !trimmed) note("some output was dropped on the box while disconnected");
         seen = message.n;
         onFrame(message.frame);
+        // Told at once, so the box knows the exit was taken though this link or its bye may not last.
+        if (message.frame.t === "exit") { acked = seen; writeLink(encode({ t: "ack", n: seen })); }
         // Acknowledge by volume too, so the box's link buffer stays small.
         if (seen - acked >= 256) { acked = seen; writeLink(encode({ t: "ack", n: seen })); }
         return;
@@ -619,7 +660,7 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
           if (welcomed) { note("reconnected; the command kept running on the box"); queue(() => forwards.reopen(box)); }
           else if (input) accepted(input);
           welcomed = true;
-          outage = null;
+          outage.over();
           reconnects = 0;
           return;
       }
@@ -710,17 +751,17 @@ async function attempt({ worktree, agent, box: firstBox, needs, argv, target, sn
     if (end.gone) { outcome = { kind: "gone", gone: end.gone }; break; }
     if (!welcomed && end.code === 199 && !end.sawLine) { outcome = { kind: "no-agent" }; break; }
     const detail = end.stderr.trim().split("\n").at(-1) || `ssh exited ${end.code}`;
-    outage ??= Date.now();
-    if (!welcomed && Date.now() > outage + 20_000) { outcome = { kind: "unreachable", detail }; break; }
-    if (welcomed && !over() && !onlyHeartbeat && Date.now() > outage + GIVE_UP_MS) { outcome = { kind: "left", message: `detached: could not reach the box for ${ago(outage)} (${detail}); \`${label}\` keeps running on the box (run ${runId}). Run the same command again to pick it up.` }; break; }
+    outage.failed();
+    if (!welcomed && outage.lasted(20_000)) { outcome = { kind: "unreachable", detail }; break; }
+    if (welcomed && !over() && !onlyHeartbeat && outage.hopeless()) { outcome = { kind: "left", message: `detached: could not reach the box for ${outage.length} (${detail}); \`${label}\` keeps running on the box (run ${runId}). Run the same command again to pick it up.` }; break; }
     // With the result here, an undelivered bye only leaves the job for a later run to collect.
-    if (over() && Date.now() > outage + 60_000) break;
+    if (over() && outage.lasted(60_000)) break;
     if (over()) debug("the link closed before bye; reconnecting to release the run");
     else if (reconnects === 0) {
       note(welcomed ? `connection to the box dropped (${detail}); \`${label}\` keeps running there. Reconnecting` : `could not reach the box (${detail}); retrying`);
       toldAt = Date.now();
     } else if (Date.now() - toldAt >= 5 * 60_000) {
-      note(`still disconnected after ${ago(outage)}; nothing is lost`);
+      note(`still disconnected after ${outage.length}; nothing is lost`);
       toldAt = Date.now();
     }
     await Promise.race([sleep(Math.min(10_000, 1000 * 2 ** reconnects++)), whenInterrupted]);
@@ -872,7 +913,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
   const files = agentFiles();
   const agent = agentDigest(files);
   // Only into a repository that holds what origin has of this history: a box without it fetches origin first, so those commits never cross this link.
-  const early = seeded && (upstream === null || seeded.upstreams?.includes(upstream)) ? pushEarly(box, inv.worktree, snap.commit).catch(() => null) : Promise.resolve(null);
+  const early = seeded && (upstream === null || seeded.upstreams?.includes(upstream)) ? pushEarly(box, inv.worktree, snap.commit, upstream).catch(() => null) : Promise.resolve(null);
   void provider.keepAlive(box, want).catch(() => undefined);
   try {
     await installAgent(box, machine, false, keptBy(provider, inv.worktree), files, agent);
@@ -917,7 +958,7 @@ export async function runRemote(inv: Invocation): Promise<number> {
     const tried = new Set<Attempt["kind"]>();
     for (;;) {
       const result = await attempt({
-        worktree: inv.worktree, agent, box, needs, argv: inv.argv, target: { start: request, early, seeded: seeded !== null }, snap, input,
+        worktree: inv.worktree, agent, box, needs, argv: inv.argv, target: { start: request, early }, snap, input,
         keepAlive: (current) => provider.keepAlive(current, want),
         recover: async (failed) => (box = await provider.recover(want, failed)),
       });

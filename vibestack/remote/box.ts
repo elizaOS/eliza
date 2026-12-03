@@ -23,7 +23,7 @@ import path from "node:path";
 import { adoptImage, boxFacts, seal, sealRequest } from "./adopt.ts";
 import { depotEnv, depotPaths, openDepot, turboCache, upkeep } from "./depot.ts";
 import {
-  BOAT_ON, bootId, buryJob, claimJob, collected, epitaph, findJob, forgetJob, isLive, jobDir, jobsOf, judge, keepOn, LISTENER_MS, moveWorktree, openJournal, OWED_MS, PREPARE_MS, readJob, replaces, runs, runsDir,
+  BOAT_ON, bootId, buryJob, claimJob, collected, epitaph, findJob, forgetJob, isLive, jobDir, jobsOf, judge, keepOn, LISTENER_MS, moveWorktree, openJournal, OWED_MS, PREPARE_MS, readJob, runs, runsDir,
   stallCpuMs, stopJob, stopWhy, superseded, sweepJobs, worktreeAt, writeJob,
   type JobInfo, type Journal, type Lifetime, type Replacing, type StopReason, type StopWhy,
 } from "./job.ts";
@@ -101,7 +101,7 @@ const minutes = (ms: number) => Math.round(ms / 60_000);
 const settingOf = (run: RunRequest | null, name: "timeoutMinutes" | "stallMinutes" | "memoryGb") =>
   (run?.script ? `remote.commands.${run.script}.${name}, or remote.${name} for every command,` : `remote.${name}`);
 
-function stopLine(reason: StopReason | StopWhy, run: RunRequest | null): string {
+function stopLine(reason: StopReason | Exclude<StopWhy, "moved">, run: RunRequest | null): string {
   const lifetime = run?.needs.lifetime ?? STARTING;
   const stallMs = lifetime.kind === "result" ? lifetime.stallMs : Infinity;
   switch (reason) {
@@ -116,7 +116,6 @@ function stopLine(reason: StopReason | StopWhy, run: RunRequest | null): string 
       + `a server that should outlive its client is ${run?.script ? `remote.commands.${run.script}.watch` : "a command with `watch`"} in vibestack.json`;
     case "cancelled": return "cancelled by `vibestack-remote cancel`";
     case "superseded": return `stopped: a newer start of \`${run?.argv.join(" ") ?? ""}\` in this worktree replaced it`;
-    case "moved": return "stopped: another command moved this worktree to other files on the box and no client followed this run";
   }
 }
 
@@ -144,6 +143,8 @@ interface Follower {
   link: FollowerLink | null;
   /** When it was last heard from, or its link closed. */
   lastSeenAt: number;
+  /** It acknowledged the exit frame: when its link closes without a detach, it took the exit, whether or not its bye came. */
+  tookExit?: boolean;
 }
 
 /**
@@ -198,6 +199,8 @@ class Session {
   private servedAt: number | null = null;
   /** When a client took the job's exit, and how many others may still come back for it. */
   private collectedAt: number | null = null;
+  /** The journal number of the exit frame, once it is written. */
+  private exitN: number | null = null;
   private owed = 0;
   private closed = false;
   private movedTold = false;
@@ -229,8 +232,11 @@ class Session {
 
   send(frame: FromBox) {
     if (this.closed) return;
-    if (frame.t === "exit") this.exitCode = frame.record.exitCode;
-    this.journal.append(frame);
+    const n = this.journal.append(frame);
+    if (frame.t === "exit") {
+      this.exitCode = frame.record.exitCode;
+      this.exitN = n;
+    }
     for (const follower of this.followers.values()) this.pump(follower);
   }
 
@@ -268,6 +274,7 @@ class Session {
         follower.confirmed = true;
         this.isConfirmed = true;
         this.markConfirmed();
+        if (this.exitN !== null && message.n >= this.exitN) follower.tookExit = true;
         socket.write(encode({ t: "ack", n: follower.heard, run: this.runId }));
         return;
       }
@@ -292,7 +299,7 @@ class Session {
    * itself (too long, nothing, a server nobody reaches) is kept for the next client: that explains why there
    * is no result. Any other is forgotten, and its line left for a client that comes back for it.
    */
-  stop(reason: StopReason | StopWhy) {
+  stop(reason: StopReason | Exclude<StopWhy, "moved">) {
     if (this.cancelled || this.servedAt !== null) return;
     const line = stopLine(reason, this.run);
     if (reason !== "ceiling" && reason !== "stalled" && reason !== "preparing" && reason !== "listening") {
@@ -303,12 +310,11 @@ class Session {
     this.cancel();
   }
 
-  /** Another command moved the worktree to other files: a job no client follows is stopped, one that is followed says so once and goes on. */
+  /** Another command moved the worktree to other files: the job says so once and goes on, followed or not. */
   moved() {
-    if (!this.linked) { this.stop("moved"); return; }
     if (this.movedTold || this.cancelled || this.servedAt !== null) return;
     this.movedTold = true;
-    this.say("[remote] another command moved this worktree to other files on the box: this run goes on, on a mix of both\n");
+    this.say("[remote] another command moved this worktree to other files on the box: this run goes on, on a mix of both, and the files it writes are not brought back\n");
   }
 
   /** The box is shutting down under the job: every client is told so, in place of a result, and nothing is kept. */
@@ -514,6 +520,10 @@ class Session {
   private unlink(follower: Follower) {
     follower.link = null;
     follower.lastSeenAt = Date.now();
+    if (follower.tookExit && follower.confirmed && follower.done === null) {
+      follower.done = "bye";
+      this.collectedAt ??= Date.now();
+    }
     this.save();
     this.maybeRelease();
   }
@@ -619,6 +629,9 @@ async function ensureRepo(bare: string): Promise<boolean> {
   }
 }
 
+/** The longest a fetch of origin may take; a stalled one is ended sooner, by git, after a minute under 1 kB/s. */
+const FETCH_ORIGIN_MS = 20 * 60_000;
+
 /**
  * Fetches origin's branches into the box's repository with a token the client sends for it, so history
  * that origin has reaches the box from origin and never over the laptop's link.
@@ -627,12 +640,18 @@ async function fetchOrigin(session: Session, run: RunRequest, bare: string) {
   if (!run.origin || !/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._/-]+$/.test(run.origin)) return;
   send({ t: "phase", phase: "seeding", detail: `fetching history from ${run.origin}` });
   const token = await session.askToken();
+  const cancel = new AbortController();
+  void session.whenCancelled.then(() => cancel.abort());
+  const started = Date.now();
   try {
     await git(bare, ["fetch", "-q", "--no-tags", run.origin, "+refs/heads/*:refs/remotes/origin/*"], {
-      env: { GIT_TERMINAL_PROMPT: "0", ...askpassEnv(token) },
+      env: { GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "60", ...askpassEnv(token) },
+      timeoutMs: FETCH_ORIGIN_MS, signal: cancel.signal,
     });
   } catch (error) {
-    say(`[remote] could not fetch ${run.origin} (${(error as Error).message.split("\n")[0]}); this machine uploads what the box lacks instead\n`);
+    if (session.cancelled) return;
+    const why = Date.now() - started >= FETCH_ORIGIN_MS ? `no end in ${FETCH_ORIGIN_MS / 60_000} minutes` : (error as Error).message.split("\n")[0];
+    say(`[remote] could not fetch ${run.origin} (${why}); this machine uploads what the box lacks instead\n`);
   }
 }
 
@@ -657,29 +676,54 @@ function worktreeDir(run: RunRequest, stateDir: string): string {
   return chosen;
 }
 
-/** Moves the box worktree to `state`, rewriting only the laptop's news. */
-/** A git index lock this old was left by a git that died, or by a box stopped in the middle of one. */
-const STALE_INDEX_LOCK_MS = 5 * 60_000;
+/** A git lock this old, that no process has open, was left by a git that died, or by a box stopped in the middle of one. */
+const STALE_GIT_LOCK_MS = 5 * 60_000;
 
-/** Removes the box worktree's index.lock when it is stale; called under the worktree's lock, so no git of the runner's holds it. */
-function clearStaleIndexLock(wt: string) {
-  try {
-    const dotGit = path.join(wt, ".git");
-    const gitDir = fs.statSync(dotGit).isFile() ? path.resolve(wt, fs.readFileSync(dotGit, "utf8").replace(/^gitdir:\s*/, "").trim()) : dotGit;
-    const lock = path.join(gitDir, "index.lock");
-    if (Date.now() - fs.statSync(lock).mtimeMs > STALE_INDEX_LOCK_MS) fs.rmSync(lock, { force: true });
-  } catch { /* no lock */ }
+/** When this boot of the box began (epoch ms); 0 where the kernel does not say. */
+const bootedAt = () => Number(/^btime (\d+)$/m.exec(readText("/proc/stat"))?.[1] ?? 0) * 1000;
+
+/** Whether a process has `file` open; false where there is no /proc to ask. */
+function heldOpen(file: string): boolean {
+  let pids: string[];
+  try { pids = fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name)); } catch { return false; }
+  return pids.some((pid) => {
+    try { return fs.readdirSync(`/proc/${pid}/fd`).some((fd) => fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === file); } catch { return false; }
+  });
 }
 
+/**
+ * Removes the git locks a run of this worktree could trip on, when they are stale: the box worktree's index.lock,
+ * and the ref locks of its refs and packed-refs in the repository. A lock from before this boot is stale; a newer
+ * one only when it is old and no process has it open, as a git that a stop and resume kept alive still has.
+ * Called under the worktree's lock, so no git of the runner's for this worktree holds one.
+ */
+function clearStaleGitLocks(bare: string, wt: string, key: string) {
+  const locks: string[] = [path.join(bare, "packed-refs.lock")];
+  try {
+    const dotGit = path.join(wt, ".git");
+    locks.push(path.join(fs.statSync(dotGit).isFile() ? path.resolve(wt, fs.readFileSync(dotGit, "utf8").replace(/^gitdir:\s*/, "").trim()) : dotGit, "index.lock"));
+  } catch { /* no worktree yet */ }
+  try {
+    const refs = path.join(bare, "refs", "vs", key);
+    for (const name of fs.readdirSync(refs, { recursive: true, encoding: "utf8" })) if (name.endsWith(".lock")) locks.push(path.join(refs, name));
+  } catch { /* no refs yet */ }
+  const booted = bootedAt();
+  for (const lock of locks) {
+    const mtimeMs = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+    if (mtimeMs !== undefined && (mtimeMs < booted || (Date.now() - mtimeMs > STALE_GIT_LOCK_MS && !heldOpen(lock)))) fs.rmSync(lock, { force: true });
+  }
+}
+
+/** Moves the box worktree to `state`, rewriting only the laptop's news. */
 async function materialize(run: RunRequest, bare: string, wt: string, state: Sha) {
   const inRef = `refs/vs/${run.key}/in`;
+  clearStaleGitLocks(bare, wt, run.key);
   if (!fs.existsSync(path.join(wt, ".git"))) {
     send({ t: "phase", phase: "worktree", detail: `checking out ${wt}` });
     await git(bare, ["worktree", "prune"]);
     fs.rmSync(wt, { recursive: true, force: true });
     await git(bare, ["worktree", "add", "-q", "--detach", "--force", wt, state]);
   } else {
-    clearStaleIndexLock(wt);
     const base = refValue(bare, inRef);
     // The laptop never sends outputs back, so their absence there is not a deletion.
     if (base) await applyDelta(wt, base, state, "target-wins", undefined, (file) => run.needs.outputs.some((glob) => path.matchesGlob(file, glob)));
@@ -898,11 +942,21 @@ const LINGER_DIR = process.env.VS_LINGER_DIR ?? "/var/lib/systemd/linger";
  * shutdown, yet neither the manager's socket nor its bus is there. A box over ssh is never taken for one:
  * a VM whose user lingers without a bus runs unscoped.
  */
+/** The last `boat info self --json` this process got, and when: asked again only after SELF_INFO_MS. */
+let selfInfo: { readonly at: number; readonly stdout: string } | null = null;
+const SELF_INFO_MS = 5000;
+const freshSelfInfo = () => (selfInfo && Date.now() - selfInfo.at < SELF_INFO_MS ? selfInfo.stdout : null);
+
 function shuttingDown(): string | null {
   if (!process.env.BOAT_ID) return null;
-  const asked = spawnSync("boat", ["info", "self", "--json"], { encoding: "utf8", timeout: 10_000, env: { ...process.env, PATH, BOAT_NO_UPDATE: "1" } });
+  let stdout = freshSelfInfo();
+  if (stdout === null) {
+    const asked = spawnSync("boat", ["info", "self", "--json"], { encoding: "utf8", timeout: 10_000, env: { ...process.env, PATH, BOAT_NO_UPDATE: "1" } });
+    stdout = asked.status === 0 ? asked.stdout : "";
+    if (stdout) selfInfo = { at: Date.now(), stdout };
+  }
   let state = "";
-  try { state = String((JSON.parse(asked.stdout) as { sandbox?: { state?: unknown } }).sandbox?.state ?? ""); } catch { /* boat could not say: believe the box */ }
+  try { state = String((JSON.parse(stdout) as { sandbox?: { state?: unknown } }).sandbox?.state ?? ""); } catch { /* boat could not say: believe the box */ }
   if (state && !BOAT_ON.test(state)) return `the box is shutting down: boat reports it ${state}`;
   const user = os.userInfo();
   if (!fs.existsSync(path.join(LINGER_DIR, user.username))) return null;
@@ -920,6 +974,9 @@ let scopes: boolean | null = null;
  * manager lingers. Every scope goes in one slice capped below RAM, so runs
  * whose limits add up past it OOM-kill runs, never sshd or the agent.
  */
+/** How long a lingering user's failed scope probe stands before a run probes again. */
+const SCOPE_RETRY_MS = 10 * 60_000;
+
 function canScope(): boolean {
   if (scopes !== null) return scopes;
   const boot = bootId();
@@ -929,19 +986,20 @@ function canScope(): boolean {
     try {
       const cached = fs.readFileSync(cacheFile, "utf8").trim();
       if (cached === "1" || cached === "0") return (scopes = cached === "1");
+      if (Date.now() - Number(/^0:(\d+)$/.exec(cached)?.[1] ?? 0) < SCOPE_RETRY_MS) return (scopes = false);
     } catch { /* probe below */ }
   }
   const lingers = fs.existsSync(path.join(LINGER_DIR, os.userInfo().username));
   scopes = lingers && spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=64M", "--", "true"], { stdio: "ignore", timeout: 10_000 }).status === 0;
   if (scopes) spawnSync("systemctl", ["--user", "set-property", "--runtime", SLICE, `MemoryMax=${limit}`, "MemorySwapMax=0"], { stdio: "ignore", timeout: 10_000 });
-  // A lingering user whose scope failed may be on a box that is shutting down, or whose manager is not up yet: probe again next run.
-  if (cacheFile && (scopes || !lingers)) {
+  // A lingering user whose scope failed may be on a box that is shutting down, or whose manager is not up yet: probe again in a while.
+  if (cacheFile) {
     try {
       fs.mkdirSync(ROOT, { recursive: true });
       for (const name of fs.readdirSync(ROOT)) {
         if (name.startsWith("scoped-") && path.join(ROOT, name) !== cacheFile) fs.rmSync(path.join(ROOT, name), { force: true });
       }
-      fs.writeFileSync(cacheFile, scopes ? "1\n" : "0\n");
+      fs.writeFileSync(cacheFile, scopes ? "1\n" : lingers ? `0:${Date.now()}\n` : "0\n");
     } catch { /* optional cache */ }
   }
   return scopes;
@@ -1183,7 +1241,7 @@ async function serve(session: Session) {
     applyLive();
   };
 
-  if (run.stayOn) await restored({ cli: run.stayOn.argv[0]!, say, stop: session.whenCancelled });
+  if (run.stayOn) await restored({ cli: run.stayOn.argv[0]!, say, stop: session.whenCancelled, known: freshSelfInfo() });
   if (session.cancelled) return stop();
   const created = await ensureRepo(bare);
   // A new repository, or one without the commits the laptop got from origin, gets them from origin before the laptop is asked for anything.
@@ -1204,31 +1262,19 @@ async function serve(session: Session) {
   let current = run.state;
   const starting: Replacing = { key: run.key, cwd: run.cwd, script: run.script, argv: run.argv, tree: run.tree, kind: run.needs.lifetime.kind };
   const startedAgo = (older: { readonly startedAt: number }) => `started ${minutes(Date.now() - older.startedAt)}m ago`;
-  /**
-   * Moves the worktree to a laptop state and records it, as one step under the worktree's lock. The checks that ran on
-   * other files with no client are stopped by it: says so, and resolves with them.
-   */
-  const moveTo = async (state: Sha) => {
-    const unfollowed = await withLock(stateDir, async () => {
-      await materialize(run, bare, wt, state);
-      return moveWorktree(run.key, { state, tree: (await git(bare, ["rev-parse", `${state}^{tree}`])).toString().trim(), delivered: run.delivered }, runId);
-    });
-    for (const older of unfollowed) {
-      say(replaces(starting, older.info)
-        ? `[remote] replaced run ${older.runId} (${startedAgo(older)})\n`
-        : `[remote] stopped run ${older.runId} (\`${older.info.argv.join(" ")}\`, ${startedAgo(older)}): this worktree has other files now, and no client followed it\n`);
-    }
-    return unfollowed;
-  };
-  const unfollowed = await moveTo(current);
+  /** Moves the worktree to a laptop state and records it, as one step under the worktree's lock; the checks that ran on other files are told. */
+  const moveTo = (state: Sha) => withLock(stateDir, async () => {
+    await materialize(run, bare, wt, state);
+    moveWorktree(run.key, { state, tree: (await git(bare, ["rev-parse", `${state}^{tree}`])).toString().trim(), delivered: run.delivered }, runId);
+  });
+  await moveTo(current);
   send({ t: "synced", state: current });
   // Setup and the command run the user's code: only for a client that has heard this run.
   await Promise.race([session.confirmed, session.whenCancelled]);
   if (session.cancelled) return stop();
-  const replaced = superseded(runId, starting).filter((older) => !unfollowed.some((gone) => gone.runId === older.runId) && stopJob(older.runId, older.why));
+  const replaced = superseded(runId, starting).filter((older) => stopJob(older.runId, "superseded"));
   for (const older of replaced) say(`[remote] replaced run ${older.runId} (${startedAgo(older)})\n`);
-  const ending = [...unfollowed, ...replaced];
-  for (const deadline = Date.now() + REPLACE_WAIT_MS; Date.now() < deadline && !session.cancelled && ending.some((older) => isLive(older.runId, readJob(older.runId)));) await sleep(200);
+  for (const deadline = Date.now() + REPLACE_WAIT_MS; Date.now() < deadline && !session.cancelled && replaced.some((older) => isLive(older.runId, readJob(older.runId)));) await sleep(200);
   if (session.cancelled) return stop();
   if (down()) return;
 

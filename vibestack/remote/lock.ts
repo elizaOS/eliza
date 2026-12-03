@@ -69,13 +69,28 @@ async function withBreakerLock(lock: string, body: () => void): Promise<void> {
   }
 }
 
-function isStale(lock: string, staleMs: number): boolean | null {
-  try {
-    const rawPid = fs.readFileSync(path.join(lock, "pid"), "utf8").trim();
-    const holder = /^\d+$/.test(rawPid) ? Number(rawPid) : NaN;
-    if ((read(path.join(lock, "boot")) ?? BOOT) !== BOOT || !holderAlive(holder)) return true;
-    return Date.now() - fs.statSync(lock).mtimeMs > staleMs;
-  } catch { return null; }
+/** How often a holder touches its lock. */
+const refreshMsOf = (staleMs: number) => Math.min(60_000, Math.max(10, Math.floor(staleMs / 4)));
+
+/**
+ * One waiter's view of a lock: true when it may take it over, false while its holder lives, null when it vanished.
+ * A live holder's lock older than `staleMs` is taken over only once it stayed untouched for two of the holder's
+ * touches by this waiter's awake clock: after a machine resumes from a suspend every lock looks old until its
+ * holder, resumed too, touches it again.
+ */
+function staleness(lock: string, staleMs: number): () => boolean | null {
+  let untouched: { readonly mtimeMs: number; readonly since: number } | null = null;
+  return () => {
+    try {
+      const rawPid = fs.readFileSync(path.join(lock, "pid"), "utf8").trim();
+      const holder = /^\d+$/.test(rawPid) ? Number(rawPid) : NaN;
+      if ((read(path.join(lock, "boot")) ?? BOOT) !== BOOT || !holderAlive(holder)) return true;
+      const { mtimeMs } = fs.statSync(lock);
+      if (Date.now() - mtimeMs <= staleMs) { untouched = null; return false; }
+      if (untouched?.mtimeMs !== mtimeMs) untouched = { mtimeMs, since: performance.now() };
+      return performance.now() - untouched.since > 2 * refreshMsOf(staleMs);
+    } catch { return null; }
+  };
 }
 
 /**
@@ -94,6 +109,7 @@ async function acquire(lock: string, staleMs: number, deadline: number): Promise
   fs.writeFileSync(path.join(scratch, "boot"), BOOT);
   let acquired = false;
   let waitMs = 25;
+  const isStale = staleness(lock, staleMs);
   try {
     for (;;) {
       try {
@@ -105,7 +121,7 @@ async function acquire(lock: string, staleMs: number, deadline: number): Promise
         if (!isContentionError(error)) throw error;
       }
       if (Date.now() >= deadline) return null;
-      const stale = isStale(lock, staleMs);
+      const stale = isStale();
       if (stale === null) {
         await sleep(VANISHED_MS);
         waitMs = 25;
@@ -117,7 +133,7 @@ async function acquire(lock: string, staleMs: number, deadline: number): Promise
         continue;
       }
       await withBreakerLock(lock, () => {
-        if (isStale(lock, staleMs)) removeUnchecked(lock);
+        if (isStale()) removeUnchecked(lock);
       });
       waitMs = 25;
     }
@@ -127,7 +143,7 @@ async function acquire(lock: string, staleMs: number, deadline: number): Promise
 }
 
 async function holding<T>(lock: string, owner: string, staleMs: number, body: () => T | Promise<T>): Promise<T> {
-  const refreshMs = Math.min(60_000, Math.max(10, Math.floor(staleMs / 4)));
+  const refreshMs = refreshMsOf(staleMs);
   const heartbeat = setInterval(() => {
     try {
       if (readOwner(lock) === owner) touch(lock);
