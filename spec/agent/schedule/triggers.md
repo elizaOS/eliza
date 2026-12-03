@@ -276,8 +276,9 @@ pure def lawWhatTheOwnerSaidIsShown(fromAgent: bool): bool = historyShows(fromAg
 
 ### A communications recap accounts for its three owner-scoped reads
 
-When the owner explicitly asks Workflows to schedule a Slack, Telegram and
-email recap, the trigger saves that program for its named conversation.
+When the owner's request positively lists Slack, Telegram and email for a
+scheduled recap, the trigger saves that program for its named
+conversation. Exclusions or ambiguous source lists are refused.
 The ordinary trigger and chat request bodies cannot supply this program.
 An edit can change its title and cron while keeping its existing
 instructions and conversation. Each run attempts those three reads
