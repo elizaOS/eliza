@@ -208,7 +208,7 @@ const tree = (dir: string) => Object.fromEntries(fs.globSync("**/*", { cwd: dir,
   .map((f) => path.join(f.parentPath, f.name)).sort().map((f) => [path.relative(dir, f), fs.readFileSync(f, "utf8")]));
 /** The package's own test run: `vitest run` on its vitest.config.ts. */
 const vitest = (dir: string, env: Record<string, string> = {}, rerun?: string, mode = "normal", filters: string[] = []) => new Promise<{ status: number | null; said: string }>((resolve) => {
-  const options = { env: { ...process.env, NO_COLOR: "1", ...env } };
+  const options = { env: { ...process.env, NO_COLOR: "1", SPEC_TESTS: "", ...env } };
   const child = rerun
     ? spawn(rerun, { ...options, cwd: dir, shell: true })
     : spawn(process.execPath, [path.join(root, "node_modules/vitest/vitest.mjs"), "run", "--root", dir, "--mode", mode === "normal" ? "test" : mode, ...filters], options);
@@ -317,6 +317,9 @@ export const identity = contract({ input: Schema.Int, run: (value: number) => va
     expect(await generateTests(dir)).toEqual({ written: files.slice(0, 1), unchanged: files.slice(1), removed: [], skipped });
     const filtered = await vitest(dir, {}, undefined, "normal", ["--testNamePattern", "clamped"]);
     expect(filtered.status, filtered.said).toBe(0);
+    expect(fs.existsSync(receipt)).toBe(false);
+    const checked = await vitest(dir, { SPEC_TESTS: root });
+    expect(checked.status, checked.said).toBe(0);
     expect(fs.existsSync(receipt)).toBe(false);
     const seeded = JSON.stringify({ fingerprint: testInputs(dir) });
     fs.writeFileSync(receipt, seeded);

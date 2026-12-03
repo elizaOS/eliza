@@ -70,16 +70,17 @@ function statEntry(file: string, checkGen?: (text: string) => boolean, wantNames
   const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
   if (!stat) return undefined;
   const at = formatStamp(stat);
+  const bytes = fs.readFileSync(file);
+  const sha = createHash("sha256").update(bytes).digest("hex");
   const cached = fileDigestCache.get(file);
-  if (cached && cached.stamp === at) {
+  if (cached?.stamp === at && cached.sha === sha) {
     putDigestCache(file, cached);
     return cached;
   }
-  const bytes = fs.readFileSync(file);
   const text = checkGen || wantNames ? bytes.toString("utf8") : undefined;
   const entry: Stamped = {
     stamp: at,
-    sha: createHash("sha256").update(bytes).digest("hex"),
+    sha,
     ...(checkGen ? { genImport: checkGen(text!) } : {}),
     ...(wantNames ? { names: extractNamesFromText(text!) } : {}),
   };
@@ -111,7 +112,7 @@ export function cachedFileData<T>(file: string, key: "shelled", compute: (bytes:
   return computed;
 }
 
-/** SHA-256 hex digest of a file, cached in memory while its stat stamp (dev, ino, size, mtimeNs, ctimeNs) is unchanged. */
+/** SHA-256 hex digest of the file contents observed by this read. */
 export function fileDigest(file: string): string {
   const entry = statEntry(file);
   if (!entry) throw new Error(`ENOENT: no such file or directory, open '${file}'`);
