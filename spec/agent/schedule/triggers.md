@@ -168,6 +168,72 @@ pure val weight_tick = 8
 pure val weight_fire = 12
 ```
 
+### A scheduled Messages source needs the owner's current review of the exact occurrence
+
+A communications recap can opt in to a reviewed Messages source. The review
+names the trigger and its saved revision, the original conversation, the
+owner, the enrolled device and enrollment, the owner generation, and when
+the grant was reviewed and expires. It must have been reviewed by the
+occurrence's scheduled time. The private source boundary checks the current grant kept
+by the owner's native authority and the latest saved trigger together. A
+stop, sign-out or loss of the enrolled device supplies no current authority.
+An edit, disable, removal, expired or replaced grant, manual run, event run,
+or stale occurrence cannot admit a Messages read. An ordinary prompt has no
+Messages source. The grant and its admission do not enter the trigger API or
+the model's context. Admission is checked again before returning a native
+read and a revoked or superseded read yields no message data.
+
+```quint
+type ScheduledMessagesGrant = { grantId: str, triggerId: str, revision: int, conversationId: str, ownerId: str, deviceId: str, enrollmentId: str, ownerGeneration: int, reviewedAt: int, expiresAt: int }
+type ScheduledCommunicationsSource = OrdinaryPrompt | ReviewedMessages({ grant: ScheduledMessagesGrant })
+type ScheduledMessagesAuthority = NoMessagesAuthority | CurrentMessagesAuthority({ grantId: str, ownerId: str, deviceId: str, enrollmentId: str, ownerGeneration: int, conversationId: str })
+type ScheduledMessagesOccurrence = { triggerId: str, revision: int, conversationId: str, scheduledAt: int }
+pure val sampleMessagesGrant: ScheduledMessagesGrant = { grantId: "review", triggerId: "trigger", revision: 2, conversationId: "room1", ownerId: "owner", deviceId: "phone", enrollmentId: "enrollment", ownerGeneration: 3, reviewedAt: 900, expiresAt: 3000 }
+pure val sampleMessagesAuthority: ScheduledMessagesAuthority = CurrentMessagesAuthority({ grantId: "review", ownerId: "owner", deviceId: "phone", enrollmentId: "enrollment", ownerGeneration: 3, conversationId: "room1" })
+pure val sampleMessagesOccurrence: ScheduledMessagesOccurrence = { triggerId: "trigger", revision: 2, conversationId: "room1", scheduledAt: 1000 }
+pure val messagesSourceValues = Set(OrdinaryPrompt, ReviewedMessages({ grant: sampleMessagesGrant }))
+pure val messagesAuthorityValues = Set(NoMessagesAuthority, sampleMessagesAuthority)
+pure val messagesOccurrenceValues = Set(sampleMessagesOccurrence, { ...sampleMessagesOccurrence, revision: 1 })
+pure def scheduledMessagesGrantMatches(messagesGrant: ScheduledMessagesGrant, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence, checkedAt: int): bool =
+  messagesGrant.triggerId != "" and messagesGrant.triggerId == messagesOccurrence.triggerId and messagesGrant.revision == messagesOccurrence.revision and
+    messagesGrant.conversationId == messagesOccurrence.conversationId and messagesGrant.reviewedAt >= 0 and
+    messagesGrant.reviewedAt <= messagesOccurrence.scheduledAt and checkedAt < messagesGrant.expiresAt and
+    match messagesAuthority {
+      | NoMessagesAuthority => false
+      | CurrentMessagesAuthority(a) =>
+          a.grantId != "" and a.grantId == messagesGrant.grantId and a.ownerId != "" and a.ownerId == messagesGrant.ownerId and
+          a.conversationId == messagesGrant.conversationId and a.deviceId != "" and a.deviceId == messagesGrant.deviceId and
+          a.enrollmentId != "" and a.enrollmentId == messagesGrant.enrollmentId and a.ownerGeneration > 0 and a.ownerGeneration == messagesGrant.ownerGeneration
+    }
+pure def admitsScheduledMessages(t: Trigger, messagesSource: ScheduledCommunicationsSource, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence): bool = {
+  val activity = t.activity
+  t.life == Saved and t.enabled and t.schedule == CronSchedule and t.lastFiredAt == messagesOccurrence.scheduledAt and t.lastFiredAt > 0 and
+    t.revision == messagesOccurrence.revision and t.room == messagesOccurrence.conversationId and
+    match activity {
+      | Idle => false
+      | Running(r) => r.source == Scheduled and r.revision == t.revision and r.room == t.room and
+          match messagesSource {
+            | OrdinaryPrompt => false
+            | ReviewedMessages(s) => scheduledMessagesGrantMatches(s.grant, messagesAuthority, messagesOccurrence, t.now)
+          }
+    }
+}
+pure def lawAnOrdinaryPromptCannotReadScheduledMessages(t: Trigger, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence): bool =
+  not(admitsScheduledMessages(t, OrdinaryPrompt, messagesAuthority, messagesOccurrence))
+pure def lawARevokedReviewCannotReadScheduledMessages(t: Trigger, messagesSource: ScheduledCommunicationsSource, messagesOccurrence: ScheduledMessagesOccurrence): bool =
+  not(admitsScheduledMessages(t, messagesSource, NoMessagesAuthority, messagesOccurrence))
+pure def lawAChangedTriggerCannotReadScheduledMessages(t: Trigger, messagesSource: ScheduledCommunicationsSource, messagesAuthority: ScheduledMessagesAuthority, messagesOccurrence: ScheduledMessagesOccurrence): bool = {
+  val activity = t.activity
+  admitsScheduledMessages(t, messagesSource, messagesAuthority, messagesOccurrence) implies
+    match activity { | Idle => false | Running(r) => r.revision == t.revision and r.room == t.room }
+}
+pure def lawTheExactCurrentScheduledMessagesReviewIsAdmitted(messagesOccurrence: ScheduledMessagesOccurrence): bool = {
+  val t = { ...initial, life: Saved, schedule: CronSchedule, enabled: true, revision: 2, room: "room1", nextAt: 2000,
+    activity: Running({ source: Scheduled, revision: 2, room: "room1" }), now: 1000, lastFiredAt: 1000 }
+  messagesOccurrence == sampleMessagesOccurrence implies admitsScheduledMessages(t, ReviewedMessages({ grant: sampleMessagesGrant }), sampleMessagesAuthority, messagesOccurrence)
+}
+```
+
 ### An event trigger runs once for each event of its name a conversation turn raises, never for a trigger run's events
 
 When a conversation turn has released its room, it raises core `EventType`

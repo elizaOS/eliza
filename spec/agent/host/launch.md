@@ -270,6 +270,9 @@ counts; it says nothing else about the value. Nothing secret arrives in a file,
 and no credential arrives in the environment: a cloud launch's environment
 names at most the device's mail broker and a bearer that admits only that
 broker's reads ([agent data files](../../os/agentService/config.md)).
+A launch credential establishes the current agent launch. A scheduled Messages
+read also requires the separate source review described in
+[prompt triggers](../schedule/triggers.md#a-scheduled-messages-source-needs-the-owners-current-review-of-the-exact-occurrence).
 
 ```quint
 type SecretLaunchToken = str

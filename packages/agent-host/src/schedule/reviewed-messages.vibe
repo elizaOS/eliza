@@ -1,0 +1,30 @@
+// spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
+import type { IDatabaseAdapter } from "@elizaos/core"
+import {
+  admitsScheduledMessages, type ScheduledCommunicationsSource, type ScheduledMessagesAuthority, type ScheduledMessagesGrant, type ScheduledMessagesOccurrence,
+} from "../../gen/agent__schedule__triggers.effect.vibe"
+import { getTrigger } from "./store.vibe"
+
+interface ScheduledMessagesRead {
+  readonly grant: ScheduledMessagesGrant
+  readonly scheduledAt: number
+  readonly timeZone: string
+}
+
+export effect function authorizeScheduledMessagesRead(
+  adapter: IDatabaseAdapter,
+  occurrence: ScheduledMessagesOccurrence,
+  source: ScheduledCommunicationsSource,
+  currentAuthority: () => ScheduledMessagesAuthority,
+): (ScheduledMessagesRead | undefined)!! {
+  if (source.tag !== "ReviewedMessages") return undefined
+  const stored = getTrigger(adapter, occurrence.triggerId) catch () => undefined
+  if (stored === undefined) return undefined
+  const now = try Clock.currentTimeMillis
+  const authority = Effect.try(currentAuthority) catch () => ({ tag: "NoMessagesAuthority" as const })
+  const state = { ...stored.state, now }
+  if (!admitsScheduledMessages(state, source, authority, occurrence)) return undefined
+  return {
+    grant: source.grant, scheduledAt: occurrence.scheduledAt, timeZone: stored.details.timezone,
+  }
+}
