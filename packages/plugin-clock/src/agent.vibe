@@ -167,6 +167,12 @@ effect function alarmAction(keeper: ClockKeeper, params: Params) {
     const created = after.alarms.items.at(-1)
     return said(`Alarm set for ${hourMinute(hour, minute)}${label ? ` (${label})` : ""}.`, { op: "set", alarm: created })
   }
+  if (op === "undo") {
+    const hidden = snapshot.alarms.hidden
+    const after = keeper.alarm({ type: "undoDelete" }) catch () => undefined
+    if (after === undefined) return refused("Clock has no deleted alarm to restore.")
+    return said(`Restored the ${hourMinute(hidden.hour, hidden.minute)} alarm.`, { op, alarm: after.alarms.items.find((entry) => entry.id === hidden.id) ?? null })
+  }
   if (!["update", "toggle", "snooze", "dismiss", "delete"].includes(op)) return refused(`Unknown alarm action "${op}".`)
   const alarm = alarmTarget(items, params, op)
   if (alarm === undefined) return refused("No single alarm matches: name it by its id from the Clock context.")
@@ -264,7 +270,7 @@ export function clockActions(keeper: ClockKeeper): Action[] {
   return [
     action(clockAlarmActionName, ["SET_ALARM", "MANAGE_ALARM", "SNOOZE_ALARM", "DISMISS_ALARM"],
       "The owner's alarms in Clock, which ring at a clock time on the device. Being woken up is an alarm, and a reminder never stands in for an alarm.", [
-        { name: "action", description: "Op.", required: true, schema: { type: "string", enum: ["set", "update", "toggle", "snooze", "dismiss", "delete", "list"] } },
+        { name: "action", description: "Op.", required: true, schema: { type: "string", enum: ["set", "update", "toggle", "snooze", "dismiss", "delete", "undo", "list"] } },
         { name: "hour", description: "24h hour.", required: false, schema: { type: "integer", minimum: 0, maximum: 23 } },
         { name: "minute", description: "Minute.", required: false, schema: { type: "integer", minimum: 0, maximum: 59 } },
         { name: "days", description: "Repeat days (omit for one-time).", required: false, schema: { type: "array", items: { type: "string" } } },
