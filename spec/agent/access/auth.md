@@ -207,9 +207,15 @@ its enrollment incarnation with the saved communications recap before
 changing the grant. A launch token alone carries no native approval.
 The verifier compares the owner generation to the one in the private
 launch frame, even if an older generation carries a correct signature.
+To prepare what the owner will see, a different native signature names the
+same launch, enrollment, trigger, revision, original conversation and
+decision, together with the review ID and proof expiry. The proposed grant
+expiry is included on authorize. Preparation uses the saved expiry on
+revoke. A preparation proof cannot approve or revoke a grant.
 
 ```quint
 pure val nativeMessagesReviewPurpose = "eliza.native.scheduled-messages-review.v1"
+pure val nativeMessagesReviewPreparePurpose = "eliza.native.scheduled-messages-review-prepare.v1"
 pure def observeNativeMessagesReviewTime(observedAt: int, now: int): int =
   if (now > observedAt) now else observedAt
 pure def nativeMessagesReviewFresh(observedAt: int, expiresAt: int): bool =
@@ -218,6 +224,9 @@ pure def lawNativeMessagesReviewDoesNotUseAnExpiredProof(observedAt: int, expire
   nativeMessagesReviewFresh(observedAt, expiresAt) implies expiresAt > observedAt
 pure def lawNativeMessagesReviewClockNeverGoesBack(observedAt: int, now: int): bool =
   observeNativeMessagesReviewTime(observedAt, now) >= observedAt
+pure def lawNativeMessagesPreparationHasItsOwnPurpose(reviewPurpose: str): bool =
+  reviewPurpose == nativeMessagesReviewPreparePurpose implies reviewPurpose != nativeMessagesReviewPurpose
+pure val reviewPurposeValues = Set(nativeMessagesReviewPreparePurpose, nativeMessagesReviewPurpose)
 ```
 
 ### The Root caller is the local owner of this agent

@@ -67,13 +67,25 @@ public final class LaunchFrame {
   }
 
   Optional<String> signMessagesReview(NativeMessagesReview review, AgentCredentials.Active current, long now) throws GeneralSecurityException {
-    if (nativeMessagesReviewKey == null || current == null || current.expiresAt() <= now || !review.fresh(now) ||
-        !nativeMessagesReviewKey.owner().equals(current.account()) || nativeMessagesReviewKey.ownerGeneration() != current.ownerGeneration())
-      return Optional.empty();
+    if (!review.fresh(now) || !currentMessagesOwner(current, now)) return Optional.empty();
+    return Optional.of(signMessagesProof(review.canonical(epoch, nativeMessagesReviewKey.owner(), nativeMessagesReviewKey.ownerGeneration())));
+  }
+
+  Optional<String> signMessagesReviewPreparation(NativeMessagesReview.Preparation prepare, AgentCredentials.Active current, long now)
+      throws GeneralSecurityException {
+    if (!prepare.fresh(now) || !currentMessagesOwner(current, now)) return Optional.empty();
+    return Optional.of(signMessagesProof(prepare.canonical(epoch, nativeMessagesReviewKey.owner(), nativeMessagesReviewKey.ownerGeneration())));
+  }
+
+  private boolean currentMessagesOwner(AgentCredentials.Active current, long now) {
+    return nativeMessagesReviewKey != null && current != null && current.expiresAt() > now &&
+      nativeMessagesReviewKey.owner().equals(current.account()) && nativeMessagesReviewKey.ownerGeneration() == current.ownerGeneration();
+  }
+
+  private String signMessagesProof(byte[] canonical) throws GeneralSecurityException {
     Mac hmac = Mac.getInstance("HmacSHA256");
     hmac.init(new SecretKeySpec(nativeMessagesReviewKey.bytes(), "HmacSHA256"));
-    byte[] signature = hmac.doFinal(review.canonical(epoch, nativeMessagesReviewKey.owner(), nativeMessagesReviewKey.ownerGeneration()));
-    return Optional.of(String.format(Locale.ROOT, "%064x", new BigInteger(1, signature)));
+    return String.format(Locale.ROOT, "%064x", new BigInteger(1, hmac.doFinal(canonical)));
   }
 
   public LaunchFrame next(String token, Credential credential, String storageKey) {

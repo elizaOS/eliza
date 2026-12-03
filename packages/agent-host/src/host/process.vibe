@@ -54,7 +54,7 @@ module node {
   import { hostModulesAdmitted } from "../../gen/agent__plugins__bundle.effect.vibe"
   import { runStateOf, statusRoutes } from "./status.vibe"
   import { authRoutes, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations } from "../access/auth.vibe"
-  import { nativeMessagesReviewRoute } from "../schedule/reviewed-messages.vibe"
+  import { nativeMessagesReviewPrepareRoute, nativeMessagesReviewRoute } from "../schedule/reviewed-messages.vibe"
   import { createRouter } from "../access/router.vibe"
   import { listenOnSocket } from "../access/socket.vibe"
   import { feedsOver } from "../access/event-feeds.vibe"
@@ -337,8 +337,11 @@ module node {
         routes: [
           ...statusRoutes({ agentId, name: launch.character.name, serverInstanceId: status.serverInstanceId, backend: backendOf(launch.model), embeddings: launch.embeddings, state: () => runStateOf(lifecycle.get()), binding: () => Effect.runSync(models.state()), now: Date.now }),
           ...authRoutes(agentId),
-          ...(nativeMessagesReview === undefined ? [] : [nativeMessagesReviewRoute(adapter, agentId, nativeMessagesReview,
-            () => runStateOf(lifecycle.get()) === "running")]),
+          ...(nativeMessagesReview === undefined ? [] : [
+            nativeMessagesReviewPrepareRoute(adapter, agentId, nativeMessagesReview.prepare,
+              () => runStateOf(lifecycle.get()) === "running", conversations.find),
+            nativeMessagesReviewRoute(adapter, agentId, nativeMessagesReview.commit, () => runStateOf(lifecycle.get()) === "running"),
+          ]),
           ...conversationRoutes(runtime, conversationOwner, launch.character.name, events.conversationUpdated, device),
           ...enrollment.routes,
           ...(launch.callerRole === "owner" ? proposalReviewRoutes(adapter, enrollment.deviceSender, agenda === undefined ? "workflow" : "agenda-and-workflow") : []),

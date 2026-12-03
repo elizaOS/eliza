@@ -3,7 +3,7 @@
 module node {
   import { Redacted } from "effect"
   import { createHash, createHmac, timingSafeEqual } from "node:crypto"
-  import { consumeNativeWalletApproval, initialNativeWalletReplay, nativeMessagesReviewFresh, nativeMessagesReviewPurpose, nativeWalletApprovalCurrent, nativeWalletOperationOf, nativeWalletPurpose, observeNativeMessagesReviewTime, observeNativeWalletTime, type Caller, type NativeWalletFinish, type NativeWalletProof, type NativeWalletTarget } from "../../gen/agent__access__auth.ts"
+  import { consumeNativeWalletApproval, initialNativeWalletReplay, nativeMessagesReviewFresh, nativeMessagesReviewPreparePurpose, nativeMessagesReviewPurpose, nativeWalletApprovalCurrent, nativeWalletOperationOf, nativeWalletPurpose, observeNativeMessagesReviewTime, observeNativeWalletTime, type Caller, type NativeWalletFinish, type NativeWalletProof, type NativeWalletTarget } from "../../gen/agent__access__auth.ts"
   import type { NativeWalletAuthorizations, NativeWalletExportClaim, NativeWalletImportPreviewClaim } from "../host/module.vibe"
 
   const digest = (text: string): Buffer => createHash("sha256").update(text).digest()
@@ -34,7 +34,7 @@ module node {
     return (family === "evm" || family === "solana") && walletAddress[family].test(address)
   }
 
-  export interface NativeMessagesReviewTerms {
+  export interface NativeMessagesPreparationTerms {
     readonly id: string
     readonly ownerId: string
     readonly organizationId: string
@@ -44,37 +44,57 @@ module node {
     readonly triggerId: string
     readonly revision: number
     readonly conversationId: string
-    readonly digest: string
     readonly decision: "authorize" | "revoke"
     readonly grantExpiresAt: number
     readonly expiresAt: number
   }
 
+  export interface NativeMessagesReviewTerms extends NativeMessagesPreparationTerms {
+    readonly digest: string
+  }
+
+  declare const verifiedMessagesPreparation: unique symbol
   declare const verifiedMessagesReview: unique symbol
+  export type VerifiedMessagesPreparation = NativeMessagesPreparationTerms & { readonly [verifiedMessagesPreparation]: true }
   export type VerifiedMessagesReview = NativeMessagesReviewTerms & { readonly [verifiedMessagesReview]: true }
+
+  export interface NativeMessagesReviews {
+    readonly prepare: (terms: NativeMessagesPreparationTerms, proof: string, now: number) => VerifiedMessagesPreparation | undefined
+    readonly commit: (terms: NativeMessagesReviewTerms, proof: string, now: number) => VerifiedMessagesReview | undefined
+  }
 
   export function nativeMessagesReviewAuthorizations(
     key: Redacted.Redacted<string>, epoch: number, ownerId: string, organizationId: string, ownerGeneration: number,
-  ): ((terms: NativeMessagesReviewTerms, proof: string, now: number) => VerifiedMessagesReview | undefined) | undefined {
+  ): NativeMessagesReviews | undefined {
     const encoded = Redacted.value(key)
     const secret = Buffer.from(encoded, "base64url")
     if (secret.length !== 32 || secret.toString("base64url") !== encoded ||
         !Number.isSafeInteger(epoch) || epoch <= 0 || !Number.isSafeInteger(ownerGeneration) || ownerGeneration <= 0 ||
         ![ownerId, organizationId].every((part) => scopePart.test(part))) return undefined
     let observedAt = 0
-    return (terms, proof, now) => {
-      if (!Number.isSafeInteger(now) || now < 0) return undefined
+    const current = (terms: NativeMessagesPreparationTerms, proof: string, now: number): boolean => {
+      if (!Number.isSafeInteger(now) || now < 0) return false
       observedAt = observeNativeMessagesReviewTime(observedAt, now)
-      if (terms.ownerId !== ownerId || terms.organizationId !== organizationId || terms.ownerGeneration !== ownerGeneration ||
-          ![terms.deviceId, terms.enrollmentId, terms.triggerId, terms.conversationId].every((part) => scopePart.test(part)) ||
-          !Number.isSafeInteger(terms.revision) || terms.revision <= 0 ||
-          !Number.isSafeInteger(terms.grantExpiresAt) || terms.grantExpiresAt <= 0 ||
-          !Number.isSafeInteger(terms.expiresAt) || !nativeMessagesReviewFresh(observedAt, terms.expiresAt) ||
-          !requestIdPattern.test(terms.id) || !digestPattern.test(terms.digest) || !digestPattern.test(proof)) return undefined
-      const scope = [nativeMessagesReviewPurpose, epoch, ownerId, organizationId, terms.deviceId, terms.enrollmentId, ownerGeneration,
-        terms.triggerId, terms.revision, terms.conversationId, terms.digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt].join("\n")
+      return terms.ownerId === ownerId && terms.organizationId === organizationId && terms.ownerGeneration === ownerGeneration &&
+        [terms.deviceId, terms.enrollmentId, terms.triggerId, terms.conversationId].every((part) => scopePart.test(part)) &&
+        Number.isSafeInteger(terms.revision) && terms.revision > 0 && Number.isSafeInteger(terms.grantExpiresAt) &&
+        Number.isSafeInteger(terms.expiresAt) && nativeMessagesReviewFresh(observedAt, terms.expiresAt) &&
+        (terms.decision === "authorize" || terms.decision === "revoke") && requestIdPattern.test(terms.id) && digestPattern.test(proof)
+    }
+    const authentic = (purpose: string, terms: NativeMessagesPreparationTerms, proof: string, digest: readonly string[]): boolean => {
+      const scope = [purpose, epoch, ownerId, organizationId, terms.deviceId, terms.enrollmentId, ownerGeneration,
+        terms.triggerId, terms.revision, terms.conversationId, ...digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt].join("\n")
       const expected = createHmac("sha256", secret).update(scope).digest()
-      return timingSafeEqual(expected, Buffer.from(proof, "hex")) ? Object.freeze({ ...terms }) as VerifiedMessagesReview : undefined
+      return timingSafeEqual(expected, Buffer.from(proof, "hex"))
+    }
+    return {
+      prepare: (terms, proof, now) => current(terms, proof, now) &&
+        (terms.decision === "authorize" ? terms.grantExpiresAt > observedAt : terms.grantExpiresAt === 0) &&
+        authentic(nativeMessagesReviewPreparePurpose, terms, proof, [])
+        ? Object.freeze({ ...terms }) as VerifiedMessagesPreparation : undefined,
+      commit: (terms, proof, now) => current(terms, proof, now) && terms.grantExpiresAt > 0 && digestPattern.test(terms.digest) &&
+        authentic(nativeMessagesReviewPurpose, terms, proof, [terms.digest])
+        ? Object.freeze({ ...terms }) as VerifiedMessagesReview : undefined,
     }
   }
 
@@ -110,7 +130,7 @@ module node {
 
 import { authMe, authStatus, type Caller } from "../../gen/agent__access__auth.ts"
 import type { LocalRoute, Route } from "@elizaos/agent"
-export { callerOf, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations, type NativeMessagesReviewTerms, type VerifiedMessagesReview } from node
+export { callerOf, nativeMessagesReviewAuthorizations, nativeWalletAuthorizations, type NativeMessagesPreparationTerms, type NativeMessagesReviewTerms, type NativeMessagesReviews, type VerifiedMessagesPreparation, type VerifiedMessagesReview } from node
 
 export const authStatusRoute = { method: "GET", path: "/api/auth/status" } as const satisfies Route
 
