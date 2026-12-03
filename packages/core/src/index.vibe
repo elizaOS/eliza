@@ -1183,6 +1183,13 @@ export {
   SecretCipherUnavailableError,
 } from "./utils/crypto-primitives.vibe"
 export {
+  readSecretSetting,
+  SecretSettingRefused,
+  type SecretSettingInput,
+  type SecretSettingInstance,
+  type SettingInstance,
+} from "./kinds/setting.vibe"
+export {
   type OptimizationRootDirResolver,
   registerOptimizationRootDirResolver,
 } from "./runtime/agent-settings.vibe"

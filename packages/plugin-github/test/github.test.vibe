@@ -1,6 +1,6 @@
 // spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"
 import { assert, describe, it } from "@effect/vitest"
-import type { ActionResult, IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { readSecretSetting, type ActionResult, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance, type UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
 import { githubActionRun } from "../src/index.vibe"
 
@@ -29,6 +29,7 @@ function ownerRuntime(): IAgentRuntime {
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: (key: string) => settings[key] ?? null,
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
     getCache: async (key: string) => rows.get(key),
     setCache: async (key: string, value: unknown) => { rows.set(key, value); return true },
     deleteCache: async (key: string) => rows.delete(key),

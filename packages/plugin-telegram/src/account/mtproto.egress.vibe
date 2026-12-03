@@ -1,0 +1,24 @@
+// spec/telegram/account.md, "The app's API hash leaves only to its shape check, the MTProto client and the QR login request"
+import { declassifyToTelegramApiHashShape, type SecretTelegramApiHash } from "../../gen/telegram__account.effect.vibe"
+
+module mtproto {
+  import { Redacted } from "effect"
+  import { TelegramClient } from "@mtcute/core/client.js"
+  import { declassifyToMtprotoClient, declassifyToTelegramLoginToken, type SecretTelegramApiHash } from "../../gen/telegram__account.effect.vibe"
+
+  type DirectClientOptions = Extract<ConstructorParameters<typeof TelegramClient>[0], { readonly apiId: number }>
+
+  export function mtprotoClient(apiHash: Redacted.Redacted<SecretTelegramApiHash>, options: Omit<DirectClientOptions, "apiHash">): TelegramClient {
+    return new TelegramClient({ ...options, apiHash: declassifyToMtprotoClient(Redacted.value(apiHash)) })
+  }
+
+  export function exportLoginToken(client: TelegramClient, apiId: number, apiHash: Redacted.Redacted<SecretTelegramApiHash>, abortSignal: AbortSignal | undefined) {
+    return client.call({ _: "auth.exportLoginToken", apiId, apiHash: declassifyToTelegramLoginToken(Redacted.value(apiHash)), exceptIds: [] }, { abortSignal })
+  }
+}
+
+export { exportLoginToken, mtprotoClient } from mtproto
+
+export function telegramApiHashWellFormed(apiHash: Redacted.Redacted<SecretTelegramApiHash>): boolean {
+  return /^[0-9a-f]{32}$/i.test(declassifyToTelegramApiHashShape(Redacted.value(apiHash)))
+}
