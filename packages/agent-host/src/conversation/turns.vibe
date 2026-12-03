@@ -166,6 +166,7 @@ module node {
     readonly key?: KeyedTurn
     readonly device?: (message: Memory & { readonly id: UUID }, signal: AbortSignal) => Promise<DeviceTurnSession | undefined>
     readonly taskPresentation?: ChatTaskTurn
+    readonly scheduledRecap?: AgentTurnProcessingOptions["scheduledRecap"]
   }
 
   interface KeyedTurn {
@@ -290,6 +291,7 @@ module node {
           roomHandlerLease: lease, abortSignal: signal, ...(options.onStreamChunk === undefined ? {} : { onStreamChunk: options.onStreamChunk }),
           ...(replyTarget === undefined ? {} : { replyTarget }),
           ...(session?.context === undefined ? {} : { deviceContext: session.context }),
+          ...(options.scheduledRecap === undefined ? {} : { scheduledRecap: options.scheduledRecap }),
           ...(options.display === undefined ? {} : {
             onReplyRestart: options.display.restart, onPlanningAcknowledgment: options.display.acknowledge,
             onActivityStatus: ({ actionName, label }: { actionName: string; label: string }) => options.display?.tool(actionName, label),

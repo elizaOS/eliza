@@ -28,6 +28,7 @@ module node {
     readonly scheduledAtIso?: string
     readonly cronExpression?: string
     readonly eventKind?: string
+    readonly program?: "communications-recap-v1"
   }
 
   export interface TriggerRun {
@@ -85,6 +86,7 @@ module node {
   const Details = Schema.Struct({
     displayName: Text, instructions: Text, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: Text,
     scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
+    program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
   })
   const Run = Schema.Struct({
     startedAt: Schema.Number, finishedAt: Schema.Number,

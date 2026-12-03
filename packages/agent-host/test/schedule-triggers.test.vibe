@@ -13,6 +13,7 @@ module node {
   import { vi } from "vitest"
   import { EventType, MISSED_SCHEDULED_OCCURRENCE_TEXT, stringToUuid, validateUuid, type UUID } from "@elizaos/core"
   import type { RunningAgent } from "../src/host/process.vibe"
+  import { promptTriggersServiceType, type PromptTriggersApi } from "../src/schedule/triggers.vibe"
   import { getTrigger, triggerKeeping } from "../src/schedule/store.vibe"
   import { held, text, type CloudFake } from "./support/cloud-fake.ts"
   import { account, type LaunchFrame } from "./support/scratch.ts"
@@ -98,6 +99,43 @@ module node {
 
   const runsOf = (bench: Bench, id: string) => ask<Replies["runs"]>(bench, "GET", `/api/triggers/${id}/runs`)
   const shape = (runs: readonly WireRun[]) => runs.map(({ status, source, error }) => ({ status, source, ...(error === undefined ? {} : { error }) }))
+
+  export async function communicationsRecapJourney(bench: Bench) {
+    const room = await ask<Replies["conversation"]>(bench, "POST", "/api/conversations", { title: "Nightly recap" })
+    const conversationId = room.body.conversation.id
+    const path = `/api/conversations/${conversationId}/messages`
+    const forgedTrigger = await ask<Replies["any"]>(bench, "POST", "/api/triggers", prompt({ ...everyMinute, program: "communications-recap-v1" }))
+    const forgedTurn = await ask<Replies["any"]>(bench, "POST", path, { text: "Good evening", scheduledRecap: { startAt: "2026-12-02T00:00:00Z", endAt: "2026-12-02T22:00:00Z" } })
+    bench.cloud.script(text("Good evening."))
+    const ordinary = await ask<Replies["any"]>(bench, "POST", path, {
+      text: "Good evening", metadata: { scheduledRecap: { startAt: "2026-12-02T00:00:00Z", endAt: "2026-12-02T22:00:00Z" } },
+    })
+    const runtime = bench.running.runtime
+    const prompts = runtime.getService<PromptTriggersApi>(promptTriggersServiceType)
+    if (prompts === null) throw new Error("The prompt triggers module is unavailable")
+    const due = new Date(Math.ceil(Date.now() / 60_000) * 60_000)
+    const created = await prompts.create({
+      displayName: "Nightly recap", instructions: "Summarize Slack, Telegram and email for the day.", timezone: "UTC",
+      timing: { kind: "cron", expression: `${due.getUTCMinutes()} ${due.getUTCHours()} * * *` },
+      deliveryConversationId: conversationId, program: "communications-recap-v1",
+    })
+    if (created.kind !== "saved") throw new Error("The recap was not saved")
+    const { id, revision } = created.trigger
+    const enabled = await prompts.setEnabled(id, true, { tag: "AtRevision", revision })
+    if (enabled.kind !== "saved" || !enabled.trigger.enabled) throw new Error("The recap was not enabled")
+    const before = inferences(bench.cloud)
+    vi.setSystemTime(due.getTime() + 1_000)
+    const run = await settle("the scheduled recap", () => runsOf(bench, id), ({ body }) => body.runs.length > 0)
+    const history = await ask<{ readonly messages: readonly { readonly role: string; readonly text: string }[] }>(bench, "GET", path)
+    const ordinaryReply = history.body.messages.find(({ text }) => text.startsWith("Good evening."))
+    const recapReply = history.body.messages.find(({ text }) => text.startsWith("I couldn't read the sources"))
+    return {
+      forgedTrigger: forgedTrigger.status, forgedTurn: forgedTurn.status, ordinary: ordinary.status,
+      runs: shape(run.body.runs), storedProgram: (await prompts.list()).find((trigger) => trigger.id === id)?.program,
+      recapInferences: inferences(bench.cloud) - before,
+      ordinaryReply: ordinaryReply?.text, recapReply: recapReply?.text,
+    }
+  }
 
   async function refusals(bench: Bench, at: number) {
     const sent = [
@@ -334,7 +372,7 @@ module node {
   }
 }
 
-import { fakeClock, missedAfterRestart, observeLegacyEvent, planMissed, realClock, seedLegacyEvent, triggerJourney, type Bench } from node
+import { communicationsRecapJourney, fakeClock, missedAfterRestart, observeLegacyEvent, planMissed, realClock, seedLegacyEvent, triggerJourney, type Bench } from node
 
 effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRole: "owner" | "user" = "owner") {
   const frame = launchFrame({ credential: { version: 1, value: deviceKey } })
@@ -350,6 +388,19 @@ effect function agent(state: Scratch, cloud: CloudFake, socket: string, callerRo
 }
 
 const unavailable = "Prompt automation delivery conversation is unavailable"
+
+it.effect('A scheduled communications recap accounts for each read when the model chooses no tools (spec/agent/schedule/triggers.md, "A communications recap accounts for its three owner-scoped reads")', effect () => {
+  const state = try scratch("scheduled-communications-recap")
+  const cloud = try cloudFake(deviceKey)
+  try acquireRelease(Effect.sync(() => fakeClock(Date.now())), () => Effect.sync(() => realClock()))
+  const bench = try agent(state, cloud, "agent.sock")
+  const observed = try host("communications recap journey", () => communicationsRecapJourney(bench))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    forgedTrigger: 400, forgedTurn: 400, ordinary: 200,
+    runs: [{ status: "success", source: "scheduler" }], storedProgram: "communications-recap-v1",
+    recapInferences: 0, ordinaryReply: "Good evening.", recapReply: "I couldn't read the sources for this recap.\n\nSlack: unavailable\nTelegram: unavailable\nGmail: unavailable\nPhone Messages: unavailable",
+  }))
+}, 300_000)
 
 it.effect('A trigger is saved disabled, fires once on its saved clock, keeps edits made during its run, runs now while disabled, runs once per event, fails without its conversation and keeps 100 records (spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A run\'s prompt is told to the model as the trigger that fired, and the history never shows it as the owner\'s message")', effect () => {
   const state = try scratch("schedule-triggers")
