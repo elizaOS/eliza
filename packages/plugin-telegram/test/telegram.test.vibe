@@ -390,6 +390,12 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.isTrue(await runPromise(list.send({ type: "toggleMute", chat: "chat:3001", muted: true })))
     assert.deepStrictEqual([(await runPromise(list.view())).state.mutedChats, await runPromise(list.can({ type: "toggleMute", chat: "chat:3001", muted: true }))], [["chat:3001"], false])
     await runPromise(list.send({ type: "toggleMute", chat: "chat:3001", muted: false }))
+    assert.isTrue(await runPromise(list.send({ type: "toggleMute", chat: "chat:3001", muted: true })))
+    const relisted = await runPromise(chatListScreen(phone, 2))
+    await runPromise(relisted.send({ type: "sessionChanged", credentialRev: signed.auth.credentialRev, signedIn: true }))
+    const relistedView = await runPromise(relisted.view())
+    assert.deepStrictEqual([relistedView.chats.find((chat) => chat.chat === "chat:3001")?.muteUntil, relistedView.state.mutedChats, await runPromise(relisted.can({ type: "toggleMute", chat: "chat:3001", muted: false }))], [2147483647, ["chat:3001"], true])
+    assert.isTrue(await runPromise(relisted.send({ type: "toggleMute", chat: "chat:3001", muted: false })))
 
     const talk = await runPromise(conversationScreen(phone))
     await runPromise(talk.send({ type: "sessionChanged", signedIn: true }))
