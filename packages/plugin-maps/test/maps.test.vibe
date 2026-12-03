@@ -1088,7 +1088,7 @@ it.live(`Share a place only once I agree, and hear where Maps works: the asking 
   try Effect.try(() => assert.deepStrictEqual({
     asked: [asked.success, asked.text, (asked.data as { readonly state?: string }).state],
     yes: [yes.success, shared?.kind === "handoff" ? [shared.handoffKind, shared.geoUri, shared.webUri] : shared?.kind],
-    again: again.success, no: [no.success, no.text],
+    again: [again.success, (again.data as { readonly state?: string }).state], no: [no.success, no.text],
     shown: [
       [asked.verifiedUserFacing, (asked.userFacingText ?? "").startsWith("Share the location of Ferry Building?"), (asked.userFacingText ?? "").includes("Share location")],
       [yes.verifiedUserFacing, recognizedMapsCards(yes.userFacingText ?? "").length, withoutMapsCards(yes.userFacingText ?? "").trim()],
@@ -1098,7 +1098,7 @@ it.live(`Share a place only once I agree, and hear where Maps works: the asking 
   }, {
     asked: [true, "Share the location of Ferry Building?", "confirmation-required"],
     yes: [true, ["share", "geo:37.7955,-122.3937?q=37.7955,-122.3937(Ferry%20Building)", "https://www.openstreetmap.org/?mlat=37.7955&mlon=-122.3937#map=17/37.7955/-122.3937"]],
-    again: false, no: [false, "The owner declined, so the location of Ferry Building was not shared."],
+    again: [true, "confirmation-required"], no: [false, "The owner declined, so the location of Ferry Building was not shared."],
     shown: [[true, true, true], [true, 1, ""], [undefined, undefined]],
     coverage: [true, "Maps covers World (dataset 2026-11). Routes: driving and walking, with alternatives. No transit schedules or offline use. Searches, search areas and route points are sent to Eliza Cloud and Google Maps Platform for search, operated by Google. Data: Google Maps Platform via Eliza Cloud"],
   }))
