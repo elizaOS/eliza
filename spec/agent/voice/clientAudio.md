@@ -348,27 +348,31 @@ pure def lawAtMostFourSessionsAreOpen(open: int): bool = open >= maxLiveSessions
 A request with `soFar: true` asks what the open segment has said so far.
 After the request's frames, when the session has an open segment that
 the same request does not end, and at least 250 ms have passed since the
-session's last such recognition ended, the device's local transcription
-model recognises the segment's newest 48,000 samples (three seconds) as
-an interim transcription, and the answer adds `soFar = {turnId, text,
-heardMs, levelDbfs}`: the segment's turn, what was heard, how much audio
-the segment holds in milliseconds, and the level of the recognised audio
-as for `final`. The segment stays open and keeps its audio, so its final
-still holds every sample. Otherwise, and when that recognition fails, the
-answer carries no `soFar`, still answers 200, and leaves the segment
-open; a request that ends the segment is answered by its `final`.
-Nothing heard so far is published on the event stream, and its text is
-never logged.
+session's last such recognition began, the device's local transcription
+model recognises the newest 48,000 samples (three seconds) the segment
+has received, past its 120-second bound too, as an interim
+transcription, and the answer adds `soFar = {turnId, text, heardMs,
+levelDbfs}`: the segment's turn, what was heard, how much audio the
+segment has received in milliseconds, and the level of the recognised
+audio as for `final`. The segment stays open and keeps its audio, so its
+final still holds every sample it keeps. Otherwise, and when that
+recognition fails, the answer carries no `soFar`, still answers 200, and
+leaves the segment open; a request that ends the segment is answered by
+its `final`. Nothing heard so far is published on the event stream, and
+its text is never logged: the interim transcription's model-call log row
+holds no response ([model calls](../../core/models.md)). A final's text
+is logged as any model call's response is, since it is the turn the
+session hears.
 
 ```quint
 pure val soFarWindowSamples = 48000
 pure val soFarGapMs = 250
 pure def soFarAdmitted(sinceMs: int): bool = sinceMs >= soFarGapMs
-pure def soFarSamples(kept: int): int = if (kept > soFarWindowSamples) soFarWindowSamples else kept
-pure val keptValues = Set(0, 160, 47999, 48000, 48001, 1920000)
+pure def soFarSamples(received: int): int = if (received > soFarWindowSamples) soFarWindowSamples else received
+pure val receivedValues = Set(0, 160, 47999, 48000, 48001, 1920000, 1936000)
 pure val sinceMsValues = Set(0, 249, 250, 251, 60000)
-pure def lawSoFarHearsAtMostThreeSeconds(kept: int): bool =
-  kept >= 0 implies (soFarSamples(kept) <= soFarWindowSamples and soFarSamples(kept) <= kept
-    and (kept <= soFarWindowSamples implies soFarSamples(kept) == kept))
+pure def lawSoFarHearsAtMostThreeSeconds(received: int): bool =
+  received >= 0 implies (soFarSamples(received) <= soFarWindowSamples and soFarSamples(received) <= received
+    and (received <= soFarWindowSamples implies soFarSamples(received) == received))
 pure def lawSoFarIsSpaced(sinceMs: int): bool = soFarAdmitted(sinceMs) implies sinceMs >= soFarGapMs
 ```

@@ -1,7 +1,7 @@
 // spec/agent/voice/clientAudio.md, "Story: Have my words recognised on this device while I speak"; spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"; spec/agent/voice/clientAudio.md, "A live session recognises the newest three seconds of its open segment on request, at most every 250 ms, without ending it"; spec/agent/conversation/events.md, "Only the voice-transcript stream is open to plugins"
 import { Base64 } from "effect/encoding"
 import { type AgentRuntime, logger, ModelType } from "@elizaos/core"
-import { admitsSession, keptAfter, liveSessionExpired, maxLiveSessions, soFarAdmitted, soFarGapMs, soFarSamples } from "../../gen/agent__voice__clientAudio.ts"
+import { admitsSession, keptAfter, liveSessionExpired, maxLiveSessions, soFarAdmitted, soFarGapMs, soFarSamples, soFarWindowSamples } from "../../gen/agent__voice__clientAudio.ts"
 import type { LocalRoute } from "@elizaos/agent"
 import { publishEventServiceType, type PublishEventService } from "../conversation/events.vibe"
 import { encodeMonoPcm16BytesWav } from "@elizaos/agent"
@@ -24,6 +24,9 @@ interface Segment {
   readonly turnId: string
   readonly chunks: Uint8Array[]
   kept: number
+  readonly newest: Uint8Array[]
+  newestSamples: number
+  received: number
 }
 
 type SessionSchedule =
@@ -110,6 +113,18 @@ function newestSamples(chunks: readonly Uint8Array[], samples: number): Uint8Arr
   return tail
 }
 
+function receive(segment: Segment, bytes: Uint8Array) {
+  segment.received += bytes.length / 2
+  segment.newest.push(bytes)
+  segment.newestSamples += bytes.length / 2
+  let oldest = segment.newest[0]
+  while (oldest !== undefined && segment.newestSamples - oldest.length / 2 >= soFarWindowSamples) {
+    segment.newest.shift()
+    segment.newestSamples -= oldest.length / 2
+    oldest = segment.newest[0]
+  }
+}
+
 function localTranscriber(runtime: AgentRuntime): string | undefined {
   return runtime.getModelRegistrations().find(({ modelType, metadata }) => modelType === ModelType.TRANSCRIPTION && metadata?.local === true)?.provider
 }
@@ -146,22 +161,20 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
     return final
   }
 
-  async function hearSoFar(sessionId: string, session: LiveSession, segment: Segment, signal: AbortSignal): Promise<SoFar | undefined> {
+  async function hearSoFar(sessionId: string, segment: Segment, signal: AbortSignal): Promise<SoFar | undefined> {
     try {
-      const heard = await transcribe(newestSamples(segment.chunks, soFarSamples(segment.kept)), "interim", signal)
-      return { turnId: segment.turnId, ...heard, heardMs: Math.floor(segment.kept / (sampleRate / 1000)) }
+      const heard = await transcribe(newestSamples(segment.newest, soFarSamples(segment.received)), "interim", signal)
+      return { turnId: segment.turnId, ...heard, heardMs: Math.floor(segment.received / (sampleRate / 1000)) }
     } catch (cause: unknown) {
       logger.warn({ src: "agent", sessionId, turnId: segment.turnId, error: String(cause) }, "Live recognition so far failed")
       return undefined
-    } finally {
-      session.soFarAt = now()
     }
   }
 
   async function apply(sessionId: string, session: LiveSession, edges: readonly Edge[], pcm: readonly Uint8Array[], closing: boolean, soFar: boolean, signal: AbortSignal): Promise<Answer> {
     if (edges.includes("speech-start") && session.segment === undefined) {
       turns += 1
-      session.segment = { turnId: `turn-${turns}-${now()}`, chunks: [], kept: 0 }
+      session.segment = { turnId: `turn-${turns}-${now()}`, chunks: [], kept: 0, newest: [], newestSamples: 0, received: 0 }
       publish(sessionId, { phase: "speech-start", turnId: session.segment.turnId })
     }
     for (const bytes of pcm) {
@@ -171,6 +184,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
       const kept = keptAfter(segment.kept, bytes.length / 2)
       if (kept > segment.kept) segment.chunks.push(bytes.subarray(0, (kept - segment.kept) * 2))
       segment.kept = kept
+      receive(segment, bytes)
     }
     const ended = edges.includes("speech-end")
     const segment = session.segment
@@ -187,7 +201,8 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         return { status: 502, body: { error: "Live recognition failed", code: "ASR_FAILED", ...(closing ? { closed: true } : {}) } }
       }
     } else if (segment !== undefined && soFar && soFarAdmitted(now() - session.soFarAt)) {
-      heardSoFar = await hearSoFar(sessionId, session, segment, signal)
+      session.soFarAt = now()
+      heardSoFar = await hearSoFar(sessionId, segment, signal)
     }
     return {
       status: 200,

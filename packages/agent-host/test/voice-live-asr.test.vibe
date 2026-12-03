@@ -98,13 +98,15 @@ it.live(`A segment is recognised once with its speech end, audio outside it neve
   }))
 }, 120_000)
 
-it.live(`Words heard so far come back while the segment stays open, at most every 250 ms, and are never published (${soFarRule})`, effect () => {
+it.live(`Words heard so far come back while the segment stays open, at most every 250 ms, and are never published or logged (${soFarRule})`, effect () => {
   const purposes: unknown[] = []
   let failing = false
+  let slow = false
   const heard: Uint8Array[] = []
   const plugin = recognizerPlugin(async (purpose) => {
     purposes.push(purpose)
     if (failing && purpose === "interim") throw new Error("engine busy")
+    if (slow) await runPromise(Effect.sleep("300 millis"))
   }, heard)
   const agent = try startInProcess({ launch: { load: [plugin.name] }, bundled: new Map<string, AgentPlugin>([[plugin.name, plugin]]) })
   const feed = try events(agent, ["voice-transcript"])
@@ -115,7 +117,10 @@ it.live(`Words heard so far come back while the segment stays open, at most ever
   const first = try post(agent, { sessionId, frames: [halfScale(32_000)], soFar: true })
   const spaced = try post(agent, { sessionId, frames: [halfScale(8_000)], soFar: true })
   try Effect.sleep("300 millis")
+  slow = true
   const second = try post(agent, { sessionId, frames: [halfScale(160)], soFar: true })
+  slow = false
+  const afterSlow = try post(agent, { sessionId, frames: [halfScale(160)], soFar: true })
   try Effect.sleep("300 millis")
   failing = true
   const failed = try post(agent, { sessionId, frames: [halfScale(160)], soFar: true })
@@ -130,6 +135,22 @@ it.live(`Words heard so far come back while the segment stays open, at most ever
       return phase === undefined ? [] : [phase]
     })
   })
+  const runtime = agent.agent.runtime
+  let logged: string[] = []
+  for (let read = 0; !logged.includes("heard 113324 bytes") && read < 100; read++) {
+    try Effect.sleep("20 millis")
+    const rows = try host("model-call log", () => runtime.getLogs({ entityId: runtime.agentId }))
+    logged = rows.filter(({ type }) => type === `useModel:${ModelType.TRANSCRIPTION}`).flatMap(({ body }) => {
+      const response = (body as { response?: unknown }).response
+      return typeof response === "string" ? [response] : []
+    })
+  }
+
+  const beyond = "so-far-2"
+  const twentySeconds = silence(320_000)
+  try post(agent, { sessionId: beyond, vad: [{ type: "speech-start" }], frames: [twentySeconds] })
+  for (let posted = 1; posted < 6; posted++) try post(agent, { sessionId: beyond, frames: [twentySeconds] })
+  const pastTheBound = try post(agent, { sessionId: beyond, frames: [halfScale(16_000)], soFar: true })
 
   const answered = (answer: { status: number; body: unknown }) => {
     const body = answer.body as { soFar?: { turnId?: string; text?: string; heardMs?: number; levelDbfs?: number }; final?: { text?: string; levelDbfs?: number }; framesReceived?: number }
@@ -137,9 +158,11 @@ it.live(`Words heard so far come back while the segment stays open, at most ever
   }
   try Effect.try(() => assert.deepStrictEqual({
     status: (status.body as { soFar?: boolean }).soFar,
-    answers: [opened, first, spaced, second, failed, ended, outside].map(answered),
+    answers: [opened, first, spaced, second, afterSlow, failed, ended, outside].map(answered),
     purposes,
     phases,
+    logged,
+    pastTheBound: answered(pastTheBound),
   }, {
     status: true,
     answers: [
@@ -147,11 +170,14 @@ it.live(`Words heard so far come back while the segment stays open, at most ever
       [200, 2, ["heard 96044 bytes", 3000, -6, true], null],
       [200, 3, null, null],
       [200, 4, ["heard 96044 bytes", 3510, -6, true], null],
-      [200, 5, null, null],
-      [200, 6, null, ["heard 113004 bytes", -6]],
+      [200, 5, ["heard 96044 bytes", 3520, -6, true], null],
       [200, 6, null, null],
+      [200, 7, null, ["heard 113324 bytes", -6]],
+      [200, 7, null, null],
     ],
-    purposes: ["interim", "interim", "interim", "final"],
+    purposes: ["interim", "interim", "interim", "interim", "final", "interim"],
     phases: ["speech-start", "speech-end", "final"],
+    logged: ["heard 113324 bytes"],
+    pastTheBound: [200, 7, ["heard 96044 bytes", 121_000, -6, false], null],
   }))
 }, 120_000)

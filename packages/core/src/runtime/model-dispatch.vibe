@@ -869,6 +869,10 @@ function modelCallRequestSizes(request: unknown): { tools?: ModelLogTool[]; maxT
   }
 }
 
+function heardWhileSpeaking(modelType: string, modelParams: unknown): boolean {
+  return modelType === ModelType.TRANSCRIPTION && isPlainObject(modelParams) && modelParams.transcriptionPurpose === "interim"
+}
+
 export function logModelCall(
   core: DispatchCore,
   modelType: string,
@@ -913,7 +917,7 @@ export function logModelCall(
         timestamp: Date.now(),
         executionTime: elapsedTime,
         provider: resolvedProvider,
-        response: responseValue,
+        response: heardWhileSpeaking(modelType, modelParams) ? undefined : responseValue,
         ...modelCallRequestSizes(modelParams),
         usage: readTokenUsageFromResponse(response),
       },
@@ -2290,7 +2294,7 @@ effect function trajectoryLogger(core: DispatchCore) {
 
 export effect function recordUseModelTrajectory(core: DispatchCore, args: UseModelTrajectory) {
   if (core.host.initializationPending()) return
-  if (args.providerRecorded) return
+  if (args.providerRecorded || heardWhileSpeaking(args.modelType, args.modelParams)) return
   effect {
     activateDeferredChildStep()
     const trajCtx = getTrajectoryContext()
