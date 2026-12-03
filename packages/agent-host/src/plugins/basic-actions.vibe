@@ -1,7 +1,7 @@
 // spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"
 import type { Action, ActionResult, RoleGateRole } from "@elizaos/core"
 import { calculateAction as calculateDecl } from "../../gen/agent__plugins__profile.effect.vibe"
-import type { Role } from "../../gen/core__authorization.effect.vibe"
+import type { Role } from "../../gen/core__roles.effect.vibe"
 import type { AgentModule, ModuleFactory } from "../host/module.vibe"
 
 export const basicActionsModuleName = "@elizaos/agent/basic-actions"
