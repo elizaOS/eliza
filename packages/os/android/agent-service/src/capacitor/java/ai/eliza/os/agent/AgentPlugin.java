@@ -51,20 +51,34 @@ public class AgentPlugin extends Plugin {
   }
 
   @PluginMethod public void reviewScheduledMessages(PluginCall call) {
-    String decision = call.getString("decision", "");
-    Long revision = call.getLong("revision");
-    Long grantExpiresAt = call.getLong("grantExpiresAt");
-    AgentService.ScheduledMessagesReviewDecision chosen = "authorize".equals(decision)
-      ? AgentService.ScheduledMessagesReviewDecision.AUTHORIZE
-      : "revoke".equals(decision) ? AgentService.ScheduledMessagesReviewDecision.REVOKE : null;
-    if (chosen == null || revision == null || grantExpiresAt == null || getActivity() == null) {
+    var selection = scheduledMessagesSelection(call);
+    var activity = getActivity();
+    if (selection == null || activity == null) {
       call.resolve(new JSObject().put("kind", "unavailable"));
       return;
     }
-    var selection = new AgentService.ScheduledMessagesReviewSelection(call.getString("triggerId", ""), revision,
-      call.getString("conversationId", ""), chosen, grantExpiresAt);
-    AgentService.presentScheduledMessagesReview(getActivity(), selection,
+    AgentService.presentScheduledMessagesReview(activity, selection,
       result -> call.resolve(new JSObject().put("kind", result.name().toLowerCase(Locale.ROOT))));
+  }
+
+  static AgentService.ScheduledMessagesReviewSelection scheduledMessagesSelection(PluginCall call) {
+    var decision = switch (call.getString("decision", "")) {
+      case "authorize" -> AgentService.ScheduledMessagesReviewDecision.AUTHORIZE;
+      case "revoke" -> AgentService.ScheduledMessagesReviewDecision.REVOKE;
+      default -> null;
+    };
+    Long revision = wireInteger(call, "revision");
+    Long grantExpiresAt = wireInteger(call, "grantExpiresAt");
+    if (decision == null || revision == null || !NativeMessagesReview.positiveWireInteger(revision) || grantExpiresAt == null ||
+        (decision == AgentService.ScheduledMessagesReviewDecision.AUTHORIZE
+          ? !NativeMessagesReview.positiveWireInteger(grantExpiresAt) : grantExpiresAt != 0L)) return null;
+    return new AgentService.ScheduledMessagesReviewSelection(call.getString("triggerId", ""), revision,
+      call.getString("conversationId", ""), decision, grantExpiresAt);
+  }
+
+  private static Long wireInteger(PluginCall call, String key) {
+    Integer small = call.getInt(key);
+    return small == null ? call.getLong(key) : Long.valueOf(small.longValue());
   }
 
   @PluginMethod public void request(PluginCall call) {

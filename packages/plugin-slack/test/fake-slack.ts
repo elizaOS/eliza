@@ -46,8 +46,14 @@ interface FakeChannel {
   messages: FakeMessage[];
 }
 
+interface FakeWorkspace {
+  readonly id: string;
+  readonly name: string;
+  readonly user: string;
+}
+
 interface Grant {
-  user: string;
+  workspace: FakeWorkspace;
   access: string;
   refresh: string;
 }
@@ -59,7 +65,7 @@ export interface FakeSlack {
   readonly owner: string;
   readonly calls: string[];
   readonly searchQueries: string[];
-  consent(challenge: string, redirectUri: string): string;
+  consent(challenge: string, redirectUri: string, workspace?: FakeWorkspace): string;
   addUser(user: FakeUser): void;
   addStranger(user: FakeUser): void;
   addChannel(channel: FakeChannelInput): void;
@@ -135,7 +141,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const slackUsers = initialUsers();
   const strangers: FakeUser[] = [];
   const grants = new Map<string, Grant>();
-  const codes = new Map<string, { challenge: string; redirectUri: string }>();
+  const codes = new Map<string, { challenge: string; redirectUri: string; workspace: FakeWorkspace }>();
   const revoked = new Set<string>();
   const heldReplies = new Map<string, { readonly channel?: string; readonly started: () => void; readonly finished: Promise<void> }>();
   const expired = new Set<string>();
@@ -152,9 +158,9 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   let clock = Math.floor(Date.now() / 1000) + 60;
 
   const nextTs = () => { clock += 1; return `${clock}.000000`; };
-  const mint = (user: string): Grant => {
+  const mint = (workspace: FakeWorkspace): Grant => {
     minted += 1;
-    const grant = { user, access: `xoxe.xoxp-1-access${minted}`, refresh: `xoxe-1-refresh${minted}` };
+    const grant = { workspace, access: `xoxe.xoxp-1-access${minted}`, refresh: `xoxe-1-refresh${minted}` };
     grants.set(grant.access, grant);
     grants.set(grant.refresh, grant);
     return grant;
@@ -196,7 +202,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           const grant = grants.get(fields.refresh_token ?? "");
           if (grant === undefined || revoked.has(fields.refresh_token ?? "")) return reply(response, { ok: false, error: "invalid_refresh_token" });
           revoked.add(grant.refresh);
-          const next = mint(grant.user);
+          const next = mint(grant.workspace);
           return reply(response, { ok: true, token_type: "user", access_token: next.access, refresh_token: next.refresh, ...lifetime() });
         }
         const asked = codes.get(fields.code ?? "");
@@ -204,8 +210,9 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
         const verified = asked !== undefined && createHash("sha256").update(fields.code_verifier ?? "").digest("base64url") === asked.challenge && asked.redirectUri === fields.redirect_uri;
         if (!verified || fields.client_secret !== undefined) return reply(response, { ok: false, error: "invalid_code" });
         await waitForReply(method);
-        const grant = mint(owner);
-        return reply(response, { ok: true, app_id: "A1", team: { id: "T1", name: "Acme" }, authed_user: { id: owner, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, ...lifetime() } });
+        const { workspace } = asked;
+        const grant = mint(workspace);
+        return reply(response, { ok: true, app_id: "A1", team: { id: workspace.id, name: workspace.name }, authed_user: { id: workspace.user, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, ...lifetime() } });
       }
       const bearer = (request.headers.authorization ?? "").replace(/^Bearer /, "");
       const grant = grants.get(bearer);
@@ -219,9 +226,10 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
       if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
       const failure = failing.get(method)?.shift();
       if (failure !== undefined) return reply(response, { ok: false, error: failure });
-      const refusal = refusedIn.get(`${method} ${fields.channel}`);
+      const refusal = refusedIn.get(`${method} ${method === "search.messages" ? grant.workspace.id : fields.channel}`);
       if (refusal !== undefined) return reply(response, { ok: false, error: refusal });
-      const user = grant.user;
+      const { workspace } = grant;
+      const user = workspace.user;
       const channel = find(fields.channel ?? "");
       const member = channel !== undefined && channel.members.includes(user);
       const kept = lose.delete(method);
@@ -230,7 +238,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
         reply(response, { ok: true, ...body as object });
       };
       switch (method) {
-        case "auth.test": return answer({ team_id: "T1", user_id: user, team: "Acme", user: "ana" });
+        case "auth.test": return answer({ team_id: workspace.id, user_id: user, team: workspace.name, user: "ana" });
         case "auth.revoke": {
           await waitForReply(method);
           revoked.add(bearer);
@@ -304,6 +312,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           const count = Math.min(searchPageLimit, Number(fields.count) || 20);
           const page = Number(fields.page) || 1;
           const start = (page - 1) * count;
+          await waitForReply(method, workspace.id);
           return answer({ query: fields.query, messages: {
             total: matches.length, pagination: { total_count: matches.length, page, per_page: count, page_count: Math.ceil(matches.length / count) },
             matches: matches.slice(start, start + count),
@@ -325,10 +334,10 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const origin = `http://127.0.0.1:${port}`;
   return {
     api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, searchQueries,
-    consent: (challenge, redirectUri) => {
+    consent: (challenge, redirectUri, workspace = { id: "T1", name: "Acme", user: owner }) => {
       minted += 1;
       const code = `code-${minted}`;
-      codes.set(code, { challenge, redirectUri });
+      codes.set(code, { challenge, redirectUri, workspace });
       return code;
     },
     addUser: (user) => { slackUsers.push(user); },

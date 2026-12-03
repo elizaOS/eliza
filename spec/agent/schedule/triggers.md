@@ -389,7 +389,11 @@ through the current owner's existing action gates, using the local day's
 start and the admitted run's cutoff. The model writes the briefing from
 the returned evidence. The host accounts for each source in the reply even
 when the model omits it. A refused or missing read is unavailable and a
-bounded response with omissions is partial.
+bounded response with omissions is partial. The host selects Slack's
+bounded multi-workspace mode through its private tool execution options.
+It reports the coverage of each attempted workspace and any unread
+workspaces. If more than one Gmail account has read access, the existing
+owner gate refuses that read and the recap says why.
 Phone Messages is listed as unavailable in the recap until the program
 can read from a current reviewed native source.
 
