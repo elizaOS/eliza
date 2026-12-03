@@ -205,9 +205,7 @@ function recapWorkspaceLabel(teamName: string): string {
 effect function recapWorkspace(ports: SlackAgentPorts, account: SlackAccount, query: string, limit: number, window: SearchWindow): WorkspaceRecap!! {
   const workspace = recapWorkspaceLabel(account.teamName)
   const missing = { workspace, coverage: "unavailable" } as const
-  const current = ports.accounts.get(account.accountId) catch () => undefined
-  if (current?.credential !== account.credential) return missing
-  const found = ports.workspaces.search(account.accountId, query) catch () => undefined
+  const found = ports.workspaces.search(account.accountId, query, undefined, account.connection) catch () => undefined
   return found === undefined ? missing : searchReply(workspace, found, limit, window, slackRecapEvidencePerWorkspace).data
 }
 
@@ -222,10 +220,10 @@ effect function recapSearch(ports: SlackAgentPorts, parameters: Given, scheduled
   const attempted = connected.slice(0, slackRecapWorkspaceLimit)
   const query = candidateQuery("", window)
   const read = try all(attempted.map((account) => recapWorkspace(ports, account, query, limit, window)), { concurrency: 2 })
-  const current = new Map((try ports.accounts.list()).map((account) => [account.accountId, account.credential]))
+  const current = new Map((try ports.accounts.list()).map((account) => [account.accountId, account.connection]))
   const workspaces = read.map((entry, index): WorkspaceRecap => {
     const account = attempted[index]
-    return account !== undefined && current.get(account.accountId) === account.credential
+    return account !== undefined && current.get(account.accountId) === account.connection
       ? entry : { workspace: entry.workspace, coverage: "unavailable" }
   })
   const complete = slackRecapComplete(connected.length, workspaces.length, workspaces.every(({ coverage }) => coverage === "complete"))

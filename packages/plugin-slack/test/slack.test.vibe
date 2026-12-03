@@ -526,9 +526,12 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       })
       assert.deepEqual([forged?.data?.refusal, wrongTurn?.data?.refusal, slack.searchQueries], ["several-workspaces", "invalid-recap", []])
 
+      const exchangesBefore = slack.calls.filter((method) => method === "oauth.v2.access").length
+      slack.expireAccess()
       const recap = await search.handler(host.runtime, scheduled, undefined, {
         executionPurpose: "scheduled-communications-recap", parameters,
       })
+      assert.equal(slack.calls.filter((method) => method === "oauth.v2.access").length - exchangesBefore, 2)
       const evidence = decoded(Schema.Struct({
         complete: Schema.Boolean, skippedWorkspaces: Schema.Int,
         workspaces: Schema.Array(Schema.Struct({
@@ -550,6 +553,26 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const selected = await search.handler(host.runtime, ownerTurn, undefined, { parameters: { ...parameters, workspace: "Beta" } })
       assert.include(selected?.text, "Beta excerpt")
       assert.notInclude(JSON.stringify(selected), "Acme exact start")
+
+      const held = slack.holdNextReplyOf("search.messages", "T2")
+      const previousConnection = search.handler(host.runtime, scheduled, undefined, {
+        executionPurpose: "scheduled-communications-recap", parameters,
+      })
+      await held.started
+      try {
+        await connect(beta)
+      } finally {
+        held.finish()
+      }
+      const changed = await previousConnection
+      const changedCoverage = decoded(Schema.Struct({
+        complete: Schema.Boolean, workspaces: Schema.Array(Schema.Struct({ workspace: Schema.String, coverage: Schema.String })),
+      }), changed?.data)
+      assert.isFalse(changedCoverage.complete)
+      assert.deepEqual(changedCoverage.workspaces.map(({ workspace, coverage }) => [workspace, coverage]), [
+        ["Acme", "complete"], ["Beta", "unavailable"],
+      ])
+      assert.notInclude(JSON.stringify(changed?.data), "Beta excerpt ")
 
       slack.refuseIn("search.messages", "T1", "internal_error")
       const partial = await search.handler(host.runtime, scheduled, undefined, {

@@ -312,6 +312,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           const count = Math.min(searchPageLimit, Number(fields.count) || 20);
           const page = Number(fields.page) || 1;
           const start = (page - 1) * count;
+          await waitForReply(method, workspace.id);
           return answer({ query: fields.query, messages: {
             total: matches.length, pagination: { total_count: matches.length, page, per_page: count, page_count: Math.ceil(matches.length / count) },
             matches: matches.slice(start, start + count),

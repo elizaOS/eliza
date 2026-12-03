@@ -97,8 +97,16 @@ Slack's user tokens expire and are refreshed with the refresh token kept
 beside them, which Slack rotates. A refreshed pair replaces the
 workspace's credential only when the refresh started from the credential
 still held, so a refresh that raced a newer sign-in changes nothing.
+The connection has the credential number assigned when it was granted.
+A refresh keeps that connection number. Reconnecting assigns a new
+number, even when the workspace and Slack user are the same. An older
+saved account takes its stored credential number as its first connection
+number when read. A scoped read can use a refreshed token while its
+connection is still current.
 
 ```quint
+pure def slackConnectionOf(stored: int, credential: int): int = if (stored > 0) stored else credential
+pure def slackConnectionCurrent(expected: int, current: int): bool = expected == current
 pure def canRotated(s: SlackAccounts, team: int, credential: int): bool = s.teams.contains(team) and s.credentialOf.keys().contains(team) and s.credentialOf.get(team) == credential
 pure def rotated(s: SlackAccounts, team: int, credential: int): SlackAccounts = { ...s, credentialOf: s.credentialOf.put(team, s.credentials + 1), credentials: s.credentials + 1 }
 pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => s.credentialOf.keys().contains(team) and s.credentialOf.get(team) >= 2)

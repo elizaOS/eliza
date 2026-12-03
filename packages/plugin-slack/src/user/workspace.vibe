@@ -313,7 +313,7 @@ export interface SlackWorkspaces {
   edit(accountId: string, channel: string, ts: string, text: string): void!(SlackFailure | SlackNoAccount)
   remove(accountId: string, channel: string, ts: string): void!(SlackFailure | SlackNoAccount)
   react(accountId: string, channel: string, ts: string, name: string, add: boolean): void!(SlackFailure | SlackNoAccount)
-  search(accountId: string, query: string, page?: number): SlackSearchPage!(SlackFailure | SlackNoAccount)
+  search(accountId: string, query: string, page?: number, connection?: number): SlackSearchPage!(SlackFailure | SlackNoAccount)
   forget(accountId: string): void!!
 }
 
@@ -610,12 +610,12 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         throw failure
       }
     },
-    search: effect (accountId, query, page) => {
+    search: effect (accountId, query, page, connection) => {
       if (query.trim() === "") {
         try accounts.get(accountId)
         return { matches: [], total: 0 }
       }
-      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found))
+      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found), connection)
       const owner = try safeOwner(accountId)
       const people = try safeDirectory(accountId)
       const channels = try channelMap(accountId)
