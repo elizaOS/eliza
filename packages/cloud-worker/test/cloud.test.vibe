@@ -2340,7 +2340,9 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     const tileOneBytes = new Uint8Array(try promise(() => tileOne.arrayBuffer()))
     const tileAgain = try tile("tile-2")
     const tileRepeated = try tile("tile-1")
+    const tileUnkeyed = try cloud.call("/api/v1/maps/tiles/3/4/2", { headers: caller.headers })
     const tilesFetched = maps.count("tile")
+    const tileWindows = try sql(cloud, "SELECT (state->>'count')::int AS n FROM rate_windows WHERE key LIKE 'maps-tiles|%'", [])
 
     const nearbyFound = try post("reverse", "rev-1", { coordinate: berlin, preferPlace: true })
     const lookupsWithPlace = [maps.count("searchNearby"), maps.count("geocode")]
@@ -2392,7 +2394,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         conflicting: [conflicting.status, errorOf(conflicting)],
         unkeyed: [unkeyed.status, errorOf(unkeyed)],
         noRoute: [noRoute.status, errorOf(noRoute)],
-        tiles: [tileOne.status, tileOne.headers.get("cache-control"), tileOne.headers.get("content-type"), tileOneBytes, tileAgain.status, tileAgain.headers["cache-control"], tileRepeated.status, errorOf(tileRepeated), tilesFetched],
+        tiles: [tileOne.status, tileOne.headers.get("cache-control"), tileOne.headers.get("content-type"), tileOneBytes, tileAgain.status, tileAgain.headers["cache-control"], tileRepeated.status, tileUnkeyed.status, tilesFetched, tileWindows.map((row) => Number(row.n))],
         reverse: [nearbyFound.status, lookupsWithPlace, nearbyEmpty.status, (nearbyEmpty.body as { readonly place: unknown }).place !== null, lookupsWithoutPlace],
         timing: [tileOne.headers.get("server-timing"), repeated.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
         broke: [broke.status, errorOf(broke), callsAfterBroke - callsBeforeBroke],
@@ -2408,15 +2410,17 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         conflicting: [409, "idempotency_conflict"],
         unkeyed: [400, "invalid_request"],
         noRoute: [422, "no_route"],
-        tiles: [200, "no-store", "image/png", tilePng, 200, "no-store", 409, "idempotency_conflict", 2],
+        tiles: [200, "no-store", "image/png", tilePng, 200, "no-store", 200, 200, 4, [4]],
         reverse: [200, [1, 2], 200, true, [2, 3]],
         timing: [["maps_auth", "maps_admission", "maps_provider"], ["maps_auth", "maps_admission"]],
         broke: [402, "insufficient_credits", 0],
-        rollback: [503, 0, 7, 200, 1, 8, 95_200],
+        rollback: [503, 0, 9, 200, 1, 10, 96_400],
         usage: [
           ["geocode", "lost", true, 5_000, 5_000, "unknown"],
           ["geocode", "answered", false, 5_000, 5_000, "known"],
           ["routes", "refused", false, 10_000, 10_000, "known"],
+          ["tile", "answered", true, 600, 600, "known"],
+          ["tile", "answered", true, 600, 600, "known"],
           ["tile", "answered", true, 600, 600, "known"],
           ["tile", "answered", true, 600, 600, "known"],
           ["reverse", "answered", false, 37_000, 32_000, "known"],
@@ -6104,7 +6108,7 @@ it.live(`Use Grace Google consent on the web and tablet, send once, ask for acce
   }))
 }, 120_000)
 
-it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence")', () => effect {
+it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up, except on a route with its own per-credential limit"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence")', () => effect {
   const got = try tryPromise(() => readSelectedAttachment())
   try check(() => assert.deepStrictEqual(
     {
