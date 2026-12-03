@@ -207,7 +207,12 @@ it.effect.skipIf(skipped !== null)(`Compose a Pixel 10a production product with 
     assert.deepStrictEqual(try problemsOf({ ...withFeatures, contribution: unusedClock }), ["ProductInputUnreadable"])
     const unsafe = try prepareProductContribution((output) => writeTree(output, { "product.mk": "BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive\nPRODUCT_PACKAGES += DeskClock DeskClock\n" }))
     assert.deepStrictEqual([...(try problemsOf({ ...withFeatures, contribution: unsafe }))].sort(), ["BuildSettingsChanged", "ClockNamedTwice"])
-    const record = try composeProduct(withFeatures)
+    const attempts = [Effect.result(composeProduct(withFeatures)), Effect.result(composeProduct(withFeatures))]
+    const published = try all(attempts, { concurrency: 2 })
+    const successful = published.flatMap((attempt) => attempt._tag === "Success" ? [attempt.success] : [])
+    assert.deepStrictEqual(published.flatMap((attempt) => attempt._tag === "Failure" && attempt.failure._tag === "ProductRefused" ? [attempt.failure.problems] : []), [["OutputExists"]])
+    const record = successful[0]
+    if (record === undefined) assert.fail("Neither product composition was published")
     const descriptorSha256 = sha256(new Uint8Array(try files.readFile(descriptorFile)))
     const tree = try readTree(staged.output)
     assert.strictEqual(record.lunch, "acme_stallion_phone-bp4a-user")
@@ -297,7 +302,16 @@ it.effect.skipIf(skipped !== null)(`Enroll a composed Pixel product's update cha
     const files = try FileSystem.FileSystem
     const path = try Path.Path
     const descriptor = try writeJson(path.join(staged.work, "pixel.json"), PIXEL)
-    try composeProduct({ output: staged.output, source: staged.sources.pixel, purpose: "Production", provisioning: PROVISIONING, descriptor })
+    const composition: ComposeRequest = { output: staged.output, source: staged.sources.pixel, purpose: "Production", provisioning: PROVISIONING, descriptor }
+    const aosp = path.join(staged.work, "aosp")
+    try files.copy(try path.fromFileUrl(new URL("../aosp", import.meta.url)), aosp)
+    const source = path.join(aosp, "system-updater", "product.mk")
+    const reviewed = try files.readFileString(source)
+    try files.writeFileString(source, `${reviewed}\n`)
+    assert.deepStrictEqual(try problemsOf({ ...composition, aosp }), ["UpdaterNotReviewed"])
+    assert.isFalse(try files.exists(path.join(staged.output, "system-updater")))
+    try files.writeFileString(source, reviewed)
+    try composeProduct({ ...composition, aosp })
     const certificate = try path.fromFileUrl(new URL("./fixtures/product/releasekey.x509.pem", import.meta.url))
     const other = try path.fromFileUrl(new URL("./fixtures/product/otherkey.x509.pem", import.meta.url))
     const otaCertificateSha256 = fingerprint(new Uint8Array(try files.readFile(certificate)))
