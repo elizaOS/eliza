@@ -1,13 +1,13 @@
-// spec/github/index.md, "A personal access token leaves only as the bearer of its account's GitHub API request"; spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt"
+// spec/github/index.md, "A personal access token leaves only to its GitHub API authorization and credential fingerprint"; spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { requireConfirmation, stableStringify, type Action, type ActionResult, type HandlerCallback, type IAgentRuntime, type Memory, type Plugin } from "@elizaos/core"
+import { requireConfirmation, resolveCanonicalOwnerId, stableStringify, validateUuid, type Action, type ActionResult, type HandlerCallback, type IAgentRuntime, type Memory, type Plugin } from "@elizaos/core"
 import { fileReceipt } from "../gen/_machine.ts"
 import { githubAgentPat, githubUserPat, initial, instances as githubSettings, machineOver, Schemas, effectiveGitHubAuthor, githubMissingNames, validGitHubRead, validGitHubRequest, type GitHubMutation, type GitHubRequest, type SecretGitHubToken } from "../gen/github.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
 import { gitHubCredentialFingerprint, githubAuthorized } from "./authorization.egress.vibe"
 
-export error GitHubUnavailable { stage: string; status: number }
+export error GitHubUnavailable { stage: string; status: number; providerReceipt: string }
 
 const Parameters = Schema.Struct({ action: Schema.Literals(["pr_list", "pr_review", "issue_create", "issue_assign", "issue_close", "issue_reopen", "issue_comment", "issue_label", "notification_triage"]), repo: Schema.optionalKey(Schema.String), number: Schema.optionalKey(Schema.Int), state: Schema.optionalKey(Schema.Literals(["open", "closed", "all"])), author: Schema.optionalKey(Schema.String), review_action: Schema.optionalKey(Schema.Literals(["approve", "comment", "request-changes"])), title: Schema.optionalKey(Schema.String), body: Schema.optionalKey(Schema.String), labels: Schema.optionalKey(Schema.Array(Schema.String)), assignees: Schema.optionalKey(Schema.Array(Schema.String)), as: Schema.optionalKey(Schema.Literals(["user", "agent"])), accountId: Schema.optionalKey(Schema.String) })
 const User = Schema.Struct({ login: Schema.String })
@@ -52,9 +52,9 @@ function mutationOf(options: typeof Parameters.Type): GitHubMutation | undefined
 
 export effect function githubRequest(token: Redacted.Redacted<SecretGitHubToken>, method: "GET" | "POST" | "PATCH", path: string, body?: object): unknown!GitHubUnavailable!HttpClient.HttpClient {
   const request = githubAuthorized(HttpClientRequest.make(method)(`https://api.github.com${path}`), token).pipe(HttpClientRequest.setHeaders({ Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "elizaos-github" }))
-  const response = timeout(Effect.provideService(HttpClient.execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => { throw new GitHubUnavailable({ stage: "request", status: 0 }) }
-  if (response.status < 200 || response.status >= 300) throw new GitHubUnavailable({ stage: "http", status: response.status })
-  return response.json catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status }) }
+  const response = timeout(Effect.provideService(HttpClient.execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => { throw new GitHubUnavailable({ stage: "request", status: 0, providerReceipt: "" }) }
+  if (response.status < 200 || response.status >= 300) throw new GitHubUnavailable({ stage: "http", status: response.status, providerReceipt: response.headers["x-github-request-id"] ?? "" })
+  return response.json catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status, providerReceipt: "" }) }
 }
 
 function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "PATCH"; body: Record<string, unknown> } {
@@ -109,8 +109,11 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
     return { success: true, text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n"), data: { prs: pulls } } satisfies ActionResult
   }
   if (repo === undefined || op === undefined || message.id === undefined) return failed("The GitHub operation needs an exact repository and a bound request.")
-  const proposal: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: 1, repoOwner: repo.owner, repoName: repo.name, mutation: op }
-  if (!validGitHubRequest(proposal)) return failed("The GitHub operation is missing required fields.")
+  const isOwner = () => validateUuid(resolveCanonicalOwnerId(runtime)) === message.entityId
+  const ownerConfirmed = Effect.try(isOwner) catch () => false
+  if (!ownerConfirmed) return failed("Only the configured owner may change a GitHub repository.")
+  const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: 1, repoOwner: repo.owner, repoName: repo.name, mutation: op }
+  if (!validGitHubRequest(requested)) return failed("The GitHub operation is missing required fields.")
   const credential = gitHubCredentialFingerprint(token)
   const current = () => {
     const held = runtime.getSecret(tokenSetting, Schemas.SecretGitHubToken)
@@ -118,23 +121,37 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   }
   const signature = stableStringify({ account, credential, repo, op })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
-  const ask = () => requireConfirmation({ runtime, message, actionName: "GITHUB", pendingKey: account, prompt, ...(callback === undefined ? {} : { callback }), metadata: { signature } })
+  const ask = () => requireConfirmation({ runtime, message, actionName: "GITHUB", pendingKey: account, prompt, ...(callback === undefined ? {} : { callback }), metadata: { signature, requestId: requested.requestId } })
   let decision = try tryPromise(ask)
-  if (decision.status === "confirmed" && decision.metadata?.signature !== signature) decision = try tryPromise(ask)
-  if (decision.status !== "confirmed" || decision.metadata?.signature !== signature) return { success: decision.status !== "cancelled", text: decision.status === "cancelled" ? "GitHub operation cancelled." : prompt, data: { status: decision.status } } satisfies ActionResult
-  if (current() !== credential) return failed("The GitHub account changed during confirmation.")
+  if (decision.status === "confirmed" && (decision.metadata?.signature !== signature || typeof decision.metadata?.requestId !== "string" || decision.metadata.requestId === "")) decision = try tryPromise(ask)
+  if (decision.status !== "confirmed") return { success: decision.status !== "cancelled", text: decision.status === "cancelled" ? "GitHub operation cancelled." : prompt, data: { status: decision.status } } satisfies ActionResult
+  const requestId = decision.metadata?.requestId
+  if (decision.metadata?.signature !== signature || typeof requestId !== "string" || requestId === "") return failed("The GitHub preview could not be verified.")
+  const proposal = { ...requested, requestId }
+  const activeEpoch = () => current() === credential ? proposal.credentialEpoch : 0
+  const approvedEpoch = activeEpoch()
   const state = try Ref.make(initial)
   const journal = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
   try journal.send({ type: "previewGitHub", proposal }, From.adapter)
-  try journal.send({ type: "decideGitHub", proposal, approve: true, activeEpoch: 1 }, From.owner)
+  try journal.send({ type: "decideGitHub", proposal, approve: true, activeEpoch: approvedEpoch }, From.owner)
+  if (approvedEpoch === 0) return failed("The GitHub account changed during confirmation.")
   const key = `github/mutation/${account}/${proposal.requestId}`
-  if (try tryPromise(() => runtime.getCache(key))) return failed("This GitHub request has already been reserved.")
-  if (!(try tryPromise(() => runtime.setCache(key, "dispatching")))) return failed("The GitHub request could not be saved before dispatch.")
-  try journal.send({ type: "reserveGitHub", activeEpoch: 1 }, From.adapter)
-  if (current() !== credential) return failed("The GitHub account changed before dispatch.")
-  const dispatched = try journal.send({ type: "dispatchGitHub", activeEpoch: 1 }, From.adapter)
+  if (!(try tryPromise(() => runtime.compareAndSetCache(key, undefined, "dispatching")))) return failed("This GitHub request has already been reserved.")
+  const reservedEpoch = activeEpoch()
+  if (reservedEpoch === 0) return failed("The GitHub account changed before dispatch.")
+  const ownerStillConfirmed = Effect.try(isOwner) catch () => false
+  if (!ownerStillConfirmed) return failed("The GitHub owner changed before dispatch.")
+  try journal.send({ type: "reserveGitHub", activeEpoch: reservedEpoch }, From.adapter)
+  const dispatched = try journal.send({ type: "dispatchGitHub", activeEpoch: reservedEpoch }, From.adapter)
   const request = requestFor(proposal)
-  const observed = try githubRequest(token, request.method, request.path, request.body)
+  const received = (effect { return { received: true, body: try githubRequest(token, request.method, request.path, request.body) } as const }) catch (error) => ({ received: false, error } as const)
+  if (!received.received) {
+    const { status, providerReceipt, stage } = received.error
+    if (stage !== "http" || status < 400 || status >= 500 || providerReceipt === "") throw received.error
+    try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubRejection", providerReceipt } }, From.adapter)
+    return { ...failed("GitHub rejected the operation."), data: { receiptId: providerReceipt } } satisfies ActionResult
+  }
+  const observed = received.body
   for (const sent of dispatched.out) fileReceipt("github", sent.tag, dispatched)
   if (op.tag === "LabelIssue") {
     const labels = try Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int, name: Schema.String })))(observed)

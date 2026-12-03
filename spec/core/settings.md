@@ -133,7 +133,8 @@ The ordinary `getSetting` refuses a sealed key with `SecretSettingRefused`,
 naming the key, instead of reading it as text; every other key reads as
 before. A public declaration never unseals a key another package declared
 secret, so the order in which packages register cannot unseal one. The
-values held under sealed keys are in the runtime's redaction set.
+values held under sealed keys in the agent's own layers are in the
+runtime's redaction set.
 
 ```quint
 type PublicRead = RefusedSecret | Read({ value: Value })
