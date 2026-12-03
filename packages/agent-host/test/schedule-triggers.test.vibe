@@ -156,7 +156,8 @@ module node {
         edited: { status: edited.status, revision: edited.body.trigger.revision },
         staleEdit: `${staleEdit.status} ${staleEdit.body.error ?? ""}`,
         fired: shape(runs.body.runs), inferences: inferences(bench.cloud) - before,
-        modelSawSavedZoneAndWindow: request.includes(`${localDay} in ${timezone}`) && request.includes(`[${midnight}, ${scheduled})`),
+        modelSawSavedZoneAndWindow: request.includes(`Do this now: Remind me to drink water\\nNote from the agent host: The schedule's local date is ${localDay} in ${timezone}`)
+          && request.includes(`[${midnight}, ${scheduled})`),
         kept: { instructions: after.body.trigger.instructions, revision: after.body.trigger.revision, enabled: after.body.trigger.enabled },
       },
     }
@@ -178,7 +179,8 @@ module node {
       disabled: { enabled: disabled.body.trigger.enabled, revision: disabled.body.trigger.revision },
       executed: { status: executed.status, body: executed.body }, keyed: keyed.status, unknown: unknown.status,
       runs: shape(runs.body.runs),
-      modelSawEditedZoneAndRunTime: request.includes(`${localDay} in UTC`) && request.includes(`[${localDay}T00:00:00.000Z, ${started})`),
+      modelSawEditedZoneAndRunTime: request.includes(`Do this now: Remind me to drink tea\\nNote from the agent host: The schedule's local date is ${localDay} in UTC`)
+        && request.includes(`[${localDay}T00:00:00.000Z, ${started})`),
     }
   }
 
