@@ -671,6 +671,26 @@ module cachedJourney {
         const observation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))(await runtime.cache.command(["GET", grantKey]))
         assert.deepEqual([returned.status, calls() - callsBeforeReturn, observation.checkedAt > idleSince], [200, 1, true])
         await drain()
+        const otherLease = grantKey + ":refresh"
+        await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: Date.now() - 61_000, decision }), "PX", 60_000])
+        await runtime.cache.command(["SET", otherLease, "another-worker", "PX", 15_000])
+        let claims = 0
+        let otherCheckedAt = 0
+        beforeCommand = async (name, args) => {
+          if (name !== "EVAL" || !args.includes(otherLease) || ++claims !== 2) return
+          otherCheckedAt = Date.now()
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: otherCheckedAt, decision }), "PX", 60_000])
+          await runtime.cache.command(["DEL", otherLease])
+        }
+        try {
+          const contended = await call("maps/tiles/3/4/2", { headers: bearer })
+          assert.ok((await contended.arrayBuffer()).byteLength > 0)
+          const answered = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))(await runtime.cache.command(["GET", grantKey]))
+          assert.deepEqual([contended.status, claims, answered.checkedAt], [200, 2, otherCheckedAt])
+        } finally {
+          beforeCommand = undefined
+          await drain()
+        }
         for (const deadline of ["credential", "funding", "observation"]) {
           const observedNow = Date.now()
           const expiresAt = observedNow + 2_000

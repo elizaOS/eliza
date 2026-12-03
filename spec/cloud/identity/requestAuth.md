@@ -398,7 +398,8 @@ dispatch, and a Worker that terminates before saving the outcome can lose its ch
 The caller can consume every provider byte while all cache writes and SQL are pending.
 A missing decision asks for a retry while credentials and funding are verified.
 A verified account can return after idle time after a new observation: its
-request waits for that fenced check and is answered from it, and is asked to
+request waits for that fenced check, its own or the one another Worker
+already holds for the credential, and is answered from it; it is asked to
 retry only when the check cannot finish. A
 retained decision is usable only while its verified credential and funding
 are current and its observation is less than 60 seconds old. A successful
