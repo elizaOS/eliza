@@ -3,10 +3,11 @@ import { ackAnswer, apply, authorityExpiry, authorityRefusal, decodeState, initi
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { loadRow, outputRows, stepRow, type Columns } from "../store/rows.vibe"
 import type { Row, Tx } from "../store/connection.vibe"
+import { Schemas } from "../../gen/cloud__deployment.effect.vibe"
 
 const NonEmpty = Schema.String.check(Schema.isMinLength(1))
 const Return = Schema.Struct({ origin: NonEmpty, path: NonEmpty })
-const Client = Schema.Struct({ clientId: NonEmpty, environment: Schema.Literals(["Production", "Staging"]), signInReturn: Return })
+const Client = Schema.Struct({ clientId: NonEmpty, environment: Schemas.Environment, signInReturn: Return })
 const BoundClient = Schema.Struct({ tag: Schema.Literal("BoundClient"), ...Client.fields })
 const OldState = Schema.Struct({
   credentialTtl: Schema.optionalKey(Schema.Unknown),

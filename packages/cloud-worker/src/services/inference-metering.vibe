@@ -13,6 +13,8 @@ import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainK
 
 import type { PublicInferenceCapacity, PublicInferenceOperation, PublicInferencePermit } from "./public-inference-capacity.vibe"
 import type { DurableProviderAdmission } from "./inference-runtime.vibe"
+import { type Shortfall } from "../../gen/cloud__services__speechRelay.effect.vibe"
+import { Schemas } from "../../gen/cloud__shared__types.effect.vibe"
 
 export interface CachedInference {
   readonly grant: ObservedInferenceGrant
@@ -371,9 +373,9 @@ const Receipt = Schema.Struct({
   publicUnsent: Schema.optionalKey(Schema.Literal(true)),
   owner: Schema.Struct({ organizationId: Schema.String, userId: Schema.String }),
   key: Schema.Struct({
-    service: Schema.Literals(["MeteredInference", "MeteredSpeech", "MeteredMaps"]), caller: Schema.String, requestId: Schema.String,
+    service: Schemas.MeteredService, caller: Schema.String, requestId: Schema.String,
     part: Schema.Union([Schema.Struct({ tag: Schema.Literal("WholeRequest") }), Schema.Struct({
-      tag: Schema.Literal("SpeechWindow"), direction: Schema.Literals(["Transcribe", "Synthesize"]), window: Amount
+      tag: Schema.Literal("SpeechWindow"), direction: Schemas.SpeechDirection, window: Amount
     })])
   }),
   lane: Schema.Literals(["SponsoredInference", "SponsoredSpeech", "SponsoredMaps", "AllowanceThenCredits", "CreditsOnly"]),
@@ -664,7 +666,7 @@ interface SpeechWindowFunding {
 
 export type CachedSpeechHolds = { readonly attemptId: string; readonly transcribe: string; readonly synthesize: string }
 type SpeechFunding = { readonly kind: "funded"; readonly holds: CachedSpeechHolds; readonly supplierStartsBefore?: number }
-  | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
+  | { readonly kind: "short"; readonly shortfall: Shortfall }
 
 function speechPermitKey(cache: InferenceCache, supplier: PublicInferencePermit): string {
   return cache.prefix + "usage:permit:" + supplier.id

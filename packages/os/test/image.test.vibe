@@ -16,6 +16,7 @@ import {
   HELD_FOR_THE_RUN, acquireDeviceLease, instrumentationDeclarations, leaseStateDirectory, readDeviceLease,
   requireInstrumentationInterruption, requireInstrumentationSuccess, withIsolatedAndroidUser,
 } from "../src/image/index.vibe"
+import { type LockScreenPolicy } from "../gen/os__image__provisioning.effect.vibe"
 
 module node {
   import { spawnSync } from "node:child_process"
@@ -503,7 +504,7 @@ it.effect.skipIf(skipped !== null)(`Defer the Soong conversion of a privileged r
     const home = path.join(k.checkout, "provisioned-home")
     const provisioned = try stageLauncher({ ...options, output: home, provisioning: compose.provisioning })
     assert.deepStrictEqual(provisioned.provisioning?.home, `${LAUNCHER}.HomeActivity`)
-    const inspected = effect (lockScreen: "SystemOwnsLockScreen" | "LauncherMayUseLockScreen" = "SystemOwnsLockScreen") => {
+    const inspected = effect (lockScreen: LockScreenPolicy = "SystemOwnsLockScreen") => {
       return (inspectPublishedLauncher(home, { aapt: k.aapt, expectedProvisioning: { ...compose.provisioning, lockScreen } }) |> map(%, (state) => state.phase.tag)) catch (error) => error._tag
     }
     assert.strictEqual(try inspected(), "Published")

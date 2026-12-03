@@ -1,5 +1,5 @@
 // spec/pty/policy.md, "Story: Gate interactive and vendor PTY access"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
-import { assert, afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
+import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
 import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
@@ -21,8 +21,10 @@ import {
   type SessionOutputEvent,
 } from "../src/index.vibe"
 import { Schemas } from "../gen/pty__policy.effect.vibe"
+import { routeOperator } from "../src/senders.auth.vibe"
 
 module node {
+  import { routeOperator } from "../src/senders.auth.vibe"
   import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import path from "node:path"
@@ -219,7 +221,7 @@ module node {
       kind: "test",
     })
     const code = await exited
-    await store.stop(info.sessionId)
+    await store.stop(info.sessionId, routeOperator)
     if (isWin) return { captured, code, available: true, stubbornStopped: true }
     const trapped = new Promise<void>((resolve) => {
       bridge.on("session_output", (e) => {
@@ -233,7 +235,7 @@ module node {
       kind: "test",
     })
     await trapped
-    await store.stop(stubborn.sessionId)
+    await store.stop(stubborn.sessionId, routeOperator)
     return { captured, code, available: true, stubbornStopped: !store.has(stubborn.sessionId) && store.getPoolState().entries.length === 0 }
   }
 }
@@ -277,14 +279,20 @@ const makeSpec = (over: Partial<PtySpawnSpec> = {}): PtySpawnSpec => ({
 
 const routeByName = (name: string) => routeHandlerOf(ptyRoutes, name)
 
+const AGENT_ID = "00000000-0000-4000-8000-00000000a6e7"
+const owner = { entityId: AGENT_ID } as Memory
+const stranger = { entityId: "00000000-0000-4000-8000-0000000057a2", roomId: "00000000-0000-4000-8000-00000000500e", content: { text: "stop it" } } as Memory
+
 function makeHarness(opts?: { settings?: Record<string, string>; noService?: boolean }) {
   const fake = makeFakeSpawn()
   const svc = opts?.noService ? null : new PtyService(undefined, fake.resolver, { allowedRoot: fsTools.cwd() })
   const settings = opts?.settings ?? {}
   const runtime = {
+    agentId: AGENT_ID,
     getSetting: (k: string) => settings[k],
     getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
     getService: (t: string) => (t === "PTY_SERVICE" ? svc : null),
+    getRoom: () => Promise.resolve(null),
   } as unknown as IAgentRuntime
   return { runtime, svc, calls: fake.calls, fake }
 }
@@ -474,14 +482,14 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 100 }, clock.schedule)
       const a = await store.start(makeSpec())
       fake.ptys[0].killError = new Error("EPERM")
-      await expect(store.stop(a.sessionId)).rejects.toMatchObject({ code: "PTY_SESSION_STOP_FAILED" })
+      await expect(store.stop(a.sessionId, routeOperator)).rejects.toMatchObject({ code: "PTY_SESSION_STOP_FAILED" })
       expect(store.has(a.sessionId)).toBe(true)
       const events: SessionOutputEvent[] = []
       bridge.on("session_output", (e) => events.push(e as SessionOutputEvent))
       fake.ptys[0].emitData("still-alive")
       expect(events).toEqual([{ sessionId: a.sessionId, data: "still-alive" }])
       fake.ptys[0].killError = undefined
-      await store.stop(a.sessionId)
+      await store.stop(a.sessionId, routeOperator)
       expect(fake.ptys[0].killed).toBe(true)
       expect(store.has(a.sessionId)).toBe(false)
 
@@ -688,8 +696,8 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(bounded.text.endsWith("TAIL_MARKER")).toBe(true)
     expect(bounded.text.length).toBeLessThan(1_100)
 
-    const firstRead = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "read", sessionId: info.sessionId, maxChars: 500 },
+    const firstRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "read", sessionId: info.sessionId, maxChars: 500 },
     })
     expect(firstRead.success).toBe(true)
     expect(firstRead.promptDataMode).toBe("replace-data")
@@ -697,22 +705,23 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(cursor).toBe(huge.length)
 
     h.fake.ptys[0].emitData("delta-only")
-    const secondRead = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "read", sessionId: info.sessionId, cursor },
+    const secondRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "read", sessionId: info.sessionId, cursor },
     })
     expect(secondRead.text).toBe("delta-only")
     const afterDelta = (secondRead.promptData as { cursor: number }).cursor
     h.fake.ptys[0].emitData("b".repeat(60_000))
-    const clampedRead = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "read", sessionId: info.sessionId, cursor: afterDelta, maxChars: 1e9 },
+    const clampedRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "read", sessionId: info.sessionId, cursor: afterDelta, maxChars: 1e9 },
     })
     expect((clampedRead.promptData as { truncated: boolean }).truncated).toBe(true)
     expect(clampedRead.text?.startsWith("[Truncated 10000 earlier chars]\n")).toBe(true)
     expect(clampedRead.text?.endsWith("b".repeat(50_000))).toBe(true)
 
-    const sendPromise = ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "send_wait", sessionId: info.sessionId, input: "echo hi\r", pattern: "DONE", waitMs: 500 },
+    const sendPromise = ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "send_wait", sessionId: info.sessionId, input: "echo hi\r", pattern: "DONE", waitMs: 500 },
     })
+    await vi.waitFor(() => expect(h.fake.ptys[0].written).toEqual(["echo hi\r"]))
     h.fake.ptys[0].emitData("hi\nDONE\n")
     const sendRes = await sendPromise
     expect(sendRes.success).toBe(true)
@@ -722,43 +731,49 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(ptySessionAction.cacheStable).toBe(true)
     expect(ptySessionAction.contexts).toEqual(["code", "terminal"])
     expect(ptySessionAction.contextGate).toEqual({ anyOf: ["code", "terminal"] })
-    expect(ptySessionAction.summarize?.(sendRes, { op: "send_wait", sessionId: info.sessionId })).toContain("PTY_SESSION send_wait")
+    expect(ptySessionAction.summarize?.(sendRes, { action: "send_wait", sessionId: info.sessionId })).toContain("PTY_SESSION send_wait")
     expect(ptyPlugin.actions).toEqual([ptySessionAction])
 
-    const badRegex = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "send_wait", sessionId: info.sessionId, input: "must-not-write", pattern: "[unclosed" },
+    const badRegex = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "send_wait", sessionId: info.sessionId, input: "must-not-write", pattern: "[unclosed" },
     })
     expect(badRegex.success).toBe(false)
     expect(badRegex.text).toContain("Invalid PTY wait pattern")
     expect(h.fake.ptys[0].written).toEqual(["echo hi\r"])
 
     expect(ptySessionAction.roleGate).toEqual({ minRole: "OWNER" })
+    expect(ptySessionAction.parameters?.find((p) => p.name === "action")?.schema.enum).toEqual(["list_sessions", "read", "send_wait", "resize", "stop"])
+    const strangerStop = await ptySessionAction.handler(h.runtime, stranger, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
+    })
+    expect(strangerStop.text).toBe("PTY_SESSION is not available to this caller.")
+    expect(h.svc!.hasSession(info.sessionId)).toBe(true)
     expect(ptySessionAction.tags).toContain("capability:execute")
     expect(sendRes.effectReceipts?.map((r) => r.operation)).toEqual(["pty.input"])
 
     h.fake.ptys[0].killError = new Error("EPERM")
-    const failedStop = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "stop", sessionId: info.sessionId },
+    const failedStop = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
     })
     expect(failedStop.success).toBe(false)
     expect(failedStop.text).toContain("Unable to stop PTY session")
     h.fake.ptys[0].killError = undefined
-    const stopped = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "stop", sessionId: info.sessionId },
+    const stopped = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
     })
     expect(stopped.effectReceipts?.map((r) => r.operation)).toEqual(["pty.stop"])
-    const stopUnknown = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "stop", sessionId: info.sessionId },
+    const stopUnknown = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "stop", sessionId: info.sessionId },
     })
     expect(stopUnknown.success).toBe(false)
     const exitedInfo = await h.svc!.startSession(makeSpec({ cwd: fsTools.cwd() }))
     h.fake.ptys[1].emitExit(0)
-    const resizeExited = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "resize", sessionId: exitedInfo.sessionId, cols: 80, rows: 24 },
+    const resizeExited = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "resize", sessionId: exitedInfo.sessionId, cols: 80, rows: 24 },
     })
     expect(resizeExited.success).toBe(false)
-    const sendExited = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
-      parameters: { op: "send_wait", sessionId: exitedInfo.sessionId, input: "late\r" },
+    const sendExited = await ptySessionAction.handler(h.runtime, owner, undefined, {
+      parameters: { action: "send_wait", sessionId: exitedInfo.sessionId, input: "late\r" },
     })
     expect(sendExited.success).toBe(false)
     await h.svc!.stop()

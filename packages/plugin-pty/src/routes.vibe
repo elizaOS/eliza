@@ -19,6 +19,7 @@ module node {
     resolveElizaCodeBin,
     resolveElizaCodeCloudTuple,
   } from "./eliza-code-spec.vibe"
+  import { routeOperator } from "./senders.auth.vibe"
   import type { PtyService } from "./service.vibe"
   import type { PtyRoute, PtyRouteContext, PtyRouteResult, PtySpawnSpec } from "./types.vibe"
   import {
@@ -311,7 +312,7 @@ module node {
     const id = ctx.params?.id
     if (!id) return json(400, { error: "Missing session id." })
     try {
-      await svc.stopSession(id)
+      await svc.stopSession(id, routeOperator)
     } catch (err) {
       if (err instanceof ElizaError && err.code === "PTY_SESSION_NOT_FOUND") return json(404, { error: err.message })
       return json(500, { error: err instanceof Error ? err.message : String(err) })

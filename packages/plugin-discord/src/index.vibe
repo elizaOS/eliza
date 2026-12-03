@@ -3,7 +3,7 @@ import { Client, Events, GatewayIntentBits, Partials, type AttachmentPayload, ty
 import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import { fileReceipt } from "../gen/_machine.ts"
-import { discordApiToken, discordStalenessDecision, initial, instances, machineOver, Schemas, type DiscordPolicy, type SecretDiscordToken } from "../gen/discord.effect.vibe"
+import { discordApiToken, discordStalenessDecision, initial, instances, machineOver, Schemas, type DiscordPolicy, type DiscordStaleness, type SecretDiscordToken } from "../gen/discord.effect.vibe"
 import { login } from "./login.egress.vibe"
 import * as From from "./senders.auth.vibe"
 
@@ -22,7 +22,7 @@ export interface DiscordConnection {
   readonly dmMode: DiscordPolicy["dmMode"]
   readonly groupMode: DiscordPolicy["groupMode"]
   readonly requireMention: boolean
-  readonly replyMode: "DiscordTagStale" | "DiscordSkipStale" | "DiscordIgnoreStale"
+  readonly replyMode: DiscordStaleness
   readonly replyThreshold: number
   readonly allowAutoThreads: boolean
 }
