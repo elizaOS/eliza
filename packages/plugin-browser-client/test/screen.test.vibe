@@ -669,6 +669,7 @@ it.live(`Draw the page where the screen marks it, below the host while the find 
     const previousPage = host.session.pageBinding(id)
     const sameLoad = (try pageOf(first)).load
     const fragment = "https://example.com/#details"
+    try eventually(() => device.saved.history.includes("https://example.com/"))
     try sync(() => device.readdress(id, fragment))
     try eventually(() => host.session.pageBinding(id)?.url === fragment)
     try eventually(() => device.saved.tabs.some((tab) => tab.id === id && tab.url === fragment))
