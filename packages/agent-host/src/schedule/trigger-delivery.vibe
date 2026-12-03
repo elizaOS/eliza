@@ -5,6 +5,7 @@ module node {
   import { announcedReplies, type RunOutcome } from "../../gen/agent__schedule__triggers.ts"
   import { conversationStore, type ConversationOwner, type ConversationRecord } from "../conversation/conversations.vibe"
   import { messageView } from "../conversation/history.vibe"
+  import { hostNoteMark } from "../conversation/reply-text.vibe"
   import { processTurn } from "../conversation/turns.vibe"
   import type { ConversationNews } from "../host/module.vibe"
 
@@ -76,7 +77,7 @@ module node {
     const through = new Date(calendar.cutoff)
     const day = through.toLocaleDateString("en-CA", { timeZone: calendar.timezone })
     const start = new Date(firstOfLocalDay(Date.parse(day), calendar.timezone))
-    return `${command}\nThe schedule's local date is ${day} in ${calendar.timezone}. For today up to this occurrence, use [${start.toISOString()}, ${through.toISOString()}) as the time window.`
+    return `${command}\n${hostNoteMark}: The schedule's local date is ${day} in ${calendar.timezone}. For today up to this occurrence, use [${start.toISOString()}, ${through.toISOString()}) as the time window.`
   }
 
   export function triggerDelivery(runtime: AgentRuntime, owner: ConversationOwner, news: ConversationNews): TriggerDelivery {

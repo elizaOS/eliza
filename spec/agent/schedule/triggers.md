@@ -257,8 +257,8 @@ The run stores its prompt as the message its turn answers, worded
 `Scheduled trigger "<displayName>" fired. Do this now: <instructions>`,
 with the source `trigger-prompt` and the trigger's id, so the model reads
 it as a saved prompt that fired, never as something the owner just said,
-in this turn and in the history of later ones. A cron run includes the
-saved schedule's zone and local date after the instructions. Its window
+in this turn and in the history of later ones. A cron run appends the
+saved schedule's zone and local date as a note from the agent host. Its window
 for today begins at the start of that civil date, inclusive, and ends at
 the scheduled occurrence, exclusive. Run now uses the instant it began
 instead. The window uses the saved revision that started the run, even
