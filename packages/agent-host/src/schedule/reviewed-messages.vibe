@@ -1,4 +1,5 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
+import { firstOfLocalDay, knownZone } from "@elizaos/agent"
 import type { IDatabaseAdapter } from "@elizaos/core"
 import type { VerifiedMessagesReview } from "../access/auth.vibe"
 import {
@@ -117,4 +118,52 @@ export effect function authorizeScheduledMessagesRead(
   return {
     grant: source.grant, scheduledAt: occurrence.scheduledAt, timeZone: stored.details.timezone,
   }
+}
+
+export interface ScheduledMessagesWindow {
+  readonly startAt: number
+  readonly endAt: number
+}
+
+export interface ReviewedPhoneText {
+  readonly kind: "SMS" | "MMS"
+  readonly direction: "INCOMING" | "OUTGOING"
+  readonly date: number
+  readonly body: string
+}
+
+export type ReviewedPhoneMessages =
+  | { readonly kind: "Read"; readonly texts: readonly ReviewedPhoneText[]; readonly partial: boolean }
+  | { readonly kind: "Unavailable" }
+
+export type ScheduledMessagesReader = (
+  window: ScheduledMessagesWindow, current: () => Promise<boolean>, signal: AbortSignal,
+) => Promise<ReviewedPhoneMessages>
+
+export effect function readScheduledMessagesOccurrence(
+  adapter: IDatabaseAdapter, occurrence: ScheduledMessagesOccurrence, currentAuthority: () => ScheduledMessagesAuthority,
+  reader: ScheduledMessagesReader, signal: AbortSignal,
+): ReviewedPhoneMessages!! {
+  const unavailable = { kind: "Unavailable" } as const
+  if (signal.aborted) return unavailable
+  const source = try savedScheduledMessagesSource(adapter, occurrence.triggerId)
+  const admitted = try authorizeScheduledMessagesRead(adapter, occurrence, source, currentAuthority)
+  if (admitted === undefined || !knownZone(admitted.timeZone)) return unavailable
+  const endAt = admitted.scheduledAt
+  const civil = new Date(endAt).toLocaleDateString("en-CA", { timeZone: admitted.timeZone })
+  const startAt = firstOfLocalDay(Date.parse(civil), admitted.timeZone)
+  if (!Number.isSafeInteger(startAt) || startAt < 0 || endAt < startAt || endAt - startAt > 26 * 3_600_000) return unavailable
+  const isCurrent = effect () => {
+    if (signal.aborted) return false
+    const latest = try savedScheduledMessagesSource(adapter, occurrence.triggerId)
+    const live = try authorizeScheduledMessagesRead(adapter, occurrence, latest, currentAuthority)
+    return !signal.aborted && live?.grant.grantId === admitted.grant.grantId
+  }
+  if (startAt === endAt) return (try isCurrent()) ? { kind: "Read", texts: [], partial: false } : unavailable
+  const result = tryPromise({
+    try: () => reader({ startAt, endAt }, () => Effect.runPromise(isCurrent()), signal),
+    catch: (cause) => cause,
+  }) catch () => unavailable
+  if (result.kind !== "Read" || !result.texts.every(({ date }) => Number.isSafeInteger(date) && date >= startAt && date < endAt)) return unavailable
+  return (try isCurrent()) ? result : unavailable
 }
