@@ -759,35 +759,35 @@
     },
     "spec/cloud/shared/metering.md": {
       "@document": [
-        "50e577296df2"
+        "01f6badeff55"
       ],
       "## Story: Never overdraw an account": [
         "bcaf19058d50"
       ],
       "Story: Never overdraw an account / A hold reserves half again the quote, capped at what the funding lane offers": [
-        "1508679aa880",
-        "e0c37561c868",
+        "09f7d5040a0c",
+        "8d16ec0c4ce2",
         "22a91c05b7bd"
       ],
       "Story: Never overdraw an account / The allowance pays first, credits pay the rest, and neither part exceeds what it offers": [
         "9ac558b7933b",
         "a5d7ce913027",
-        "ba58f3597f04"
+        "f2ff05dcfd4c"
       ],
       "Story: Never overdraw an account / A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote": [
-        "39f9b880e8d6",
-        "824cbb1dc467",
-        "697ee84e1c02"
+        "e71ef32fb4ce",
+        "aa9eb51e83b2",
+        "ebca9e89b1c0"
       ],
       "Story: Never overdraw an account / A reserved hold covers its quote and splits only account-funded holds between allowance and credits": [
         "e3b0c44298fc",
-        "945387a7b58c",
-        "ba58f3597f04"
+        "a0f896075a7c",
+        "f2ff05dcfd4c"
       ],
       "Story: Never overdraw an account / Durable cache admission requires reserved organization funds for an account-funded call": [
-        "172b5ee7d229",
+        "adfa700037dc",
         "a4cea564dbe3",
-        "0dfca318c3e4"
+        "4aca2edc49ad"
       ],
       "## Story: Settle every call once": [
         "db3045342e89"
@@ -795,27 +795,27 @@
       "Story: Settle every call once / A call reaches its provider only after its hold is durably marked dispatched": [
         "76833fa1b641",
         "41535099f4e9",
-        "ba58f3597f04"
+        "f2ff05dcfd4c"
       ],
       "Story: Settle every call once / A known outcome charges the actual cost, beyond the hold only from free credits, and leaves the rest uncollected": [
-        "6b28645679c3",
+        "57c24b1d9312",
         "420f43f3fe95",
-        "ba58f3597f04"
+        "f2ff05dcfd4c"
       ],
       "Story: Settle every call once / A dispatched call whose outcome is unknown is charged its quote, and one never dispatched is charged nothing": [
         "027c62b53c6b",
         "576a544bba2c",
-        "ba58f3597f04"
+        "f2ff05dcfd4c"
       ],
       "Story: Settle every call once / A settled or released hold never changes again": [
         "332bef971c73",
         "71b1b17723ae",
-        "ba58f3597f04"
+        "f2ff05dcfd4c"
       ],
       "Story: Settle every call once / The sweep releases a hold reserved for 15 minutes or more and charges the quote of one dispatched for 2 hours or more": [
         "7018ef8e47d9",
         "4a65d8f488a4",
-        "bd4c28e0d1db"
+        "6d14a4e7e072"
       ],
       "Story: Settle every call once / Public provider work consumes one locally held permit from a bounded shared reservation": [
         "7bbcb88885b7",
@@ -847,7 +847,7 @@
       "Story: Spend my plan's allowance before my credits, and never carry it over / A finished hold spends what it used and returns the rest to the period only while it is open and has not ended": [
         "b079c7932626",
         "2061fac8a020",
-        "ce11f29be2a7"
+        "39671482bc8f"
       ],
       "Story: Spend my plan's allowance before my credits, and never carry it over / At its end a period expires and its unused allowance is forfeited for good": [
         "e3b0c44298fc",
@@ -978,7 +978,7 @@
       "Story: Use the cloud from the device as configured / Every call reads the credential when it is sent": [
         "485876de222a",
         "417aa3f76bdf",
-        "2d0a44176f92"
+        "1da1a672c924"
       ],
       "Story: Use the cloud from the device as configured / Text needs only a credential and the origin, and nothing needs managed Google": [
         "e14989b4860d",
@@ -986,13 +986,13 @@
       ],
       "Story: Use the cloud from the device as configured / A device sends only the routes of one table, each with its own headers": [
         "4cfb59db1d85",
-        "90e9a79f8e36",
+        "4271c76e5fa7",
         "689a99c2e9b2"
       ],
       "Story: Use the cloud from the device as configured / A request path matches the listed route with the most literal segments": [
         "11b0ffba60f7",
         "eb31bea94846",
-        "fe1195a129a2"
+        "a7163cdd1491"
       ],
       "## Story: Tell an account that needs attention from a failing service": [
         "4d2116928ff1"
@@ -1010,7 +1010,7 @@
       "Story: Tell an account that needs attention from a failing service / An account is usable when it is active, funded and its lane is open": [
         "53ce3e3fb92a",
         "fd7a26b72762",
-        "c4e0007f4fde"
+        "a10c081cc706"
       ],
       "Story: Tell an account that needs attention from a failing service / A balance shows only from a snapshot under five minutes old, and a grant has ended once revoked or past its end": [
         "f09010ec88a7",
@@ -1076,7 +1076,7 @@
         "cd217fd5d4e9"
       ],
       "Story: Keep the account state honest / Each refusal is one account state, and the last failure records its kind and time without text": [
-        "0b1498247bee",
+        "01e3397d4484",
         "054050e12138",
         "9b1762ce957f"
       ],
@@ -1207,7 +1207,7 @@
         "16e171c9b07f"
       ],
       "Story: Send one message and get one reply even when the request repeats / A turn that failed before any reply, for no cause the binding named, is stored as a provider issue": [
-        "0df19047d22c",
+        "f5dd1f6a343f",
         "536721fbde31",
         "856c41eb2cc7"
       ],
@@ -1488,7 +1488,7 @@
         "af4e7472c483"
       ],
       "Story: Ask the agent to do something and hear what happened / An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended": [
-        "b6c31f07f9e1",
+        "6731849e1c75",
         "ef03a029f46b",
         "bad42a29b7ca"
       ],
@@ -1677,7 +1677,7 @@
     },
     "spec/agent/conversation/turnContext.md": {
       "@document": [
-        "cce557e35a50"
+        "be29cb944232"
       ],
       "## Story: Tell the agent what my screen shows, and nothing more": [
         "15582d3f1429"
@@ -1697,8 +1697,12 @@
         "2b6ff1ca2bbe"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A Browser page is kept only when every field is valid, it is the Browser tab the kept observation selects at that revision on a screen not sensitive, and it fits 16,384 bytes": [
-        "9e2d7389454b",
+        "7bf0a8e2bfc9",
         "e4c3997ab1d2"
+      ],
+      "Story: Tell the agent what my screen shows, and nothing more / A screen description is kept only when every field is valid, it describes the view and revision of the kept observation on a screen not sensitive, and it fits 8,192 bytes": [
+        "98deb72abb4b",
+        "d3ad47e36e90"
       ],
       "Story: Tell the agent what my screen shows, and nothing more / A reviewed email is kept only when every field is valid and it fits 48,000 bytes": [
         "ff18f6fdac5a",
@@ -1727,32 +1731,32 @@
       ],
       "Story: Offer the agent only what my device advertised / The capability vocabulary is closed and versioned, with one wire name per capability": [
         "430b318cd8b1",
-        "74590ecb603c"
+        "56dc89e793ec"
       ],
       "Story: Offer the agent only what my device advertised / A request negotiates exactly the capabilities its header names, and only on a live enrollment": [
         "5733f430b4f1",
         "9182359eefbc",
-        "51bb5d8ed636"
+        "5562bd2542f0"
       ],
       "Story: Offer the agent only what my device advertised / A device speaks one reminder record version": [
         "46b8f4af4fd0",
         "e6dda9737b2e",
-        "3ecf0f9cf5fe"
+        "52d38235c481"
       ],
       "Story: Offer the agent only what my device advertised / A workflow step negotiates what its device declared at registration": [
         "d0c779d606d5",
         "84a2bbde80af",
-        "30345b4de31a"
+        "3c2bdb34af13"
       ],
       "Story: Offer the agent only what my device advertised / An operation runs only on a request that negotiated what it needs": [
         "5d66e92ea57d",
         "5ed29c2ed8ea",
-        "30345b4de31a"
+        "3c2bdb34af13"
       ],
       "Story: Offer the agent only what my device advertised / A newer operation cannot use an older capability version": [
-        "229475b55c93",
+        "f95797feadde",
         "6d8b5fc88ae7",
-        "e6a752ec59ac"
+        "a6f325346725"
       ],
       "Story: Offer the agent only what my device advertised / The enabled-view profile changes only against the revision the device read": [
         "5b978cf4f0ea",
@@ -1761,12 +1765,12 @@
       "Story: Offer the agent only what my device advertised / Phone, Messages and Contacts are offered and enabled only on a request that negotiated the telephony views": [
         "7cfae7573a89",
         "f492204a61dc",
-        "9e78c7e24daa"
+        "267c5544243c"
       ],
       "Story: Offer the agent only what my device advertised / An open-view proposal runs only on the profile revision it bound and a view the profile enables": [
         "812b06b14f62",
         "e252d0a3e977",
-        "928a359222d5"
+        "69593b614988"
       ]
     },
     "spec/core/sessions.md": {
@@ -1927,8 +1931,8 @@
         "ff976709e07c"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card": [
-        "61ee27598b22",
-        "bbf5faea070d"
+        "f23cc7ed8ce8",
+        "0f703479f629"
       ],
       "Story: Propose what I asked for on my phone, in my own words / A proposal's identity is its request message and its operation, so a repeat returns the same request": [
         "c184352b1686",
@@ -2013,28 +2017,28 @@
         "d60850f8e9c5"
       ],
       "Story: Propose only operations the device can check / The operation vocabulary is closed, and each wire type belongs to one family": [
-        "1bc25513cec6",
-        "065fe5e2f29b"
+        "eea04965612a",
+        "4fa13d0a3c49"
       ],
       "Story: Propose only operations the device can check / Each operation has one capability need, which a clock-only device meets only for the Clock handoff": [
-        "81615762c4d7",
-        "ec1695e6b9e7",
-        "fac4b2e18488"
+        "3d72eae562f5",
+        "cb0c4c224132",
+        "541e2a08785a"
       ],
       "Story: Propose only operations the device can check / A turn targets the photo open on the owner's screen only from the Photos view, never on a sensitive screen, and names its library ID only under the library capability": [
         "455c2052909a",
         "f8b0599e4731",
-        "30345b4de31a"
+        "3c2bdb34af13"
       ],
       "Story: Propose only operations the device can check / A proposal is valid only when its shape, its need and its binding all hold": [
         "30bb96bf6e7e",
         "1c55eb570a15",
-        "77b2eba5280f"
+        "b7c31628dd41"
       ],
       "Story: Propose only operations the device can check / A photo capture names the front or back lens only when the request negotiated it": [
         "0b926fbfa5da",
         "3dcd6700da14",
-        "bb108c76bab3"
+        "1156191eb63d"
       ],
       "Story: Propose only operations the device can check / A calendar event has a nonblank title, bounded text, a known zone and a span of at most 370 days": [
         "3022f73c1d3c",
@@ -2057,43 +2061,52 @@
         "1f3ed40eb314",
         "2b35dc531eb1"
       ],
+      "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card": [
+        "3b440853fcc4",
+        "d5ed2309a4a1"
+      ],
+      "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
+        "73f8314019ef",
+        "a46a693a317b",
+        "0f3eaf2f750e"
+      ],
       "Story: Propose only operations the device can check / Only a reversible local operation bound to the owner's current message may run without a review": [
-        "951c14edc3d2",
-        "f46b39c4b2e0",
-        "8c80f2e3195d"
+        "7654933b9e2d",
+        "88d52e8c6163",
+        "fa4bd47dd0c5"
       ],
       "Story: Propose only operations the device can check / Only a read whose result answers the owner's request completes that request": [
-        "00ace518e268",
-        "a95a57f6b041",
-        "2544a3e99ef0"
+        "1c164429f304",
+        "4ae80fd23570",
+        "76efef4e96a8"
       ],
       "## Story: Learn exactly what the device did": [
         "becbbe76c01b"
       ],
       "Story: Learn exactly what the device did / A receipt is admitted only when its evidence agrees with what it reports": [
-        "c3035bac586d",
-        "1b3707627de7",
-        "a7338d3c1bb4"
+        "920c5db2bee7",
+        "ddd7bea215ce",
+        "82deeca19eef"
       ],
       "Story: Learn exactly what the device did / A latest-sender read is answered in fixed words from its approved result, and the model is offered the whole address only when the device negotiated it": [
         "fb26c2cade0c",
         "39f9ef1d165e",
-        "2a5b3cdbc501"
+        "d23c2638ceb0"
       ],
       "Story: Learn exactly what the device did / A captured photo's library ID reaches the agent only when the request negotiated it": [
         "086663cd0063",
         "b1abe19f197d",
-        "8c80f2e3195d"
+        "fa4bd47dd0c5"
       ],
       "Story: Learn exactly what the device did / Only an applied receipt settles applied, and only a trusted refusal settles that nothing ran": [
         "08b81c636b5a",
         "ce0ff8ae6b8a",
-        "ddb0f3d6bf33"
+        "1493741fab2b"
       ],
       "Story: Learn exactly what the device did / Listed reads, screen-inspection steps and opened Photos reviews are recorded as no effect, even when applied": [
-        "239fcf948cf5",
-        "2a503cec824e",
-        "ad9426aebb3f"
+        "8b61f1b47627",
+        "99982084b1c4",
+        "dd9fc4aac505"
       ]
     },
     "spec/agent/deviceActions/replyDraft.md": {
@@ -2171,10 +2184,10 @@
     },
     "spec/agent/deviceActions/telephony.md": {
       "@document": [
-        "f40e2f495d71"
+        "39f5a889832f"
       ],
       "## Story: Call or text the person I named, as I named them": [
-        "2ab9be426711"
+        "ddbc4b917e73"
       ],
       "Story: Call or text the person I named, as I named them / A proposed number is the owner's own, written or spoken in this message and not only inside the text to send": [
         "3d7014e37714",
@@ -2190,7 +2203,7 @@
         "62b5027896e6"
       ],
       "Story: Call or text the person I named, as I named them / A call or text to someone the owner names by a role is proposed at once, with that word as the contact query": [
-        "f4b5756f1b72",
+        "67af8a712d7a",
         "57396a1df533"
       ],
       "Story: Call or text the person I named, as I named them / The model's own recipient is grounded as it proposed it, and an invented one is handed back once": [
@@ -2208,7 +2221,7 @@
         "2c3aa267684c"
       ],
       "Story: Call or text the person I named, as I named them / A contact change saves only numbers and email addresses the owner wrote, when the message writes any": [
-        "60d5ad9b1408",
+        "cfbf7a9fc604",
         "710d43270a53",
         "2c3aa267684c"
       ],
@@ -2234,15 +2247,31 @@
         "b1471f3d5647"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked": [
-        "90d11d96ef04",
-        "dbb7f68e8d6c"
+        "5bdf0ef0280d",
+        "bbd91a4a8f06"
+      ],
+      "## Story: Tell me about the texts on my phone": [
+        "c7723e0ad8e8"
+      ],
+      "Story: Tell me about the texts on my phone / A read of the owner's recent texts covers only the window, the person and the unread texts the owner asked about": [
+        "cb49863dc1f1",
+        "e94b715d19b8",
+        "fc7099ba1a32"
+      ],
+      "## Story: Tell me about the calls on my phone": [
+        "120e074800c9"
+      ],
+      "Story: Tell me about the calls on my phone / A read of the phone's recent calls runs as asked unless the owner asked to review it": [
+        "8a1486b5b803",
+        "4aef7b3e6309",
+        "fc7099ba1a32"
       ],
       "## Story: Hear what my phone did with a call, text or contact change, as far as it shows": [
         "a0402727b2e5"
       ],
       "Story: Hear what my phone did with a call, text or contact change, as far as it shows / A settled telephony request is answered by the model from its stored result": [
-        "3f67320d7895",
-        "f76349f79fd2"
+        "368ae3dfe23d",
+        "69bd927ad4cf"
       ]
     },
     "spec/core/runtime.md": {
@@ -2654,7 +2683,7 @@
     },
     "spec/agent/schedule/triggers.md": {
       "@document": [
-        "77cfd343dcbb"
+        "3bd750eff592"
       ],
       "## Story: Run a trigger now or on schedule without losing my edits": [
         "2edae41616e7"
@@ -4214,7 +4243,7 @@
         "d1c0f647bd03"
       ],
       "Story: Offer only the Browser controls my phone negotiated / An address my whole message asked for opens at once only on a phone that negotiated it, and every other open waits for my review": [
-        "abaeb7c97f18",
+        "b0b148445c4d",
         "26529cffdef7"
       ],
       "## Story: Tell me a Browser command was sent, never that the page finished": [
@@ -4228,11 +4257,11 @@
         "951e945dc673"
       ],
       "Story: Propose a Browser control in my own words / A search runs on my words as I typed them, and a search the model words differently runs only after my review": [
-        "10367ac1fe71",
+        "665a6a0dc6d4",
         "92f5522257d8"
       ],
       "Story: Propose a Browser control in my own words / A search, tab switch or find runs without my review only on words I typed for it, and a search only as my whole message": [
-        "7448d90fea0b",
+        "c1adaf140c6c",
         "1a83071f2ae5",
         "b1dea71c53cf"
       ],
@@ -4400,7 +4429,7 @@
         "a7c0e1060d03"
       ],
       "Story: Open a destination stated in this message / An open runs without my review only when my whole message asked to open that address": [
-        "c76af7402d10",
+        "a6150942a5ac",
         "4281d1b2b946"
       ],
       "Story: Open a destination stated in this message / A closing mark that could belong to the address leaves the open for my review": [
@@ -5565,8 +5594,8 @@
         "0b5a32fe9e3a"
       ],
       "Story: Change my calendar only as I asked and know it happened / A new event the owner put on the phone's own calendar is proposed on the phone": [
-        "9bf3e8592f6f",
-        "2560b6f09e74"
+        "5e5916e8a9de",
+        "41daf6c8d261"
       ],
       "Story: Change my calendar only as I asked and know it happened / A resident delete runs at once only for the one event the owner named, and otherwise asks in chat": [
         "1a60fd4f721f",
@@ -5807,7 +5836,7 @@
         "19adf8c049c4"
       ],
       "Story: Propose on my phone only the Calendar request I made / A phone Calendar proposal is offered only where its record may be proposed": [
-        "3efafb3f42db",
+        "60b4e44b5c43",
         "dbe5ed762365"
       ],
       "Story: Propose on my phone only the Calendar request I made / A selected target, a chosen calendar and a named event are the ones the owner gave": [
@@ -5815,8 +5844,16 @@
         "d4f3f820a3ae"
       ],
       "Story: Propose on my phone only the Calendar request I made / A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock": [
-        "690a7d69ff62",
-        "ea1a30560978"
+        "c259c092e3de",
+        "31f25bbe3a6b"
+      ],
+      "Story: Propose on my phone only the Calendar request I made / The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words": [
+        "6737f696edb6",
+        "4ab2744886e2"
+      ],
+      "Story: Propose on my phone only the Calendar request I made / A change to an event the owner pointed at opens that event's edit form, filled with only the change the owner asked for": [
+        "2043357413f7",
+        "0abc447c6124"
       ],
       "Story: Propose on my phone only the Calendar request I made / A change after a shared read is the edit the model read from the owner's request, keeping every other field": [
         "7c2461fda9bf",
@@ -7994,7 +8031,7 @@
       "Story: Spend only money the account has / Funds accept every hold and every settle that metering derives from them": [
         "28ad95794dd2",
         "24fde8f19e5a",
-        "08f06b5c0362"
+        "9bac943a9e9a"
       ],
       "Story: Spend only money the account has / The balance never goes below what is held, and nothing held or collected is negative": [
         "e3b0c44298fc",
@@ -8037,22 +8074,27 @@
       "Story: Read my plan without substituting another account or source / Account-funded calls use eligible allowance before credits, and an unreadable policy funds nothing": [
         "f8a7f65a7a5b",
         "d504038b2119",
-        "8e03ee78369e"
+        "e5a6f4773307"
+      ],
+      "Story: Read my plan without substituting another account or source / Included Maps uses deployment funding for every readable plan": [
+        "8fb75ac3bd4b",
+        "5898b5a48ac7",
+        "5ab40015c2ec"
       ],
       "Story: Read my plan without substituting another account or source / A personal complimentary compute grant funds only its verified owner’s inference and speech": [
         "159483e000b5",
         "bef024040e71",
-        "0e728173b6fe"
+        "81c9311c0144"
       ],
       "Story: Read my plan without substituting another account or source / The entitlement states the plan, its end, the enabled services and the current allowance, and expires within 30 minutes, capped at each stated whole-second end above iat": [
         "4a3246914d71",
         "86cd62f5bcde",
-        "bd2c0cf1b824"
+        "dfc426ff90e0"
       ],
       "Story: Read my plan without substituting another account or source / A device accepts an entitlement only when a published key signed it for its own account and audience, issued at most an hour before it expires and within 60 seconds of device clock skew": [
         "f366b97f9e08",
         "feeb9067f69d",
-        "cbdd5ac6d7ff"
+        "5ab40015c2ec"
       ],
       "Story: Read my plan without substituting another account or source / The cloud signs with one configured key and publishes at most 16 public keys, each id once, the signing key among them": [
         "18cdedc9ec2d",
@@ -8062,14 +8104,14 @@
         "4eca6ff4a1bc"
       ],
       "Story: Read my billing state in one snapshot / The snapshot is read whole in one transaction or refused as 503, never in part": [
-        "ce61de7d238f",
+        "b70d4ba255d5",
         "2929bd266657",
-        "4248cb04c73f"
+        "56dcac695e17"
       ],
       "Story: Read my billing state in one snapshot / An account is usable exactly when it is active and the cloud would fund a call of one micro-dollar": [
         "4368855768ee",
         "66d5017c37e1",
-        "5b965a0fded2"
+        "b9a2aa4e79ca"
       ]
     },
     "spec/cloud/billing/providerEvents.md": {
@@ -8300,7 +8342,7 @@
         "d9e1fee4e32b"
       ],
       "Story: Admit a request only for a live credential of an active account / A mail or calendar route admits a session or a device lease, and refuses the device key": [
-        "40303d126f09",
+        "ddb59681ef89",
         "fb5a78712cfa",
         "ba562e464c25"
       ]
@@ -8828,27 +8870,27 @@
       "Story: Answer a chat completion once and charge it once / A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers": [
         "45a07043892d",
         "60db0cffd77e",
-        "b9ca7c72d2da"
+        "468579bc2ea5"
       ],
       "Story: Answer a chat completion once and charge it once / A chat request needs a live caller and must pass its applicable rate and funding checks before dispatch": [
         "0774019b4bd8",
         "86f935a866f3",
-        "2b0adcb6d50c"
+        "35b4da12ebbf"
       ],
       "Story: Answer a chat completion once and charge it once / A connected call dispatches under the standing and lane observed for this request": [
         "693733cbf41b",
         "3b5e97794a60",
-        "9414534e22b7"
+        "0f0fb4de7bf2"
       ],
       "Story: Answer a chat completion once and charge it once / A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported": [
         "96b88f8d5745",
         "e5ca8f21d0e3",
-        "f7b24825b05d"
+        "bff0418b7d7c"
       ],
       "Story: Answer a chat completion once and charge it once / A call never dispatched releases its hold, and a provider rejection before any output is charged nothing and answered with a well-formed refusal": [
         "c30da10b4e73",
         "d83da9641d26",
-        "7fa0ae578c08"
+        "b0acbee26a67"
       ],
       "Story: Answer a chat completion once and charge it once / A provider's refusal of the request passes on its listed code and parameter and nothing else": [
         "ff1682afed96",
@@ -8880,7 +8922,7 @@
       "Story: Use inference on my subscription or funded pilot account / A streamed answer sends complete OpenAI frames and settles the same hold": [
         "dd1a61f0944c",
         "a0547778ef76",
-        "a753fb0098bb"
+        "f69f250dc45b"
       ],
       "## Story: Sign in to the Cloud": [
         "08380cc6026c"
@@ -8911,7 +8953,7 @@
         "bb505d6b8d9f"
       ],
       "Story: Connect Google mail and calendar / An approved connection grants the owner only the selected reads": [
-        "59c172e0c620",
+        "23cd2cef50ea",
         "23de3d1560a1",
         "09f01cf0a9c8"
       ],
@@ -9089,7 +9131,7 @@
     },
     "spec/cloud/services/google/connection.md": {
       "@document": [
-        "415a3741c0ca"
+        "bd209efbbf3f"
       ],
       "## Story: Connect my Google account with the access I chose": [
         "a528d22dadf0"
@@ -9350,10 +9392,10 @@
     },
     "spec/cloud/services/maps.md": {
       "@document": [
-        "c80cb6404faa"
+        "945700b3a614"
       ],
       "## Story: Answer a maps request once and pay for it once": [
-        "9cf787475d72"
+        "75ade70525ba"
       ],
       "Story: Answer a maps request once and pay for it once / A deployment answers capabilities always, and any other operation only when its provider serves it": [
         "b9e8ea82eb8f",
@@ -9383,7 +9425,12 @@
       "Story: Answer a maps request once and pay for it once / A dispatched request is charged what the provider billed, or its quote when the reply was lost, and one never dispatched is charged nothing": [
         "95097b7d9ea2",
         "95d3d5e1e34e",
-        "bac24417a472"
+        "56d1830f35d0"
+      ],
+      "Story: Answer a maps request once and pay for it once / Maps included with a valid plan costs the account nothing": [
+        "cfc1482c0c84",
+        "f7467075ad6d",
+        "0bafa73cdf02"
       ],
       "Story: Answer a maps request once and pay for it once / A route whose endpoints coincide is a zero-length route, never a malformed answer": [
         "6a674e032758",
@@ -9392,12 +9439,12 @@
       "Story: Answer a maps request once and pay for it once / A repeated key reaches no provider and moves no money: it repeats the outcome kept for it, or is refused": [
         "256b818b7f44",
         "391403c5ab9a",
-        "02ccae5cfa80"
+        "0bafa73cdf02"
       ],
       "Story: Answer a maps request once and pay for it once / Every maps refusal is well formed, and only a provider outage is retryable": [
         "b5cb03ef48ac",
         "8fa192ce91d2",
-        "cb08126c65cd"
+        "cec84c1cea78"
       ],
       "## Story: Keep maps requests within the provider's terms": [
         "b4a92fc3e736"
@@ -9410,7 +9457,7 @@
       "Story: Keep maps requests within the provider's terms / A tile is never stored, and none is sent without a freshly admitted hold": [
         "6888fb73586c",
         "4edd65474f6b",
-        "cf859aa0f270"
+        "0f6786ffdb0c"
       ],
       "Story: Keep maps requests within the provider's terms / Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused": [
         "738696ab748e",
@@ -9481,12 +9528,12 @@
       "Story: Pay once for each batch speech request / Batch speech uses its organization request key and the applicable standard limit": [
         "845cf8178745",
         "ba5448aa56f1",
-        "8ab4deb972d9"
+        "3fd1547ffce7"
       ],
       "Story: Pay once for each batch speech request / A dispatched request is charged nothing when the provider refused it, what it measured when it answered, and its quote when the reply was unclear; one never dispatched is charged nothing": [
         "cd86a1bcd191",
         "491b9a519457",
-        "738e0b971ff0"
+        "542816a9fe18"
       ],
       "Story: Pay once for each batch speech request / A provider that fails before answering is refused 503 with a retry time one second away, and every batch speech refusal is well formed": [
         "0c1997c1ed30",
@@ -9588,12 +9635,12 @@
       "Story: Start speech only from a consent I gave / The consent credential mints one session before expiry when its daily speech policy permits it": [
         "3bf4259f9b10",
         "80bab68d4f59",
-        "0afad5110768"
+        "67c8fbe6fef6"
       ],
       "Story: Start speech only from a consent I gave / A minted session accepts one socket before its deadline, and every other upgrade is session_closed": [
         "5de3dd95c88c",
         "752625fbea94",
-        "f9dd3776500a"
+        "e7f1391a348d"
       ],
       "Story: Start speech only from a consent I gave / Only a consent becomes a session, and a session keeps its owner, its token and its credential's expiry": [
         "e3b0c44298fc",
@@ -9611,12 +9658,12 @@
       "Story: Keep a live session funded and close it with receipts / A window is admitted only when the day has room for it and both its holds are funded": [
         "36984f3648d9",
         "d8a924728e55",
-        "559ea29e921f"
+        "8b21dcdf158e"
       ],
       "Story: Keep a live session funded and close it with receipts / A stop, a revocation, a withdrawn credential, a deleting account, a failed relay or a passed deadline retires the session, and the relay hears each as its own end": [
         "cfd1feddc8c9",
         "118525149327",
-        "32f242a8a207"
+        "d373d7b17d73"
       ],
       "Story: Keep a live session funded and close it with receipts / Each window settles each direction once, an earlier window while the next one serves and the live one while retiring, and a session closes only with every receipt": [
         "6348a151df59",
@@ -12563,7 +12610,7 @@
         "dbc066ec4446"
       ],
       "Story: Restore known placeholders while keeping credentials out of replies / A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote": [
-        "2e3122d66b17",
+        "e5fe1ed2a282",
         "df1e5c735a72"
       ],
       "Story: Restore known placeholders while keeping credentials out of replies / A reserved example contact in a tool definition or response schema stays as written": [
@@ -15439,7 +15486,7 @@
         "5410fb4c9a2f"
       ],
       "Story: Put the agent's words into an email draft without sending it / An agent's new email reaches only the requesting phone's composer": [
-        "9004f5bb6616",
+        "6de91c0a3a88",
         "8e44ba094845"
       ],
       "Story: Put the agent's words into an email draft without sending it / An inserted reply lands whole in the reviewed draft or is blocked": [
@@ -19398,18 +19445,18 @@
         "a06ad90d20ee"
       ],
       "Story: Organize my notes only where I can see it / Recording is offered with its own capability or with the full organize set": [
-        "5c376f2ee6ab",
-        "b724ee1d7bae"
+        "bb486b9ea883",
+        "b0f78451816e"
       ],
       "Story: Organize my notes only where I can see it / A proposal is reviewed or run only on the unlocked phone in Home or Notes, and recording only in Notes": [
         "c864def90741",
         "88175c14e5fd",
-        "ce79fd34bb15"
+        "dd64e5ed27c3"
       ],
       "Story: Organize my notes only where I can see it / Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly": [
         "34e7521ada9a",
         "08cd7c25a39c",
-        "ce79fd34bb15"
+        "dd64e5ed27c3"
       ],
       "Story: Organize my notes only where I can see it / A folder is named by a bounded name that is unique in the device's list": [
         "c60aab2eecbe",
@@ -23766,27 +23813,27 @@
       "Story: Reach my account's cloud services without holding my key / A cloud table is loaded only when every route is a device route the page may use": [
         "0bf26eb0cca0",
         "3cda40cefcce",
-        "4aab687bf889"
+        "f3f07951e630"
       ],
       "Story: Reach my account's cloud services without holding my key / A session-only route is sent only with a live account session, never with the device key": [
         "3be796ff45c0",
         "6a8d9f7dcd35",
-        "0c34c9372cb2"
+        "e5e0c3a1dfdd"
       ],
       "Story: Reach my account's cloud services without holding my key / A Mail route is sent only with the lease, never with the device key": [
-        "eb74a04affb3",
+        "2cb018e87e22",
         "8db1ce28027c",
-        "6067a77c617e"
+        "39cde876ec47"
       ],
       "Story: Reach my account's cloud services without holding my key / A request is sent only to the deployment origin, admitted by the gate, with headers its route admits": [
         "bef49a2f3a76",
         "38b4de330a50",
-        "3d780a9ce7f3"
+        "9460ebf42439"
       ],
       "Story: Reach my account's cloud services without holding my key / A 401 goes to the credential with its reason and is not retried": [
         "350b2d7b60f1",
         "d3f2e0193cd5",
-        "31d8999674df"
+        "f06d6e29eaee"
       ],
       "Story: Reach my account's cloud services without holding my key / A cancel disconnects only the page's own call still in flight, which then settles once as cancelled": [
         "928682e0e502",
@@ -23810,12 +23857,12 @@
       "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it": [
         "5a6672a8aa76",
         "0e6340068bab",
-        "d0425faed8a6"
+        "5f020942226d"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
         "d6a1876e3888",
         "b0c005979d9e",
-        "17b3ab94c617"
+        "9eaeca3f8b16"
       ]
     },
     "spec/os/signIn/readiness.md": {
@@ -24958,14 +25005,14 @@
         "dd3b80839d8d"
       ],
       "Story: Connect my Slack account in each of my workspaces / Slack's agent actions are offered exactly while a workspace is connected": [
-        "77d59ee8d673",
+        "ca99e431e2cc",
         "a9bce620e7a6",
         "5190f6569265"
       ]
     },
     "spec/slack/activity.md": {
       "@document": [
-        "2305122a13d9"
+        "22d040c3825b"
       ],
       "## Story: See what is unread and what needs me in each workspace": [
         "c40aac62dceb"
@@ -25165,6 +25212,11 @@
         "39db60ba9483",
         "c041fd1e031c"
       ],
+      "Story: Sign in to my Telegram user account / A Telegram photo is returned only while the credential under which it was requested still holds": [
+        "26577e1d7676",
+        "206c5f137a74",
+        "a837a0e60477"
+      ],
       "Story: Sign in to my Telegram user account / Every sign-in request ends": [
         "e3b0c44298fc",
         "d55e0affac92",
@@ -25255,12 +25307,12 @@
         "134ccb86d698"
       ],
       "Story: Let the agent read and send my Telegram messages only as I allow / The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown": [
-        "e3b0c44298fc",
+        "7426ebddf5d4",
         "37670e8ff699",
         "839e82de96b1"
       ],
       "Story: Let the agent read and send my Telegram messages only as I allow / A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing": [
-        "e3b0c44298fc",
+        "59b4d1670286",
         "42be035ecde9",
         "d2e4d0efc886"
       ],
@@ -25990,7 +26042,7 @@
         "583c20d21dfb"
       ],
       "Story: Change the workflow I named in my own words / A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name": [
-        "8ce95cacbf36",
+        "8c945c370197",
         "7811b5db40fe"
       ],
       "Story: Change the workflow I named in my own words / A workflow the owner names never shares its name": [
@@ -26004,7 +26056,10 @@
         "129969e19815",
         "4debc2d21061"
       ],
-      "Story: Hear from chat what my workflows are and what happened to them / Only a change refused before it wrote says nothing changed, and an unread list is never an empty one": [
+      "## Story: Hear, run and schedule from chat everything my Workflows list holds": [
+        "a35190a5b6d3"
+      ],
+      "Story: Hear, run and schedule from chat everything my Workflows list holds / Only a change refused before it wrote says nothing changed, and an unread list is never an empty one": [
         "efdc2e7e83d1",
         "a06bc262124c"
       ]

@@ -107,7 +107,6 @@ function ownersScreen(operation: DeviceOperation | undefined): boolean {
   }
 }
 
-/** A Browser open, or a Browser control other than a tab close, which always waits for its review. */
 function browserStep(operation: DeviceOperation | undefined): boolean {
   return operation !== undefined && operation.type.startsWith("browser_") && operation.type !== "browser_tab_close"
 }

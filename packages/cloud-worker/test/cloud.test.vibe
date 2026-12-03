@@ -1322,11 +1322,14 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const phoneHeaders = { authorization: `Bearer ${phoneSession.accessToken}` }
       const phoneConnect = { capabilities: requested.capabilities, emailBinding: {} }
       const missingMailbox = try initialize(phoneConnect, phoneHeaders)
-      const namedMailbox = try initialize({ ...phoneConnect, emailBinding: { address: "NATIVE@example.com" } }, phoneHeaders)
+      const namedRequest = { ...phoneConnect, emailBinding: { address: "NATIVE@example.com" } }
+      const keyWithoutMailbox = try initialize(namedRequest, phoneOwner.headers)
+      const unavailableAttempts = try sql(cloud, "SELECT state_digest FROM google_connect_states WHERE user_id = $1", [phoneOwner.userId])
+      const namedMailbox = try initialize(namedRequest, phoneHeaders)
       const namedReturn = try visitLocal(issued(namedMailbox).authUrl)
       const namedPage = try visitLocal(try sync(() => returnToCloud(namedReturn.location)))
       const held = try cloud.call("/api/v1/eliza/google/status", { headers: phoneHeaders })
-      try check(() => assert.deepStrictEqual([refusal(missingMailbox), namedPage.status, held.status, (held.body as { readonly identity: { readonly email: string } | null }).identity?.email], ["400 invalid_request", 200, 200, person.email]))
+      try check(() => assert.deepStrictEqual([refusal(missingMailbox), refusal(keyWithoutMailbox), unavailableAttempts, namedPage.status, held.status, (held.body as { readonly identity: { readonly email: string } | null }).identity?.email], ["400 invalid_request", "400 invalid_request", [], 200, 200, person.email]))
     }
   }), 120_000)
 

@@ -179,6 +179,23 @@ what changed, that a removed workflow can be restored later, and that a
 chat-created workflow cannot notify the owner, and the owner hears the
 model's reply, not the result's own sentence beside it.
 
+### A search ranks workflows by how many of its words their name or description holds
+
+A search splits its words on spaces and scores each current workflow by how
+many of them its name or description contains, ignoring case, one point for
+each word. A workflow that holds none is left out, and the rest are listed
+highest score first, ties by ID. The workflows context the agent reads on a
+turn whose words mention workflows or automations is that search over the
+owner's own words, and otherwise every current workflow.
+
+```quint
+pure def searchHit(hit: bool): int = if (hit) 1 else 0
+pure def searchScore(hits: List[bool]): int = hits.foldl(0, (score, hit) => score + searchHit(hit))
+pure def searchKeeps(score: int): bool = score > 0
+pure def lawAWordScoresAtMostOnePoint(hit: bool): bool = searchHit(hit) == 0 or searchHit(hit) == 1
+pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) iff score >= 1
+```
+
 ## Story: Hear, run and schedule from chat everything my Workflows list holds
 
 > As the owner, I want chat to answer for every row my Workflows list
@@ -214,8 +231,9 @@ runs; several ask which; none lists every row. A prompt starts as its own
 turn without waiting for it, and the result says its reply appears in the
 conversation it posts to; a task is fired as its Run now is, and the
 result says what the scheduler answered: ran, deferred with its next
-attempt, skipped, failed or already running. Only a run that started
-carries a receipt.
+attempt, skipped, failed, or an occurrence that was already handled or
+had changed. A busy prompt says it is already running. Only a run that
+started carries a receipt.
 
 A create that carries a cron saves a prompt trigger named as the owner
 named it, else by its instruction's first sixty characters, on that
@@ -223,27 +241,13 @@ five-field cron in the owner's zone, posting to the owner's current
 conversation, and then switches it on; the owner's own words set the
 schedule, so nothing else reviews it. An owner's name another workflow or
 prompt has is refused as a workflow's is. The result names the prompt, its
-cron, whether it is on and its next run, and when the switch was refused
-it says the prompt was saved off and why. A cron that is not five valid
-fields creates nothing. A create without a cron drafts a code workflow as
-before.
-
-### A search ranks workflows by how many of its words their name or description holds
-
-A search splits its words on spaces and scores each current workflow by how
-many of them its name or description contains, ignoring case, one point for
-each word. A workflow that holds none is left out, and the rest are listed
-highest score first, ties by ID. The workflows context the agent reads on a
-turn whose words mention workflows or automations is that search over the
-owner's own words, and otherwise every current workflow.
-
-```quint
-pure def searchHit(hit: bool): int = if (hit) 1 else 0
-pure def searchScore(hits: List[bool]): int = hits.foldl(0, (score, hit) => score + searchHit(hit))
-pure def searchKeeps(score: int): bool = score > 0
-pure def lawAWordScoresAtMostOnePoint(hit: bool): bool = searchHit(hit) == 0 or searchHit(hit) == 1
-pure def lawAWorkflowWithNoWordIsLeftOut(score: int): bool = searchKeeps(score) iff score >= 1
-```
+cron, its on or off state and its next scheduled time when on. When the
+switch gives no confirmation, the action reads the exact saved trigger ID
+without switching it again. It reports the state of that same definition
+and delivery conversation, with the refusal reason when known and still
+off. An absent trigger is reported as gone. An unreadable or changed
+trigger leaves activation unconfirmed. A cron that is not five valid fields
+creates nothing. A create without a cron drafts a code workflow as before.
 
 ### Only a change refused before it wrote says nothing changed, and an unread list is never an empty one
 
