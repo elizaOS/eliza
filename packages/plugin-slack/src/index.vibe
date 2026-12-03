@@ -9,6 +9,7 @@ export { slackActivityStream, slackModuleWith, type SlackModuleOptions } from ".
 export { slackUserScopes } from "./user/accounts.vibe"
 export { slackContext, slackListActionName, slackReadActionName, slackSearchActionName, slackSendActionName, slackAccessProviderName } from "./user/agent.vibe"
 import { slackModuleWith } from "./user/module.vibe"
+import { fileReceipt } from "../gen/_machine.ts"
 import { enabled, initial, machineOver, slackReplyTarget, slackRetries, slackSendOutcome, type SlackAdmission, type SlackCallFailure, type SlackConversation, type SlackInbound, type SlackInstallation, type SlackPartReceipt } from "../gen/slack.effect.vibe"
 import * as From from "./senders.auth.vibe"
 
@@ -120,6 +121,7 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackC
       requireConfirmedSendHandlerDelivery(await runPromise(ports.send({ source: "slack", accountId: target.targetAccount, channelId: target.targetChannel, ...(target.targetThread !== "" ? { threadId: target.targetThread } : {}) }, reply)))
       return []
     }))
+    for (const delivered of claimed.out) fileReceipt("slack", delivered.tag, claimed)
   }
 }
 

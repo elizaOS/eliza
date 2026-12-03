@@ -4,7 +4,7 @@ import { nativeGoogleCheck, nativeGoogleRefusal } from "../../gen/cloud__nativeC
 import { refused, Refused } from "../http/refusal.vibe"
 import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
 import { landAccount, type Landed } from "../identity/accounts.vibe"
-import { spendNativeGoogle, verifyNativeGoogle, type VerifiedGoogle } from "../identity/federated.vibe"
+import { fileSpent, spendNativeGoogle, verifyNativeGoogle, type VerifiedGoogle } from "../identity/federated.vibe"
 import { factorChallenge } from "../identity/second-factor.vibe"
 import { Deployment, rowOf } from "@elizaos/cloud"
 import { linkNativeSignInGoogle, ServerAuthCode, unlinked, type GoogleLink } from "../services/google/managed-grants.vibe"
@@ -59,7 +59,7 @@ effect function signIn(opening: MobileOpening) {
     const landed = try landAccount(tx, verified.identity, verified.verifiedEmail, now, verified.givenName)
     const factor = try factorChallenge(tx, landed, registration.clientId, now)
     if (factor !== undefined) {
-      try spendNativeGoogle(tx, verified, "SecondFactorRequired")
+      fileSpent((try spendNativeGoogle(tx, verified, "SecondFactorRequired")).step)
       return { kind: "mfa", answer: factor } satisfies SignedIn
     }
     const spent = try spendNativeGoogle(tx, verified, "SessionStarts")
@@ -74,6 +74,7 @@ effect function signIn(opening: MobileOpening) {
       yielded: spent.yielded,
       serverCode: body.serverAuthCode === undefined ? "NoServerCode" : "WithServerCode"
     })
+    fileSpent(spent.step)
     return { kind: "minted", landed, verified, code: minted.code, credential: minted.credential, out: minted.out } satisfies SignedIn
   })
 }
