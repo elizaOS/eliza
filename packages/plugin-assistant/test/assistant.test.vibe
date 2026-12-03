@@ -407,6 +407,8 @@ it.effect(`Hear, rename, skip and snooze the reminders I keep: a list changes no
       ],
       snoozedUntil: ["2026-11-23T01:00:00.000Z", "2026-11-23T13:00:00.000Z"],
     })
+    const afterSkip = try listReminders()
+    try equal(afterSkip.text.includes('"Drink water"'), true)
     seen.now = Date.UTC(2026, 2, 8, 5, 30)
     const spring = try answerReminder({ op: "snooze", target: "dentist", until: "tonight" }, "l14")
     try equal([spring.text, seen.verbs[seen.verbs.length - 1]?.verb], [
