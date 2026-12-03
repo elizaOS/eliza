@@ -82,12 +82,13 @@ module node {
       const trigger = await triggerIn(sql, prepare.triggerId, true)
       if (trigger === undefined || trigger.details.program !== "communications-recap-v1" || trigger.details.cronExpression === undefined ||
           !scheduledMessagesReviewFor(trigger.state, prepare.revision, prepare.conversationId)) return undefined
-      if (await deviceEnrollmentId(sql, deviceId, prepare.ownerId) !== prepare.enrollmentId) return undefined
+      const enrollmentId = await deviceEnrollmentId(sql, deviceId, prepare.ownerId)
+      if (enrollmentId === undefined) return undefined
       const previous = await grantIn(sql, prepare.triggerId)
       const grantExpiresAt = prepare.decision === "authorize" ? prepare.grantExpiresAt : previous?.expiresAt
       if (grantExpiresAt === undefined) return undefined
       return {
-        terms: { ...prepare, grantExpiresAt, digest: scheduledMessagesReviewDigest(trigger, previous?.grantId) },
+        terms: { ...prepare, enrollmentId, grantExpiresAt, digest: scheduledMessagesReviewDigest(trigger, previous?.grantId) },
         name: trigger.details.displayName, cron: trigger.details.cronExpression, timeZone: trigger.details.timezone,
       }
     })
@@ -140,11 +141,11 @@ import { commitMessagesReview, prepareMessagesReview, readMessagesGrant, reviewe
 export { scheduledMessagesReviewDigest } from node
 
 const NativeScope = {
-  id: Schema.String, ownerId: Schema.String, organizationId: Schema.String, deviceId: Schema.String, enrollmentId: Schema.String,
+  id: Schema.String, ownerId: Schema.String, organizationId: Schema.String, deviceId: Schema.String,
   ownerGeneration: Schema.Int, triggerId: Schema.String, revision: Schema.Int, conversationId: Schema.String,
   decision: Schema.Literals(["authorize", "revoke"]), grantExpiresAt: Schema.Int, expiresAt: Schema.Int,
 }
-const NativeReview = Schema.Struct({ terms: Schema.Struct({ ...NativeScope, digest: Schema.String }), proof: Schema.String })
+const NativeReview = Schema.Struct({ terms: Schema.Struct({ ...NativeScope, enrollmentId: Schema.String, digest: Schema.String }), proof: Schema.String })
 const NativePrepare = Schema.Struct({ terms: Schema.Struct(NativeScope), proof: Schema.String })
 const decodeNativeReview = Schema.decodeUnknownOption(NativeReview, { onExcessProperty: "error" })
 const decodeNativePrepare = Schema.decodeUnknownOption(NativePrepare, { onExcessProperty: "error" })
@@ -188,7 +189,7 @@ export function nativeMessagesReviewRoute(
   verify: NativeMessagesReviews["commit"], serving: () => boolean,
 ): LocalRoute {
   return {
-    method: "POST", path: "/api/host/scheduled-messages-review",
+    method: "POST", path: "/api/host/scheduled-messages-review", maxBodyBytes: 4096,
     async handler(input) {
       const claim = Option.getOrUndefined(decodeNativeReview(input.body))
       if (claim === undefined) return { status: 400, body: { error: "invalid_native_review" } }

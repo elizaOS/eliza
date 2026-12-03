@@ -1,6 +1,8 @@
 // spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
 package ai.eliza.os.agent;
 
+import ai.eliza.os.agent.AgentService.ScheduledMessagesReviewDecision;
+import ai.eliza.os.agent.AgentService.ScheduledMessagesReviewResult;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
@@ -21,7 +23,6 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 final class NativeMessagesReviewDialog {
-  enum Result { AUTHORIZED, REVOKED, STALE, UNAVAILABLE, DISMISSED }
   sealed interface Preview permits Prepared, PreviewFailure {}
   enum PreviewFailure implements Preview { STALE, UNAVAILABLE }
 
@@ -31,17 +32,17 @@ final class NativeMessagesReviewDialog {
     boolean matches(NativeMessagesReview.Preparation request) {
       return terms.id().equals(request.id()) && terms.expiresAt() == request.expiresAt()
         && terms.decision() == request.decision() && terms.deviceId().equals(request.deviceId())
-        && terms.enrollmentId().equals(request.enrollmentId()) && terms.triggerId().equals(request.triggerId())
+        && terms.triggerId().equals(request.triggerId())
         && terms.revision() == request.revision() && terms.conversationId().equals(request.conversationId())
         && terms.conversationId().equals(display.conversationId())
-        && (terms.decision() == NativeMessagesReview.Decision.REVOKE || terms.grantExpiresAt() == request.grantExpiresAt());
+        && (terms.decision() == ScheduledMessagesReviewDecision.REVOKE || terms.grantExpiresAt() == request.grantExpiresAt());
     }
   }
 
   interface Port {
     boolean current();
     CompletionStage<Preview> prepare(NativeMessagesReview.Preparation review);
-    CompletionStage<Result> commit(Consent consent);
+    CompletionStage<ScheduledMessagesReviewResult> commit(Consent consent);
   }
 
   static final class Consent {
@@ -68,13 +69,13 @@ final class NativeMessagesReviewDialog {
   private final Handler main = new Handler(Looper.getMainLooper());
   private Attempt active;
 
-  void present(Activity activity, NativeMessagesReview.Preparation request, Port port, Consumer<Result> completion) {
+  void present(Activity activity, NativeMessagesReview.Preparation request, Port port, Consumer<ScheduledMessagesReviewResult> completion) {
     main.post(() -> {
       long now = System.currentTimeMillis();
       if (active != null || !unlocked(activity) || !activity.hasWindowFocus()) {
-        completion.accept(Result.DISMISSED);
+        completion.accept(ScheduledMessagesReviewResult.DISMISSED);
       } else if (!request.fresh(now) || !current(port)) {
-        completion.accept(Result.STALE);
+        completion.accept(ScheduledMessagesReviewResult.STALE);
       } else {
         active = new Attempt(activity, request, port, completion, SystemClock.elapsedRealtime() + request.expiresAt() - now);
         active.start();
@@ -109,7 +110,7 @@ final class NativeMessagesReviewDialog {
     var expiresAt = Instant.ofEpochMilli(prepared.terms().grantExpiresAt()).atZone(display.zone());
     String expiry = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
       .format(expiresAt) + " " + expiresAt.getOffset().getId();
-    int details = prepared.terms().decision() == NativeMessagesReview.Decision.REVOKE
+    int details = prepared.terms().decision() == ScheduledMessagesReviewDecision.REVOKE
       ? R.string.eliza_messages_review_revoke_details : R.string.eliza_messages_review_approve_details;
     return activity.getString(details, inline(display.workflowName()), schedule, display.zone().getId(),
       inline(display.conversationTitle()), display.conversationId(), expiry);
@@ -119,15 +120,15 @@ final class NativeMessagesReviewDialog {
     private final Activity activity;
     private final NativeMessagesReview.Preparation request;
     private final Port port;
-    private final Consumer<Result> completion;
+    private final Consumer<ScheduledMessagesReviewResult> completion;
     private final long deadline;
     private final Runnable watch = this::checkVisibility;
-    private final Runnable receiptDeadline = () -> finish(Result.UNAVAILABLE);
+    private final Runnable receiptDeadline = () -> finish(ScheduledMessagesReviewResult.UNAVAILABLE);
     private AlertDialog dialog;
     private Stage stage = Stage.PREPARING;
     private boolean hadFocus;
 
-    Attempt(Activity activity, NativeMessagesReview.Preparation request, Port port, Consumer<Result> completion, long deadline) {
+    Attempt(Activity activity, NativeMessagesReview.Preparation request, Port port, Consumer<ScheduledMessagesReviewResult> completion, long deadline) {
       this.activity = activity;
       this.request = request;
       this.port = port;
@@ -142,7 +143,7 @@ final class NativeMessagesReviewDialog {
         port.prepare(request).whenComplete((preview, failure) ->
           main.post(() -> show(failure == null ? preview : PreviewFailure.UNAVAILABLE)));
       } catch (RuntimeException unavailable) {
-        finish(Result.UNAVAILABLE);
+        finish(ScheduledMessagesReviewResult.UNAVAILABLE);
       }
     }
 
@@ -152,12 +153,12 @@ final class NativeMessagesReviewDialog {
 
     private void show(Preview preview) {
       if (active != this || stage != Stage.PREPARING) return;
-      if (!unlocked(activity) || !activity.hasWindowFocus()) { finish(Result.DISMISSED); return; }
-      if (preview == PreviewFailure.STALE || !fresh()) { finish(Result.STALE); return; }
-      if (!(preview instanceof Prepared prepared)) { finish(Result.UNAVAILABLE); return; }
+      if (!unlocked(activity) || !activity.hasWindowFocus()) { finish(ScheduledMessagesReviewResult.DISMISSED); return; }
+      if (preview == PreviewFailure.STALE || !fresh()) { finish(ScheduledMessagesReviewResult.STALE); return; }
+      if (!(preview instanceof Prepared prepared)) { finish(ScheduledMessagesReviewResult.UNAVAILABLE); return; }
       try {
-        if (!prepared.matches(request)) { finish(Result.STALE); return; }
-        boolean revoke = prepared.terms().decision() == NativeMessagesReview.Decision.REVOKE;
+        if (!prepared.matches(request)) { finish(ScheduledMessagesReviewResult.STALE); return; }
+        boolean revoke = prepared.terms().decision() == ScheduledMessagesReviewDecision.REVOKE;
         dialog = new AlertDialog.Builder(activity)
           .setTitle(revoke ? R.string.eliza_messages_review_revoke_title : R.string.eliza_messages_review_approve_title)
           .setMessage(message(activity, prepared))
@@ -166,7 +167,7 @@ final class NativeMessagesReviewDialog {
           .create();
         dialog.setOwnerActivity(activity);
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.setOnDismissListener(ignored -> finish(Result.DISMISSED));
+        dialog.setOnDismissListener(ignored -> finish(ScheduledMessagesReviewResult.DISMISSED));
         dialog.show();
         stage = Stage.PRESENTING;
         hadFocus = focused();
@@ -174,12 +175,12 @@ final class NativeMessagesReviewDialog {
         positive.setFilterTouchesWhenObscured(true);
         positive.setOnTouchListener((view, touch) -> {
           if ((touch.getFlags() & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) == 0) return false;
-          finish(Result.DISMISSED);
+          finish(ScheduledMessagesReviewResult.DISMISSED);
           return true;
         });
         positive.setOnClickListener(ignored -> press(prepared));
       } catch (RuntimeException unavailable) {
-        finish(Result.UNAVAILABLE);
+        finish(ScheduledMessagesReviewResult.UNAVAILABLE);
       }
     }
 
@@ -188,9 +189,9 @@ final class NativeMessagesReviewDialog {
     }
 
     private void checkVisibility() {
-      if (!fresh()) { finish(Result.STALE); return; }
+      if (!fresh()) { finish(ScheduledMessagesReviewResult.STALE); return; }
       boolean focused = focused();
-      if (!unlocked(activity) || (!focused && (dialog == null || hadFocus))) { finish(Result.DISMISSED); return; }
+      if (!unlocked(activity) || (!focused && (dialog == null || hadFocus))) { finish(ScheduledMessagesReviewResult.DISMISSED); return; }
       hadFocus |= focused && dialog != null;
       main.postDelayed(watch, POLL_MILLIS);
     }
@@ -202,19 +203,24 @@ final class NativeMessagesReviewDialog {
     private void press(Prepared prepared) {
       if (active != this || stage != Stage.PRESENTING) return;
       stage = Stage.CONFIRMING;
-      if (!confirmable()) { finish(fresh() ? Result.DISMISSED : Result.STALE); return; }
+      if (!confirmable()) { finish(fresh() ? ScheduledMessagesReviewResult.DISMISSED : ScheduledMessagesReviewResult.STALE); return; }
       Consent consent = new Consent(this, prepared.terms());
       try {
         var receipt = port.commit(consent);
-        if (stage != Stage.SUBMITTED) { finish(fresh() ? Result.UNAVAILABLE : Result.STALE); return; }
+        if (stage != Stage.SUBMITTED) {
+          var refused = receipt.toCompletableFuture().getNow(ScheduledMessagesReviewResult.UNAVAILABLE);
+          finish(!fresh() || refused == ScheduledMessagesReviewResult.STALE
+            ? ScheduledMessagesReviewResult.STALE : ScheduledMessagesReviewResult.UNAVAILABLE);
+          return;
+        }
         hide();
         main.postDelayed(receiptDeadline, RECEIPT_TIMEOUT_MILLIS);
-        Result expected = prepared.terms().decision() == NativeMessagesReview.Decision.REVOKE ? Result.REVOKED : Result.AUTHORIZED;
+        ScheduledMessagesReviewResult expected = prepared.terms().decision() == ScheduledMessagesReviewDecision.REVOKE ? ScheduledMessagesReviewResult.REVOKED : ScheduledMessagesReviewResult.AUTHORIZED;
         receipt.whenComplete((result, failure) -> main.post(() -> {
-          finish(failure == null && current(port) && (result == expected || result == Result.STALE) ? result : Result.UNAVAILABLE);
+          finish(failure == null && current(port) && (result == expected || result == ScheduledMessagesReviewResult.STALE) ? result : ScheduledMessagesReviewResult.UNAVAILABLE);
         }));
       } catch (RuntimeException unavailable) {
-        finish(Result.UNAVAILABLE);
+        finish(ScheduledMessagesReviewResult.UNAVAILABLE);
       }
     }
 
@@ -227,7 +233,7 @@ final class NativeMessagesReviewDialog {
       }
     }
 
-    private void finish(Result result) {
+    private void finish(ScheduledMessagesReviewResult result) {
       if (active != this) return;
       active = null;
       hide();
@@ -236,8 +242,8 @@ final class NativeMessagesReviewDialog {
       completion.accept(result);
     }
 
-    @Override public void onActivityPaused(Activity paused) { if (paused == activity && stage != Stage.SUBMITTED) finish(Result.DISMISSED); }
-    @Override public void onActivityDestroyed(Activity destroyed) { if (destroyed == activity && stage != Stage.SUBMITTED) finish(Result.DISMISSED); }
+    @Override public void onActivityPaused(Activity paused) { if (paused == activity && stage != Stage.SUBMITTED) finish(ScheduledMessagesReviewResult.DISMISSED); }
+    @Override public void onActivityDestroyed(Activity destroyed) { if (destroyed == activity && stage != Stage.SUBMITTED) finish(ScheduledMessagesReviewResult.DISMISSED); }
     @Override public void onActivityCreated(Activity owner, Bundle state) {}
     @Override public void onActivityStarted(Activity owner) {}
     @Override public void onActivityResumed(Activity owner) {}

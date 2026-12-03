@@ -39,7 +39,6 @@ module node {
     readonly ownerId: string
     readonly organizationId: string
     readonly deviceId: string
-    readonly enrollmentId: string
     readonly ownerGeneration: number
     readonly triggerId: string
     readonly revision: number
@@ -50,6 +49,7 @@ module node {
   }
 
   export interface NativeMessagesReviewTerms extends NativeMessagesPreparationTerms {
+    readonly enrollmentId: string
     readonly digest: string
   }
 
@@ -76,13 +76,13 @@ module node {
       if (!Number.isSafeInteger(now) || now < 0) return false
       observedAt = observeNativeMessagesReviewTime(observedAt, now)
       return terms.ownerId === ownerId && terms.organizationId === organizationId && terms.ownerGeneration === ownerGeneration &&
-        [terms.deviceId, terms.enrollmentId, terms.triggerId, terms.conversationId].every((part) => scopePart.test(part)) &&
+        [terms.deviceId, terms.triggerId, terms.conversationId].every((part) => scopePart.test(part)) &&
         Number.isSafeInteger(terms.revision) && terms.revision > 0 && Number.isSafeInteger(terms.grantExpiresAt) &&
         Number.isSafeInteger(terms.expiresAt) && nativeMessagesReviewFresh(observedAt, terms.expiresAt) &&
         (terms.decision === "authorize" || terms.decision === "revoke") && requestIdPattern.test(terms.id) && digestPattern.test(proof)
     }
-    const authentic = (purpose: string, terms: NativeMessagesPreparationTerms, proof: string, digest: readonly string[]): boolean => {
-      const scope = [purpose, epoch, ownerId, organizationId, terms.deviceId, terms.enrollmentId, ownerGeneration,
+    const authentic = (purpose: string, terms: NativeMessagesPreparationTerms, proof: string, enrollment: readonly string[], digest: readonly string[]): boolean => {
+      const scope = [purpose, epoch, ownerId, organizationId, terms.deviceId, ...enrollment, ownerGeneration,
         terms.triggerId, terms.revision, terms.conversationId, ...digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt].join("\n")
       const expected = createHmac("sha256", secret).update(scope).digest()
       return timingSafeEqual(expected, Buffer.from(proof, "hex"))
@@ -90,10 +90,11 @@ module node {
     return {
       prepare: (terms, proof, now) => current(terms, proof, now) &&
         (terms.decision === "authorize" ? terms.grantExpiresAt > observedAt : terms.grantExpiresAt === 0) &&
-        authentic(nativeMessagesReviewPreparePurpose, terms, proof, [])
+        authentic(nativeMessagesReviewPreparePurpose, terms, proof, [], [])
         ? Object.freeze({ ...terms }) as VerifiedMessagesPreparation : undefined,
-      commit: (terms, proof, now) => current(terms, proof, now) && terms.grantExpiresAt > 0 && digestPattern.test(terms.digest) &&
-        authentic(nativeMessagesReviewPurpose, terms, proof, [terms.digest])
+      commit: (terms, proof, now) => current(terms, proof, now) && terms.grantExpiresAt > 0 &&
+        scopePart.test(terms.enrollmentId) && digestPattern.test(terms.digest) &&
+        authentic(nativeMessagesReviewPurpose, terms, proof, [terms.enrollmentId], [terms.digest])
         ? Object.freeze({ ...terms }) as VerifiedMessagesReview : undefined,
     }
   }

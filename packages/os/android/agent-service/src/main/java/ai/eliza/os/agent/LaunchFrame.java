@@ -30,13 +30,60 @@ public final class LaunchFrame {
   public final long epoch;
   private final String token, storageKey, nativeWalletKey;
   private final Credential credential;
-  private final NativeMessagesReviewKey nativeMessagesReviewKey;
+  private final MessagesSigner nativeMessagesReviewKey;
   private final ScheduledMessagesTransport.Endpoint messagesEndpoint;
 
-  private record NativeMessagesReviewKey(AgentCredentials.Account owner, long ownerGeneration, byte[] bytes) {}
+  static final class MessagesSigner {
+    final long epoch;
+    final AgentCredentials.Account owner;
+    final long ownerGeneration;
+    private final byte[] key;
+    private boolean retired;
+
+    private MessagesSigner(long epoch, AgentCredentials.Account owner, long ownerGeneration) {
+      this.epoch = epoch;
+      this.owner = owner;
+      this.ownerGeneration = ownerGeneration;
+      key = new byte[32];
+      RANDOM.nextBytes(key);
+    }
+
+    boolean matches(AgentCredentials.Account account, long generation) {
+      return owner.equals(account) && ownerGeneration == generation;
+    }
+
+    synchronized boolean current(AgentCredentials.Active active, long now) {
+      return !retired && active != null && active.expiresAt() > now && matches(active.account(), active.ownerGeneration());
+    }
+
+    synchronized Optional<String> sign(NativeMessagesReview review, AgentCredentials.Active active, long now) throws GeneralSecurityException {
+      return review.fresh(now) && current(active, now) ? Optional.of(proof(review.canonical(epoch, owner, ownerGeneration))) : Optional.empty();
+    }
+
+    synchronized Optional<String> sign(NativeMessagesReview.Preparation review, AgentCredentials.Active active, long now)
+        throws GeneralSecurityException {
+      return review.fresh(now) && current(active, now) ? Optional.of(proof(review.canonical(epoch, owner, ownerGeneration))) : Optional.empty();
+    }
+
+    private String proof(byte[] canonical) throws GeneralSecurityException {
+      Mac hmac = Mac.getInstance("HmacSHA256");
+      hmac.init(new SecretKeySpec(key, "HmacSHA256"));
+      return String.format(Locale.ROOT, "%064x", new BigInteger(1, hmac.doFinal(canonical)));
+    }
+
+    synchronized void retire() {
+      retired = true;
+      java.util.Arrays.fill(key, (byte) 0);
+    }
+
+    private synchronized String encoded() {
+      if (retired) throw new IllegalStateException("The Messages signing scope was retired");
+      return Base64.getUrlEncoder().withoutPadding().encodeToString(key);
+    }
+  }
 
   private LaunchFrame(String token, long epoch, Credential credential, String storageKey, String nativeWalletKey,
-      NativeMessagesReviewKey nativeMessagesReviewKey, ScheduledMessagesTransport.Endpoint messagesEndpoint) {
+      MessagesSigner nativeMessagesReviewKey, ScheduledMessagesTransport.Endpoint messagesEndpoint) {
     if (!AgentConfig.nonblank(token) || epoch < 1 || (storageKey != null && !AgentConfig.nonblank(storageKey)))
       throw new IllegalArgumentException("A launch frame needs a token, a positive epoch and a nonblank storage key when it has one");
     this.token = token;
@@ -60,45 +107,22 @@ public final class LaunchFrame {
     AgentCredentials.Account owner = active.account();
     long ownerGeneration = active.ownerGeneration();
     if (nativeMessagesReviewKey != null) {
-      if (!nativeMessagesReviewKey.owner().equals(owner) || nativeMessagesReviewKey.ownerGeneration() != ownerGeneration)
+      if (!nativeMessagesReviewKey.matches(owner, ownerGeneration))
         throw new IllegalArgumentException("A native Messages key belongs to one launch owner generation");
       return this;
     }
     if (storageKey == null || !NativeMessagesReview.eligible(epoch, owner, ownerGeneration)) return this;
-    byte[] key = new byte[32];
-    RANDOM.nextBytes(key);
     return new LaunchFrame(token, epoch, credential, storageKey, nativeWalletKey,
-      new NativeMessagesReviewKey(owner, ownerGeneration, key), messagesEndpoint);
+      new MessagesSigner(epoch, owner, ownerGeneration), messagesEndpoint);
   }
 
   boolean holdsNativeMessagesReviewKey() { return nativeMessagesReviewKey != null; }
+  MessagesSigner messagesSigner() { return nativeMessagesReviewKey; }
 
   LaunchFrame withNativeMessagesTransport(ScheduledMessagesTransport.Endpoint endpoint) {
     if (!holdsNativeMessagesReviewKey() || messagesEndpoint != null)
       throw new IllegalArgumentException("A scheduled Messages reader belongs to one reviewed native launch");
     return new LaunchFrame(token, epoch, credential, storageKey, nativeWalletKey, nativeMessagesReviewKey, endpoint);
-  }
-
-  Optional<String> signMessagesReview(NativeMessagesReview review, AgentCredentials.Active current, long now) throws GeneralSecurityException {
-    if (!review.fresh(now) || !currentMessagesOwner(current, now)) return Optional.empty();
-    return Optional.of(signMessagesProof(review.canonical(epoch, nativeMessagesReviewKey.owner(), nativeMessagesReviewKey.ownerGeneration())));
-  }
-
-  Optional<String> signMessagesReviewPreparation(NativeMessagesReview.Preparation prepare, AgentCredentials.Active current, long now)
-      throws GeneralSecurityException {
-    if (!prepare.fresh(now) || !currentMessagesOwner(current, now)) return Optional.empty();
-    return Optional.of(signMessagesProof(prepare.canonical(epoch, nativeMessagesReviewKey.owner(), nativeMessagesReviewKey.ownerGeneration())));
-  }
-
-  private boolean currentMessagesOwner(AgentCredentials.Active current, long now) {
-    return nativeMessagesReviewKey != null && current != null && current.expiresAt() > now &&
-      nativeMessagesReviewKey.owner().equals(current.account()) && nativeMessagesReviewKey.ownerGeneration() == current.ownerGeneration();
-  }
-
-  private String signMessagesProof(byte[] canonical) throws GeneralSecurityException {
-    Mac hmac = Mac.getInstance("HmacSHA256");
-    hmac.init(new SecretKeySpec(nativeMessagesReviewKey.bytes(), "HmacSHA256"));
-    return String.format(Locale.ROOT, "%064x", new BigInteger(1, hmac.doFinal(canonical)));
   }
 
   public LaunchFrame next(String token, Credential credential, String storageKey) {
@@ -135,8 +159,8 @@ public final class LaunchFrame {
     if (storageKey != null) frame.put("storageKey", storageKey);
     if (nativeWalletKey != null) frame.put("nativeWalletKey", nativeWalletKey);
     if (nativeMessagesReviewKey != null) {
-      frame.put("nativeMessagesReviewKey", Base64.getUrlEncoder().withoutPadding().encodeToString(nativeMessagesReviewKey.bytes()));
-      frame.put("nativeMessagesReviewOwnerGeneration", BigDecimal.valueOf(nativeMessagesReviewKey.ownerGeneration()));
+      frame.put("nativeMessagesReviewKey", nativeMessagesReviewKey.encoded());
+      frame.put("nativeMessagesReviewOwnerGeneration", BigDecimal.valueOf(nativeMessagesReviewKey.ownerGeneration));
     }
     if (messagesEndpoint != null) {
       frame.put("nativeScheduledMessages", Map.of("port", BigDecimal.valueOf(messagesEndpoint.port()), "token", messagesEndpoint.token()));

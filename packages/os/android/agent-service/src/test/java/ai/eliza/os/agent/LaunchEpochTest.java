@@ -5,6 +5,7 @@ package ai.eliza.os.agent;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -101,7 +102,7 @@ public final class LaunchEpochTest {
   @Test public void aNativeMessagesReviewUsesTheSameCanonicalBytesAsTheHost() throws Exception {
     var owner = new AgentCredentials.Account("owner", "org");
     var current = active(owner, 2);
-    var review = review(NativeMessagesReview.Decision.AUTHORIZE, 80_000);
+    var review = review(AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000);
     var canonical = String.join("\n", "eliza.native.scheduled-messages-review.v1", "4", "owner", "org", "phone",
       "enrollment", "2", "daily", "3", "origin", "a".repeat(64), "authorize", "80000", review.id().toString(), "35000");
     assertEquals(canonical, new String(review.canonical(4, owner, 2), StandardCharsets.UTF_8));
@@ -117,37 +118,37 @@ public final class LaunchEpochTest {
     assertEquals(2, stdin.getInt("nativeMessagesReviewOwnerGeneration"));
     assertEquals(32, Base64.getUrlDecoder().decode(key).length);
     assertEquals(key, Base64.getUrlEncoder().withoutPadding().encodeToString(Base64.getUrlDecoder().decode(key)));
-    var signature = frame.signMessagesReview(review, current, 5_000).orElseThrow();
+    var signature = frame.messagesSigner().sign(review, current, 5_000).orElseThrow();
     assertEquals(proof(key, canonical), signature);
-    assertNotEquals(signature, frame.signMessagesReview(review(NativeMessagesReview.Decision.REVOKE, 80_000), current, 5_000).orElseThrow());
-    assertNotEquals(signature, frame.signMessagesReview(review(NativeMessagesReview.Decision.AUTHORIZE, 80_001), current, 5_000).orElseThrow());
-    assertTrue(frame.signMessagesReview(review, current, 4_999).isEmpty());
-    assertTrue(frame.signMessagesReview(review, current, 35_000).isEmpty());
+    assertNotEquals(signature, frame.messagesSigner().sign(review(AgentService.ScheduledMessagesReviewDecision.REVOKE, 80_000), current, 5_000).orElseThrow());
+    assertNotEquals(signature, frame.messagesSigner().sign(review(AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_001), current, 5_000).orElseThrow());
+    assertTrue(frame.messagesSigner().sign(review, current, 4_999).isEmpty());
+    assertTrue(frame.messagesSigner().sign(review, current, 35_000).isEmpty());
     assertThrows(IllegalArgumentException.class, () -> new NativeMessagesReview("phone\nrole", "enrollment", "daily",
-      3, "origin", "a".repeat(64), NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000));
+      3, "origin", "a".repeat(64), AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000, review.id(), 35_000));
 
-    var prepare = new NativeMessagesReview.Preparation("phone", "enrollment", "daily", 3, "origin",
-      NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000);
+    var prepare = new NativeMessagesReview.Preparation("phone", "daily", 3, "origin",
+      AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000, review.id(), 35_000);
     var prepareBytes = new String(prepare.canonical(4, owner, 2), StandardCharsets.UTF_8);
-    assertEquals("74688de32cdadee93788360aac0ec28f7140efbeacd53d3dd851e582bbb96678", proof(encodedFixture, prepareBytes));
-    var preparationProof = frame.signMessagesReviewPreparation(prepare, current, 5_000).orElseThrow();
+    assertEquals("bcf8d61b5ad08474e6136c1024277a3b3e76e878a48b0ccfd5be7cbc35adcff8", proof(encodedFixture, prepareBytes));
+    var preparationProof = frame.messagesSigner().sign(prepare, current, 5_000).orElseThrow();
     assertEquals(proof(key, prepareBytes), preparationProof);
     assertNotEquals(signature, preparationProof);
-    assertTrue(frame.signMessagesReviewPreparation(prepare, active(owner, 3), 5_000).isEmpty());
-    assertTrue(frame.signMessagesReviewPreparation(prepare, current, 35_000).isEmpty());
+    assertTrue(frame.messagesSigner().sign(prepare, active(owner, 3), 5_000).isEmpty());
+    assertTrue(frame.messagesSigner().sign(prepare, current, 35_000).isEmpty());
   }
 
   @Test public void theMessagesKeyIsIndependentOfWalletAndStaysInTheCurrentPrivateFrame() throws Exception {
     var owner = new AgentCredentials.Account("owner", "org");
     var other = new AgentCredentials.Account("other", "org");
     var current = active(owner, 2);
-    var review = review(NativeMessagesReview.Decision.AUTHORIZE, 80_000);
+    var review = review(AgentService.ScheduledMessagesReviewDecision.AUTHORIZE, 80_000);
     var wallet = LaunchFrame.newToken();
     var first = LaunchFrame.first(LaunchFrame.newToken(), 4, null, "sealed")
       .withNativeMessagesReviews(current).withNativeWalletKey(wallet);
     var firstStdin = stdin(first);
     var firstKey = firstStdin.getString("nativeMessagesReviewKey");
-    var firstProof = first.signMessagesReview(review, current, 5_000).orElseThrow();
+    var firstProof = first.messagesSigner().sign(review, current, 5_000).orElseThrow();
     assertNotEquals(wallet, firstKey);
     assertEquals(wallet, firstStdin.getString("nativeWalletKey"));
     assertFalse(first.holdsToken(firstKey));
@@ -155,10 +156,10 @@ public final class LaunchEpochTest {
     assertFalse(first.toString().contains(firstKey));
     assertThrows(IllegalArgumentException.class, () -> first.withNativeMessagesReviews(active(other, 2)));
     assertThrows(IllegalArgumentException.class, () -> first.withNativeMessagesReviews(active(owner, 3)));
-    assertTrue(first.signMessagesReview(review, active(owner, 3), 5_000).isEmpty());
-    assertTrue(first.signMessagesReview(review, null, 5_000).isEmpty());
+    assertTrue(first.messagesSigner().sign(review, active(owner, 3), 5_000).isEmpty());
+    assertTrue(first.messagesSigner().sign(review, null, 5_000).isEmpty());
     var refreshed = new AgentCredentials.Active(5, "renewed", 90_000, owner, 2);
-    assertEquals(firstProof, first.signMessagesReview(review, refreshed, 5_000).orElseThrow());
+    assertEquals(firstProof, first.messagesSigner().sign(review, refreshed, 5_000).orElseThrow());
     assertFalse(stdin(LaunchFrame.first(LaunchFrame.newToken(), 4, null, null).withNativeMessagesReviews(active(owner, 2)))
       .has("nativeMessagesReviewKey"));
     assertFalse(stdin(LaunchFrame.first(LaunchFrame.newToken(), 4, null, "sealed").withNativeMessagesReviews(active(owner, 0)))
@@ -169,17 +170,19 @@ public final class LaunchEpochTest {
     assertFalse(stdin(after).has("nativeWalletKey"));
     assertFalse(stdin(after).has("nativeMessagesReviewKey"));
     assertFalse(stdin(after).has("nativeMessagesReviewOwnerGeneration"));
-    assertTrue(after.signMessagesReview(review, current, 5_000).isEmpty());
+    assertNull(after.messagesSigner());
     var second = after.withNativeMessagesReviews(current);
     var secondKey = stdin(second).getString("nativeMessagesReviewKey");
     var secondTerms = new String(review.canonical(second.epoch, owner, 2), StandardCharsets.UTF_8);
     assertNotEquals(firstKey, secondKey);
     assertNotEquals(firstProof, proof(firstKey, secondTerms));
-    assertNotEquals(firstProof, second.signMessagesReview(review, current, 5_000).orElseThrow());
-    assertEquals(proof(secondKey, secondTerms), second.signMessagesReview(review, current, 5_000).orElseThrow());
+    assertNotEquals(firstProof, second.messagesSigner().sign(review, current, 5_000).orElseThrow());
+    assertEquals(proof(secondKey, secondTerms), second.messagesSigner().sign(review, current, 5_000).orElseThrow());
+    first.messagesSigner().retire();
+    assertTrue(first.messagesSigner().sign(review, current, 5_000).isEmpty());
   }
 
-  private static NativeMessagesReview review(NativeMessagesReview.Decision decision, long grantExpiry) {
+  private static NativeMessagesReview review(AgentService.ScheduledMessagesReviewDecision decision, long grantExpiry) {
     return new NativeMessagesReview("phone", "enrollment", "daily", 3, "origin", "a".repeat(64), decision,
       grantExpiry, UUID.fromString("b9faa1ab-338f-49f4-a9b4-3615880a290f"), 35_000);
   }
