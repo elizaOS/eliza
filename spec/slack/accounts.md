@@ -149,6 +149,15 @@ coverage partial. This describes the matches Slack reported for the query.
 Slack search may group nearby
 matches and apply the account's search filters.
 
+For a recap, both UTC bounds name an interval of up to 26 hours ending
+by now. The search can use padded Slack date filters to collect candidates.
+A match belongs to the interval when its provider timestamp is at or
+after the start and before the end. A search result reports how many
+returned matches fell in the interval and keeps the provider's broader
+count separate. A short provider page, an unusable timestamp or a
+result limit makes coverage partial. Coverage describes indexed search
+evidence for the query.
+
 ```quint
 pure def slackSearchComplete(reported: int, received: int, shown: int, incompleteBodies: int): bool =
   shown == reported and shown == received and incompleteBodies == 0
@@ -156,4 +165,8 @@ pure def slackSearchOmitted(reported: int, received: int, shown: int): int = {
   val total = if (reported > received) reported else received
   if (total > shown) total - shown else 0
 }
+pure def slackSearchWindow(first: int, until: int, now: int): bool =
+  first >= 0 and until > first and until <= now and until - first <= 93600000
+pure def slackSearchInWindow(messageMicros: int, first: int, until: int): bool =
+  messageMicros >= first * 1000 and messageMicros < until * 1000
 ```

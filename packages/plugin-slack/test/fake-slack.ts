@@ -58,6 +58,7 @@ export interface FakeSlack {
   readonly origin: string;
   readonly owner: string;
   readonly calls: string[];
+  readonly searchQueries: string[];
   consent(challenge: string, redirectUri: string): string;
   addUser(user: FakeUser): void;
   addStranger(user: FakeUser): void;
@@ -145,6 +146,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const refusedIn = new Map<string, string>();
   let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
+  const searchQueries: string[] = [];
   let mailboxRefusing = false;
   let minted = 0;
   let clock = Math.floor(Date.now() / 1000) + 60;
@@ -289,7 +291,9 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           return answer({});
         }
         case "search.messages": {
-          const words = (fields.query ?? "").toLowerCase();
+          const query = fields.query ?? "";
+          searchQueries.push(query);
+          const words = query.replace(/\b(?:after|before|on|during):\d{4}-\d{2}-\d{2}(?=\s|$)/gi, "").trim().toLowerCase();
           const matches = state.filter((candidate) => candidate.members.includes(user)).flatMap((candidate) => candidate.messages
             .filter((message) => message.text.toLowerCase().includes(words))
             .map((message) => ({
@@ -320,7 +324,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const port = typeof address === "object" && address !== null ? address.port : 0;
   const origin = `http://127.0.0.1:${port}`;
   return {
-    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls,
+    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, searchQueries,
     consent: (challenge, redirectUri) => {
       minted += 1;
       const code = `code-${minted}`;
