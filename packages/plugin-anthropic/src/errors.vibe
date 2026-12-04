@@ -162,8 +162,12 @@ function parseHttpDateMs(value: string): number | undefined {
     const rfc850 = RFC850_DATE.exec(value)
     if (rfc850 !== null) {
       const yy = Number(rfc850[3])
-      day = Number(rfc850[1]); month = HTTP_MONTHS[rfc850[2]]; year = yy >= 70 ? 1900 + yy : 2000 + yy
+      day = Number(rfc850[1]); month = HTTP_MONTHS[rfc850[2]]
       hour = Number(rfc850[4]); minute = Number(rfc850[5]); second = Number(rfc850[6])
+      const cutoff = new Date()
+      cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50)
+      year = yy + Math.floor(cutoff.getUTCFullYear() / 100) * 100
+      if (Date.UTC(year, month, day, hour, minute, second) > cutoff.getTime()) year -= 100
     } else {
       const asc = ASCTIME_DATE.exec(value)
       if (asc === null) return undefined
@@ -171,11 +175,15 @@ function parseHttpDateMs(value: string): number | undefined {
       hour = Number(asc[3]); minute = Number(asc[4]); second = Number(asc[5])
     }
   }
-  if (year < 1970 || day < 1 || hour > 23 || minute > 59 || second > 59) return undefined
-  const at = Date.UTC(year, month, day, hour, minute, second)
-  if (!Number.isSafeInteger(at) || at <= 0) return undefined
-  const check = new Date(at)
-  return check.getUTCFullYear() === year && check.getUTCMonth() === month && check.getUTCDate() === day ? at : undefined
+  if (year < 1970 || day < 1 || hour > 23 || minute > 59 || second > 60) return undefined
+  const leapSecond = second === 60 && hour === 23 && minute === 59
+  if (second === 60 && !leapSecond) return undefined
+  const base = Date.UTC(year, month, day, hour, minute, leapSecond ? 59 : second)
+  if (!Number.isSafeInteger(base) || base <= 0) return undefined
+  const check = new Date(base)
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day) return undefined
+  const at = base + (leapSecond ? 1000 : 0)
+  return leapSecond && at !== Date.UTC(year, month + 1, 1) ? undefined : at
 }
 
 function parseDelayValueMs(value: string, perUnitMs: number): number | undefined {
