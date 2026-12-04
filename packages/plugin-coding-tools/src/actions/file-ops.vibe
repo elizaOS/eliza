@@ -36,6 +36,7 @@ import {
   isAbsolutePath,
   isUncPath,
   pathRelative,
+  pathResolve,
   redactShellText,
   sha256Hex,
 } from "../lib/security.vibe"
@@ -964,9 +965,18 @@ export async function lsHandler(runtime: IAgentRuntime, message: Memory, _state?
   if (!listed.ok) return listed.result
   const ignorePatterns = (readStringArrayParam(options, "ignore") ?? []).map((p) => globToRegExp(p))
   const filtered = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
-  const isFolder = (e: (typeof filtered)[number]) => e.type === "dir" || e.targetIsDir === true
-  const dirs = filtered.filter(isFolder).sort((a, b) => a.name.localeCompare(b.name))
-  const files = filtered.filter((e) => !isFolder(e)).sort((a, b) => a.name.localeCompare(b.name))
+  const checked: typeof filtered = []
+  for (const entry of filtered) {
+    if (entry.targetIsDir === true) {
+      const check = await root.sandbox.validatePath(root.conversationId, pathResolve(root.resolved, entry.name))
+      checked.push(check.ok ? entry : { name: entry.name, type: entry.type })
+    } else {
+      checked.push(entry)
+    }
+  }
+  const isFolder = (e: (typeof checked)[number]) => e.type === "dir" || e.targetIsDir === true
+  const dirs = checked.filter(isFolder).sort((a, b) => a.name.localeCompare(b.name))
+  const files = checked.filter((e) => !isFolder(e)).sort((a, b) => a.name.localeCompare(b.name))
   const sorted = [...dirs, ...files]
   const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (isFolder(e) ? `${e.name}/` : e.name))]
   const bounded = truncateHead(lines.join("\n"), DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
