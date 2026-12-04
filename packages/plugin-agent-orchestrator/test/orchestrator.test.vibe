@@ -405,6 +405,14 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
   const queueAfterCancel = acp.admissionQueue.length
   const capAfterCancel = acp.getCapacity()
   const listAfterCancelRes = try tryPromise(() => tasksAction.handler(queuedCancelRuntime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
+  const acp2 = new AcpService(undefined, { transport: spyTransport })
+  const live1 = try acp2.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q1", label: "Fay", taskId: "cancel-task-310", metadata: { roomId: "00000000-0000-0000-0000-000000000004" } })
+  const live2 = try acp2.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q2", label: "Gil" })
+  const queued1 = try acp2.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/q3", label: "Hal", taskId: "cancel-task-310", metadata: { roomId: "00000000-0000-0000-0000-000000000004" } })
+  const cancelTaskRuntime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acp2, [ORCHESTRATOR_TASK_SERVICE_TYPE]: new OrchestratorTaskService() })
+  const cancelTaskRes = try tryPromise(() => tasksAction.handler(cancelTaskRuntime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId: "cancel-task-310" } }))
+  const queueAfterTaskCancel = acp2.admissionQueue.length
+  const activeAfterTaskCancel = acp2.listSessions().filter((s) => s.taskId === "cancel-task-310" && s.status !== "stopped" && s.status !== "cancelled" && s.status !== "completed" && s.status !== "errored").length
   try Effect.try(() => {
     assert.strictEqual(s1.queued, undefined)
     assert.strictEqual(s2.queued, undefined)
@@ -422,6 +430,13 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
     assert.strictEqual(queueAfterCancel, 0)
     assert.strictEqual(capAfterCancel.queuedCount, 0)
     assert.ok(!(listAfterCancelRes.text ?? "").includes(s4.sessionId))
+    assert.strictEqual(live1.queued, undefined)
+    assert.strictEqual(live2.queued, undefined)
+    assert.strictEqual(queued1.queued, true)
+    assert.strictEqual(cancelTaskRes.success, true)
+    assert.ok(((cancelTaskRes.promptData as { cancelledQueueIds: string[] }).cancelledQueueIds ?? []).includes(queued1.sessionId))
+    assert.strictEqual(queueAfterTaskCancel, 0)
+    assert.strictEqual(activeAfterTaskCancel, 0)
     assert.strictEqual(activeSessionsAfterStop.length, 2)
     assert.strictEqual(ordered[0]?.id, "q-low-old")
     assert.notStrictEqual(kimiOk, "failed")

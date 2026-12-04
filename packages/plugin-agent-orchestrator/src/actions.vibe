@@ -655,19 +655,19 @@ async function handleStopOrCancel(
       })
     : []
   if (targets.length === 0 && queuedTargets.length === 0) return failResult(op, "SESSION_NOT_FOUND", "No active session to stop.")
-  const stoppedIds: string[] = []
-  const failed: string[] = []
-  for (const s of targets) {
-    const ok = await (op === "cancel" ? acp.cancelSession(s.id) : acp.stopSession(s.id))
-    if (ok) stoppedIds.push(s.id)
-    else failed.push(s.id)
-  }
   const cancelledQueueIds: string[] = []
   const failedQueueIds: string[] = []
   for (const entry of queuedTargets) {
     const dequeued = await runPromise(effect { return acp.cancelQueued(entry.id) catch () => false })
     if (dequeued) cancelledQueueIds.push(entry.id)
     else failedQueueIds.push(entry.id)
+  }
+  const stoppedIds: string[] = []
+  const failed: string[] = []
+  for (const s of targets) {
+    const ok = await (op === "cancel" ? acp.cancelSession(s.id) : acp.stopSession(s.id))
+    if (ok) stoppedIds.push(s.id)
+    else failed.push(s.id)
   }
   if (stoppedIds.length === 0 && cancelledQueueIds.length === 0) {
     const failureText = [
