@@ -390,7 +390,7 @@ module node {
     if (result.success === true) {
       return { text: result.text, data: result.data, promptData: result.promptData, promptDataMode: result.promptDataMode, filed: [] }
     }
-    return { refused: result.text ?? result.error ?? "Web search failed.", data: result.data }
+    return { refused: result.text ?? (result.error instanceof Error ? result.error.message : result.error) ?? "Web search failed.", data: result.data }
   }
 
   export function createWebSearchAction(runnerFor: (runtime: IAgentRuntime) => WebSearchEdgeRunner, told: WebSearchActionTold = {}): Action {
