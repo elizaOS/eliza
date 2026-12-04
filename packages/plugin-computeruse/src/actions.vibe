@@ -16,7 +16,7 @@ import {
   type Refused,
 } from "@elizaos/core"
 import { clipboardTool, computerUse, computerUseAgent, windowTool, type ImagePolicy } from "../gen/computerUse.effect.vibe"
-import type { BatchStep, DesktopVerb, MaybeButton, MaybeModifiers, MouseButton } from "../gen/computerUse__batching.effect.vibe"
+import type { BatchStep, MaybeButton, MaybeModifiers, MouseButton } from "../gen/computerUse__batching.effect.vibe"
 import type { MaybePoint, MaybeScrollDirection, ScrollDirection } from "../gen/computerUse__observation.effect.vibe"
 import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import {
@@ -259,32 +259,6 @@ async function desktop(params: DesktopActionParams, tools: ActionTools<undefined
   return result.success ? { ...shown, text, filed: [] } : { ...shown, refused: text }
 }
 
-const VERB: { readonly [V in DesktopVerb]: DesktopBatchStep["action"] } = {
-  Click: "click",
-  ClickWithModifiers: "click_with_modifiers",
-  DetectElements: "detect_elements",
-  DoubleClick: "double_click",
-  Drag: "drag",
-  GetCursorPosition: "get_cursor_position",
-  Key: "key",
-  KeyCombo: "key_combo",
-  KeyDown: "key_down",
-  KeyUp: "key_up",
-  KillApp: "kill_app",
-  Launch: "launch",
-  MiddleClick: "middle_click",
-  MouseDown: "mouse_down",
-  MouseMove: "mouse_move",
-  MouseUp: "mouse_up",
-  Ocr: "ocr",
-  Open: "open",
-  RightClick: "right_click",
-  Screenshot: "screenshot",
-  Scroll: "scroll",
-  SetValue: "set_value",
-  Type: "type",
-}
-
 const BUTTON: { readonly [B in MouseButton]: NonNullable<DesktopActionParams["button"]> } = { Left: "left", Middle: "middle", Right: "right" }
 
 const SCROLL: { readonly [S in ScrollDirection]: NonNullable<DesktopActionParams["scrollDirection"]> } = { Down: "down", Left: "left", Right: "right", Up: "up" }
@@ -317,23 +291,59 @@ function scrolling(direction: MaybeScrollDirection): NonNullable<DesktopActionPa
   return chosen === undefined ? undefined : SCROLL[chosen]
 }
 
-function batchStep(step: BatchStep): DesktopBatchStep {
-  return {
-    action: VERB[step.action],
-    app: given(step.app),
-    appArgs: given(step.appArgs),
-    ...pressing(step.button),
-    coordinate: pointOf(step.coordinate),
-    displayId: given(step.displayId),
-    key: given(step.key),
-    modifiers: modifiersOf(step.modifiers),
-    path: given(step.path)?.map(point),
-    scrollAmount: given(step.scrollAmount),
-    scrollDirection: scrolling(step.scrollDirection),
-    startCoordinate: pointOf(step.startCoordinate),
-    target: given(step.target),
-    text: given(step.text),
+const BARE: { readonly [V in Extract<BatchStep, string>]: DesktopBatchStep["action"] } = {
+  DetectElements: "detect_elements",
+  GetCursorPosition: "get_cursor_position",
+  Ocr: "ocr",
+  Screenshot: "screenshot",
+}
+
+function stepParams(step: BatchStep): DesktopBatchStep {
+  if (typeof step === "string") return { action: BARE[step] }
+  switch (step.tag) {
+    case "Click":
+      return { action: "click", ...at(step.coordinate, step.displayId), ...pressing(step.button) }
+    case "ClickWithModifiers":
+      return { action: "click_with_modifiers", ...at(step.coordinate, step.displayId), modifiers: modifiersOf(step.modifiers) }
+    case "DoubleClick":
+      return { action: "double_click", ...at(step.coordinate, step.displayId) }
+    case "Drag":
+      return { action: "drag", coordinate: pointOf(step.coordinate), startCoordinate: pointOf(step.startCoordinate), path: given(step.path)?.map(point), displayId: given(step.displayId), ...pressing(step.button) }
+    case "Key":
+      return { action: "key", key: step.key }
+    case "KeyCombo":
+      return { action: "key_combo", key: step.key }
+    case "KeyDown":
+      return { action: "key_down", key: step.key }
+    case "KeyUp":
+      return { action: "key_up", key: step.key }
+    case "KillApp":
+      return { action: "kill_app", app: step.app }
+    case "Launch":
+      return { action: "launch", app: step.app, appArgs: given(step.appArgs) }
+    case "MiddleClick":
+      return { action: "middle_click", ...at(step.coordinate, step.displayId) }
+    case "MouseDown":
+      return { action: "mouse_down", ...at(step.coordinate, step.displayId), ...pressing(step.button) }
+    case "MouseMove":
+      return { action: "mouse_move", ...at(step.coordinate, step.displayId) }
+    case "MouseUp":
+      return { action: "mouse_up", ...at(step.coordinate, step.displayId), ...pressing(step.button) }
+    case "Open":
+      return { action: "open", target: step.target }
+    case "RightClick":
+      return { action: "right_click", ...at(step.coordinate, step.displayId) }
+    case "Scroll":
+      return { action: "scroll", coordinate: pointOf(step.coordinate), displayId: given(step.displayId), scrollAmount: given(step.scrollAmount), scrollDirection: scrolling(step.scrollDirection) }
+    case "SetValue":
+      return { action: "set_value", text: step.text }
+    case "Type":
+      return { action: "type", text: step.text }
   }
+}
+
+function verb(step: BatchStep, tools: ActionTools<undefined>): Promise<Answer> {
+  return desktop(stepParams(step), tools)
 }
 
 export const useComputerAction: Action = defineAction(computerUse, {
@@ -391,32 +401,30 @@ export const useComputerAction: Action = defineAction(computerUse, {
   },
   validate: async (runtime: IAgentRuntime): Promise<boolean> => getComputerUseService(runtime) !== null,
   handle: {
-    Batch: ({ steps, stopOnError }, tools) => desktop({ action: "batch", steps: steps.map(batchStep), stopOnError: given(stopOnError) }, tools),
-    Click: ({ button, coordinate, displayId }, tools) => desktop({ action: "click", ...at(coordinate, displayId), ...pressing(button) }, tools),
-    ClickWithModifiers: ({ coordinate, displayId, modifiers }, tools) => desktop({ action: "click_with_modifiers", ...at(coordinate, displayId), modifiers: modifiersOf(modifiers) }, tools),
-    DetectElements: (_, tools) => desktop({ action: "detect_elements" }, tools),
-    DoubleClick: ({ coordinate, displayId }, tools) => desktop({ action: "double_click", ...at(coordinate, displayId) }, tools),
-    Drag: ({ button, coordinate, displayId, path, startCoordinate }, tools) =>
-      desktop({ action: "drag", coordinate: pointOf(coordinate), startCoordinate: pointOf(startCoordinate), path: given(path)?.map(point), displayId: given(displayId), ...pressing(button) }, tools),
-    GetCursorPosition: (_, tools) => desktop({ action: "get_cursor_position" }, tools),
-    Key: ({ key }, tools) => desktop({ action: "key", key }, tools),
-    KeyCombo: ({ key }, tools) => desktop({ action: "key_combo", key }, tools),
-    KeyDown: ({ key }, tools) => desktop({ action: "key_down", key }, tools),
-    KeyUp: ({ key }, tools) => desktop({ action: "key_up", key }, tools),
-    KillApp: ({ app }, tools) => desktop({ action: "kill_app", app }, tools),
-    Launch: ({ app, appArgs }, tools) => desktop({ action: "launch", app, appArgs: given(appArgs) }, tools),
-    MiddleClick: ({ coordinate, displayId }, tools) => desktop({ action: "middle_click", ...at(coordinate, displayId) }, tools),
-    MouseDown: ({ button, coordinate, displayId }, tools) => desktop({ action: "mouse_down", ...at(coordinate, displayId), ...pressing(button) }, tools),
-    MouseMove: ({ coordinate, displayId }, tools) => desktop({ action: "mouse_move", ...at(coordinate, displayId) }, tools),
-    MouseUp: ({ button, coordinate, displayId }, tools) => desktop({ action: "mouse_up", ...at(coordinate, displayId), ...pressing(button) }, tools),
-    Ocr: (_, tools) => desktop({ action: "ocr" }, tools),
-    Open: ({ target }, tools) => desktop({ action: "open", target }, tools),
-    RightClick: ({ coordinate, displayId }, tools) => desktop({ action: "right_click", ...at(coordinate, displayId) }, tools),
-    Screenshot: (_, tools) => desktop({ action: "screenshot" }, tools),
-    Scroll: ({ coordinate, displayId, scrollAmount, scrollDirection }, tools) =>
-      desktop({ action: "scroll", coordinate: pointOf(coordinate), displayId: given(displayId), scrollAmount: given(scrollAmount), scrollDirection: scrolling(scrollDirection) }, tools),
-    SetValue: ({ text }, tools) => desktop({ action: "set_value", text }, tools),
-    Type: ({ text }, tools) => desktop({ action: "type", text }, tools),
+    Batch: ({ steps, stopOnError }, tools) => desktop({ action: "batch", steps: steps.map(stepParams), stopOnError: given(stopOnError) }, tools),
+    Click: verb,
+    ClickWithModifiers: verb,
+    DetectElements: verb,
+    DoubleClick: verb,
+    Drag: verb,
+    GetCursorPosition: verb,
+    Key: verb,
+    KeyCombo: verb,
+    KeyDown: verb,
+    KeyUp: verb,
+    KillApp: verb,
+    Launch: verb,
+    MiddleClick: verb,
+    MouseDown: verb,
+    MouseMove: verb,
+    MouseUp: verb,
+    Ocr: verb,
+    Open: verb,
+    RightClick: verb,
+    Screenshot: verb,
+    Scroll: verb,
+    SetValue: verb,
+    Type: verb,
   },
 })
 

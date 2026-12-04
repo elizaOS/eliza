@@ -150,7 +150,9 @@ function advertise(ast: SchemaAST.AST): ActionParameterSchema {
       const literals = ast.types.flatMap((t) => (t._tag === "Literal" && typeof t.literal === "string" ? [t.literal] : []))
       if (literals.length === ast.types.length) return { type: "string", enum: literals.map(snake) }
       const optional = optionalOf(ast)
-      return optional ? advertise(optional.given) : {}
+      if (optional) return advertise(optional.given)
+      const tagged = variantsIn(ast)
+      return tagged.length === ast.types.length ? sumOf(tagged) : {}
     }
     default:
       return {}
@@ -165,6 +167,15 @@ function variantsIn(ast: SchemaAST.AST): readonly Variant[] {
     const fields = membersOf(member).map((m): Field => ({ name: m.name, schema: advertise(m.ast), optional: m.optional, ast: m.ast }))
     return [{ tag, wire: snake(tag), fields, bare: false }]
   })
+}
+
+function sumOf(variants: readonly Variant[]): ActionParameterSchema {
+  const fields = new Map(variants.flatMap((v) => v.fields.map((f) => [f.name, f.schema] as const)).reverse())
+  return {
+    type: "object",
+    properties: { action: { type: "string", enum: variants.map((v) => v.wire) }, ...Object.fromEntries([...fields].sort(([a], [b]) => a.localeCompare(b))) },
+    required: ["action"],
+  }
 }
 
 function parametersOf(variants: readonly Variant[], describe: Readonly<Record<string, string>>, bounds: Readonly<Record<string, Bounds | undefined>>, assumed: boolean): ActionParameter[] {
@@ -201,6 +212,12 @@ function fromWire(ast: SchemaAST.AST, value: unknown): unknown {
   if (optional) return value === undefined || value === null || value === "" ? { tag: optional.none } : { tag: optional.some, given: fromWire(optional.given, value) }
   const literals = literalsOf(ast)
   if (literals.length > 0) return literals.find((l) => snake(l) === normalizeSubaction(value)) ?? value
+  const tagged = ast._tag === "Union" ? variantsIn(ast) : []
+  if (tagged.length > 0 && typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>
+    const variant = tagged.find((v) => v.wire === normalizeSubaction(record.action))
+    return variant ? raw(variant, record) : value
+  }
   if (ast._tag === "Arrays" && ast.rest[0] && Array.isArray(value)) return value.map((item) => fromWire(ast.rest[0], item))
   if (ast._tag === "Objects" && typeof value === "object" && value !== null && !Array.isArray(value)) {
     const record = value as Record<string, unknown>

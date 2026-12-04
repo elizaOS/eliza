@@ -101,9 +101,9 @@ pure def lawArrangeIsNeverReportedDone(tool: HostWindowTool): bool =
 
 Only the owner drives the computer. COMPUTER_USE runs one desktop verb, or a
 batch of steps in one turn. Its verbs read the screen, move or press the
-pointer at a point, type text, press keys, and open, launch or end apps. Every
-pointer verb but a drag or a scroll needs its point. A screenshot is the verb
-when the model names none. An approve or deny reply that the owner sends in
+pointer at a point, type text, press keys, and open, launch or end apps, each
+with the fields a batch step of that verb reads. A screenshot is the verb when
+the model names none. An approve or deny reply that the owner sends in
 chat resolves its pending command before any verb runs. The model's input
 never resolves one. WINDOW lists, queries and moves windows, and CLIPBOARD
 reads or writes the host clipboard. COMPUTER_USE_AGENT pursues one goal,
