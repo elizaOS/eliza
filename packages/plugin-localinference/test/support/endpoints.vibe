@@ -17,18 +17,12 @@ module node {
   }
 
   /** @throws {never} */
-  export function genCommand(repo: string): [string, string[]] {
-    return [process.execPath, [`${repo}/vibestack/spec.ts`, "gen"]]
-  }
-
-  /** @throws {never} */
   export function compiled(packageDir: string): [string, string[]] {
     return compilerCommand(findCompiler(packageDir), ["--noEmit", "-p", "test/fixtures"])
   }
 }
-import { childEnv, compiled, genCommand, plain } from node
+import { childEnv, compiled, plain } from node
 
-const specFile = "spec/localInference/models.md"
 const fixture = "test/fixtures/endpoint-misuse.vibe"
 
 effect function ran(command: string, args: readonly string[], cwd: string) {
@@ -36,30 +30,8 @@ effect function ran(command: string, args: readonly string[], cwd: string) {
   return try scoped(effect {
     const child = try spawner.spawn(ChildProcess.make(command, [...args], { cwd, env: childEnv(), stdin: "ignore" }))
     const [stdout, stderr] = try.all [Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr))]
-    const status: number = try child.exitCode
-    return { status, said: plain(`${stdout}${stderr}`) }
-  })
-}
-
-export effect function repoText(file: string) {
-  const files = try FileSystem.FileSystem
-  const path = try Path.Path
-  return try files.readFileString(path.resolve(import.meta.dirname, "../../../..", file))
-}
-
-export effect function generated(edit: (spec: string) => string) {
-  const files = try FileSystem.FileSystem
-  const path = try Path.Path
-  const spec = edit(try repoText(specFile))
-  const manifest = try repoText("vibestack/examples/order/package.json")
-  return try scoped(effect {
-    const root = try files.makeTempDirectoryScoped({ prefix: "endpoint-refusals-" })
-    try files.writeFileString(path.join(root, "package.json"), manifest)
-    try files.makeDirectory(path.join(root, path.dirname(specFile)), { recursive: true })
-    try files.writeFileString(path.join(root, specFile), spec)
-    const [command, args] = genCommand(path.resolve(import.meta.dirname, "../../../.."))
-    const outcome = try ran(command, args, root)
-    return { status: outcome.status, said: outcome.said, spec }
+    try child.exitCode
+    return plain(`${stdout}${stderr}`)
   })
 }
 
@@ -71,7 +43,7 @@ export effect function misuseCompiled() {
   const from = lines.findIndex((line) => line.includes("function misuses"))
   const misuses = lines.flatMap((line, at) => (at > from && /local(?:Route|Read)\(/.test(line) ? [at + 1] : []))
   const [command, args] = compiled(packageDir)
-  const { said } = try ran(command, args, packageDir)
+  const said = try ran(command, args, packageDir)
   const refused = [...new Set([...said.matchAll(/endpoint-misuse\.vibe(?:\((\d+),\d+\):|:(\d+):\d+ -) error TS/g)].map((found) => Number(found[1] ?? found[2])))].sort((a, b) => a - b)
   return { refused, misuses, said }
 }
