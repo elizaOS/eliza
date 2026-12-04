@@ -115,7 +115,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     return {
       text: receipt.unchanged ? `Your availability was already ${receipt.current}.` : `Your availability is now ${receipt.current}.`,
       data: { eventId: receipt.eventId, replayed: receipt.replayed },
-      filed: [networkSetState.receipt("network.state", requested)],
+      filed: [try Effect.orDie(Effect.try({ try: () => networkSetState.receipt("network.state", requested), catch: (e) => e }))],
       resourceId: turn.memberId,
     } satisfies Handled<FiledOn<typeof networkSetState, "SetState">>
   }
@@ -130,7 +130,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     try relays.send({ type: "observeNetworkAction", turn, operation: dispatched.state.operation, result }, From.service)
     const data = { decision: receipt.decision, delivered: receipt.delivered, replayed: receipt.replayed }
     if (result.tag !== "RelayDelivered") return { ...failed(receipt.senderNotice || (result.tag === "RelayUnconfirmed" ? "The service accepted the request. Delivery is unconfirmed." : "The message was not sent.")), data }
-    return { text: receipt.senderNotice || "Passed on.", data, filed: [networkRelay.receipt("network.relay", dispatched)], resourceId: turn.messageId } satisfies Handled<FiledOn<typeof networkRelay, "RelayItem">>
+    return { text: receipt.senderNotice || "Passed on.", data, filed: [try Effect.orDie(Effect.try({ try: () => networkRelay.receipt("network.relay", dispatched), catch: (e) => e }))], resourceId: turn.messageId } satisfies Handled<FiledOn<typeof networkRelay, "RelayItem">>
   }
 
   effect function updates() {
@@ -138,7 +138,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     return {
       text: receipt.items.length === 0 ? "No new Network updates." : `Network updates:\n${receipt.items.map(item => `- ${item.summary}`).join("\n")}`,
       data: { count: receipt.items.length },
-      filed: [networkUpdates.debt("network.updates")],
+      filed: [try Effect.orDie(Effect.try({ try: () => networkUpdates.debt("network.updates"), catch: (e) => e }))],
       resourceId: turn.memberId,
     } satisfies Handled<FiledOn<typeof networkUpdates, "ShowUpdates">>
   }

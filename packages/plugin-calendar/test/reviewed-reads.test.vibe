@@ -366,10 +366,15 @@ it.effect(`Read the days I asked about and open the event I pointed at with my c
     try grounded({ ...byTitle, event: { title: "standup" } }, named), try grounded({ ...byTitle, event: {} }, named),
     try grounded({ ...byTitle, change: {} }, named), try grounded({ ...byTitle, change: { title: "Party" } }, named),
     try grounded({ ...byTime, change: { time: "6pm" } }, fiveToSix),
+    try grounded({ ...byTitle, event: { title: "test event", date: "2026-11-22", time: "17:00" } }, named),
+    try grounded({ ...byTitle, event: { title: "test event", date: "2026-11-22", time: "17:00" } }, turn("Change the “test event” from 2pm to 7pm")),
+    try grounded({ ...byTitle, event: { title: "test event", date: "2026-11-22", time: "17:00" }, change: { title: "Retro" } }, turn("Rename the 4pm “test event” to Retro")),
   ], [
     byTime, byTitle, byTime, { ...byTitle, change: { time: "19:00", location: "", title: "test event" } },
     "CALENDAR_CLOCK_UNSAID", "CALENDAR_CLOCK_UNSAID", "CALENDAR_NAMED_NOT_REQUESTED", "CALENDAR_EVENT_NOT_POINTED_AT",
     "CALENDAR_CHANGE_NOT_STATED", "CALENDAR_TITLE_NOT_STATED", "DEVICE_OPERATION_INVALID",
+    { ...byTitle, event: { title: "test event", date: "2026-11-22" } },
+    "CALENDAR_CLOCK_UNSAID", "CALENDAR_CLOCK_UNSAID",
   ])
   const lunch = { type: "calendar_create_local", fields: { ...proposedFields, start: "2026-11-22T11:00:00.000Z", end: "2026-11-22T12:00:00.000Z" } }
   assert.deepStrictEqual([try grounded(lunch, turn("Add lunch with Sam today at noon")), try grounded(lunch, turn("Add lunch with Sam at noon"))], [lunch, "CALENDAR_CREATE_PAST_START"])

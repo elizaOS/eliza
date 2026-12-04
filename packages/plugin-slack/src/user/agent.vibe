@@ -103,7 +103,7 @@ type Match = SlackSearchPage["matches"][number]
 
 function utcMillis(value: Optional): number | undefined {
   if (value.tag === "NoText") return undefined
-  const parsed = parseIsoInstant(value)
+  const parsed = parseIsoInstant(value.given)
   if (typeof parsed === "string" || (value.given !== parsed.instant && value.given !== parsed.instant.replace(".000Z", "Z"))) return undefined
   return Date.parse(parsed.instant)
 }

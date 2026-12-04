@@ -1281,8 +1281,6 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const expired = try visitLocal(`${cloud.url}${callback}?${new URLSearchParams({ state: expiredState, code: "unreachable-provider-code" })}`)
       try sync(() => google.signInAs({ ...person, subject: "stranger-mailbox", email: "stranger@example.com" }))
       const keyStart = try initialize({ capabilities: requested.capabilities }, owner.headers)
-      const keyReturn = try visitLocal(issued(keyStart).authUrl)
-      const keyLanding = try visitLocal(try sync(() => returnToCloud(keyReturn.location)))
       const strangerRows = try sql(cloud, "SELECT key FROM google_connections WHERE subject = 'stranger-mailbox'", [])
       try sync(() => google.signInAs(person))
       const withdrawing = try initialize(requested)
@@ -1299,7 +1297,7 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         tampered: [tampered.status, tampered.location], accepted: [accepted.status, accepted.location.split("#")[0], fragment(accepted.location), grantId === pending?.key],
         replay: [replay.status, replay.location], live: [live.status, status.connected, status.grantedCapabilities, status.grantedScopes],
         wrongMailbox: [refusedMailbox.status, fragment(refusedMailbox.location)],
-        keyBound: [keyStart.status, keyLanding.status, keyLanding.location, strangerRows],
+        keyRefused: [refusal(keyStart), strangerRows],
         web: [issued(noReturn).appReturn, webPage.status, webPage.location], denied: [denied.status, fragment(denied.location)],
         failed: [failed.status, fragment(failed.location), refusedReplay.status], expired: [expired.status, expired.location], withdrawn: [withdrawn.status, withdrawn.location],
         rows: rows.map((row) => [row.key, row.status, row.user_id, row.organization_id, row.subject, row.granted_scopes, row.sealed]),
@@ -1310,26 +1308,55 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
         tampered: [400, ""], accepted: [302, registration.connectReturn, { state: appState, result: "connected", connectionId: grantId }, true],
         replay: [400, ""], live: [200, true, ["google.basic_identity", "google.gmail.triage"], granted],
         wrongMailbox: [302, { state: appState, result: "failed" }],
-        keyBound: [200, 400, "", []],
+        keyRefused: ["403 access_denied device_key_not_allowed", []],
         web: [undefined, 200, ""], denied: [302, { state: appState, result: "denied" }],
         failed: [302, { state: appState, result: "failed" }, 400], expired: [400, ""], withdrawn: [400, ""],
         rows: [[grantId, "Active", caller.userId, caller.organizationId, person.subject, granted, true]],
-        closed: [8, 8], forms: Array.from({ length: 5 }, () => ["google-web-client", `https://api.staging.example.com${callback}`, true]), pkce: true
+        closed: [7, 7], forms: Array.from({ length: 4 }, () => ["google-web-client", `https://api.staging.example.com${callback}`, true]), pkce: true
       }))
-      const phoneOwner = try signedCaller(cloud, "managed-google-phone")
+      const multi = try leasedCaller(cloud, "multi-google")
+      const multiKeyHeaders = { authorization: `Bearer ${multi.deviceKey}` }
+      const multiKeyRefused = try initialize({ capabilities: requested.capabilities }, multiKeyHeaders)
+      try sync(() => google.signInAs(person))
+      const firstLeaseStart = try initialize({ capabilities: requested.capabilities }, multi.headers)
+      const firstLeaseReturn = try visitLocal(issued(firstLeaseStart).authUrl)
+      const firstLeasePage = try visitLocal(try sync(() => returnToCloud(firstLeaseReturn.location)))
+      const secondPerson = { ...person, subject: "work-mailbox", email: "work@example.com" }
+      try sync(() => google.signInAs(secondPerson))
+      const secondLeaseStart = try initialize({ capabilities: requested.capabilities }, multi.headers)
+      const secondLeaseReturn = try visitLocal(issued(secondLeaseStart).authUrl)
+      const secondLeasePage = try visitLocal(try sync(() => returnToCloud(secondLeaseReturn.location)))
+      const multiAccounts = try cloud.call("/api/v1/eliza/google/accounts", { headers: multi.headers })
+      const multiEmails = (multiAccounts.body as ReadonlyArray<{ readonly connected: boolean; readonly identity: { readonly email: string } | null }>)
+        .filter((row) => row.connected)
+        .map((row) => row.identity?.email ?? "")
+        .sort()
+      try check(() => assert.deepStrictEqual(
+        [refusal(multiKeyRefused), firstLeaseStart.status, firstLeasePage.status, secondLeaseStart.status, secondLeasePage.status, multiAccounts.status, multiEmails],
+        ["403 access_denied device_key_not_allowed", 200, 200, 200, 200, 200, [person.email, secondPerson.email]]
+      ))
+      try sync(() => google.signInAs(person))
+      const phoneOwner = try leasedCaller(cloud, "managed-google-phone")
       try sql(cloud, "UPDATE accounts SET email = NULL, phone = '+15555550117' WHERE key = $1", [phoneOwner.userId])
       const phoneSession = try cloud.store.transaction((tx) => issueSession(tx, { ...phoneOwner, assurance: "SingleFactor", accountCreated: false, now: start + 600_000 }))
       const phoneHeaders = { authorization: `Bearer ${phoneSession.accessToken}` }
+      const phoneKeyHeaders = { authorization: `Bearer ${phoneOwner.deviceKey}` }
       const phoneConnect = { capabilities: requested.capabilities, emailBinding: {} }
       const missingMailbox = try initialize(phoneConnect, phoneHeaders)
       const namedRequest = { ...phoneConnect, emailBinding: { address: "NATIVE@example.com" } }
-      const keyWithoutMailbox = try initialize(namedRequest, phoneOwner.headers)
+      const keyWithoutMailbox = try initialize(namedRequest, phoneKeyHeaders)
       const unavailableAttempts = try sql(cloud, "SELECT state_digest FROM google_connect_states WHERE user_id = $1", [phoneOwner.userId])
+      const phoneLeaseStart = try initialize({ capabilities: requested.capabilities }, phoneOwner.headers)
+      const phoneLeaseReturn = try visitLocal(issued(phoneLeaseStart).authUrl)
+      const phoneLeasePage = try visitLocal(try sync(() => returnToCloud(phoneLeaseReturn.location)))
       const namedMailbox = try initialize(namedRequest, phoneHeaders)
       const namedReturn = try visitLocal(issued(namedMailbox).authUrl)
       const namedPage = try visitLocal(try sync(() => returnToCloud(namedReturn.location)))
       const held = try cloud.call("/api/v1/eliza/google/status", { headers: phoneHeaders })
-      try check(() => assert.deepStrictEqual([refusal(missingMailbox), refusal(keyWithoutMailbox), unavailableAttempts, namedPage.status, held.status, (held.body as { readonly identity: { readonly email: string } | null }).identity?.email], ["400 invalid_request", "400 invalid_request", [], 200, 200, person.email]))
+      try check(() => assert.deepStrictEqual(
+        [refusal(missingMailbox), refusal(keyWithoutMailbox), unavailableAttempts, phoneLeaseStart.status, phoneLeasePage.status, namedPage.status, held.status, (held.body as { readonly identity: { readonly email: string } | null }).identity?.email],
+        ["400 invalid_request", "403 access_denied device_key_not_allowed", [], 200, 200, 200, 200, person.email]
+      ))
     }
   }), 120_000)
 

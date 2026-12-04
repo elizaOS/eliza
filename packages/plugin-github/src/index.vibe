@@ -170,7 +170,7 @@ export function githubActionOver(http: Layer.Layer<HttpClient.HttpClient>): Acti
     return runPromise(Effect.catch(Effect.provide(work, http), () => succeed(unconfirmed)))
   }
   function changed<F extends readonly unknown[] | []>(input: Mutating, tools: ActionTools<Owner>, filed: (decided: Decided) => F): Promise<Handled<F> | Refused | Asked> {
-    return answered(Effect.map(githubChange(tools.runtime, tools.message, input, tools.by, tools.callback), (done) => "outcome" in done ? done.outcome : { ...done.changed, filed: filed(done.decided) }))
+    return answered(Effect.map(githubChange(tools.runtime, tools.message, input, tools.by, tools.callback), (done) => done.outcome !== undefined ? done.outcome : { ...done.changed, filed: filed(done.decided) }))
   }
   return defineAction(githubInstance, {
     description: "List GitHub pull requests, triage notifications, and review or change an issue or pull request after exact confirmation.",

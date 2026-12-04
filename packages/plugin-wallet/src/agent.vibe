@@ -1,4 +1,4 @@
-// spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/requests.md, "WALLET reads the owner's wallet and asks for a transfer"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+// spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/requests.md, "WALLET reads the owner's wallet and asks for a transfer"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
 import { defineAction, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type Handled, type Memory, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import { shownUnits, type WalletHoldings, type WalletOperation, type WalletRequestRow, type WalletStatus } from "@elizaos/plugin-wallet-client"
 import { walletAction, type WalletActionInput } from "../gen/wallet__requests.effect.vibe"
@@ -36,15 +36,15 @@ function operationLine(operation: WalletOperation): string {
   return `- ${amount} to ${operation.recipient}: ${outcomes[operation.status]}${operation.operationRef === "" ? "" : ` (${operation.operationRef})`}`
 }
 
-function unserved(status: WalletStatus): string | undefined {
-  switch (status.custody) {
-    case "ready": return undefined
-    case "none": return status.canHold
-      ? "There is no wallet on this device yet. Only the owner makes one, with Make wallet on the wallet screen; you cannot make it. Nothing was read or sent."
-      : "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."
-    case "off": return "The wallet is off. Only the owner switches it on, on the wallet screen. Nothing was read or sent."
-    case "unavailable": return "The wallet's keys cannot be opened on this device right now. Nothing was read or sent."
-  }
+function unmade(status: WalletStatus): string {
+  return status.canHold
+    ? "There is no wallet on this device yet. Only the owner makes one, on the wallet screen; you cannot make it. Nothing was read or sent."
+    : "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."
+}
+
+const refusals: Record<Exclude<WalletStatus["custody"], "ready" | "none">, string> = {
+  off: "The wallet is off. Only the owner switches it on, on the wallet screen. Nothing was read or sent.",
+  unavailable: "The wallet's keys cannot be opened on this device right now. Nothing was read or sent.",
 }
 
 type Transfer = Extract<WalletActionInput, { readonly tag: "Quote" | "Request" }>
@@ -53,29 +53,39 @@ function transferOf(asked: Transfer): WalletTransferInput {
   return { family: asked.chain === "Evm" ? "EvmWallet" : "SolanaWallet", token: asked.token.tag === "SomeText" ? asked.token.given : "", recipient: asked.recipient.trim(), amount: asked.amount.trim() }
 }
 
-effect function ready(wallet: Wallet) {
-  const status = try wallet.status()
-  const refusal = unserved(status)
-  if (refusal !== undefined) throw new WalletRefused({ reason: refusal })
-  return status
-}
-
 type Answer<F> = Handled<F> | Refused
 
-effect function served<A, F extends readonly unknown[] | []>(wallet: Wallet, work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable), shown: (value: A) => Handled<F>): Answer<F>!! {
-  return Effect.map(Effect.flatMap(ready(wallet), work), shown) catch (error) => match (error) {
+effect function served<A, F extends readonly unknown[] | []>(
+  wallet: Wallet,
+  work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable),
+  shown: (value: A) => Handled<F>,
+  whenNone: (status: WalletStatus) => Answer<F>,
+): Answer<F>!! {
+  return Effect.flatMap(wallet.status(), (status): Answer<F>!(WalletRefused | WalletUnreachable) => {
+    if (status.custody === "none") return Effect.succeed(whenNone(status))
+    if (status.custody !== "ready") return Effect.fail(new WalletRefused({ reason: refusals[status.custody] }))
+    return Effect.map(work(status), shown)
+  }) catch (error) => match (error) {
     when WalletRefused: { refused: error.reason };
     when WalletUnreachable: { refused: unreachable };
   }
 }
 
-function answered<A, F extends readonly unknown[] | []>(wallet: Wallet, ownerId: string, message: Memory, work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable), shown: (value: A) => Handled<F>): Promise<Answer<F>> {
-  return message.entityId === ownerId ? runPromise(served(wallet, work, shown)) : Promise.resolve({ refused: "Only the wallet's owner may use it." })
+function answered<A>(wallet: Wallet, ownerId: string, message: Memory, work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable), shown: (value: A) => Handled<readonly []>): Promise<Answer<readonly []>> {
+  return message.entityId === ownerId
+    ? runPromise(served(wallet, work, shown, (status) => ({ text: unmade(status), data: { custody: status.custody }, filed: [] })))
+    : Promise.resolve({ refused: "Only the wallet's owner may use it." })
+}
+
+function requested<A, F extends readonly unknown[]>(wallet: Wallet, ownerId: string, message: Memory, work: (status: WalletStatus) => A!(WalletRefused | WalletUnreachable), shown: (value: A) => Handled<F>): Promise<Answer<F>> {
+  return message.entityId === ownerId
+    ? runPromise(served(wallet, work, shown, (status) => ({ refused: unmade(status), data: { custody: status.custody } })))
+    : Promise.resolve({ refused: "Only the wallet's owner may use it." })
 }
 
 effect function serves(wallet: Wallet) {
-  const { custody } = try wallet.status()
-  return custody === "ready" || custody === "none"
+  const { custody, canHold } = try wallet.status()
+  return custody === "ready" || (custody === "none" && canHold)
 }
 
 export function walletAgentAction(wallet: Wallet, ownerId: string): Action {
@@ -103,7 +113,7 @@ export function walletAgentAction(wallet: Wallet, ownerId: string): Action {
         data: { ...quoted },
         filed: [],
       })),
-      Request: (asked, { message }) => answered(wallet, ownerId, message, () => wallet.ask(transferOf(asked), "AgentAsks"), ({ request, accepted }) => ({
+      Request: (asked, { message }) => requested(wallet, ownerId, message, () => wallet.ask(transferOf(asked), "AgentAsks"), ({ request, accepted }) => ({
         text: `Request #${request.id} to send ${request.amount} ${request.symbol} to ${request.recipient} now waits for the owner's decision in the wallet. Nothing is sent unless the owner approves it there.`,
         data: { ...request },
         filed: [walletAction.receipt("wallet.request", accepted)],
@@ -145,7 +155,7 @@ export function walletProvider(wallet: Wallet, ownerId: string): Provider {
     description: "The owner's wallet accounts, holdings, waiting transfer requests and recent transfers, while the owner has the wallet on",
     dynamic: true,
     position: -5,
-    contexts: ["wallet", "finance", "crypto"],
+    contexts: ["wallet", "finance", "crypto", "general"],
     cacheStable: false,
     cacheScope: "turn",
     roleGate: { minRole: "OWNER" },

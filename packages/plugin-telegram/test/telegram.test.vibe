@@ -275,6 +275,32 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const older = await run(phone.history("user:2001", newest.cursor, 2))
     assert.deepStrictEqual([newest.messages.map((m) => m.id), older.messages.map((m) => m.id), older.cursor], [[109, 102], [101], ""])
 
+    fake.setPhoto("user:2002", 908, photo)
+    assert.strictEqual(await run(phone.chatPhoto("user:2002", "908")), undefined)
+    const groupHistory = await run(phone.history("chat:3001", undefined, 10))
+    const fromCy = groupHistory.messages.find((m) => m.id === 104)
+    const fromBo = groupHistory.messages.find((m) => m.id === 105)
+    assert.deepStrictEqual(
+      [fromCy?.from, fromCy?.fromName, fromCy?.fromUsername, fromCy?.fromPhotoVersion],
+      ["user:2002", "Cy", "cyp", "908"],
+    )
+    assert.deepStrictEqual(
+      [fromBo?.from, fromBo?.fromName, fromBo?.fromUsername, fromBo?.fromPhotoVersion],
+      ["user:2001", "Bo Chen", "bochen", "905"],
+    )
+    assert.deepStrictEqual(await run(phone.chatPhoto("user:2002", "908")), jpeg)
+    const searchMatch = (await run(phone.search("dessert", "chat:3001"))).messages.find((m) => m.id === 104)
+    assert.deepStrictEqual(
+      [searchMatch?.fromName, searchMatch?.fromUsername, searchMatch?.fromPhotoVersion],
+      ["Cy", "cyp", "908"],
+    )
+    fake.setPhoto("user:2002", 909, photo)
+    const refreshedGroup = await run(phone.history("chat:3001", undefined, 10))
+    assert.deepStrictEqual(
+      [refreshedGroup.messages.find((m) => m.id === 104)?.fromPhotoVersion, await run(phone.chatPhoto("user:2002", "908")), await run(phone.chatPhoto("user:2002", "909"))],
+      ["909", undefined, jpeg],
+    )
+
     assert.deepStrictEqual([(await run(phone.resolve("@bochen"))).id, (await run(phone.resolve("+1 555 000 2001"))).id, await refusal(phone.resolve("nobody_here"))], [2001, 2001, 404])
     assert.deepStrictEqual((await run(phone.contacts())).map((person) => person.firstName), ["Bo", "Cy", "Mom"])
     assert.deepStrictEqual((await run(phone.search("map", "user:2001"))).messages.map((m) => m.id), [109])

@@ -386,7 +386,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
           text: `${said} ${reviewedInTelegram}`,
           ...toldOwner(said),
           data: { proposal: { id: proposal.id, chat: proposal.chat, title: proposal.title, text: proposal.text, revision: proposal.revision } },
-          filed: [telegramSendMessage.receipt("telegram.propose", proposed)],
+          filed: [try Effect.orDie(Effect.try({ try: () => telegramSendMessage.receipt("telegram.propose", proposed), catch: (e) => e }))],
           resourceId: String(proposal.id),
         } satisfies Handled<FiledOn<typeof telegramSendMessage, "ProposeTelegramSend">>
       }),

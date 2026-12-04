@@ -1,11 +1,13 @@
-// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Story: Keep image-only features honest"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"; spec/os/image/provisioning.md, "Story: Leave the lock screen, alarms and secure capture to the system"
+// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Give my launcher notification, Do Not Disturb and power-save access on first boot"; spec/os/image/provisioning.md, "Story: Keep my launcher eligible for the phone and messages roles without assigning them"; spec/os/image/provisioning.md, "Story: Keep image-only features honest"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"; spec/os/image/provisioning.md, "Story: Leave the lock screen, alarms and secure capture to the system"
 import {
   capabilityOverlay,
   clockRequirement,
   imageFeatureVersion,
+  launcherAccess,
   listenerActivation,
   provisioningDefaults,
   secureCameraStaging,
+  type AccessProblem,
   type ActivationProblem,
   type CameraSource,
   type ClockRequirement,
@@ -14,6 +16,7 @@ import {
   type FeatureKind,
   type Handles,
   type HostResource,
+  type LauncherAccess,
   type LauncherManifest,
   type ListenerStaging,
   type ManifestComponent,
@@ -58,6 +61,7 @@ export interface ImageProvisioningOverlayOptions {
 error InvalidPackage { packageName: string }
 error LauncherManifestUnread { packageName: string; message: string }
 error ProvisioningNotAdmitted { packageName: string; problem: ProvisioningProblem; message: string }
+error LauncherAccessNotAdmitted { packageName: string; problem: AccessProblem; message: string }
 error ListenerActivationRefused { packageName: string; problem: ActivationProblem; message: string }
 error UnknownSystemuiPatch { patch: string }
 error InvalidOverlayName { name: string; value: string }
@@ -70,6 +74,7 @@ error SecureCameraSourceRefused { module: string; message: string }
 
 export type {
   InvalidPackage,
+  LauncherAccessNotAdmitted,
   LauncherManifestUnread,
   ListenerActivationRefused,
   UnknownSystemuiPatch,
@@ -154,6 +159,12 @@ const PROBLEM_TEXT: Readonly<Record<ProvisioningProblem["tag"], string>> = {
   AllFilesAccessMissing: "the product requires all-files access and the APK does not request android.permission.MANAGE_EXTERNAL_STORAGE",
   RoleHandlerUnfit: "a phone or messages role handler is not declared exactly once, disabled, with its exact protection",
   LockScreenSurfaceDeclared: "the system owns the lock screen and the APK declares an activity shown when locked, turning the screen on or handling secure capture",
+}
+
+const ACCESS_TEXT: Readonly<Record<AccessProblem, string>> = {
+  ListenerNotDeclared: "the APK does not declare exactly one notification listener service of that name",
+  ListenerUnprotected: "the notification listener must be exported and protected by android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+  DndAccessUnrequested: "Do Not Disturb access needs the APK to request android.permission.ACCESS_NOTIFICATION_POLICY",
 }
 
 const ACTIVATION_TEXT: Readonly<Record<ActivationProblem, string>> = {
@@ -358,6 +369,31 @@ export effect function writeProvisioningOverlay(output: string, packageName: str
   try validPackage(packageName)
   const overlay = provisioningOverlayFiles(packageName, admitted)
   return try stage(output, overlay.files, overlay.product)
+}
+
+function launcherAccessFiles(packageName: string, access: LauncherAccess) {
+  const config = (access.listener === "" ? "" : `    <string name="config_defaultListenerAccessPackages" translatable="false">${xml(packageName)}</string>\n`)
+    + (access.dndAccess ? `    <string name="config_defaultDndAccessPackages" translatable="false">com.android.camera2:${xml(packageName)}</string>\n` : "")
+  const sysconfig = `launcher-access-${packageName}.xml`
+  const files: Record<string, string> = {
+    ...(config === "" ? {} : { "launcher-access/overlay/frameworks/base/core/res/res/values/config.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${config}</resources>\n` }),
+    ...(access.powerSaveExempt ? { [`launcher-access/sysconfig/${sysconfig}`]: `<?xml version="1.0" encoding="utf-8"?>\n<config>\n    <allow-in-power-save package="${xml(packageName)}" />\n</config>\n` } : {}),
+  }
+  const product = `\n${directoryLine("launcher_access_dir", "launcher-access")}\n${config === "" ? "" : "PRODUCT_PACKAGE_OVERLAYS += $(launcher_access_dir)/overlay\n"}${access.powerSaveExempt ? `PRODUCT_COPY_FILES += $(launcher_access_dir)/sysconfig/${sysconfig}:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/${sysconfig}\n` : ""}`
+  return { files, product }
+}
+
+export effect function writeLauncherAccess(output: string, packageName: string, tree: string, access: LauncherAccess) {
+  const manifest = try launcherManifest(tree, packageName)
+  const verdict = launcherAccess(manifest, access)
+  switch (verdict.tag) {
+    case "LauncherAccessRefused":
+      throw new LauncherAccessNotAdmitted({ packageName, problem: verdict.problem, message: `Refusing the ${packageName} launcher access: ${ACCESS_TEXT[verdict.problem]}` })
+    case "LauncherAccessAdmitted": {
+      const overlay = launcherAccessFiles(packageName, access)
+      return try stage(output, overlay.files, overlay.product)
+    }
+  }
 }
 
 export effect function writeImageCapability(output: string, packageName: string) {
