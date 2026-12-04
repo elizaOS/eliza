@@ -21,6 +21,17 @@ pure def effectiveGitHubAuthor(author: str, accountLogin: str): str = if (author
 pure def lawMeIsSelectedGitHubAccount(accountLogin: str): bool = effectiveGitHubAuthor("@me", accountLogin) == accountLogin
 ```
 
+### Only the configured owner may read from their personal GitHub account
+
+Notification triage uses the personal account unless the caller selects the
+agent account. The adapter checks the configured owner before it reads the
+personal token or calls GitHub. Members can still read from the agent account.
+
+```quint
+pure def githubReadAccountAdmitted(personalAccount: bool, configuredOwner: bool): bool =
+  not(personalAccount) or configuredOwner
+```
+
 ### A personal access token leaves only to its GitHub API authorization and credential fingerprint
 
 `GITHUB_USER_PAT` and `GITHUB_AGENT_PAT` are secret settings the plugin owns.
@@ -105,6 +116,8 @@ pure def alwaysGitHubHasAtMostOneDispatch(s: GitHubOperation): bool = s.dispatch
 Only the adapter reports completion. It must carry the same request,
 account, credential epoch, target and operation. The adapter observes a
 provider rejection when a client-error response carries GitHub's request ID.
+That response confirms the request was sent, and the adapter files its send
+receipt. A transport failure gives no such confirmation.
 A successful provider reply need not have applied every requested label or
 assignee. The reported omissions are the difference between the requested
 and provider-observed names; the adapter compares those names without letter

@@ -8,13 +8,13 @@ module node {
   import { Effect, Layer } from "effect"
   import { HttpClient, HttpClientResponse } from "effect/http"
 
-  export interface Sent { readonly method: string; readonly url: string; readonly body: string }
+  export interface Sent { readonly method: string; readonly url: string; readonly body: string; readonly authorization: string | undefined }
 
   export function githubApi(answers: Readonly<Record<string, unknown>>, successStatus = 200) {
     const sent: Sent[] = []
     const client = HttpClient.make((request, url) => {
       const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
-      sent.push({ method: request.method, url: url.href, body })
+      sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
       const answer = answers[`${request.method} ${url.pathname}`]
       return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
         status: answer === undefined ? 404 : successStatus,
@@ -26,16 +26,20 @@ module node {
 }
 import { githubApi } from node
 
-function ownerRuntime(): IAgentRuntime {
+function ownerRuntime(secretReads: string[] = []): IAgentRuntime {
   const rows = new Map<string, unknown>()
   const settings: Record<string, string> = {
     ELIZA_ADMIN_ENTITY_ID: "00000000-0000-4000-8000-0000000000aa",
     GITHUB_AGENT_PAT: "github-local-agent-token",
+    GITHUB_USER_PAT: "github-local-personal-token",
   }
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: (key: string) => settings[key] ?? null,
-    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key]),
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => {
+      secretReads.push(setting.key)
+      return readSecretSetting(input, settings[setting.key])
+    },
     getCache: async (key: string) => rows.get(key),
     setCache: async (key: string, value: unknown) => { rows.set(key, value); return true },
     deleteCache: async (key: string) => rows.delete(key),
@@ -57,12 +61,29 @@ effect function run(runtime: IAgentRuntime, message: Memory, options: unknown, l
 const outcome = (result: ActionResult) => ({ success: result.success, text: result.text })
 
 describe("List pull requests and triage notifications under the selected account (spec/github/index.md, \"Story: List pull requests and triage notifications under the selected account\")", () => {
-  it.effect("An operation and state written with space or capitals still list the closed pull requests (spec/github/index.md, \"Pull request listing requires an explicit repository or author, and me uses the selected account's login\")", () => effect {
-    const api = try Effect.try(() => githubApi({ "GET /user": { login: "octo" }, "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }] }))
-    const result = try run(ownerRuntime(), turn("00000000-0000-4000-8000-000000000010", "list closed PRs"), { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ result: outcome(result), sent: api.sent.map(entry => entry.url) }, {
-      result: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
-      sent: ["https://api.github.com/user", "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1"],
+  it.effect("Only the owner reads personal notifications, and a member can list the agent account's closed pull requests (spec/github/index.md, \"Only the configured owner may read from their personal GitHub account\"; spec/github/index.md, \"Pull request listing requires an explicit repository or author, and me uses the selected account's login\")", () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
+      "GET /notifications": [{ id: "mine", reason: "mention", subject: { title: "Private review", type: "PullRequest" }, repository: { full_name: "octo/private" }, updated_at: "2026-12-04T12:00:00Z" }],
+    }))
+    const secretReads: string[] = []
+    const runtime = ownerRuntime(secretReads)
+    const owner = turn("00000000-0000-4000-8000-000000000010", "triage my notifications")
+    const member = { ...owner, entityId: "00000000-0000-4000-8000-0000000000ab" as UUID }
+    const notifications = { parameters: { action: "notification_triage" } }
+    const refused = try run(runtime, member, notifications, api.layer)
+    try Effect.try(() => assert.deepStrictEqual([refused.success, secretReads, api.sent], [false, [], []]))
+    const personal = try run(runtime, owner, notifications, api.layer)
+    const shared = try run(runtime, member, { parameters: { action: " PR_List ", repo: "octo/projects", state: "Closed" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ personal: outcome(personal), shared: outcome(shared), sent: api.sent.map(({ url, authorization }) => ({ url, authorization })) }, {
+      personal: { success: true, text: "- octo/private: Private review (mention)" },
+      shared: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
+      sent: [
+        { url: "https://api.github.com/notifications?per_page=50", authorization: "Bearer github-local-personal-token" },
+        { url: "https://api.github.com/user", authorization: "Bearer github-local-agent-token" },
+        { url: "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", authorization: "Bearer github-local-agent-token" },
+      ],
     }))
   })
 })
