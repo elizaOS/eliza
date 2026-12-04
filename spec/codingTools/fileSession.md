@@ -199,13 +199,12 @@ type FileToolInput =
   | Glob({ path: O::MaybeText, pattern: str, target: MaybeTarget })
   | Ls({ ignore: O::MaybeTexts, path: O::MaybeText, target: MaybeTarget })
 pure val unmodeledFileStep: str = "the file session's steps are checked as functions, not driven as a machine that returns a proof"
-pure val codingContexts: Set[C::Context] = Set(C::Code, C::Terminal, C::Automation)
-pure val readTool: Action = { name: "READ", contexts: codingContexts, role: Z::Admin, via: Map(), machine: reflected, effects: [] }
-pure val writeTool: Action = { name: "WRITE", contexts: codingContexts, role: Z::Admin, via: Map(), machine: reflected, effects: [
+pure val readTool: Action = { name: "READ", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Admin, via: Map(), machine: reflected, effects: [] }
+pure val writeTool: Action = { name: "WRITE", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Admin, via: Map(), machine: reflected, effects: [
   { name: "filesystem.write", on: "WriteContent", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
-pure val editTool: Action = { name: "EDIT", contexts: codingContexts, role: Z::Admin, via: Map(), machine: reflected, effects: [
+pure val editTool: Action = { name: "EDIT", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Admin, via: Map(), machine: reflected, effects: [
   { name: "filesystem.edit", on: "ReplaceText", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
-pure val fileTool: Action = { name: "FILE", contexts: codingContexts, role: Z::Admin, via: Map(), machine: reflected, effects: [
+pure val fileTool: Action = { name: "FILE", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Admin, via: Map(), machine: reflected, effects: [
   { name: "filesystem.write", on: "Write", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: ProviderAccepted },
   { name: "filesystem.edit", on: "Edit", resource: "filesystem.file", binding: Unmodeled(unmodeledFileStep), commit: Durable } ] }
 ```
