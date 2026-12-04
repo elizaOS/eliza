@@ -118,12 +118,42 @@ const secretSettings = {
     }
   },
 }
+const isAction = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && type.typeName.name === "Action" && !type.typeArguments
+const isActions = (type) => type?.type === "TSTypeOperator" ? isActions(type.typeAnnotation)
+  : type?.type === "TSArrayType" ? isAction(type.elementType)
+  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) && isAction(type.typeArguments?.params[0])
+const enclosing = (node) => {
+  let at = node.parent
+  while (at && !/Function/.test(at.type)) at = at.parent
+  return at
+}
+const typedAs = (node) => {
+  const { parent } = node
+  if (parent?.type === "VariableDeclarator" && parent.init === node) return parent.id.typeAnnotation?.typeAnnotation
+  if ((parent?.type === "TSSatisfiesExpression" || parent?.type === "TSAsExpression") && parent.expression === node) return parent.typeAnnotation
+  if (parent?.type === "ReturnStatement") return enclosing(parent)?.returnType?.typeAnnotation
+  if (parent?.type === "ArrowFunctionExpression" && parent.body === node) return parent.returnType?.typeAnnotation
+  return undefined
+}
 const kinds = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
     const found = []
+    const generated = new Set()
     return {
-      "VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Action'] > ObjectExpression.init": (node) => found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` }),
+      ImportDeclaration: (node) => {
+        if (/(?:^|\/)gen\/[^/]+$/.test(node.source.value)) for (const specifier of node.specifiers) if (specifier.type === "ImportSpecifier") generated.add(specifier.local.name)
+      },
+      ObjectExpression: (node) => {
+        const handBuilt = isAction(typedAs(node)) || (node.parent?.type === "ArrayExpression" && isActions(typedAs(node.parent)))
+        if (handBuilt) found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` })
+      },
+      CallExpression: (node) => {
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee?.type !== "Identifier" || callee.name !== "defineAction") return
+        const [bound] = node.arguments
+        if (bound?.type !== "Identifier" || !generated.has(bound.name)) found.push({ node: bound ?? node, message: `defineAction takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })
+      },
       "Program:exit": (node) => excess(context, node, found, "hand-built action"),
     }
   },
@@ -132,7 +162,7 @@ const code = { rules: { comments, effects, console: countedConsole, "secret-sett
 const own = ["apps/**", "packages/**"]
 const handBuilt = {
   "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
-  "packages/plugin-agent-orchestrator/src/actions.vibe": 2,
+  "packages/plugin-agent-orchestrator/src/actions.vibe": 3,
   "packages/plugin-assistant/src/brief.vibe": 1,
   "packages/plugin-assistant/src/goals.vibe": 1,
   "packages/plugin-assistant/src/reminders.vibe": 1,
@@ -141,14 +171,13 @@ const handBuilt = {
   "packages/plugin-calendar/src/plugin/actions.vibe": 1,
   "packages/plugin-coding-tools/src/actions/file-ops.vibe": 4,
   "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
-  "packages/plugin-coding-tools/src/actions/web-ops.vibe": 1,
+  "packages/plugin-coding-tools/src/actions/web-ops.vibe": 3,
   "packages/plugin-computeruse/src/actions.vibe": 4,
-  "packages/plugin-github/src/index.vibe": 1,
   "packages/plugin-inbox/src/agent/compose.vibe": 1,
-  "packages/plugin-inbox/src/agent/read.vibe": 1,
-  "packages/plugin-native-photo-graph/src/agent.vibe": 4,
-  "packages/plugin-reminders/src/agent.vibe": 1,
-  "packages/plugin-telegram/src/account/agent.vibe": 5,
+  "packages/plugin-maps/src/plugin.vibe": 11,
+  "packages/plugin-mcp/src/index.vibe": 1,
+  "packages/plugin-notes/src/agent.vibe": 1,
+  "packages/plugin-web-search/src/edge.vibe": 1,
   "packages/plugin-web-search/src/index.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
@@ -323,9 +352,30 @@ export default withWorkspaceBarrels(defineConfig(
   // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
   machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
-  { files: own, ignores: ["**/test/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
+  { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
+  {
+    files: ["packages/plugin-localinference/src/**/*.{vibe,vibex}"],
+    plugins: {
+      routes: {
+        rules: {
+          literals: {
+            meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+            create: (context) => {
+              const found = []
+              const named = (node, name) => node.properties.some((property) => property.type === "Property" && !property.computed && property.key.type === "Identifier" && property.key.name === name)
+              return {
+                ObjectExpression: (node) => { if (["method", "path", "handler"].every((name) => named(node, name))) found.push({ node, message: "Declare a route that drives a machine as an Endpoint instance in its spec and build it with localRoute or localRead of @elizaos/agent-host (std/kinds/endpoint.md)." }) },
+                "Program:exit": (node) => excess(context, node, found, "literal route"),
+              }
+            },
+          },
+        },
+      },
+    },
+    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 2 } }] },
+  },
 ), {
   root: import.meta.dirname,
   // The Android, iOS, AOSP and browser trees os ships as files: downstream Android packaging and the iOS Swift package resolve them through these keys.
@@ -500,11 +550,23 @@ if (import.meta.main) {
         resolve({ error })
       }
     })
-    const typedPasses = async () => {
+    const runPool = async (items, maxWorkers) => {
       let status = 0
-      for (const args of typed) {
-        if (stoppingGroups) break
-        const result = await run(args, true)
+      let next = 0
+      const worker = async () => {
+        while (!stoppingGroups && next < items.length) {
+          const args = items[next++]
+          const result = await run(args, true)
+          if (result.error || result.signal) {
+            stop("SIGTERM")
+            return result
+          }
+          status = Math.max(status, result.status ?? 2)
+        }
+        return { status }
+      }
+      const results = await Promise.all(Array.from({ length: Math.min(maxWorkers, items.length) }, worker))
+      for (const result of results) {
         if (result.error || result.signal) return result
         status = Math.max(status, result.status ?? 2)
       }
@@ -512,8 +574,10 @@ if (import.meta.main) {
     }
     for (const signal of signals) process.on(signal, interrupt)
     try {
+      const memGb = process.availableMemory() / (1024 ** 3)
+      const typedWorkers = Math.max(1, Math.min(typed.length, availableParallelism() - 1, memGb >= 12 ? 3 : 2))
       const first = run(vibe, false)
-      const rest = typedPasses()
+      const rest = runPool(typed, typedWorkers)
       const firstResult = await first
       if (firstResult.error || firstResult.signal) stop("SIGTERM")
       const typedResult = await rest
@@ -533,9 +597,8 @@ if (import.meta.main) {
     }
   }
 
-  const standalone = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
-    && !["CI", "GITHUB_ACTIONS", "TURBO_HASH"].some((name) => name in process.env)
-    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 8 * 1024 ** 3
+  const parallel = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
+    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 6 * 1024 ** 3
 
-  process.exitCode = standalone ? await overlap(passes) : serial()
+  process.exitCode = parallel ? await overlap(passes) : serial()
 }

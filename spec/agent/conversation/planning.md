@@ -85,9 +85,9 @@ import agent.* from "../../kinds/agent"
 type ReplyActionInput = | SendReply({ text: str })
 type IgnoreActionInput = | CloseTurn
 type NoneActionInput = | RequestNothing
-pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
-pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### Every offered action's parameters name the fields the action reads
