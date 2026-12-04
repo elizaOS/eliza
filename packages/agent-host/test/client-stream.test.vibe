@@ -675,7 +675,7 @@ it.live(`A response that is only an untagged object or call line calling an offe
   }
   const turn = (request: string, ...said: readonly (readonly string[])[]) => asked({ text: request, metadata }, ...said)
   const viewsCall = '{"action": "VIEWS", "view": "home"}'
-  const viewsLine = 'VIEWS call: view "home", action "show".'
+  const viewsLine = 'VIEWS call: view "home".'
   const typed = try turn("go home", ['{"action": ', '"VIEWS", "view": "home"}'], ["[answer] Home is open."])
   const onlyKey = try turn("What is 6 times 7?", ['{"CALCULATE": {"expression": ', '"6 * 7"}}'], ["[answer] 42."])
   const copied = try turn("Which screen am I on?", ['{"observation": {"view": ', '"home", "revision": 1}}'], ["[answer] You're on Notes."])
@@ -684,7 +684,7 @@ it.live(`A response that is only an untagged object or call line calling an offe
   const noMatch = try turn("What's the status?", ['{"status": "in_progress"}'])
   const given = try turn('What does {"CALCULATE": {"expression": "6 * 7"}} do?', ['{"CALCULATE": {"expression": "6 * 7"}}'], ["[answer] It asks the calculator for 6 times 7."])
   const ordinary = try turn("Say hi", ["[answer] Hi ", "there, ", "Sam."])
-  const callLine = try turn("go home now", ["VIEWS call: ", 'view "home", action "show".'], ["[answer] Home is open."])
+  const callLine = try turn("go home now", ["VIEWS call: ", 'view "home".'], ["[answer] Home is open."])
   const mentioned = try turn("What does VIEWS do?", ["[answer] VIEWS ", "call: it switches ", "the screen to a view you name."])
   const named = try turn("Which tool switches screens?", ["[answer] VIEWS ", "switches ", "the screen."])
   const screenAgain = '{"observation":{"view":"notes","revision":3,"sensitive":false}}'
@@ -716,7 +716,7 @@ it.live(`A response that is only an untagged object or call line calling an offe
     noMatch: { text: '{"status": "in_progress"}', calls: 1, asked: [], ran: [], tools: [], previews: noMatch.previews },
     given: { text: "It asks the calculator for 6 times 7.", calls: 2, asked: [copiedNote], ran: [], tools: [], previews: ["It asks the calculator for 6 times 7."] },
     ordinary: { text: "Hi there, Sam.", calls: 1, asked: [], ran: [], tools: [], previews: ordinary.previews },
-    callLine: { text: "Home is open.", calls: 2, asked: [callLine.asked[0]], ran: [["VIEWS", { view: "home", action: "show" }]], tools: ["VIEWS"], previews: ["Home is open."] },
+    callLine: { text: "Home is open.", calls: 2, asked: [callLine.asked[0]], ran: [["VIEWS", { view: "home" }]], tools: ["VIEWS"], previews: ["Home is open."] },
     mentioned: { text: "VIEWS call: it switches the screen to a view you name.", calls: 1, asked: [], ran: [], tools: [], previews: mentioned.previews },
     named: { text: "VIEWS switches the screen.", calls: 1, asked: [], ran: [], tools: [], previews: named.previews },
     copiedAgain: { text: "", calls: 2, asked: [copiedNote], ran: [], tools: [], previews: [] },
@@ -948,14 +948,14 @@ it.live(`In one long chat, an earlier reply reaches the model with what its tool
       firstCall: before,
     }
   }
-  const show = (view: string) => ({ name: "VIEWS", arguments: { action: "show", view } })
+  const show = (view: string) => ({ name: "VIEWS", arguments: { view } })
   const address = "example.com/account/private-path?session=abc123"
 
   try Effect.sync(() => cloud.script(toolCalls("", show("Browser")), text("Browser is open.")))
   const opened = try turn({ text: "Open the browser.", metadata: on("home") })
   try Effect.sync(() => cloud.script(toolCalls("", cued("Let me look.", { name: "BROWSER_OPEN", arguments: { url: address } })), text("I can't open that page from here."), text(JSON.stringify({ reply: "I can't open that page from here.", told: [{ point: 1, sentence: "I can't open that page from here." }] }))))
   const refused = try turn({ text: address, metadata: on("browser") })
-  try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { view: "Home", action: "show" } }), text("Home.")))
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { view: "Home" } }), text("Home.")))
   const home = try turn({ text: "Go home.", metadata: on("notes") })
   const homeAsked = asked(home.firstCall)
   try Effect.sync(() => cloud.script(text("[answer] I haven't changed the screen.")))
@@ -997,12 +997,12 @@ it.live(`In one long chat, an earlier reply reaches the model with what its tool
       { done: { kind: "Done", text: "Home.", failureKind: undefined, keyed: true }, tools: ["VIEWS"], leaked: false },
     ],
     talk: { done: { kind: "Done", text: "I haven't changed the screen.", failureKind: undefined, keyed: true }, tools: [], leaked: false },
-    homeRecords: ['VIEWS({"cue":"","action":"show","view":"Browser"})', "-> done", `BROWSER_OPEN(${JSON.stringify({ cue: "[promise] Let me look.", url: `${address.slice(0, 39)}…` })})`, "-> refused, did not run"],
+    homeRecords: ['VIEWS({"cue":"","view":"Browser"})', "-> done", `BROWSER_OPEN(${JSON.stringify({ cue: "[promise] Let me look.", url: `${address.slice(0, 39)}…` })})`, "-> refused, did not run"],
     replies: ["Browser is open.", "I can't open that page from here.", "Home.", "I haven't changed the screen.", "Noted."],
     redacted: [200, 200],
     afterRedaction: [
-      'VIEWS({"cue":"","action":"show","view":"Browser"})', "-> done", 'BROWSER_OPEN({"cue":"[promise] Let me look.","url":"[Private information removed]"})', "-> refused, did not run",
-      'VIEWS({"cue":"","view":"Home","action":"show"})', "-> done",
+      'VIEWS({"cue":"","view":"Browser"})', "-> done", 'BROWSER_OPEN({"cue":"[promise] Let me look.","url":"[Private information removed]"})', "-> refused, did not run",
+      'VIEWS({"cue":"","view":"Home"})', "-> done",
     ],
     addressGone: true,
     storedReplies: ["Browser is open.", "I can't open that page from here.", "Home.", "I haven't changed the screen.", "Noted.", "You're welcome."],
