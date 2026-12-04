@@ -205,10 +205,10 @@ time, repeat, priority, flag and list. Every other change to a reminder names
 it by its id or its title, and says what changes: an update its new title,
 notes, due day and time, repeat, priority, flag or list, a flag whether it is
 flagged, a move its list, a snooze how many minutes, a subtask its title.
-Making, renaming and deleting a list name it. Each change files the receipt
-of its effect on the reminder or the list it changed, with the reminder's
-revision as its version, as a debt: the reminder store keeps the change, and
-no machine of this spec steps it.
+Making, renaming and deleting a list name it. Each change files a receipt
+for the reminder or list it changed. A reminder receipt carries its revision
+as the version. The reminder store keeps each change, so the action files
+the receipt as an unmodeled effect.
 
 ```quint
 import agent.* from "../kinds/agent"
