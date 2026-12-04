@@ -23,6 +23,11 @@ describe("parseExplicitLocalDate", () => {
     expect(read("2027-02-30")).toBeUndefined()
   })
 
+  it("refuses a big-endian date whose separators differ", () => {
+    expect(read("2027/06-02")).toBeUndefined()
+    expect(read("2027-06/02")).toBeUndefined()
+  })
+
   it("reads no date out of clock ranges", () => {
     expect(read("from 0900 to 1100")).toBeUndefined()
     expect(read("at 11:30-13:30")).toBeUndefined()
