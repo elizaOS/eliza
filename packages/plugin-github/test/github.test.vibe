@@ -1,8 +1,8 @@
 // spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"
 import { assert, describe, it } from "@effect/vitest"
-import { readSecretSetting, type ActionResult, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance, type UUID } from "@elizaos/core"
+import { readSecretSetting, type ActionResult, type HandlerOptions, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance, type UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
-import { githubActionRun } from "../src/index.vibe"
+import { githubActionOver } from "../src/index.vibe"
 
 module node {
   import { Effect, Layer } from "effect"
@@ -37,10 +37,10 @@ function ownerRuntime(): IAgentRuntime {
   return runtime as unknown as IAgentRuntime
 }
 
-const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: "00000000-0000-4000-8000-0000000000aa" as UUID, roomId: "00000000-0000-4000-8000-0000000000bb" as UUID, agentId: "00000000-0000-4000-8000-000000000001" as UUID, content: { text, source: "client_chat" } })
+const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: "00000000-0000-4000-8000-000000000001" as UUID, roomId: "00000000-0000-4000-8000-0000000000bb" as UUID, agentId: "00000000-0000-4000-8000-000000000001" as UUID, content: { text, source: "client_chat" } })
 
-effect function run(runtime: IAgentRuntime, message: Memory, options: unknown, layer: Layer.Layer<HttpClient.HttpClient>) {
-  return try Effect.provide(githubActionRun(runtime, message, options, undefined), layer)
+effect function run(runtime: IAgentRuntime, message: Memory, options: HandlerOptions, layer: Layer.Layer<HttpClient.HttpClient>) {
+  return try promise(() => githubActionOver(layer).handler(runtime, message, undefined, options, undefined))
 }
 
 const outcome = (result: ActionResult) => ({ success: result.success, text: result.text })
@@ -60,13 +60,14 @@ describe("Review the exact GitHub operation before it changes a repository (spec
   it.effect("A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, \"Each GitHub mutation requires the fields appropriate to its operation\")", () => effect {
     const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9001, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9001" } }))
     const runtime = ownerRuntime()
-    const review = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, review_action: " Request_Changes ", body: "Please add tests." } }
+    const review = { parameters: { action: "PR_REVIEW", repo: "octo/projects", number: 42, reviewAction: " Request_Changes ", body: "Please add tests." } }
     const preview = try run(runtime, turn("00000000-0000-4000-8000-000000000020", "request changes on PR 42"), review, api.layer)
     const applied = try run(runtime, turn("00000000-0000-4000-8000-000000000021", "yes"), review, api.layer)
-    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: outcome(applied), sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
+    try Effect.try(() => assert.deepStrictEqual({ preview: preview.data, previewed: preview.text?.includes("\"reviewKind\":\"RequestChanges\""), applied: outcome(applied), filed: applied.effectReceipts?.map(({ operation, resource }) => [operation, resource.id]), sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) }, {
       preview: { status: "pending" },
       previewed: true,
       applied: { success: true, text: "GitHub confirmed the operation. https://github.com/octo/projects/pull/42#pullrequestreview-9001" },
+      filed: [["github.pr_review", "octo/projects/9001"]],
       sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/pulls/42/reviews", body: { event: "REQUEST_CHANGES", body: "Please add tests." } }],
     }))
   })

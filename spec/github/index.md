@@ -116,3 +116,49 @@ pure def alwaysGitHubUnknownHasDispatch(s: GitHubOperation): bool = s.phase == G
 pure def sometimesGitHubDelivered(s: GitHubOperation): bool = s.phase == GitHubApplied
 pure val eval_witness_sometimesGitHubDelivered = (("previewGitHub", GitHubAdapter, sampleRequest), ("decideGitHub", GitHubOwner, sampleRequest, true, 1), ("reserveGitHub", GitHubAdapter, 1), ("dispatchGitHub", GitHubAdapter, 1), ("observeGitHub", GitHubAdapter, sampleRequest, GitHubSuccess({ providerReceipt: "provider-123" })))
 ```
+
+## Story: Ask the agent to work on GitHub
+
+> As the owner, I want one GitHub tool the agent calls for me, so that it lists
+> and triages under the account I choose and changes a repository only after
+> I approve the exact change.
+
+### GITHUB reads under the chosen account and changes a repository only once the owner approves
+
+`GITHUB` is offered in the general context to the owner, who approves as
+`GitHubOwner`; a caller of any lower role acts as `GitHubExternal`, whom no
+approval admits. It lists pull requests of a repository or author, triages
+notifications, or asks to review a pull request or to create, assign, close,
+reopen, comment on or label an issue, under the user's or the agent's account
+(the agent's by default, the user's for notifications). A change is first
+put to the owner as its exact preview, which performs nothing; the owner's
+approval drives the decision, and the change is filed once GitHub accepts it.
+A list or a triage changes nothing.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type GitHubListedState = Open | Closed | All
+type MaybeListedState = NoListedState | SomeListedState({ given: GitHubListedState })
+type GitHubAccountKind = UserAccount | AgentAccount
+type MaybeAccountKind = NoAccountKind | SomeAccountKind({ given: GitHubAccountKind })
+type MaybeNames = NoNames | SomeNames({ given: List[str] })
+type GithubActionInput = PrList({ repo: O::MaybeText, author: O::MaybeText, state: MaybeListedState, account: MaybeAccountKind })
+  | PrReview({ repo: str, number: int, reviewAction: GitHubReviewKind, body: O::MaybeText, account: MaybeAccountKind })
+  | IssueCreate({ repo: str, title: str, body: O::MaybeText, labels: MaybeNames, assignees: MaybeNames, account: MaybeAccountKind })
+  | IssueAssign({ repo: str, number: int, assignees: List[str], account: MaybeAccountKind })
+  | IssueClose({ repo: str, number: int, account: MaybeAccountKind })
+  | IssueReopen({ repo: str, number: int, account: MaybeAccountKind })
+  | IssueComment({ repo: str, number: int, body: str, account: MaybeAccountKind })
+  | IssueLabel({ repo: str, number: int, labels: List[str], account: MaybeAccountKind })
+  | NotificationTriage({ account: MaybeAccountKind })
+pure val githubAction: Action = { name: "GITHUB", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => if (r == Z::Owner) senderName(GitHubOwner) else senderName(GitHubExternal)), machine: reflected, effects: [
+    { name: "github.pr_review", on: "PrReview", resource: "github.pull_request", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_create", on: "IssueCreate", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_assign", on: "IssueAssign", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_close", on: "IssueClose", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_reopen", on: "IssueReopen", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_comment", on: "IssueComment", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted },
+    { name: "github.issue_label", on: "IssueLabel", resource: "github.issue", binding: Step("decideGitHub"), commit: ProviderAccepted } ] }
+```

@@ -139,9 +139,9 @@ type ProposedKind = Navigate | Click | Type | Submit | Scroll | Extract
 type SafariMemorySearchInput = SearchMemory({ query: str, limit: O::MaybeInt })
 type SafariAnalyzeTabInput = AnalyzeTab({ question: O::MaybeText })
 type SafariProposeInput = Propose({ kind: ProposedKind, targetDomain: str, reason: str, selector: O::MaybeText, value: O::MaybeText, url: O::MaybeText })
-pure val safariMemorySearch: Action = { name: "SAFARI_MEMORY_SEARCH", contexts: Set(C::Browser, C::General, C::Memory), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val safariAnalyzeTab: Action = { name: "SAFARI_ANALYZE_ACTIVE_TAB", contexts: Set(C::Browser, C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val safariPropose: Action = { name: "SAFARI_PROPOSE_ACTION", contexts: Set(C::Browser, C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val safariMemorySearch: Action = { name: "SAFARI_MEMORY_SEARCH", contexts: Set(C::Browser, C::General, C::Memory), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val safariAnalyzeTab: Action = { name: "SAFARI_ANALYZE_ACTIVE_TAB", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val safariPropose: Action = { name: "SAFARI_PROPOSE_ACTION", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### The active tab and recent Safari memories are offered to the owner alone, and only where the owner alone hears them

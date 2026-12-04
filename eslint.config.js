@@ -151,7 +151,6 @@ const handBuilt = {
   "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
   "packages/plugin-coding-tools/src/actions/web-ops.vibe": 1,
   "packages/plugin-computeruse/src/actions.vibe": 4,
-  "packages/plugin-github/src/index.vibe": 1,
   "packages/plugin-inbox/src/agent/compose.vibe": 1,
   "packages/plugin-inbox/src/agent/read.vibe": 1,
   "packages/plugin-maps/src/plugin.vibe": 1,
@@ -159,7 +158,7 @@ const handBuilt = {
   "packages/plugin-notes/src/agent.vibe": 1,
   "packages/plugin-reminders/src/agent.vibe": 2,
   "packages/plugin-slack/src/user/agent.vibe": 1,
-  "packages/plugin-telegram/src/account/agent.vibe": 6,
+  "packages/plugin-telegram/src/account/agent.vibe": 1,
   "packages/plugin-web-search/src/index.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
