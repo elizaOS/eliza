@@ -105,8 +105,9 @@ pointer at a point, type text, press keys, and open, launch or end apps, each
 with the fields a batch step of that verb reads. A screenshot is the verb when
 the model names none. An approve or deny reply that the owner sends in
 chat resolves its pending command before any verb runs. The model's input
-never resolves one. WINDOW lists, queries and moves windows, and CLIPBOARD
-reads or writes the host clipboard. COMPUTER_USE_AGENT pursues one goal,
+never resolves one. WINDOW lists and queries windows, and focuses, switches
+to, moves, resizes, minimizes, maximizes, restores, closes or arranges them,
+and CLIPBOARD reads or writes the host clipboard. COMPUTER_USE_AGENT pursues one goal,
 observing and acting until it finishes or a budget stops it. Each command
 waits on the approval mode. The host takes input, window and clipboard
 commands without a receipt that a later turn could check, so each action
