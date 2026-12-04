@@ -218,6 +218,7 @@ import {
   resolveModelGatewayConfig,
 } from "./security.vibe"
 import { truncateTail } from "./optimization.vibe"
+import { ORCHESTRATOR_TASK_SERVICE_TYPE, OrchestratorTaskService } from "./tasks-service.vibe"
 
 export const ACP_SUBPROCESS_SERVICE_TYPE = "ACP_SUBPROCESS_SERVICE"
 
@@ -738,6 +739,18 @@ export class AcpService extends Service {
           return
         }
         const promoted = this.materializeSession(nextEntry.spawnOptions, admitted.agentType)
+        if (nextEntry.taskId) {
+          const tasksSvc: unknown = this.runtime?.getService(ORCHESTRATOR_TASK_SERVICE_TYPE)
+          if (tasksSvc instanceof OrchestratorTaskService) {
+            tasksSvc.attachSession(nextEntry.taskId, {
+              id: promoted.id,
+              agentType: promoted.agentType,
+              label: promoted.label,
+              status: promoted.status,
+              workdir: promoted.workdir,
+            })
+          }
+        }
         this.emitSessionEvent(nextEntry.id, "promoted", { sessionId: promoted.id, taskId: nextEntry.taskId })
         if (nextEntry.spawnOptions.task) {
           await runPromise(effect { return this.sendPromptEffect(promoted.id, nextEntry.spawnOptions.task!) catch () => undefined })
