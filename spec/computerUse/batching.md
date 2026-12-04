@@ -126,3 +126,38 @@ pure val stepCountValues = Set(0, 1, 3, 17)
 pure val eval_witness_sometimesMultiStepBatchCompletes = (("startBatch", 3, true), ("advanceStep", true), ("advanceStep", true), ("advanceStep", true))
 pure val eval_witness_sometimesStopOnErrorAbortsEarly = (("startBatch", 3, true), ("advanceStep", true), ("advanceStep", false))
 ```
+
+### A batch step names one desktop verb and the fields that verb reads
+
+Each step of a batch is one desktop verb other than a batch, with the fields
+that verb reads: a point or path, a display, a mouse button, modifier keys, a
+key, text, a scroll, an app and its arguments, or an open target. A field the
+step leaves out is absent. The step runs as the same verb would alone, without
+a screenshot after it.
+
+```quint
+import actionInput as O from "../core/actionInput"
+import observation as V from "./observation"
+type DesktopVerb = Click | ClickWithModifiers | DetectElements | DoubleClick | Drag | GetCursorPosition | Key | KeyCombo | KeyDown | KeyUp
+  | KillApp | Launch | MiddleClick | MouseDown | MouseMove | MouseUp | Ocr | Open | RightClick | Screenshot | Scroll | SetValue | Type
+type MouseButton = Left | Middle | Right
+type MaybeButton = NoButton | SomeButton({ given: MouseButton })
+type Modifier = Alt | Cmd | Command | Control | Ctrl | Meta | Option | Shift | Super
+type MaybeModifiers = NoModifiers | SomeModifiers({ given: List[Modifier] })
+type BatchStep = {
+  action: DesktopVerb,
+  app: O::MaybeText,
+  appArgs: O::MaybeTexts,
+  button: MaybeButton,
+  coordinate: V::MaybePoint,
+  displayId: O::MaybeInt,
+  key: O::MaybeText,
+  modifiers: MaybeModifiers,
+  path: V::MaybePath,
+  scrollAmount: O::MaybeInt,
+  scrollDirection: V::MaybeScrollDirection,
+  startCoordinate: V::MaybePoint,
+  target: O::MaybeText,
+  text: O::MaybeText
+}
+```
