@@ -130,6 +130,7 @@ async function createTestRuntime(settings: Record<string, string>): Promise<{
   const services = new Map<string, Service>()
   const runtime = {
     agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+    actions: [],
     getSetting: (key: string) => settings[key],
     redactSecrets: (text: string) => text,
     getService: (type: string) => services.get(type) ?? null,
@@ -899,7 +900,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
   )
 })
 
-it.effect("CODING_WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+it.effect("CODING_WEB_SEARCH names the switch that disabled it and steps aside for the web search plugin's WEB_SEARCH (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\"; spec/codingTools/fileSession.md, \"WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web\")", () => effect {
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
@@ -921,6 +922,11 @@ it.effect("CODING_WEB_SEARCH names the switch that disabled it (spec/codingTools
         assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
         assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
       }
+      const besideWebSearch = { ...env.runtime, actions: [{ ...webSearchAction, name: "WEB_SEARCH" }] } as IAgentRuntime
+      assert.deepEqual(
+        [try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState)), try tryPromise(() => webSearchAction.validate(besideWebSearch, msg, emptyState))],
+        [true, false],
+      )
     },
     Effect.ignore(effect {
       if (savedSearch === undefined) delete liveEnv.ELIZA_WEB_SEARCH
