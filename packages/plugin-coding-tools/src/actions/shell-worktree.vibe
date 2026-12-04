@@ -362,7 +362,7 @@ export const shellAction: Action = {
       if (!polled.ok) return failureToActionResult({ reason: "invalid_param", message: polled.message })
       const res = polled.result
       const snap = res.snapshot
-      const parts = [`[${snap.handle} ${snap.status}${snap.exitCode !== null ? ` exit=${snap.exitCode}` : ""}]`]
+      const parts = [`[${snap.handle} ${snap.status}${snap.exitCode !== null ? ` exit=${snap.exitCode}` : ""}${snap.signal !== null ? ` signal=${snap.signal}` : ""}]`]
       if (res.stdout.text) parts.push(res.stdout.text)
       if (res.stderr.text) parts.push(`[stderr]\n${res.stderr.text}`)
       if (res.stdout.hasMore || res.stderr.hasMore) {
@@ -375,6 +375,7 @@ export const shellAction: Action = {
         handle: snap.handle,
         status: snap.status,
         exit_code: snap.exitCode,
+        signal: snap.signal,
         stdout_offset: res.stdout.nextOffset,
         stderr_offset: res.stderr.nextOffset,
         truncated: res.stdout.hasMore || res.stderr.hasMore,
