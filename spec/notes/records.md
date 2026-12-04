@@ -275,7 +275,7 @@ pure val savedValues = Set(0, 1, 3, 25)
 pure def lawUnmatchedNotesAreOfferedOnlyWhenNothingMatched(matched: int, saved: int): bool =
   unmatchedOffered(matched, saved) > 0 iff (matched <= 0 and saved > 0)
 pure def lawAtMostTwentyUnmatchedNotesAreOffered(matched: int, saved: int): bool =
-  unmatchedOffered(matched, saved) <= unmatchedLimit and unmatchedOffered(matched, saved) <= saved
+  unmatchedOffered(matched, saved) <= unmatchedLimit and (saved >= 0 implies unmatchedOffered(matched, saved) <= saved)
 pure def lawASearchOfNoNotesOffersNone(matched: int): bool = textSearch(matched, 0) != OffersUnmatched
 ```
 

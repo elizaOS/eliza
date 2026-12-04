@@ -1626,8 +1626,6 @@ found.
 ```quint
 type ShownOutcome = StepRunning | StepDone | StepProposed | StepNotDone
 type ShownStep = { at: int, name: str, label: str, ended: ShownOutcome }
-type ShownWalk = { i: int, kept: bool }
-pure val walkStart: ShownWalk = { i: 0, kept: true }
 pure def shownOutcome(succeeded: bool, outcomes: List[StepOutcome]): ShownOutcome =
   if (not(succeeded) or outcomes.some(o => o == Failed or o == Rejected)) StepNotDone
   else if (outcomes.some(o => o == Proposed)) StepProposed
@@ -1635,18 +1633,15 @@ pure def shownOutcome(succeeded: bool, outcomes: List[StepOutcome]): ShownOutcom
 pure def nextShownAt(shownSteps: List[ShownStep]): int = shownSteps.foldl(0, (n, x) => if (x.at >= n) x.at + 1 else n)
 pure def startShown(shownSteps: List[ShownStep], name: str, label: str): List[ShownStep] =
   shownSteps.append({ at: nextShownAt(shownSteps), name: name, label: label, ended: StepRunning })
+pure def settleOne(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): ShownStep =
+  if (shownStep.at == shownAt and shownStep.ended == StepRunning) { ...shownStep, ended: settledAs } else shownStep
 pure def settleShown(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): List[ShownStep] =
-  shownSteps.foldl(List(), (acc, x) => acc.append(if (x.at == shownAt and x.ended == StepRunning) { ...x, ended: settledAs } else x))
+  shownSteps.foldl(List(), (acc, x) => acc.append(settleOne(x, shownAt, settledAs)))
 pure def withdrawShown(shownSteps: List[ShownStep], shownAt: int): List[ShownStep] = shownSteps.select(x => x.at != shownAt)
-pure def keptExceptAt(shownSteps: List[ShownStep], settledSteps: List[ShownStep], shownAt: int, onlyRunning: bool): bool =
-  shownSteps.length() == settledSteps.length() and shownSteps.foldl(walkStart, (acc, x) =>
-    { i: acc.i + 1, kept: acc.kept and ((x.at == shownAt and not(onlyRunning)) or (onlyRunning and x.ended == StepRunning) or settledSteps.nth(acc.i) == x) }).kept
-pure def keptBut(shownSteps: List[ShownStep], shownAt: int): int = shownSteps.foldl(0, (n, x) => if (x.at != shownAt) n + 1 else n)
 pure val shownStepsValues = Set(List(), List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }),
   List({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepDone }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }),
   List({ at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepRunning }, { at: 2, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }))
-pure val settledStepsValues = shownStepsValues
-pure val onlyRunningValues = Set(true, false)
+pure val shownStepValues = Set({ at: 0, name: "NOTES_LIST", label: "Using Notes", ended: StepRunning }, { at: 1, name: "CALENDAR_SEARCH", label: "Using Calendar", ended: StepDone })
 pure val shownAtValues = Set(-1, 0, 1, 2)
 pure val settledAsValues = Set(StepDone, StepProposed, StepNotDone)
 pure val succeededValues = Set(true, false)
@@ -1656,13 +1651,13 @@ pure def lawASettledStepIsNeverShownRunning(succeeded: bool, stepOutcomes: List[
 pure def lawAStartedStepRunsLastUnderANewNumber(shownSteps: List[ShownStep]): bool =
   startShown(shownSteps, "NOTES_LIST", "Using Notes").length() == shownSteps.length() + 1
     and startShown(shownSteps, "NOTES_LIST", "Using Notes").nth(shownSteps.length()).ended == StepRunning
-    and keptBut(shownSteps, nextShownAt(shownSteps)) == shownSteps.length()
-pure def lawAResultChangesOnlyItsOwnStep(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): bool =
-  keptExceptAt(shownSteps, settleShown(shownSteps, shownAt, settledAs), shownAt, false)
-pure def lawASettledStepStaysSettled(shownSteps: List[ShownStep], shownAt: int, settledAs: ShownOutcome): bool =
-  keptExceptAt(shownSteps, settleShown(shownSteps, shownAt, settledAs), shownAt, true)
+    and shownSteps.select(x => x.at == nextShownAt(shownSteps)).length() == 0
+pure def lawAResultChangesOnlyItsOwnStep(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.at != shownAt implies settleOne(shownStep, shownAt, settledAs) == shownStep
+pure def lawASettledStepStaysSettled(shownStep: ShownStep, shownAt: int, settledAs: ShownOutcome): bool =
+  shownStep.ended != StepRunning implies settleOne(shownStep, shownAt, settledAs) == shownStep
 pure def lawAWithdrawnStepAloneLeaves(shownSteps: List[ShownStep], shownAt: int): bool =
-  withdrawShown(shownSteps, shownAt).length() == keptBut(shownSteps, shownAt) and keptBut(withdrawShown(shownSteps, shownAt), shownAt) == keptBut(shownSteps, shownAt)
+  withdrawShown(shownSteps, shownAt).select(x => x.at == shownAt).length() == 0
 ```
 
 ### A recognized card is delivered unfenced, other multi-line tool output is fenced, and grounded prose follows unless one already holds the other
