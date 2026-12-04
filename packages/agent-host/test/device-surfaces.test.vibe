@@ -169,7 +169,7 @@ module node {
         await ask("Tap the Stopwatch tab", "clock", stopwatch, undefined, { ...clockTabs, truncated: true }),
         await ask("Choose this phone", "settings", phoneSettings, undefined, accountChoice),
       ],
-      pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap, press, open, show, select or switch to a control the screen description lists, a tab included, propose screen_press of it: a press does only what its control does on the phone, such as opening an editor or going back, so it needs no other operation to do that work; the phone decides whether it needs review."),
+      pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap, press, open, show, select or switch to a control the screen description lists, a tab included, propose screen_press of it, even when no other operation does that work: a press does only what its control does on the phone, such as opening an editor or going back; the phone decides whether it needs review."),
       reviewAsked: offered(cloud, 1).description.includes("your screen_press proposal in this turn is what puts that card before them"),
       marks: ['- button "Call" (outward)\n', '- button "Delete event" (destructive)\n'].map((line) => cloud.calls.some(({ body }) => (body as Completion | undefined)?.messages?.some(({ content }) => typeof content === "string" && content.includes(line)) === true)),
       refusals: refusals.slice(),

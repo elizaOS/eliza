@@ -481,10 +481,10 @@ description of the owner's own message lists, so nothing unseen is pressed,
 and prefers an operation of the control's own app (a call, a text, a
 calendar event) when one is offered. Asked to tap, press, open, show,
 select or switch to a control the description lists, a tab included, the
-agent proposes pressing it: a press does only what that control does on
-the phone, such as opening an editor or going back, so it needs no other
-operation to do that work; whether the press waits for review is decided
-below.
+agent proposes pressing it, even when no other operation does that work,
+since a press does only what that control does on the phone, such as
+opening an editor or going back; whether the press waits for review is
+decided below.
 
 The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
