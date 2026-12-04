@@ -93,9 +93,10 @@ function inboxDraftRequest(screen: ScreenDescription, control: ScreenControl, la
 }
 
 function namedByItsStart(screen: ScreenDescription, control: ScreenControl, target: string): boolean {
+  if (screen.truncated) return false
   const started = screen.controls.filter((other) => {
     const label = normalized(other.label)
-    return other.role !== "field" && label.startsWith(target) && /^(?:$|[^\p{L}\p{N}])/u.test(label.slice(target.length))
+    return label.startsWith(target) && /^(?:$|[^\p{L}\p{N}])/u.test(label.slice(target.length))
   })
   return started.length === 1 && started[0] === control
 }

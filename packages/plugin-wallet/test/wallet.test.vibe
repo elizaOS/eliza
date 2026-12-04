@@ -147,17 +147,17 @@ module node {
     function revealAt({ family, address }: { family: WalletFamilyName; address: string }) {
       return call(walletPaths.nativeExport, { family, address, ...approval("eliza.native.wallet-export.v1", family, [address]) })
     }
-    async function askOnTurn(agent: RunningAgent, subaction: string) {
+    async function askOnTurn(agent: RunningAgent, subaction: string, speaker: "owner" | "stranger" = "owner") {
       const runtime = agent.runtime
-      const owner = stringToUuid(`account:${userId}`)
+      const asker = stringToUuid(speaker === "owner" ? `account:${userId}` : `account:${userId}:stranger`)
       const worldId = stringToUuid(`device:${runtime.agentId}`)
-      const roomId = stringToUuid(`wallet-turn:${userId}`)
-      await runtime.ensureConnection({ entityId: owner, roomId, roomName: "Wallet", worldId, userName: "Owner", name: "Owner", source: "device", type: ChannelType.DM, channelId: roomId })
-      const id = await runtime.createMessageMemory({ id: stringToUuid(`wallet-turn:${userId}:${subaction}`), entityId: owner, agentId: runtime.agentId, roomId, worldId, content: { text: `What is in my wallet? (${subaction})` }, createdAt: Date.now() })
+      const roomId = stringToUuid(`wallet-turn:${userId}:${speaker}`)
+      await runtime.ensureConnection({ entityId: asker, roomId, roomName: "Wallet", worldId, userName: speaker, name: speaker, source: "device", type: ChannelType.DM, channelId: roomId })
+      const id = await runtime.createMessageMemory({ id: stringToUuid(`wallet-turn:${userId}:${speaker}:${subaction}`), entityId: asker, agentId: runtime.agentId, roomId, worldId, content: { text: `What is in my wallet? (${subaction})` }, createdAt: Date.now() })
       const [message] = await runtime.getMemoriesByIds([id], "messages")
-      if (message === undefined) throw new Error("The owner message was not saved")
-      await attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: owner })
-      return executePlannedToolCall(runtime, { message, userRoles: ["OWNER"], activeContexts: ["general"] }, { name: walletActionName, params: { subaction } })
+      if (message === undefined) throw new Error("The message was not saved")
+      if (speaker === "owner") await attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: asker })
+      return executePlannedToolCall(runtime, { message, userRoles: speaker === "owner" ? ["OWNER"] : ["USER"], activeContexts: ["general"] }, { name: walletActionName, params: { subaction } })
     }
     return { start, call, loseReply, preview, finish, revealAt, askOnTurn }
   }
@@ -417,7 +417,8 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
   const originalAnswer = try promise(() => native.call(walletPaths.wallet, {}))
   const original = try Effect.try(() => Schema.decodeUnknownSync(WalletStatus)(originalAnswer.value))
   const onTurn = try promise(() => native.askOnTurn(agent, "accounts"))
-  try Effect.try(() => assert.deepStrictEqual([onTurn.success, onTurn.text?.startsWith("Wallet accounts:")], [true, true], onTurn.text))
+  const strangerTurn = try promise(() => native.askOnTurn(agent, "accounts", "stranger"))
+  try Effect.try(() => assert.deepStrictEqual([onTurn.success, onTurn.text?.startsWith("Wallet accounts:"), strangerTurn.success, strangerTurn.text?.includes("Wallet accounts")], [true, true, false, false], `${onTurn.text} / ${strangerTurn.text}`))
   const fundedSolana = solana.wallet(2_000_000_000n)
   const solanaRecipient = solana.wallet(0n).address
   const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures(fundedSolana.seed))

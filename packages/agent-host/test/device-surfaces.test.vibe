@@ -105,6 +105,8 @@ module node {
     const search = { role: "field", label: "Search" } as const
     const chooseDate = { role: "button", label: "Choose date: December" } as const
     const datePicker = { controls: [chooseDate, { role: "button", label: "Choose calendar" } as const], truncated: false }
+    const searchFilters = { role: "button", label: "Search filters" } as const
+    const pickTime = { role: "button", label: "Pick a time: noon" } as const
     const general = {
       positive: [
         await ask("Turn on the flash", "camera", flash),
@@ -137,6 +139,8 @@ module node {
         await ask("Hit Search", "inbox", { role: "button", label: "Search" }),
         await ask("Tap Choose", "calendar", chooseDate, undefined, datePicker),
         await ask("Tap Repeat week", "calendar", { role: "toggle", label: "Repeat weekly" }),
+        await ask("Tap Search", "calendar", searchFilters, undefined, { controls: [{ role: "field", label: "Search" }, searchFilters], truncated: false }),
+        await ask("Tap Pick a time", "calendar", pickTime, undefined, { controls: [pickTime], truncated: true }),
       ],
       refusals: refusals.slice(),
     }
@@ -505,7 +509,7 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
     positive: [["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"]],
     unrelated: [[], [], [], [], [], [], [], [], []],
     dedicated: [[], [], []],
-    reviewed: [["review"], ["review"], ["review"], ["review"], ["review"], ["review"]],
+    reviewed: [["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"]],
     refusals: ["unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "dedicated", "dedicated", "dedicated"],
     inbox: {
       literals: [["direct"], ["direct"]],

@@ -488,8 +488,8 @@ or deletes) runs only after the owner approves a review card that names it;
 every other press or fill of a control on screen runs at once only for a
 whole affirmative instruction that names the same control, using its
 screen label, words that start its label and no other listed control's up
-to a word boundary ("tap Choose date" for "Choose date: December"), or a
-known phrase for that view. A direct fill also names the
+to a word boundary on a screen described in full ("tap Choose date" for
+"Choose date: December"), or a known phrase for that view. A direct fill also names the
 same field and gives the exact value to write. In an Inbox draft showing
 both editable Subject and Message fields, "edit the email title to be"
 and "draft email text" name Subject and Message respectively, with their

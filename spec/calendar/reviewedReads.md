@@ -274,9 +274,9 @@ least one), as wall-clock times and civil days on the phone's clock, never
 instants. A title not among the owner's words, read from the screen
 instead, is dropped where the owner pointed by day or time, so the phone
 finds the event by those alone. Likewise a current start the owner's words
-contradict, copied from earlier in the conversation, is dropped where the
-owner named the event by its title, so "move “QA sync” to 4pm" finds the
-event by its title and day alone. It is proposed only when the title left
+contradict is dropped where the owner named the event by its title and the
+only clock time in their words is the new start, so "move “QA sync” to
+4pm" finds the event by its title and day alone. It is proposed only when the title left
 is among the owner's words, each clock time is one the owner's words do not contradict, and a new title
 is among the owner's words; a new place or notes not among them is left
 out. Grounded as asked, it runs with no card: the phone finds the event on
