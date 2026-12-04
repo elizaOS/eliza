@@ -703,7 +703,7 @@ function takeGuardSnapshot(root: string, config: ReturnType<typeof loadConfig>, 
 
 function sourcesChanged(root: string, snap: GuardSnapshot, srcFiles: readonly SrcFile[]): boolean {
   const specsChanged = JSON.stringify(loadConfig(root).spec) !== snap.specConfigKey
-    || !sameEntries(snap.specDigests, specFiles(root).map((file): [string, string] => [file, fileDigestIfExists(path.join(root, file))]));
+    || !sameEntries(snap.specDigests, specFiles(root).sort().map((file): [string, string] => [file, fileDigestIfExists(path.join(root, file))]));
   const proofsChanged = !sameEntries(snap.proofDigests, proofFiles(root).map((file): [string, string] => [file, fileDigestIfExists(path.join(root, file))]));
   const afterDirs = codeDirs(root);
   const srcChanged = !sameEntries(snap.srcStamps, srcStampEntries(root, afterDirs)) && !isDeepStrictEqual(readSrc(root), srcFiles);

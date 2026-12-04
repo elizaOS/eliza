@@ -2,6 +2,9 @@
 const Text = Schema.String
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
+export const slackUploadMaxBytes = 4 * 1024 * 1024
+export const slackUploadMaxBodyBytes = 6_291_456
+
 export const SlackSectionName = Schema.Literals(["all", "unread", "mentions", "channels", "direct"])
 export const SlackConversationKind = Schema.Literals(["channel", "private", "direct", "group"])
 
@@ -32,6 +35,25 @@ export const SlackSearchWire = Schema.Struct({
 })
 
 export const SlackSendWire = Schema.Struct({ channel: Text, text: Text, threadTs: Schema.optionalKey(Text), broadcast: Schema.optionalKey(Schema.Boolean) })
+export const SlackUploadFileWire = Schema.Struct({
+  base64: Schema.NonEmptyString,
+  fileName: Schema.NonEmptyString,
+  mimeType: Schema.NonEmptyString,
+  comment: Schema.optionalKey(Text),
+  initialComment: Schema.optionalKey(Text),
+  threadTs: Schema.optionalKey(Text),
+})
+export const SlackUploadedFileWire = Schema.Struct({
+  ok: Schema.Literal(true),
+  fileId: Text,
+  fileName: Text,
+  mimeType: Text,
+  size: Count,
+  channelId: Text,
+  threadTs: Schema.optionalKey(Text),
+  permalink: Schema.optionalKey(Text),
+  ts: Schema.optionalKey(Text),
+})
 export const SlackEditWire = Schema.Struct({ channel: Text, ts: Text, text: Text })
 export const SlackDeleteWire = Schema.Struct({ channel: Text, ts: Text })
 export const SlackReactWire = Schema.Struct({ channel: Text, ts: Text, name: Text, add: Schema.Boolean })
@@ -77,6 +99,8 @@ export type SlackMessagesPage = typeof SlackMessagesWire.Type
 export type SlackUserView = typeof SlackUserWire.Type
 export type SlackSearchPage = typeof SlackSearchWire.Type
 export type SlackSendRequest = typeof SlackSendWire.Type
+export type SlackUploadFileRequest = typeof SlackUploadFileWire.Type
+export type SlackUploadedFileView = typeof SlackUploadedFileWire.Type
 export type SlackSendOutcome = typeof SlackSendOutcomeWire.Type
 export type SlackDraftView = typeof SlackDraftWire.Type
 export type SlackActivityView = typeof SlackActivityWire.Type

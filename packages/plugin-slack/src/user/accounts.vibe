@@ -39,7 +39,7 @@ import { challengeOf, forget, keep, randomText, readKept, seal, unseal } from no
 
 export const slackUserScopes = [
   "channels:read", "channels:history", "channels:write", "groups:read", "groups:history", "groups:write", "im:read", "im:history", "im:write",
-  "mpim:read", "mpim:history", "mpim:write", "chat:write", "reactions:read", "reactions:write", "search:read", "users:read", "team:read",
+  "mpim:read", "mpim:history", "mpim:write", "chat:write", "files:write", "reactions:read", "reactions:write", "search:read", "users:read", "team:read",
 ].join(",")
 
 export error SlackSignInFailed { code: string; message: string }
