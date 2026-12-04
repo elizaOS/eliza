@@ -5,6 +5,7 @@ import { wireType, type OperationType } from "../gen/agent__deviceActions__opera
 import { negotiation, openViewAllowed, readViewProfileChange, viewProfileWire } from "../src/device-actions/capabilities.vibe"
 import { deviceOperationTypes, mayRunDirectly, notDispatchedCode, readOperation, receiptOutcome, validate } from "../src/device-actions/operations.schema.vibe"
 import * as renderer from "../src/device-actions/operations.vibe"
+import { chooseScreenControl } from "../src/device-actions/operation-schemas/screen.vibe"
 
 const everyOperation = {
   CalendarCreateLocal: true, CalendarEditLocal: true, CalendarReadDay: true, CalendarReadNext: true, CalendarCreate: true, CalendarReadSelected: true, CalendarUpdate: true, CalendarDelete: true,
@@ -155,4 +156,22 @@ it('A renderer reads operations, results and the latest-sender answer from the b
     whoSentReadsLastFour: true,
     digests: ["44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a", "8164d545310d674864d9c03d58f655b9181710f373d0d1ec64fe7b23c5e5ae0c"],
   })
+})
+
+it('A listed line names its quoted label among that role even when an unreachable control carries the line as its literal label (spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card")', () => {
+  const voicemail = { role: "tab", label: "Voicemail" } as const
+  const name = { role: "field", label: "Name" } as const
+  assert.deepStrictEqual(
+    chooseScreenControl([{ role: "field", label: 'tab "Voicemail"' }, voicemail], 'tab "Voicemail"', false),
+    { kind: "one", control: voicemail },
+  )
+  assert.deepStrictEqual(
+    chooseScreenControl([{ role: "button", label: 'field "Name"' }, name], 'field "Name"', true),
+    { kind: "one", control: name },
+  )
+  const literal = { role: "button", label: 'tab "Voicemail"' } as const
+  assert.deepStrictEqual(
+    chooseScreenControl([literal, voicemail], 'tab "Voicemail"', false),
+    { kind: "one", control: literal },
+  )
 })
