@@ -4,7 +4,7 @@ import { Service, type IAgentRuntime, type serviceOf, type ServiceClassFor, type
 import { ownerApprovalQueue, type OwnerApprovalQueue } from "../gen/agent__approvals.effect.vibe"
 import type { AgentPlugin } from "../src/host/module.vibe"
 import {
-  calendarApprovalExecutorServiceType, OwnerApprovalsService, ownerApprovals,
+  calendarApprovalExecutorServiceType, OwnerApprovalsService, type ownerApprovals,
   type ApprovalRecord, type CalendarApprovalExecutor, type LedgerOutcome, type NewApproval,
 } from "../src/approvals/queue.vibe"
 import { ask, host, startInProcess, type InProcess } from "./support/kernel.vibe"
@@ -170,26 +170,26 @@ abstract class Followed extends Requests {
   }
 }
 
-class WidenedKey extends Followed {
+class _WidenedKey extends Followed {
   static override serviceType = "owner_approvals"
   static override readonly allowsMultiple = false
 }
 
-class AnotherKey extends Followed {
+class _AnotherKey extends Followed {
   static override readonly serviceType = "calendar_approval_executor"
   static override readonly allowsMultiple = false
 }
 
-class NoFollowups extends Requests {
+class _NoFollowups extends Requests {
   static override readonly serviceType = ownerApprovalQueue.instance.key
   static override readonly allowsMultiple = ownerApprovalQueue.instance.allowsMultiple
 }
 
-class Unshared extends Followed {
+class _Unshared extends Followed {
   static override readonly serviceType = ownerApprovalQueue.instance.key
 }
 
-class CoreKeyed extends Followed {
+class _CoreKeyed extends Followed {
   static override readonly serviceType = "task"
   static override readonly allowsMultiple = false
 }
@@ -202,11 +202,11 @@ type HandMadeKey = { readonly key: "owner_approvals"; readonly holds: (found: un
 
 const _keyedBySpec: [
   Fits<typeof OwnerApprovalsService, OwnerApprovalQueue>,
-  Fits<typeof WidenedKey, OwnerApprovalQueue>,
-  Fits<typeof AnotherKey, OwnerApprovalQueue>,
-  Fits<typeof NoFollowups, OwnerApprovalQueue>,
-  Fits<typeof Unshared, OwnerApprovalQueue>,
-  Fits<typeof CoreKeyed, CoreKeyedQueue>,
+  Fits<typeof _WidenedKey, OwnerApprovalQueue>,
+  Fits<typeof _AnotherKey, OwnerApprovalQueue>,
+  Fits<typeof _NoFollowups, OwnerApprovalQueue>,
+  Fits<typeof _Unshared, OwnerApprovalQueue>,
+  Fits<typeof _CoreKeyed, CoreKeyedQueue>,
 ] = [true, false, false, false, false, false]
 
 const _listedCallsOnly: [
