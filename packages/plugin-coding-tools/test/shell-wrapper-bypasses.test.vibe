@@ -26,6 +26,13 @@ it("Shell wrappers and chained find -exec clauses cannot bypass forbidden or des
       timeFormatForbidden: isForbiddenCommand("time -f %e rm -rf /"),
       timeOutputForbidden: isForbiddenCommand("/usr/bin/time -o out rm -rf /"),
       xargsMaxCharsForbidden: isForbiddenCommand("xargs --max-chars 100 rm -rf /"),
+      appendAssignForbidden: isForbiddenCommand("FOO+=x rm -rf /"),
+      appendAssignDestructive: classifyDestructiveCommand("FOO+=x shutdown").destructive,
+      appendAssignNestedDestructive: classifyDestructiveCommand("bash -c 'FOO+=x shutdown'").destructive,
+      subscriptAssignForbidden: isForbiddenCommand("a[0]=x rm -rf /"),
+      subscriptAssignDestructive: classifyDestructiveCommand("a[0]=x shutdown").destructive,
+      appendAssignSafe: classifyDestructiveCommand("PATH+=:/opt/tool echo hi").destructive,
+      appendAssignSafeForbidden: isForbiddenCommand("PATH+=:/opt/tool echo hi"),
     },
     {
       commandLookupSafe: undefined,
@@ -49,6 +56,13 @@ it("Shell wrappers and chained find -exec clauses cannot bypass forbidden or des
       timeFormatForbidden: "rm -rf /",
       timeOutputForbidden: "rm -rf /",
       xargsMaxCharsForbidden: "rm -rf /",
+      appendAssignForbidden: "rm -rf /",
+      appendAssignDestructive: true,
+      appendAssignNestedDestructive: true,
+      subscriptAssignForbidden: "rm -rf /",
+      subscriptAssignDestructive: true,
+      appendAssignSafe: false,
+      appendAssignSafeForbidden: undefined,
     },
   )
 })
