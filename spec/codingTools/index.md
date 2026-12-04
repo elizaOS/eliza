@@ -128,6 +128,6 @@ Neither names a role, so each is offered to guests.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val availableToolsProvider: Provider = { name: "AVAILABLE_CODING_TOOLS", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Guest, ownerOnly: false }
-pure val shellHistoryProvider: Provider = { name: "SHELL_HISTORY", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Guest, ownerOnly: false }
+pure val availableToolsProvider: Provider = { name: "AVAILABLE_CODING_TOOLS", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val shellHistoryProvider: Provider = { name: "SHELL_HISTORY", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
 ```

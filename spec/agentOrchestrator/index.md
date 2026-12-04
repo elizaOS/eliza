@@ -102,9 +102,9 @@ agent-internal contexts and names no role.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val availableAgentsProvider: Provider = { name: "AVAILABLE_AGENTS", contexts: Set(C::Code, C::Automation), role: Z::Guest, ownerOnly: false }
-pure val activeSubAgentsProvider: Provider = { name: "ACTIVE_SUB_AGENTS", contexts: Set(C::General, C::Tasks, C::Code, C::Automation), role: Z::Guest, ownerOnly: false }
-pure val activeWorkspaceContextProvider: Provider = { name: "ACTIVE_WORKSPACE_CONTEXT", contexts: Set(C::Code, C::Tasks, C::AgentInternal), role: Z::Admin, ownerOnly: false }
-pure val codingAgentExamplesProvider: Provider = { name: "CODING_AGENT_EXAMPLES", contexts: Set(C::Code, C::AgentInternal), role: Z::Admin, ownerOnly: false }
-pure val codingSessionChangesProvider: Provider = { name: "CODING_SESSION_CHANGES", contexts: Set(C::Code, C::Tasks, C::AgentInternal), role: Z::Guest, ownerOnly: false }
+pure val availableAgentsProvider: Provider = { name: "AVAILABLE_AGENTS", contexts: Set(C::Code, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val activeSubAgentsProvider: Provider = { name: "ACTIVE_SUB_AGENTS", contexts: Set(C::General, C::Tasks, C::Code, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val activeWorkspaceContextProvider: Provider = { name: "ACTIVE_WORKSPACE_CONTEXT", contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val codingAgentExamplesProvider: Provider = { name: "CODING_AGENT_EXAMPLES", contexts: Set(C::Code, C::AgentInternal), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val codingSessionChangesProvider: Provider = { name: "CODING_SESSION_CHANGES", contexts: Set(C::Code, C::Tasks, C::AgentInternal), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
 ```

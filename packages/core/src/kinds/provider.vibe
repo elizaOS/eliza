@@ -9,6 +9,7 @@ import { snake } from "./action.vibe"
 export interface ProviderInstance {
   readonly name: string
   readonly contexts: readonly Context[]
+  readonly ownContexts: readonly string[]
   readonly role: Role
   readonly ownerOnly: boolean
 }
@@ -17,7 +18,7 @@ export type ProviderShell = Omit<Provider, "name" | "contexts" | "contextGate" |
 
 export function defineProvider(bound: { readonly instance: ProviderInstance }, shell: ProviderShell): Provider {
   const { instance } = bound
-  const contexts = instance.contexts.map((context) => snake(context) as AgentContext)
+  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
   return {
     ...shell,
     name: instance.name,

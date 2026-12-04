@@ -302,6 +302,6 @@ general, automation, tasks and connectors contexts, each to administrators.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val workflowStatusProvider: Provider = { name: "workflow_status", contexts: Set(C::Automation, C::Connectors), role: Z::Admin, ownerOnly: false }
-pure val activeWorkflowsProvider: Provider = { name: "ACTIVE_WORKFLOWS", contexts: Set(C::General, C::Automation, C::Tasks, C::Connectors), role: Z::Admin, ownerOnly: false }
+pure val workflowStatusProvider: Provider = { name: "workflow_status", contexts: Set(C::Automation, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
+pure val activeWorkflowsProvider: Provider = { name: "ACTIVE_WORKFLOWS", contexts: Set(C::General, C::Automation, C::Tasks, C::Connectors), ownContexts: Set(), role: Z::Admin, ownerOnly: false }
 ```

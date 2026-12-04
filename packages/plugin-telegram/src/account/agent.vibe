@@ -1,14 +1,14 @@
 // spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/agent.md, "Telegram requests explain a missing sign-in, and signing out drops a pending proposal and leaves a send in flight unknown"; spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "A send is proposed only while signed in, to a chat the owner can post in, with text; a new proposal replaces one still under review"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"; spec/telegram/agent.md, "A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again"; spec/telegram/agent.md, "A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped"
-// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"; spec/telegram/agent.md, "The Telegram actions read for the owner and propose a send as the agent"
-import { defineAction, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"; spec/telegram/agent.md, "The Telegram actions read for the owner and propose a send as the agent"; spec/telegram/agent.md, "Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it"
+import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type ContextDefinition, type FiledOn, type Handled, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
 import type { AccountEvent, Proposal, Proposals, TelegramChat, TelegramMessage, Told } from "@elizaos/plugin-telegram-client"
-import { canRunRead, dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, telegramListChats, telegramReadDay, telegramReadMessages, telegramSearchMessages, telegramSendMessage, type Acted, type Event as AgentEvent, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
+import { canRunRead, dayReadAdmitted, dayReadOutputLimit, dayReadTextLimit, initial as unasked, machineOver as agentOver, maxReadLimit, noticedProposal, telegramAccountProvider as telegramAccountInstance, telegramListChats, telegramReadDay, telegramReadMessages, telegramSearchMessages, telegramSendMessage, type Acted, type Event as AgentEvent, type ReadTool } from "../../gen/telegram__agent.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import * as From from "../senders.auth.vibe"
 import type { DayHistory } from "./day-history.vibe"
 import type { TelegramAccount, TelegramAccountRefused } from "./service.vibe"
 
-export const telegramAccountProviderName = "TELEGRAM_ACCOUNT"
+export const telegramAccountProviderName = telegramAccountInstance.instance.name
 
 export const telegramContext: ContextDefinition = {
   id: "telegram", label: "Telegram", description: "The owner's own Telegram account: chats, messages and sends the owner approves.",
@@ -396,13 +396,10 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent):
 }
 
 export function telegramAccountProvider(account: TelegramAccount): Provider {
-  return {
-    name: telegramAccountProviderName,
+  return defineProvider(telegramAccountInstance, {
     description: "Whether the owner's Telegram account is signed in, and its unread and mention counts",
     dynamic: true,
     cacheStable: false,
-    roleGate: { minRole: "OWNER" },
-    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     get: async (): Promise<ProviderResult> => runPromise(effect {
       if (!account.configured) return { text: "Telegram user sign-in is not set up on this agent.", values: { telegramSignedIn: false } }
       if (!(try account.signedIn())) return { text: "Telegram is not signed in; reading or sending Telegram messages needs the owner to sign in to Telegram on the phone first.", values: { telegramSignedIn: false } }
@@ -413,5 +410,5 @@ export function telegramAccountProvider(account: TelegramAccount): Provider {
         values: { telegramSignedIn: true, telegramUnreadChats: page.chats.length, telegramUnread: page.unread, telegramMentions: page.mentions },
       }
     }),
-  }
+  })
 }

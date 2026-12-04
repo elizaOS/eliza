@@ -151,5 +151,5 @@ browser, general and memory contexts, to the owner, and reach a turn only
 where the owner alone will hear the reply.
 
 ```quint
-pure val safariMemoryProvider: Provider = { name: "SAFARI_MEMORY_CONTEXT", contexts: Set(C::Browser, C::General, C::Memory), role: Z::Owner, ownerOnly: true }
+pure val safariMemoryProvider: Provider = { name: "SAFARI_MEMORY_CONTEXT", contexts: Set(C::Browser, C::General, C::Memory), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```

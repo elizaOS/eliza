@@ -90,3 +90,20 @@ pure val monitoredCountValues = Set(-1, 0, 18, 20, 21)
 pure val maxRegionsValues = Set(0, 18, 20, 25)
 pure val indexedAssetsValues = Set(Set(), Set("asset-1"))
 ```
+
+## Story: Ground the agent in my saved places and deadlines
+
+> As an owner, I want the agent to know the places and deadlines my
+> screenshots hold when I talk to it alone, and no one else to hear them.
+
+### Saved places and upcoming deadlines are offered to the owner alone, and only where the owner alone hears them
+
+The geo-tagged saved places and the upcoming return or travel deadlines
+extracted on the device are offered to the owner, in the general and memory
+contexts and the `photos` context the Photo Graph plugin registers, and reach
+a turn only where the owner alone will hear the reply.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val photoGraphMemoryProvider: Provider = { name: "PHOTO_GRAPH_MEMORY_CONTEXT", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, ownerOnly: true }
+```

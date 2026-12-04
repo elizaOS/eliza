@@ -126,5 +126,5 @@ general context. It names no role, so it is offered to guests, and a turn
 reads it only when it asks for it by name.
 
 ```quint
-pure val ownerClockProvider: Provider = { name: "PERSONAL_ASSISTANT_CLOCK", contexts: Set(C::General), role: Z::Guest, ownerOnly: false }
+pure val ownerClockProvider: Provider = { name: "PERSONAL_ASSISTANT_CLOCK", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
 ```

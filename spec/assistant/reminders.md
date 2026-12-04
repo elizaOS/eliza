@@ -470,5 +470,5 @@ offered to guests, and a turn reads it only when it asks for it by name.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val ownerRemindersProvider: Provider = { name: "PERSONAL_ASSISTANT_REMINDERS", contexts: Set(C::General), role: Z::Guest, ownerOnly: false }
+pure val ownerRemindersProvider: Provider = { name: "PERSONAL_ASSISTANT_REMINDERS", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
 ```

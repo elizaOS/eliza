@@ -185,7 +185,7 @@ the owner alone will hear the reply.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val calendarContextProvider: Provider = { name: "CALENDAR_CONTEXT", contexts: Set(C::General), role: Z::Owner, ownerOnly: true }
+pure val calendarContextProvider: Provider = { name: "CALENDAR_CONTEXT", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```
 
 ## Story: Ask when I am free and get openings from my real calendar

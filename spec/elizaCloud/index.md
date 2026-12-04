@@ -112,7 +112,7 @@ link, and nothing of the account, so it is offered to guests in the general
 context.
 
 ```quint
-pure val cloudStatusProvider: Provider = { name: "cloud-status", contexts: Set(C::General), role: Z::Guest, ownerOnly: false }
+pure val cloudStatusProvider: Provider = { name: "cloud-status", contexts: Set(C::General), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
 ```
 
 ### Funding links are scoped to the current account and approved destination

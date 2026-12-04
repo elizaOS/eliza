@@ -275,5 +275,5 @@ the owner, and reach a turn only where the owner alone will hear the reply.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val walletContextProvider: Provider = { name: "WALLET_CONTEXT", contexts: Set(C::Wallet, C::Finance, C::Crypto, C::General), role: Z::Owner, ownerOnly: true }
+pure val walletContextProvider: Provider = { name: "WALLET_CONTEXT", contexts: Set(C::Wallet, C::Finance, C::Crypto, C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```

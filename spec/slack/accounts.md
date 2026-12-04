@@ -217,3 +217,13 @@ pure val slackList: Action = { name: "SLACK_LIST_CONVERSATIONS", contexts: Set(C
 pure val slackRead: Action = { name: "SLACK_READ_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 pure val slackSearch: Action = { name: "SLACK_SEARCH_MESSAGES", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
+
+### The owner's connected workspaces are offered to the owner alone, and only where the owner alone hears them
+
+Which Slack workspaces the owner has connected, with their unread and mention
+counts, are offered to the owner, in the general context and the `slack`
+context, and reach a turn only where the owner alone will hear the reply.
+
+```quint
+pure val slackAccessProvider: Provider = { name: "SLACK_ACCESS", contexts: Set(C::General), ownContexts: Set("slack"), role: Z::Owner, ownerOnly: true }
+```

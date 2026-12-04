@@ -229,5 +229,5 @@ owner, and reaches a turn only where the owner alone will hear the reply.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val inboxAccessProvider: Provider = { name: "INBOX_ACCESS", contexts: Set(C::General), role: Z::Owner, ownerOnly: true }
+pure val inboxAccessProvider: Provider = { name: "INBOX_ACCESS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```

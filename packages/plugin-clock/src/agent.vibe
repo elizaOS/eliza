@@ -1,6 +1,7 @@
-// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
-import type { Action, ActionResult, ContextDefinition, Provider, ProviderResult } from "@elizaos/core"
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"; spec/clock/index.md, "The owner's Clock is offered to the owner in the Clock context"
+import { defineProvider, type Action, type ActionResult, type ContextDefinition, type Provider, type ProviderResult } from "@elizaos/core"
 import { ClockLabel, cityById, findCity, isTimeZone, type AlarmIntent, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
+import { clockContextProvider } from "../gen/clock.effect.vibe"
 import { defaultSnooze, dueAtOf, type Alarm } from "../gen/clock__alarms.effect.vibe"
 import { remainingAt, type Timer } from "../gen/clock__timers.effect.vibe"
 import type { ClockKeeper } from "./keeper.vibe"
@@ -8,7 +9,7 @@ import type { ClockKeeper } from "./keeper.vibe"
 export const clockAlarmActionName = "CLOCK_ALARM"
 export const clockTimerActionName = "CLOCK_TIMER"
 export const clockWorldActionName = "CLOCK_WORLD"
-export const clockContextProviderName = "CLOCK_CONTEXT"
+export const clockContextProviderName = clockContextProvider.instance.name
 
 const ownerOnly = { minRole: "OWNER" } as const
 
@@ -289,11 +290,9 @@ export function clockActions(keeper: ClockKeeper): Action[] {
 }
 
 export function clockProvider(keeper: ClockKeeper): Provider {
-  return {
-    name: clockContextProviderName,
+  return defineProvider(clockContextProvider, {
     description: "The device's local time, ringing or upcoming alarms, running timers, and pinned world clock cities.",
     dynamic: true,
-    roleGate: ownerOnly,
     get: async (): Promise<ProviderResult> => runPromise(effect {
       const snapshot = try keeper.snapshot()
       const { now, zone } = snapshot
@@ -319,5 +318,5 @@ export function clockProvider(keeper: ClockKeeper): Provider {
         data: { ringingAlarmIds: ringingAlarms.map((alarm) => alarm.id), ringingTimerIds: ringingTimers.map((timer) => timer.id), nextAlarmId: upcoming?.id ?? null },
       } satisfies ProviderResult
     }),
-  }
+  })
 }

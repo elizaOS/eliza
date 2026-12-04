@@ -161,7 +161,7 @@ owner alone.
 
 ```quint
 import agent.* from "../kinds/agent"
-pure val computerCapabilitiesProvider: Provider = { name: "computerCapabilities", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::Terminal), role: Z::Owner, ownerOnly: false }
-pure val computerStateProvider: Provider = { name: "computerState", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::Terminal), role: Z::Owner, ownerOnly: false }
-pure val sceneProvider: Provider = { name: "scene", contexts: Set(C::Admin, C::Automation, C::ScreenTime), role: Z::Owner, ownerOnly: false }
+pure val computerCapabilitiesProvider: Provider = { name: "computerCapabilities", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::Terminal), ownContexts: Set(), role: Z::Owner, ownerOnly: false }
+pure val computerStateProvider: Provider = { name: "computerState", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::Terminal), ownContexts: Set(), role: Z::Owner, ownerOnly: false }
+pure val sceneProvider: Provider = { name: "scene", contexts: Set(C::Admin, C::Automation, C::ScreenTime), ownContexts: Set(), role: Z::Owner, ownerOnly: false }
 ```

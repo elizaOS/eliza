@@ -115,18 +115,26 @@ pure def derivedActsAs(a: Action): Set[str] = gatedThrough(a).map(r => a.via.get
 ### A provider is offered in contexts to callers of a least role, and what it composes may be for the owner alone
 
 A provider adds what it knows to the state the agent composes for a turn.
-`role` is the least role its gate names; a provider any caller may read is
-offered to guests. `ownerOnly` says that what it composes reaches a turn only
-where the owner alone will hear the reply.
+`contexts` are the first-party contexts it is offered in, and `ownContexts`
+the ids of contexts its plugin defines beside them, as for an action. `role`
+is the least role its gate names; a provider any caller may read is offered
+to guests. `ownerOnly` says that what it composes reaches a turn only where
+the owner alone will hear the reply.
 
 ```quint
-type Provider = { name: str, contexts: Set[C::Context], role: Z::Role, ownerOnly: bool }
+type Provider = { name: str, contexts: Set[C::Context], ownContexts: Set[str], role: Z::Role, ownerOnly: bool }
 ```
 
 ### A provider is offered in at least one context
 
 ```quint
-pure def wfProviderHasContext(p: Provider): Set[str] = if (p.contexts.size() > 0) Set() else Set(p.name)
+pure def wfProviderHasContext(p: Provider): Set[str] = if (p.contexts.size() + p.ownContexts.size() > 0) Set() else Set(p.name)
+```
+
+### Each context of a provider's plugin is named
+
+```quint
+pure def wfProviderOwnContextsNamed(p: Provider): Set[str] = p.ownContexts.filter(c => c == "")
 ```
 
 ### A provider's least role is one a gate can name
@@ -159,7 +167,7 @@ it, the resource it acts on, the step of the machine it drives or why the
 spec does not model it, and how far it is committed once it is filed.
 
 ```quint
-type Evaluator = { name: str, machine: MachineRef, effects: List[Effect] }
+type Evaluator = { name: str, machine: MachineRef, effects: List[ActionEffect] }
 ```
 
 ### Each effect of an evaluator drives a step of its machine, or says why the spec does not model it
