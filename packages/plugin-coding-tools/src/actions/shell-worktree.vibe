@@ -514,7 +514,7 @@ export const shellAction: Action = {
       const failureMessage = proc.outcome === "output_overflow"
         ? "command output exceeded the 16 MiB capture buffer"
         : `shell could not start (${proc.errorCode ?? "unknown"})`
-      return failureToActionResult({ reason: "io_error", message: failureMessage }, fullData, promptData)
+      return failureToActionResult({ reason: "io_error", message: `${failureMessage}\n${combinedOutput}` }, fullData, promptData)
     }
     if (proc.timedOut) {
       return {
