@@ -292,6 +292,31 @@ export function formatNumberedLines(text: string, startLineOneBased: number): st
   return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
 }
 
+function pureLineInsertion(oldText: string, newText: string): { readonly prefixLines: number; readonly insertedLines: string[] } | undefined {
+  const oldLines = oldText.split("\n")
+  const newLines = newText.split("\n")
+  let prefixLines = 0
+  while (prefixLines < oldLines.length && prefixLines < newLines.length && oldLines[prefixLines] === newLines[prefixLines]) {
+    prefixLines += 1
+  }
+  let suffixLines = 0
+  while (
+    suffixLines < oldLines.length - prefixLines &&
+    suffixLines < newLines.length - prefixLines &&
+    oldLines[oldLines.length - 1 - suffixLines] === newLines[newLines.length - 1 - suffixLines]
+  ) {
+    suffixLines += 1
+  }
+  if (prefixLines + suffixLines !== oldLines.length) return undefined
+  const insertedLines = newLines.slice(prefixLines, newLines.length - suffixLines)
+  return insertedLines.length === 0 ? undefined : { prefixLines, insertedLines }
+}
+
+export function editDisplayLine(firstLine: number, oldText: string, newText: string): number {
+  const insertion = pureLineInsertion(oldText, newText)
+  return insertion ? firstLine + insertion.prefixLines : firstLine
+}
+
 export function formatCompactEditDiff(
   filePath: string,
   firstLine: number,
@@ -299,6 +324,11 @@ export function formatCompactEditDiff(
   newText: string,
   maxLines = 24,
 ): string {
+  const insertion = pureLineInsertion(oldText, newText)
+  if (insertion) {
+    const added = insertion.insertedLines.slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
+    return [`@@ ${basename(filePath)}:${firstLine + insertion.prefixLines} @@`, ...added].join("\n")
+  }
   const removed = oldText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
   const added = newText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
   return [`@@ ${basename(filePath)}:${firstLine} @@`, ...removed, ...added].join("\n")

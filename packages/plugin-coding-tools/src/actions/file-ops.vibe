@@ -16,6 +16,7 @@ import {
   DEFAULT_OUTPUT_MAX_LINES,
   HARD_OUTPUT_MAX_BYTES,
   basename,
+  editDisplayLine,
   failureToActionResult,
   formatCompactEditDiff,
   formatNumberedLines,
@@ -827,7 +828,7 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
     }
     const idx = working.indexOf(hunk.old_string)
     const hunkLine = lineNumberOf(working, idx)
-    if (i === 0) firstLine = hunkLine
+    if (i === 0) firstLine = editDisplayLine(hunkLine, hunk.old_string, hunk.new_string)
     working = hunk.replace_all
       ? working.split(hunk.old_string).join(hunk.new_string)
       : `${working.slice(0, idx)}${hunk.new_string}${working.slice(idx + hunk.old_string.length)}`
