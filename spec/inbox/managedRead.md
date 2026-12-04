@@ -241,3 +241,13 @@ import actionInput as AI from "../core/actionInput"
 type InboxReadInput = ReadMail({ limit: int, query: AI::MaybeText, account: AI::MaybeText, startAt: AI::MaybeText, endAt: AI::MaybeText })
 pure val inboxRead: Action = { name: "INBOX_READ", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
+
+### Whether Gmail is connected for reading is offered to the owner alone, and only where the owner alone hears it
+
+Whether the owner's Gmail is connected for reading, and that sends and
+changes happen only in Inbox, is offered in the general context, to the
+owner, and reaches a turn only where the owner alone will hear the reply.
+
+```quint
+pure val inboxAccessProvider: Provider = { name: "INBOX_ACCESS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+```

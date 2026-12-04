@@ -283,3 +283,13 @@ pure def lawCurrentListsAreNeverReplaced(earlier: Earlier): bool =
 pure def lawAnUnreadableEarlierDocumentNeverStartsEmpty(saved: bool): bool =
   adoption(saved, EarlierUnreadable) != StartEmpty
 ```
+
+### The owner's reminders are offered to the owner in the general and Reminders contexts
+
+What is overdue or due today, what is flagged, the lists and the reminder
+selected on the owner's screen are offered to the owner, in the general
+context and the `reminders` context the Reminders plugin registers.
+
+```quint
+pure val remindersSummaryProvider: Provider = { name: "REMINDERS_SUMMARY", contexts: Set(C::General), ownContexts: Set("reminders"), role: Z::Owner, ownerOnly: false }
+```

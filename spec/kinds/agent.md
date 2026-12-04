@@ -1,10 +1,11 @@
 # Agent
 
-What an action of the agent must get right about the machine it drives, as a
-kind the specs of the agent's plugins declare their actions with. An instance
-is checked against the rules below before anything of its spec is generated,
-and `defineAction` of `packages/core/src/kinds/action.vibe` turns it into the
-action the runtime offers (SPEC.md, "Kinds and instances").
+What an action, a provider or an evaluator of the agent must get right, as
+kinds the specs of the agent's plugins declare them with. An instance is
+checked against the rules below before anything of its spec is generated, and
+`defineAction`, `defineProvider` and `defineEvaluator` of
+`packages/core/src/kinds/` turn it into what the runtime offers (SPEC.md,
+"Kinds and instances").
 
 ## An action
 
@@ -110,4 +111,87 @@ pure def wfAllActionNamesUnique(xs: List[Action]): Set[str] =
 
 ```quint
 pure def derivedActsAs(a: Action): Set[str] = gatedThrough(a).map(r => a.via.get(r))
+```
+
+## A provider
+
+### A provider is offered in contexts to callers of a least role, and what it composes may be for the owner alone
+
+A provider adds what it knows to the state the agent composes for a turn.
+`contexts` are the first-party contexts it is offered in, and `ownContexts`
+the ids of contexts its plugin defines beside them, as for an action. `role`
+is the least role its gate names; a provider any caller may read is offered
+to guests. `ownerOnly` says that what it composes reaches a turn only where
+the owner alone will hear the reply.
+
+```quint
+type Provider = { name: str, contexts: Set[C::Context], ownContexts: Set[str], role: Z::Role, ownerOnly: bool }
+```
+
+### A provider is offered in at least one context
+
+```quint
+pure def wfProviderHasContext(p: Provider): Set[str] = if (p.contexts.size() + p.ownContexts.size() > 0) Set() else Set(p.name)
+```
+
+### Each context of a provider's plugin is named
+
+```quint
+pure def wfProviderOwnContextsNamed(p: Provider): Set[str] = p.ownContexts.filter(c => c == "")
+```
+
+### A provider's least role is one a gate can name
+
+```quint
+pure def wfProviderRoleGated(p: Provider): Set[Z::Role] = if (Z::gateRoles.contains(p.role)) Set() else Set(p.role)
+```
+
+### What only the owner may hear is offered to the owner alone
+
+```quint
+pure def wfProviderOwnerOnlyForOwner(p: Provider): Set[Z::Role] = if (p.ownerOnly and p.role != Z::Owner) Set(p.role) else Set()
+```
+
+### No two providers of the agent share a name
+
+```quint
+pure def wfAllProviderNamesUnique(xs: List[Provider]): Set[str] =
+  xs.indices().filter(i => xs.indices().exists(j => i != j and xs[i].name == xs[j].name)).map(i => xs[i].name)
+```
+
+## An evaluator
+
+### An evaluator reads a finished turn into its input, and does what its effects name
+
+After a turn, the model reads the turn into the evaluator's `<Name>Input`,
+which is what the evaluator asks the model for and refuses where the answer
+is anything else. Each effect names the variant of that input that performs
+it, the resource it acts on, the step of the machine it drives or why the
+spec does not model it, and how far it is committed once it is filed.
+
+```quint
+type Evaluator = { name: str, machine: MachineRef, effects: List[ActionEffect] }
+```
+
+### Each effect of an evaluator drives a step of its machine, or says why the spec does not model it
+
+```quint
+pure def wfEvaluatorEffectsBound(e: Evaluator): Set[str] = e.effects.foldl(Set(), (acc, f) => match f.binding {
+  | Step(t) => if (e.machine.steps.contains(t)) acc else acc.union(Set(t))
+  | Unmodeled(why) => if (why == "") acc.union(Set(f.name)) else acc
+})
+```
+
+### No two effects of an evaluator share a name
+
+```quint
+pure def wfEvaluatorEffectNamesUnique(e: Evaluator): Set[str] =
+  e.effects.indices().filter(i => e.effects.indices().exists(j => i != j and e.effects[i].name == e.effects[j].name)).map(i => e.effects[i].name)
+```
+
+### No two evaluators of the agent share a name
+
+```quint
+pure def wfAllEvaluatorNamesUnique(xs: List[Evaluator]): Set[str] =
+  xs.indices().filter(i => xs.indices().exists(j => i != j and xs[i].name == xs[j].name)).map(i => xs[i].name)
 ```

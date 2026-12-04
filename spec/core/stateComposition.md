@@ -78,3 +78,20 @@ pure def stepDispatchNeverTruncates(before: Composition, via: str, after: Compos
 pure def sometimesDispatched(s: Composition): bool = s.outcome == Dispatched and s.segments.length() > 1
 pure def sometimesRefusedOverBudget(s: Composition): bool = s.outcome == RefusedOverBudget
 ```
+
+### Core's own providers are offered in their contexts, the session to users and recent failures to any caller
+
+Recent runtime failures reported outside the action path, deduplicated by
+code, are offered in the system context and name no role, so they are
+offered to guests. The current session, the skills active in it and its send
+policy are offered to users, in the general context, beside the messaging
+context for the session and its send policy and the agent's internal context
+for its skills. None composes what only the owner may hear.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val recentErrorsProvider: Provider = { name: "RECENT_ERRORS", contexts: Set(C::System), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val sessionProvider: Provider = { name: "session", contexts: Set(C::General, C::Messaging), ownContexts: Set(), role: Z::User, ownerOnly: false }
+pure val sessionSkillsProvider: Provider = { name: "sessionSkills", contexts: Set(C::General, C::AgentInternal), ownContexts: Set(), role: Z::User, ownerOnly: false }
+pure val sendPolicyProvider: Provider = { name: "sendPolicy", contexts: Set(C::General, C::Messaging), ownContexts: Set(), role: Z::User, ownerOnly: false }
+```

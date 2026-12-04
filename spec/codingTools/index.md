@@ -119,3 +119,15 @@ pure def lawSpillRequiredWhenTruncated(totalLines: int, totalBytes: int, maxLine
   )
 }
 ```
+
+### The coding tool catalog and the conversation's shell history are offered in the code, terminal and automation contexts
+
+The catalog of native coding tools and the recent redacted shell commands of
+the conversation are offered in the code, terminal and automation contexts.
+Neither names a role, so each is offered to guests.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val availableToolsProvider: Provider = { name: "AVAILABLE_CODING_TOOLS", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+pure val shellHistoryProvider: Provider = { name: "SHELL_HISTORY", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Guest, ownerOnly: false }
+```

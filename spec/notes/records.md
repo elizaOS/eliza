@@ -471,3 +471,14 @@ pure def lawBrokenPriorNeverStartsEmpty(holds: CollectionHolds): bool =
 pure def lawImportedRevisionAdvances(priorRevision: int): bool = importedRevision(priorRevision) > priorRevision
 pure def lawUnknownImportIsNotSettled(receiptReadBack: bool): bool = importSettled(false, receiptReadBack) == receiptReadBack
 ```
+
+### The owner's notes are offered to the owner in the general, memory and Notes contexts
+
+The current records of the Notes collection are offered to the owner, in the
+general and memory contexts and the `notes` context the Notes plugin
+registers.
+
+```quint
+import agent.* from "../kinds/agent"
+pure val savedNotesProvider: Provider = { name: "SAVED_NOTES", contexts: Set(C::General, C::Memory), ownContexts: Set("notes"), role: Z::Owner, ownerOnly: false }
+```

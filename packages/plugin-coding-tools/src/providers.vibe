@@ -1,7 +1,8 @@
-// spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
-import type { IAgentRuntime, Memory, Provider, ProviderResult, State } from "@elizaos/core"
+// spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/index.md, "The coding tool catalog and the conversation's shell history are offered in the code, terminal and automation contexts"
+import { defineProvider, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
+import { availableToolsProvider as toolsInstance, shellHistoryProvider as historyInstance } from "../gen/codingTools.effect.vibe"
 import type { ShellService } from "./services/services.vibe"
-import { CODING_TOOLS_CONTEXTS, SHELL_SERVICE } from "./types.vibe"
+import { SHELL_SERVICE } from "./types.vibe"
 
 const TOOL_NAMES = [
   "CODING_WEB_SEARCH",
@@ -21,30 +22,24 @@ const STATIC_TOOL_GUIDE = [
   ...TOOL_NAMES.map((name) => `- ${name}`),
 ].join("\n")
 
-export const availableToolsProvider: Provider = {
-  name: "AVAILABLE_CODING_TOOLS",
+export const availableToolsProvider = defineProvider(toolsInstance, {
   description: "Static catalog of native workspace coding tools.",
   descriptionCompressed: "Native coding tool catalog.",
   position: -10,
-  contexts: [...CODING_TOOLS_CONTEXTS],
-  contextGate: { anyOf: [...CODING_TOOLS_CONTEXTS] },
   cacheStable: true,
   cacheScope: "agent",
   get: async (): Promise<ProviderResult> => ({
     text: STATIC_TOOL_GUIDE,
     data: { codingTools: [...TOOL_NAMES] },
   }),
-}
+})
 
-export const shellHistoryProvider: Provider = {
-  name: "SHELL_HISTORY",
+export const shellHistoryProvider = defineProvider(historyInstance, {
   description: "Recent redacted shell commands for the active conversation.",
   descriptionCompressed: "Recent conversation shell history.",
   dynamic: true,
   cacheStable: false,
   cacheScope: "turn",
-  contexts: [...CODING_TOOLS_CONTEXTS],
-  contextGate: { anyOf: [...CODING_TOOLS_CONTEXTS] },
   get: async (runtime: IAgentRuntime, message: Memory, _state: State): Promise<ProviderResult> => {
     const conversationId = message.roomId !== undefined && message.roomId !== null ? String(message.roomId) : undefined
     if (!conversationId) return { text: "", discoveryText: "Shell history: 0 commands", referenceBodyDeferred: true }
@@ -67,4 +62,4 @@ export const shellHistoryProvider: Provider = {
       data: { count: recent.length, commands: recent.map((e) => ({ command: e.command, exitCode: e.exitCode, cwd: e.cwd })) },
     }
   },
-}
+})

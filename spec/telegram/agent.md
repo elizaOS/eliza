@@ -281,3 +281,13 @@ pure val telegramSendMessage: Action = { name: "TELEGRAM_SEND_MESSAGE", contexts
   via: Z::gateRoles.mapBy(r => if (r == Z::Owner) senderName(Agent) else senderName(Outsider)), machine: reflected, effects: [
     { name: "telegram.propose", on: "ProposeTelegramSend", resource: "telegram.proposal", binding: Step("propose"), commit: Durable } ] }
 ```
+
+### Whether the owner's Telegram is signed in is offered to the owner alone, and only where the owner alone hears it
+
+Whether the owner's Telegram account is signed in, with its unread and
+mention counts, is offered to the owner in the `telegram` context, and
+reaches a turn only where the owner alone will hear the reply.
+
+```quint
+pure val telegramAccountProvider: Provider = { name: "TELEGRAM_ACCOUNT", contexts: Set(), ownContexts: Set("telegram"), role: Z::Owner, ownerOnly: true }
+```

@@ -1,6 +1,6 @@
-// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"; spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner"; spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs"
-import { defineAction, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type Handled, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
-import { photoGraphAsk, photoGraphDeadlines, photoGraphSavedPlaces, photoGraphSearch } from "../gen/nativePhotoGraph.effect.vibe"
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"; spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner"; spec/nativePhotoGraph/index.md, "Saved places and upcoming deadlines are offered to the owner alone, and only where the owner alone hears them"; spec/agent/conversation/turns.md, "Only a turn the conversation's turn runner builds for the owner carries owner-only audience evidence, renewed only while that turn runs"
+import { defineAction, defineProvider, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type Handled, type Plugin, type Provider, type ProviderResult, type Refused } from "@elizaos/core"
+import { photoGraphAsk, photoGraphDeadlines, photoGraphMemoryProvider, photoGraphSavedPlaces, photoGraphSearch } from "../gen/nativePhotoGraph.effect.vibe"
 import {
   PhotoGraph,
   PhotoGraphRefused,
@@ -28,14 +28,10 @@ function formatRecordLine(record: PhotoGraphRecord): string {
 }
 
 export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): Provider {
-  return {
-    name: "PHOTO_GRAPH_MEMORY_CONTEXT",
+  return defineProvider(photoGraphMemoryProvider, {
     description: "Geo-tagged saved places and upcoming return or travel deadlines extracted on-device from screenshots.",
     descriptionCompressed: "saved screenshot places and upcoming deadlines",
     position: -4,
-    contexts: ["photos", "general", "memory"],
-    roleGate: { minRole: "OWNER" },
-    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
     get: () => runPromise(Effect.orElseSucceed(effect {
       const saved = try listSavedPlaces(port)
       const deadlines = try listUpcomingDeadlines(45, port)
@@ -63,7 +59,7 @@ export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): P
       values: { photoGraphAvailable: false, savedPlacesCount: 0, upcomingDeadlinesCount: 0 },
       data: { savedPlaces: [], upcomingDeadlines: [] },
     }) satisfies ProviderResult)),
-  }
+  })
 }
 
 type Answered = Handled<readonly []> | Refused

@@ -143,3 +143,13 @@ pure val safariMemorySearch: Action = { name: "SAFARI_MEMORY_SEARCH", contexts: 
 pure val safariAnalyzeTab: Action = { name: "SAFARI_ANALYZE_ACTIVE_TAB", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 pure val safariPropose: Action = { name: "SAFARI_PROPOSE_ACTION", contexts: Set(C::Browser, C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
+
+### The active tab and recent Safari memories are offered to the owner alone, and only where the owner alone hears them
+
+The active Safari tab and the most recent captured pages are offered in the
+browser, general and memory contexts, to the owner, and reach a turn only
+where the owner alone will hear the reply.
+
+```quint
+pure val safariMemoryProvider: Provider = { name: "SAFARI_MEMORY_CONTEXT", contexts: Set(C::Browser, C::General, C::Memory), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
+```
