@@ -72,7 +72,9 @@ the recap. Only records at or after the first cutoff and before the
 last appear, even when Gmail searches in whole seconds.
 
 The recap carries message headers and snippets from one managed search page
-for each grant the request selected. Gmail identifies sent mail by its Sent
+for each grant the request selected, with a subject of at most 250
+characters, a snippet of at most 500, and at most 3000 characters of
+evidence in all. Gmail identifies sent mail by its Sent
 label. The recap says it is partial when any grant has a next page, a result cannot
 be placed in the window, or the requested count or response size omits
 a record or shortens its subject or snippet.
