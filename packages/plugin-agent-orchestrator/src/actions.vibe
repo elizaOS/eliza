@@ -663,23 +663,30 @@ async function handleStopOrCancel(
     else failed.push(s.id)
   }
   const cancelledQueueIds: string[] = []
+  const failedQueueIds: string[] = []
   for (const entry of queuedTargets) {
     const dequeued = await runPromise(effect { return acp.cancelQueued(entry.id) catch () => false })
     if (dequeued) cancelledQueueIds.push(entry.id)
-    else failed.push(entry.id)
+    else failedQueueIds.push(entry.id)
   }
-  if (stoppedIds.length === 0 && cancelledQueueIds.length === 0) return failResult(op, "STOP_FAILED", `No session could be stopped: ${failed.join(", ")}`)
+  if (stoppedIds.length === 0 && cancelledQueueIds.length === 0) {
+    const failureText = [
+      ...(failed.length > 0 ? [`No session could be stopped: ${failed.join(", ")}`] : []),
+      ...(failedQueueIds.length > 0 ? [`No queued spawn could be cancelled: ${failedQueueIds.join(", ")}`] : []),
+    ].join("; ")
+    return failResult(op, "STOP_FAILED", failureText)
+  }
   const textParts = [
     ...(stoppedIds.length > 0 ? [`Stopped ${stoppedIds.length} session(s): ${stoppedIds.join(", ")}`] : []),
     ...(cancelledQueueIds.length > 0 ? [`Cancelled ${cancelledQueueIds.length} queued spawn(s): ${cancelledQueueIds.join(", ")}`] : []),
   ]
   return {
     success: true,
-    text: `${textParts.join("; ")}${failed.length > 0 ? `; already ended: ${failed.join(", ")}` : ""}`,
+    text: `${textParts.join("; ")}${failed.length > 0 ? `; already ended: ${failed.join(", ")}` : ""}${failedQueueIds.length > 0 ? `; no longer queued: ${failedQueueIds.join(", ")}` : ""}`,
     effectReceipts: [...stoppedIds, ...cancelledQueueIds].map((id) => buildReceipt(op, id, "applied")),
-    promptData: { op, stoppedSessionIds: stoppedIds, cancelledQueueIds, notStoppedSessionIds: failed },
+    promptData: { op, stoppedSessionIds: stoppedIds, cancelledQueueIds, notStoppedSessionIds: failed, notCancelledQueueIds: failedQueueIds },
     promptDataMode: "replace-data",
-    data: { stoppedSessionIds: stoppedIds, cancelledQueueIds, notStoppedSessionIds: failed },
+    data: { stoppedSessionIds: stoppedIds, cancelledQueueIds, notStoppedSessionIds: failed, notCancelledQueueIds: failedQueueIds },
   }
 }
 
