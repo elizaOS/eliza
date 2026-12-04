@@ -169,6 +169,12 @@ effect function alarmAction(keeper: ClockKeeper, params: Params) {
   }
   if (op === "undo") {
     const hidden = snapshot.alarms.hidden
+    if (snapshot.alarms.hasHidden) {
+      const id = numberOf(params, "id")
+      if (id !== undefined && id !== hidden.id) return refused("That is not the deleted alarm Clock can restore: name it by its id from the Clock context, or undo without naming one.")
+      const label = textOf(params, "label")?.toLowerCase()
+      if (label !== undefined && label !== hidden.label.toLowerCase()) return refused("That is not the deleted alarm Clock can restore: name it by its id from the Clock context, or undo without naming one.")
+    }
     const after = keeper.alarm({ type: "undoDelete" }) catch () => undefined
     if (after === undefined) return refused("Clock has no deleted alarm to restore.")
     return said(`Restored the ${hourMinute(hidden.hour, hidden.minute)} alarm.`, { op, alarm: after.alarms.items.find((entry) => entry.id === hidden.id) ?? null })
