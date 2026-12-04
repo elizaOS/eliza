@@ -242,7 +242,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
   const instance = bound.instance
   const variants = variantsOf(bound.input)
   const contexts = instance.contexts.map((context) => snake(context) as AgentContext)
-  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly { readonly effect: string; readonly step: string | null }[]> | Refused>>>
+  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly { readonly spec: string; readonly effect: string; readonly step: string | null }[]> | Refused>>>
   const signed = sign as ((sender: string) => By) | undefined
   return {
     ...rest,
@@ -269,8 +269,8 @@ export function defineAction<B extends ActionBound, By = undefined>(
       }
       const { filed, ...result } = done
       const due = instance.effects.filter((effect) => effect.on === variant.tag)
-      const declared = filed.length === due.length && filed.every((receipt, at) => receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
-      if (!declared) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
+      const declared = filed.length === due.length && filed.every((receipt, at) => receipt.spec === instance.machine.spec && receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
+      if (!declared) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step of ${instance.machine.spec}`)
       const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
       return {
         ...result,

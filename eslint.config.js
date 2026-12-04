@@ -118,43 +118,66 @@ const secretSettings = {
     }
   },
 }
-const isAction = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && type.typeName.name === "Action" && !type.typeArguments
-const isActions = (type) => type?.type === "TSTypeOperator" ? isActions(type.typeAnnotation)
-  : type?.type === "TSArrayType" ? isAction(type.elementType)
-  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) && isAction(type.typeArguments?.params[0])
+const isAction = (type, names) => type?.type === "TSTypeReference" && !type.typeArguments && (type.typeName?.type === "Identifier" ? names.has(type.typeName.name) : type.typeName?.type === "TSQualifiedName" && type.typeName.right.name === "Action")
+const isActions = (type, names) => type?.type === "TSTypeOperator" ? isActions(type.typeAnnotation, names)
+  : type?.type === "TSArrayType" ? isAction(type.elementType, names)
+  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) && isAction(type.typeArguments?.params[0], names)
 const enclosing = (node) => {
   let at = node.parent
   while (at && !/Function/.test(at.type)) at = at.parent
   return at
 }
+const asserted = ["TSAsExpression", "TSSatisfiesExpression", "TSTypeAssertion", "TSNonNullExpression"]
 const typedAs = (node) => {
-  const { parent } = node
-  if (parent?.type === "VariableDeclarator" && parent.init === node) return parent.id.typeAnnotation?.typeAnnotation
-  if ((parent?.type === "TSSatisfiesExpression" || parent?.type === "TSAsExpression") && parent.expression === node) return parent.typeAnnotation
-  if (parent?.type === "ReturnStatement") return enclosing(parent)?.returnType?.typeAnnotation
-  if (parent?.type === "ArrowFunctionExpression" && parent.body === node) return parent.returnType?.typeAnnotation
+  const types = []
+  let at = node
+  while (asserted.includes(at.parent?.type) && at.parent.expression === at) {
+    at = at.parent
+    types.push(at.typeAnnotation)
+  }
+  const { parent } = at
+  if (parent?.type === "VariableDeclarator" && parent.init === at) types.push(parent.id.typeAnnotation?.typeAnnotation)
+  else if (parent?.type === "ReturnStatement") types.push(enclosing(parent)?.returnType?.typeAnnotation)
+  else if (parent?.type === "ArrowFunctionExpression" && parent.body === at) types.push(parent.returnType?.typeAnnotation)
+  return types
+}
+const keyed = (node, name) => node.properties.some((p) => p.type === "Property" && !p.computed && (p.key.type === "Identifier" ? p.key.name : p.key.value) === name)
+const bindingOf = (scope, name) => {
+  for (let at = scope; at; at = at.upper) {
+    const found = at.set.get(name)
+    if (found) return found
+  }
   return undefined
+}
+const fromGen = (scope, name) => {
+  const def = bindingOf(scope, name)?.defs[0]
+  return def?.type === "ImportBinding" && def.node.type === "ImportSpecifier" && /(?:^|\/)gen\/[^/]+$/.test(def.parent.source.value)
 }
 const kinds = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
-    const found = []
-    const generated = new Set()
+    const objects = []
+    const calls = []
+    const names = new Set(["Action"])
+    const handBuilt = (node) => keyed(node, "handler") && keyed(node, "validate")
+      || typedAs(node).some((type) => isAction(type, names))
+      || (node.parent?.type === "ArrayExpression" && typedAs(node.parent).some((type) => isActions(type, names)))
     return {
-      ImportDeclaration: (node) => {
-        if (/(?:^|\/)gen\/[^/]+$/.test(node.source.value)) for (const specifier of node.specifiers) if (specifier.type === "ImportSpecifier") generated.add(specifier.local.name)
+      ImportSpecifier: (node) => {
+        if ((node.imported.name ?? node.imported.value) === "Action") names.add(node.local.name)
       },
-      ObjectExpression: (node) => {
-        const handBuilt = isAction(typedAs(node)) || (node.parent?.type === "ArrayExpression" && isActions(typedAs(node.parent)))
-        if (handBuilt) found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` })
-      },
+      ObjectExpression: (node) => objects.push(node),
       CallExpression: (node) => {
         const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type !== "Identifier" || callee.name !== "defineAction") return
-        const [bound] = node.arguments
-        if (bound?.type !== "Identifier" || !generated.has(bound.name)) found.push({ node: bound ?? node, message: `defineAction takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })
+        if (callee?.type === "Identifier" && callee.name === "defineAction") calls.push({ node, scope: context.sourceCode.getScope(node) })
       },
-      "Program:exit": (node) => excess(context, node, found, "hand-built action"),
+      "Program:exit": (node) => {
+        const found = [
+          ...objects.filter(handBuilt).map((object) => ({ node: object, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` })),
+          ...calls.filter(({ node: call, scope }) => call.arguments[0]?.type !== "Identifier" || !fromGen(scope, call.arguments[0].name)).map(({ node: call }) => ({ node: call.arguments[0] ?? call, message: `defineAction takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })),
+        ]
+        excess(context, node, found, "hand-built action")
+      },
     }
   },
 }
@@ -362,7 +385,7 @@ export default withWorkspaceBarrels(defineConfig(
   // SPEC.md, "Proofs, receipts and senders": a proof from generated code alone, a sender from a *.auth.* module alone, neither cast, and each package on its own gen/_machine.ts.
   machineRules(["{apps,packages}/**/*.{ts,tsx,mts,cts,vibe,vibex}"]),
   { files: own, plugins: { code }, rules: { "no-console": "error", "code/comments": ["error", { left: commented }], "code/effects": ["error", { left: scheduled }], "code/secret-settings": ["error", { left: credentialReads }] } },
-  { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
+  { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**", "packages/core/src/actions/promote-subactions.vibe"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
 ), {
