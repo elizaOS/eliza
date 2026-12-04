@@ -479,7 +479,9 @@ and proposes nothing, and a phone whose screen has changed since reports
 that it never dispatched. The agent proposes one only for a control the
 description of the owner's own message lists, so nothing unseen is pressed,
 and prefers an operation of the control's own app (a call, a text, a
-calendar event) when one is offered.
+calendar event) when one is offered. Asked to tap or press a control the
+description lists, the agent proposes pressing it rather than saying it
+cannot; whether the press waits for review is decided below.
 
 The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
@@ -487,7 +489,19 @@ refused. A control marked consequential (it sends, calls, pays, signs out
 or deletes) runs only after the owner approves a review card that names it;
 every other press or fill of a control on screen runs at once only for a
 whole affirmative instruction that names the same control, using its
-screen label or a known phrase for that view. A direct fill also names the
+screen label, a known phrase for that view ("zoom to 2x" for Camera's
+"Zoom 2x"), or, on a screen described in full, words that start its label
+and no other listed control's up to a word boundary ("tap Choose date" for
+"Choose date: December"). The name may follow a leading the, my or this
+("show my voicemail"), and is heard both with and without it, so a label
+that begins with that word is named whole ("tap This event only"). Words
+that are a listed label name that control, and only when they are no other
+control's label; words that are none name a control as above. On a screen
+described in full the name may also end in a word for the control's own
+role, such as tab, button or switch, or give a whole label without its
+closing s, as long as it names no other listed control ("tap the timer tab"
+for the tab "Timers", "tap the new note button" for "New note").
+A direct fill also names the
 same field and gives the exact value to write. In an Inbox draft showing
 both editable Subject and Message fields, "edit the email title to be"
 and "draft email text" name Subject and Message respectively, with their

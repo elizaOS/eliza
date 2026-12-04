@@ -11,7 +11,7 @@ import {
   calendarDayAnswer, calendarProposalAdmitted, changeReadAdmitted, editAsked, formStartAdmitted, namedGrounded, newEventStated, ownerWordsKept, preparedEdit, recordSource, targetGrounded,
   type CalendarView, type EditPrepared, type EditRead, type ProposalReach,
 } from "../../gen/calendar__reviewedReads.effect.vibe"
-import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
+import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, clocksInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
 import { calendarContext } from "./actions.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
@@ -242,10 +242,19 @@ function groundedFields<Fields extends DraftFields>(fields: Fields, turn: Device
 
 const isRefusal = (value: DraftFields | Refusal): value is Refusal => "kind" in value
 
-function clockHeld(time: string | undefined, text: string): boolean {
-  if (time === undefined) return true
+function clockOf(time: string): { hour: number, minute: number } {
   const [hour = 0, minute = 0] = time.split(":").map(Number)
-  return statedClockCheck(true, true, clockSpelledInWords({ hour, minute }, text), wordsGiveAClock(text)) === "ClockAsSent"
+  return { hour, minute }
+}
+
+function clockHeld(time: string | undefined, text: string): boolean {
+  return time === undefined || statedClockCheck(true, true, clockSpelledInWords(clockOf(time), text), wordsGiveAClock(text)) === "ClockAsSent"
+}
+
+function onlyClockSaid(time: string | undefined, text: string): boolean {
+  if (time === undefined || !clockHeld(time, text)) return false
+  const { hour, minute } = clockOf(time)
+  return clocksInWords(text).every((said) => said.hour === hour && said.minute === minute)
 }
 
 function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Grounding {
@@ -253,7 +262,9 @@ function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Gro
   const { event, change } = operation
   const titled = event.title === undefined || eventNamedInWords(event.title, text) || wordsInWords(event.title, text)
   const byClock: Op<"calendar_edit_local">["event"] = { ...(event.date === undefined ? {} : { date: event.date }), ...(event.time === undefined ? {} : { time: event.time }) }
-  const asked = titled || Object.keys(byClock).length === 0 ? event : byClock
+  const byTitle: Op<"calendar_edit_local">["event"] = { ...(event.title === undefined ? {} : { title: event.title }), ...(event.date === undefined ? {} : { date: event.date }) }
+  const clockUnsaidUnderTitle = event.title !== undefined && titled && !clockHeld(event.time, text) && onlyClockSaid(change.time, text)
+  const asked = clockUnsaidUnderTitle ? byTitle : titled || Object.keys(byClock).length === 0 ? event : byClock
   const named = asked.title === undefined || titled
   const pointed = asked.title !== undefined || asked.date !== undefined || asked.time !== undefined
   const changes = Object.keys(change).length > 0
