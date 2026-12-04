@@ -519,7 +519,7 @@ export const shellAction: Action = {
     if (proc.timedOut) {
       return {
         ...(verification ? { verification } : {}),
-        ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutRes.ms}ms` }, fullData, promptData),
+        ...failureToActionResult({ reason: "timeout", message: `command timed out after ${timeoutRes.ms}ms\n${combinedOutput}` }, fullData, promptData),
       }
     }
     if (proc.exitCode !== 0) {
