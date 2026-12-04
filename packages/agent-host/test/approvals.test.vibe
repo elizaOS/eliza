@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import type { AgentPlugin } from "../src/host/module.vibe"
 import {
-  calendarApprovalExecutorServiceType, OwnerApprovalsService, ownerApprovalsServiceType,
+  calendarApprovalExecutorServiceType, OwnerApprovalsService,
   type ApprovalRecord, type CalendarApprovalExecutor, type LedgerOutcome, type NewApproval,
 } from "../src/approvals/queue.vibe"
 import { ask, host, startInProcess, type InProcess } from "./support/kernel.vibe"
@@ -48,11 +48,11 @@ interface WireApproval {
 }
 
 effect function queue(agent: InProcess) {
-  try host("approvals start", () => agent.agent.runtime.getServiceLoadPromise(ownerApprovalsServiceType))
-  const found = agent.agent.runtime.getService(ownerApprovalsServiceType)
+  try host("approvals start", () => agent.agent.runtime.getServiceLoadPromise(OwnerApprovalsService.serviceType))
+  const found = agent.agent.runtime.getService(OwnerApprovalsService.serviceType)
   return try Effect.try(() => {
     assert.instanceOf(found, OwnerApprovalsService)
-    return found as OwnerApprovalsService
+    return found
   })
 }
 

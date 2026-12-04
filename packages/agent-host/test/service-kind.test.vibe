@@ -1,0 +1,132 @@
+// spec/kinds/service.md, "A service names its key"; spec/kinds/service.md, "A call that changes state drives a step of that machine"; spec/kinds/service.md, "A call is named, and either drives or reads"; spec/kinds/service.md, "Every key is declared by one service of the project"; spec/kinds/service.md, "Another package may make these calls and no others"; spec/agent/approvals.md, "Other packages file and follow requests through the owner_approvals service, and never decide them"
+import { assert, it } from "@effect/vitest"
+import { Service, type serviceOf, type ServiceClassFor, type ServiceInstance, type ServiceKey } from "@elizaos/core"
+import { ownerApprovalQueue, type OwnerApprovalQueue } from "../gen/agent__approvals.effect.vibe"
+import { OwnerApprovalsService, ownerApprovals } from "../src/approvals/queue.vibe"
+import { host, scratch } from "./support/kernel.vibe"
+
+abstract class Requests extends Service {
+  override capabilityDescription = "A fixture that takes approval requests"
+
+  override stop(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  request(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+
+abstract class Queue extends Requests {
+  observeFollowups(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+
+class WidenedKey extends Queue {
+  static override serviceType = "owner_approvals"
+  static override readonly allowsMultiple = false
+}
+
+class AnotherKey extends Queue {
+  static override readonly serviceType = "calendar_approval_executor"
+  static override readonly allowsMultiple = false
+}
+
+class NoFollowups extends Requests {
+  static override readonly serviceType = ownerApprovalQueue.instance.key
+  static override readonly allowsMultiple = ownerApprovalQueue.instance.allowsMultiple
+}
+
+class Unshared extends Queue {
+  static override readonly serviceType = ownerApprovalQueue.instance.key
+}
+
+class CoreKeyed extends Queue {
+  static override readonly serviceType = "task"
+  static override readonly allowsMultiple = false
+}
+
+type Fits<C, I extends ServiceInstance> = C extends ServiceClassFor<I> ? true : false
+type ViewOf<S> = S extends ServiceKey<string, infer V> ? V : never
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+type CoreKeyedQueue = { readonly key: "task"; readonly allowsMultiple: false; readonly calls: readonly ["observeFollowups", "request"] }
+
+const _keyedBySpec: [
+  Fits<typeof OwnerApprovalsService, OwnerApprovalQueue>,
+  Fits<typeof WidenedKey, OwnerApprovalQueue>,
+  Fits<typeof AnotherKey, OwnerApprovalQueue>,
+  Fits<typeof NoFollowups, OwnerApprovalQueue>,
+  Fits<typeof Unshared, OwnerApprovalQueue>,
+  Fits<typeof CoreKeyed, CoreKeyedQueue>,
+] = [true, false, false, false, false, false]
+
+const _listedCallsOnly: [Same<keyof ViewOf<typeof ownerApprovals>, "observeFollowups" | "request">, "owner_approvals" extends Parameters<typeof serviceOf>[1] ? true : false] = [true, false]
+
+module node {
+  import { spawn } from "node:child_process"
+  import { once } from "node:events"
+  import { mkdir, readFile, writeFile } from "node:fs/promises"
+  import * as path from "node:path"
+  import { stripVTControlCharacters } from "node:util"
+  import { agentDir } from "./support/child.ts"
+
+  export async function repoFile(file: string): Promise<string> {
+    return readFile(path.join(agentDir, "../..", file), "utf8")
+  }
+
+  export async function generate(root: string, files: Readonly<Record<string, string>>): Promise<{ code: number | null; said: string }> {
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true })
+      await writeFile(path.join(root, file), text)
+    }
+    const child = spawn(process.execPath, [path.join(agentDir, "../..", "vibestack/spec.ts"), "gen"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] })
+    let said = ""
+    child.stdout.setEncoding("utf8").on("data", (data: string) => { said += data })
+    child.stderr.setEncoding("utf8").on("data", (data: string) => { said += data })
+    const [code] = await once(child, "close") as [number | null]
+    return { code, said: stripVTControlCharacters(said) }
+  }
+}
+import { generate, repoFile } from node
+
+const kindFile = "spec/kinds/service.md"
+const specFile = "spec/agent/approvals.md"
+
+const lineOf = (text: string, has: string) => text.split("\n").findIndex((line) => line.includes(has)) + 1
+
+effect function genRefuses(edit: (approvals: string) => string) {
+  const root = try scratch("service-kind")
+  const kind = try host("read the service kind", () => repoFile(kindFile))
+  const approvals = edit(try host("read the approvals spec", () => repoFile(specFile)))
+  const manifest = try host("read a project manifest", () => repoFile("vibestack/examples/order/package.json"))
+  const ran = try host("gen", () => generate(root.path, { "package.json": manifest, [kindFile]: kind, [specFile]: approvals }))
+  const broken = ran.said.split("\n").filter((line) => line.includes(" breaks ")).sort()
+  const breaks = (name: string, rule: string, heading: string, found: string, among = "") =>
+    `${specFile}:${lineOf(approvals, `pure val ${name}:`)}: ${name} breaks ${rule}${among}, "${heading}" (${kindFile}:${lineOf(kind, `### ${heading}`)}): ${found}`
+  return { code: ran.code, said: ran.said, broken, breaks }
+}
+
+it.effect('Gen refuses a service instance with no key, a call that drives no step of its machine, or a call that both drives and reads (spec/kinds/service.md, "A service names its key"; spec/kinds/service.md, "A call that changes state drives a step of that machine"; spec/kinds/service.md, "A call is named, and either drives or reads")', effect () => {
+  const refused = try genRefuses((approvals) => approvals
+    .replace('key: "owner_approvals"', 'key: ""')
+    .replace('Map("request" -> "request")', 'Map("request" -> "submit")')
+    .replace('reads: Set("observeFollowups")', 'reads: Set("request")'))
+  try Effect.try(() => assert.deepStrictEqual({ code: refused.code, broken: refused.broken }, {
+    code: 1,
+    broken: [
+      refused.breaks("ownerApprovalQueue", "wfServiceKeyNamed", "A service names its key", '"key"'),
+      refused.breaks("ownerApprovalQueue", "wfServiceDrivesSteps", "A call that changes state drives a step of that machine", '"submit"'),
+      refused.breaks("ownerApprovalQueue", "wfServiceCallsDistinct", "A call is named, and either drives or reads", '"request"'),
+    ].sort(),
+  }, refused.said))
+}, 300_000)
+
+it.effect('Gen refuses two services of the project that declare one key, at both declarations (spec/kinds/service.md, "Every key is declared by one service of the project")', effect () => {
+  const refused = try genRefuses((approvals) => approvals.replace(/^(pure val )ownerApprovalQueue(: Service = .*)$/m, (line: string, head: string, rest: string) => `${line}\n${head}otherApprovalQueue${rest}`))
+  const among = " beside the project's other Services"
+  try Effect.try(() => assert.deepStrictEqual({ code: refused.code, broken: refused.broken }, {
+    code: 1,
+    broken: ["ownerApprovalQueue", "otherApprovalQueue"].map((name) => refused.breaks(name, "wfAllServiceKeyOwned", "Every key is declared by one service of the project", '"owner_approvals"', among)).sort(),
+  }, refused.said))
+}, 300_000)

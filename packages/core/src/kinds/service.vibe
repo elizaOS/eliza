@@ -1,0 +1,43 @@
+// spec/kinds/service.md, "A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs"; spec/kinds/service.md, "Another package may make these calls and no others"
+import type { IAgentRuntime } from "../types/runtime.vibe"
+import type { Service, ServiceTypeName } from "../types/service.vibe"
+
+export interface ServiceInstance {
+  readonly key: string
+  readonly allowsMultiple: boolean
+  readonly calls: readonly string[]
+}
+
+type Call<I extends ServiceInstance> = I["calls"][number]
+
+type ServiceClass = abstract new (...args: never[]) => Service
+
+export type ServiceClassFor<I extends ServiceInstance> = (abstract new (...args: never[]) => Service & { readonly [C in Call<I>]: (...args: never[]) => unknown }) & {
+  readonly serviceType: I["key"] extends ServiceTypeName ? never : I["key"]
+  readonly allowsMultiple: I["allowsMultiple"]
+}
+
+export interface ServiceKey<K extends string, V> {
+  readonly key: K
+  readonly holds: (found: unknown) => found is V
+}
+
+type ViewOf<C extends ServiceClass, I extends ServiceInstance> = Pick<InstanceType<C>, Extract<keyof InstanceType<C>, Call<I>>>
+
+export error ServiceNotLoaded { key: string; cause?: unknown }
+
+export function serviceKey<I extends ServiceInstance & { readonly allowsMultiple: false }, C extends ServiceClassFor<I>>(instance: I, of: C): ServiceKey<I["key"], ViewOf<C, I>> {
+  const made: ServiceClass = of
+  return { key: instance.key, holds: (found: unknown): found is ViewOf<C, I> => found instanceof made }
+}
+
+export function serviceOf<V>(runtime: IAgentRuntime, key: ServiceKey<string, V>): V | null {
+  const found: unknown = runtime.getService(key.key)
+  return key.holds(found) ? found : null
+}
+
+export effect function loadService<V>(runtime: IAgentRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
+  const found: unknown = try tryPromise({ try: () => runtime.getServiceLoadPromise(key.key), catch: (cause) => new ServiceNotLoaded({ key: key.key, cause }) })
+  if (!key.holds(found)) throw new ServiceNotLoaded({ key: key.key })
+  return found
+}
