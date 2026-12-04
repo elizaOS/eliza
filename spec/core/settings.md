@@ -151,14 +151,14 @@ pure def lawUnsealedKeyReadsAsBefore(key: str, layers: SettingLayers): bool = pu
 
 ### A sealed key reaches its owner only through the owner's Schema
 
-`getSecret` resolves a sealed key through the same layers as any other key,
-then its aliases in order, then the process environment where the setting
-says the process may supply it. Text that is empty once trimmed is absent.
-The resolved text is held as a `SecretSettingText` and leaves core only
-through `declassifyToOwner`, straight into the decode of the owner's own
-input Schema, and the owner receives it wrapped in `Redacted`, which logs and
-stringifies as `<redacted>`. The owner lets it out to its sink only through
-its own `declassifyTo<Sink>` functions in an egress module.
+A sealed key's text is held as a `SecretSettingText` and leaves core only
+through `declassifyToOwner`, which hands the text over unchanged, straight
+into the decode of the owner's own input Schema. In the shell, `getSecret`
+finds that text through the key's layers, its aliases and, where the
+setting allows, the process environment. The owner receives it wrapped in
+`Redacted`, which logs and stringifies as `<redacted>`, and lets it out to
+its sink only through its own `declassifyTo<Sink>` functions in an egress
+module.
 
 ```quint
 type SecretSettingText = str
