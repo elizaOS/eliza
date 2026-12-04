@@ -201,7 +201,7 @@ type ShellToolInput =
   | ClearHistory
   | ViewHistory({ limit: O::MaybeInt })
 pure val unmodeledShellStep: str = "the shell session's steps are checked as functions, not driven as a machine that returns a proof"
-pure val shellTool: Action = { name: "SHELL", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Admin, via: Map(), machine: reflected, effects: [
+pure val shellTool: Action = { name: "SHELL", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
   { name: "shell.run", on: "Run", resource: "shell.command", binding: Unmodeled(unmodeledShellStep), commit: Durable },
   { name: "shell.start_background", on: "StartBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },
   { name: "shell.write_background", on: "WriteBackground", resource: "shell.background", binding: Unmodeled(unmodeledShellStep), commit: ProviderAccepted },

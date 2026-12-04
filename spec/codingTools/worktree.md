@@ -54,7 +54,7 @@ type WorktreeToolInput =
   | Enter({ base: O::MaybeText, branch: str, path: str })
   | Exit({ cleanup: O::MaybeFlag, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, force: O::MaybeFlag })
 pure val unmodeledWorktreeStep: str = "the worktree session's steps are checked as functions, not driven as a machine that returns a proof"
-pure val worktreeTool: Action = { name: "WORKTREE", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Admin, via: Map(), machine: reflected, effects: [
+pure val worktreeTool: Action = { name: "WORKTREE", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [
   { name: "worktree.enter", on: "Enter", resource: "git.worktree", binding: Unmodeled(unmodeledWorktreeStep), commit: Durable },
   { name: "worktree.exit", on: "Exit", resource: "git.worktree", binding: Unmodeled(unmodeledWorktreeStep), commit: Durable } ] }
 ```

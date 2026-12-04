@@ -133,5 +133,5 @@ import agent.* from "../kinds/agent"
 type SearchProvider = Default | Fallback
 type MaybeSearchProvider = NoSearchProvider | SomeSearchProvider({ given: SearchProvider })
 type WebSearchInput = SearchQuery({ provider: MaybeSearchProvider, query: str })
-pure val webSearch: Action = { name: "WEB_SEARCH", contexts: Set(C::General, C::Research, C::Web, C::Code), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
+pure val webSearch: Action = { name: "WEB_SEARCH", contexts: Set(C::General, C::Research, C::Web, C::Code), ownContexts: Set(), role: Z::Guest, via: Map(), machine: reflected, effects: [] }
 ```

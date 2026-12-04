@@ -2,10 +2,10 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Deferred, Fiber } from "effect"
-import { negotiatedOwnerTurn, type DeviceTurn, activityLabel, parseLaunch, scheduledTasksServiceType, startAgent, type ScheduledTasksApi } from "@elizaos/agent-host"
+import { negotiatedOwnerTurn, type DeviceTurn, activityLabel, ownerApprovals, parseLaunch, scheduledTasksServiceType, startAgent, type ScheduledTasksApi } from "@elizaos/agent-host"
 import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
-import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type Service, type UUID } from "@elizaos/core"
+import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, loadService, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
@@ -1330,13 +1330,7 @@ it.effect(`Keep reconciling older follow-ups when the owner approval page fills 
     )
     const { binding, runtime } = agent
     if (binding.kind !== "http") return try Effect.die("Expected the local owner HTTP binding")
-    type Pending = { id: string; action: string; reason: string; expiresAt: string; subjectUserId: string; requestedBy: string; payload: Record<string, unknown> }
-    const queue = try tryPromise(async () => {
-      await runtime.getServiceLoadPromise("owner_approvals")
-      const service = runtime.getService<Service & { request(row: Pending): Promise<{ id: string; revision: string }> }>("owner_approvals")
-      if (service === null) throw new Error("The owner approval queue did not start")
-      return service
-    })
+    const queue = try loadService(runtime, ownerApprovals)
     const owner = try Effect.try(() => stringToUuid(`device-owner:${runtime.agentId}`))
     const request = (id: string) => queue.request({ id, action: "schedule_event", reason: id, expiresAt: "2099-01-01T00:00:00.000Z", subjectUserId: owner, requestedBy: "test", payload: {} })
     const decline = effect (record: { id: string; revision: string }) => {

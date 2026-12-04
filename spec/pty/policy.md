@@ -206,7 +206,7 @@ import actionInput as O from "../core/actionInput"
 type PtySessionInput = ListSessions | Read({ sessionId: str, cursor: O::MaybeInt, maxChars: O::MaybeInt })
   | SendWait({ sessionId: str, input: str, pattern: O::MaybeText, waitMs: O::MaybeInt, maxChars: O::MaybeInt })
   | Resize({ sessionId: str, cols: int, rows: int }) | Stop({ sessionId: str })
-pure val ptySession: Action = { name: "PTY_SESSION", contexts: Set(C::Code, C::Terminal), role: Z::Owner,
+pure val ptySession: Action = { name: "PTY_SESSION", contexts: Set(C::Code, C::Terminal), ownContexts: Set(), role: Z::Owner,
   via: Z::gateRoles.mapBy(r => senderName(chatCaller(r))), machine: reflected, effects: [
     { name: "pty.stop", on: "Stop", resource: "pty.session", binding: Step("stopPoolSession"), commit: Durable },
     { name: "pty.input", on: "SendWait", resource: "pty.session", binding: Step("writePoolSession"), commit: ProviderAccepted },

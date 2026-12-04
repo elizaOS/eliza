@@ -74,7 +74,7 @@ expression to work out, reads nothing outside it and files nothing.
 ```quint
 import agent.* from "../../kinds/agent"
 type CalculateActionInput = | Calculate({ expression: str })
-pure val calculateAction: Action = { name: "CALCULATE", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val calculateAction: Action = { name: "CALCULATE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### Storage, the cloud link and the privacy service are reserved and cannot be listed

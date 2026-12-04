@@ -77,7 +77,7 @@ export function createWebsiteReputation({
   const usable = (s) => Boolean(s);
   const current = (snapshot, at) => {
     if (!usable(snapshot)) return false;
-    const publication = Number.isFinite(snapshot.publishedAt)
+    const publication = plausibleTime(snapshot.publishedAt, snapshot.downloadedAt)
       ? { tag: "PublishedAt", at: snapshot.publishedAt }
       : { tag: "UnknownPublication" };
     return loadedLookup(false, publication, snapshot.downloadedAt, at) === "ListClear";

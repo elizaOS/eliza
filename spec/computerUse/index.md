@@ -163,8 +163,8 @@ type ClipboardToolInput = Read | Write({ text: str })
 type ImagePolicy = Always | Never | OnEscalation
 type MaybeImagePolicy = NoImagePolicy | SomeImagePolicy({ given: ImagePolicy })
 type ComputerUseAgentInput = PursueGoal({ goal: str, imagePolicy: MaybeImagePolicy, imageRetentionLast: O::MaybeInt, maxDurationMs: O::MaybeInt, maxSteps: O::MaybeInt, streamProgress: O::MaybeFlag })
-pure val computerUse: Action = { name: "COMPUTER_USE", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::ScreenTime, C::Terminal), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val windowTool: Action = { name: "WINDOW", contexts: Set(C::Automation, C::ScreenTime), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val clipboardTool: Action = { name: "CLIPBOARD", contexts: Set(C::Automation, C::Files, C::ScreenTime), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val computerUseAgent: Action = { name: "COMPUTER_USE_AGENT", contexts: Set(C::Admin, C::Automation, C::ScreenTime), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val computerUse: Action = { name: "COMPUTER_USE", contexts: Set(C::Admin, C::Automation, C::Browser, C::Files, C::ScreenTime, C::Terminal), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val windowTool: Action = { name: "WINDOW", contexts: Set(C::Automation, C::ScreenTime), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val clipboardTool: Action = { name: "CLIPBOARD", contexts: Set(C::Automation, C::Files, C::ScreenTime), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val computerUseAgent: Action = { name: "COMPUTER_USE_AGENT", contexts: Set(C::Admin, C::Automation, C::ScreenTime), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
