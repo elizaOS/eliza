@@ -454,7 +454,7 @@ it.effect('A queued coding task attaches to its task document when a freed slot 
   services[ORCHESTRATOR_TASK_SERVICE_TYPE] = tasks
   const doc = tasks.createTask({ title: "Queued docs", goal: "Write the queued docs", acceptanceCriteria: ["docs written"] })
   const s1 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q1", label: "Ada", task: "lint" })
-  const s2 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q2", label: "Bob", task: "test" })
+  const _s2 = try acp.spawnSessionEffect({ agentType: "claude", workdir: "/tmp/q2", label: "Bob", task: "test" })
   const s3 = try acp.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/q3", label: "Cora", task: "docs", taskId: doc.task.id })
   try tryPromise(() => acp.stopSession(s1.sessionId))
   const after = tasks.getTask(doc.task.id)
