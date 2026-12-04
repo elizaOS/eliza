@@ -222,6 +222,50 @@ public final class LaunchEpochTest {
     assertFalse(AgentService.shouldDropForeground(policy.state()));
   }
 
+  @Test public void startDeliveredBeforeDestroyRevivesSelfStoppedInstanceAndIgnoresStaleStart() {
+    var lock = new Object();
+    var epochLock = new Object();
+    var slot = new java.util.concurrent.atomic.AtomicReference<String>();
+    var first = new AgentService.InstanceLifecycle<>(lock, epochLock, slot::get, slot::set, "first");
+
+    first.attach();
+    assertEquals("first", slot.get());
+    assertFalse(first.isStoppingSelf());
+    assertTrue(first.acceptsCredentialSync());
+
+    first.recordStart(1);
+    assertTrue(first.markStoppingSelf(1));
+    assertTrue(first.isStoppingSelf());
+    assertNull(slot.get());
+    assertFalse(first.acceptsCredentialSync());
+
+    // A new onStartCommand on the same instance before onDestroy revives live tracking and clears stoppingSelf.
+    first.recordStart(2);
+    assertTrue(first.isStaleStart(1));
+    assertFalse(first.isStaleStart(2));
+    assertTrue(first.reviveForStart());
+    assertEquals("first", slot.get());
+    assertFalse(first.isStoppingSelf());
+    assertTrue(first.acceptsCredentialSync());
+    // A late settled callback for startId=1 cannot drop or stop-self the revived instance.
+    assertFalse(first.markStoppingSelf(1));
+    assertEquals("first", slot.get());
+    assertTrue(first.acceptsCredentialSync());
+
+    // After onDestroy, the destroyed instance can never be revived, and a replacement stays intact.
+    first.markDestroyed();
+    assertNull(slot.get());
+    assertFalse(first.acceptsCredentialSync());
+    assertFalse(first.reviveForStart());
+    assertNull(slot.get());
+
+    var second = new AgentService.InstanceLifecycle<>(lock, epochLock, slot::get, slot::set, "second");
+    second.attach();
+    first.markDestroyed();
+    assertEquals("second", slot.get());
+    assertTrue(second.acceptsCredentialSync());
+  }
+
   private static AgentCredentials fixedCredentials(AgentCredentials.Active current) {
     return new AgentCredentials() {
       @Override public Active current() { return current; }
