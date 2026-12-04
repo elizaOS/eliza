@@ -513,7 +513,7 @@ export const NOTES_CAPABILITIES: ViewCapability[] = [
   { id: "restore-note", description: "Restore one deleted note with its original ID and exact content.", params: {
     id: { type: "string", required: true, pattern: noteIdPattern.source, description: "The deleted note's ID." },
     expectedRevision: { type: "integer", required: true, minimum: 0, description: "Current notes revision from the latest snapshot." },
-    deletedAt: { type: "string", description: "Deletion time of the Trash row the owner reviewed." },
+    deletedAt: { type: "string", required: true, description: "Deletion time of the Trash row the owner reviewed." },
   } },
   { id: "get-notes", description: "List notes, optionally narrowed by text they contain.", params: {
     query: { type: "string", minLength: 1, maxLength: 20_000, description: "Optional unique note text." },

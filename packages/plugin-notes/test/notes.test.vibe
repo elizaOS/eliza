@@ -639,6 +639,8 @@ it.effect('Read and save through the owner\'s client, adopting only the committe
   assert.deepEqual(deleted.target, { id: note.id, revision: updated.state.revision + 1 })
   assert.deepEqual(state, { ...deleted.state, deleteAtRevision: true })
   const row = state.trash![0]!
+  const uncheckedRestore = try exit(promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision })))
+  assert.isTrue(Exit.isFailure(uncheckedRestore))
   const mismatchedRestore = try exit(promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision, deletedAt: "2020-01-01T00:00:00.000Z" })))
   assert.isTrue(Exit.isFailure(mismatchedRestore))
   const restored = try promise(() => client.interact("restore-note", { id: note.id, expectedRevision: state.revision, deletedAt: row.deletedAt }))
