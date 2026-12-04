@@ -144,3 +144,77 @@ export type Proposal = typeof ProposalWire.Type
 export type Proposals = typeof ProposalsWire.Type
 export type AccountEvent = typeof AccountEventWire.Type
 export type { ChatKind, Told }
+
+export const telegramUploadMaxBodyBytes = 6 * 1024 * 1024
+export const MediaBase64Wire = MediaBase64
+
+export const ProfilePhotoMimeWire = Schema.Literals(["image/jpeg", "image/png", "image/webp"])
+export const ProfilePhotoUploadWire = Schema.Struct({
+  mime: ProfilePhotoMimeWire,
+  base64: MediaBase64,
+})
+
+export const SendMediaKindWire = Schema.Literals(["photo", "file", "voice"])
+export const SendMediaMimeWire = Schema.Literals([
+  "image/jpeg", "image/png", "image/webp", "image/gif",
+  "application/pdf", "text/plain", "text/csv", "application/json",
+  "audio/ogg", "audio/opus", "audio/mpeg", "audio/mp4", "audio/webm",
+])
+
+export const MemberRoleWire = Schema.Literals(["creator", "admin", "member", "restricted", "banned", "left"])
+
+export const ProfileMemberWire = Schema.Struct({
+  id: PeerKeyWire,
+  name: Text,
+  username: Schema.optionalKey(Text),
+  photoVersion: Schema.optionalKey(PhotoVersionWire),
+  role: MemberRoleWire,
+})
+
+export const PeerProfileWire = Schema.Struct({
+  chat: PeerKeyWire,
+  kind: ConversationSchemas.ChatKind,
+  title: Text,
+  firstName: Schema.optionalKey(Text),
+  lastName: Schema.optionalKey(Text),
+  username: Schema.optionalKey(Text),
+  phone: Schema.optionalKey(Text),
+  about: Schema.optionalKey(Text),
+  photoVersion: Schema.optionalKey(PhotoVersionWire),
+  commonChatsCount: Schema.optionalKey(Count),
+  memberCount: Schema.optionalKey(Count),
+  members: Schema.optionalKey(Schema.Array(ProfileMemberWire)),
+  membersOffset: Schema.optionalKey(Count),
+  nextMembersOffset: Schema.optionalKey(Count),
+  canViewMembers: Schema.optionalKey(Schema.Boolean),
+})
+
+export const MeProfileWire = Schema.Struct({
+  user: PersonWire,
+  about: Schema.optionalKey(Text),
+})
+
+export const ForwardResultWire = Schema.Struct({
+  outcome: OutcomeWire,
+  messages: Schema.Array(MessageWire),
+  reason: Schema.optionalKey(Text),
+})
+
+export const PinResultWire = Schema.Struct({
+  outcome: OutcomeWire,
+  chat: PeerKeyWire,
+  message: Id,
+  pinned: Schema.Boolean,
+  reason: Schema.optionalKey(Text),
+})
+
+export type TelegramProfilePhotoMime = typeof ProfilePhotoMimeWire.Type
+export type TelegramProfilePhotoUpload = typeof ProfilePhotoUploadWire.Type
+export type TelegramSendMediaKind = typeof SendMediaKindWire.Type
+export type TelegramSendMediaMime = typeof SendMediaMimeWire.Type
+export type TelegramMemberRole = typeof MemberRoleWire.Type
+export type TelegramProfileMember = typeof ProfileMemberWire.Type
+export type TelegramPeerProfile = typeof PeerProfileWire.Type
+export type TelegramMeProfile = typeof MeProfileWire.Type
+export type TelegramForwardResult = typeof ForwardResultWire.Type
+export type TelegramPinResult = typeof PinResultWire.Type
