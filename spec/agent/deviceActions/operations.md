@@ -479,14 +479,18 @@ and proposes nothing, and a phone whose screen has changed since reports
 that it never dispatched. The agent proposes one only for a control the
 description of the owner's own message lists, so nothing unseen is pressed,
 and prefers an operation of the control's own app (a call, a text, a
-calendar event) when one is offered. Asked to tap or press a control the
-description lists, the agent proposes pressing it rather than saying it
-cannot; whether the press waits for review is decided below.
+calendar event) when one is offered. Asked to tap, press, open, show,
+select or switch to a control the description lists, a tab included, the
+agent proposes pressing it, even when no other operation does that work,
+since a press does only what that control does on the phone, such as
+opening an editor or going back; whether the press waits for review is
+decided below.
 
 The phone presses or fills through the handlers the owner's own tap and
 typing reach, so a disabled control, or one its view would refuse, stays
 refused. A control marked consequential (it sends, calls, pays, signs out
-or deletes) runs only after the owner approves a review card that names it;
+or deletes) runs only after the owner approves a review card that names it,
+and the agent's proposal to press it is what puts that card before them;
 every other press or fill of a control on screen runs at once only for a
 whole affirmative instruction that names the same control, using its
 screen label, a known phrase for that view ("zoom to 2x" for Camera's

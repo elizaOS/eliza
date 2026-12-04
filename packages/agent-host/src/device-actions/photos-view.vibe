@@ -98,8 +98,8 @@ const openItemUnshown: Refusal = {
 
 const idsUnreturned: Refusal = {
   kind: "Refused", code: "PHOTOS_ID_NOT_RETURNED",
-  forModel: "A library id or revision in this operation is not one the phone returned in this conversation or shows open now. Never guess library ids. No device proposal was created.",
-  forOwner: "I couldn't tell which photos you meant. Open them in Photos or ask me to find them first.",
+  forModel: "A library id or revision in this operation is not one the phone returned in this conversation or shows open now; a name the screen lists, such as a file name, is not a library id. No device proposal was created. To open an item the screen description lists, press its listed control with screen_press; otherwise find it with photo_library_search first.",
+  forOwner: "I couldn't tell which photos you meant. Ask me to find them first.",
 }
 
 function openLibraryId(observation: Observation | undefined): readonly NamedItem[] {
