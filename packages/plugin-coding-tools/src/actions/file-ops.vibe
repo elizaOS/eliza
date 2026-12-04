@@ -228,6 +228,16 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${globFragmentToRegExp(pattern)}$`)
 }
 
+function normalizeGlobPattern(pattern: string): string {
+  let normalized = pattern.replace(/\/{2,}/g, "/")
+  for (;;) {
+    const next = normalized.replace(/(^|[{,/])\.\//g, "$1")
+    if (next === normalized) break
+    normalized = next
+  }
+  return normalized.replace(/\/\.$/, "")
+}
+
 function unsafeGlobPattern(pattern: string): string | undefined {
   if (pattern.includes("\0")) return "glob pattern contains NUL byte"
   if (isAbsolutePath(pattern) || isUncPath(pattern) || /^[A-Za-z]:/.test(pattern)) return "glob pattern must be relative"
@@ -926,7 +936,7 @@ export async function globHandler(runtime: IAgentRuntime, message: Memory, _stat
   const walked = await readDirSafely(() => walkFilesForGlobNode(root.resolved))
   if (!walked.ok) return walked.result
 
-  const matcher = globToRegExp(pattern)
+  const matcher = globToRegExp(normalizeGlobPattern(pattern))
   const matched: { readonly path: string; readonly mtimeMs: number }[] = []
   for (const candidate of walked.value.files) {
     const rel = pathRelative(root.resolved, candidate).replace(/\\/g, "/")
