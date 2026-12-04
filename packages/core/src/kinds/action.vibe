@@ -270,7 +270,7 @@ function applied(instance: Effecting, effect: string, resourceId: string, versio
   }
 }
 
-export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined): AppliedEffectReceipt[] {
+export async function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined): Promise<AppliedEffectReceipt[]> {
   const due = instance.effects.filter((effect) => effect.on === variant.tag)
   const declared = filed.length === due.length && filed.every((receipt, at) => receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
   if (!declared) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
@@ -332,7 +332,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
       }
       const { filed, ...handled } = done
       const { resourceId = instance.name, resourceVersion, reported, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string; readonly reported?: boolean } = handled
-      const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion)
+      const effectReceipts = await receiptsOf(instance, variant, filed, resourceId, resourceVersion)
       return {
         ...result,
         success: true,
