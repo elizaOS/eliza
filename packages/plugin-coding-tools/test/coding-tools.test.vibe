@@ -1167,6 +1167,19 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const entries = (batch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const editShown = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[0], old_string: "row 1\n", new_string: "row one\n" }))
       const editUnseen = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[1], old_string: "row 1\n", new_string: "row one\n" }))
+      const editDisplayPath = joinFs(root, "edit-display.txt")
+      const displayBlock = (tag: string) => Array.from({ length: 9 }, (_, i) => `${tag} line ${i}`).join("\n")
+      try tryPromise(() => writeDiskFile(editDisplayPath, `${displayBlock("alpha")}\n${displayBlock("beta")}\n${displayBlock("gamma")}\n`))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: editDisplayPath }))
+      const bigEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: editDisplayPath,
+        edits: [
+          { old_string: displayBlock("alpha"), new_string: displayBlock("ALPHA") },
+          { old_string: displayBlock("beta"), new_string: displayBlock("BETA") },
+          { old_string: displayBlock("gamma"), new_string: displayBlock("GAMMA") },
+        ],
+      }))
+      const editDisplayDisk = try tryPromise(() => readDiskFile(editDisplayPath))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1180,8 +1193,14 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.match(batch.text ?? "", /Not shown, and not recorded as read/)
         assert.equal((batch.text ?? "").includes("row 300"), false)
         assert.equal(editShown.success, true)
+        assert.notMatch(editShown.text ?? "", /Diff truncated/)
+        assert.equal((editShown.data as Record<string, unknown>).diffTruncated, false)
         assert.equal(editUnseen.success, false)
         assert.match(editUnseen.text ?? "", /must be read in this conversation/)
+        assert.equal(bigEdit.success, true)
+        assert.match(bigEdit.text ?? "", /Diff truncated: showing \d+\/\d+ diff lines/)
+        assert.equal((bigEdit.data as Record<string, unknown>).diffTruncated, true)
+        assert.equal(editDisplayDisk, `${displayBlock("ALPHA")}\n${displayBlock("BETA")}\n${displayBlock("GAMMA")}\n`)
       })
     },
     Effect.ignore(effect {
