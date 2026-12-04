@@ -1167,6 +1167,23 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const entries = (batch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const editShown = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[0], old_string: "row 1\n", new_string: "row one\n" }))
       const editUnseen = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: files[1], old_string: "row 1\n", new_string: "row one\n" }))
+      const dupPath = joinFs(root, "dup.txt")
+      try tryPromise(() => writeDiskFile(dupPath, "alpha\nbeta\ngamma\n"))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: dupPath }))
+      const editAmbiguousAfterHunk = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, {
+        file_path: dupPath,
+        edits: [
+          { old_string: "alpha", new_string: "beta" },
+          { old_string: "beta", new_string: "BETA" },
+        ],
+      }))
+      const dupDisk = try tryPromise(() => readDiskFile(dupPath))
+      const dupAllPath = joinFs(root, "dup-all.txt")
+      try tryPromise(() => writeDiskFile(dupAllPath, "beta\nbeta\n"))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: dupAllPath }))
+      const editAmbiguous = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: dupAllPath, old_string: "beta", new_string: "BETA" }))
+      const editReplaceAll = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: dupAllPath, old_string: "beta", new_string: "BETA", replace_all: true }))
+      const dupAllDisk = try tryPromise(() => readDiskFile(dupAllPath))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1182,6 +1199,19 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.equal(editShown.success, true)
         assert.equal(editUnseen.success, false)
         assert.match(editUnseen.text ?? "", /must be read in this conversation/)
+        assert.equal(editAmbiguousAfterHunk.success, false)
+        assert.match(editAmbiguousAfterHunk.text ?? "", /ambiguous/)
+        assert.match(editAmbiguousAfterHunk.text ?? "", /after earlier hunks/)
+        assert.match(editAmbiguousAfterHunk.text ?? "", /no edits were applied/)
+        assert.equal((editAmbiguousAfterHunk.data as Record<string, unknown>).matches, 2)
+        assert.equal(dupDisk, "alpha\nbeta\ngamma\n")
+        assert.equal(editAmbiguous.success, false)
+        assert.match(editAmbiguous.text ?? "", /ambiguous/)
+        assert.match(editAmbiguous.text ?? "", /no edits were applied/)
+        assert.equal((editAmbiguous.data as Record<string, unknown>).matches, 2)
+        assert.equal(editReplaceAll.success, true)
+        assert.equal((editReplaceAll.data as Record<string, unknown>).replacements, 2)
+        assert.equal(dupAllDisk, "BETA\nBETA\n")
       })
     },
     Effect.ignore(effect {
