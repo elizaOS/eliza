@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import {
   InboxDrafts, InboxScreen, InboxSenders, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
-import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxPlugin, managedInboxRead } from "../src/index.vibe"
+import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxAccess, inboxPlugin, managedInboxRead } from "../src/index.vibe"
 import { Schemas as ManagedReadSchemas } from "../gen/inbox__managedRead.effect.vibe"
 
 module node {
@@ -76,6 +76,7 @@ function fakeCloud() {
       ["p1", { messages: [card("m2"), card("m3")], next: "p2", history: "42" }],
       ["p2", { messages: [card("m4")], next: "p1", history: "42" }],
     ]),
+    pagesByGrant: new Map<string, readonly Card[]>(),
     operations: new Map<string, Operation>(),
     attachmentMaxBytes: 8_388_608,
     forwardedReview: [] as readonly unknown[],
@@ -168,7 +169,10 @@ function fakeCloud() {
         return { ok: true }
       }
       if (at === "/gmail/search") {
-        const page = state.pages.get(url.searchParams.get("pageToken") ?? "")
+        const grantCards = state.pagesByGrant.get(url.searchParams.get("grantId") ?? "")
+        const page = grantCards === undefined
+          ? state.pages.get(url.searchParams.get("pageToken") ?? "")
+          : { messages: grantCards, next: null, history: "41" }
         state.afterSearch()
         return { messages: (page?.messages ?? []).map(wireCard), nextPageToken: page?.next ?? null, syncedAt: "2026-11-20T10:00:00.000Z", mailboxHistoryId: page?.history ?? "41", supportsSpamTrash: true }
       }
@@ -477,7 +481,6 @@ it.effect(`Open the Inbox from an ordinary tap and ask only about the exact mess
 it.effect(`Read the managed inbox fresh for the current account, and hand a new email to the phone's composer, showing Inbox while it works (${story.managed}; ${story.handoff}; ${story.screenDraft}; ${story.progress})`, effect () => {
   const cloud = fakeCloud()
   assert.deepEqual(try managedInboxRead(cloud.client, { query: "in:inbox" }), { kind: "refused", reason: "missing-limit" })
-  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, account: "grant-b" }), { kind: "refused", reason: "account-override" })
   assert.deepEqual(cloud.state.paths, [])
 
   const personal = { id: "grant-a", email: "ana@example.com", connected: true, capabilities: [...readOnly] }
@@ -485,17 +488,54 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   cloud.state.connections = [personal, work]
   const accounts = "/api/v1/eliza/google/accounts?side=owner"
   const namedSearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=in%3Ainbox&maxResults=10"
+  const workSearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-b&query=in%3Ainbox&maxResults=10"
   const readCalls = [accounts, namedSearch, accounts]
+  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, account: "grant-b" }), { kind: "refused", reason: "account-not-found", accounts: ["ana@example.com"] })
+  assert.deepEqual(cloud.state.paths.splice(0), [accounts])
+
   const mail = try managedInboxRead(cloud.client, { limit: 1 })
   assert.deepEqual(mail.kind === "mail" && mail.messages.map((message) => message.id), ["m1"])
   const accepted = cloud.state.paths.splice(0)
-
-  cloud.state.afterSearch = () => { work.capabilities = [...readOnly] }
-  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5 }), { kind: "refused", reason: "several-accounts" })
-  assert.deepEqual(cloud.state.paths.splice(0), readCalls)
   assert.deepEqual(accepted, readCalls)
-  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5 }), { kind: "refused", reason: "several-accounts" })
+
+  work.capabilities = [...readOnly]
+  cloud.state.pagesByGrant.set("grant-a", [{ ...card("m-personal"), receivedAt: "2026-11-20T10:00:00.000Z" }])
+  cloud.state.pagesByGrant.set("grant-b", [{ ...card("m-work"), receivedAt: "2026-11-20T11:00:00.000Z" }])
+  const combined = try managedInboxRead(cloud.client, { limit: 5 })
+  assert.deepEqual(
+    combined.kind === "mail" && [combined.multiAccount, combined.messages.map((message) => [message.id, message.account])],
+    [true, [["m-work", "ana@work.example"], ["m-personal", "ana@example.com"]]],
+  )
+  assert.deepEqual(cloud.state.paths.splice(0), [accounts, namedSearch, workSearch, accounts])
+
+  const onlyWork = try managedInboxRead(cloud.client, { limit: 5, account: "ANA@WORK.EXAMPLE" })
+  assert.deepEqual(onlyWork.kind === "mail" && onlyWork.messages.map((message) => [message.id, message.account]), [["m-work", "ana@work.example"]])
+  assert.deepEqual(cloud.state.paths.splice(0), [accounts, workSearch, accounts])
+
+  const onlyPersonal = try managedInboxRead(cloud.client, { limit: 5, account: "grant-a" })
+  assert.deepEqual(onlyPersonal.kind === "mail" && onlyPersonal.messages.map((message) => [message.id, message.account]), [["m-personal", "ana@example.com"]])
+  assert.deepEqual(cloud.state.paths.splice(0), [accounts, namedSearch, accounts])
+
+  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, account: "missing@example.com" }), { kind: "refused", reason: "account-not-found", accounts: ["ana@example.com", "ana@work.example"] })
   assert.deepEqual(cloud.state.paths.splice(0), [accounts])
+
+  try TestClock.setTime(Date.parse("2026-11-20T12:00:00.000Z"))
+  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, missedOnly: true }), { kind: "refused", reason: "missed-only" })
+  assert.deepEqual(cloud.state.paths, [])
+  const multiRecap = try managedInboxRead(cloud.client, { limit: 5, startAt: "2026-11-20T00:00:00.000Z", endAt: "2026-11-20T12:00:00.000Z" })
+  assert.deepEqual(
+    multiRecap.kind === "recap" && [multiRecap.complete, multiRecap.messages.map((message) => [message.id, message.account])],
+    [true, [["m-work", "ana@work.example"], ["m-personal", "ana@example.com"]]],
+  )
+  cloud.state.paths.splice(0)
+
+  cloud.state.afterSearch = () => {
+    personal.connected = false
+  }
+  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5 }), { kind: "refused", reason: "owner-changed" })
+  cloud.state.afterSearch = () => {}
+  cloud.state.paths.splice(0)
+  cloud.state.pagesByGrant.clear()
 
   work.capabilities = ["google.calendar.read"]
   personal.connected = false
@@ -625,6 +665,27 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
   try promise(() => Promise.resolve(inboxPlugin.init?.({}, runtime)))
   assert.deepEqual(inboxPlugin.actions?.map((action) => activityLabel(runtime, action)), ["Using Inbox", "Using Inbox"])
+
+  const multiCloud = fakeCloud()
+  multiCloud.state.connections = [
+    { id: "grant-a", email: "ana@example.com", connected: true, capabilities: [...readOnly] },
+    { id: "grant-b", email: "ana@work.example", connected: true, capabilities: [...modify] },
+  ]
+  const multiRuntime = {
+    getSecret: () => undefined,
+    getService: () => ({
+      request: async (req: { readonly path: string; readonly body?: unknown }) => ({
+        kind: "answered" as const,
+        status: 200,
+        body: await runPromise(multiCloud.transport.request(req.path, req.body === undefined ? {} : { body: req.body })),
+      }),
+    }),
+  } as unknown as IAgentRuntime
+  const accessResult = try inboxAccess(multiRuntime)
+  assert.deepEqual(
+    [accessResult.values?.gmailTier, accessResult.values?.accounts, accessResult.text?.includes("ana@example.com") && accessResult.text?.includes("ana@work.example")],
+    ["modify", ["ana@example.com", "ana@work.example"], true],
+  )
 })
 
 it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads one bounded Gmail page for sent and received mail and reports omissions")`, effect () => {

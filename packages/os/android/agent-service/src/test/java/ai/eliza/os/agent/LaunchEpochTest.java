@@ -182,6 +182,97 @@ public final class LaunchEpochTest {
     assertTrue(first.messagesSigner().sign(review, current, 5_000).isEmpty());
   }
 
+  @Test public void signedOutOrExpiredCredentialsAreNotTreatedAsSignedInAndDropForeground() throws Exception {
+    var owner = new AgentCredentials.Account("owner", "org");
+    var future = new AgentCredentials.Active(1, "synthetic-device-key", System.currentTimeMillis() + 60_000L, owner, 1);
+    var expired = new AgentCredentials.Active(2, "synthetic-device-key", System.currentTimeMillis() - 1_000L, owner, 1);
+    try {
+      AgentService.useCredentials(AgentCredentials.NONE);
+      assertTrue(AgentService.signedIn());
+      AgentService.useCredentials(fixedCredentials(null));
+      assertFalse(AgentService.signedIn());
+      AgentService.useCredentials(fixedCredentials(expired));
+      assertFalse(AgentService.signedIn());
+      AgentService.useCredentials(fixedCredentials(future));
+      assertTrue(AgentService.signedIn());
+    } finally {
+      AgentService.useCredentials(AgentCredentials.NONE);
+    }
+
+    AgentPolicy policy = policyOver(journalAt(0), new ChannelPolicy());
+    assertTrue(AgentService.shouldDropForeground(policy.state()));
+
+    policy.step(new AgentPolicy.Start());
+    assertFalse(AgentService.shouldDropForeground(policy.state()));
+
+    policy.step(new AgentPolicy.ReapStale());
+    policy.step(new AgentPolicy.Refuse(AgentPolicy.Cause.CREDENTIAL, "no current device credential"));
+    assertEquals(AgentPolicy.Phase.FAILED, policy.state().phase());
+    assertEquals(AgentPolicy.Cause.CREDENTIAL, policy.state().failure());
+    assertTrue(AgentService.shouldDropForeground(policy.state()));
+
+    policy.step(new AgentPolicy.Start());
+    policy.step(new AgentPolicy.ReapStale());
+    policy.step(new AgentPolicy.Refuse(AgentPolicy.Cause.PAYLOAD, "bad digest"));
+    assertFalse(AgentService.shouldDropForeground(policy.state()));
+
+    policy.step(new AgentPolicy.Start());
+    policy.step(new AgentPolicy.ReapStale());
+    policy.step(new AgentPolicy.Refuse(AgentPolicy.Cause.STORAGE, "corrupt db"));
+    assertFalse(AgentService.shouldDropForeground(policy.state()));
+  }
+
+  @Test public void startDeliveredBeforeDestroyRevivesSelfStoppedInstanceAndIgnoresStaleStart() {
+    var lock = new Object();
+    var epochLock = new Object();
+    var slot = new java.util.concurrent.atomic.AtomicReference<String>();
+    var first = new AgentService.InstanceLifecycle<>(lock, epochLock, slot::get, slot::set, "first");
+
+    first.attach();
+    assertEquals("first", slot.get());
+    assertFalse(first.isStoppingSelf());
+    assertTrue(first.acceptsCredentialSync());
+
+    first.recordStart(1);
+    assertTrue(first.markStoppingSelf(1));
+    assertTrue(first.isStoppingSelf());
+    assertNull(slot.get());
+    assertFalse(first.acceptsCredentialSync());
+
+    // A new onStartCommand on the same instance before onDestroy revives live tracking and clears stoppingSelf.
+    first.recordStart(2);
+    assertTrue(first.isStaleStart(1));
+    assertFalse(first.isStaleStart(2));
+    assertTrue(first.reviveForStart());
+    assertEquals("first", slot.get());
+    assertFalse(first.isStoppingSelf());
+    assertTrue(first.acceptsCredentialSync());
+    // A late settled callback for startId=1 cannot drop or stop-self the revived instance.
+    assertFalse(first.markStoppingSelf(1));
+    assertEquals("first", slot.get());
+    assertTrue(first.acceptsCredentialSync());
+
+    // After onDestroy, the destroyed instance can never be revived, and a replacement stays intact.
+    first.markDestroyed();
+    assertNull(slot.get());
+    assertFalse(first.acceptsCredentialSync());
+    assertFalse(first.reviveForStart());
+    assertNull(slot.get());
+
+    var second = new AgentService.InstanceLifecycle<>(lock, epochLock, slot::get, slot::set, "second");
+    second.attach();
+    first.markDestroyed();
+    assertEquals("second", slot.get());
+    assertTrue(second.acceptsCredentialSync());
+  }
+
+  private static AgentCredentials fixedCredentials(AgentCredentials.Active current) {
+    return new AgentCredentials() {
+      @Override public Active current() { return current; }
+      @Override public StorageKey storageKey(Account account, long epoch) { return null; }
+    };
+  }
+
   private static NativeMessagesReview review(NativeMessagesReview.Decision decision, long grantExpiry) {
     return new NativeMessagesReview("phone", "enrollment", "daily", 3, "origin", "a".repeat(64), decision,
       grantExpiry, UUID.fromString("b9faa1ab-338f-49f4-a9b4-3615880a290f"), 35_000);
