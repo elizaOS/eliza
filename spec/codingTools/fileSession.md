@@ -196,7 +196,7 @@ type FileToolInput =
   | Grep({ after: O::MaybeInt, around: O::MaybeInt, before: O::MaybeInt, case_insensitive: O::MaybeFlag, file_type: O::MaybeText,
       glob: O::MaybeText, head_limit: O::MaybeInt, multiline: O::MaybeFlag, output_mode: MaybeGrepMode, path: O::MaybeText,
       pattern: O::MaybeText, patterns: O::MaybeTexts, show_line_numbers: O::MaybeFlag, target: MaybeTarget })
-  | Glob({ path: O::MaybeText, pattern: str, target: MaybeTarget })
+  | Glob({ ignore: O::MaybeTexts, path: O::MaybeText, pattern: str, target: MaybeTarget })
   | Ls({ ignore: O::MaybeTexts, path: O::MaybeText, target: MaybeTarget })
 pure val unmodeledFileStep: str = "the file session's steps are checked as functions, not driven as a machine that returns a proof"
 pure val readTool: Action = { name: "READ", contexts: Set(C::Code, C::Terminal, C::Automation), ownContexts: Set(), role: Z::Admin, via: Map(), machine: reflected, effects: [] }

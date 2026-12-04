@@ -919,8 +919,11 @@ async function globFiles(runtime: IAgentRuntime, message: Memory, glob: FileRequ
   if (!walked.ok) return walked.result
 
   const matcher = globToRegExp(pattern)
-  const candidates = walked.value.files.filter((candidate) =>
-    matcher.test(pathRelative(root.resolved, candidate).replace(/\\/g, "/")))
+  const ignorePatterns = (given(glob.ignore) ?? []).map((p) => globToRegExp(p))
+  const candidates = walked.value.files.filter((candidate) => {
+    const rel = pathRelative(root.resolved, candidate).replace(/\\/g, "/")
+    return matcher.test(rel) && !ignorePatterns.some((rx) => rx.test(rel) || rx.test(basename(rel)))
+  })
   const matched: { readonly path: string; readonly mtimeMs: number }[] = []
   const validationBatchSize = 8
   for (let start = 0; start < candidates.length; start += validationBatchSize) {
