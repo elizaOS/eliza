@@ -994,8 +994,16 @@ function deviceRevision(content: string): string {
 
 function canonicalDevicePath(targetPath: string): string {
   const unified = targetPath.replace(/\\/g, "/")
-  const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
-  if (unified.startsWith("/") || segments.length === 0 || segments.includes("..")) return targetPath
+  const segments: string[] = []
+  for (const segment of unified.split("/")) {
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") {
+      segments.pop()
+      continue
+    }
+    segments.push(segment)
+  }
+  if (segments.length === 0) return targetPath
   return segments.join("/")
 }
 
