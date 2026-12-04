@@ -364,11 +364,14 @@ async function performSingleRead(params: {
     const clampedLimit = Math.min(requestedLimit, HARD_OUTPUT_MAX_BYTES)
     const slice = rawBytes.subarray(offset, Math.min(rawBytes.byteLength, offset + clampedLimit))
     const decodedSlice = new TextDecoder("utf-8", { fatal: false }).decode(slice)
-    const end = offset + slice.byteLength
+    const start = Math.min(offset, rawBytes.byteLength)
+    const end = start + slice.byteLength
     const hasMore = end < rawBytes.byteLength
-    const notice = hasMore
-      ? `\n[Showing bytes ${offset}-${end} of ${rawBytes.byteLength}. Ref: ${reference} rev=${meta.revision} offset=${end}]`
-      : ""
+    const notice = offset > rawBytes.byteLength
+      ? `\n[Offset ${offset} is past the end of the file (${rawBytes.byteLength} bytes).]`
+      : hasMore
+        ? `\n[Showing bytes ${offset}-${end} of ${rawBytes.byteLength}. Ref: ${reference} rev=${meta.revision} offset=${end}]`
+        : ""
     return {
       ok: true,
       value: {
@@ -379,7 +382,7 @@ async function performSingleRead(params: {
         stat,
         revision: meta.revision,
         reference,
-        start: offset,
+        start,
         end,
         total: rawBytes.byteLength,
         unit: "byte",
@@ -401,12 +404,15 @@ async function performSingleRead(params: {
   }
 
   const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
-  const endLine = offset + bounded.shownLines
+  const start = Math.min(offset, allLines.length)
+  const endLine = start + bounded.shownLines
   const hasMore = endLine < allLines.length
   const body = params.lineNumbers ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
-  const notice = hasMore
-    ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${meta.revision} offset=${endLine}]`
-    : ""
+  const notice = offset > allLines.length
+    ? `\n[Offset ${offset} is past the end of the file (${allLines.length} lines).]`
+    : hasMore
+      ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${meta.revision} offset=${endLine}]`
+      : ""
 
   return {
     ok: true,
@@ -418,7 +424,7 @@ async function performSingleRead(params: {
       stat,
       revision: meta.revision,
       reference,
-      start: offset,
+      start,
       end: endLine,
       total: allLines.length,
       unit: "line",
@@ -556,7 +562,8 @@ function spendBatchBudget(budget: BatchBudget, chunk: string, separated: boolean
 }
 
 function batchHeader(val: SingleReadResult, end: number): string {
-  const first = val.unit === "line" ? val.start + 1 : val.start
+  const atEnd = val.unit === "line" && val.start === end && end === val.total && val.total > 0
+  const first = atEnd ? end : val.unit === "line" ? val.start + 1 : val.start
   return `=== ${val.path} [${first}..${end}/${val.total}${val.unit === "byte" ? " bytes" : ""} rev=${val.revision}] ===`
 }
 
