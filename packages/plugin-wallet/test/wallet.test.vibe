@@ -32,7 +32,7 @@ module node {
   import { Keypair } from "@solana/web3.js"
   import { Wallet as EvmWallet } from "ethers"
   import { walletPaths, type WalletFamilyName, type WalletNativeExported, type WalletNativeImportPreviewed } from "@elizaos/plugin-wallet-client"
-  import { walletActionName, walletModule, walletModuleName } from "../src/index.vibe"
+  import { walletModule, walletModuleName } from "../src/index.vibe"
   import { walletDigest } from "../src/journal.vibe"
   import { storageKey } from "./support/evm-chain.ts"
 
@@ -92,7 +92,7 @@ module node {
     const start = startAgent({
       launch: {
         schema: 1, character: { name: "Wallet owner", system: "A local wallet test" }, account, model: { backend: "none" }, embeddings: "none", callerRole: "owner", environment,
-        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", walletActionName] }, plugins: { load: [walletModuleName] } },
+        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "WALLET"] }, plugins: { load: [walletModuleName] } },
       },
       authority: { version: 1, token: Redacted.make(token), epoch, storageKey: Redacted.make(storageKey), nativeWalletKey: Redacted.make(nativeKey.toString("base64url")) },
       binding: { kind: "socket", path },
@@ -157,7 +157,7 @@ module node {
       const [message] = await runtime.getMemoriesByIds([id], "messages")
       if (message === undefined) throw new Error("The message was not saved")
       if (speaker === "owner") await attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: asker })
-      return executePlannedToolCall(runtime, { message, userRoles: speaker === "owner" ? ["OWNER"] : ["USER"], activeContexts: ["general"] }, { name: walletActionName, params: { action: subaction } })
+      return executePlannedToolCall(runtime, { message, userRoles: speaker === "owner" ? ["OWNER"] : ["USER"], activeContexts: ["general"] }, { name: "WALLET", params: { action: subaction } })
     }
     return { start, call, loseReply, preview, finish, revealAt, askOnTurn }
   }

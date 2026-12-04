@@ -254,7 +254,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
       if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(DEFAULT_SUBACTION_KEYS.map((key) => params[key]).find((named) => named !== undefined) ?? "")}".`)
       const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params))
       if (Exit.isFailure(decoded)) return refusal(`Invalid ${instance.name} ${variant.wire} parameters: ${String(Cause.squash(decoded.cause))}`)
-      const sender = instance.actsAs.length === 0 ? undefined : await senderOf(instance, runtime, message)
+      const sender = instance.actsAs.length === 0 ? undefined : instance.role === "Guest" && instance.actsAs.length === 1 ? instance.actsAs[0] : await senderOf(instance, runtime, message)
       if (instance.actsAs.length > 0 && (sender === undefined || signed === undefined)) return refusal(`${instance.name} is not available to this caller.`)
       const by = (sender === undefined || signed === undefined ? undefined : signed(sender)) as By
       const purpose = options?.executionPurpose === "scheduled-communications-recap" ? "scheduled-communications-recap" : undefined
