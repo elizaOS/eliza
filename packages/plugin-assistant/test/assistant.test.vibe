@@ -700,6 +700,10 @@ it.effect(`To-dos change once per request, by their text whatever its case or pu
     try equal([renamed.text, (try currentTodos()).todos.slice(-4).map(({ content, todoStatus, completedAt }) => [content, todoStatus, completedAt])], ['Renamed "Pay electricity bill" to "Pay the power bill".', [
       ["Read the news", "TodoPending", 0], ["Read the new", "TodoCompleted", seen.now], ["Pay the power bill", "TodoCompleted", seen.now], ["Read the news.", "TodoPending", 0],
     ]])
+    const learnC = try changeTodos({ op: "create", content: "Learn C" }, heard("s1", "add learn c"))
+    const learnCpp = try changeTodos({ op: "create", content: "Learn C++" }, heard("s2", "add learn c plus plus"))
+    const symbolExact = try changeTodos({ op: "complete", target: "learn c" }, heard("s3", "finished learn c"))
+    try equal([learnC.success, learnCpp.success, symbolExact.success, (try currentTodos()).todos.filter(({ content }) => content.startsWith("Learn C")).map(({ content, todoStatus }) => [content, todoStatus])], [true, true, true, [["Learn C", "TodoCompleted"], ["Learn C++", "TodoPending"]]])
     const preview = try changeTodos({ op: "clear" }, heard("t8", "clear my list"))
     try changeTodos({ op: "create", content: "water plants" }, heard("t9", "add water plants"))
     const cleared = try changeTodos({ op: "clear" }, heard("t10", "yes"))
