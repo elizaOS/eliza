@@ -98,6 +98,7 @@ module node {
     readonly name: string
     readonly type: "file" | "dir" | "symlink"
     readonly size?: number
+    readonly targetIsDir?: boolean
   }
 
   export async function readDirEntriesNode(dir: string): Promise<DirEntryNode[]> {
@@ -107,7 +108,8 @@ module node {
       if (entry.isDirectory()) {
         result.push({ name: entry.name, type: "dir" })
       } else if (entry.isSymbolicLink()) {
-        result.push({ name: entry.name, type: "symlink" })
+        const target = await fs.stat(path.join(dir, entry.name)).catch(() => undefined)
+        result.push({ name: entry.name, type: "symlink", ...(target?.isDirectory() ? { targetIsDir: true } : {}) })
       } else {
         const st = await fs.stat(path.join(dir, entry.name)).catch(() => undefined)
         result.push({ name: entry.name, type: "file", ...(st ? { size: st.size } : {}) })
@@ -962,10 +964,11 @@ export async function lsHandler(runtime: IAgentRuntime, message: Memory, _state?
   if (!listed.ok) return listed.result
   const ignorePatterns = (readStringArrayParam(options, "ignore") ?? []).map((p) => globToRegExp(p))
   const filtered = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
-  const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => a.name.localeCompare(b.name))
-  const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => a.name.localeCompare(b.name))
+  const isFolder = (e: (typeof filtered)[number]) => e.type === "dir" || e.targetIsDir === true
+  const dirs = filtered.filter(isFolder).sort((a, b) => a.name.localeCompare(b.name))
+  const files = filtered.filter((e) => !isFolder(e)).sort((a, b) => a.name.localeCompare(b.name))
   const sorted = [...dirs, ...files]
-  const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (e.type === "dir" ? `${e.name}/` : e.name))]
+  const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (isFolder(e) ? `${e.name}/` : e.name))]
   const bounded = truncateHead(lines.join("\n"), DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
   return successActionResult(
     bounded.text,
