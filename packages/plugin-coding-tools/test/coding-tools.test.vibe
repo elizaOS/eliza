@@ -325,6 +325,15 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         path: manyMatches,
         output_mode: "content",
       }))
+      const hardCapMatches = joinFs(root, "a")
+      try tryPromise(() => writeDiskFile(hardCapMatches, Array.from({ length: 2001 }, () => "x").join("\n")))
+      const hardCapGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        pattern: "x",
+        path: hardCapMatches,
+        output_mode: "content",
+        head_limit: 5000,
+      }))
       try tryPromise(() => Promise.all(Array.from({ length: 5001 }, (_, i) => writeDiskFile(joinFs(root, "many", `m-${i}.txt`), ""))))
       const cappedGlob = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
         action: "glob",
@@ -391,6 +400,13 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         const truncationNotice = /\[Truncated: (\d+)\/400 lines shown/.exec(truncatedGrep.text ?? "")
         assert.ok(truncationNotice, (truncatedGrep.text ?? "").slice(-200))
         assert.equal(truncatedLines.length, Number(truncationNotice[1]) + 1)
+        assert.equal(hardCapGrep.success, true)
+        const hardCapLines = (hardCapGrep.text ?? "").split("\n")
+        assert.ok(hardCapLines.length <= 2000, `returned ${hardCapLines.length} lines`)
+        assert.ok(new TextEncoder().encode(hardCapGrep.text ?? "").length <= 16384, `returned ${new TextEncoder().encode(hardCapGrep.text ?? "").length} bytes`)
+        const hardCapNotice = /\[Truncated: (\d+)\/2001 lines shown/.exec(hardCapGrep.text ?? "")
+        assert.ok(hardCapNotice, (hardCapGrep.text ?? "").slice(-200))
+        assert.equal(hardCapLines.length, Number(hardCapNotice[1]) + 1)
         assert.equal(globRes.success, true)
         assert.match(globRes.text ?? "", /gamma\.ts/)
         assert.equal(lsRes.success, true)

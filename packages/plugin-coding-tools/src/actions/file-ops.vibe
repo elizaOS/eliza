@@ -27,6 +27,7 @@ import {
   DEFAULT_OUTPUT_MAX_BYTES,
   DEFAULT_OUTPUT_MAX_LINES,
   HARD_OUTPUT_MAX_BYTES,
+  HARD_OUTPUT_MAX_LINES,
   basename,
   failureToActionResult,
   formatCompactEditDiff,
@@ -901,7 +902,8 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
       shownLines = 0
       text = footer(0)
     } else {
-      const reserved = truncateHead(combined, headLimit - 1, DEFAULT_OUTPUT_MAX_BYTES - footer(bounded.totalLines).length - 1)
+      const reservedLineLimit = Math.min(headLimit - 1, HARD_OUTPUT_MAX_LINES - 1)
+      const reserved = truncateHead(combined, reservedLineLimit, DEFAULT_OUTPUT_MAX_BYTES - footer(bounded.totalLines).length - 1)
       shownLines = reserved.shownLines
       text = `${reserved.text}\n${footer(reserved.shownLines)}`
     }
