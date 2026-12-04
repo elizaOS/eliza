@@ -265,7 +265,7 @@ export effect function getSecretsForRedaction(): Record<string, string>!!Runtime
   }
   for (const key of try sealedKeys()) {
     const value = storedSetting(key) catch () => null
-    const text = typeof value === "string" ? value.trim() : ""
+    const text = (typeof value === "string" ? value : rawEnv(key) ?? "").trim()
     if (text.length > 0) result[key] = text
   }
   return result
