@@ -254,9 +254,10 @@ pure def lawATitledReadThatAsksIsAnswered(titledNotes: int, nearTitles: int): bo
 The owner often names a note by what it is about rather than by its words:
 "that thing about a fruit" is the note titled "Pineapple". A search of the
 notes by words that no saved note holds still matches nothing, and says so.
-When notes are saved, its answer also lists the titles and IDs of the
-newest of them by their last change, at most twenty, as notes that did not
-match. The answer tells the model that the owner may mean one of them by
+For a word search with no note ID, its answer also lists the titles and
+IDs of up to twenty notes by their last change, newest first, within any
+date range requested. It identifies them as notes that did not match and
+tells the model that the owner may mean one of them by
 meaning: a broader word, a narrower one, a synonym or a category its
 subject belongs to. The model reads the one plainly meant, or names the
 likely ones and asks. An offered note is never a match: the search still

@@ -472,7 +472,10 @@ of the owner's phone, named by its accessible label as the message's
 [screen description](../conversation/turnContext.md) lists it. Both need
 `screen.control.v1`. The agent may name a control by its screen-description
 line, role then quoted label (`tab "Voicemail"`), which names that quoted
-label among the controls of that role only. A label, quoted or not, is 1 to
+label among the controls of that role only. When the whole supplied text
+is itself a listed label, it is matched as that literal label. A line
+whose role is absent from the screen is also matched as plain text.
+A label, quoted or not, is 1 to
 120 characters and the value at most 4,000, neither holding a control
 character other than a fill's line breaks.
 A label names a control by matching exactly; else alone when letter case is

@@ -132,8 +132,9 @@ Declaring a setting secret seals its key and every alias for the runtime.
 The ordinary `getSetting` refuses a sealed key with `SecretSettingRefused`,
 naming the key, instead of reading it as text; every other key reads as
 before. A public declaration never unseals a key another package declared
-secret, so the order in which packages register cannot unseal one. The
-values held under sealed keys are in the runtime's redaction set.
+secret, so the order in which packages register cannot unseal one. For each
+sealed name, core adds the trimmed, non-empty stored text to its redaction
+set, using the process value when no stored string is available.
 
 ```quint
 type PublicRead = RefusedSecret | Read({ value: Value })

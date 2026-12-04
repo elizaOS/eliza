@@ -36,7 +36,12 @@ import { admitProduct, canAdmitProduct, type BuildPurpose, type ProductName } fr
 
 module node {
   import { X509Certificate, createHash } from "node:crypto"
+  import { rmdir } from "node:fs/promises"
   import { crc32 } from "node:zlib"
+
+  export function removeEmptyDirectory(place: string): Promise<void> {
+    return rmdir(place)
+  }
 
   export interface ArchiveFacts {
     readonly storedOnly: boolean
@@ -187,7 +192,7 @@ module node {
     return { storedOnly, descAtRoot: desc !== undefined, framesInEveryPart, parts }
   }
 }
-import { animationParts, enrolledCertificate, inspectBootArchive, parseJson, sha256Hex, storedZip, textOf, urlParts, utf8, type ArchiveFile } from node
+import { animationParts, enrolledCertificate, inspectBootArchive, parseJson, removeEmptyDirectory, sha256Hex, storedZip, textOf, urlParts, utf8, type ArchiveFile } from node
 
 type RawRecord = Readonly<Record<string, unknown>>
 
@@ -301,6 +306,7 @@ const MIME = /^vnd\.android\.cursor\.dir\/vnd\.[a-z0-9][a-z0-9_.-]*$/
 const HEX64 = /^[0-9a-f]{64}$/
 const PLACEHOLDER = /^(unset|todo|tbd)$/i
 const UPDATER_DISABLED = /<bool name="os_update_enabled">false<\/bool>/
+const REVIEWED_UPDATER_SHA256 = "eb9cf0e4b78373a57c9171bbf3c1085f7ebbab32e017c51062d6c1554717cf72"
 const MAX_BOOT_ANIMATION_BYTES = 64 * 1024 * 1024
 const BOOT_ANIMATION_DESTINATION = "$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip"
 const CUTTLEFISH_PRODUCT = "device/google/cuttlefish/vsoc_x86_64_only/phone/aosp_cf.mk"
@@ -653,10 +659,12 @@ effect function consumerMakefiles(output: string, d: ProductDescriptor) {
 
 function updaterState(tree: readonly SourceFile[]): UpdaterSource {
   const config = tree.find((file) => file.path === "res/values/config.xml")
-  return config !== undefined && UPDATER_DISABLED.test(textOf(config.bytes)) ? "ReviewedDisabledUpdater" : "EnabledUpdater"
+  if (config !== undefined && !UPDATER_DISABLED.test(textOf(config.bytes))) return "EnabledUpdater"
+  const inventory = tree.map((file) => [file.path, sha256Hex(file.bytes)])
+  return sha256Hex(utf8(JSON.stringify(inventory))) === REVIEWED_UPDATER_SHA256 ? "ReviewedDisabledUpdater" : "ChangedUpdater"
 }
 
-effect function publish(output: string, planned: ReadonlyMap<string, StagedFile>) {
+effect function publish(output: string, product: string, planned: ReadonlyMap<string, StagedFile>) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const failed = (place: string) => (cause: { readonly message: string }) => new ProductInputUnreadable({ place, message: cause.message })
@@ -667,13 +675,41 @@ effect function publish(output: string, planned: ReadonlyMap<string, StagedFile>
       try mapError(files.makeDirectory(path.dirname(target), { recursive: true }), failed(target))
       try mapError(files.writeFile(target, file.bytes, { flag: "wx", mode: file.mode }), failed(target))
     }
-    for (const top of new Set([...planned.keys()].map((relative) => relative.split("/")[0] ?? relative)))
-      try mapError(files.rename(path.join(temporary, top), path.join(output, top)), failed(path.join(output, top)))
+    const published = new Map<string, FileSystem.File.Info>()
+    const occupied = (place: string) => (cause: { readonly message: string; readonly reason: { readonly _tag: string } }) =>
+      cause.reason._tag === "AlreadyExists"
+        ? new ProductRefused({ product, problems: ["OutputExists"], message: `${place} already exists` })
+        : failed(place)(cause)
+
+    const publishFiles = effect {
+      for (const [relative, content] of planned) {
+        const parts = relative.split("/")
+        let parent = output
+        for (const part of parts.slice(0, -1)) {
+          parent = path.join(parent, part)
+          if (published.has(parent)) continue
+          try mapError(files.makeDirectory(parent), occupied(parent))
+          published.set(parent, try mapError(files.lstat(parent), failed(parent)))
+        }
+        const source = path.join(temporary, ...parts)
+        const dest = path.join(output, ...parts)
+        const info = try mapError(files.lstat(source), failed(source))
+        try mapError(files.link(source, dest), occupied(dest))
+        published.set(dest, info)
+        if (sha256Hex(try readBytes(dest)) !== sha256Hex(content.bytes))
+          throw new ProductInputUnreadable({ place: dest, message: "A staged file changed after it was written" })
+      }
+    }
+    try Effect.onExit(Effect.uninterruptible(publishFiles), (result) => Exit.isSuccess(result) ? Effect.void : effect {
+      for (const [place, original] of [...published].reverse()) {
+        const current = files.lstat(place) catch () => undefined
+        if (current === undefined || current.dev !== original.dev || current.type !== original.type ||
+            Option.isNone(current.ino) || Option.isNone(original.ino) || current.ino.value !== original.ino.value) continue
+        if (original.type === "Directory") try Effect.ignore(tryPromise(() => removeEmptyDirectory(place)))
+        else try Effect.ignore(files.remove(place))
+      }
+    })
   })
-  for (const [relative, file] of planned) {
-    const place = path.join(output, ...relative.split("/"))
-    if (sha256Hex(try readBytes(place)) !== sha256Hex(file.bytes)) throw new ProductInputUnreadable({ place, message: "A staged file changed after it was written" })
-  }
 }
 
 export effect function composeProduct(request: ComposeRequest) {
@@ -734,8 +770,6 @@ export effect function composeProduct(request: ComposeRequest) {
   }
   const problems = compositionProblems(call)
   if (problems.length) throw new ProductRefused({ product: d.productName, problems, message: `${d.productName} cannot be composed: ${problems.join(", ")}` })
-  if (staged.conversion === "ConversionPending") try finalizeNative(request.output, tools)
-  try publish(request.output, planned)
   const digest: Digest = { tag: "Sha256", hex: descriptorSha256 }
   const artifacts: StagedArtifact[] = [...planned.keys()].map((relative) => ({ path: relative, descriptorDigest: digest }))
   const claims: RecordClaim[] = ["ProductStaged"]
@@ -758,16 +792,10 @@ export effect function composeProduct(request: ComposeRequest) {
     artifacts: [...planned].map(([relative, file]) => ({ path: relative, sha256: sha256Hex(file.bytes), descriptorSha256 })),
     claims,
   }
-  try mapError(files.writeFileString(path.join(request.output, "physical-product.json"), `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" }), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
+  add("physical-product.json", utf8(`${JSON.stringify(record, null, 2)}\n`))
+  if (staged.conversion === "ConversionPending") try finalizeNative(output, tools)
+  try publish(output, d.productName, planned)
   return record
-}
-
-effect function checkoutUpdater(reviewed: readonly SourceFile[], staged: string) {
-  const present: readonly SourceFile[] = readSourceTree(staged) catch (): SourceFile[] => []
-  const digests = new Map(present.map((file) => [file.path, sha256Hex(file.bytes)]))
-  const same = present.length === reviewed.length && reviewed.every((file) => digests.get(file.path) === sha256Hex(file.bytes))
-  const state: UpdaterSource = !same ? "ChangedUpdater" : updaterState(present)
-  return state
 }
 
 function enrollmentMakefile(relative: string): string {
@@ -781,7 +809,6 @@ function updaterOverlay(channel: UpdateChannel, certificate: { readonly sha256: 
 export effect function enrollUpdater(request: EnrollmentRequest) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
-  const aosp = request.aosp ?? (try packageAosp())
   const { descriptor: d } = try readDescriptor(request.descriptor)
   const checkout = try mapError(files.realPath(request.checkout), (cause) => new ProductInputUnreadable({ place: request.checkout, message: cause.message }))
   const vendor = `vendor/${d.vendorDirectory}`
@@ -799,8 +826,11 @@ export effect function enrollUpdater(request: EnrollmentRequest) {
     device: request.channel.device,
     otaCertificate: parseDigest(request.channel.otaCertificateSha256),
   }
+  const staged = readSourceTree(path.join(checkout, vendor, "system-updater")) catch (): SourceFile[] => []
+  const reference = request.aosp === undefined ? undefined : try readSourceTree(path.join(request.aosp, "system-updater"))
+  const reviewed = reference === undefined ? "ReviewedDisabledUpdater" : updaterState(reference)
   const state: EnrollmentCheckout = {
-    updater: try checkoutUpdater(try readSourceTree(path.join(aosp, "system-updater")), path.join(checkout, vendor, "system-updater")),
+    updater: reviewed === "ReviewedDisabledUpdater" ? updaterState(staged) : reviewed,
     updaterInherited: textOf(before).includes(`$(call inherit-product, ${vendor}/system-updater/product.mk)`),
     productMakefileMatches: HEX64.test(request.productMakefileSha256) && sha256Hex(before) === request.productMakefileSha256,
     enrollmentExists: (try files.exists(destination)) || (try files.exists(request.receipt)),

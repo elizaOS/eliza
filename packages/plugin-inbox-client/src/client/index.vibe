@@ -1,5 +1,5 @@
 // spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/reads.md, "An attachment hint is kept only as Cloud sent it"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"; spec/inbox/outgoing.md, "A saved attachment of any type is a checked byte copy, never opened"; spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
-// spec/inbox/managedRead.md, "A day recap reads one bounded Gmail page for sent and received mail and reports omissions"
+// spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"
 import { attachmentMark } from "../../gen/inbox__reads.effect.vibe"
 import { reviewOpaqueAttachment, type MailAttachmentReviewer, type OpaqueMailAttachment, type ReviewedMailAttachment } from "../mailbox/attachments.vibe"
 import { utf8Length } from "../mailbox/digest.vibe"

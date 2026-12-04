@@ -82,7 +82,10 @@ pure def wfActionRoleAdmitted(a: Action): Set[(Z::Role, str)] =
   else gatedThrough(a).map(r => stepsOf(a).exclude(admittedFor(a, r)).map(t => (r, t))).flatten()
 ```
 
-### Every gate role below the least one is refused by a step the action drives
+### When an action drives a sender-aware step, at least one step refuses each role below the gate
+
+For an action with no modeled steps, or for a machine with no named senders,
+the runtime gate alone supplies the minimum role.
 
 ```quint
 pure def wfActionRoleTight(a: Action): Set[Z::Role] =
