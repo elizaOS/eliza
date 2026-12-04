@@ -292,13 +292,52 @@ export function formatNumberedLines(text: string, startLineOneBased: number): st
   return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
 }
 
+function splitDisplayLines(text: string): string[] {
+  if (text === "") return []
+  const lines = text.split("\n")
+  if (text.endsWith("\n")) lines.pop()
+  return lines
+}
+
+function pureLineDeletion(beforeText: string, afterText: string): { readonly prefixLines: number; readonly deletedLines: string[] } | undefined {
+  const beforeLines = splitDisplayLines(beforeText)
+  const afterLines = splitDisplayLines(afterText)
+  let prefixLines = 0
+  while (prefixLines < beforeLines.length && prefixLines < afterLines.length && beforeLines[prefixLines] === afterLines[prefixLines]) {
+    prefixLines += 1
+  }
+  let suffixLines = 0
+  while (
+    suffixLines < beforeLines.length - prefixLines &&
+    suffixLines < afterLines.length - prefixLines &&
+    beforeLines[beforeLines.length - 1 - suffixLines] === afterLines[afterLines.length - 1 - suffixLines]
+  ) {
+    suffixLines += 1
+  }
+  if (prefixLines + suffixLines !== afterLines.length) return undefined
+  const deletedLines = beforeLines.slice(prefixLines, beforeLines.length - suffixLines)
+  return deletedLines.length === 0 ? undefined : { prefixLines, deletedLines }
+}
+
+export function editDisplayLine(firstLine: number, beforeText: string, afterText: string): number {
+  const deletion = pureLineDeletion(beforeText, afterText)
+  return deletion ? deletion.prefixLines + 1 : firstLine
+}
+
 export function formatCompactEditDiff(
   filePath: string,
   firstLine: number,
   oldText: string,
   newText: string,
   maxLines = 24,
+  beforeText?: string,
+  afterText?: string,
 ): string {
+  const deletion = beforeText === undefined || afterText === undefined ? undefined : pureLineDeletion(beforeText, afterText)
+  if (deletion) {
+    const removed = deletion.deletedLines.slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
+    return [`@@ ${basename(filePath)}:${deletion.prefixLines + 1} @@`, ...removed].join("\n")
+  }
   const removed = oldText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
   const added = newText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
   return [`@@ ${basename(filePath)}:${firstLine} @@`, ...removed, ...added].join("\n")
