@@ -560,7 +560,9 @@ function stagedOverlayFiles(call: StagingCall, native: NativeOverlay | undefined
   const { files, records } = overlayFiles(call.descriptor, overlayPlan(call), native)
   if (ownerCapability === undefined) return { files, records, ownerFiles: {} }
   const capability = ownerImageCapabilityFiles(call.descriptor.packageName, ownerCapability)
-  return { files: { ...files, ...capability.files, "product.mk": `${files["product.mk"]}${capability.product}` }, records, ownerFiles: capability.files }
+  Object.assign(files, capability.files)
+  files["product.mk"] += capability.product
+  return { files, records, ownerFiles: capability.files }
 }
 
 export function renderOverlay(descriptor: LauncherDescriptor, native?: NativeOverlay): Record<string, string> {
