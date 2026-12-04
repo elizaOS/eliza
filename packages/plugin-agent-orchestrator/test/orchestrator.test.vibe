@@ -2,6 +2,7 @@
 module node {
   import { execFileSync } from "node:child_process"
   import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { createServer } from "node:http"
   import * as os from "node:os"
   import * as path from "node:path"
 
@@ -61,10 +62,43 @@ module node {
     execFileSync("git", ["commit", "-m", "initial"], { cwd: dir, stdio: "ignore" })
     return dir
   }
+
+  export interface CerebrasRequest {
+    readonly path: string
+    readonly authorization: string | undefined
+    readonly body: unknown
+  }
+
+  export interface FakeCerebras {
+    readonly endpoint: string
+    readonly requests: CerebrasRequest[]
+    stop(): Promise<void>
+  }
+
+  export async function startFakeCerebras(content: string): Promise<FakeCerebras> {
+    const requests: CerebrasRequest[] = []
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
+      req.on("end", () => {
+        requests.push({ path: req.url ?? "", authorization: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) })
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens_details: { cached_tokens: 64 } } }))
+      })
+    })
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => resolve()) })
+    const bound = server.address()
+    const port = typeof bound === "object" && bound !== null ? bound.port : 0
+    return {
+      endpoint: `http://127.0.0.1:${port}/v1`,
+      requests,
+      stop: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
+    }
+  }
 }
-import { initTempGitRepo, makeTempDir, removeTempDir, writeFakeAcpAgent, writeTempFile } from node
+import { initTempGitRepo, makeTempDir, removeTempDir, startFakeCerebras, writeFakeAcpAgent, writeTempFile } from node
 import { assert, it } from "@effect/vitest"
-import { MESSAGE_SOURCE_SUB_AGENT, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
+import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, type IAgentRuntime, type Memory, type SecretSettingInput, type SettingInstance, type State, type UUID } from "@elizaos/core"
 import type { PeerDirective } from "../gen/agentOrchestrator.effect.vibe"
 import {
   ACP_SUBPROCESS_SERVICE_TYPE,
@@ -502,9 +536,17 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   const diffClean = reviewDiff({ changedFiles: ["src/a.ts"], diff: "+export const ok = 1;" })
   const criteria = generateDefaultAcceptanceCriteria("Fix login", ["Unnamed file check", "Keep auth green", "Keep auth green"])
   const envelope = parseCompletionEnvelope('```completion-envelope\n{"status":"completed","summary":"Fixed","changedFiles":["src/a.ts"],"tests":[{"command":"vitest","passed":true,"exitCode":0}],"criteria":[{"criterion":"tests","satisfied":true}]}\n```')
-  const cerebrasRoute = resolveFastEvalTarget("EvalDiffCheck", true)
+  const cerebrasRoute = resolveFastEvalTarget("EvalDiffCheck", true, {})
   const archRoute = resolveFastEvalTarget("EvalArchitecturePlan", true)
   const evalUnavailable = try Effect.flip(runFastCodeEval({ kind: "EvalDigestSummary", systemPrefix: "sys", userPayload: "diff", env: {} }))
+  const cerebras = try tryPromise(() => startFakeCerebras("diff looks safe"))
+  const cerebrasSettings: Readonly<Record<string, string>> = { CEREBRAS_API_KEY: "cb-sealed", CEREBRAS_BASE_URL: cerebras.endpoint }
+  const cerebrasRuntime = {
+    getSetting: (key: string) => cerebrasSettings[key] ?? null,
+    getSecret: <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, cerebrasSettings[setting.key]),
+  } as unknown as IAgentRuntime
+  const cerebrasEval = try runFastCodeEval({ kind: "EvalDiffCheck", systemPrefix: "sys", userPayload: "diff", maxTokens: 32, runtime: cerebrasRuntime, env: {} })
+  try tryPromise(() => cerebras.stop())
   const mem = new CuratedCodingMemoryStore()
   const note = mem.harvestVerifiedTask("elizaos/eliza", "task-1", "Never leak sk-abcdefghijklmnopqrstuv in logs")
   try Effect.try(() => {
@@ -520,6 +562,20 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
     assert.strictEqual(cerebrasRoute.lane, "LaneCerebrasFast")
     assert.strictEqual(archRoute.lane, "LaneTextLarge")
     assert.strictEqual(evalUnavailable._tag, "FastEvalFailure")
+    assert.deepStrictEqual(
+      { lane: cerebrasEval.lane, provider: cerebrasEval.provider, content: cerebrasEval.content, cached: cerebrasEval.cachedPromptTokens, requests: cerebras.requests },
+      {
+        lane: "LaneCerebrasFast",
+        provider: "cerebras",
+        content: "diff looks safe",
+        cached: 64,
+        requests: [{
+          path: "/v1/chat/completions",
+          authorization: "Bearer cb-sealed",
+          body: { model: cerebrasRoute.model, temperature: 0, max_tokens: 32, messages: [{ role: "system", content: "sys" }, { role: "user", content: "diff" }] },
+        }],
+      },
+    )
     assert.ok(note.lesson.includes("[REDACTED]"))
   })
 })
