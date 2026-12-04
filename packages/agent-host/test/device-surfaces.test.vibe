@@ -169,7 +169,9 @@ module node {
         await ask("Tap the Stopwatch tab", "clock", stopwatch, undefined, { ...clockTabs, truncated: true }),
         await ask("Choose this phone", "settings", phoneSettings, undefined, accountChoice),
       ],
-      pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap or press a control the screen description lists, propose screen_press of it instead of saying you cannot press it; the phone decides whether it needs review."),
+      pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap, press, open, show, select or switch to a control the screen description lists, a tab included, propose screen_press of it: a press does only what its control does on the phone, such as opening an editor or going back, so it needs no other operation to do that work; the phone decides whether it needs review."),
+      reviewAsked: offered(cloud, 1).description.includes("your screen_press proposal in this turn is what puts that card before them"),
+      marks: ['- button "Call" (outward)\n', '- button "Delete event" (destructive)\n'].map((line) => cloud.calls.some(({ body }) => (body as Completion | undefined)?.messages?.some(({ content }) => typeof content === "string" && content.includes(line)) === true)),
       refusals: refusals.slice(),
     }
     const title = 'Edit the email title to be "test input"'
@@ -523,7 +525,7 @@ module node {
       refused: {
         noteElsewhere: { code: noteElsewhere.toolText.includes("DEVICE_OPERATION_NOT_AVAILABLE_NOW"), sent: noteElsewhere.fresh.length, reply: noteElsewhere.reply },
         noSelection: { code: noSelection.toolText.includes("MAPS_SELECTION_UNAVAILABLE"), sent: noSelection.fresh.length },
-        guessedId: { sent: guessedId.fresh.length, reply: [guessedId.told.includes(`own report: ${JSON.stringify(guessedId.reply)}`), guessedId.told.includes("couldn't tell which photos you meant")] },
+        guessedId: { sent: guessedId.fresh.length, reply: [guessedId.told.includes(`own report: ${JSON.stringify(guessedId.reply)}`), guessedId.told.includes("couldn't tell which photos you meant"), guessedId.toolText.includes("To open an item the screen description lists, press its listed control with screen_press")] },
       },
     }
   }
@@ -539,6 +541,8 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
     dedicated: [[], [], []],
     reviewed: [["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"]],
     pressNotHandedBack: true,
+    reviewAsked: true,
+    marks: [true, true],
     refusals: ["unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "dedicated", "dedicated", "dedicated"],
     inbox: {
       literals: [["direct"], ["direct"]],
@@ -635,7 +639,7 @@ it.live(`One device conversation sends the same tools on every message, whatever
     refused: {
       noteElsewhere: { code: true, sent: 0, reply: "Okay." },
       noSelection: { code: true, sent: 0 },
-      guessedId: { sent: 0, reply: [true, true] },
+      guessedId: { sent: 0, reply: [true, true, true] },
     },
   }))
 }, 120_000)
