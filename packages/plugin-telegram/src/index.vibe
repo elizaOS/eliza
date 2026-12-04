@@ -164,7 +164,7 @@ export {
   configuredTelegramApi, telegramAccountModule, telegramAccountModuleName, telegramAccountModuleWith, telegramAccountServiceType, type TelegramAccountOptions,
 } from "./account/module.vibe"
 export {
-  telegramAccountProviderName, telegramContext, telegramListChatsActionName, telegramReadDayActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName,
+  telegramAccountProviderName, telegramContext,
 } from "./account/agent.vibe"
 export { mtcuteTelegram, type TelegramApp } from "./account/mtproto.vibe"
 export { troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type IncomingUpdate, type QrAnswer, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi } from "./account/api.vibe"

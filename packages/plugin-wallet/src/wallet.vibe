@@ -541,7 +541,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     }), "The desk is full: decide the requests that wait first.")
     const kept = after.waiting.find((request) => request.id === after.issued)
     if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
-    return rowOf(kept, state)
+    return { request: rowOf(kept, state), accepted: after }
   }
 
   effect function intentOf(request: TransferRequest, chainId: string) {
