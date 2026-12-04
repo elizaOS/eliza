@@ -339,8 +339,17 @@ export default withWorkspaceBarrels(defineConfig(
             meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
             create: (context) => {
               const found = []
+              const lookup = /^get(?:Service(?:LoadPromise|sByType)?|TypedService|AllServices)$/
+              const report = (node) => found.push({ node, message: "Reach another package's service with serviceOf or loadService of @elizaos/core, by the key its spec declares (spec/kinds/service.md)." })
               return {
-                "CallExpression > MemberExpression.callee[property.name=/^getService(?:LoadPromise)?$/]": (node) => found.push({ node, message: "Reach another package's service with serviceOf or loadService of @elizaos/core, by the key its spec declares (spec/kinds/service.md)." }),
+                MemberExpression: (node) => {
+                  const name = node.computed ? node.property.type === "Literal" && node.property.value : node.property.name
+                  const outer = node.parent.type === "ChainExpression" ? node.parent.parent : node.parent
+                  if (typeof name === "string" && lookup.test(name) && !(outer.type === "UnaryExpression" && outer.operator === "typeof")) report(node)
+                },
+                "ObjectPattern > Property": (node) => {
+                  if (!node.computed && node.key.type === "Identifier" && lookup.test(node.key.name)) report(node)
+                },
                 "Program:exit": (node) => excess(context, node, found, "service lookup"),
               }
             },
@@ -364,7 +373,7 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/core/src/identity-clusters.vibe": 2,
           "packages/core/src/messaging/interaction-host.vibe": 1,
           "packages/core/src/roles.vibe": 2,
-          "packages/core/src/runtime.vibe": 2,
+          "packages/core/src/runtime.vibe": 4,
           "packages/core/src/runtime/agent-settings.vibe": 1,
           "packages/core/src/runtime/data-mutations.vibe": 1,
           "packages/core/src/runtime/dispatch.vibe": 1,
@@ -378,7 +387,7 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/core/src/services/pairing-integration.vibe": 1,
           "packages/core/src/services/pii-scrub.vibe": 1,
           "packages/core/src/services/task.vibe": 1,
-          "packages/core/src/trajectory-utils.vibe": 1,
+          "packages/core/src/trajectory-utils.vibe": 2,
           "packages/core/src/tunnel-service.vibe": 2,
           "packages/core/src/types/swarm-coordinator.vibe": 1,
           "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
@@ -413,6 +422,7 @@ export default withWorkspaceBarrels(defineConfig(
           "packages/plugin-slack/src/user/module.vibe": 1,
           "packages/plugin-telegram/src/account/module.vibe": 1,
           "packages/plugin-vision/src/index.vibe": 1,
+          "packages/plugin-web-search/src/browser-search.vibe": 1,
           "packages/plugin-workflows/src/automations.vibe": 1,
           "packages/plugin-workflows/src/runtime.vibe": 3,
         },

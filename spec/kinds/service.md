@@ -11,8 +11,9 @@ package reaches the service only through the calls the instance lists, with
 ### A service is a key, whether several classes may hold it, the calls another package may make, and the machine it runs
 
 `drives` maps each call that changes state to the step of the machine it
-performs. `reads` names the calls that change nothing. A call left out is the
-owner's alone.
+performs. `reads` names the calls that perform no step and change nothing:
+gen checks that none of them is a step, and that the rest change nothing is
+the spec's word, read in review. A call left out is the owner's alone.
 
 ```quint
 import machine.* from "../machine"
@@ -36,6 +37,12 @@ pure def wfServiceOnAMachine(x: Service): Set[str] = if (x.machine.steps.size() 
 
 ```quint
 pure def wfServiceDrivesSteps(x: Service): Set[str] = x.drives.keys().map(c => x.drives.get(c)).exclude(x.machine.steps)
+```
+
+### A call that reads is no step of that machine
+
+```quint
+pure def wfServiceReadsNoStep(x: Service): Set[str] = x.reads.intersect(x.machine.steps)
 ```
 
 ### A call is named, and either drives or reads

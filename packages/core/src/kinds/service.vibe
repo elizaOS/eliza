@@ -17,7 +17,10 @@ export type ServiceClassFor<I extends ServiceInstance> = (abstract new (...args:
   readonly allowsMultiple: I["allowsMultiple"]
 }
 
+const minted: unique symbol = Symbol("elizaos.service-key")
+
 export interface ServiceKey<K extends string, V> {
+  readonly [minted]: true
   readonly key: K
   readonly holds: (found: unknown) => found is V
 }
@@ -28,7 +31,7 @@ export error ServiceNotLoaded { key: string; cause?: unknown }
 
 export function serviceKey<I extends ServiceInstance & { readonly allowsMultiple: false }, C extends ServiceClassFor<I>>(instance: I, of: C): ServiceKey<I["key"], ViewOf<C, I>> {
   const made: ServiceClass = of
-  return { key: instance.key, holds: (found: unknown): found is ViewOf<C, I> => found instanceof made }
+  return { [minted]: true as const, key: instance.key, holds: (found: unknown): found is ViewOf<C, I> => found instanceof made }
 }
 
 export function serviceOf<V>(runtime: IAgentRuntime, key: ServiceKey<string, V>): V | null {
