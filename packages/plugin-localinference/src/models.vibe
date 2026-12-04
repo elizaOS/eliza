@@ -1,5 +1,6 @@
 // spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "Only a model in the curated catalog is downloaded, and only when it is not already present"; spec/localInference/models.md, "A download is installed only when every file matches its published digest"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/models.md, "Removing a model first unloads it and clears every slot that named it"; spec/localInference/models.md, "A model whose files cannot be read is reported unreadable, never as absent"; spec/localInference/textAndEmbeddings.md, "Text is generated only by the active model once it is ready"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"
 import { HttpClient, HttpClientRequest } from "effect/http"
+import type { Proven } from "../gen/_machine.ts"
 import {
   Machine, Rejected, allSlots, assignModel, assignedTo, assignmentsUnreadable, canAssignModel, decodeState, enabled, initial, installed, machine, modelOf, withInstall,
   type ActiveStatus, type Event, type InstallPhase, type LocalModels, type ModelSlot,
@@ -55,18 +56,20 @@ export interface ModelsView {
   readonly unreadable: string | null
 }
 
+export type Stepped<T extends Event["type"]> = Proven<LocalModels, "localInference__models", Extract<Event, { readonly type: T }>>
+
 export interface LocalModelsApi {
   readonly catalog: Catalog
   readonly changes: Stream.Stream<LocalModels>
   state(): LocalModels!!
   view(): ModelsView!!
-  download(id: CatalogId): void!Rejected
-  cancelDownload(id: CatalogId): void!Rejected
+  download(id: CatalogId): Stepped<"startDownload">!Rejected
+  cancelDownload(id: CatalogId): Stepped<"cancelDownload">!Rejected
   assign(slot: ModelSlot, id: CatalogId | undefined): void!Rejected
-  activate(id: CatalogId): void!Rejected
-  deactivate(): void!Rejected
-  uninstall(id: CatalogId): void!Rejected
-  repairAssignments(): void!(Rejected | AssignmentsUnreadable)
+  activate(id: CatalogId): Stepped<"activateModel">!Rejected
+  deactivate(): Stepped<"deactivateModel">!Rejected
+  uninstall(id: CatalogId): Stepped<"uninstallModel">!Rejected
+  repairAssignments(): Stepped<"assignmentsRepaired">!(Rejected | AssignmentsUnreadable)
   embeddingModel(): (InstalledModel | undefined)!!
   textModel(): (InstalledModel | undefined)!!
   close(): void!!
@@ -247,13 +250,13 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
     if (state.assignmentsReadable) try orDie(writeAtomically(fs, assignmentsFile, { version: 1, assignments: { ...keptSlots(state), ...recordOf(state, catalog) } }))
   }
 
-  effect function changed(event: Event) {
+  effect function changed<E extends Event>(event: E) {
     const next = try models.send(event)
     try persist()
     return next
   }
 
-  const change = (event: Event) => lock.withPermits(1)(changed(event))
+  const change = <E extends Event>(event: E) => lock.withPermits(1)(changed(event))
 
   effect function stopLoading() {
     if (loading !== undefined) try Fiber.interrupt(loading)
@@ -359,7 +362,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       } satisfies ModelsView
     },
     effect download(id) {
-      try change({ type: "startDownload", modelId: id })
+      const started = try change({ type: "startDownload", modelId: id })
       const model = catalog[id]
       const work = onExit(fetchModel(model), effect (exit) => {
         fibers.delete(id)
@@ -370,58 +373,60 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       })
       const fiber = fork.detached Effect.ignore(work)
       fibers.set(id, fiber)
+      return started
     },
-    effect cancelDownload(id) {
+    cancelDownload: (id) => lock.withPermits(1)(effect {
+      const cancelled = try changed({ type: "cancelDownload", modelId: id })
       const fiber = fibers.get(id)
-      if (fiber === undefined) {
-        try change({ type: "cancelDownload", modelId: id })
-        return
-      }
-      try Fiber.interrupt(fiber)
-    },
+      if (fiber !== undefined) try Fiber.interrupt(fiber)
+      return cancelled
+    }),
     effect assign(slot, id) {
       try change(id === undefined ? { type: "clearAssignment", slot } : { type: "assignModel", slot, modelId: id })
     },
-    activate: (id) => lock.withPermits(1)(effect {
-      uninterruptible {
-        try changed({ type: "activateModel", modelId: id })
-        const load = onExit(engine.load(installedOf(id)), effect (exit) => {
-          if (Exit.hasInterrupts(exit)) return
-          models.send({ type: "finishLoading", loaded: Exit.isSuccess(exit) }) catch effect () => { try engine.unload() }
-        })
-        loading = fork.detached Effect.interruptible(Effect.ignore(load))
-      }
-    }),
+    activate: (id) => lock.withPermits(1)(Effect.uninterruptible(effect {
+      const activated = try changed({ type: "activateModel", modelId: id })
+      const load = onExit(engine.load(installedOf(id)), effect (exit) => {
+        if (Exit.hasInterrupts(exit)) return
+        models.send({ type: "finishLoading", loaded: Exit.isSuccess(exit) }) catch effect () => { try engine.unload() }
+      })
+      loading = fork.detached Effect.interruptible(Effect.ignore(load))
+      return activated
+    })),
     deactivate: () => lock.withPermits(1)(effect {
       try stopLoading()
-      try changed({ type: "deactivateModel" })
+      const deactivated = try changed({ type: "deactivateModel" })
       try engine.unload()
+      return deactivated
     }),
     uninstall: (id) => lock.withPermits(1)(effect {
       const before = try models.get()
-      const event: Event = { type: "uninstallModel", modelId: id }
+      const event = { type: "uninstallModel", modelId: id } satisfies Event
       if (!enabled(before, event)) throw new Rejected({ event, state: before })
       if (before.active === id) {
         try stopLoading()
         try engine.unload()
       }
-      try changed(event)
+      const removed = try changed(event)
       const directory = directoryOf(catalog[id])
       for (const file of files.get(id) ?? []) (fs.remove(path.join(directory, file.path)) catch () => undefined)
       files.delete(id)
       if (catalog[id].source.kind === "bundle") (fs.remove(directory, { recursive: true }) catch () => undefined)
+      return removed
     }),
     repairAssignments: () => lock.withPermits(1)(effect {
       const text = try readText(assignmentsFile)
       const repaired = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
       if (repaired === undefined) throw new AssignmentsUnreadable({ path: assignmentsFile })
-      let state: LocalModels = try models.send({ type: "assignmentsRepaired" })
+      const readable = try models.send({ type: "assignmentsRepaired" })
+      let state: LocalModels = readable
       for (const slot of allSlots) {
         const name = repaired[slotNames[slot]]
         const model = name === undefined ? undefined : modelNamed(name, catalog)
         if (model !== undefined && canAssignModel(state, slot, model.id)) state = try models.send({ type: "assignModel", slot, modelId: model.id })
       }
       try persist()
+      return readable
     }),
     effect embeddingModel() {
       const state = try models.get()
