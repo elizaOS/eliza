@@ -248,7 +248,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const wallet = try openWallet(hostOver(files, chain))
     const unmade = try Effect.forEach([unsealing, wallet], effect (opened) => {
       const answer = try acted(opened, OWNER, { subaction: "accounts" })
-      return [try offered(opened, OWNER), answer.success, answer.text]
+      return [try offered(opened, OWNER), answer.success, answer.text, answer.data]
     })
     const routes = walletPlugin(wallet, OWNER).routes ?? []
     const other = try openWallet(hostOver(files, chain))
@@ -333,8 +333,8 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     }, {
       noKey: { custody: "none", canHold: false, status: 409, reason: "This device gave no storage key to seal a wallet under." },
       unmade: [
-        [true, false, "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."],
-        [true, false, "There is no wallet on this device yet. Only the owner makes one, with Make wallet on the wallet screen; you cannot make it. Nothing was read or sent."],
+        [false, true, "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent.", { custody: "none" }],
+        [true, true, "There is no wallet on this device yet. Only the owner makes one, on the wallet screen; you cannot make it. Nothing was read or sent.", { custody: "none" }],
       ],
       custody: "ready",
       accounts: [
