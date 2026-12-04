@@ -1,0 +1,66 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, it } from "@effect/vitest"
+import { parseAnthropicHttpError } from "../src/errors.vibe"
+import { rateLimitedResponse } from node
+
+module node {
+  export function rateLimitedResponse(headers: Record<string, string>): Response {
+    return new Response('{"type":"error","error":{"type":"rate_limit_error","message":"rate limited"}}', { status: 429, headers })
+  }
+}
+
+effect function failureOf(headers: Record<string, string>) {
+  const response = try Effect.try(() => rateLimitedResponse(headers))
+  return try parseAnthropicHttpError(response, "https://api.anthropic.com/v1/messages")
+}
+
+it.effect("parseAnthropicHttpError rejects overflowing Retry-After delay-seconds instead of producing unsafe integers", effect () => {
+  for (const header of ["999999999999999999999999", "9007199254741"]) {
+    const err = try failureOf({ "retry-after": header })
+    assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for overflowing Retry-After: ${header}`)
+  }
+})
+
+it.effect("parseAnthropicHttpError rejects malformed Retry-After values while preserving valid RFC 9110 values", effect () => {
+  for (const invalid of [
+    "",
+    " ",
+    "0x10",
+    "1e3",
+    "1.5",
+    "-5",
+    "retry 10",
+    "foo 2026",
+    "Wed, 30 Feb 2026 12:00:00 GMT",
+    "Sun, 29 Feb 2026 12:00:00 GMT",
+    "Mon, 29 Feb 2100 12:00:00 GMT",
+    "Thu, 31 Apr 2026 12:00:00 GMT",
+    "Wed, 21 Oct 2026 24:00:00 GMT",
+    "Wed, 21 Oct 2026 12:60:00 GMT",
+    "Wed, 21 Oct 2026 12:00:60 GMT",
+  ]) {
+    const err = try failureOf({ "retry-after": invalid })
+    assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for invalid Retry-After: ${JSON.stringify(invalid)}`)
+  }
+
+  const delayErr = try failureOf({ "retry-after": "120" })
+  assert.strictEqual(delayErr.retryAfterMs, 120_000)
+
+  const pastErr = try failureOf({ "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" })
+  assert.strictEqual(pastErr.retryAfterMs, 0)
+
+  const before = Date.now()
+  const futureErr = try failureOf({ "retry-after": "Wed, 21 Oct 2099 07:28:00 GMT" })
+  const expected = Date.parse("2099-10-21T07:28:00Z") - before
+  assert.isTrue(futureErr.retryAfterMs !== undefined && futureErr.retryAfterMs <= expected && futureErr.retryAfterMs > expected - 60_000, `expected retryAfterMs near ${expected}, got ${futureErr.retryAfterMs}`)
+})
+
+it.effect("parseAnthropicHttpError validates the retry-after-ms header with the same strictness", effect () => {
+  const okErr = try failureOf({ "retry-after-ms": "2500" })
+  assert.strictEqual(okErr.retryAfterMs, 2500)
+
+  for (const invalid of ["1.5", "0x10", "1e3", "999999999999999999999999"]) {
+    const err = try failureOf({ "retry-after-ms": invalid })
+    assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for invalid retry-after-ms: ${invalid}`)
+  }
+})
