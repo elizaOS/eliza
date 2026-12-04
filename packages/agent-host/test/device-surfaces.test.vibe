@@ -117,6 +117,10 @@ module node {
     const newNote = { role: "button", label: "New note" } as const
     const notesHeader = { controls: [{ role: "button", label: "Notes options" } as const, newNote, { role: "button", label: "Record voice" } as const], truncated: false }
     const voicemail = { role: "tab", label: "Voicemail" } as const
+    const thisEventOnly = { role: "option", label: "This event only" } as const
+    const editScope = { controls: [thisEventOnly, { role: "option", label: "All events" } as const], truncated: false }
+    const phoneSettings = { role: "button", label: "Phone settings" } as const
+    const accountChoice = { controls: [{ role: "option", label: "This phone" } as const, phoneSettings], truncated: false }
     const phoneTabs = { controls: [{ role: "tab", label: "Recents" } as const, { role: "tab", label: "Keypad" } as const, voicemail], truncated: false }
     const general = {
       positive: [
@@ -131,6 +135,7 @@ module node {
         await ask("Tap the Timer tab", "clock", timers, undefined, clockTabs),
         await ask("Tap the new note button", "notes", newNote, undefined, notesHeader),
         await ask("Show my voicemail", "phone", voicemail, undefined, phoneTabs),
+        await ask("Tap This event only", "calendar", thisEventOnly, undefined, editScope),
       ],
       unrelated: [
         await ask("What does Flash on do?", "camera", flash),
@@ -162,6 +167,7 @@ module node {
         await ask("Tap the Alarm tab", "clock", alarms, undefined, { controls: [alarms, { role: "tab", label: "Alarm sounds" }], truncated: false }),
         await ask("Tap lap", "clock", laps, undefined, { controls: [{ role: "button", label: "Lap" }, laps], truncated: false }),
         await ask("Tap the Stopwatch tab", "clock", stopwatch, undefined, { ...clockTabs, truncated: true }),
+        await ask("Choose this phone", "settings", phoneSettings, undefined, accountChoice),
       ],
       pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap or press a control the screen description lists, propose screen_press of it instead of saying you cannot press it; the phone decides whether it needs review."),
       refusals: refusals.slice(),
@@ -528,10 +534,10 @@ import { navigationHomes, navigationWithoutViews, oneConversation, proposeScreen
 it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "use the requested screen controls", proposeScreenControls)
   try Effect.try(() => assert.deepStrictEqual(observed, {
-    positive: [["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"]],
+    positive: [["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"]],
     unrelated: [[], [], [], [], [], [], [], [], [], []],
     dedicated: [[], [], []],
-    reviewed: [["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"]],
+    reviewed: [["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"], ["review"]],
     pressNotHandedBack: true,
     refusals: ["unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "unasked", "dedicated", "dedicated", "dedicated"],
     inbox: {

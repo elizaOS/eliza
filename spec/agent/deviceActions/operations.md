@@ -493,11 +493,14 @@ screen label, a known phrase for that view ("zoom to 2x" for Camera's
 "Zoom 2x"), or, on a screen described in full, words that start its label
 and no other listed control's up to a word boundary ("tap Choose date" for
 "Choose date: December"). The name may follow a leading the, my or this
-("show my voicemail"); on a screen described in full it may also end in a
-word for the control's own role, such as tab, button or switch, and give a
-whole label without its closing plural s, as long as it names no other
-listed control ("tap the timer tab" for the tab "Timers", "tap the new note
-button" for "New note").
+("show my voicemail"), and is heard both with and without it, so a label
+that begins with that word is named whole ("tap This event only"). Words
+that are a listed label name that control, and only when they are no other
+control's label; words that are none name a control as above. On a screen
+described in full the name may also end in a word for the control's own
+role, such as tab, button or switch, or give a whole label without its
+closing s, as long as it names no other listed control ("tap the timer tab"
+for the tab "Timers", "tap the new note button" for "New note").
 A direct fill also names the
 same field and gives the exact value to write. In an Inbox draft showing
 both editable Subject and Message fields, "edit the email title to be"

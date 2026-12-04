@@ -47,8 +47,10 @@ const controlPhrases = new Map([
 ])
 const callViews = new Set(["phone", "contacts", "voicemail"])
 const sendViews = new Set(["inbox", "messages", "slack", "telegram"])
-const pressRequest = /^(?:press|tap|click|toggle|select|choose|open|show|switch to) (?:the |my |this )?(.+)$/u
-const roleWords = new Map([["button", ["button", "icon"]], ["tab", ["tab"]], ["toggle", ["toggle", "switch"]], ["option", ["option"]], ["link", ["link"]]])
+const pressRequest = /^(?:press|tap|click|toggle|select|choose|open|show|switch to) (.+)$/u
+const roleWords: Readonly<Partial<Record<ScreenControl["role"], readonly string[]>>> = {
+  button: ["button", "icon"], tab: ["tab"], toggle: ["toggle", "switch"], option: ["option"], link: ["link"],
+}
 const notAnInstruction = /^(?:(?:what|why|how|when|where|which|who|whose|is|are|was|were|does|did|should|has|have)|(?:i|i['’]m|it|it['’]s|its|this|that|the|there|my|he|she|they|we))\b/u
 const blockedClause = /(?:\b(?:don['’]t|do not|never|without|instead|unless|but|then|whether|what)\b|["“”`])/u
 const inboxFieldCommands = new Map([
@@ -94,17 +96,24 @@ function inboxDraftRequest(screen: ScreenDescription, control: ScreenControl, la
   return current === "" || current.endsWith("…") || screen.truncated ? "InboxDraftIncomplete" : "ScreenUnclear"
 }
 
-function spokenForms(target: string, control: ScreenControl): readonly string[] {
-  return [target, ...(roleWords.get(control.role) ?? []).flatMap((word) => target.endsWith(` ${word}`) ? [target.slice(0, -word.length - 1)] : [])]
+function spokenNames(said: string): readonly string[] {
+  const bare = said.replace(/^(?:the|my|this) /u, "")
+  return bare === said ? [said] : [said, bare]
 }
 
-function namedAsSpoken(screen: ScreenDescription, control: ScreenControl, target: string): boolean {
-  if (screen.truncated) return false
-  const started = screen.controls.filter((other) => {
+function spokenForms(name: string, control: ScreenControl): readonly string[] {
+  return [name, ...(roleWords[control.role] ?? []).flatMap((word) => name.endsWith(` ${word}`) ? [name.slice(0, -word.length - 1)] : [])]
+}
+
+function namedControls(screen: ScreenDescription, said: string): readonly ScreenControl[] {
+  const names = spokenNames(said)
+  const exact = screen.controls.filter((other) => names.includes(normalized(other.label)))
+  if (exact.length > 0 || screen.truncated) return exact
+  return screen.controls.filter((other) => {
     const label = normalized(other.label)
-    return spokenForms(target, other).some((words) => label === `${words}s` || (label.startsWith(words) && /^(?:$|[^\p{L}\p{N}])/u.test(label.slice(words.length))))
+    return names.flatMap((name) => spokenForms(name, other))
+      .some((words) => label === `${words}s` || (label.startsWith(words) && /^(?:$|[^\p{L}\p{N}])/u.test(label.slice(words.length))))
   })
-  return started.length === 1 && started[0] === control
 }
 
 function ownerRequest(ownerText: string, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
@@ -119,8 +128,9 @@ function ownerRequest(ownerText: string, screen: ScreenDescription, control: Scr
   const press = normalized(command).replace(/[.!?]+$/u, "")
   const knownTarget = controlPhrases.get(view)?.get(press)
   if (knownTarget !== undefined) return knownTarget === label ? "ScreenExplicit" : "ScreenNotAsked"
-  const target = pressRequest.exec(press)?.[1]
-  if (target !== undefined && (target === label || namedAsSpoken(screen, control, target))) return "ScreenExplicit"
+  const said = pressRequest.exec(press)?.[1]
+  const meant = said === undefined ? [] : namedControls(screen, said)
+  if (meant.length === 1 && meant[0] === control) return "ScreenExplicit"
   return press !== "" && !blockedClause.test(press) && !notAnInstruction.test(press) ? "ScreenUnclear" : "ScreenNotAsked"
 }
 
