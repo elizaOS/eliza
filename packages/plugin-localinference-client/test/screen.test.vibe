@@ -118,6 +118,13 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
   try Effect.try(() => assert.deepStrictEqual(rest.ready.map(spokenForm), ["Next, Dr. Lee at nine oh five."]))
 })
 
+it.effect(`A clock range with the meridiem on its start joins with "to" (spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    ["It runs 3 pm - 4.", "It runs 3 pm - 4:30.", "Meet 3pm-4.", "It runs 3 - 4 pm.", "It takes 5–10 minutes.", "Chapter 3 - 4 is short."].map(spokenForm),
+    ["It runs three P M to four.", "It runs three P M to four thirty.", "Meet three P M to four.", "It runs three to four P M.", "It takes 5 to 10 minutes.", "Chapter 3 to 4 is short."],
+  ))
+})
+
 const listening: ListenerStatus = { available: true, state: "LISTENING", label: "Listening", consented: true, listening: true, microphoneOpen: true }
 
 interface Sense {
