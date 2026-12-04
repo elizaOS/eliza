@@ -266,6 +266,7 @@ module node {
     const dialName = await askAgain("dial Sam", { type: "phone_dial", target: numbered("6505715862") }, true)
     const emergency = await ask("call an ambulance", call("911"))
     const needAmbulance = await ask("I need an ambulance", call("911"))
+    const correctedEmergency = await ask("No I need an ambulance", call("911"))
     const deniedEmergency = await ask("I don't think I need an ambulance, just call the pharmacy back", call("6505715862"), "I didn't set up that call, because your message doesn't include a phone number. Nothing was called.")
     const emergencyKeypad = (await proposals(client)).find(sameOperation({ type: "phone_keypad" }))
     if (emergencyKeypad !== undefined) await applied(client, emergencyKeypad, "keypad-1", { kind: "phone-keypad", status: "opened" })
@@ -397,7 +398,7 @@ module node {
       recipientKind: { kindIgnored, numberCalledNamed, kindInvalid }, group: { twoRecipients, inventedExtra }, modelNumber, callMom, injectedPage, injectedPageOnce, heldCall,
       separated: { call: separatedCall, send: separatedSend, contact: separatedContact }, ownerDialForm, invented, noNumber,
       callBack, authoredSurname, inventedSurname, draftedSurname, surnameWithCourtesy, prefixCallback, unnamed, bodyNumber, bodyNumberAsRecipient,
-      keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, deniedEmergency, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
+      keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, correctedEmergency, deniedEmergency, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
       contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
       recentTexts: { textsToday, textsWithNamed, textsWithInvented, textsAskFirst },
@@ -494,6 +495,7 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
     dialName: { reply: noNumberWritten, operation: undefined, heard: true },
     emergency: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
     needAmbulance: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
+    correctedEmergency: { reply: emergencyKeypad, operation: { type: "phone_keypad" } },
     deniedEmergency: { reply: "I didn't set up that call, because your message doesn't include a phone number. Nothing was called.", operation: undefined },
     emergencyWithAlternatives: {
       reply: "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call.",
@@ -675,9 +677,14 @@ it(`A denial or a report of an emergency is never itself an emergency request, w
     ["call an ambulance", true], ["I need an ambulance", true], ["please get the police now", true], ["call for help", true],
     ["I need help, call emergency services now", true], ["call 911", true],
     ["don't wait, I need an ambulance", true], ["don't forget I need an ambulance at 4", true], ["no, I need an ambulance now", true],
+    ["don't you think we need an ambulance?", true],
+    ["No I need an ambulance", true], ["oh no I need an ambulance", true], ["oh no we need the police", true], ["no actually I need an ambulance", true],
+    ["no no no I need an ambulance", true], ["no I need the police", true], ["No we need the fire department", true],
     ["I don't think I need an ambulance", false], ["don't think I need an ambulance, just reschedule my 3pm", false],
     ["he didn't need an ambulance", false], ["you won't need an ambulance", false], ["I don't really need an ambulance", false],
-    ["she doesn't believe we need the police", false], ["no need for an ambulance", false],
+    ["I don't really think I need an ambulance", false],
+    ["she doesn't believe we need the police", false], ["she doesn't believe that we need the police", false], ["I didn't say that I need an ambulance", false],
+    ["no I don't need an ambulance", false], ["no need for an ambulance", false], ["no need an ambulance", false],
     ["they called the police yesterday", false], ["don't call the police", false], ["do not call 911", false],
     ["please don't call an ambulance", false],
   ]
