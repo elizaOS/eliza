@@ -590,6 +590,24 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
         cleanup: true,
       }))
       const restoredCwd = cwdSvc.getCwd("room-wt-journey")
+      const enteredAgain = try tryPromise(() => worktreeAction.handler(env.runtime, msg, emptyState, {
+        action: "enter",
+        branch: "feature/test-wt-again",
+        path: wtDir,
+      }))
+      try tryPromise(() => removeDir(wtDir))
+      const listed = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, { action: "ls" }))
+      const cwdAfterVanish = cwdSvc.getCwd("room-wt-journey")
+      const depthAfterVanish = cwdSvc.worktreeDepth("room-wt-journey")
+      const relativeRead = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: "README.txt" }))
+      const exitAfterVanish = try tryPromise(() => worktreeAction.handler(env.runtime, msg, emptyState, { action: "exit" }))
+      const enteredThird = try tryPromise(() => worktreeAction.handler(env.runtime, msg, emptyState, {
+        action: "enter",
+        branch: "feature/test-wt-third",
+        path: wtDir,
+      }))
+      try tryPromise(() => removeDir(wtDir))
+      const relativeReadFirst = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: "README.txt" }))
 
       try check(() => {
         assert.equal(entered.success, true)
@@ -599,6 +617,20 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
         assert.equal(scratchKept, "uncommitted")
         assert.equal(exited.success, true)
         assert.equal(restoredCwd, repo)
+        assert.equal(enteredAgain.success, true)
+        assert.equal(listed.success, true)
+        assert.match(listed.text ?? "", /no longer exists; cwd restored to/)
+        assert.equal((listed.text ?? "").includes(`Directory: ${repo}`), true)
+        assert.equal(cwdAfterVanish, repo)
+        assert.equal(depthAfterVanish, 0)
+        assert.equal(relativeRead.success, true)
+        assert.match(relativeRead.text ?? "", /hello/)
+        assert.equal(exitAfterVanish.success, false)
+        assert.equal(enteredThird.success, true)
+        assert.equal(relativeReadFirst.success, true)
+        assert.match(relativeReadFirst.text ?? "", /no longer exists; cwd restored to/)
+        assert.match(relativeReadFirst.text ?? "", /hello/)
+        assert.deepEqual((relativeReadFirst.data as Record<string, unknown>).cwd_restored_from, [wtDir])
       })
     },
     Effect.ignore(effect {

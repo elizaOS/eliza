@@ -679,11 +679,22 @@ export class SessionCwdService extends Service {
     return specCurrentCwd(this.sessionFor(conversationId))
   }
 
-  async getExistingCwd(conversationId: string | undefined): Promise<{ readonly cwd: string; readonly fallback: boolean }> {
-    const candidate = this.getCwd(conversationId)
-    if (await existsDirNode(candidate)) return { cwd: candidate, fallback: false }
+  async getExistingCwd(conversationId: string | undefined): Promise<{ readonly cwd: string; readonly fallback: boolean; readonly popped: readonly string[] }> {
+    if (!conversationId) {
+      const fallback = this.defaultCwd()
+      return { cwd: fallback, fallback: !(await existsDirNode(fallback)), popped: [] }
+    }
+    const popped: string[] = []
+    let current = this.sessionFor(conversationId)
+    while (canExitWorktree(current) && !(await existsDirNode(specCurrentCwd(current)))) {
+      popped.push(specCurrentCwd(current))
+      current = specExitWorktree(current, false)
+    }
+    if (popped.length > 0) this.worktrees.set(conversationId, current)
+    const candidate = specCurrentCwd(current)
+    if (await existsDirNode(candidate)) return { cwd: candidate, fallback: popped.length > 0, popped }
     const fallback = this.defaultCwd()
-    return { cwd: fallback, fallback: true }
+    return { cwd: fallback, fallback: true, popped }
   }
 
   setCwd(conversationId: string, absPath: string): void {
@@ -726,6 +737,11 @@ export class SessionCwdService extends Service {
     const state = this.sessionFor(conversationId)
     return { baseCwd: state.baseCwd, stack: state.stack.slice(), cleanedCount: state.cleanedCount }
   }
+}
+
+export function cwdRestoredNotice(popped: readonly string[], cwd: string): string | undefined {
+  if (popped.length === 0) return undefined
+  return `[Worktree ${popped.join(", ")} no longer exists; cwd restored to ${cwd}]`
 }
 
 export function resolveInputPath(
