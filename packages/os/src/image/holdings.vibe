@@ -93,7 +93,7 @@ export function requestedPermissions(badging: string, imageSdk: number): readonl
     .filter(([, , maxSdk]) => maxSdk === undefined || Number(maxSdk) >= imageSdk).map(([, name = ""]) => name)
 }
 
-export function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
+function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
   const pkg = escapeRegExp(packageName)
   const listed = (element: string) => xml.flatMap((text) => [...text.matchAll(new RegExp(`<${element} package="${pkg}">([\\s\\S]*?)</${element}>`, "g"))]
     .flatMap(([, body = ""]) => [...body.matchAll(/<permission name="([^"]+)"/g)].map(([, name = ""]) => name)))
@@ -115,13 +115,13 @@ export function stagedPolicy(xml: readonly string[], packageName: string): Pick<
   return { allowList: listed("privapp-permissions"), grants: listed("exception"), access: (Object.keys(held) as LauncherHeld[]).filter((key) => held[key]) }
 }
 
-export function privilegedProductModule(rulesFile: string, rules: string): boolean {
+function privilegedProductModule(rulesFile: string, rules: string): boolean {
   return rulesFile.endsWith(".bp")
     ? [...rules.matchAll(/android_app_import \{([\s\S]*?)\n\}/g)].some(([, body = ""]) => body.includes('apk: "Launcher.apk"') && body.includes("privileged: true,") && body.includes("product_specific: true,"))
     : rules.includes("LOCAL_SRC_FILES := Launcher.apk") && rules.includes("LOCAL_PRIVILEGED_MODULE := true") && rules.includes("LOCAL_PRODUCT_MODULE := true")
 }
 
-export function resourceValue(dump: string, resource: string): string | undefined {
+function resourceValue(dump: string, resource: string): string | undefined {
   const lines = dump.split("\n")
   const at = lines.findIndex((line) => new RegExp(`^\\s+resource 0x[0-9a-f]+ ${escapeRegExp(resource)}(?:\\s|$)`).test(line))
   if (at < 0) return undefined
