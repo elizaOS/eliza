@@ -47,7 +47,7 @@ pure def wfActionHasContext(a: Action): Set[str] = if (a.contexts.size() + a.own
 ### Each context of an action's plugin is named
 
 ```quint
-pure def wfActionOwnContextsNamed(a: Action): Set[str] = a.ownContexts.filter(c => c == "")
+pure def wfActionOwnContextsNamed(a: Action): Set[str] = if (a.ownContexts.contains("")) Set(a.name) else Set()
 ```
 
 ### An action's least role is one a gate can name
