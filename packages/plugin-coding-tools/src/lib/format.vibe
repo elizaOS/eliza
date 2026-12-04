@@ -52,7 +52,8 @@ function truncateWindow(
   const effectiveMaxBytes = Math.min(Math.max(64, maxBytes), HARD_OUTPUT_MAX_BYTES)
   const lines = input.length === 0 ? [] : input.split("\n")
   const totalBytes = utf8ByteLength(input)
-  const projection = projectOutput(lines.length, totalBytes, effectiveMaxLines, effectiveMaxBytes)
+  const lineCount = lines.length - (input.endsWith("\n") ? 1 : 0)
+  const projection = projectOutput(lineCount, totalBytes, effectiveMaxLines, effectiveMaxBytes)
   if (!projection.truncated) {
     return {
       text: input,
@@ -90,7 +91,7 @@ function truncateWindow(
       endLine: kept.length,
     }
   }
-  const floor = Math.max(0, lines.length - effectiveMaxLines)
+  const floor = Math.max(0, lineCount - effectiveMaxLines)
   for (let i = lines.length - 1; i >= floor; i -= 1) {
     const piece = (kept.length === 0 ? "" : "\n") + lines[i]
     const pieceBytes = utf8ByteLength(piece)

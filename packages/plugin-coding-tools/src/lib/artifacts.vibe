@@ -158,7 +158,7 @@ const artifactRegistry = new Map<string, ShellOutputArtifact>()
 function measureStream(text: string): ShellStreamMetrics {
   return {
     bytes: new TextEncoder().encode(text).byteLength,
-    lines: text.length === 0 ? 0 : text.split("\n").length,
+    lines: text.length === 0 ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0),
     chars: text.length,
   }
 }
