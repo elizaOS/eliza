@@ -223,9 +223,9 @@
     "signOff": true,
     "remote": {
       "commands": {
-        "check": { "memoryGb": 14 },
-        "verify": { "memoryGb": 14 },
-        "typecheck": { "memoryGb": 12 },
+        "check": { "memoryGb": 20 },
+        "verify": { "memoryGb": 20 },
+        "accept": { "memoryGb": 20 },
         "turbo": { "memoryGb": 12 }
       }
     }
