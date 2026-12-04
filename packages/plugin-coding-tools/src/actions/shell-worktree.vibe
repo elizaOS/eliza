@@ -47,6 +47,7 @@ import {
   resolveInputPath,
   runGitCommand,
   runShellProcessNode,
+  statPathNode,
   workspaceAccess,
   type BackgroundShellService,
   type BackgroundShellSessionSnapshot,
@@ -153,6 +154,13 @@ async function resolveValidatedCwd(
       ok: false,
       result: failureToActionResult({ reason: check.reason === "blocked" ? "path_blocked" : "invalid_param", message: check.message }),
     }
+  }
+  const stat = await statPathNode(check.resolved)
+  if (!stat.exists) {
+    return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `working directory does not exist: ${check.resolved}` }) }
+  }
+  if (!stat.isDirectory) {
+    return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `working directory is not a directory: ${check.resolved}` }) }
   }
   return { ok: true, cwd: check.resolved, root: check.root }
 }
