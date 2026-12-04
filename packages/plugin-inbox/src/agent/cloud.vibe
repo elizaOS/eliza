@@ -4,7 +4,7 @@ import type { IAgentRuntime } from "@elizaos/core"
 import { FetchHttpClient, type HttpClient } from "effect/http"
 import { chooseManagedReadGrant, mailReaderOf, managedReadBrokerToken, Schemas, type ManagedReadGrant, type SecretBrokerBearer } from "../../gen/inbox__managedRead.effect.vibe"
 import {
-  managedGmailClient, type ManagedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, type MailFailure, gmailGrantTier, gmailReadable, type GmailGrantTier,
+  managedGmailClient, type ManagedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, type MailFailure, type GmailAccount, gmailGrantTier, gmailReadable, type GmailGrantTier,
 } from "@elizaos/plugin-inbox-client"
 import { brokerPrivate, brokerTransport, refusalCode } from "./broker.vibe"
 
@@ -45,8 +45,25 @@ export effect function agentGmailClient(runtime: IAgentRuntime): (ManagedGmailCl
   return transport === undefined ? undefined : managedGmailClient(transport)
 }
 
-export effect function observeManagedReadGrant(client: ManagedGmailClient): { readonly grant: ManagedReadGrant; readonly tier: GmailGrantTier }!MailFailure {
-  const readable = (try client.gmailAccounts()).filter(gmailReadable)
-  const grant = chooseManagedReadGrant(readable.map((account) => account.connectionId))
-  return { grant, tier: gmailGrantTier(grant.tag === "OneReadableGrant" ? readable[0] : undefined) }
+export type ReadableGmailAccount = GmailAccount & { readonly connectionId: string }
+
+function isReadableAccount(account: GmailAccount): account is ReadableGmailAccount {
+  return gmailReadable(account) && account.connectionId !== null && account.connectionId !== ""
+}
+
+function highestGrantTier(grants: readonly ReadableGmailAccount[]): GmailGrantTier {
+  if (grants.length === 0) return "none"
+  return grants.some((account) => gmailGrantTier(account) === "modify") ? "modify" : "readonly"
+}
+
+export effect function observeReadableGrants(client: ManagedGmailClient): { readonly grants: readonly ReadableGmailAccount[]; readonly tier: GmailGrantTier }!MailFailure {
+  const grants = (try client.gmailAccounts()).filter(isReadableAccount)
+  return { grants, tier: highestGrantTier(grants) }
+}
+
+export effect function observeManagedReadGrant(client: ManagedGmailClient, requestedId = ""): { readonly grant: ManagedReadGrant; readonly tier: GmailGrantTier }!MailFailure {
+  const { grants } = try observeReadableGrants(client)
+  const grant = chooseManagedReadGrant(grants.map((account) => account.connectionId), requestedId)
+  const matched = grant.tag === "OneReadableGrant" ? grants.find((account) => account.connectionId === grant.grantId) : undefined
+  return { grant, tier: gmailGrantTier(matched) }
 }

@@ -273,7 +273,7 @@ function browserPageText(page: BrowserPage): string {
 }
 
 function controlLine({ role, label, value, disabled, consequence }: ScreenDescription["controls"][number]): string {
-  const marks = [...(value === undefined ? [] : [`value ${JSON.stringify(value)}`]), ...(disabled === true ? ["disabled"] : []), ...(consequence === undefined ? [] : [`${consequence}: needs the owner's approval`])]
+  const marks = [...(value === undefined ? [] : [`value ${JSON.stringify(value)}`]), ...(disabled === true ? ["disabled"] : []), ...(consequence === undefined ? [] : [consequence])]
   return `- ${role} ${JSON.stringify(label)}${marks.length === 0 ? "" : ` (${marks.join("; ")})`}`
 }
 

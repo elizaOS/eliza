@@ -22,7 +22,8 @@ const AMOUNT = "1000000000000000"
 
 module node {
   import * as NodeServices from "@effect/platform-node/NodeServices"
-  import { startAgent } from "@elizaos/agent-host"
+  import { startAgent, type RunningAgent } from "@elizaos/agent-host"
+  import { attestAuthenticatedApiDeliveryAudience, ChannelType, executePlannedToolCall, stringToUuid } from "@elizaos/core"
   import { Effect, Redacted, Schema } from "effect"
   import { createHmac, randomBytes, randomUUID } from "node:crypto"
   import { chmod, stat, writeFile } from "node:fs/promises"
@@ -31,7 +32,7 @@ module node {
   import { Keypair } from "@solana/web3.js"
   import { Wallet as EvmWallet } from "ethers"
   import { walletPaths, type WalletFamilyName, type WalletNativeExported, type WalletNativeImportPreviewed } from "@elizaos/plugin-wallet-client"
-  import { walletModule, walletModuleName } from "../src/index.vibe"
+  import { walletActionName, walletModule, walletModuleName } from "../src/index.vibe"
   import { walletDigest } from "../src/journal.vibe"
   import { storageKey } from "./support/evm-chain.ts"
 
@@ -91,7 +92,7 @@ module node {
     const start = startAgent({
       launch: {
         schema: 1, character: { name: "Wallet owner", system: "A local wallet test" }, account, model: { backend: "none" }, embeddings: "none", callerRole: "owner", environment,
-        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [walletModuleName] } },
+        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", walletActionName] }, plugins: { load: [walletModuleName] } },
       },
       authority: { version: 1, token: Redacted.make(token), epoch, storageKey: Redacted.make(storageKey), nativeWalletKey: Redacted.make(nativeKey.toString("base64url")) },
       binding: { kind: "socket", path },
@@ -146,7 +147,19 @@ module node {
     function revealAt({ family, address }: { family: WalletFamilyName; address: string }) {
       return call(walletPaths.nativeExport, { family, address, ...approval("eliza.native.wallet-export.v1", family, [address]) })
     }
-    return { start, call, loseReply, preview, finish, revealAt }
+    async function askOnTurn(agent: RunningAgent, subaction: string, speaker: "owner" | "stranger" = "owner") {
+      const runtime = agent.runtime
+      const asker = stringToUuid(speaker === "owner" ? `account:${userId}` : `account:${userId}:stranger`)
+      const worldId = stringToUuid(`device:${runtime.agentId}`)
+      const roomId = stringToUuid(`wallet-turn:${userId}:${speaker}`)
+      await runtime.ensureConnection({ entityId: asker, roomId, roomName: "Wallet", worldId, userName: speaker, name: speaker, source: "device", type: ChannelType.DM, channelId: roomId })
+      const id = await runtime.createMessageMemory({ id: stringToUuid(`wallet-turn:${userId}:${speaker}:${subaction}`), entityId: asker, agentId: runtime.agentId, roomId, worldId, content: { text: `What is in my wallet? (${subaction})` }, createdAt: Date.now() })
+      const [message] = await runtime.getMemoriesByIds([id], "messages")
+      if (message === undefined) throw new Error("The message was not saved")
+      if (speaker === "owner") await attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: asker })
+      return executePlannedToolCall(runtime, { message, userRoles: speaker === "owner" ? ["OWNER"] : ["USER"], activeContexts: ["general"] }, { name: walletActionName, params: { subaction } })
+    }
+    return { start, call, loseReply, preview, finish, revealAt, askOnTurn }
   }
 }
 import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived } from node
@@ -248,7 +261,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const wallet = try openWallet(hostOver(files, chain))
     const unmade = try Effect.forEach([unsealing, wallet], effect (opened) => {
       const answer = try acted(opened, OWNER, { subaction: "accounts" })
-      return [try offered(opened, OWNER), answer.success, answer.text]
+      return [try offered(opened, OWNER), answer.success, answer.text, answer.data]
     })
     const routes = walletPlugin(wallet, OWNER).routes ?? []
     const other = try openWallet(hostOver(files, chain))
@@ -333,8 +346,8 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     }, {
       noKey: { custody: "none", canHold: false, status: 409, reason: "This device gave no storage key to seal a wallet under." },
       unmade: [
-        [true, false, "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."],
-        [true, false, "There is no wallet on this device yet. Only the owner makes one, with Make wallet on the wallet screen; you cannot make it. Nothing was read or sent."],
+        [false, true, "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent.", { custody: "none" }],
+        [true, true, "There is no wallet on this device yet. Only the owner makes one, on the wallet screen; you cannot make it. Nothing was read or sent.", { custody: "none" }],
       ],
       custody: "ready",
       accounts: [
@@ -390,7 +403,7 @@ function holdingsAt({ family, address }: WalletKeyAddress): string {
   return `${walletPaths.holdings}?family=${family}&account=${address}`
 }
 
-it.live('Confirm imported accounts from native, keep them across a restart, recover a lost confirmation, and use exactly the account reviewed (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/requests.md, "A request can be reviewed only on the chain recorded when it was asked"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
+it.live('Confirm imported accounts from native, keep them across a restart, recover a lost confirmation, and use exactly the account reviewed, read by the agent on an owner turn of the general context (spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/requests.md, "A request can be reviewed only on the chain recorded when it was asked"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
   const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
   const evm = try acquireRelease(promise(() => startChain(1n)), (chain) => promise(() => chain.close()))
   const solana = try acquireRelease(promise(() => startSolanaChain()), (chain) => promise(() => chain.close()))
@@ -403,6 +416,9 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
   const agent = try acquireRelease(native.start, (running) => promise(() => running.stop()))
   const originalAnswer = try promise(() => native.call(walletPaths.wallet, {}))
   const original = try Effect.try(() => Schema.decodeUnknownSync(WalletStatus)(originalAnswer.value))
+  const onTurn = try promise(() => native.askOnTurn(agent, "accounts"))
+  const strangerTurn = try promise(() => native.askOnTurn(agent, "accounts", "stranger"))
+  try Effect.try(() => assert.deepStrictEqual([onTurn.success, onTurn.text?.startsWith("Wallet accounts:"), strangerTurn.success, strangerTurn.text?.includes("Wallet accounts")], [true, true, false, false], `${onTurn.text} / ${strangerTurn.text}`))
   const fundedSolana = solana.wallet(2_000_000_000n)
   const solanaRecipient = solana.wallet(0n).address
   const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures(fundedSolana.seed))
