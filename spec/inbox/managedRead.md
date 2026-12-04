@@ -221,6 +221,21 @@ pure def lawOnlyAnUnreachableCloudIsOffline(reason: BrokerRefusalReason): bool =
   (brokerRefusalKind(reason) == OfflineFailure) iff (reason == CloudUnreachableRefusal)
 ```
 
+### INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing
+
+The owner's agent offers `INBOX_READ` to the owner alone, in the general
+context. It is told how many messages to read, and may be given a Gmail
+search, a connected Gmail account to read, or, for a day recap, the two UTC
+times the recap spans. It reads through this machine and changes nothing in
+the mailbox, so it files no receipt.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as AI from "../core/actionInput"
+type InboxReadInput = ReadMail({ limit: int, query: AI::MaybeText, account: AI::MaybeText, startAt: AI::MaybeText, endAt: AI::MaybeText })
+pure val inboxRead: Action = { name: "INBOX_READ", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+```
+
 ### Whether Gmail is connected for reading is offered to the owner alone, and only where the owner alone hears it
 
 Whether the owner's Gmail is connected for reading, and that sends and
@@ -228,6 +243,5 @@ changes happen only in Inbox, is offered in the general context, to the
 owner, and reaches a turn only where the owner alone will hear the reply.
 
 ```quint
-import agent.* from "../kinds/agent"
 pure val inboxAccessProvider: Provider = { name: "INBOX_ACCESS", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, ownerOnly: true }
 ```

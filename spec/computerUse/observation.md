@@ -151,6 +151,19 @@ pure val eval_witness_sometimesDeduplicatedSavedTokens = (("recordChangedFrame",
 pure val eval_witness_sometimesCompactedWindow = (("recordChangedFrame", true, 0), ("recordChangedFrame", false, 5), ("compactWindow", 1))
 ```
 
+### A pointer acts at a point or along a path of display coordinates, and scrolls one way
+
+A point is an `[x, y]` pair of display pixels, and a drag may follow a path
+of at least two such points. A point or path the model leaves out is absent,
+never the origin. A scroll goes up, down, left or right.
+
+```quint
+type MaybePoint = NoPoint | SomePoint({ given: List[int] })
+type MaybePath = NoPath | SomePath({ given: List[List[int]] })
+type ScrollDirection = Up | Down | Left | Right
+type MaybeScrollDirection = NoScrollDirection | SomeScrollDirection({ given: ScrollDirection })
+```
+
 ### The capability catalog, the live state and the desktop scene are offered to the owner alone
 
 The platform's capability catalog and the live computer state, its screens,

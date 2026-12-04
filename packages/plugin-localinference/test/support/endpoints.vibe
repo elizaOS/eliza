@@ -1,0 +1,49 @@
+// spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more"
+import { ChildProcess } from "effect/process"
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+
+module node {
+  import { stripVTControlCharacters } from "node:util"
+  import { compilerCommand, findCompiler } from "vibelang/project"
+
+  /** @throws {never} */
+  export function plain(text: string): string {
+    return stripVTControlCharacters(text)
+  }
+
+  /** @throws {never} */
+  export function childEnv(): Record<string, string | undefined> {
+    return { ...process.env, NODE_OPTIONS: undefined, FORCE_COLOR: "0", NO_COLOR: "1" }
+  }
+
+  /** @throws {never} */
+  export function compiled(packageDir: string): [string, string[]] {
+    return compilerCommand(findCompiler(packageDir), ["--noEmit", "-p", "test/fixtures"])
+  }
+}
+import { childEnv, compiled, plain } from node
+
+const fixture = "test/fixtures/endpoint-misuse.vibe"
+
+effect function ran(command: string, args: readonly string[], cwd: string) {
+  const spawner = try ChildProcessSpawner
+  return try scoped(effect {
+    const child = try spawner.spawn(ChildProcess.make(command, [...args], { cwd, env: childEnv(), stdin: "ignore" }))
+    const [stdout, stderr] = try.all [Stream.mkString(Stream.decodeText(child.stdout)), Stream.mkString(Stream.decodeText(child.stderr))]
+    try child.exitCode
+    return plain(`${stdout}${stderr}`)
+  })
+}
+
+export effect function misuseCompiled() {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const packageDir = path.resolve(import.meta.dirname, "../..")
+  const lines = (try files.readFileString(path.join(packageDir, fixture))).split("\n")
+  const from = lines.findIndex((line) => line.includes("function misuses"))
+  const misuses = lines.flatMap((line, at) => (at > from && /local(?:Route|Read)\(/.test(line) ? [at + 1] : []))
+  const [command, args] = compiled(packageDir)
+  const said = try ran(command, args, packageDir)
+  const refused = [...new Set([...said.matchAll(/endpoint-misuse\.vibe(?:\((\d+),\d+\):|:(\d+):\d+ -) error TS/g)].map((found) => Number(found[1] ?? found[2])))].sort((a, b) => a - b)
+  return { refused, misuses, said }
+}

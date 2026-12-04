@@ -1,6 +1,6 @@
 # Workspace coding tools
 
-`@elizaos/plugin-coding-tools` provides Pi-shaped and umbrella workspace coding tools (`READ`, `WRITE`, `EDIT`, `FILE`, `SHELL`, `WORKTREE`, `WEB_FETCH`, `WEB_SEARCH`), sandbox confinement, file revision tracking, shell execution with confirmation challenges and background sessions, output artifact paging, and git worktree management.
+`@elizaos/plugin-coding-tools` provides Pi-shaped and umbrella workspace coding tools (`READ`, `WRITE`, `EDIT`, `FILE`, `SHELL`, `WORKTREE`, `WEB_FETCH`, `CODING_WEB_SEARCH`), sandbox confinement, file revision tracking, shell execution with confirmation challenges and background sessions, output artifact paging, and git worktree management.
 
 | Area | Specification |
 | --- | --- |

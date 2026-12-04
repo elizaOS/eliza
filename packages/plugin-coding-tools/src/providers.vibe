@@ -5,19 +5,19 @@ import type { ShellService } from "./services/services.vibe"
 import { SHELL_SERVICE } from "./types.vibe"
 
 const TOOL_NAMES = [
+  "CODING_WEB_SEARCH",
   "EDIT",
   "FILE",
   "READ",
   "SHELL",
   "WEB_FETCH",
-  "WEB_SEARCH",
   "WORKTREE",
   "WRITE",
 ] as const
 
 const STATIC_TOOL_GUIDE = [
   "# Coding tools",
-  "Core loop: READ (supports batch paths[] and line_numbers), EDIT (supports multi-hunk edits[]), WRITE (new files or overwrite=true), FILE (grep/glob/ls + batch patterns[]), SHELL (foreground/background/artifact paging/history), WORKTREE (enter/exit), WEB_FETCH, WEB_SEARCH.",
+  "Core loop: READ (supports batch paths[] and line_numbers), EDIT (supports multi-hunk edits[]), WRITE (new files or overwrite=true), FILE (grep/glob/ls + batch patterns[]), SHELL (foreground/background/artifact paging/history), WORKTREE (enter/exit), WEB_FETCH, CODING_WEB_SEARCH.",
   "Rules: read before editing; pass exact text or hunks[] instead of full rewrites; page large outputs via ref/artifact handles; run focused verification (test/typecheck/lint) directly without masking exit codes.",
   ...TOOL_NAMES.map((name) => `- ${name}`),
 ].join("\n")

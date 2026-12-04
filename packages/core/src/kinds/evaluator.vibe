@@ -2,7 +2,7 @@
 import type { ActionResult } from "../types/components.vibe"
 import type { Evaluator, EvaluatorProcessorContext, RegisteredEvaluator } from "../types/evaluator.vibe"
 import type { ActionParameterSchema, JSONSchema } from "../types/schema.vibe"
-import { applied, raw, variantsOf, type ActionEffect, type FiledOn, type Handled, type InputOf, type Plain, type TagOf, type ValueOf, type Variant } from "./action.vibe"
+import { applied, raw, variantsIn, type ActionEffect, type FiledOn, type Handled, type InputOf, type Plain, type TagOf, type ValueOf, type Variant } from "./action.vibe"
 
 export interface EvaluatorInstance {
   readonly name: string
@@ -59,7 +59,7 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
 ): RegisteredEvaluator {
   const { keep, ...rest } = shell as EvaluatorShell<B, P>
   const instance = bound.instance
-  const variants = variantsOf(bound.input)
+  const variants = variantsIn(bound.input.ast)
   const read = readerOf(variants, bound.input)
   const arms = keep as Readonly<Record<string, (value: unknown, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<readonly { readonly effect: string }[]> | undefined>>>
   const evaluator: Evaluator<InputOf<B>, P> = {
@@ -74,9 +74,8 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
         const tag = typeof value === "string" ? value : String(Reflect.get(value as object, "tag"))
         const done = await arms[tag](value, context)
         if (done === undefined) return undefined
-        const { filed, ...result } = done
-        const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
-        return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId)) }
+        const { filed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
+        return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion)) }
       },
     }],
   }

@@ -1193,6 +1193,15 @@ export {
   type SettingInstance,
 } from "./kinds/setting.vibe"
 export {
+  loadService,
+  serviceKey,
+  ServiceNotLoaded,
+  serviceOf,
+  type ServiceClassFor,
+  type ServiceInstance,
+  type ServiceKey,
+} from "./kinds/service.vibe"
+export {
   type OptimizationRootDirResolver,
   registerOptimizationRootDirResolver,
 } from "./runtime/agent-settings.vibe"

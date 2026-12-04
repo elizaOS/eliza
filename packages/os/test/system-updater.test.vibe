@@ -10,7 +10,7 @@ module node {
   import { tmpdir } from "node:os"
   import path from "node:path"
   import { jsonJavaArtifact } from "./drivers/jvm-adapter.ts"
-  import { replayHeldVerification, replayRunnerFailure, tool } from "./support/system-update-hosts.ts"
+  import { replayHeldVerification, replayPackageVerifier, replayRunnerFailure, tool } from "./support/system-update-hosts.ts"
 
   export interface Observation {
     readonly case: string
@@ -97,8 +97,12 @@ module node {
   export function heldVerificationReplay() {
     return replayHeldVerification(jsonJavaArtifact)
   }
+
+  export function packageVerifierReplay() {
+    return replayPackageVerifier(jsonJavaArtifact)
+  }
 }
-import { heldVerificationReplay, ownerFixture, replayCacheRetention, replayDownloads, replayOwnerResolution, runnerFailureReplay, type DownloadTrace, type Observation } from node
+import { heldVerificationReplay, ownerFixture, packageVerifierReplay, replayCacheRetention, replayDownloads, replayOwnerResolution, runnerFailureReplay, type DownloadTrace, type Observation } from node
 
 function partialFile(trace: DownloadTrace, row: Observation): PartialFile {
   if (row.partialBytes === 0) return "NoBytes"
@@ -296,4 +300,32 @@ const expectedHeld = [
 it.effect('An applied candidate restarts only when the phone, the offer and the engine allow it, a missing or changed payload holds it without a reboot, and another candidate\'s files are reclaimed (spec/os/update/updater.md, "A restart is requested only while the phone, the offer and the engine all allow it")', effect () => {
   const outcomes = try tryPromise(() => heldVerificationReplay())
   try Effect.try(() => assert.deepStrictEqual(outcomes, expectedHeld))
+}, 180_000)
+
+const MISMATCH_BUILD_FLAVOR = "OTA build type or signing keys do not match the installed build"
+
+const verifierRow = (name: string, admitted: boolean, error = "") => ({
+  case: name,
+  admitted,
+  payloadExtracted: admitted,
+  scratchClean: true,
+  error,
+})
+
+const expectedVerifier = [
+  verifierRow("same-release-keys", true),
+  verifierRow("same-test-keys", true),
+  verifierRow("test-keys-to-release-keys", false, MISMATCH_BUILD_FLAVOR),
+  verifierRow("release-keys-to-test-keys", false, MISMATCH_BUILD_FLAVOR),
+  verifierRow("same-type-different-keys", false, MISMATCH_BUILD_FLAVOR),
+  verifierRow("different-type-same-keys", false, MISMATCH_BUILD_FLAVOR),
+  verifierRow("dev-keys-to-release-keys", false, MISMATCH_BUILD_FLAVOR),
+  verifierRow("malformed-target-fingerprint", false, "Invalid build fingerprint"),
+  verifierRow("inconsistent-installed-build", false, "Installed build identity is inconsistent"),
+  verifierRow("empty-installed-type-tags", false, "Installed build identity is inconsistent"),
+]
+
+it.effect('PackageVerifier admits same-lineage OTAs and refuses cross-lineage build types, signing keys, malformed fingerprints, and inconsistent installed builds before extracting payload bytes (spec/os/update/updater.md, "A candidate is verified only for the installed build, candidate and digest its download recorded")', effect () => {
+  const outcomes = try tryPromise(() => packageVerifierReplay())
+  try Effect.try(() => assert.deepStrictEqual(outcomes, expectedVerifier))
 }, 180_000)
