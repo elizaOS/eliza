@@ -36,6 +36,15 @@ describe("parseStatedClockTimes", () => {
     expect(parseStatedClockTimes("Lunch between midday and 15")).toEqual({ kind: "several" })
   })
 
+  it("refuses a bare 12 start before a word clock", () => {
+    expect(parseStatedClockTimes("Sync 12:30 to midnight")).toEqual({ kind: "several" })
+    expect(parseStatedClockTimes("Sync 12 to midnight")).toEqual({ kind: "several" })
+    expect(parseStatedClockTimes("Sync 12 to midday")).toEqual({ kind: "several" })
+    expect(parseStatedClockTimes("Sync between 12 and midnight")).toEqual({ kind: "several" })
+    expect(parseStatedClockTimes("Sync 12:30 pm to midnight")).toEqual({ kind: "one", start: { hour: 12, minute: 30 }, end: { hour: 0, minute: 0 } })
+    expect(parseStatedClockTimes("Sync 11:30 to midnight")).toEqual({ kind: "one", start: { hour: 23, minute: 30 }, end: { hour: 0, minute: 0 } })
+  })
+
   it("keeps the established readings unchanged", () => {
     expect(parseStatedClockTimes("Meet June 2 and 4 pm")).toEqual({ kind: "one", start: { hour: 16, minute: 0 } })
     expect(parseStatedClockTimes("Sync 9:00")).toEqual({ kind: "none" })

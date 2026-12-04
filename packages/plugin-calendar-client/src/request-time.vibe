@@ -307,6 +307,9 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
   const bareEnd = side.startWord !== undefined && side.endWord === undefined && side.endHalf === undefined
     && side.endMinute === undefined && side.endHour !== undefined ? Number(side.endHour) : undefined
   if (range !== null && bareEnd !== undefined && !(bareEnd >= 1 && bareEnd <= 12)) return { kind: "several" }
+  const bareStart = side.startWord === undefined && side.startHalf === undefined && side.endWord !== undefined
+    && side.startHour !== undefined ? Number(side.startHour) : undefined
+  if (range !== null && bareStart === 12) return { kind: "several" }
   let remainder = text
   let start: StatedClockTime | undefined
   let end: StatedClockTime | undefined
