@@ -293,8 +293,13 @@ export function formatNumberedLines(text: string, startLineOneBased: number): st
 }
 
 function pureLineInsertion(oldText: string, newText: string): { readonly prefixLines: number; readonly insertedLines: string[] } | undefined {
-  const oldLines = oldText.split("\n")
-  const newLines = newText.split("\n")
+  const splitLines = (text: string): string[] => {
+    const lines = text.split("\n")
+    if (text.endsWith("\n")) lines.pop()
+    return lines
+  }
+  const oldLines = splitLines(oldText)
+  const newLines = splitLines(newText)
   let prefixLines = 0
   while (prefixLines < oldLines.length && prefixLines < newLines.length && oldLines[prefixLines] === newLines[prefixLines]) {
     prefixLines += 1
