@@ -145,18 +145,59 @@ export function isRetryableModelError(error: unknown): boolean {
   return anthropicIsRetryable(classifyAnthropicErrorKind(error))
 }
 
+const HTTP_MONTHS: Readonly<Record<string, number>> = {
+  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+}
+const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+const RFC850_DATE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+const ASCTIME_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
+
+function parseHttpDateMs(value: string): number | undefined {
+  let year: number, month: number, day: number, hour: number, minute: number, second: number
+  const imf = IMF_FIXDATE.exec(value)
+  if (imf !== null) {
+    day = Number(imf[1]); month = HTTP_MONTHS[imf[2]]; year = Number(imf[3])
+    hour = Number(imf[4]); minute = Number(imf[5]); second = Number(imf[6])
+  } else {
+    const rfc850 = RFC850_DATE.exec(value)
+    if (rfc850 !== null) {
+      const yy = Number(rfc850[3])
+      day = Number(rfc850[1]); month = HTTP_MONTHS[rfc850[2]]; year = yy >= 70 ? 1900 + yy : 2000 + yy
+      hour = Number(rfc850[4]); minute = Number(rfc850[5]); second = Number(rfc850[6])
+    } else {
+      const asc = ASCTIME_DATE.exec(value)
+      if (asc === null) return undefined
+      month = HTTP_MONTHS[asc[1]]; day = Number(asc[2].trim()); year = Number(asc[6])
+      hour = Number(asc[3]); minute = Number(asc[4]); second = Number(asc[5])
+    }
+  }
+  if (year < 1970 || day < 1 || hour > 23 || minute > 59 || second > 59) return undefined
+  const at = Date.UTC(year, month, day, hour, minute, second)
+  if (!Number.isSafeInteger(at) || at <= 0) return undefined
+  const check = new Date(at)
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month && check.getUTCDate() === day ? at : undefined
+}
+
+function parseDelayValueMs(value: string, perUnitMs: number): number | undefined {
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const units = Number(trimmed)
+  const ms = units * perUnitMs
+  return Number.isSafeInteger(units) && Number.isSafeInteger(ms) ? ms : undefined
+}
+
 function parseRetryAfterHeaderMs(headers: Record<string, string>): number | undefined {
   const rawMs = headers["retry-after-ms"]
   if (rawMs !== undefined) {
-    const parsedMs = Number(rawMs)
-    if (Number.isFinite(parsedMs) && parsedMs >= 0) return parsedMs
+    const parsedMs = parseDelayValueMs(rawMs, 1)
+    if (parsedMs !== undefined) return parsedMs
   }
   const rawAfter = headers["retry-after"]
   if (rawAfter === undefined) return undefined
-  const seconds = Number(rawAfter)
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
-  const dateMs = Date.parse(rawAfter)
-  return Number.isFinite(dateMs) ? Math.max(0, dateMs - Date.now()) : undefined
+  const secondsMs = parseDelayValueMs(rawAfter, 1000)
+  if (secondsMs !== undefined) return secondsMs
+  const at = parseHttpDateMs(rawAfter.trim())
+  return at === undefined ? undefined : Math.max(0, at - Date.now())
 }
 
 function collectResponseHeaders(headers: Headers): Record<string, string> {
