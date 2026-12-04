@@ -193,7 +193,7 @@ export function linkedCalendarRoutes(context: () => Promise<LinkedRouteContext |
       if (Result.isFailure(current)) return failed(current.failure)
       const selected = current.success.destination
       if (selected === null || selected.connectorAccountId !== destination.connectorAccountId || selected.providerCalendarId !== destination.providerCalendarId
-        || (selected.grantId !== undefined && destination.grantId !== undefined && selected.grantId !== destination.grantId)) {
+        || (selected.grantId ?? "") !== (destination.grantId ?? "")) {
         return refused(409, "LINKED_CALENDAR_DESTINATION_NOT_SELECTED", "Link events only to the calendar chosen for sync.")
       }
       if (!destinationWritable(await checkDestination(held, destination))) {

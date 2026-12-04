@@ -120,7 +120,7 @@ const destinationName = (destination: LinkedCalendarDestination) => destination.
   : JSON.stringify(["destination", destination.connectorAccountId, destination.providerCalendarId, destination.grantId])
 const sameDestination = (left: LinkedCalendarDestination | null, right: LinkedCalendarDestination | null) =>
   left !== null && right !== null && left.connectorAccountId === right.connectorAccountId && left.providerCalendarId === right.providerCalendarId
-  && (left.grantId === undefined || right.grantId === undefined || left.grantId === right.grantId)
+  && (left.grantId ?? "") === (right.grantId ?? "")
 const reviewOf = (mapping: LinkedCalendarMapping) => JSON.stringify([mapping.linkId, mapping.localEventId, mapping.destination?.connectorAccountId ?? null,
   mapping.destination?.providerCalendarId ?? null, ...(mapping.destination?.grantId === undefined ? [] : [mapping.destination.grantId]),
   mapping.providerEventId, mapping.handoffKey, mapping.localOnly, mapping.staged, mapping.state])
@@ -148,7 +148,10 @@ export function chooseLinkDestination(saved: LinkedCalendarDestination | null, c
   )
   const eligible = candidates.filter((candidate) =>
     eligibleDestination(candidate) && candidate.accountEmail !== null && approvedSet.has(candidate.accountEmail.trim().toLowerCase()))
-  const listed = saved === null ? undefined : eligible.find((candidate) => sameDestination(candidate, saved))
+  const matches = saved === null ? [] : saved.grantId !== undefined
+    ? eligible.filter((candidate) => sameDestination(candidate, saved))
+    : eligible.filter((candidate) => candidate.connectorAccountId === saved.connectorAccountId && candidate.providerCalendarId === saved.providerCalendarId)
+  const listed = matches.length === 1 ? matches[0] : undefined
   const primaries = eligible.filter((candidate) => candidate.primary)
   const choice = linkChoice(saved !== null, listed !== undefined, listed !== undefined, primaries.length)
   const picked = primaries[0]

@@ -519,6 +519,16 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, account: "missing@example.com" }), { kind: "refused", reason: "account-not-found", accounts: ["ana@example.com", "ana@work.example"] })
   assert.deepEqual(cloud.state.paths.splice(0), [accounts])
 
+  try TestClock.setTime(Date.parse("2026-11-20T12:00:00.000Z"))
+  assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, missedOnly: true }), { kind: "refused", reason: "missed-only" })
+  assert.deepEqual(cloud.state.paths, [])
+  const multiRecap = try managedInboxRead(cloud.client, { limit: 5, startAt: "2026-11-20T00:00:00.000Z", endAt: "2026-11-20T12:00:00.000Z" })
+  assert.deepEqual(
+    multiRecap.kind === "recap" && [multiRecap.complete, multiRecap.messages.map((message) => [message.id, message.account])],
+    [true, [["m-work", "ana@work.example"], ["m-personal", "ana@example.com"]]],
+  )
+  cloud.state.paths.splice(0)
+
   cloud.state.afterSearch = () => {
     personal.connected = false
   }

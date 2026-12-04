@@ -1,6 +1,6 @@
 // spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Keep a link local or move it to the selected destination only while sync is drained"
 import { assert, it } from "@effect/vitest"
-import type { CalendarEvent, CalendarSummary } from "@elizaos/plugin-calendar-client"
+import { chooseLinkDestination, type CalendarEvent, type CalendarSummary } from "@elizaos/plugin-calendar-client"
 import { calendarHost } from "../src/plugin/host.vibe"
 import { linkedCalendarRoutes } from "../src/plugin/linked-routes.vibe"
 import type { CalendarAccount, CalendarProviderPort } from "../src/plugin/providers.vibe"
@@ -135,8 +135,18 @@ it.effect('Choose and resume a verified linked destination across two connected 
     [200, "ResumeDestination", workDestination],
   )
 
+  const legacySaved = { connectorAccountId: owner.accountId, providerCalendarId: "primary" }
+  const twoPrimaryCandidates = [
+    { connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-personal", side: "owner" as const, accessRole: "owner", primary: true, accountEmail: "personal@example.com", summary: "Personal" },
+    { connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-work", side: "owner" as const, accessRole: "owner", primary: true, accountEmail: "work@example.com", summary: "Work" },
+  ]
+  assert.equal(chooseLinkDestination(legacySaved, [twoPrimaryCandidates[0]], ["personal@example.com"]).choice, "ResumeDestination")
+  assert.equal(chooseLinkDestination(legacySaved, twoPrimaryCandidates, ["personal@example.com", "work@example.com"]).choice, "RefuseDestination")
+
   const wrongGrantLink = try call("POST", "/links", ask({ localEventId: standup.id, connectorAccountId: owner.accountId, providerCalendarId: "primary", grantId: "grant-personal", expectedLocalRevision: "local-1", idempotencyKey: "link-wrong" }))
   assert.equal(wrongGrantLink.status, 409)
+  const omittedGrantLink = try call("POST", "/links", ask({ localEventId: standup.id, connectorAccountId: owner.accountId, providerCalendarId: "primary", expectedLocalRevision: "local-1", idempotencyKey: "link-omitted" }))
+  assert.deepEqual([omittedGrantLink.status, "code" in omittedGrantLink.body && omittedGrantLink.body.code], [409, "LINKED_CALENDAR_DESTINATION_NOT_SELECTED"])
   const linked = try call("POST", "/links", ask({ localEventId: standup.id, ...workDestination, expectedLocalRevision: "local-1", idempotencyKey: "link-work" }))
   assert.equal(linked.status, 201)
 })
