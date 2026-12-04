@@ -733,14 +733,15 @@ function handleHistory(acp: AcpService, tasks: OrchestratorTaskService | undefin
 
 function handleListAgents(acp: AcpService): ActionResult {
   const sessions = acp.listSessions()
-  const lines = sessions.map((s) => buildCompactSessionDigest(s))
+  const queued = acp.admissionQueue.map((entry) => ({ id: entry.id, label: entry.spawnOptions.label ?? entry.agentType, agentType: entry.agentType, status: "blocked" as const, workdir: entry.spawnOptions.workdir }))
+  const lines = [...sessions.map((s) => buildCompactSessionDigest(s)), ...queued.map((q) => `[${q.label}] id=${q.id} adapter=${q.agentType} status=${q.status} queued dir=${q.workdir}`)]
   return {
     success: true,
     text: lines.length > 0 ? lines.join("\n") : "No coding sessions.",
     effectReceipts: [buildReceipt("list_agents", "sessions", "noop")],
-    promptData: { op: "list_agents", count: sessions.length, sessions: sessions.map((s) => ({ id: s.id, label: s.label, agentType: s.agentType, status: s.status })) },
+    promptData: { op: "list_agents", count: sessions.length + queued.length, sessions: [...sessions.map((s) => ({ id: s.id, label: s.label, agentType: s.agentType, status: s.status })), ...queued.map((q) => ({ id: q.id, label: q.label, agentType: q.agentType, status: q.status, queued: true }))] },
     promptDataMode: "replace-data",
-    data: { sessions, capacity: acp.getCapacity() },
+    data: { sessions, queued, capacity: acp.getCapacity() },
   }
 }
 
