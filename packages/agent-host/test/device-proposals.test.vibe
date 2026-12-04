@@ -333,7 +333,7 @@ module node {
         inSystem: remembered.filter(({ role }) => role === "system").some((said) => learned(said, "device request outcomes")),
         beforeAny: learned(askedNote, "device request outcomes") || learned(askedNote, "Device approval outcomes"),
         hostLabels: [askedNote, JSON.stringify(remembered.at(-1) ?? "")].map((said) => said.split("Note from the agent host").length - 1),
-        guidanceInTool: ["Device approval outcomes can change", "supersedes older pending-approval dialogue"].every((guidance) => offeredTool?.description?.includes(guidance) === true),
+        guidanceInTool: ["Device approval outcomes can change", "supersedes older pending-approval dialogue", "acted once on its label on the screen in front at that time"].every((guidance) => offeredTool?.description?.includes(guidance) === true),
         guidanceInNote: learned(remembered.at(-1), "supersedes older pending-approval dialogue"),
         withoutTool: {
           offered: (untooled.tools ?? []).some(({ function: tool }) => tool?.name === proposeTool),

@@ -606,6 +606,7 @@ function refusalMessage(reason: StagingRefusal): string {
     case "BuildNotAllowed": return "a debuggable build is staged only in development, and an unreadable build never"
     case "SignerNotTheDescriptors": return "the APK does not have exactly the descriptor's signer"
     case "PermissionUndeclared": return "the APK does not declare every permission the descriptor grants"
+    case "PrivilegedRequestUnlisted": return "a privileged launcher requests a reviewed privileged permission its allow-list does not name"
     case "CompanionRefused": return "a companion is missing, supplied twice, not pinned, a home launcher, a disallowed build or another signer's"
     case "RuntimeNativesNotStaged": return "the APK carries the Node runtime, so its natives must be staged for the image ABI"
     case "NoNativesForAbi": return "the APK has no native libraries for the image ABI"

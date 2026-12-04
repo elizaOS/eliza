@@ -154,7 +154,10 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
       case "eth_getBlockByNumber": return { result: block(first) };
       case "eth_getBalance": return { result: toQuantity(balance(String(first))) };
       case "eth_getTransactionCount": return { result: toQuantity(second === "pending" ? pendingNonce(String(first)) : minedNonce(String(first))) };
-      case "eth_estimateGas": return { result: toQuantity(transferGas) };
+      case "eth_estimateGas": {
+        const asked = typeof first === "object" && first !== null && "from" in first && "value" in first ? { from: String(first.from), value: BigInt(String(first.value)) } : undefined;
+        return asked !== undefined && balance(asked.from) < asked.value ? { error: { code: -32003, message: "EVM error: OutOfFunds" } } : { result: toQuantity(transferGas) };
+      }
       case "eth_gasPrice": return { result: toQuantity(baseFee + tip) };
       case "eth_maxPriorityFeePerGas": return { result: toQuantity(tip) };
       case "eth_getTransactionReceipt": return { result: receipt(first) };
