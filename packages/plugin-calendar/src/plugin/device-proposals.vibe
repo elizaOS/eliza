@@ -253,7 +253,9 @@ function groundEdit(operation: Op<"calendar_edit_local">, turn: DeviceTurn): Gro
   const { event, change } = operation
   const titled = event.title === undefined || eventNamedInWords(event.title, text) || wordsInWords(event.title, text)
   const byClock: Op<"calendar_edit_local">["event"] = { ...(event.date === undefined ? {} : { date: event.date }), ...(event.time === undefined ? {} : { time: event.time }) }
-  const asked = titled || Object.keys(byClock).length === 0 ? event : byClock
+  const byTitle: Op<"calendar_edit_local">["event"] = { ...(event.title === undefined ? {} : { title: event.title }), ...(event.date === undefined ? {} : { date: event.date }) }
+  const clockUnsaidUnderTitle = event.title !== undefined && titled && !clockHeld(event.time, text)
+  const asked = clockUnsaidUnderTitle ? byTitle : titled || Object.keys(byClock).length === 0 ? event : byClock
   const named = asked.title === undefined || titled
   const pointed = asked.title !== undefined || asked.date !== undefined || asked.time !== undefined
   const changes = Object.keys(change).length > 0

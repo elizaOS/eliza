@@ -133,7 +133,7 @@ export function walletAction(wallet: Wallet, ownerId: string): Action {
     description: "The owner's own wallet, once the owner has made it on the wallet screen: one EVM and one Solana account. Only the owner makes the wallet; with none made yet, every subaction says so. accounts gives the addresses; holdings the balances of the native coin and known tokens; quote previews a transfer and its largest network fee without sending; request puts a transfer up for the owner's decision on the wallet screen, which is the only way anything is sent; requests lists what waits there; activity lists past transfers and their outcomes; reconcile checks one transfer's receipt by its intentId. Amounts are written in the asset's own units (0.5 for half an ETH), never in wei or lamports. You cannot approve, decline or send: say that the owner decides in the wallet. Say a transfer waits only when requests lists it, never because the owner says so; when none waits, say so.",
     similes: ["WALLET_BALANCE", "WALLET_TRANSFER", "SEND_TOKENS", "CHECK_WALLET"],
     tags: ["domain:wallet", "capability:read", "capability:write", "effect:receipt-required"],
-    contexts: ["wallet", "finance", "crypto"],
+    contexts: ["wallet", "finance", "crypto", "general"],
     parameters: [
       { name: "subaction", required: true, description: "What to do.", schema: { type: "string", enum: [...subactions] } },
       { name: "chain", required: false, description: "The account's chain family, for quote and request: evm or solana.", schema: { type: "string", enum: ["evm", "solana"] } },
@@ -174,7 +174,7 @@ export function walletProvider(wallet: Wallet, ownerId: string): Provider {
     description: "The owner's wallet accounts, holdings, waiting transfer requests and recent transfers, while the owner has the wallet on",
     dynamic: true,
     position: -5,
-    contexts: ["wallet", "finance", "crypto"],
+    contexts: ["wallet", "finance", "crypto", "general"],
     cacheStable: false,
     cacheScope: "turn",
     roleGate: { minRole: "OWNER" },

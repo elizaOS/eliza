@@ -2,7 +2,10 @@
 
 A transfer is asked for before it is reviewed. The owner asks from the
 wallet screen; the agent asks from a conversation. Either way the request
-waits here until the owner opens its review and decides it.
+waits here until the owner opens its review and decides it. The agent's
+wallet action and its wallet context are offered on every owner turn, in
+the general context as well as the wallet one, so a question about the
+wallet needs no earlier wallet turn.
 
 ## Story: Let the agent ask, and decide myself
 

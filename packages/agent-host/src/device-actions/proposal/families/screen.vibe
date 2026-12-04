@@ -92,6 +92,14 @@ function inboxDraftRequest(screen: ScreenDescription, control: ScreenControl, la
   return current === "" || current.endsWith("…") || screen.truncated ? "InboxDraftIncomplete" : "ScreenUnclear"
 }
 
+function namedByItsStart(screen: ScreenDescription, control: ScreenControl, target: string): boolean {
+  const started = screen.controls.filter((other) => {
+    const label = normalized(other.label)
+    return other.role !== "field" && label.startsWith(target) && /^(?:$|[^\p{L}\p{N}])/u.test(label.slice(target.length))
+  })
+  return started.length === 1 && started[0] === control
+}
+
 function ownerRequest(ownerText: string, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
   const label = normalized(control.label)
   const command = commandOf(ownerText)
@@ -105,7 +113,7 @@ function ownerRequest(ownerText: string, screen: ScreenDescription, control: Scr
   const knownTarget = controlPhrases.get(view)?.get(press)
   if (knownTarget !== undefined) return knownTarget === label ? "ScreenExplicit" : "ScreenNotAsked"
   const target = pressRequest.exec(press)?.[1]
-  if (target === label) return "ScreenExplicit"
+  if (target !== undefined && (target === label || namedByItsStart(screen, control, target))) return "ScreenExplicit"
   return press !== "" && !blockedClause.test(press) && !notAnInstruction.test(press) ? "ScreenUnclear" : "ScreenNotAsked"
 }
 
