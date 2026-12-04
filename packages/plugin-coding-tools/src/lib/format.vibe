@@ -292,34 +292,36 @@ export function formatNumberedLines(text: string, startLineOneBased: number): st
   return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
 }
 
-function pureLineDeletion(oldText: string, newText: string): { readonly prefixLines: number; readonly deletedLines: string[] } | undefined {
-  const splitLines = (text: string): string[] => (text === "" ? [] : text.endsWith("\n") ? text.split("\n").slice(0, -1) : text.split("\n"))
-  const oldLines = splitLines(oldText)
-  const newLines = splitLines(newText)
+function splitDisplayLines(text: string): string[] {
+  if (text === "") return []
+  const lines = text.split("\n")
+  if (text.endsWith("\n")) lines.pop()
+  return lines
+}
+
+function pureLineDeletion(beforeText: string, afterText: string): { readonly prefixLines: number; readonly deletedLines: string[] } | undefined {
+  const beforeLines = splitDisplayLines(beforeText)
+  const afterLines = splitDisplayLines(afterText)
+  let prefixLines = 0
+  while (prefixLines < beforeLines.length && prefixLines < afterLines.length && beforeLines[prefixLines] === afterLines[prefixLines]) {
+    prefixLines += 1
+  }
   let suffixLines = 0
   while (
-    suffixLines < oldLines.length &&
-    suffixLines < newLines.length &&
-    oldLines[oldLines.length - 1 - suffixLines] === newLines[newLines.length - 1 - suffixLines]
+    suffixLines < beforeLines.length - prefixLines &&
+    suffixLines < afterLines.length - prefixLines &&
+    beforeLines[beforeLines.length - 1 - suffixLines] === afterLines[afterLines.length - 1 - suffixLines]
   ) {
     suffixLines += 1
   }
-  let prefixLines = 0
-  while (
-    prefixLines < oldLines.length - suffixLines &&
-    prefixLines < newLines.length - suffixLines &&
-    oldLines[prefixLines] === newLines[prefixLines]
-  ) {
-    prefixLines += 1
-  }
-  if (prefixLines + suffixLines !== newLines.length) return undefined
-  const deletedLines = oldLines.slice(prefixLines, oldLines.length - suffixLines)
+  if (prefixLines + suffixLines !== afterLines.length) return undefined
+  const deletedLines = beforeLines.slice(prefixLines, beforeLines.length - suffixLines)
   return deletedLines.length === 0 ? undefined : { prefixLines, deletedLines }
 }
 
-export function editDisplayLine(firstLine: number, oldText: string, newText: string): number {
-  const deletion = pureLineDeletion(oldText, newText)
-  return deletion ? firstLine + deletion.prefixLines : firstLine
+export function editDisplayLine(firstLine: number, beforeText: string, afterText: string): number {
+  const deletion = pureLineDeletion(beforeText, afterText)
+  return deletion ? deletion.prefixLines + 1 : firstLine
 }
 
 export function formatCompactEditDiff(
@@ -328,11 +330,13 @@ export function formatCompactEditDiff(
   oldText: string,
   newText: string,
   maxLines = 24,
+  beforeText?: string,
+  afterText?: string,
 ): string {
-  const deletion = pureLineDeletion(oldText, newText)
+  const deletion = beforeText === undefined || afterText === undefined ? undefined : pureLineDeletion(beforeText, afterText)
   if (deletion) {
     const removed = deletion.deletedLines.slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
-    return [`@@ ${basename(filePath)}:${firstLine + deletion.prefixLines} @@`, ...removed].join("\n")
+    return [`@@ ${basename(filePath)}:${deletion.prefixLines + 1} @@`, ...removed].join("\n")
   }
   const removed = oldText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
   const added = newText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
