@@ -841,7 +841,7 @@ it.live(`An allowed action runs as a tool whatever the message, its result groun
   try send(agent, id, { text: "Show me home.", metadata: { viewDelivery: "completed-action", viewClientId: "renderer-1" } })
   const rendered = completionsSent().at(-1)
 
-  try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { action: "show", view: "home" } }), text("I can't switch screens from this chat."), text(`[answer] I can't switch screens from this chat, so home isn't showing.\n[reported 1: "I can't switch screens from this chat, so home isn't showing."]`)))
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "VIEWS", arguments: { view: "home" } }), text("I can't switch screens from this chat."), text(`[answer] I can't switch screens from this chat, so home isn't showing.\n[reported 1: "I can't switch screens from this chat, so home isn't showing."]`)))
   const { answer: unrendered, calls: unrenderedCalls } = try callsFor({ text: "Show me home here." })
   const declined = completionsSent().at(-1)?.messages.findLast(({ role }) => role === "tool")?.content
   const unrenderedAsked = reasked()
@@ -2520,7 +2520,7 @@ it.live(`A calendar move refused without a receipt and then made by the model's 
     frame: { credential: { version: 1, value: deviceKey } }, modules: calendarProbe(basicActionsModuleName),
   })
   const { id } = try conversation(agent)
-  const showCalendar = { name: "VIEWS", arguments: { action: "show", view: "calendar" } }
+  const showCalendar = { name: "VIEWS", arguments: { view: "calendar" } }
   const misread = { name: "MOVE_EVENT", arguments: { at: "8am" } }
   const move = { name: "MOVE_EVENT", arguments: { at: "9am" } }
   const turn = effect (refused: readonly ("Misread" | "Refused")[], said: () => readonly CloudReply[], reports: readonly string[] = [wrapExternalContent(unsaidMove, { source: "unknown" })]) => {

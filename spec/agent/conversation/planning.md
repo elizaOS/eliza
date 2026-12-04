@@ -73,6 +73,23 @@ pure def lawPlanningStopsAtTheBound(taken: int, calls: int, terminal: bool): boo
 pure def lawAnAnswerWithoutToolsEndsPlanning(taken: int, terminal: bool): bool = not(keepsPlanning(taken, 0, terminal))
 ```
 
+### The message service registers REPLY, IGNORE and NONE for any member, and none of them changes anything
+
+`REPLY` takes what to say and sends it to the person who started the
+conversation, `IGNORE` closes the turn without a reply, and `NONE` asks for
+nothing. Each is offered in the general context to members and files
+nothing: a reply is the turn's own answer, not an effect on a resource.
+
+```quint
+import agent.* from "../../kinds/agent"
+type ReplyActionInput = | SendReply({ text: str })
+type IgnoreActionInput = | CloseTurn
+type NoneActionInput = | RequestNothing
+pure val replyAction: Action = { name: "REPLY", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val ignoreAction: Action = { name: "IGNORE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val noneAction: Action = { name: "NONE", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
+```
+
 ### Every offered action's parameters name the fields the action reads
 
 The runtime checks a call's arguments against each parameter's schema.
