@@ -759,20 +759,27 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       }))
       const deviceFiles = new Map<string, string>(Array.from({ length: 400 }, (_, i) => [`f-${i}.txt`, `content ${i}`]))
       deviceFiles.set("big.b64", "QUJD".repeat(10_000))
+      deviceFiles.set("sub/f-9.txt", "keep me")
       let deviceFailing = false
+      const deviceKeyOf = (filePath: string) => filePath.replace(/\\/g, "/").split("/").filter((segment) => segment !== "" && segment !== ".").join("/")
       const deviceRuntime = {
         ...byteEnv.runtime,
         getService: (type: string) => type === "device_filesystem"
           ? {
               read: async (filePath: string) => {
-                const found = deviceFiles.get(filePath)
+                const found = deviceFiles.get(deviceKeyOf(filePath))
                 if (deviceFailing || found === undefined) throw new Error(`ENOENT: ${filePath}`)
                 return found
               },
               write: async (filePath: string, content: string) => {
-                deviceFiles.set(filePath, content)
+                deviceFiles.set(deviceKeyOf(filePath), content)
               },
-              list: async () => [...deviceFiles.keys()].map((name) => ({ name, type: "file" as const })),
+              list: async (dir: string) => {
+                const prefix = deviceKeyOf(dir)
+                return [...deviceFiles.keys()]
+                  .filter((key) => (prefix === "" ? !key.includes("/") : key.startsWith(`${prefix}/`) && !key.slice(prefix.length + 1).includes("/")))
+                  .map((key) => ({ name: prefix === "" ? key : key.slice(prefix.length + 1), type: "file" as const }))
+              },
             }
           : byteEnv.runtime.getService(type),
       } as unknown as IAgentRuntime
@@ -787,6 +794,11 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       deviceFiles.set("f-3.txt", "changed elsewhere")
       const deviceStale = try deviceFile({ action: "write", file_path: "f-3.txt", content: "mine", overwrite: true })
       const deviceReplaced = try deviceFile({ action: "write", file_path: "f-1.txt", content: "replaced", overwrite: true })
+      const deviceBackslashBlind = try deviceFile({ action: "write", file_path: "sub\\f-9.txt", content: "clobber", overwrite: true })
+      const afterBackslashBlind = deviceFiles.get("sub/f-9.txt")
+      try deviceFile({ action: "read", file_path: "f-2.txt" })
+      const deviceDotSpelling = try deviceFile({ action: "write", file_path: "./f-2.txt", content: "dot replaced", overwrite: true })
+      const afterDotSpelling = deviceFiles.get("f-2.txt")
       const deviceBig = try deviceFile({ action: "read", file_path: "big.b64", encoding: "base64", offset: 6 })
       deviceFailing = true
       const deviceBridgeError = try deviceFile({ action: "read", file_path: "f-1.txt" })
@@ -843,6 +855,11 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(deviceReplaced.success, true)
         assert.equal(deviceReplaced.effectReceipts?.[0]?.operation, "filesystem.write")
         assert.equal(deviceFiles.get("f-1.txt"), "replaced")
+        assert.equal(deviceBackslashBlind.success, false)
+        assert.match(deviceBackslashBlind.text ?? "", /not read at its current content/)
+        assert.equal(afterBackslashBlind, "keep me")
+        assert.equal(deviceDotSpelling.success, true)
+        assert.equal(afterDotSpelling, "dot replaced")
         const bigData = deviceBig.data as Record<string, unknown>
         assert.equal(bigData.truncated, true)
         assert.equal(bigData.start, 4)

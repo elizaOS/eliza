@@ -992,6 +992,13 @@ function deviceRevision(content: string): string {
   return `sha256:${sha256Hex(content)}`
 }
 
+function canonicalDevicePath(targetPath: string): string {
+  const unified = targetPath.replace(/\\/g, "/")
+  const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
+  if (unified.startsWith("/") || segments.length === 0 || segments.includes("..")) return targetPath
+  return segments.join("/")
+}
+
 function devicePathParts(targetPath: string): { readonly dir: string; readonly name: string } {
   const trimmed = targetPath.replace(/\/+$/u, "")
   const at = trimmed.lastIndexOf("/")
@@ -1005,7 +1012,7 @@ async function deviceFileHandler(operation: string, runtime: IAgentRuntime, mess
   if (!conversationId) return failureToActionResult({ reason: "missing_param", message: "no roomId" })
   const fileState = runtime.getService(FILE_STATE_SERVICE) as FileStateService | null
   if (!fileState) return failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" })
-  const targetPath = readStringParam(options, "file_path") ?? readStringParam(options, "path") ?? ""
+  const targetPath = canonicalDevicePath(readStringParam(options, "file_path") ?? readStringParam(options, "path") ?? "")
   const encoding = readStringParam(options, "encoding") === "base64" ? "base64" : "utf8"
   if (operation === "read") {
     if (targetPath === "") return failureToActionResult({ reason: "missing_param", message: "file_path is required" })
