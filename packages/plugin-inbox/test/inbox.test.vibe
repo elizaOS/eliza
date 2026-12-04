@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import {
   InboxDrafts, InboxScreen, InboxSenders, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
-import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxAccess, inboxPlugin, managedInboxRead } from "../src/index.vibe"
+import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxAccess, inboxPlugin, inboxReadAction, managedInboxRead } from "../src/index.vibe"
 import { Schemas as ManagedReadSchemas } from "../gen/inbox__managedRead.effect.vibe"
 
 module node {
@@ -686,6 +686,18 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     [accessResult.values?.gmailTier, accessResult.values?.accounts, accessResult.text?.includes("ana@example.com") && accessResult.text?.includes("ana@work.example")],
     ["modify", ["ana@example.com", "ana@work.example"], true],
   )
+  multiCloud.state.paths.splice(0)
+  const missed = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, missedOnly: true } }))
+  const invalid = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, startAt: "", endAt: "" } }))
+  const invalidFlat = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { limit: 1, startAt: null, endAt: null }))
+  assert.deepEqual([missed, invalid, invalidFlat].map((answer) => [answer.success, answer.data?.refusal, answer.effectReceipts]),
+    [[false, "missed-only", undefined], [false, "day-window", undefined], [false, "day-window", undefined]])
+  assert.deepEqual(multiCloud.state.paths, [])
+  const read = try promise(() => inboxReadAction.handler(multiRuntime, request, undefined, { parameters: { limit: 1, account: "ana@work.example" } }))
+  assert.deepEqual([read.success, read.effectReceipts, read.data?.messages], [true, undefined, [{
+    id: "m1", threadId: "t-m1", from: "Bo <bo@example.com>", subject: "Subject m1", snippet: "About m1",
+    receivedAt: "2026-11-20T10:00:00.000Z", unread: true, account: "ana@work.example",
+  }]])
 })
 
 it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions")`, effect () => {
