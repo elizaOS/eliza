@@ -5,7 +5,7 @@ export {
   DeviceExecution, NOT_DISPATCHED,
   type ApproveResult, type DeviceAgent, type DeviceClaim, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReceipt, type DeviceReview, type DeviceReviewEvidence, type ExecutorCall, type JournalEntry, type JournalIdentity, type RecoverResult, type ReviewResult, type ScreenCheck,
   readReplyStream, REPLY_STREAM_PROTOCOL,
-  type ReplyOutcome, type ReplyStreamHooks, type StreamedReply,
+  type ReplyOutcome, type ReplyStreamHooks, type ShownStep, type StreamedReply,
   TaskLifecycle, TaskView, TASK_PAUSE_TIMEOUT_MS,
   type TaskLifecycleCommand, type TaskLifecycleMessages, type TaskLifecycleRequest, type TaskLifecycleState,
   createSurfaceClient, SurfaceProtocol, SurfaceTransport,

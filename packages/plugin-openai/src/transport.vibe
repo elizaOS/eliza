@@ -1,7 +1,7 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"
 import { logger, providerRetryAfterMs, type IAgentRuntime } from "@elizaos/core"
 import { postConfidential } from "./authorization.egress.vibe"
-import { getBaseURL, hasCustomBaseURL, type OpenAiCredential } from "./config.vibe"
+import { getBaseURL, getCerebrasApiKey, getCerebrasBaseURL, hasCustomBaseURL, type OpenAiCredential } from "./config.vibe"
 import { extractErrorBodyMessage, isTransientProviderError, OpenAiFailure } from "./errors.vibe"
 
 module node {
@@ -144,6 +144,14 @@ export effect function openAiJsonPost(options: PostOptions) {
       cause,
     }),
   })
+}
+
+export function hasCerebrasKey(runtime: IAgentRuntime): boolean {
+  return getCerebrasApiKey(runtime) !== undefined
+}
+
+export effect function cerebrasChatCompletion(runtime: IAgentRuntime, body: object, timeoutMs: number) {
+  return try openAiJsonPost({ baseURL: getCerebrasBaseURL(runtime), path: "/chat/completions", apiKey: getCerebrasApiKey(runtime), body, timeoutMs })
 }
 
 export function resolveAllowKeyless(_runtime: IAgentRuntime, address: string): boolean {
