@@ -122,7 +122,13 @@ module node {
     const phoneSettings = { role: "button", label: "Phone settings" } as const
     const accountChoice = { controls: [{ role: "option", label: "This phone" } as const, phoneSettings], truncated: false }
     const phoneTabs = { controls: [{ role: "tab", label: "Recents" } as const, { role: "tab", label: "Keypad" } as const, voicemail], truncated: false }
+    const call = { role: "button", label: "Call" } as const
+    const unmatched = async (label: string, controls: readonly ScreenControl[]) => ({
+      offered: await ask("Show my voicemail", "phone", voicemail, undefined, { controls, truncated: false }, label),
+      notFound: lastToolText(cloud).includes("SCREEN_CONTROL_NOT_FOUND"),
+    })
     const general = {
+      listed: [await unmatched('button "Voicemail"', [voicemail, call]), await unmatched('tab ""', [voicemail])],
       positive: [
         await ask("Turn on the flash", "camera", flash),
         await ask("Could you tap Video mode?", "camera", { role: "option", label: "Video mode" }),
@@ -539,6 +545,7 @@ import { navigationHomes, navigationWithoutViews, oneConversation, proposeScreen
 it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential, and never on a review card"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "use the requested screen controls", proposeScreenControls)
   try Effect.try(() => assert.deepStrictEqual(observed, {
+    listed: [{ offered: [], notFound: true }, { offered: [], notFound: true }],
     positive: [["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"], ["direct"]],
     unrelated: [[], [], [], [], [], [], [], [], [], []],
     dedicated: [[], [], []],

@@ -28,7 +28,7 @@ export type ControlChoice<C> =
 
 const folded = (label: string) => spaced(label).toLowerCase()
 const listedLine = /^(\S+) ("(?:[^"\\\p{Cc}]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*")$/u
-const listedQuote = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
+const listedQuote = Schema.decodeUnknownOption(Schema.fromJsonString(ControlLabel))
 
 function asListed<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string): { readonly controls: readonly C[]; readonly label: string } {
   const [, role, quoted] = listedLine.exec(spaced(label)) ?? []
