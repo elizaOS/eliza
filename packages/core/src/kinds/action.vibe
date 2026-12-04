@@ -63,7 +63,7 @@ type FiledFor<B, E extends ActionEffect> = E["binding"]["tag"] extends "Step"
 type On<Es, V> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? (H["on"] extends V ? readonly [H, ...On<T, V>] : On<T, V>) : readonly []
 type FiledAll<B, Es> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? readonly [FiledFor<B, H>, ...FiledAll<B, T>] : readonly []
 export type FiledOn<B extends { readonly instance: { readonly effects: readonly ActionEffect[] } }, V> = FiledAll<B, On<B["instance"]["effects"], V>>
-type Unbound<B extends ActionBound> = Exclude<B["instance"]["effects"][number]["on"], TagOf<InputOf<B>>>
+export type Unbound<B extends { readonly instance: { readonly effects: readonly ActionEffect[] }; readonly input: Schema.Decoder<unknown> }> = Exclude<B["instance"]["effects"][number]["on"], TagOf<InputOf<B>>>
 
 export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "userFacingEffectReceiptIds" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string; readonly reported?: boolean })
 
@@ -247,7 +247,14 @@ function refusal(text: string, told: Omit<Refused, "refused"> = {}): ActionResul
   return { ...told, success: false, text, error: text }
 }
 
-export function applied(instance: Pick<ActionInstance, "name" | "machine" | "effects">, effect: string, resourceId: string, version: string | undefined): AppliedEffectReceipt {
+export interface Filed {
+  readonly effect: string
+  readonly step: string | null
+}
+
+type Effecting = Pick<ActionInstance, "name" | "machine" | "effects">
+
+function applied(instance: Effecting, effect: string, resourceId: string, version: string | undefined): AppliedEffectReceipt {
   const observedAt = new Date().toISOString()
   const receiptId = `${instance.machine.spec}:${randomUuid()}`
   const declared = instance.effects.find((e) => e.name === effect)
@@ -261,6 +268,13 @@ export function applied(instance: Pick<ActionInstance, "name" | "machine" | "eff
     outcome: "applied",
     commit: { kind: declared?.commit === "Durable" ? "durable" : "provider_accepted", id: version === undefined ? receiptId : `${resourceId}#${version}`, committedAt: observedAt },
   }
+}
+
+export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined): AppliedEffectReceipt[] {
+  const due = instance.effects.filter((effect) => effect.on === variant.tag)
+  const declared = filed.length === due.length && filed.every((receipt, at) => receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
+  if (!declared) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
+  return filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion))
 }
 
 async function senderOf(instance: ActionInstance, runtime: IAgentRuntime, message: Memory): Promise<string | undefined> {
@@ -281,7 +295,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
   const instance = bound.instance
   const variants = variantsIn(bound.input.ast)
   const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
-  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly { readonly effect: string; readonly step: string | null }[]> | Refused | Asked>>>
+  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly Filed[]> | Refused | Asked>>>
   const signed = sign as ((sender: string) => By) | undefined
   return {
     ...rest,
@@ -317,11 +331,8 @@ export function defineAction<B extends ActionBound, By = undefined>(
         return { ...told, success: true, text: asked }
       }
       const { filed, ...handled } = done
-      const due = instance.effects.filter((effect) => effect.on === variant.tag)
-      const declared = filed.length === due.length && filed.every((receipt, at) => receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
-      if (!declared) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
       const { resourceId = instance.name, resourceVersion, reported, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string; readonly reported?: boolean } = handled
-      const effectReceipts = filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion))
+      const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion)
       return {
         ...result,
         success: true,

@@ -2,7 +2,7 @@
 import type { ActionResult } from "../types/components.vibe"
 import type { Evaluator, EvaluatorProcessorContext, RegisteredEvaluator } from "../types/evaluator.vibe"
 import type { ActionParameterSchema, JSONSchema } from "../types/schema.vibe"
-import { applied, raw, variantsIn, type ActionEffect, type FiledOn, type Handled, type InputOf, type Plain, type TagOf, type ValueOf, type Variant } from "./action.vibe"
+import { raw, receiptsOf, variantsIn, type ActionEffect, type Filed, type FiledOn, type Handled, type InputOf, type Plain, type TagOf, type Unbound, type ValueOf, type Variant } from "./action.vibe"
 
 export interface EvaluatorInstance {
   readonly name: string
@@ -55,13 +55,15 @@ function readerOf(variants: readonly Variant[], input: Schema.Decoder<unknown>):
 
 export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
   bound: B,
-  shell: false extends Plain<InputOf<B>> ? "an evaluator's input fields are text, whole numbers, flags, lists of them or optional ones, never a secret" : EvaluatorShell<B, P>,
+  shell: false extends Plain<InputOf<B>> ? "an evaluator's input fields are text, whole numbers, flags, lists of them or optional ones, never a secret"
+    : [Unbound<B>] extends [never] ? EvaluatorShell<B, P>
+    : `an effect is on ${Unbound<B>}, which is no variant of the evaluator's input`,
 ): RegisteredEvaluator {
   const { keep, ...rest } = shell as EvaluatorShell<B, P>
   const instance = bound.instance
   const variants = variantsIn(bound.input.ast)
   const read = readerOf(variants, bound.input)
-  const arms = keep as Readonly<Record<string, (value: unknown, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<readonly { readonly effect: string }[]> | undefined>>>
+  const arms = keep as Readonly<Record<string, (value: unknown, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<readonly Filed[]> | undefined>>>
   const evaluator: Evaluator<InputOf<B>, P> = {
     ...rest,
     name: instance.name,
@@ -72,10 +74,12 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
       process: async (context): Promise<ActionResult | undefined> => {
         const value: unknown = context.output
         const tag = typeof value === "string" ? value : String(Reflect.get(value as object, "tag"))
+        const variant = variants.find((v) => v.tag === tag)
+        if (variant === undefined) return undefined
         const done = await arms[tag](value, context)
         if (done === undefined) return undefined
         const { filed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
-        return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion)) }
+        return { ...result, success: true, effectReceipts: receiptsOf(instance, variant, filed, resourceId, resourceVersion) }
       },
     }],
   }

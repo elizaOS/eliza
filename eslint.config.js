@@ -118,9 +118,10 @@ const secretSettings = {
     }
   },
 }
-const builtBy = { Action: ["an action", "defineAction"], Provider: ["a provider", "defineProvider"], Evaluator: ["an evaluator", "defineEvaluator"], RegisteredEvaluator: ["an evaluator", "defineEvaluator"] }
-const kindOf = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && Object.hasOwn(builtBy, type.typeName.name) && !(type.typeName.name === "Action" && type.typeArguments) ? builtBy[type.typeName.name] : undefined
-const elementKindOf = (type) => type?.type === "TSTypeOperator" ? elementKindOf(type.typeAnnotation)
+const lowerings = { Action: "defineAction", Provider: "defineProvider", Evaluator: "defineEvaluator", RegisteredEvaluator: "defineEvaluator" }
+const instanceOf = { defineAction: "an action", defineProvider: "a provider", defineEvaluator: "an evaluator" }
+const kindOf = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && Object.hasOwn(lowerings, type.typeName.name) && (type.typeName.name !== "Action" || !type.typeArguments) ? type.typeName.name : undefined
+const kindsOf = (type) => type?.type === "TSTypeOperator" ? kindsOf(type.typeAnnotation)
   : type?.type === "TSArrayType" ? kindOf(type.elementType)
   : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) ? kindOf(type.typeArguments?.params[0])
   : undefined
@@ -147,14 +148,14 @@ const kinds = {
         if (/(?:^|\/)gen\/[^/]+$/.test(node.source.value)) for (const specifier of node.specifiers) if (specifier.type === "ImportSpecifier") generated.add(specifier.local.name)
       },
       ObjectExpression: (node) => {
-        const handBuilt = kindOf(typedAs(node)) ?? (node.parent?.type === "ArrayExpression" ? elementKindOf(typedAs(node.parent)) : undefined)
-        if (handBuilt) found.push({ node, message: `Declare ${handBuilt[0]} as an instance of the agent kind in its spec and build it with ${handBuilt[1]} of @elizaos/core (spec/kinds/agent.md).` })
+        const kind = kindOf(typedAs(node)) ?? (node.parent?.type === "ArrayExpression" ? kindsOf(typedAs(node.parent)) : undefined)
+        if (kind !== undefined) found.push({ node, message: `Declare ${instanceOf[lowerings[kind]]} as an instance of the agent kind in its spec and build it with ${lowerings[kind]} of @elizaos/core (spec/kinds/agent.md).` })
       },
       CallExpression: (node) => {
         const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type !== "Identifier" || callee.name !== "defineAction") return
+        if (callee?.type !== "Identifier" || !Object.hasOwn(instanceOf, callee.name)) return
         const [bound] = node.arguments
-        if (bound?.type !== "Identifier" || !generated.has(bound.name)) found.push({ node: bound ?? node, message: `defineAction takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })
+        if (bound?.type !== "Identifier" || !generated.has(bound.name)) found.push({ node: bound ?? node, message: `${callee.name} takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })
       },
       "Program:exit": (node) => excess(context, node, found, "hand-built kind"),
     }
