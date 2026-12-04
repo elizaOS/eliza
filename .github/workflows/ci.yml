@@ -199,7 +199,7 @@ jobs:
           verification: ${{ matrix.dafny == 'true' || matrix.quint == 'true' || matrix.android == 'true' || matrix.os_json_java == 'true' }}
           install-dafny: ${{ matrix.dafny }}
           install-quint: ${{ matrix.quint }}
-          install-chromium: "false"
+          install-chromium: ${{ matrix.label == 'os' && 'true' || 'false' }}
           install-redis: ${{ matrix.redis }}
           install-android: ${{ matrix.android }}
           install-os-json-java: ${{ matrix.os_json_java }}
