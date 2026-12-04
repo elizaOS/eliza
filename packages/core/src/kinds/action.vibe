@@ -266,7 +266,11 @@ export function defineAction<B extends ActionBound, By = undefined>(
       }
       const { filed, ...result } = done
       const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
-      return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId)) }
+      return {
+        ...result,
+        success: true,
+        ...(instance.effects.length === 0 ? {} : { effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId)) }),
+      }
     },
   }
 }
