@@ -680,6 +680,11 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
         },
       },
       {
+        name: "OWNER_DIARY",
+        roleGate: { minRole: "OWNER" },
+        get: async () => ({ text: "owner diary entry", values: { ownerDiary: "kept" } }),
+      },
+      {
         name: "BROKEN_CONTEXT",
         get: async () => {
           throw new Error("notes store unavailable")
@@ -799,6 +804,11 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
   hangingProvider.resolve()
   try Effect.try(() => assert.strictEqual(hungCompose, "PROVIDER_COMPOSITION_ABORTED"))
   const thirdCompose = try host(() => runtime.composeState(say("j02-m1b", dm, "another message"), ["NOTES_CONTEXT"], true))
+  // spec/core/stateComposition.md, "A composition includes exactly the providers whose gate admits the caller"
+  const gatedFor = (message: Memory) => host(() => runtime.composeState(message, ["OWNER_DIARY"], true).then((state) => [state.text.includes("owner diary entry"), state.values.ownerDiary ?? null]))
+  const forAgent = try gatedFor(createMessageMemory({ id: stringToUuid("j02-diary-agent"), entityId: runtime.agentId, agentId: runtime.agentId, roomId: dm, content: { text: "diary for me" } }))
+  const forMember = try gatedFor(say("j02-diary-member", dm, "what is in the diary?"))
+  try Effect.try(() => assert.deepStrictEqual([forAgent, forMember], [[true, "kept"], [false, null]]))
   const composed = [shared.map((state) => state.text), refreshed, whileHeld, counts.notes, brokenCompose, reported("PROVIDER_COMPOSITION_FAILED"), runtime.stateCache.has(brokenMessage.id ?? ""), thirdCompose.text]
 
   const echo = [runtime.getService("j02-echo"), runtime.getService("j02-echo"), try host(() => runtime.getServiceLoadPromise("j02-echo"))]
