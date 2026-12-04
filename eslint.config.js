@@ -118,14 +118,45 @@ const secretSettings = {
     }
   },
 }
+const lowerings = { Action: "defineAction", Provider: "defineProvider", Evaluator: "defineEvaluator", RegisteredEvaluator: "defineEvaluator" }
+const instanceOf = { defineAction: "an action", defineProvider: "a provider", defineEvaluator: "an evaluator" }
+const kindOf = (type) => type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && Object.hasOwn(lowerings, type.typeName.name) && (type.typeName.name !== "Action" || !type.typeArguments) ? type.typeName.name : undefined
+const kindsOf = (type) => type?.type === "TSTypeOperator" ? kindsOf(type.typeAnnotation)
+  : type?.type === "TSArrayType" ? kindOf(type.elementType)
+  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) ? kindOf(type.typeArguments?.params[0])
+  : undefined
+const enclosing = (node) => {
+  let at = node.parent
+  while (at && !/Function/.test(at.type)) at = at.parent
+  return at
+}
+const typedAs = (node) => {
+  const { parent } = node
+  if (parent?.type === "VariableDeclarator" && parent.init === node) return parent.id.typeAnnotation?.typeAnnotation
+  if ((parent?.type === "TSSatisfiesExpression" || parent?.type === "TSAsExpression") && parent.expression === node) return parent.typeAnnotation
+  if (parent?.type === "ReturnStatement") return enclosing(parent)?.returnType?.typeAnnotation
+  if (parent?.type === "ArrowFunctionExpression" && parent.body === node) return parent.returnType?.typeAnnotation
+  return undefined
+}
 const kinds = {
   meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
   create: (context) => {
     const found = []
+    const generated = new Set()
     return {
-      "VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Action'] > ObjectExpression.init": (node) => found.push({ node, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` }),
-      [`VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Provider'] > ObjectExpression.init, :function[returnType.typeAnnotation.typeName.name='Provider'] > BlockStatement > ReturnStatement > ObjectExpression.argument, ArrowFunctionExpression[returnType.typeAnnotation.typeName.name='Provider'] > ObjectExpression.body`]: (node) => found.push({ node, message: `Declare a provider as an instance of the agent kind in its spec and build it with defineProvider of @elizaos/core (spec/kinds/agent.md).` }),
-      [`VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='Evaluator'] > ObjectExpression.init, VariableDeclarator[id.typeAnnotation.typeAnnotation.typeName.name='RegisteredEvaluator'] > ObjectExpression.init`]: (node) => found.push({ node, message: `Declare an evaluator as an instance of the agent kind in its spec and build it with defineEvaluator of @elizaos/core (spec/kinds/agent.md).` }),
+      ImportDeclaration: (node) => {
+        if (/(?:^|\/)gen\/[^/]+$/.test(node.source.value)) for (const specifier of node.specifiers) if (specifier.type === "ImportSpecifier") generated.add(specifier.local.name)
+      },
+      ObjectExpression: (node) => {
+        const kind = kindOf(typedAs(node)) ?? (node.parent?.type === "ArrayExpression" ? kindsOf(typedAs(node.parent)) : undefined)
+        if (kind !== undefined) found.push({ node, message: `Declare ${instanceOf[lowerings[kind]]} as an instance of the agent kind in its spec and build it with ${lowerings[kind]} of @elizaos/core (spec/kinds/agent.md).` })
+      },
+      CallExpression: (node) => {
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee?.type !== "Identifier" || !Object.hasOwn(instanceOf, callee.name)) return
+        const [bound] = node.arguments
+        if (bound?.type !== "Identifier" || !generated.has(bound.name)) found.push({ node: bound ?? node, message: `${callee.name} takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })
+      },
       "Program:exit": (node) => excess(context, node, found, "hand-built kind"),
     }
   },
@@ -133,22 +164,31 @@ const kinds = {
 const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings, kinds } }
 const own = ["apps/**", "packages/**"]
 const handBuilt = {
+  "packages/agent-host/src/conversation/planning.vibe": 1,
   "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
-  "packages/plugin-agent-orchestrator/src/actions.vibe": 2,
+  "packages/plugin-agent-orchestrator/src/actions.vibe": 3,
   "packages/plugin-assistant/src/brief.vibe": 1,
   "packages/plugin-assistant/src/goals.vibe": 1,
   "packages/plugin-assistant/src/reminders.vibe": 1,
   "packages/plugin-assistant/src/routines.vibe": 1,
   "packages/plugin-assistant/src/todos.vibe": 1,
   "packages/plugin-calendar/src/plugin/actions.vibe": 1,
+  "packages/plugin-clock/src/agent.vibe": 1,
   "packages/plugin-coding-tools/src/actions/file-ops.vibe": 4,
   "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
-  "packages/plugin-coding-tools/src/actions/web-ops.vibe": 1,
+  "packages/plugin-coding-tools/src/actions/web-ops.vibe": 3,
   "packages/plugin-computeruse/src/actions.vibe": 4,
   "packages/plugin-inbox/src/agent/compose.vibe": 1,
   "packages/plugin-inbox/src/agent/read.vibe": 1,
+  "packages/plugin-maps/src/plugin.vibe": 11,
+  "packages/plugin-mcp/src/index.vibe": 1,
   "packages/plugin-native-photo-graph/src/agent.vibe": 4,
+  "packages/plugin-network/src/index.vibe": 1,
+  "packages/plugin-notes/src/agent.vibe": 1,
   "packages/plugin-reminders/src/agent.vibe": 1,
+  "packages/plugin-slack/src/user/agent.vibe": 1,
+  "packages/plugin-wallet/src/agent.vibe": 1,
+  "packages/plugin-web-search/src/edge.vibe": 1,
   "packages/plugin-web-search/src/index.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
