@@ -58,6 +58,19 @@ interface Grant {
   refresh: string;
 }
 
+export interface FakeUploadedFile {
+  readonly fileId: string;
+  readonly channelId: string;
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly size: number;
+  readonly bytes: Buffer;
+  readonly comment?: string;
+  readonly threadTs?: string;
+  readonly hadAuthHeader: boolean;
+  readonly ts: string;
+}
+
 export interface FakeSlack {
   readonly api: string;
   readonly authorize: string;
@@ -65,6 +78,7 @@ export interface FakeSlack {
   readonly owner: string;
   readonly calls: string[];
   readonly searchQueries: string[];
+  readonly uploadedFiles: readonly FakeUploadedFile[];
   consent(challenge: string, redirectUri: string, workspace?: FakeWorkspace): string;
   addUser(user: FakeUser): void;
   addStranger(user: FakeUser): void;
@@ -75,6 +89,8 @@ export interface FakeSlack {
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
   failNext(method: string, errors: readonly string[]): void;
+  overrideNextUploadUrl(url: string): void;
+  returnEmptyNextCompleteUpload(): void;
   refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
   holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
@@ -153,8 +169,13 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
   const searchQueries: string[] = [];
+  const uploadedFiles: FakeUploadedFile[] = [];
+  const pendingUploads = new Map<string, { fileName: string; expectedLength: number; bytes?: Buffer; mimeType?: string; hadAuthHeader: boolean }>();
+  let nextUploadUrlOverride: string | undefined;
+  let emptyNextCompleteUpload = false;
   let mailboxRefusing = false;
   let minted = 0;
+  let mintedUpload = 0;
   let clock = Math.floor(Date.now() / 1000) + 60;
 
   const nextTs = () => { clock += 1; return `${clock}.000000`; };
@@ -193,6 +214,24 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? "/", "http://fake");
+      if (url.pathname.startsWith("/external-upload/")) {
+        const fileId = url.pathname.slice("/external-upload/".length);
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of request as AsyncIterable<Uint8Array | string>) {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        }
+        calls.push("external-upload");
+        if (limit.delete("external-upload")) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": "0" });
+        if (lose.delete("external-upload")) { request.socket.destroy(); return; }
+        const pending = pendingUploads.get(fileId);
+        if (pending === undefined) { response.writeHead(404); response.end("unknown upload"); return; }
+        pending.bytes = Buffer.concat(chunks);
+        pending.mimeType = String(request.headers["content-type"] ?? "");
+        pending.hadAuthHeader = request.headers.authorization !== undefined;
+        response.writeHead(200, { "content-type": "text/plain" });
+        response.end(`OK - ${pending.bytes.length}`);
+        return;
+      }
       const method = url.pathname.replace(/^\/api\//, "");
       const fields = { ...Object.fromEntries(url.searchParams), ...await fieldsOf(request) };
       calls.push(method);
@@ -274,6 +313,66 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           const posted = add(channel, user, fields.text ?? "", fields.thread_ts);
           return answer({ channel: channel.id, ts: posted.ts, message: posted });
         }
+        case "files.getUploadURLExternal": {
+          const fileName = fields.filename ?? "";
+          const expectedLength = Number(fields.length ?? "0");
+          if (fileName === "" || !Number.isSafeInteger(expectedLength) || expectedLength <= 0) {
+            return reply(response, { ok: false, error: "invalid_arguments" });
+          }
+          mintedUpload += 1;
+          const fileId = `F${mintedUpload}`;
+          pendingUploads.set(fileId, { fileName, expectedLength, hadAuthHeader: false });
+          const uploadUrl = nextUploadUrlOverride ?? `${origin}/external-upload/${fileId}`;
+          nextUploadUrlOverride = undefined;
+          return answer({ upload_url: uploadUrl, file_id: fileId });
+        }
+        case "files.completeUploadExternal": {
+          const targetChannel = find(fields.channel_id ?? "");
+          const targetMember = targetChannel !== undefined && targetChannel.members.includes(user);
+          if (!targetMember) return reply(response, { ok: false, error: "not_in_channel" });
+          if (emptyNextCompleteUpload) {
+            emptyNextCompleteUpload = false;
+            return answer({ files: [] });
+          }
+          const listed = JSON.parse(fields.files ?? "[]") as { id?: string; title?: string }[];
+          const first = listed[0];
+          const pending = first?.id === undefined ? undefined : pendingUploads.get(first.id);
+          if (first?.id === undefined || pending === undefined || pending.bytes === undefined || pending.bytes.length !== pending.expectedLength) {
+            return reply(response, { ok: false, error: "file_not_found" });
+          }
+          pendingUploads.delete(first.id);
+          const posted = addMessage(targetChannel, {
+            ts: nextTs(),
+            user,
+            text: fields.initial_comment ?? "",
+            ...(fields.thread_ts === undefined ? {} : { thread_ts: fields.thread_ts }),
+            files: [{ name: pending.fileName, title: first.title ?? pending.fileName }],
+          });
+          const shareKind = targetChannel.kind === "channel" ? "public" : "private";
+          const fileRecord: FakeUploadedFile = {
+            fileId: first.id,
+            channelId: targetChannel.id,
+            fileName: pending.fileName,
+            mimeType: pending.mimeType ?? "",
+            size: pending.bytes.length,
+            bytes: pending.bytes,
+            ...(fields.initial_comment === undefined ? {} : { comment: fields.initial_comment }),
+            ...(fields.thread_ts === undefined ? {} : { threadTs: fields.thread_ts }),
+            hadAuthHeader: pending.hadAuthHeader,
+            ts: posted.ts,
+          };
+          uploadedFiles.push(fileRecord);
+          return answer({
+            files: [{
+              id: first.id,
+              name: pending.fileName,
+              title: first.title ?? pending.fileName,
+              mimetype: pending.mimeType ?? "application/octet-stream",
+              permalink: `https://acme.slack.com/files/${user}/${first.id}/${encodeURIComponent(pending.fileName)}`,
+              shares: { [shareKind]: { [targetChannel.id]: [{ ts: posted.ts }] } },
+            }],
+          });
+        }
         case "chat.update": {
           const message = channel?.messages.find((candidate) => candidate.ts === fields.ts && candidate.user === user);
           if (message === undefined) return reply(response, { ok: false, error: "cant_update_message" });
@@ -333,7 +432,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const port = typeof address === "object" && address !== null ? address.port : 0;
   const origin = `http://127.0.0.1:${port}`;
   return {
-    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, searchQueries,
+    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, searchQueries, uploadedFiles,
     consent: (challenge, redirectUri, workspace = { id: "T1", name: "Acme", user: owner }) => {
       minted += 1;
       const code = `code-${minted}`;
@@ -357,6 +456,8 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
+    overrideNextUploadUrl: (url) => { nextUploadUrlOverride = url; },
+    returnEmptyNextCompleteUpload: () => { emptyNextCompleteUpload = true; },
     refuseIn: (method, channel, error) => {
       if (error === undefined) refusedIn.delete(`${method} ${channel}`);
       else refusedIn.set(`${method} ${channel}`, error);
