@@ -940,6 +940,7 @@ interface InternalBgSession {
   endedAt?: number
   exitCode: number | null
   signal: string | null
+  historyRecorded: boolean
   stdoutBuf: string
   stderrBuf: string
   stdoutDropped: number
@@ -1001,6 +1002,7 @@ export class BackgroundShellService extends Service {
       status: "running",
       exitCode: null,
       signal: null,
+      historyRecorded: false,
       stdoutBuf: "",
       stderrBuf: "",
       stdoutDropped: 0,
@@ -1033,6 +1035,17 @@ export class BackgroundShellService extends Service {
           session.endedAt = Date.now()
           session.exitCode = code
           session.signal = sig
+          if (!session.historyRecorded) {
+            session.historyRecorded = true
+            const shellSvc = this.runtime.getService(SHELL_SERVICE) as ShellService | null
+            shellSvc?.recordHistory(session.conversationId, {
+              command: session.command,
+              cwd: session.cwd,
+              exitCode: code ?? -1,
+              timestamp: session.endedAt,
+              stdoutPreview: session.stdoutBuf.slice(0, 200),
+            })
+          }
         },
       ),
     }
