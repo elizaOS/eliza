@@ -73,9 +73,11 @@ module node {
   }
 
   export async function rewritePreservingTimes(filePath: string, content: string): Promise<void> {
-    const before = await fs.stat(filePath)
+    const timesPath = `${filePath}.times`
+    execFileSync("cp", ["-p", filePath, timesPath])
     await fs.writeFile(filePath, content, "utf8")
-    await fs.utimes(filePath, before.atime, before.mtime)
+    execFileSync("touch", ["-r", timesPath, filePath])
+    await fs.rm(timesPath, { force: true })
   }
 
   export async function createSymlink(target: string, linkPath: string): Promise<void> {
