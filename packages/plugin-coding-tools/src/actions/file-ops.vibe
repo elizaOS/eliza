@@ -992,25 +992,17 @@ function deviceRevision(content: string): string {
   return `sha256:${sha256Hex(content)}`
 }
 
-function hasBinaryControlShare(content: string): boolean {
-  let controls = 0
-  for (let i = 0; i < content.length; i++) {
-    const code = content.charCodeAt(i)
-    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || (code >= 0x7f && code <= 0x9f)) controls++
-  }
-  return controls > 0 && controls * 20 >= content.length
-}
-
 async function deviceReadContent(
   bridge: DeviceFilesystemBridgeLike,
   targetPath: string,
   encoding: "utf8" | "base64",
+  purpose: "read" | "write" = "read",
 ): Promise<{ readonly ok: true; readonly content: string } | { readonly ok: false; readonly result: ActionResult }> {
   const read = await deviceCall("read", () => bridge.read(targetPath, encoding))
   if (!read.ok) return read
   if (encoding === "base64") return { ok: true, content: read.value }
   const content = read.value
-  if (!content.includes("\0") && !content.includes("\uFFFD") && !hasBinaryControlShare(content)) return { ok: true, content }
+  if (!content.includes("\0") && !content.includes("\uFFFD")) return { ok: true, content }
   const exact = await deviceCall("read", () => bridge.read(targetPath, "base64"))
   if (!exact.ok) return exact
   let bytes: Uint8Array
@@ -1022,14 +1014,14 @@ async function deviceReadContent(
   const binary = {
     ok: false,
     result: failureToActionResult(
-      { reason: "io_error", message: `binary file detected: device file ${targetPath} is not valid UTF-8 text; read it with encoding=base64` },
+      { reason: "io_error", message: purpose === "write" ? `binary file detected: device file ${targetPath} is not valid UTF-8 text; read it and write it with encoding=base64` : `binary file detected: device file ${targetPath} is not valid UTF-8 text; read it with encoding=base64` },
       { path: targetPath, target: "device" },
     ),
   } as const
   if (bytes.includes(0)) return binary
   try {
     const decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
-    return hasBinaryControlShare(decoded) ? binary : { ok: true, content: decoded }
+    return { ok: true, content: decoded }
   } catch {
     return binary
   }
@@ -1085,7 +1077,7 @@ async function deviceFileHandler(operation: string, runtime: IAgentRuntime, mess
     const overwrite = readBoolParam(options, "overwrite") ?? false
     let readMatchesCurrent = false
     if (exists) {
-      const current = await deviceReadContent(bridge, targetPath, encoding)
+      const current = await deviceReadContent(bridge, targetPath, encoding, "write")
       if (!current.ok) return current.result
       readMatchesCurrent = fileState.deviceReadMatches(conversationId, targetPath, deviceRevision(current.content))
     }
