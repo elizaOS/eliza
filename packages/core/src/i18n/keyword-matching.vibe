@@ -38,7 +38,8 @@ function compileKeywordTerm(term: string): (normalizedText: string) => boolean {
   }
 
   if (usesAsciiWordBoundaries(normalizedTerm)) {
-    const pattern = new RegExp(`\\b${escapeRegExp(normalizedTerm)}\\b`, "i")
+    const tail = /[a-z0-9]$/.test(normalizedTerm) ? "\\b" : ""
+    const pattern = new RegExp(`\\b${escapeRegExp(normalizedTerm)}${tail}`, "i")
     return (normalizedText) => pattern.test(normalizedText)
   }
   return (normalizedText) => normalizedText.includes(normalizedTerm)
