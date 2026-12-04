@@ -1182,6 +1182,11 @@ it.effect('A batch READ records as read only the files whose content it showed a
       try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: deletePlainPath }))
       const deletePlain = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: deletePlainPath, old_string: "beta\n", new_string: "" }))
       const deletePlainDisk = try tryPromise(() => readDiskFile(deletePlainPath))
+      const deleteFinalPath = joinFs(root, "delete-final.txt")
+      try tryPromise(() => writeDiskFile(deleteFinalPath, "alpha\nbeta\ninserted"))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: deleteFinalPath }))
+      const deleteFinal = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: deleteFinalPath, old_string: "beta\ninserted", new_string: "beta\n" }))
+      const deleteFinalDisk = try tryPromise(() => readDiskFile(deleteFinalPath))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1220,6 +1225,13 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.match(deletePlain.text ?? "", /-beta/)
         assert.equal((deletePlain.text ?? "").includes("\n+"), false)
         assert.equal((deletePlain.text ?? "").includes("\n-\n"), false)
+        assert.equal(deleteFinal.success, true)
+        assert.equal(deleteFinalDisk, "alpha\nbeta\n")
+        assert.equal((deleteFinal.data as Record<string, unknown>).firstLine, 3)
+        assert.match(deleteFinal.text ?? "", /@@ delete-final\.txt:3 @@/)
+        assert.match(deleteFinal.text ?? "", /-inserted/)
+        assert.equal((deleteFinal.text ?? "").includes("-beta"), false)
+        assert.equal((deleteFinal.text ?? "").includes("+beta"), false)
       })
     },
     Effect.ignore(effect {
