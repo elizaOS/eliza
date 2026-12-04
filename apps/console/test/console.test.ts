@@ -244,7 +244,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
 it('Fresh and returning console tabs show all five failed boots and the stopped agent (spec/console/index.md, "Restarting leads to Serving or Down"; spec/console/index.md, "Opening or reconnecting a tab shows the server\'s current link and recent reports")', async () => {
   const scratch = scratchConsole();
   const launch = join(scratch, "launch.json");
-  const document = JSON.parse(readFileSync(launch, "utf8"));
+  const document = JSON.parse(readFileSync(launch, "utf8")) as Record<string, unknown>;
   writeFileSync(launch, JSON.stringify({ ...document, schema: 0 }));
   const port = await freePort();
   const root = pathToFileURL(scratch + "/");
