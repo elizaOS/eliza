@@ -41,14 +41,14 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
       handle: effect (input) => {
         const model = try modelIn(chosenName(input.body), models.catalog)
         const started = try refusing(models.download(model.id))
-        return { done: try models.view(), filed: downloadRoute.receipt("answered", started) }
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => downloadRoute.receipt("answered", started))) }
       },
     }),
     localRoute(instances.Endpoint, cancelDownloadRoute, {
       handle: effect (input) => {
         const model = try modelIn(input.parameters.get("modelId"), models.catalog)
         const cancelled = try refusing(models.cancelDownload(model.id))
-        return { done: try models.view(), filed: cancelDownloadRoute.receipt("answered", cancelled) }
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => cancelDownloadRoute.receipt("answered", cancelled))) }
       },
     }),
     {
@@ -71,7 +71,7 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
     localRoute(instances.Endpoint, repairRoute, {
       handle: effect () => {
         const repaired = try refusing(models.repairAssignments())
-        return { done: try models.view(), filed: repairRoute.receipt("answered", repaired) }
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => repairRoute.receipt("answered", repaired))) }
       },
     }),
     localRoute(instances.Endpoint, activateRoute, {
@@ -79,20 +79,20 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
       handle: effect (input) => {
         const model = try modelIn(chosenName(input.body), models.catalog)
         const activated = try refusing(models.activate(model.id))
-        return { done: try models.view(), filed: activateRoute.receipt("answered", activated) }
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => activateRoute.receipt("answered", activated))) }
       },
     }),
     localRoute(instances.Endpoint, deactivateRoute, {
       handle: effect () => {
         const deactivated = try refusing(models.deactivate())
-        return { done: try models.view(), filed: deactivateRoute.receipt("answered", deactivated) }
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => deactivateRoute.receipt("answered", deactivated))) }
       },
     }),
     localRoute(instances.Endpoint, uninstallRoute, {
       handle: effect (input) => {
         const model = try modelIn(input.parameters.get("modelId"), models.catalog)
         const removed = try refusing(models.uninstall(model.id))
-        return { done: try models.view(), filed: uninstallRoute.receipt("answered", removed) }
+        return { done: try models.view(), filed: try Effect.orDie(Effect.try(() => uninstallRoute.receipt("answered", removed))) }
       },
     }),
     {
