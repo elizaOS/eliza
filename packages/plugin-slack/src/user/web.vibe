@@ -91,6 +91,36 @@ export effect function slackMethod<A, I>(web: SlackWeb, method: string, fields: 
   return Schema.decodeUnknownEffect(shape)(body) catch effect () => { throw new SlackLost({ stage: `${method} answer` }) }
 }
 
+function isSlackUploadHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return host === "slack.com" || host.endsWith(".slack.com") || host === "slack-gov.com" || host.endsWith(".slack-gov.com")
+}
+
+export function isAllowedSlackUploadUrl(api: string, candidate: string): boolean {
+  const parsed = URL.parse(candidate)
+  if (parsed === null || parsed.username !== "" || parsed.password !== "") return false
+  if (parsed.protocol === "https:" && isSlackUploadHost(parsed.hostname)) return true
+  const apiUrl = URL.parse(api)
+  return apiUrl !== null && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === apiUrl.origin
+}
+
+export effect function slackUploadBytes(web: SlackWeb, url: string, bytes: Uint8Array, mimeType: string): void!SlackFailure {
+  if (!isAllowedSlackUploadUrl(web.api, url)) throw new SlackLost({ stage: "upload url" })
+  const request = HttpClientRequest.bodyUint8Array(HttpClientRequest.post(url), bytes, mimeType)
+  for (let attempt = 1; ; attempt++) {
+    const outcome = try within(web, effect {
+      const response = HttpClient.execute(request) catch effect () => { throw new SlackLost({ stage: "upload request" }) }
+      if (response.status === 429) return { kind: "limited" as const, wait: waitOf(response.headers["retry-after"]) }
+      if (response.status >= 500) throw new SlackLost({ stage: `upload status ${response.status}` })
+      if (response.status >= 400) throw new SlackRefused({ code: `upload_status_${response.status}` })
+      return { kind: "uploaded" as const }
+    })
+    if (outcome.kind === "uploaded") return
+    if (attempt >= rateLimitTries) throw new SlackRefused({ code: "ratelimited" })
+    try sleep(Duration.seconds(outcome.wait))
+  }
+}
+
 export function isSlackUserToken(token: string): boolean {
   return token.startsWith("xoxp-") || token.startsWith("xoxe.xoxp-")
 }

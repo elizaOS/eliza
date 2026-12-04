@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { NotificationService, readSecretSetting, satisfiesContextGate, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
-import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadDayActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
+import { mtcuteTelegram, telegramAccountModuleWith } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -84,8 +84,12 @@ interface Agent {
   stop(): Promise<void>
 }
 
-const names = [telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramReadDayActionName, telegramSendMessageActionName]
-const turn = { content: { text: "" } } as Memory
+const names = ["TELEGRAM_LIST_CHATS", "TELEGRAM_READ_MESSAGES", "TELEGRAM_SEARCH_MESSAGES", "TELEGRAM_READ_DAY", "TELEGRAM_SEND_MESSAGE"]
+const turn = { entityId: "00000000-0000-4000-8000-000000000001", content: { text: "" } } as Memory
+const unanswerable: Readonly<Record<string, Record<string, unknown>>> = {
+  TELEGRAM_LIST_CHATS: { limit: 0 }, TELEGRAM_READ_MESSAGES: { chat: "", limit: 0 }, TELEGRAM_SEARCH_MESSAGES: { query: "", limit: 0 },
+  TELEGRAM_READ_DAY: { startAt: "", endAt: "" }, TELEGRAM_SEND_MESSAGE: { chat: "", text: "" },
+}
 
 async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLate = false): Promise<Agent> {
   let noticesUp = !noticesLate
@@ -145,7 +149,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   return {
     phone, events, posted, proposed, withdrawn, inbox, connectors,
     act,
-    offered: async () => (await Promise.all(names.map(async (name) => satisfiesContextGate(ownerConversation, { contexts: actions.find((a) => a.name === name)?.contexts }, ["OWNER"]) && !signedOutRefusals.has(String((await act(name, {})).data?.refusal))))),
+    offered: async () => (await Promise.all(names.map(async (name) => satisfiesContextGate(ownerConversation, { contexts: actions.find((a) => a.name === name)?.contexts }, ["OWNER"]) && !signedOutRefusals.has(String((await act(name, unanswerable[name] ?? {})).data?.refusal))))),
     noticesReady() { noticesUp = true },
     async settled() {
       let shown = await run(phone.status())
@@ -203,7 +207,7 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
     assert.strictEqual((await run(agent.phone.status())).auth.stage, "SignedOut")
     assert.deepStrictEqual(await agent.offered(), [false, false, false, false, false])
     assert.deepStrictEqual(
-      [(await agent.act(telegramListChatsActionName, { limit: 5 })).userFacingText, (await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "hi" })).userFacingText],
+      [(await agent.act("TELEGRAM_LIST_CHATS", { limit: 5 })).userFacingText, (await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "@bochen", text: "hi" })).userFacingText],
       Array.from({ length: 2 }, () => "Telegram is not signed in on this phone. Open Telegram on the phone and sign in there, then ask again."),
     )
 
@@ -271,27 +275,53 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const older = await run(phone.history("user:2001", newest.cursor, 2))
     assert.deepStrictEqual([newest.messages.map((m) => m.id), older.messages.map((m) => m.id), older.cursor], [[109, 102], [101], ""])
 
+    fake.setPhoto("user:2002", 908, photo)
+    assert.strictEqual(await run(phone.chatPhoto("user:2002", "908")), undefined)
+    const groupHistory = await run(phone.history("chat:3001", undefined, 10))
+    const fromCy = groupHistory.messages.find((m) => m.id === 104)
+    const fromBo = groupHistory.messages.find((m) => m.id === 105)
+    assert.deepStrictEqual(
+      [fromCy?.from, fromCy?.fromName, fromCy?.fromUsername, fromCy?.fromPhotoVersion],
+      ["user:2002", "Cy", "cyp", "908"],
+    )
+    assert.deepStrictEqual(
+      [fromBo?.from, fromBo?.fromName, fromBo?.fromUsername, fromBo?.fromPhotoVersion],
+      ["user:2001", "Bo Chen", "bochen", "905"],
+    )
+    assert.deepStrictEqual(await run(phone.chatPhoto("user:2002", "908")), jpeg)
+    const searchMatch = (await run(phone.search("dessert", "chat:3001"))).messages.find((m) => m.id === 104)
+    assert.deepStrictEqual(
+      [searchMatch?.fromName, searchMatch?.fromUsername, searchMatch?.fromPhotoVersion],
+      ["Cy", "cyp", "908"],
+    )
+    fake.setPhoto("user:2002", 909, photo)
+    const refreshedGroup = await run(phone.history("chat:3001", undefined, 10))
+    assert.deepStrictEqual(
+      [refreshedGroup.messages.find((m) => m.id === 104)?.fromPhotoVersion, await run(phone.chatPhoto("user:2002", "908")), await run(phone.chatPhoto("user:2002", "909"))],
+      ["909", undefined, jpeg],
+    )
+
     assert.deepStrictEqual([(await run(phone.resolve("@bochen"))).id, (await run(phone.resolve("+1 555 000 2001"))).id, await refusal(phone.resolve("nobody_here"))], [2001, 2001, 404])
     assert.deepStrictEqual((await run(phone.contacts())).map((person) => person.firstName), ["Bo", "Cy", "Mom"])
     assert.deepStrictEqual((await run(phone.search("map", "user:2001"))).messages.map((m) => m.id), [109])
     assert.deepStrictEqual((await run(phone.search("bring the map", "user:2001"))).messages.map((m) => m.id), [109])
-    assert.isFalse((await agent.act(telegramListChatsActionName, { limit: 51 })).success)
-    const listed = (await agent.act(telegramListChatsActionName, { limit: 10 })).text ?? ""
+    assert.isFalse((await agent.act("TELEGRAM_LIST_CHATS", { limit: 51 })).success)
+    const listed = (await agent.act("TELEGRAM_LIST_CHATS", { limit: 10 })).text ?? ""
     assert.deepStrictEqual([/^Bo Chen \[user:2001\][^\n]*; newest message \d{4}-\d\d-\d\dT[^\n ]+ from [^\n:]+$/m.test(listed), listed.includes("54321"), listed.includes("Bring the map")], [true, false, false])
-    assert.include((await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
-    assert.notInclude((await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })).text ?? "", "54321")
-    assert.include((await agent.act(telegramSearchMessagesActionName, { query: "dessert", limit: 5 })).text ?? "", "Family")
+    assert.include((await agent.act("TELEGRAM_READ_MESSAGES", { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
+    assert.notInclude((await agent.act("TELEGRAM_READ_MESSAGES", { chat: "user:777000", limit: 5 })).text ?? "", "54321")
+    assert.include((await agent.act("TELEGRAM_SEARCH_MESSAGES", { query: "dessert", limit: 5 })).text ?? "", "Family")
 
     const day = { startAt: "2024-10-27T03:33:20Z", endAt: "2024-10-27T04:56:40Z" }
     const historiesBefore = fake.asked.get("messages.getHistory")
-    assert.strictEqual((await agent.act(telegramReadDayActionName, { startAt: day.endAt, endAt: day.startAt })).data?.refusal, "day-bounds")
+    assert.strictEqual((await agent.act("TELEGRAM_READ_DAY", { startAt: day.endAt, endAt: day.startAt })).data?.refusal, "day-bounds")
     assert.strictEqual(fake.asked.get("messages.getHistory"), historiesBefore)
-    const recap = await agent.act(telegramReadDayActionName, day)
+    const recap = await agent.act("TELEGRAM_READ_DAY", day)
     assert.deepStrictEqual([recap.success, recap.data?.complete], [true, true])
     assert.include(JSON.stringify(recap.data), "[Telegram service message withheld]")
     assert.notInclude(JSON.stringify(recap), "54321")
     assert.notInclude(JSON.stringify(recap), "Catching up next month!")
-    const includesArchived = await agent.act(telegramReadDayActionName, { ...day, endAt: "2024-10-27T04:56:41Z" })
+    const includesArchived = await agent.act("TELEGRAM_READ_DAY", { ...day, endAt: "2024-10-27T04:56:41Z" })
     assert.include(JSON.stringify(includesArchived.data), "Catching up next month!")
     const recapRows = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ out: Schema.Boolean, text: Schema.String })))
     const rows = recapRows(includesArchived.data?.messages)
@@ -299,17 +329,17 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepInclude(rows, { out: false, text: "Yes, see you at noon!" })
 
     fake.refuseNextHistory("user:2002")
-    const partial = await agent.act(telegramReadDayActionName, { ...day, endAt: "2024-10-27T04:56:41Z" })
+    const partial = await agent.act("TELEGRAM_READ_DAY", { ...day, endAt: "2024-10-27T04:56:41Z" })
     assert.deepStrictEqual([partial.success, partial.data?.complete], [true, false])
     assert.include(JSON.stringify(partial.data), "Bring the map")
     assert.notInclude(JSON.stringify(partial), "Catching up next month!")
     assert.deepStrictEqual([fake.asked.get("messages.readHistory"), fake.asked.get("channels.readHistory"), fake.sent], [undefined, undefined, []])
 
-    assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "Release Notes", text: "hello" })).success)
-    assert.isTrue((await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "On my way" })).success)
+    assert.isFalse((await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "Release Notes", text: "hello" })).success)
+    assert.isTrue((await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "@bochen", text: "On my way" })).success)
     const lookups = fake.asked.get("contacts.resolveUsername")
-    assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "mom", text: "hi" })).success)
-    const bare = await agent.act(telegramSendMessageActionName, { to: "bochen_elsewhere", text: "hi" })
+    assert.isFalse((await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "mom", text: "hi" })).success)
+    const bare = await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "bochen_elsewhere", text: "hi" })
     assert.deepStrictEqual([bare.success, bare.userFacingText], [false, 'No Telegram chat or person matches "bochen_elsewhere". If that is a username, say it with @, as in @bochen_elsewhere.'])
     assert.strictEqual(fake.asked.get("contacts.resolveUsername"), lookups)
     assert.deepStrictEqual(fake.sent, [])
@@ -323,14 +353,14 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([stale.told, fake.sent.length], ["Stale", 0])
     assert.strictEqual(await refusal(phone.approve(proposal!.id, proposal!.revision)), 409)
 
-    await agent.act(telegramSendMessageActionName, { to: "Bo Chen", text: "On my way" })
+    await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "Bo Chen", text: "On my way" })
     const again = (await run(phone.proposals())).pending!
     assert.deepStrictEqual([await waitingNotice(), proposalWithdrawals() - withdrawalsBeforeDecisions], [[["Telegram message to Bo Chen waits for your review", "On my way", `/telegram/proposals/${again.id}`]], 1])
     assert.strictEqual((await run(phone.approve(again.id, again.revision))).told, "Delivered")
     assert.deepStrictEqual([await waitingNotice(), proposalWithdrawals() - withdrawalsBeforeDecisions], [[], 2])
     assert.deepStrictEqual(fake.sent.map((m) => [m.chat, m.text]), [["user:2001", "On my way"]])
     assert.strictEqual(await refusal(phone.approve(again.id, again.revision)), 409)
-    await agent.act(telegramSendMessageActionName, { to: "Bo Chen", text: "y".repeat(3000) })
+    await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "Bo Chen", text: "y".repeat(3000) })
     const long = (await run(phone.proposals())).pending!
     assert.deepStrictEqual(await waitingNotice(), [["Telegram message to Bo Chen waits for your review", "y".repeat(200), `/telegram/proposals/${long.id}`]])
     await run(phone.decline(long.id))
@@ -361,7 +391,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const reported = []
     for (const [loss, text] of losses) {
       fake.loseNextSendAnswer(loss)
-      await agent.act(telegramSendMessageActionName, { to: "Family", text })
+      await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "Family", text })
       const lost = (await run(phone.proposals())).pending!
       const answer = await run(phone.approve(lost.id, lost.revision))
       reported.push([answer.told, await refusal(phone.approve(lost.id, lost.revision))])
@@ -436,7 +466,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.strictEqual(agent.posted.length, 1)
 
     const recent = Date.now() - 60_000
-    const recentRecap = () => agent.act(telegramReadDayActionName, { startAt: new Date(recent).toISOString(), endAt: new Date().toISOString() })
+    const recentRecap = () => agent.act("TELEGRAM_READ_DAY", { startAt: new Date(recent).toISOString(), endAt: new Date().toISOString() })
     const beforeLong = await recentRecap()
     assert.strictEqual(beforeLong.data?.complete, true)
     fake.deliver("channel:4002", `One long body: ${"details ".repeat(90)}end of the long body`)
@@ -460,7 +490,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.isBelow(recapRows(capped.data?.messages).filter(({ text }) => text.startsWith("Recap excerpt")).length, 6)
 
     const heldSend = fake.holdNextSendAnswer()
-    await agent.act(telegramSendMessageActionName, { to: "Family", text: "See you at lunch" })
+    await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "Family", text: "See you at lunch" })
     const pendingSend = (await run(phone.proposals())).pending!
     const lateSend = run(phone.approve(pendingSend.id, pendingSend.revision))
     await heldSend.started
@@ -471,7 +501,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const oldPhoto = refusal(phone.chatPhoto("user:2001", "905"))
     await heldPhoto.started
     const heldHistory = fake.holdNextHistory("channel:4001")
-    const oldRecap = agent.act(telegramReadDayActionName, { ...day, endAt: "2024-10-27T04:56:41Z" })
+    const oldRecap = agent.act("TELEGRAM_READ_DAY", { ...day, endAt: "2024-10-27T04:56:41Z" })
     await heldHistory.started
     try {
       const out = await run(phone.signOut())
@@ -658,7 +688,7 @@ it.live(`The owner's self-chat is titled Saved Messages in chat lists, lookups, 
       const boChat = listed.chats.find((chat) => chat.chat === "user:2001")
       assert.deepStrictEqual([selfChat?.title, boChat?.title], ["Saved Messages", "Bo Chen"])
 
-      const readSaved = await agent.act(telegramReadMessagesActionName, { chat: "user:1001", limit: 5 })
+      const readSaved = await agent.act("TELEGRAM_READ_MESSAGES", { chat: "user:1001", limit: 5 })
       assert.deepStrictEqual([readSaved.success, readSaved.data?.title], [true, "Saved Messages"])
 
       const searched = await run(phone.search("Passport"))
@@ -765,7 +795,7 @@ it.live(`Message photos and allowed documents surface metadata, download within 
 
   assert.deepStrictEqual(await run(phone.messageMedia("user:2001", staleRefMsg, "5018")), { mime: "image/jpeg", base64: fixtureJpeg })
 
-  const readText = (await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 25 })).text ?? ""
+  const readText = (await agent.act("TELEGRAM_READ_MESSAGES", { chat: "Bo Chen", limit: 25 })).text ?? ""
   assert.include(readText, "[photo]")
   assert.include(readText, "[file: report.pdf]")
   assert.include(readText, "[file: diagram.png] Diagram")

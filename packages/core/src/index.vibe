@@ -477,6 +477,7 @@ export {
   type ActionInstance,
   type ActionShell,
   type ActionTools,
+  type Asked,
   type FiledOn,
   type Handled,
   type Refused,
