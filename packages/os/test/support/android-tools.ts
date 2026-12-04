@@ -28,6 +28,7 @@ export interface FixtureApk {
   readonly name: string;
   readonly natives?: Readonly<Partial<Record<NativeAbi, Readonly<Record<string, Uint8Array>>>>>;
   readonly assets?: Readonly<Record<string, string | Uint8Array>>;
+  readonly values?: string;
 }
 
 export interface BuiltApk {
@@ -82,7 +83,8 @@ export function buildApk(tools: Extract<AndroidTools, { kind: "present" }>, fixt
       writeFileSync(path.join(assets, file), content);
     }
     const linked = path.join(work, "linked.apk");
-    execFileSync(tools.aapt2, ["link", "--manifest", manifest, "-I", tools.androidJar, "-A", assets, "--min-sdk-version", "31", "--target-sdk-version", "36", "-o", linked], { stdio: "pipe" });
+    const compiled = fixture.values === undefined ? [] : [compileValues(tools, work, fixture.values)];
+    execFileSync(tools.aapt2, ["link", "--manifest", manifest, "-I", tools.androidJar, "-A", assets, "--min-sdk-version", "31", "--target-sdk-version", "36", "-o", linked, ...compiled], { stdio: "pipe" });
     const natives = Object.entries(fixture.natives ?? {}).flatMap(([abi, files]) => Object.entries(files ?? {}).map(([file, bytes]) => {
       const entry = `lib/${abi}/${file}`;
       mkdirSync(path.dirname(path.join(work, entry)), { recursive: true });
@@ -100,6 +102,15 @@ export function buildApk(tools: Extract<AndroidTools, { kind: "present" }>, fixt
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+function compileValues(tools: Extract<AndroidTools, { kind: "present" }>, work: string, values: string): string {
+  const res = path.join(work, "res");
+  mkdirSync(path.join(res, "values"), { recursive: true });
+  writeFileSync(path.join(res, "values", "values.xml"), values);
+  const compiled = path.join(work, "res.zip");
+  execFileSync(tools.aapt2, ["compile", "--dir", res, "-o", compiled], { stdio: "pipe" });
+  return compiled;
 }
 
 export function standInElf(abi: NativeAbi): Uint8Array {

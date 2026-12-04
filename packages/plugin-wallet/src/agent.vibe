@@ -1,4 +1,4 @@
-// spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+// spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Provider, type ProviderResult } from "@elizaos/core"
 import { shownUnits, type WalletHoldings, type WalletOperation, type WalletRequestRow, type WalletStatus } from "@elizaos/plugin-wallet-client"
 import { familyOf } from "./networks.vibe"
@@ -50,15 +50,15 @@ function operationLine(operation: WalletOperation): string {
   return `- ${amount} to ${operation.recipient}: ${outcomes[operation.status]}${operation.operationRef === "" ? "" : ` (${operation.operationRef})`}`
 }
 
-function unserved(status: WalletStatus): string | undefined {
-  switch (status.custody) {
-    case "ready": return undefined
-    case "none": return status.canHold
-      ? "There is no wallet on this device yet. Only the owner makes one, with Make wallet on the wallet screen; you cannot make it. Nothing was read or sent."
-      : "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."
-    case "off": return "The wallet is off. Only the owner switches it on, on the wallet screen. Nothing was read or sent."
-    case "unavailable": return "The wallet's keys cannot be opened on this device right now. Nothing was read or sent."
-  }
+function unmade(status: WalletStatus): string {
+  return status.canHold
+    ? "There is no wallet on this device yet. Only the owner makes one, on the wallet screen; you cannot make it. Nothing was read or sent."
+    : "This device cannot hold a wallet: it gave no storage key to seal one under. Nothing was read or sent."
+}
+
+const refusals: Record<Exclude<WalletStatus["custody"], "ready" | "none">, string> = {
+  off: "The wallet is off. Only the owner switches it on, on the wallet screen. Nothing was read or sent.",
+  unavailable: "The wallet's keys cannot be opened on this device right now. Nothing was read or sent.",
 }
 
 effect function transferOf(asked: WalletAsk) {
@@ -72,8 +72,9 @@ effect function act(wallet: Wallet, input: unknown): ActionResult!(WalletRefused
   const asked = Option.getOrUndefined(walletAsk(input))
   if (asked === undefined) throw new WalletRefused({ reason: `Name a wallet subaction: ${subactions.join(", ")}.` })
   const status = try wallet.status()
-  const refusal = unserved(status)
-  if (refusal !== undefined) throw new WalletRefused({ reason: refusal })
+  const { custody } = status
+  if (custody === "none") return { success: true, text: unmade(status), data: { custody } }
+  if (custody !== "ready") throw new WalletRefused({ reason: refusals[custody] })
   switch (asked.subaction) {
     case "accounts": {
       return { success: true, text: ["Wallet accounts:", ...accountLines(status)].join("\n"), data: { accounts: [...status.accounts] } }
@@ -122,8 +123,8 @@ effect function answered(wallet: Wallet, options: unknown): ActionResult!! {
 }
 
 effect function serves(wallet: Wallet) {
-  const { custody } = try wallet.status()
-  return custody === "ready" || custody === "none"
+  const { custody, canHold } = try wallet.status()
+  return custody === "ready" || (custody === "none" && canHold)
 }
 
 export function walletAction(wallet: Wallet, ownerId: string): Action {
@@ -132,7 +133,7 @@ export function walletAction(wallet: Wallet, ownerId: string): Action {
     description: "The owner's own wallet, once the owner has made it on the wallet screen: one EVM and one Solana account. Only the owner makes the wallet; with none made yet, every subaction says so. accounts gives the addresses; holdings the balances of the native coin and known tokens; quote previews a transfer and its largest network fee without sending; request puts a transfer up for the owner's decision on the wallet screen, which is the only way anything is sent; requests lists what waits there; activity lists past transfers and their outcomes; reconcile checks one transfer's receipt by its intentId. Amounts are written in the asset's own units (0.5 for half an ETH), never in wei or lamports. You cannot approve, decline or send: say that the owner decides in the wallet. Say a transfer waits only when requests lists it, never because the owner says so; when none waits, say so.",
     similes: ["WALLET_BALANCE", "WALLET_TRANSFER", "SEND_TOKENS", "CHECK_WALLET"],
     tags: ["domain:wallet", "capability:read", "capability:write", "effect:receipt-required"],
-    contexts: ["wallet", "finance", "crypto"],
+    contexts: ["wallet", "finance", "crypto", "general"],
     parameters: [
       { name: "subaction", required: true, description: "What to do.", schema: { type: "string", enum: [...subactions] } },
       { name: "chain", required: false, description: "The account's chain family, for quote and request: evm or solana.", schema: { type: "string", enum: ["evm", "solana"] } },
@@ -173,7 +174,7 @@ export function walletProvider(wallet: Wallet, ownerId: string): Provider {
     description: "The owner's wallet accounts, holdings, waiting transfer requests and recent transfers, while the owner has the wallet on",
     dynamic: true,
     position: -5,
-    contexts: ["wallet", "finance", "crypto"],
+    contexts: ["wallet", "finance", "crypto", "general"],
     cacheStable: false,
     cacheScope: "turn",
     roleGate: { minRole: "OWNER" },
