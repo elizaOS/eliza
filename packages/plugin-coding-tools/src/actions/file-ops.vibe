@@ -734,8 +734,8 @@ export async function writeFileHandler(runtime: IAgentRuntime, message: Memory, 
   const committed = await commitAtomicFile(resolved, content, "write")
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "write")
-  const text = `Wrote ${committed.bytes} bytes to ${resolved}`
-  const summary: ProviderDataRecord = { path: resolved, bytes: committed.bytes, revision: meta.revision }
+  const text = `${exists ? "Replaced" : "Created"} ${resolved} (${committed.bytes} bytes, rev=${meta.revision})`
+  const summary: ProviderDataRecord = { path: resolved, bytes: committed.bytes, revision: meta.revision, created: !exists }
   return fileMutationResult({ receipt: committed.receipt, text, content, data: summary, promptData: summary, callback })
 }
 
