@@ -407,7 +407,7 @@ export const shellAction: Action = {
       if (!handle) return failureToActionResult({ reason: "missing_param", message: "handle is required" })
       const killed = bgSvc.kill({ conversationId, handle })
       if (!killed.ok) return failureToActionResult({ reason: "invalid_param", message: killed.message })
-      return successActionResult(`Terminated ${handle}`, { handle, status: killed.snapshot.status })
+      return successActionResult(killed.snapshot.status === "exited" ? `Background session ${handle} already exited` : `Terminated ${handle}`, { handle, status: killed.snapshot.status })
     }
 
     const command = readStringParam(options, "command")
