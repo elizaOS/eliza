@@ -539,11 +539,23 @@ if (import.meta.main) {
         resolve({ error })
       }
     })
-    const typedPasses = async () => {
+    const runPool = async (items, maxWorkers) => {
       let status = 0
-      for (const args of typed) {
-        if (stoppingGroups) break
-        const result = await run(args, true)
+      let next = 0
+      const worker = async () => {
+        while (!stoppingGroups && next < items.length) {
+          const args = items[next++]
+          const result = await run(args, true)
+          if (result.error || result.signal) {
+            stop("SIGTERM")
+            return result
+          }
+          status = Math.max(status, result.status ?? 2)
+        }
+        return { status }
+      }
+      const results = await Promise.all(Array.from({ length: Math.min(maxWorkers, items.length) }, worker))
+      for (const result of results) {
         if (result.error || result.signal) return result
         status = Math.max(status, result.status ?? 2)
       }
@@ -551,8 +563,10 @@ if (import.meta.main) {
     }
     for (const signal of signals) process.on(signal, interrupt)
     try {
+      const memGb = process.availableMemory() / (1024 ** 3)
+      const typedWorkers = Math.max(1, Math.min(typed.length, availableParallelism() - 1, memGb >= 12 ? 3 : 2))
       const first = run(vibe, false)
-      const rest = typedPasses()
+      const rest = runPool(typed, typedWorkers)
       const firstResult = await first
       if (firstResult.error || firstResult.signal) stop("SIGTERM")
       const typedResult = await rest
@@ -572,9 +586,8 @@ if (import.meta.main) {
     }
   }
 
-  const standalone = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
-    && !["CI", "GITHUB_ACTIONS", "TURBO_HASH"].some((name) => name in process.env)
-    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 8 * 1024 ** 3
+  const parallel = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
+    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 6 * 1024 ** 3
 
-  process.exitCode = standalone ? await overlap(passes) : serial()
+  process.exitCode = parallel ? await overlap(passes) : serial()
 }
