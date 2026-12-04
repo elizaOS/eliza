@@ -346,11 +346,8 @@ async function performSingleRead(params: {
   if (fileRevision(afterRead) !== statRevision) {
     return { ok: false, result: failureToActionResult({ reason: "stale_read", message: `file changed while it was being read; read ${resolved} again` }, { path: resolved }) }
   }
-  const meta = params.recordRead === false
-    ? { revision: statRevision }
-    : await params.fileState.recordRead(params.conversationId, resolved, stat)
-
-  const reference = publishFileReadReference({ conversationId: params.conversationId, filePath: resolved, revision: meta.revision })
+  const revision = statRevision
+  const reference = publishFileReadReference({ conversationId: params.conversationId, filePath: resolved, revision })
 
   if (params.unit === "byte") {
     const rawBytes = new TextEncoder().encode(decoded.text)
@@ -366,8 +363,11 @@ async function performSingleRead(params: {
     const decodedSlice = new TextDecoder("utf-8", { fatal: false }).decode(slice)
     const end = offset + slice.byteLength
     const hasMore = end < rawBytes.byteLength
+    if (params.recordRead !== false && (slice.byteLength > 0 || rawBytes.byteLength === 0)) {
+      await params.fileState.recordRead(params.conversationId, resolved, stat)
+    }
     const notice = hasMore
-      ? `\n[Showing bytes ${offset}-${end} of ${rawBytes.byteLength}. Ref: ${reference} rev=${meta.revision} offset=${end}]`
+      ? `\n[Showing bytes ${offset}-${end} of ${rawBytes.byteLength}. Ref: ${reference} rev=${revision} offset=${end}]`
       : ""
     return {
       ok: true,
@@ -377,7 +377,7 @@ async function performSingleRead(params: {
         body: decodedSlice,
         notice,
         stat,
-        revision: meta.revision,
+        revision,
         reference,
         start: offset,
         end,
@@ -403,9 +403,12 @@ async function performSingleRead(params: {
   const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
   const endLine = offset + bounded.shownLines
   const hasMore = endLine < allLines.length
+  if (params.recordRead !== false && (bounded.shownLines > 0 || allLines.length === 0)) {
+    await params.fileState.recordRead(params.conversationId, resolved, stat)
+  }
   const body = params.lineNumbers ? formatNumberedLines(bounded.text, offset + 1) : bounded.text
   const notice = hasMore
-    ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${meta.revision} offset=${endLine}]`
+    ? `\n[Showing lines ${offset + 1}-${endLine} of ${allLines.length}. Ref: ${reference} rev=${revision} offset=${endLine}]`
     : ""
 
   return {
@@ -416,7 +419,7 @@ async function performSingleRead(params: {
       body,
       notice,
       stat,
-      revision: meta.revision,
+      revision,
       reference,
       start: offset,
       end: endLine,
@@ -644,6 +647,11 @@ export async function readFileHandler(runtime: IAgentRuntime, message: Memory, _
         continue
       }
       const val = single.value
+      if (val.total > 0 && val.end <= val.start) {
+        notShown.push(val.path)
+        entries.push({ path: val.path, ok: true, shown: false, revision: val.revision, reference: val.reference, total: val.total, unit: val.unit })
+        continue
+      }
       const fitted = fitBatchChunk(budget, val, chunks.length > 0)
       if (!fitted) {
         notShown.push(val.path)
@@ -1013,12 +1021,14 @@ async function deviceFileHandler(operation: string, runtime: IAgentRuntime, mess
     if (!read.ok) return read.result
     const content = read.value
     const revision = deviceRevision(content)
-    fileState.recordDeviceRead(conversationId, targetPath, revision, content.length)
     const quantum = encoding === "base64" ? 4 : 1
     const requested = Math.max(0, Math.floor(readNumberParam(options, "offset") ?? 0))
     const start = Math.min(content.length, requested - (requested % quantum))
     const window = Math.max(quantum, DEFAULT_OUTPUT_MAX_BYTES - (DEFAULT_OUTPUT_MAX_BYTES % quantum))
     const end = Math.min(content.length, start + window)
+    if (end > start || content.length === 0) {
+      fileState.recordDeviceRead(conversationId, targetPath, revision, content.length)
+    }
     const truncated = start > 0 || end < content.length
     const shown = content.slice(start, end)
     const text = truncated
