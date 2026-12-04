@@ -118,10 +118,17 @@ const secretSettings = {
     }
   },
 }
-const isAction = (type, names) => type?.type === "TSTypeReference" && !type.typeArguments && (type.typeName?.type === "Identifier" ? names.has(type.typeName.name) : type.typeName?.type === "TSQualifiedName" && type.typeName.right.name === "Action")
-const isActions = (type, names) => type?.type === "TSTypeOperator" ? isActions(type.typeAnnotation, names)
-  : type?.type === "TSArrayType" ? isAction(type.elementType, names)
-  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) && isAction(type.typeArguments?.params[0], names)
+const lowerings = { Action: "defineAction", Provider: "defineProvider", Evaluator: "defineEvaluator", RegisteredEvaluator: "defineEvaluator" }
+const instanceOf = { defineAction: "an action", defineProvider: "a provider", defineEvaluator: "an evaluator" }
+const kindOf = (type, names) => {
+  if (type?.type !== "TSTypeReference") return undefined
+  const name = type.typeName?.type === "Identifier" ? names.get(type.typeName.name) : type.typeName?.type === "TSQualifiedName" && Object.hasOwn(lowerings, type.typeName.right.name) ? type.typeName.right.name : undefined
+  return name !== undefined && (name !== "Action" || !type.typeArguments) ? name : undefined
+}
+const kindsOf = (type, names) => type?.type === "TSTypeOperator" ? kindsOf(type.typeAnnotation, names)
+  : type?.type === "TSArrayType" ? kindOf(type.elementType, names)
+  : type?.type === "TSTypeReference" && type.typeName?.type === "Identifier" && ["Array", "ReadonlyArray"].includes(type.typeName.name) ? kindOf(type.typeArguments?.params[0], names)
+  : undefined
 const enclosing = (node) => {
   let at = node.parent
   while (at && !/Function/.test(at.type)) at = at.parent
@@ -158,25 +165,29 @@ const kinds = {
   create: (context) => {
     const objects = []
     const calls = []
-    const names = new Set(["Action"])
-    const handBuilt = (node) => keyed(node, "handler") && keyed(node, "validate")
-      || typedAs(node).some((type) => isAction(type, names))
-      || (node.parent?.type === "ArrayExpression" && typedAs(node.parent).some((type) => isActions(type, names)))
+    const names = new Map(Object.keys(lowerings).map((kind) => [kind, kind]))
+    const kindIn = (node) => typedAs(node).map((type) => kindOf(type, names)).find((kind) => kind !== undefined)
+      ?? (node.parent?.type === "ArrayExpression" ? typedAs(node.parent).map((type) => kindsOf(type, names)).find((kind) => kind !== undefined) : undefined)
+      ?? (keyed(node, "handler") && keyed(node, "validate") ? "Action" : undefined)
     return {
       ImportSpecifier: (node) => {
-        if ((node.imported.name ?? node.imported.value) === "Action") names.add(node.local.name)
+        const imported = node.imported.name ?? node.imported.value
+        if (Object.hasOwn(lowerings, imported)) names.set(node.local.name, imported)
       },
       ObjectExpression: (node) => objects.push(node),
       CallExpression: (node) => {
         const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
-        if (callee?.type === "Identifier" && callee.name === "defineAction") calls.push({ node, scope: context.sourceCode.getScope(node) })
+        if (callee?.type === "Identifier" && Object.hasOwn(instanceOf, callee.name)) calls.push({ node, name: callee.name, scope: context.sourceCode.getScope(node) })
       },
       "Program:exit": (node) => {
         const found = [
-          ...objects.filter(handBuilt).map((object) => ({ node: object, message: `Declare an action as an instance of the agent kind in its spec and build it with defineAction of @elizaos/core (spec/kinds/agent.md).` })),
-          ...calls.filter(({ node: call, scope }) => call.arguments[0]?.type !== "Identifier" || !fromGen(scope, call.arguments[0].name)).map(({ node: call }) => ({ node: call.arguments[0] ?? call, message: `defineAction takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })),
+          ...objects.flatMap((object) => {
+            const kind = kindIn(object)
+            return kind === undefined ? [] : [{ node: object, message: `Declare ${instanceOf[lowerings[kind]]} as an instance of the agent kind in its spec and build it with ${lowerings[kind]} of @elizaos/core (spec/kinds/agent.md).` }]
+          }),
+          ...calls.filter(({ node: call, scope }) => call.arguments[0]?.type !== "Identifier" || !fromGen(scope, call.arguments[0].name)).map(({ node: call, name }) => ({ node: call.arguments[0] ?? call, message: `${name} takes an instance its package's gen/ module exports, never a bound written by hand (spec/kinds/agent.md).` })),
         ]
-        excess(context, node, found, "hand-built action")
+        excess(context, node, found, "hand-built kind")
       },
     }
   },
@@ -184,7 +195,6 @@ const kinds = {
 const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings, kinds } }
 const own = ["apps/**", "packages/**"]
 const handBuilt = {
-  "packages/agent-host/src/conversation/planning.vibe": 1,
   "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
   "packages/plugin-agent-orchestrator/src/actions.vibe": 3,
   "packages/plugin-assistant/src/brief.vibe": 1,
@@ -193,25 +203,10 @@ const handBuilt = {
   "packages/plugin-assistant/src/routines.vibe": 1,
   "packages/plugin-assistant/src/todos.vibe": 1,
   "packages/plugin-calendar/src/plugin/actions.vibe": 1,
-  "packages/plugin-clock/src/agent.vibe": 1,
-  "packages/plugin-coding-tools/src/actions/file-ops.vibe": 4,
-  "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 2,
-  "packages/plugin-coding-tools/src/actions/web-ops.vibe": 3,
-  "packages/plugin-computeruse/src/actions.vibe": 4,
-  "packages/plugin-github/src/index.vibe": 1,
   "packages/plugin-inbox/src/agent/compose.vibe": 1,
-  "packages/plugin-inbox/src/agent/read.vibe": 1,
   "packages/plugin-maps/src/plugin.vibe": 11,
   "packages/plugin-mcp/src/index.vibe": 1,
-  "packages/plugin-native-photo-graph/src/agent.vibe": 4,
-  "packages/plugin-network/src/index.vibe": 1,
   "packages/plugin-notes/src/agent.vibe": 1,
-  "packages/plugin-reminders/src/agent.vibe": 1,
-  "packages/plugin-slack/src/user/agent.vibe": 1,
-  "packages/plugin-telegram/src/account/agent.vibe": 5,
-  "packages/plugin-wallet/src/agent.vibe": 1,
-  "packages/plugin-web-search/src/edge.vibe": 1,
-  "packages/plugin-web-search/src/index.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }
 const commented = {
@@ -388,6 +383,127 @@ export default withWorkspaceBarrels(defineConfig(
   { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**", "packages/core/src/actions/promote-subactions.vibe"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
+  {
+    files: own,
+    ignores: ["**/test/**", "packages/core/src/kinds/service.vibe"],
+    plugins: {
+      service: {
+        rules: {
+          lookups: {
+            meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+            create: (context) => {
+              const found = []
+              const lookup = /^get(?:Service(?:LoadPromise|sByType)?|TypedService|AllServices)$/
+              const report = (node) => found.push({ node, message: "Reach another package's service with serviceOf or loadService of @elizaos/core, by the key its spec declares (spec/kinds/service.md)." })
+              return {
+                MemberExpression: (node) => {
+                  const name = node.computed ? node.property.type === "Literal" && node.property.value : node.property.name
+                  const outer = node.parent.type === "ChainExpression" ? node.parent.parent : node.parent
+                  if (typeof name === "string" && lookup.test(name) && !(outer.type === "UnaryExpression" && outer.operator === "typeof")) report(node)
+                },
+                "ObjectPattern > Property": (node) => {
+                  if (!node.computed && node.key.type === "Identifier" && lookup.test(node.key.name)) report(node)
+                },
+                "Program:exit": (node) => excess(context, node, found, "service lookup"),
+              }
+            },
+          },
+        },
+      },
+    },
+    rules: {
+      "service/lookups": ["error", {
+        left: {
+          "packages/agent-host/src/approvals/module.vibe": 1,
+          "packages/agent-host/src/approvals/queue.vibe": 1,
+          "packages/agent-host/src/conversation/message-service.vibe": 1,
+          "packages/agent-host/src/host/process.vibe": 1,
+          "packages/agent-host/src/notifications/routes.vibe": 1,
+          "packages/agent-host/src/schedule/scheduled-tasks.vibe": 1,
+          "packages/agent-host/src/views/show-action.vibe": 2,
+          "packages/agent-host/src/voice/live-asr.vibe": 1,
+          "packages/core/src/capabilities/router.vibe": 1,
+          "packages/core/src/connectors/account-manager.vibe": 2,
+          "packages/core/src/identity-clusters.vibe": 2,
+          "packages/core/src/messaging/interaction-host.vibe": 1,
+          "packages/core/src/roles.vibe": 2,
+          "packages/core/src/runtime.vibe": 4,
+          "packages/core/src/runtime/agent-settings.vibe": 1,
+          "packages/core/src/runtime/data-mutations.vibe": 1,
+          "packages/core/src/runtime/dispatch.vibe": 1,
+          "packages/core/src/runtime/embeddings.vibe": 1,
+          "packages/core/src/runtime/store.vibe": 1,
+          "packages/core/src/runtime/trajectory-semantic-stage-sink.vibe": 1,
+          "packages/core/src/security/pii-context-pack.vibe": 1,
+          "packages/core/src/services/agent-event-bridge.vibe": 2,
+          "packages/core/src/services/approval.vibe": 1,
+          "packages/core/src/services/notification.vibe": 3,
+          "packages/core/src/services/pairing-integration.vibe": 1,
+          "packages/core/src/services/pii-scrub.vibe": 1,
+          "packages/core/src/services/task.vibe": 1,
+          "packages/core/src/trajectory-utils.vibe": 2,
+          "packages/core/src/tunnel-service.vibe": 2,
+          "packages/core/src/types/swarm-coordinator.vibe": 1,
+          "packages/plugin-agent-orchestrator/src/actions.vibe": 4,
+          "packages/plugin-agent-orchestrator/src/index.vibe": 3,
+          "packages/plugin-agent-orchestrator/src/providers.vibe": 5,
+          "packages/plugin-assistant/src/host.vibe": 3,
+          "packages/plugin-assistant/src/index.vibe": 1,
+          "packages/plugin-browser/src/native-browser.vibe": 1,
+          "packages/plugin-calendar/src/index.vibe": 1,
+          "packages/plugin-calendar/src/plugin/actions.vibe": 2,
+          "packages/plugin-calendar/src/plugin/service.vibe": 2,
+          "packages/plugin-clock/src/module.vibe": 1,
+          "packages/plugin-coding-tools/src/actions/file-ops.vibe": 7,
+          "packages/plugin-coding-tools/src/actions/shell-worktree.vibe": 6,
+          "packages/plugin-coding-tools/src/index.vibe": 1,
+          "packages/plugin-coding-tools/src/providers.vibe": 1,
+          "packages/plugin-coding-tools/src/services/services.vibe": 1,
+          "packages/plugin-computeruse/src/actions.vibe": 1,
+          "packages/plugin-computeruse/src/index.vibe": 2,
+          "packages/plugin-computeruse/src/providers.vibe": 1,
+          "packages/plugin-computeruse/src/service.vibe": 2,
+          "packages/plugin-elizacloud/src/index.vibe": 1,
+          "packages/plugin-files/src/index.vibe": 1,
+          "packages/plugin-imessage/src/index.vibe": 1,
+          "packages/plugin-inbox/src/agent/cloud.vibe": 1,
+          "packages/plugin-maps/src/index.vibe": 1,
+          "packages/plugin-notes/src/service.vibe": 2,
+          "packages/plugin-pty/src/action.vibe": 1,
+          "packages/plugin-pty/src/index.vibe": 1,
+          "packages/plugin-pty/src/routes.vibe": 1,
+          "packages/plugin-reminders/src/agent.vibe": 2,
+          "packages/plugin-slack/src/user/module.vibe": 1,
+          "packages/plugin-telegram/src/account/module.vibe": 1,
+          "packages/plugin-vision/src/index.vibe": 1,
+          "packages/plugin-web-search/src/browser-search.vibe": 1,
+          "packages/plugin-workflows/src/automations.vibe": 1,
+          "packages/plugin-workflows/src/runtime.vibe": 3,
+        },
+      }],
+    },
+  },
+  {
+    files: ["packages/plugin-localinference/src/**/*.{vibe,vibex}"],
+    plugins: {
+      routes: {
+        rules: {
+          literals: {
+            meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+            create: (context) => {
+              const found = []
+              const named = (node, name) => node.properties.some((property) => property.type === "Property" && !property.computed && property.key.type === "Identifier" && property.key.name === name)
+              return {
+                ObjectExpression: (node) => { if (["method", "path", "handler"].every((name) => named(node, name))) found.push({ node, message: "Declare a route that drives a machine as an Endpoint instance in its spec and build it with localRoute or localRead of @elizaos/agent-host (std/kinds/endpoint.md)." }) },
+                "Program:exit": (node) => excess(context, node, found, "literal route"),
+              }
+            },
+          },
+        },
+      },
+    },
+    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 2 } }] },
+  },
 ), {
   root: import.meta.dirname,
   // The Android, iOS, AOSP and browser trees os ships as files: downstream Android packaging and the iOS Swift package resolve them through these keys.
@@ -562,11 +678,23 @@ if (import.meta.main) {
         resolve({ error })
       }
     })
-    const typedPasses = async () => {
+    const runPool = async (items, maxWorkers) => {
       let status = 0
-      for (const args of typed) {
-        if (stoppingGroups) break
-        const result = await run(args, true)
+      let next = 0
+      const worker = async () => {
+        while (!stoppingGroups && next < items.length) {
+          const args = items[next++]
+          const result = await run(args, true)
+          if (result.error || result.signal) {
+            stop("SIGTERM")
+            return result
+          }
+          status = Math.max(status, result.status ?? 2)
+        }
+        return { status }
+      }
+      const results = await Promise.all(Array.from({ length: Math.min(maxWorkers, items.length) }, worker))
+      for (const result of results) {
         if (result.error || result.signal) return result
         status = Math.max(status, result.status ?? 2)
       }
@@ -574,8 +702,10 @@ if (import.meta.main) {
     }
     for (const signal of signals) process.on(signal, interrupt)
     try {
+      const memGb = process.availableMemory() / (1024 ** 3)
+      const typedWorkers = Math.max(1, Math.min(typed.length, availableParallelism() - 1, memGb >= 12 ? 3 : 2))
       const first = run(vibe, false)
-      const rest = typedPasses()
+      const rest = runPool(typed, typedWorkers)
       const firstResult = await first
       if (firstResult.error || firstResult.signal) stop("SIGTERM")
       const typedResult = await rest
@@ -595,9 +725,8 @@ if (import.meta.main) {
     }
   }
 
-  const standalone = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
-    && !["CI", "GITHUB_ACTIONS", "TURBO_HASH"].some((name) => name in process.env)
-    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 8 * 1024 ** 3
+  const parallel = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
+    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 6 * 1024 ** 3
 
-  process.exitCode = standalone ? await overlap(passes) : serial()
+  process.exitCode = parallel ? await overlap(passes) : serial()
 }

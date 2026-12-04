@@ -688,7 +688,7 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   )
 })
 
-it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads one bounded Gmail page for sent and received mail and reports omissions")`, effect () => {
+it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions")`, effect () => {
   const cloud = fakeCloud()
   const bearer = "t".repeat(64)
   const held = (text: string) => readSecretSetting(ManagedReadSchemas.SecretBrokerBearer, text)

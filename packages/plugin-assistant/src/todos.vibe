@@ -1,6 +1,6 @@
-// spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing"
-import { isAffirmativeConfirmationReply, type Action, type ActionResult, type Memory, type Provider } from "@elizaos/core"
-import { Machine, Rejected, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos } from "../gen/assistant__todos.effect.vibe"
+// spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches"; spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"; spec/assistant/todos.md, "A miss offers the items that share most of its words, and changes nothing"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { defineProvider, isAffirmativeConfirmationReply, type Action, type ActionResult, type Memory } from "@elizaos/core"
+import { Machine, Rejected, matching, nearMiss, stored, type Event, type Todo, type TodoStatus, type Todos, currentTodosProvider as currentTodosProviderInstance } from "../gen/assistant__todos.effect.vibe"
 import { Facts, onAgent, parametersOf, readRecord, requestOf, writeRecord } from "./host.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, previewReceipt, unchangedReceipt } from "./replies.vibe"
 import { TodoRequest } from "./requests.schema.vibe"
@@ -159,8 +159,7 @@ export const todosAction: Action = {
   },
 }
 
-export const currentTodosProvider: Provider = {
-  name: "CURRENT_TODOS",
+export const currentTodosProvider = defineProvider(currentTodosProviderInstance, {
   description: "The owner's open to-dos, with their t-N references.",
   dynamic: true,
   private: true,
@@ -168,4 +167,4 @@ export const currentTodosProvider: Provider = {
     const list = await onAgent(runtime, Effect.orElseSucceed(currentTodos(), () => undefined))
     return { text: list === undefined ? "" : renderTodos(list.todos, false), data: { todos: list?.todos ?? [] } }
   },
-}
+})
