@@ -440,6 +440,7 @@ public final class BrowserExternalHandoffTest {
         Intent chooser = Shadows.shadowOf(activity).getNextStartedActivity();
         assertNotNull(chooser);
         assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
+        assertFalse(chooser.getBooleanExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, true));
         Intent external = chooser.getParcelableExtra(Intent.EXTRA_INTENT);
         assertNotNull(external);
         assertEquals(url, external.getDataString());

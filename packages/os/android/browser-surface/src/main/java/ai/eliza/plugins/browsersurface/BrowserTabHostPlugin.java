@@ -1358,6 +1358,7 @@ public abstract class BrowserTabHostPlugin extends Plugin {
   }
   if(candidates.isEmpty()){call.reject(noBrowser);return;}
   Intent chooser=Intent.createChooser(candidates.remove(0),"Open in another browser");
+  chooser.putExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE,false);
   chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS,candidates.toArray(new Intent[0]));
   for(Tab tab:tabs.values())disableAutofill(tab);
   try{getActivity().startActivity(chooser);call.resolve();}catch(RuntimeException unavailable){call.reject("The other browser could not be opened. Your page remains in "+config().hostName+".");}
