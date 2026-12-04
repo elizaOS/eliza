@@ -327,13 +327,19 @@ export function createWebFetchAction(reader: WebFetchReader = guardedHttpsFetch)
         rendered = htmlToReadableText(fetched.text)
       }
       const bounded = truncateHead(rendered, DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+      let text = bounded.text
+      if (bounded.truncated) {
+        const footerReserve = `[Truncated: showing ${bounded.totalLines}/${bounded.totalLines} lines (${bounded.totalBytes}/${bounded.totalBytes} bytes)]`.length + 1
+        const reserved = truncateHead(rendered, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footerReserve)
+        text = `${reserved.text}\n[Truncated: showing ${reserved.shownLines}/${reserved.totalLines} lines (${reserved.shownBytes}/${reserved.totalBytes} bytes)]`
+      }
       const data: ProviderDataRecord = {
         url: fetched.url,
         status: fetched.status,
         contentType: mime,
         truncated: bounded.truncated,
       }
-      return successActionResult(bounded.text, data, data)
+      return successActionResult(text, data, data)
     },
   }
 }
