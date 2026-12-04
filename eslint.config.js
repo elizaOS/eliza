@@ -133,10 +133,7 @@ const kinds = {
 const code = { rules: { comments, effects, console: countedConsole, "secret-settings": secretSettings, kinds } }
 const own = ["apps/**", "packages/**"]
 const handBuilt = {
-  "packages/agent-host/src/conversation/message-service.vibe": 3,
   "packages/agent-host/src/device-actions/proposal/action.vibe": 1,
-  "packages/agent-host/src/plugins/basic-actions.vibe": 1,
-  "packages/agent-host/src/views/show-action.vibe": 1,
   "packages/plugin-agent-orchestrator/src/actions.vibe": 2,
   "packages/plugin-assistant/src/brief.vibe": 1,
   "packages/plugin-assistant/src/goals.vibe": 1,
