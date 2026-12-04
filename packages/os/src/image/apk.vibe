@@ -495,6 +495,14 @@ export effect function toolOutput(tool: string, args: readonly string[], env: En
   return result.stdout
 }
 
+export effect function aaptResourceTable(apk: string, aapt2: string, env: Environment | undefined) {
+  const [resources, overlayables] = try.all [
+    toolOutput(aapt2, ["dump", "resources", apk], env),
+    toolOutput(aapt2, ["dump", "overlayable", apk], env),
+  ]
+  return { resources, overlayables }
+}
+
 export effect function resolveAndroidSdkRoot(environment: Environment = processEnvironment()) {
   const path = try Path.Path
   const home = homeDirectory()

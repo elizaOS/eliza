@@ -68,7 +68,7 @@ module node {
   export type PatchReference = typeof PatchReference.Type
   type Inventory = typeof Inventory.Type
   type WireFile = typeof WireFile.Type
-  interface Expected { readonly ref: SourceProfileRef; readonly profile: typeof Profile.Type; readonly inventory: Inventory | undefined; readonly lock: S.SourceLock }
+  interface Expected { readonly ref: SourceProfileRef; readonly configuration: readonly WireFile[]; readonly inventory: Inventory | undefined; readonly lock: S.SourceLock }
   export interface SourceObservation { readonly lock: S.SourceLock; readonly facts: S.SourceFacts; readonly patches: S.PatchEnvelope[]; readonly reference: SourceProfileRef; readonly projectCount: number; readonly releaseQualified: false }
 
   function pathWithin(root: string, file: string): string {
@@ -192,7 +192,7 @@ module node {
       manifestConfiguration: configuration.map((file) => ({ path: file.path, digest: expectedDigest(file) })),
       projects: projects.map((project) => ({ path: project.path, revision: project.commit })), overrides, ignored,
       generated: generated.map((file) => ({ project: "", path: file.path, digest: expectedDigest(file) })), targets: [...profile.targets] }
-    return { ref: reference, profile, inventory, lock }
+    return { ref: reference, configuration, inventory, lock }
   }
   export function sealedSourceOptions(input: VerifySourceOptions): VerifySourceOptions { return decodeVerify(structuredClone(input)) }
   export function sealedPatchReference(input: PatchReference): PatchReference { return decodePatchReference(structuredClone(input)) }
@@ -291,13 +291,19 @@ module node {
     const manifestExtras = utf8.decode(await git(manifestRoot, ["ls-files", "--others", "-z"], signal)).split("\0").filter(Boolean)
     const manifestWorktree = await workingChanges(manifestRoot, "", await tree(manifestRoot, manifestHead, signal), [...manifestIndex.added, ...manifestExtras], signal)
     const facts: S.SourceFacts = { manifest: manifestHead, manifestClean: manifestIndex.changes.length === 0 && manifestWorktree.length === 0, manifestConfiguration: [], indexVisible: await indexVisible(manifestRoot, signal), projects: [], changes: [], indexChanges: [], ignored: [], generated: [], heads: [], archive: "", archiveBytes: 0, boardApi: 0, vintfApi: 0 }
-    const config = [...selected.lock.manifestConfiguration.map((file) => file.path)]
+    const configuration = new Map(selected.configuration.map((file) => [file.path, file]))
+    const config = [...configuration.keys()]
     const localRoot = pathWithin(root, ".repo/local_manifests")
     try {
       await lstat(localRoot)
       for (const file of await inventoryPaths(root, ".repo/local_manifests")) if (!config.includes(file)) config.push(file)
     } catch (error) { if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error }
-    for (const path of config) { const file = await observedFile(root, path); facts.manifestConfiguration.push({ path, digest: file.digest }) }
+    for (const path of config) {
+      const file = await observedFile(root, path)
+      const pinned = configuration.get(path)
+      if (pinned !== undefined && ("link" in pinned) !== (file.link !== undefined)) throw new Error(`A configured source input has a different file kind: ${path}`)
+      facts.manifestConfiguration.push({ path, digest: file.digest })
+    }
     const patches: S.PatchEnvelope[] = []
     for (const reference of input.patches ?? []) patches.push(await patch(reference))
     for (const project of ordered) {
