@@ -18,7 +18,7 @@ const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 function namesOf(value: unknown): readonly string[] | undefined {
   if (value === undefined || value === null || value === "") return []
-  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",").filter((entry) => entry.trim() !== "") : value))
 }
 
 const draftOpened = "The phone opens this as a new draft in its Inbox composer for the owner to review, change and send. Nothing was sent, and no provider draft was made."

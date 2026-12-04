@@ -582,6 +582,10 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   ])
   assert.deepEqual(agentDraft(["  Bo@Example.com ", "bo@example.com", "cy@example.com"])?.values?.emailDraft,
     { version: 1, requestMessageId: request.id, to: ["Bo@Example.com", "cy@example.com"], subject: "", body: "Noon?" })
+  assert.deepEqual(emailDraftAnswer(request, { parameters: { to: "bo@example.com,, cy@example.com,", body: "Noon?" } })?.values?.emailDraft,
+    { version: 1, requestMessageId: request.id, to: ["bo@example.com", "cy@example.com"], subject: "", body: "Noon?" })
+  assert.deepEqual(emailDraftAnswer(request, { parameters: { toContacts: "Bo Lee," } })?.values?.emailDraft,
+    { version: 1, requestMessageId: request.id, to: [], contacts: ["Bo Lee"], subject: "", body: "" })
   assert.equal(cloud.state.dispatches, 0)
 
   const offered = [{ action: inboxComposeActionName, data: handed?.data ?? null }]
