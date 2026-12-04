@@ -291,16 +291,16 @@ function scrolling(direction: MaybeScrollDirection): NonNullable<DesktopActionPa
   return chosen === undefined ? undefined : SCROLL[chosen]
 }
 
-const BARE: { readonly [V in Extract<BatchStep, string>]: DesktopBatchStep["action"] } = {
-  DetectElements: "detect_elements",
-  GetCursorPosition: "get_cursor_position",
-  Ocr: "ocr",
-  Screenshot: "screenshot",
-}
-
 function stepParams(step: BatchStep): DesktopBatchStep {
-  if (typeof step === "string") return { action: BARE[step] }
   switch (step.tag) {
+    case "DetectElements":
+      return { action: "detect_elements" }
+    case "GetCursorPosition":
+      return { action: "get_cursor_position" }
+    case "Ocr":
+      return { action: "ocr" }
+    case "Screenshot":
+      return { action: "screenshot" }
     case "Click":
       return { action: "click", ...at(step.coordinate, step.displayId), ...pressing(step.button) }
     case "ClickWithModifiers":
