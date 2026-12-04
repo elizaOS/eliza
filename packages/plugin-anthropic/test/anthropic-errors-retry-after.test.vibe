@@ -64,3 +64,29 @@ it.effect("parseAnthropicHttpError validates the retry-after-ms header with the 
     assert.strictEqual(err.retryAfterMs, undefined, `expected no retryAfterMs for invalid retry-after-ms: ${invalid}`)
   }
 })
+
+it.effect("parseAnthropicHttpError reads RFC 850 two-digit years under the RFC 9110 50-year rule and accepts leap seconds", effect () => {
+  const before = Date.now()
+
+  const oct76 = try failureOf({ "retry-after": "Wednesday, 21-Oct-76 07:28:00 GMT" })
+  const expected76 = Date.UTC(2076, 9, 21, 7, 28, 0) - before
+  assert.isTrue(oct76.retryAfterMs !== undefined && oct76.retryAfterMs <= expected76 && oct76.retryAfterMs > expected76 - 60_000, `expected retryAfterMs near ${expected76}, got ${oct76.retryAfterMs}`)
+
+  const oct70 = try failureOf({ "retry-after": "Tuesday, 21-Oct-70 07:28:00 GMT" })
+  const expected70 = Date.UTC(2070, 9, 21, 7, 28, 0) - before
+  assert.isTrue(oct70.retryAfterMs !== undefined && oct70.retryAfterMs <= expected70 && oct70.retryAfterMs > expected70 - 60_000, `expected retryAfterMs near ${expected70}, got ${oct70.retryAfterMs}`)
+
+  const nov94 = try failureOf({ "retry-after": "Sunday, 06-Nov-94 08:49:37 GMT" })
+  assert.strictEqual(nov94.retryAfterMs, 0)
+
+  const asctime = try failureOf({ "retry-after": "Fri Nov  6 08:49:37 2099" })
+  const expectedAsctime = Date.parse("2099-11-06T08:49:37Z") - before
+  assert.isTrue(asctime.retryAfterMs !== undefined && asctime.retryAfterMs <= expectedAsctime && asctime.retryAfterMs > expectedAsctime - 60_000, `expected retryAfterMs near ${expectedAsctime}, got ${asctime.retryAfterMs}`)
+
+  const leap = try failureOf({ "retry-after": "Thu, 31 Dec 2099 23:59:60 GMT" })
+  const expectedLeap = Date.UTC(2100, 0, 1) - before
+  assert.isTrue(leap.retryAfterMs !== undefined && leap.retryAfterMs <= expectedLeap && leap.retryAfterMs > expectedLeap - 60_000, `expected retryAfterMs near ${expectedLeap}, got ${leap.retryAfterMs}`)
+
+  const midMonthLeap = try failureOf({ "retry-after": "Mon, 15 Jun 2099 23:59:60 GMT" })
+  assert.strictEqual(midMonthLeap.retryAfterMs, undefined, `expected no retryAfterMs for a leap second outside month end`)
+})
