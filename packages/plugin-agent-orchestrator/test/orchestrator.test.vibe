@@ -803,6 +803,7 @@ it.effect('Reopening an archived task whose session errored shows the ended sess
   const archiveRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("archive"), undefined, { parameters: { action: "archive", taskId } }))
   const reopenRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
   const historyRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
+  const resumeRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("resume"), undefined, { parameters: { action: "control", controlAction: "resume", taskId, instruction: "continue the OAuth callback" } }))
 
   try Effect.try(() => {
     assert.strictEqual(createRes.success, true)
@@ -813,6 +814,9 @@ it.effect('Reopening an archived task whose session errored shows the ended sess
     assert.strictEqual((reopenRes.data as { task: { activeSessionCount: number } }).task.activeSessionCount, 0)
     assert.ok((historyRes.text ?? "").includes(`${sessionLabel}:errored`))
     assert.strictEqual((historyRes.data as { tasks: { activeSessionCount: number }[] }).tasks[0]?.activeSessionCount, 0)
+    assert.strictEqual(resumeRes.success, false)
+    assert.strictEqual(resumeRes.error, "RESUME_NO_LIVE_SESSION")
+    assert.ok((resumeRes.text ?? "").includes("no session received the instruction"))
   })
 })
 
