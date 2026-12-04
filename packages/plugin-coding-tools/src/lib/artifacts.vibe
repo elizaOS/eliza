@@ -233,7 +233,10 @@ export async function readShellOutputArtifactPage(options: {
       readArtifactPage(withArt, specOffset, limit)
     }
   }
-  const content = truncateWellFormed(raw.slice(offset), limit)
+  const rest = raw.slice(offset)
+  const truncated = truncateWellFormed(rest, limit)
+  const firstCodePoint = rest.codePointAt(0)
+  const content = truncated.length === 0 && firstCodePoint !== undefined && firstCodePoint > 0xffff ? String.fromCodePoint(firstCodePoint) : truncated
   const nextOffset = offset + content.length
   return {
     ok: true,
