@@ -1,0 +1,17 @@
+// spec/core/canonicalJson.md, "Object invisibles are omitted while array invisibles become null"
+import { assert, it } from "@effect/vitest"
+import { canonicalJsonString, failCanonicalJsonUnbounded, type CanonicalJsonOptions } from "../src/canonical-json.vibe"
+
+const options = (sparseArrayHoles: CanonicalJsonOptions["sparseArrayHoles"]): CanonicalJsonOptions => ({
+  maxDepth: 64,
+  maxNodes: 10000,
+  sparseArrayHoles,
+  onUnbounded: failCanonicalJsonUnbounded,
+})
+
+it('Sparse holes are omitted without stray commas (spec/core/canonicalJson.md, "Object invisibles are omitted while array invisibles become null")', () => {
+  assert.strictEqual(canonicalJsonString([1, , 2], options("omit")), "[1,2]")
+  assert.strictEqual(canonicalJsonString([, 1], options("omit")), "[1]")
+  assert.strictEqual(canonicalJsonString([1, ,], options("omit")), "[1]")
+  assert.strictEqual(canonicalJsonString([1, , 2], options("null")), "[1,null,2]")
+})
