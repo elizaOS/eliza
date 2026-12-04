@@ -1325,6 +1325,8 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
         ["raw.bin", new Uint8Array([0xff, 0xfe, 0x41])],
         ["ctrl.bin", new Uint8Array([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0e, 0x0f, 0x10, 0x7f, 0x48, 0x44, 0x52])],
         ["note.txt", new TextEncoder().encode("a\uFFFDb")],
+        ["ansi.log", new TextEncoder().encode("\u001b[31mERROR\u001b[0m build failed\n\u001b[32mOK\u001b[0m done")],
+        ["page.txt", new TextEncoder().encode("page one\fpage two")],
       ])
       const deviceRuntime = {
         ...env.runtime,
@@ -1353,6 +1355,10 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
       const controlRead = try deviceFile({ action: "read", file_path: "ctrl.bin" })
       const binaryBase64 = try deviceFile({ action: "read", file_path: "img.png", encoding: "base64" })
       const replacementTextRead = try deviceFile({ action: "read", file_path: "note.txt" })
+      const ansiRead = try deviceFile({ action: "read", file_path: "ansi.log" })
+      const pageRead = try deviceFile({ action: "read", file_path: "page.txt" })
+      const ansiOverwrite = try deviceFile({ action: "write", file_path: "ansi.log", content: "replaced", overwrite: true })
+      const binaryWriteAfterBase64Read = try deviceFile({ action: "write", file_path: "img.png", content: "clobber", overwrite: true })
       try check(() => {
         assert.equal(binaryRead.success, false)
         assert.match(binaryRead.text ?? "", /binary/)
@@ -1361,8 +1367,15 @@ it.effect('A device binary file read as utf8 is refused as binary instead of sho
         assert.deepEqual([...(deviceBytes.get("img.png") ?? [])], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
         assert.equal(invalidRead.success, false)
         assert.match(invalidRead.text ?? "", /binary/)
-        assert.equal(controlRead.success, false)
-        assert.match(controlRead.text ?? "", /binary/)
+        assert.equal(controlRead.success, true)
+        assert.equal(ansiRead.success, true)
+        assert.equal(ansiRead.text, "\u001b[31mERROR\u001b[0m build failed\n\u001b[32mOK\u001b[0m done")
+        assert.equal(pageRead.success, true)
+        assert.equal(pageRead.text, "page one\fpage two")
+        assert.equal(ansiOverwrite.success, true)
+        assert.equal(new TextDecoder().decode(deviceBytes.get("ansi.log")), "replaced")
+        assert.equal(binaryWriteAfterBase64Read.success, false)
+        assert.match(binaryWriteAfterBase64Read.text ?? "", /write it with encoding=base64/)
         assert.equal(binaryBase64.success, true)
         assert.equal(binaryBase64.text, btoa(String.fromCharCode(...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])))
         assert.equal(replacementTextRead.success, true)
