@@ -443,6 +443,30 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
   })
 })
 
+it.effect('A spawn held by the worker cap reports that it queued instead of claiming a session spawned (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "Active workers and queued admissions stay within configured bounds")', effect () => {
+  const acp = new AcpService(undefined, { transport: new FakeAcpTransport() })
+  const tasks = new OrchestratorTaskService()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+  })
+  const workdir = try ensureTaskWorkdir("orch-test-queued-spawn")
+  const spawnParams = (task: string) => ({ parameters: { action: "spawn_agent", task, requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir } })
+  const firstRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn one"), undefined, spawnParams("Build packages/a/src/one.ts")))
+  const secondRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn two"), undefined, spawnParams("Build packages/b/src/two.ts")))
+  const queuedRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn three"), undefined, spawnParams("Build packages/c/src/three.ts")))
+  try Effect.try(() => {
+    assert.strictEqual(firstRes.success, true)
+    assert.ok((firstRes.text ?? "").startsWith("Spawned "))
+    assert.strictEqual(secondRes.success, true)
+    assert.strictEqual(queuedRes.success, true)
+    assert.strictEqual((queuedRes.promptData as { status?: string }).status, "blocked")
+    assert.strictEqual((queuedRes.data as { session?: { queued?: boolean } }).session?.queued, true)
+    assert.ok(!(queuedRes.text ?? "").startsWith("Spawned "))
+    assert.ok((queuedRes.text ?? "").toLowerCase().includes("queued"))
+  })
+})
+
 it.effect('A real ACP agent process completes a turn only on its own end_turn, and a vanished agent errors its session and frees its slot (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it")', effect () => {
   const dir = makeTempDir("orch-acp-agent-")
   const command = writeFakeAcpAgent(dir)

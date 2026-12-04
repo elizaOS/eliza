@@ -533,7 +533,9 @@ async function handleSpawnAgent(
   return {
     success: true,
     continueChain: false,
-    text: `Spawned ${spawned.label} (${spawned.sessionId}) using ${spawned.agentType} in ${spawned.workdir}.`,
+    text: spawned.queued
+      ? `Queued ${spawned.label} (${spawned.sessionId}) using ${spawned.agentType} in ${spawned.workdir}: all worker slots are busy, so no session has started yet.`
+      : `Spawned ${spawned.label} (${spawned.sessionId}) using ${spawned.agentType} in ${spawned.workdir}.`,
     effectReceipts: [buildReceipt("spawn_agent", spawned.sessionId, "applied")],
     promptData: { op: "spawn_agent", sessionId: spawned.sessionId, label: spawned.label, agentType: spawned.agentType, status: spawned.status, taskId: doc?.task.id },
     promptDataMode: "replace-data",
