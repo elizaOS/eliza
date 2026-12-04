@@ -392,7 +392,7 @@ type ClockAlarmInput = Create({ hour: AI::MaybeInt, minute: AI::MaybeInt, days: 
   | Delete({ id: AI::MaybeInt, hour: AI::MaybeInt, minute: AI::MaybeInt, label: AI::MaybeText })
   | ListAlarms
 pure val keeperKeepsNoProof = "the keeper sends this event and returns its snapshot, not the event's proof"
-pure val clockAlarm: Action = { name: "CLOCK_ALARM", contexts: Set(C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [
+pure val clockAlarm: Action = { name: "CLOCK_ALARM", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
   { name: "alarm.create", on: "Create", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
   { name: "alarm.update", on: "Update", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
   { name: "alarm.toggle", on: "Toggle", resource: "clock.alarm", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },

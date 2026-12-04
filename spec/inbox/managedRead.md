@@ -233,5 +233,5 @@ the mailbox, so it files no receipt.
 import agent.* from "../kinds/agent"
 import actionInput as AI from "../core/actionInput"
 type InboxReadInput = ReadMail({ limit: int, query: AI::MaybeText, account: AI::MaybeText, startAt: AI::MaybeText, endAt: AI::MaybeText })
-pure val inboxRead: Action = { name: "INBOX_READ", contexts: Set(C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val inboxRead: Action = { name: "INBOX_READ", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```

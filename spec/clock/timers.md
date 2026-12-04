@@ -273,7 +273,7 @@ type ClockTimerInput = Start({ durationSeconds: AI::MaybeInt, label: AI::MaybeTe
   | Dismiss({ id: AI::MaybeInt, label: AI::MaybeText })
   | ListTimers
 pure val keeperKeepsNoProof = "the keeper sends this event and returns its snapshot, not the event's proof"
-pure val clockTimer: Action = { name: "CLOCK_TIMER", contexts: Set(C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [
+pure val clockTimer: Action = { name: "CLOCK_TIMER", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
   { name: "timer.start", on: "Start", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
   { name: "timer.pause", on: "Pause", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
   { name: "timer.resume", on: "Resume", resource: "clock.timer", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },

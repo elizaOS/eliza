@@ -107,7 +107,7 @@ type ClockWorldInput = TimeIn({ city: AI::MaybeText, timeZone: AI::MaybeText })
   | RemoveCity({ id: AI::MaybeInt, city: AI::MaybeText, timeZone: AI::MaybeText })
   | ListCities
 pure val keeperKeepsNoProof = "the keeper sends this event and returns its snapshot, not the event's proof"
-pure val clockWorld: Action = { name: "CLOCK_WORLD", contexts: Set(C::General), role: Z::Owner, via: Map(), machine: reflected, effects: [
+pure val clockWorld: Action = { name: "CLOCK_WORLD", contexts: Set(C::General), ownContexts: Set(), role: Z::Owner, via: Map(), machine: reflected, effects: [
   { name: "world.add_city", on: "AddCity", resource: "clock.world", binding: Unmodeled(keeperKeepsNoProof), commit: Durable },
   { name: "world.remove_city", on: "RemoveCity", resource: "clock.world", binding: Unmodeled(keeperKeepsNoProof), commit: Durable } ] }
 ```

@@ -104,8 +104,9 @@ told how many records to return. `PHOTO_GRAPH_SAVED_PLACES` lists the saved
 places, and may be told how many of them a geofence may watch.
 `PHOTO_GRAPH_UPCOMING_DEADLINES` lists the deadlines within a number of days.
 `PHOTO_GRAPH_ASK` answers a question from the graph. Each is offered to the
-owner alone, in the general and memory contexts, and none of them files a
-receipt: each reads the graph and changes nothing in it.
+owner alone, in the general and memory contexts and in the plugin's own
+`photos` context, and none of them files a receipt: each reads the graph and
+changes nothing in it.
 
 ```quint
 import agent.* from "../kinds/agent"
@@ -114,8 +115,8 @@ type PhotoGraphSearchInput = SearchPhotos({ query: str, limit: O::MaybeInt })
 type PhotoGraphSavedPlacesInput = ListSavedPlaces({ geofenceCap: O::MaybeInt })
 type PhotoGraphDeadlinesInput = ListDeadlines({ withinDays: O::MaybeInt })
 type PhotoGraphAskInput = AskGraph({ question: str })
-pure val photoGraphSearch: Action = { name: "PHOTO_GRAPH_SEARCH", contexts: Set(C::General, C::Memory), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val photoGraphSavedPlaces: Action = { name: "PHOTO_GRAPH_SAVED_PLACES", contexts: Set(C::General, C::Memory), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val photoGraphDeadlines: Action = { name: "PHOTO_GRAPH_UPCOMING_DEADLINES", contexts: Set(C::General, C::Memory), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
-pure val photoGraphAsk: Action = { name: "PHOTO_GRAPH_ASK", contexts: Set(C::General, C::Memory), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val photoGraphSearch: Action = { name: "PHOTO_GRAPH_SEARCH", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val photoGraphSavedPlaces: Action = { name: "PHOTO_GRAPH_SAVED_PLACES", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val photoGraphDeadlines: Action = { name: "PHOTO_GRAPH_UPCOMING_DEADLINES", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
+pure val photoGraphAsk: Action = { name: "PHOTO_GRAPH_ASK", contexts: Set(C::General, C::Memory), ownContexts: Set("photos"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 ```
