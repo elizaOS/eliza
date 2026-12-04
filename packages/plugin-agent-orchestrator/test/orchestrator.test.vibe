@@ -399,6 +399,12 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
   const unsafeRemote = assertSafeGitRemote("--upload-pack=sh") catch () => "blocked"
   const unsafeRef = assertSafeGitRef("../bad") catch () => "blocked"
   const envForwarded = forwardableSubAgentEnv({ PATH: "/bin", GITHUB_TOKEN: "ghp_secret", OPENCODE_CONFIG_CONTENT: "x", CEREBRAS_API_KEY: "cb-1" })
+  const s4 = try acp.spawnSessionEffect({ agentType: "codex", workdir: "/tmp/p4", label: "Dora", taskId: "queued-task-310", metadata: { roomId: "00000000-0000-0000-0000-000000000004" } })
+  const queuedCancelRuntime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acp, [ORCHESTRATOR_TASK_SERVICE_TYPE]: new OrchestratorTaskService() })
+  const queuedCancelRes = try tryPromise(() => tasksAction.handler(queuedCancelRuntime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId: "queued-task-310" } }))
+  const queueAfterCancel = acp.admissionQueue.length
+  const capAfterCancel = acp.getCapacity()
+  const listAfterCancelRes = try tryPromise(() => tasksAction.handler(queuedCancelRuntime, makeMessage("list"), undefined, { parameters: { action: "list_agents" } }))
   try Effect.try(() => {
     assert.strictEqual(s1.queued, undefined)
     assert.strictEqual(s2.queued, undefined)
@@ -410,7 +416,12 @@ it.effect('ACP session admission enforces concurrency caps, priority-FIFO aging 
     assert.strictEqual(capBeforeStop.queuedCount, 1)
     assert.strictEqual(capAfterStop.activeWorkers, 2)
     assert.strictEqual(capAfterStop.queuedCount, 0)
-    assert.strictEqual(acp.admissionQueue.length, 0)
+    assert.strictEqual(s4.queued, true)
+    assert.strictEqual(queuedCancelRes.success, true)
+    assert.ok(((queuedCancelRes.promptData as { cancelledQueueIds: string[] }).cancelledQueueIds ?? []).includes(s4.sessionId))
+    assert.strictEqual(queueAfterCancel, 0)
+    assert.strictEqual(capAfterCancel.queuedCount, 0)
+    assert.ok(!(listAfterCancelRes.text ?? "").includes(s4.sessionId))
     assert.strictEqual(activeSessionsAfterStop.length, 2)
     assert.strictEqual(ordered[0]?.id, "q-low-old")
     assert.notStrictEqual(kimiOk, "failed")
