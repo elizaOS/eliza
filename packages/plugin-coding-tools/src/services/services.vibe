@@ -366,7 +366,8 @@ export function workspaceAccess(root: string, ownerConfirmed = false): Workspace
 }
 
 function isProtectedSegment(segment: string): boolean {
-  return segment === ".git" || segment === ".ssh" || segment === ".env" || segment.startsWith(".env.")
+  const folded = segment.toLowerCase()
+  return folded === ".git" || folded === ".ssh" || folded === ".env" || folded.startsWith(".env.")
 }
 
 export class SandboxService extends Service {
