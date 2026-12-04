@@ -365,6 +365,27 @@ export default withWorkspaceBarrels(defineConfig(
   { files: own, ignores: ["**/test/**", "packages/core/src/kinds/**"], rules: { "code/kinds": ["error", { left: handBuilt }] } },
   { files: ["packages/ui/src/components/**"], ignores: ["**/*.meta.tsx"], rules: { "code/comments": ["error", { jsdoc: true, left: commented }] } },
   { files: Object.keys(consoleCounts), rules: { "no-console": "off", "code/console": ["error", { left: consoleCounts }] } },
+  {
+    files: ["packages/plugin-localinference/src/**/*.{vibe,vibex}"],
+    plugins: {
+      routes: {
+        rules: {
+          literals: {
+            meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
+            create: (context) => {
+              const found = []
+              const named = (node, name) => node.properties.some((property) => property.type === "Property" && !property.computed && property.key.type === "Identifier" && property.key.name === name)
+              return {
+                ObjectExpression: (node) => { if (["method", "path", "handler"].every((name) => named(node, name))) found.push({ node, message: "Declare a route that drives a machine as an Endpoint instance in its spec and build it with localRoute or localRead of @elizaos/agent-host (std/kinds/endpoint.md)." }) },
+                "Program:exit": (node) => excess(context, node, found, "literal route"),
+              }
+            },
+          },
+        },
+      },
+    },
+    rules: { "routes/literals": ["error", { left: { "packages/plugin-localinference/src/routes.vibe": 2 } }] },
+  },
 ), {
   root: import.meta.dirname,
   // The Android, iOS, AOSP and browser trees os ships as files: downstream Android packaging and the iOS Swift package resolve them through these keys.

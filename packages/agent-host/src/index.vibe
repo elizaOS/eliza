@@ -6,7 +6,7 @@ export { startAgent, type AgentStatus, type RunningAgent, type SwapReport } from
 export { type PluginReload, type SwapResult } from "./host/compose.vibe"
 export { AGENT_EXIT_CODES, exitClass, exitCode, parseLaunch, type ExitClass, type LaunchDocument } from "./host/launch.vibe"
 export { ModuleRefused, routePrefix, type AgentModule, type AgentPlugin, type ModuleContext, type ModuleFactory, type PublishEvent, type ViewFeeds } from "./host/module.vibe"
-export { admitRoute, defineRoutes, readTurnContext, type LocalRoute, type Route, type RouteGroup, type RouteInput, type RouteList, type TurnContext } from "@elizaos/agent"
+export { admitRoute, defineRoutes, EndpointRefused, localRead, localRoute, readTurnContext, type LocalRoute, type Route, type RouteGroup, type RouteInput, type RouteList, type TurnContext } from "@elizaos/agent"
 export { type ActionResultFrame, type ReplyFrame } from "./conversation/stream.vibe"
 export { publishEventServiceType, type PublishEventService } from "./conversation/events.vibe"
 export { recordOf as deviceConversation } from "./conversation/conversations.vibe"
