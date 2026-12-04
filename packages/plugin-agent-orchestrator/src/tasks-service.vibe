@@ -86,6 +86,7 @@ import { JsonFileDocumentStore, defaultTaskStorePath, makeTaskId } from node
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import {
   apply as applyTaskLifecycle,
+  canActivateTask,
   initial as initialTaskLifecycle,
   isInFlightTaskStatus,
   isTerminalTaskStatus,
@@ -667,6 +668,11 @@ export class OrchestratorTaskService extends Service {
 
   effect resumeTaskEffect(taskId: string): OrchestratorTaskDocument!TaskLifecycleError {
     return try this.transitionTask(taskId, { type: "activateTask" }, "Task resumed.")
+  }
+
+  canResumeTask(taskId: string): boolean {
+    const doc = this.getTask(taskId)
+    return doc !== undefined && canActivateTask(doc.task.lifecycle)
   }
 
   effect archiveTaskEffect(taskId: string): OrchestratorTaskDocument!TaskLifecycleError {

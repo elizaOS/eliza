@@ -766,13 +766,15 @@ async function handleControl(
     if (doc) {
       for (const entry of doc.sessions) {
         const live = acp.getSession(entry.sessionId)
-        if (!live) continue
-        tasks.syncSessionStatus(entry.sessionId, live.status)
-        if (!resumeSessionId && isSessionPromptable(live.status)) resumeSessionId = live.id
+        if (live && !resumeSessionId && isSessionPromptable(live.status)) resumeSessionId = live.id
       }
-    }
-    if (instruction && !resumeSessionId) {
-      return failResult(op, "RESUME_SEND_FAILED", `Task ${taskId} was not resumed: no live session can take the instruction.`)
+      if (instruction && !resumeSessionId && tasks.canResumeTask(taskId)) {
+        for (const entry of doc.sessions) {
+          const live = acp.getSession(entry.sessionId)
+          if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
+        }
+        return failResult(op, "RESUME_SEND_FAILED", `Task ${taskId} was not resumed: no live session can take the instruction.`)
+      }
     }
   }
   const updated = await runPromise(effect {
@@ -785,6 +787,12 @@ async function handleControl(
           : tasks.resumeTaskEffect(taskId)) catch (failure) => ({ failure })
   })
   if ("failure" in updated) return failWith(runtime, op, "CONTROL_REJECTED", updated.failure, `Unable to apply ${controlAction} to task ${taskId}`)
+  if (controlAction === "resume" || controlAction === "continue") {
+    for (const entry of updated.sessions) {
+      const live = acp.getSession(entry.sessionId)
+      if (live) tasks.syncSessionStatus(entry.sessionId, live.status)
+    }
+  }
   if ((controlAction === "resume" || controlAction === "continue") && instruction && resumeSessionId) {
     const resumed = await runPromise(effect { return acp.sendPromptEffect(resumeSessionId, instruction) catch (failure) => ({ failure }) })
     const live = acp.getSession(resumeSessionId)
