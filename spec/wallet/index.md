@@ -270,8 +270,8 @@ pure def lawChangedIntentNeedsAnotherWalletQuote(intent: WalletIntent, quote: Wa
 ### The owner's wallet is offered to the owner alone, and only where the owner alone hears it
 
 The owner's accounts, holdings, waiting transfer requests and recent
-transfers are offered in the wallet, finance, crypto and general contexts, to the
-owner, and reach a turn only where the owner alone will hear the reply.
+transfers are offered in the wallet, finance, crypto and general contexts, to
+the owner, and reach a turn only where the owner alone will hear the reply.
 
 ```quint
 import agent.* from "../kinds/agent"

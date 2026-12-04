@@ -1,11 +1,6 @@
-<<<<<<< HEAD
-// spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "The owner's wallet is offered to the owner alone, and only where the owner alone hears it"
+// spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "The owner's wallet is offered to the owner alone, and only where the owner alone hears it"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, defineProvider, type Action, type ActionResult, type Provider, type ProviderResult } from "@elizaos/core"
 import { walletContextProvider } from "../gen/wallet.effect.vibe"
-=======
-// spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
-import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Provider, type ProviderResult } from "@elizaos/core"
->>>>>>> origin/develop
 import { shownUnits, type WalletHoldings, type WalletOperation, type WalletRequestRow, type WalletStatus } from "@elizaos/plugin-wallet-client"
 import { familyOf } from "./networks.vibe"
 import { WalletRefused, WalletUnreachable, type Wallet } from "./wallet.vibe"
