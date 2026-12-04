@@ -287,7 +287,6 @@ export function finalLineEnding(text: string): "crlf" | "lf" | "none" {
 }
 
 export function formatNumberedLines(text: string, startLineOneBased: number): string {
-  if (text.length === 0) return ""
   const lines = text.split("\n")
   return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
 }
