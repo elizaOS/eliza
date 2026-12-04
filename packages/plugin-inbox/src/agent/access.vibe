@@ -2,7 +2,7 @@
 import { defineProvider, type IAgentRuntime, type ProviderResult } from "@elizaos/core"
 import type { GmailGrantTier } from "@elizaos/plugin-inbox-client"
 import { inboxAccessProvider as inboxAccessInstance } from "../../gen/inbox__managedRead.effect.vibe"
-import { agentGmailClient, observeManagedReadGrant } from "./cloud.vibe"
+import { agentGmailClient, observeReadableGrants } from "./cloud.vibe"
 
 const bodiesShared = " A mailbox read lists senders, subjects, times and unread marks, never an email's text: summarize or quote an email only from one the owner shared from Inbox or that this turn's screen context shows, and otherwise say it must be open in Inbox and shared first."
 
@@ -15,10 +15,20 @@ const tierText = {
 export effect function inboxAccess(runtime: IAgentRuntime): ProviderResult!! {
   const client = try agentGmailClient(runtime)
   if (client === undefined) return { text: "Gmail is available only when this agent uses the cloud.", values: { gmailTier: "none" } }
-  const access = observeManagedReadGrant(client) catch () => null
+  const access = observeReadableGrants(client) catch () => null
   if (access === null) return { text: "Gmail access could not be checked right now.", values: { gmailTier: "unknown" } }
-  if (access.grant.tag === "SeveralReadableGrants") return { text: "More than one Gmail account has read access. Manage your Gmail connections in Inbox.", values: { gmailTier: "none" } }
-  return { text: tierText[access.tier], values: { gmailTier: access.tier } }
+  const accounts = access.grants.map((grant) => grant.label).filter((label) => label !== "")
+  if (access.grants.length <= 1) {
+    return {
+      text: tierText[access.tier],
+      values: { gmailTier: access.tier, ...(accounts.length > 0 ? { accounts } : {}) },
+    }
+  }
+  const listed = accounts.length > 0 ? accounts.join(", ") : `${access.grants.length} accounts`
+  return {
+    text: `${tierText[access.tier]} Connected Gmail accounts: ${listed}. Pass account to read one mailbox, or omit it to read across all connected accounts.`,
+    values: { gmailTier: access.tier, accounts },
+  }
 }
 
 export const inboxAccessProvider = defineProvider(inboxAccessInstance, {

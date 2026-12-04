@@ -66,6 +66,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -118,6 +119,7 @@ public class AgentService extends Service {
   private volatile AgentPolicy policy = new AgentPolicy(null, null);
   private int appliedStartId;
   private boolean foreground;
+  private final InstanceLifecycle<AgentService> lifecycle = new InstanceLifecycle<>(LOCK, EPOCH_LOCK, () -> live, next -> live = next, this);
   private Notice shown = Notice.NONE;
   private String initFailure;
   private AgentDirectories directories;
@@ -397,19 +399,103 @@ public class AgentService extends Service {
 
   public static void credentialChanged(Context context) {
     AgentService service = live;
-    if (service != null) {
-      service.later(() -> service.settled(service::syncCredential));
+    if (service != null && service.lifecycle.acceptsCredentialSync() && service.later(() -> service.settled(service::syncCredential))) {
       return;
     }
     if (signedIn()) start(context);
   }
 
+  static final class InstanceLifecycle<T> {
+    private final Object lock;
+    private final Object epochLock;
+    private final Supplier<T> getLive;
+    private final Consumer<T> setLive;
+    private final T owner;
+    private volatile boolean stoppingSelf;
+    private volatile boolean destroyed;
+    private volatile int latestStartId;
+
+    InstanceLifecycle(Object lock, Object epochLock, Supplier<T> getLive, Consumer<T> setLive, T owner) {
+      this.lock = lock;
+      this.epochLock = epochLock;
+      this.getLive = getLive;
+      this.setLive = setLive;
+      this.owner = owner;
+    }
+
+    void attach() {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          destroyed = false;
+          stoppingSelf = false;
+          latestStartId = 0;
+          setLive.accept(owner);
+        }
+      }
+    }
+
+    void recordStart(int startId) {
+      synchronized (lock) {
+        if (!destroyed && startId > latestStartId) latestStartId = startId;
+      }
+    }
+
+    boolean isStaleStart(int startId) {
+      return startId < latestStartId;
+    }
+
+    boolean reviveForStart() {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          if (destroyed) return false;
+          boolean wasInactive = stoppingSelf || getLive.get() != owner;
+          stoppingSelf = false;
+          if (getLive.get() == null) setLive.accept(owner);
+          return wasInactive && getLive.get() == owner;
+        }
+      }
+    }
+
+    boolean markStoppingSelf(int startId) {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          if (destroyed || startId < latestStartId) return false;
+          stoppingSelf = true;
+          if (getLive.get() == owner) setLive.accept(null);
+          return true;
+        }
+      }
+    }
+
+    void markDestroyed() {
+      synchronized (lock) {
+        synchronized (epochLock) {
+          destroyed = true;
+          stoppingSelf = true;
+          if (getLive.get() == owner) setLive.accept(null);
+        }
+      }
+    }
+
+    boolean isStoppingSelf() { return stoppingSelf; }
+
+    boolean acceptsCredentialSync() { return !destroyed && !stoppingSelf && getLive.get() == owner; }
+  }
+
   static boolean signedIn() {
-    try { return registered == AgentCredentials.NONE || registered.current() != null; }
-    catch (Exception unreadable) {
+    try {
+      if (registered == AgentCredentials.NONE) return true;
+      AgentCredentials.Active active = registered.current();
+      return active != null && !expired(active);
+    } catch (Exception unreadable) {
       Log.w(TAG, "The device credential could not be read", unreadable);
       return false;
     }
+  }
+
+  static boolean shouldDropForeground(AgentPolicy.State state) {
+    return state.phase() == Phase.STOPPED
+      || (state.phase() == Phase.FAILED && state.failure() == AgentPolicy.Cause.CREDENTIAL);
   }
 
   public static Review reviewRecovery(Context context) {
@@ -517,7 +603,7 @@ public class AgentService extends Service {
         }
         policy = new AgentPolicy(null, held, launch.epoch(), launch.staleEpoch(), saved, this::reserveLaunch, this::saveCounters);
         synchronized (policy) {
-          live = this;
+          lifecycle.attach();
           if (initFailure == null) syncCredential();
         }
       }
@@ -527,23 +613,24 @@ public class AgentService extends Service {
   }
 
   @Override public int onStartCommand(Intent intent, int flags, int startId) {
+    lifecycle.recordStart(startId);
     if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-      post(startId, new AgentPolicy.Stop());
+      post(startId, false, new AgentPolicy.Stop());
       return START_NOT_STICKY;
     }
     if (!foreground && !showForeground()) {
       stopSelfResult(startId);
       return START_NOT_STICKY;
     }
-    if (intent != null && ACTION_RESTART.equals(intent.getAction())) post(startId, new AgentPolicy.Stop(), new AgentPolicy.Start());
-    else post(startId, new AgentPolicy.Start());
+    boolean revived = lifecycle.reviveForStart();
+    if (intent != null && ACTION_RESTART.equals(intent.getAction())) post(startId, revived, new AgentPolicy.Stop(), new AgentPolicy.Start());
+    else post(startId, revived, new AgentPolicy.Start());
+    if (revived) changed();
     return START_STICKY;
   }
 
   @Override public void onDestroy() {
-    synchronized (LOCK) {
-      synchronized (EPOCH_LOCK) { if (live == this) live = null; }
-    }
+    lifecycle.markDestroyed();
     walletLaunch = null;
     later(() -> {
       cancelTimers();
@@ -616,16 +703,22 @@ public class AgentService extends Service {
     }
   }
 
-  private void post(int startId, AgentPolicy.Event... events) {
+  private void post(int startId, boolean syncFirst, AgentPolicy.Event... events) {
     later(() -> settled(() -> {
       appliedStartId = startId;
+      if (syncFirst && initFailure == null) syncCredential();
       for (AgentPolicy.Event event : events) step(event);
     }));
   }
 
-  private void later(Runnable task) {
-    try { effects.execute(task); }
-    catch (RejectedExecutionException closed) { Log.d(TAG, "The agent service has ended and takes no more work"); }
+  private boolean later(Runnable task) {
+    try {
+      effects.execute(task);
+      return true;
+    } catch (RejectedExecutionException closed) {
+      Log.d(TAG, "The agent service has ended and takes no more work");
+      return false;
+    }
   }
 
   private <T> T call(Callable<T> task) throws IOException {
@@ -648,18 +741,22 @@ public class AgentService extends Service {
     }
     int startId = appliedStartId;
     main.post(() -> {
+      if (lifecycle.isStaleStart(startId)) return;
       AgentPolicy.State state = policy.state();
-      boolean stopped = state.phase() == Phase.STOPPED;
-      if (stopped && foreground) {
+      boolean dropForeground = shouldDropForeground(state);
+      if (dropForeground && foreground) {
         stopForeground(STOP_FOREGROUND_REMOVE);
         foreground = false;
-      } else if (!stopped && !foreground) {
+        shown = Notice.NONE;
+      } else if (!dropForeground && !foreground) {
         showForeground();
-      } else if (!stopped && state.notice() != shown) {
+      } else if (!dropForeground && state.notice() != shown) {
         getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, runtimeNotification(state.notice()));
         shown = state.notice();
       }
-      if (stopped && !state.child()) stopSelfResult(startId);
+      if (dropForeground && !state.child() && startId > 0 && stopSelfResult(startId)) {
+        lifecycle.markStoppingSelf(startId);
+      }
     });
   }
 
@@ -1052,6 +1149,13 @@ public class AgentService extends Service {
   }
 
   private void syncCredential() {
+    if (!lifecycle.acceptsCredentialSync()) {
+      if (live == null && signedIn()) {
+        Context app = getApplicationContext();
+        start(app != null ? app : this);
+      }
+      return;
+    }
     try { sync(credentials().current()); }
     catch (Exception unreadable) {
       messagesCredential = null;
