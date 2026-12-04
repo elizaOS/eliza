@@ -60,7 +60,7 @@ type On<Es, V> = Es extends readonly [infer H extends ActionEffect, ...infer T] 
 type FiledAll<B, Es> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? readonly [FiledFor<B, H>, ...FiledAll<B, T>] : readonly []
 export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["effects"], V>>
 
-export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string })
+export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string })
 
 export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain">
 
@@ -205,14 +205,14 @@ function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText
   return { ...told, success: false, text, error: text }
 }
 
-function applied(instance: ActionInstance, effect: string, resourceId: string): AppliedEffectReceipt {
+function applied(instance: ActionInstance, effect: string, resourceId: string, resourceVersion: string | undefined): AppliedEffectReceipt {
   const observedAt = new Date().toISOString()
   const receiptId = `${instance.machine.spec}:${randomUuid()}`
   const declared = instance.effects.find((e) => e.name === effect)
   return {
     receiptId,
     operation: effect,
-    resource: { kind: declared?.resource ?? instance.name, id: resourceId },
+    resource: { kind: declared?.resource ?? instance.name, id: resourceId, ...(resourceVersion === undefined ? {} : { version: resourceVersion }) },
     artifacts: [],
     idempotency: { key: null, replayed: false },
     observedAt,
@@ -268,9 +268,9 @@ export function defineAction<B extends ActionBound, By = undefined>(
         const { asked, ...told } = done
         return { ...told, success: true, text: asked }
       }
-      const { filed, ...result } = done
-      const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
-      return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId)) }
+      const { filed, ...handled } = done
+      const { resourceId = instance.name, resourceVersion, ...result }: typeof handled & { readonly resourceId?: string; readonly resourceVersion?: string } = handled
+      return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId, resourceVersion)) }
     },
   }
 }

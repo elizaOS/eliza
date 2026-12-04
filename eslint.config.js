@@ -147,7 +147,6 @@ const handBuilt = {
   "packages/plugin-coding-tools/src/actions/web-ops.vibe": 1,
   "packages/plugin-computeruse/src/actions.vibe": 4,
   "packages/plugin-inbox/src/agent/compose.vibe": 1,
-  "packages/plugin-reminders/src/agent.vibe": 1,
   "packages/plugin-web-search/src/index.vibe": 1,
   "packages/plugin-workflows/src/agent.vibe": 1,
 }

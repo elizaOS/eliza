@@ -650,7 +650,7 @@ const readOnlyOpsByAction: Readonly<Record<string, { readonly field: string; rea
   CLOCK_ALARM: { field: "action", values: new Set(["list_alarms"]) },
   CLOCK_TIMER: { field: "action", values: new Set(["list_timers"]) },
   CLOCK_WORLD: { field: "action", values: new Set(["list_cities", "time_in"]) },
-  REMINDERS_MANAGE: { field: "op", values: new Set(["list", "query"]) },
+  REMINDERS_MANAGE: { field: "action", values: new Set(["list_reminders", "query"]) },
   CALENDAR: { field: "action", values: new Set(["list", "get", "free_time", "list_calendars"]) },
   OWNER_REMINDERS: { field: "action", values: new Set(["list"]) },
   OWNER_GOALS: { field: "action", values: new Set(["list"]) },
