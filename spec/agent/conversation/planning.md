@@ -1636,8 +1636,8 @@ never starts and is never shown, and a call whose result is coaching for
 the model alone is taken off the list, since the reply never tells it and
 the model's next try shows as a step of its own. Each step keeps the
 number it started under, one past the highest on the list, so a result
-changes only the step it belongs to however many calls run beside it. A list is at most the turn's calls, never their arguments or
-results, so it says what ran and how it ended, and the reply says what it
+changes only the step it belongs to however many calls run beside it. The
+list reports each call's name, label and status. The reply says what they
 found.
 
 ```quint

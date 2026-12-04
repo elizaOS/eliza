@@ -243,6 +243,8 @@ grant. One gated behind an app-op needs a way the image has: the
 preinstalled grant for all-files access, the assistant role for drawing
 over other apps, Android's own default for full-screen intents and special
 foreground services, or the consumer naming it the person's own choice.
+When the framework declares a protection this check cannot verify, such as
+signature-only, the check reports that permission as unverified.
 Android applies a first-boot grant only to a dangerous permission the
 launcher asks for, so each grant must be one. The launcher is a privileged
 module of the product partition, and every access the consumer requires is
@@ -251,13 +253,13 @@ and Do Not Disturb access, the power-save exemption and the image feature.
 The check reads what the stagers wrote, and a refusal names every problem.
 
 ```quint
-type Protection = NormalPermission | DangerousPermission | PrivilegedPermission | AppOpPermission | OtherPermission
+type Protection = NormalPermission | DangerousPermission | PrivilegedPermission | AppOpPermission | UnverifiedFrameworkPermission | OtherPermission
 type Requested = { name: str, protection: Protection }
 type LauncherHeld = HomeHeld | AssistantHeld | DialerHeld | SmsHeld | AutofillHeld | ListenerAccessHeld | DndAccessHeld | PowerSaveHeld | ImageFeatureHeld
 type HoldingWay = InstallTime | PrivappAllowList | FirstBootGrant | ByPreinstall | ByAssistantRole | ByDefault | OwnersChoice | NotAndroids | NoWay
 type Holdings = { productPrivApp: bool, allowList: List[str], grants: List[str], access: List[LauncherHeld], requested: List[Requested] }
 type HoldingPolicy = { ownersChoices: List[str], required: List[LauncherHeld] }
-type HoldingProblem = NotAProductPrivApp | PrivilegeUnlisted | DangerousNotGranted | GrantNotRequested | AppOpWithoutAWay | AccessMissing
+type HoldingProblem = NotAProductPrivApp | PrivilegeUnlisted | DangerousNotGranted | GrantNotRequested | AppOpWithoutAWay | FrameworkPermissionUnverified | AccessMissing
 pure val drawOverAppsPermission = "android.permission.SYSTEM_ALERT_WINDOW"
 pure val appOpsAllowedByDefault = List("android.permission.USE_FULL_SCREEN_INTENT", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
 pure def appOpWay(permission: str, holdings: Holdings, consumer: HoldingPolicy): HoldingWay =
@@ -273,6 +275,7 @@ pure def wayOf(r: Requested, holdings: Holdings, consumer: HoldingPolicy): Holdi
     | PrivilegedPermission => if (holdings.allowList.includes(r.name)) PrivappAllowList else NoWay
     | DangerousPermission => if (holdings.grants.includes(r.name)) FirstBootGrant else NoWay
     | AppOpPermission => appOpWay(r.name, holdings, consumer)
+    | UnverifiedFrameworkPermission => NoWay
     | OtherPermission => NotAndroids
   }
 }
@@ -285,6 +288,7 @@ pure def holdingProblems(holdings: Holdings, consumer: HoldingPolicy): List[Hold
     .concat(holdingProblemIf(unheld(holdings, consumer, DangerousPermission), DangerousNotGranted))
     .concat(holdingProblemIf(holdings.grants.some(g => not(holdings.requested.some(r => r.name == g and r.protection == DangerousPermission))), GrantNotRequested))
     .concat(holdingProblemIf(unheld(holdings, consumer, AppOpPermission), AppOpWithoutAWay))
+    .concat(holdingProblemIf(unheld(holdings, consumer, UnverifiedFrameworkPermission), FrameworkPermissionUnverified))
     .concat(holdingProblemIf(consumer.required.some(a => not(holdings.access.includes(a))), AccessMissing))
 pure val heldLauncher: Holdings = { productPrivApp: true, allowList: List("p.PRIVILEGED"), grants: List("p.DANGEROUS"), access: List(HomeHeld, AssistantHeld),
   requested: List({ name: "p.PRIVILEGED", protection: PrivilegedPermission }, { name: "p.DANGEROUS", protection: DangerousPermission }, { name: "p.NORMAL", protection: NormalPermission },
@@ -312,7 +316,9 @@ so the check reads them all. The defaults are `config_defaultAssistant`,
 `config_defaultDialer`, `config_defaultSms`,
 `config_defaultAutofillService`, `config_defaultListenerAccessPackages` and
 `config_defaultDndAccessPackages`, each for an access the consumer
-requires. Overlays ordered by a partition's configuration file, or
+requires. Assistant, dialer and SMS defaults name a package, Autofill
+names a component of that package, and notification and Do Not Disturb
+defaults may name it in a colon-separated list. Overlays ordered by a partition's configuration file, or
 partitions reordered by the product, are not read, so such a product is
 refused rather than passed on an order the check did not see. A settings
 default is read the same way, from `SettingsProvider.apk` and the overlays

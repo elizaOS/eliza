@@ -1,4 +1,4 @@
-// spec/github/index.md, "A personal access token leaves only as the bearer of its account's GitHub API request"
+// spec/github/index.md, "A personal access token leaves only to its GitHub API authorization and credential fingerprint"
 import { HttpClientRequest } from "effect/http"
 import { declassifyToGitHubAuthorization, type SecretGitHubToken } from "../gen/github.effect.vibe"
 

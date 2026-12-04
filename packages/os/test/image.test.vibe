@@ -119,8 +119,8 @@ module node {
     readonly soongPatch?: { readonly name: string; readonly patchSha256: string }
     readonly libraries?: readonly { readonly installPath: string; readonly mode: string }[]
     readonly descriptor?: unknown
-    readonly evidence?: { readonly conversion?: string }
-    readonly state?: { readonly phase: { readonly tag: string } }
+    readonly evidence?: { readonly tag?: string; readonly conversion?: string }
+    readonly state?: { readonly phase: { readonly tag: string }; readonly publication?: { readonly receipt: string } }
   }
 
   export interface PathStager {
@@ -774,8 +774,10 @@ it.effect.skipIf(skipped !== null)(`Refuse to stage over an existing output and 
     assert.strictEqual(try outcome({ ...options, apk: path.join(k.work, "missing.apk"), output: checked }), "StagingInputUnreadable")
     assert.deepStrictEqual(try leftovers(k.checkout), [])
 
-    const published = try stageLauncher({ ...options, output: checked })
-    assert.strictEqual(published.evidence.tag, "OverlayStaged")
+    const competing = [outcome({ ...options, output: checked }), outcome({ ...options, output: checked })]
+    assert.deepStrictEqual((try all(competing, { concurrency: 2 })).sort(), ["OutputNotPublished", "OverlayStaged"])
+    const completed = parsed((try readTree(checked))["launcher.json"])
+    assert.deepStrictEqual([completed.evidence?.tag, completed.state?.publication?.receipt], ["OverlayStaged", "SuccessReceipt"])
     assert.strictEqual(try outcome({ ...options, output: checked }), "OutputNotPublished")
     assert.deepStrictEqual((try files.readDirectory(k.checkout)).sort(), ["checked", "existing"])
   }
