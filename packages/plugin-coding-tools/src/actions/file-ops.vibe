@@ -36,6 +36,7 @@ import {
   isAbsolutePath,
   isUncPath,
   pathRelative,
+  pathResolve,
   redactShellText,
   sha256Hex,
 } from "../lib/security.vibe"
@@ -961,7 +962,13 @@ export async function lsHandler(runtime: IAgentRuntime, message: Memory, _state?
   const listed = await readDirSafely(() => readDirEntriesNode(root.resolved))
   if (!listed.ok) return listed.result
   const ignorePatterns = (readStringArrayParam(options, "ignore") ?? []).map((p) => globToRegExp(p))
-  const filtered = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
+  const admitted: typeof listed.value = []
+  for (const entry of listed.value) {
+    if (ignorePatterns.some((rx) => rx.test(entry.name))) continue
+    const check = await root.sandbox.validatePath(root.conversationId, pathResolve(root.resolved, entry.name))
+    if (check.ok) admitted.push(entry)
+  }
+  const filtered = admitted
   const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => a.name.localeCompare(b.name))
   const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => a.name.localeCompare(b.name))
   const sorted = [...dirs, ...files]
