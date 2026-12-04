@@ -802,6 +802,12 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         target: "device",
         path: ".",
       }))
+      const deviceLsIgnored = try tryPromise(() => fileAction.handler(deviceRuntime, msg, emptyState, {
+        action: "ls",
+        target: "device",
+        path: ".",
+        ignore: ["f-*.txt", "big.b64"],
+      }))
       try tryPromise(() => codingToolsPlugin.dispose?.(byteEnv.runtime) ?? Promise.resolve())
       try tryPromise(() => removeDir(byteRoot))
 
@@ -853,6 +859,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.match(deviceBridgeError.text ?? "", /device read failed/)
         assert.equal(deviceLsBounded.success, true)
         assert.equal((deviceLsBounded.data as Record<string, unknown>).truncated, true)
+        assert.equal(deviceLsIgnored.success, true)
+        assert.equal(deviceLsIgnored.text, "notes.txt")
+        assert.deepEqual((deviceLsIgnored.data as Record<string, unknown>).entries, [{ name: "notes.txt", type: "file" }])
+        assert.equal((deviceLsIgnored.data as Record<string, unknown>).truncated, false)
         assert.equal(allParamsSorted, true)
         assert.equal(autoEnableOn, true)
         assert.equal(autoEnableOff, false)

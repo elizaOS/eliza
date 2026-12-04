@@ -1075,7 +1075,8 @@ async function deviceFileHandler(operation: string, runtime: IAgentRuntime, mess
   if (operation === "ls") {
     const listed = await deviceCall("list", () => bridge.list(targetPath))
     if (!listed.ok) return listed.result
-    const entries = listed.value
+    const ignorePatterns = (readStringArrayParam(options, "ignore") ?? []).map((p) => globToRegExp(p))
+    const entries = listed.value.filter((e) => !ignorePatterns.some((rx) => rx.test(e.name)))
     const raw = entries.map((e) => (e.type === "directory" ? `${e.name}/` : e.name)).sort().join("\n")
     const bounded = truncateHead(raw || "(empty)", DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
     const text = bounded.truncated ? `${bounded.text}\n[Showing ${bounded.shownLines}/${bounded.totalLines} entries]` : bounded.text
