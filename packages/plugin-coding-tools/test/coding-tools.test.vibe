@@ -1180,6 +1180,11 @@ it.effect('A batch READ records as read only the files whose content it showed a
         ],
       }))
       const editDisplayDisk = try tryPromise(() => readDiskFile(editDisplayPath))
+      const editCapPath = joinFs(root, "edit-cap.txt")
+      const capBlock = (tag: string) => Array.from({ length: 8 }, (_, i) => `${tag} cap ${i}`).join("\n")
+      try tryPromise(() => writeDiskFile(editCapPath, `${capBlock("cap")}\n`))
+      try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: editCapPath }))
+      const capEdit = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: editCapPath, old_string: `${capBlock("cap")}\n`, new_string: `${capBlock("CAP")}\n` }))
       try check(() => {
         const first = entries[0] ?? {}
         assert.equal(batch.success, true)
@@ -1201,6 +1206,10 @@ it.effect('A batch READ records as read only the files whose content it showed a
         assert.match(bigEdit.text ?? "", /Diff truncated: showing \d+\/\d+ diff lines/)
         assert.equal((bigEdit.data as Record<string, unknown>).diffTruncated, true)
         assert.equal(editDisplayDisk, `${displayBlock("ALPHA")}\n${displayBlock("BETA")}\n${displayBlock("GAMMA")}\n`)
+        assert.equal(capEdit.success, true)
+        assert.notMatch(capEdit.text ?? "", /more removed line/)
+        assert.notMatch(capEdit.text ?? "", /more added line/)
+        assert.equal((capEdit.data as Record<string, unknown>).diffTruncated, false)
       })
     },
     Effect.ignore(effect {
