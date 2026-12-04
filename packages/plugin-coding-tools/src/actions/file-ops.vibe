@@ -40,6 +40,7 @@ import {
   sha256Hex,
 } from "../lib/security.vibe"
 import {
+  cwdRestoredNotice,
   fileRevision,
   resolveInputPath,
   statPathNode,
@@ -309,6 +310,11 @@ async function performSingleRead(params: {
     if (!params.filePath) {
       return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "file_path or reference is required" }) }
     }
+    const session = params.runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+    if (session) {
+      const existing = await session.getExistingCwd(params.conversationId)
+      for (const poppedPath of existing.popped) params.sandbox.removeRoot(params.conversationId, poppedPath)
+    }
     const input = resolveInputPath(params.runtime, params.conversationId, params.filePath)
     if (!input.ok) return { ok: false, result: failureToActionResult(input.failure) }
     targetPath = input.value
@@ -456,6 +462,11 @@ async function prepareWritableTarget(
   if (!core.ok) return core
   const rawPath = readStringParam(options, "file_path") ?? readStringParam(options, "path")
   if (!rawPath) return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "file_path is required" }) }
+  const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
+  if (session) {
+    const existing = await session.getExistingCwd(core.conversationId)
+    for (const poppedPath of existing.popped) core.sandbox.removeRoot(core.conversationId, poppedPath)
+  }
   const input = resolveInputPath(runtime, core.conversationId, rawPath)
   if (!input.ok) return { ok: false, result: failureToActionResult(input.failure) }
   const validated = await core.sandbox.validatePath(core.conversationId, input.value)
@@ -499,7 +510,7 @@ async function resolveSearchRoot(
   message: Memory,
   options: unknown,
 ): Promise<
-  | { readonly ok: true; readonly conversationId: string; readonly sandbox: SandboxService; readonly resolved: string }
+  | { readonly ok: true; readonly conversationId: string; readonly sandbox: SandboxService; readonly resolved: string; readonly restoredFrom: readonly string[] }
   | { readonly ok: false; readonly result: ActionResult }
 > {
   const conversationId = conversationIdOf(message)
@@ -507,10 +518,12 @@ async function resolveSearchRoot(
   const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
   const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
   if (!sandbox || !session) return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
+  const existing = await session.getExistingCwd(conversationId)
+  for (const poppedPath of existing.popped) sandbox.removeRoot(conversationId, poppedPath)
   const requestedPath = readStringParam(options, "path")
   let targetPath: string
   if (requestedPath === undefined) {
-    targetPath = (await session.getExistingCwd(conversationId)).cwd
+    targetPath = existing.cwd
   } else {
     const resolvedInput = resolveInputPath(runtime, conversationId, requestedPath)
     if (!resolvedInput.ok) return { ok: false, result: failureToActionResult(resolvedInput.failure) }
@@ -520,7 +533,7 @@ async function resolveSearchRoot(
   if (!validated.ok) {
     return { ok: false, result: failureToActionResult({ reason: validated.reason === "blocked" ? "path_blocked" : "invalid_param", message: validated.message }) }
   }
-  return { ok: true, conversationId, sandbox, resolved: validated.resolved }
+  return { ok: true, conversationId, sandbox, resolved: validated.resolved, restoredFrom: existing.popped }
 }
 
 async function readDirSafely<T>(loader: () => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly result: ActionResult }> {
@@ -906,6 +919,7 @@ export async function grepHandler(runtime: IAgentRuntime, message: Memory, _stat
     : bounded.text
   const data: ProviderDataRecord = {
     path: root.resolved,
+    ...(root.restoredFrom.length > 0 ? { cwd_restored_from: root.restoredFrom } : {}),
     mode,
     matched: anyMatches,
     truncated: bounded.truncated,
@@ -950,8 +964,8 @@ export async function globHandler(runtime: IAgentRuntime, message: Memory, _stat
   const complete = !capped && unreadableDirs.length === 0
   return successActionResult(
     text,
-    { files, truncated: bounded.truncated, walkCapped: capped, unreadableDirs, complete },
-    { count: files.length, truncated: bounded.truncated, walkCapped: capped, unreadableDirCount: unreadableDirs.length },
+    { files, truncated: bounded.truncated, walkCapped: capped, unreadableDirs, complete, ...(root.restoredFrom.length > 0 ? { cwd_restored_from: root.restoredFrom } : {}) },
+    { count: files.length, truncated: bounded.truncated, walkCapped: capped, unreadableDirCount: unreadableDirs.length, ...(root.restoredFrom.length > 0 ? { cwd_restored_from: root.restoredFrom } : {}) },
   )
 }
 
@@ -965,12 +979,13 @@ export async function lsHandler(runtime: IAgentRuntime, message: Memory, _state?
   const dirs = filtered.filter((e) => e.type === "dir").sort((a, b) => a.name.localeCompare(b.name))
   const files = filtered.filter((e) => e.type !== "dir").sort((a, b) => a.name.localeCompare(b.name))
   const sorted = [...dirs, ...files]
-  const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (e.type === "dir" ? `${e.name}/` : e.name))]
+  const restoredNotice = cwdRestoredNotice(root.restoredFrom, root.resolved)
+  const lines = [...(restoredNotice ? [restoredNotice] : []), `Directory: ${root.resolved}`, ...sorted.map((e) => (e.type === "dir" ? `${e.name}/` : e.name))]
   const bounded = truncateHead(lines.join("\n"), DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
   return successActionResult(
     bounded.text,
-    { path: root.resolved, entries: sorted, truncated: bounded.truncated },
-    { path: root.resolved, count: sorted.length, truncated: bounded.truncated },
+    { path: root.resolved, entries: sorted, truncated: bounded.truncated, ...(root.restoredFrom.length > 0 ? { cwd_restored_from: root.restoredFrom } : {}) },
+    { path: root.resolved, count: sorted.length, truncated: bounded.truncated, ...(root.restoredFrom.length > 0 ? { cwd_restored_from: root.restoredFrom } : {}) },
   )
 }
 

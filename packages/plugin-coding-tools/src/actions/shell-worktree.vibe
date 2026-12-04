@@ -43,6 +43,7 @@ import {
   type StdinTarget,
 } from "../lib/security.vibe"
 import {
+  cwdRestoredNotice,
   platformShellDialect,
   resolveInputPath,
   runGitCommand,
@@ -133,15 +134,17 @@ async function resolveValidatedCwd(
   runtime: IAgentRuntime,
   conversationId: string,
   requestedCwd: string | undefined,
-): Promise<{ readonly ok: true; readonly cwd: string; readonly root: string } | { readonly ok: false; readonly result: ActionResult }> {
+): Promise<{ readonly ok: true; readonly cwd: string; readonly root: string; readonly restoredFrom: readonly string[] } | { readonly ok: false; readonly result: ActionResult }> {
   const sandbox = runtime.getService(SANDBOX_SERVICE) as SandboxService | null
   const session = runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService | null
   if (!sandbox || !session) {
     return { ok: false, result: failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" }) }
   }
+  const existing = await session.getExistingCwd(conversationId)
+  for (const poppedPath of existing.popped) sandbox.removeRoot(conversationId, poppedPath)
   let target: string
   if (requestedCwd === undefined) {
-    target = (await session.getExistingCwd(conversationId)).cwd
+    target = existing.cwd
   } else {
     const resolved = resolveInputPath(runtime, conversationId, requestedCwd)
     if (!resolved.ok) return { ok: false, result: failureToActionResult(resolved.failure) }
@@ -154,7 +157,7 @@ async function resolveValidatedCwd(
       result: failureToActionResult({ reason: check.reason === "blocked" ? "path_blocked" : "invalid_param", message: check.message }),
     }
   }
-  return { ok: true, cwd: check.resolved, root: check.root }
+  return { ok: true, cwd: check.resolved, root: check.root, restoredFrom: existing.popped }
 }
 
 async function requireOwnerConfirmation(params: {
@@ -447,8 +450,10 @@ export const shellAction: Action = {
         cwd: snap.cwd,
         stdout_offset: 0,
         stderr_offset: 0,
+        ...(cwdRes.restoredFrom.length > 0 ? { cwd_restored_from: cwdRes.restoredFrom } : {}),
       }
-      return successActionResult(`Started background session ${snap.handle}`, { ...summary, snapshot: snap }, summary)
+      const bgNotice = cwdRestoredNotice(cwdRes.restoredFrom, cwd)
+      return successActionResult(bgNotice ? `${bgNotice}\nStarted background session ${snap.handle}` : `Started background session ${snap.handle}`, { ...summary, snapshot: snap }, summary)
     }
 
     const timeoutRes = resolveShellTimeout(runtime, readNumberParam(options, "timeout"))
@@ -479,7 +484,8 @@ export const shellAction: Action = {
       ? await persistShellOutputArtifact({ conversationId, stdout: redactedOut, stderr: redactedErr })
       : undefined
 
-    const sections: string[] = [`$ ${redactedCmd}`, `[exit ${proc.exitCode}]`]
+    const restoredNotice = cwdRestoredNotice(cwdRes.restoredFrom, cwd)
+    const sections: string[] = [...(restoredNotice ? [restoredNotice] : []), `$ ${redactedCmd}`, `[exit ${proc.exitCode}]`]
     if (outTail.text) sections.push(outTail.text)
     if (errTail.text) sections.push(`[stderr]\n${errTail.text}`)
     if (artifact) {
@@ -496,6 +502,7 @@ export const shellAction: Action = {
     const fullData: ProviderDataRecord = {
       command: redactedCmd,
       cwd: redactedCwd,
+      ...(cwdRes.restoredFrom.length > 0 ? { cwd_restored_from: cwdRes.restoredFrom } : {}),
       exit_code: proc.exitCode,
       signal: proc.signal,
       output_truncated: needsSpill,
@@ -563,6 +570,8 @@ export async function enterWorktreeHandler(
   if (!branch) return failureToActionResult({ reason: "missing_param", message: "branch (or name) is required" })
   if (!rawPath) return failureToActionResult({ reason: "missing_param", message: "path is required" })
 
+  const existing = await session.getExistingCwd(conversationId)
+  for (const poppedPath of existing.popped) sandbox.removeRoot(conversationId, poppedPath)
   const input = resolveInputPath(runtime, conversationId, rawPath)
   if (!input.ok) return failureToActionResult(input.failure)
   const validated = await sandbox.validatePath(conversationId, input.value)
@@ -570,7 +579,7 @@ export async function enterWorktreeHandler(
     return failureToActionResult({ reason: validated.reason === "blocked" ? "path_blocked" : "invalid_param", message: validated.message })
   }
   const worktreePath = validated.resolved
-  const cwd = session.getCwd(conversationId)
+  const cwd = existing.cwd
 
   const gitRes = await runGitCommand({ cwd, gitArgs: ["worktree", "add", "-b", branch, worktreePath, base] })
   if (gitRes.exitCode !== 0) {
