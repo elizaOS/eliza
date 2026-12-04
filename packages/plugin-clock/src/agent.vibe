@@ -89,15 +89,17 @@ function alarmTarget(alarms: readonly Alarm[], target: AlarmTarget, op: AlarmOp)
   if (id !== undefined) return alarms.find((alarm) => alarm.id === id)
   if (op === "update") return alarms.length === 1 ? alarms[0] : undefined
   const label = givenText(target.label)?.toLowerCase()
-  const byLabel = label === undefined ? [] : alarms.filter((alarm) => alarm.label.toLowerCase() === label)
-  if (byLabel.length === 1) return byLabel[0]
   const hour = givenInt(target.hour)
-  const minute = givenInt(target.minute) ?? 0
-  const byTime = hour === undefined ? [] : alarms.filter((alarm) => alarm.hour === hour && alarm.minute === minute)
-  if (byTime.length === 1) return byTime[0]
+  const minute = givenInt(target.minute)
+  if (hour === undefined && minute !== undefined) return undefined
+  if (label !== undefined || hour !== undefined) {
+    const named = alarms.filter((alarm) => (label === undefined || alarm.label.toLowerCase() === label)
+      && (hour === undefined || (alarm.hour === hour && alarm.minute === (minute ?? 0))))
+    return named.length === 1 ? named[0] : undefined
+  }
   const ringing = alarms.filter((alarm) => alarm.phase === "Ringing")
   if ((op === "snooze" || op === "dismiss") && ringing.length === 1) return ringing[0]
-  return label === undefined && hour === undefined && alarms.length === 1 ? alarms[0] : undefined
+  return alarms.length === 1 ? alarms[0] : undefined
 }
 
 const live = (timer: Timer) => timer.status !== "Ready"
@@ -113,12 +115,14 @@ function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp)
   const id = givenInt(target.id)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
   const label = givenText(target.label)?.toLowerCase()
-  const byLabel = label === undefined ? [] : timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
-  if (byLabel.length === 1) return byLabel[0]
+  if (label !== undefined) {
+    const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
+    return named.length === 1 ? named[0] : undefined
+  }
   const ringing = timers.filter((timer) => timer.status === "Ringing")
   if (op === "dismiss" && ringing.length === 1) return ringing[0]
   const running = timers.filter(live)
-  return label === undefined && running.length === 1 ? running[0] : undefined
+  return running.length === 1 ? running[0] : undefined
 }
 
 const secondsOf = (value: MaybeInt) => {
@@ -200,7 +204,9 @@ effect function changeTimer<R>(keeper: ClockKeeper, target: TimerTarget, op: Tim
   const timer = timerTarget((try keeper.snapshot()).timers.items, target, op)
   if (timer === undefined) return refused("No single timer matches: name it by its id from the Clock context.")
   const kind = timerIntents[op]
-  const intent: TimerIntent = kind === "addTime" ? { type: "addTime", id: timer.id, deltaMs: secondsOf(added) ?? 60_000 } : { type: kind, id: timer.id }
+  const extraSeconds = givenInt(added) ?? 60
+  if (kind === "addTime" && extraSeconds <= 0) return refused("Adding time needs a positive number of seconds.")
+  const intent: TimerIntent = kind === "addTime" ? { type: "addTime", id: timer.id, deltaMs: extraSeconds * 1000 } : { type: kind, id: timer.id }
   const after = keeper.timer(intent) catch () => undefined
   const name = timer.label ? ` (${timer.label})` : ""
   if (after === undefined) return refused(`Clock could not ${op.replace("_", " ")} that timer${name} while it is ${timer.status.toLowerCase()}.`)
