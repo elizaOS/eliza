@@ -293,8 +293,9 @@ export function formatNumberedLines(text: string, startLineOneBased: number): st
 }
 
 function pureLineDeletion(oldText: string, newText: string): { readonly prefixLines: number; readonly deletedLines: string[] } | undefined {
-  const oldLines = oldText.split("\n")
-  const newLines = newText.split("\n")
+  const splitLines = (text: string): string[] => (text === "" ? [] : text.endsWith("\n") ? text.split("\n").slice(0, -1) : text.split("\n"))
+  const oldLines = splitLines(oldText)
+  const newLines = splitLines(newText)
   let suffixLines = 0
   while (
     suffixLines < oldLines.length &&
