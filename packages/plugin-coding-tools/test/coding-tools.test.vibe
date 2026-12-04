@@ -1314,3 +1314,59 @@ it.effect('Nested shell option operands and git global value flags cannot bypass
     )
   })
 })
+
+it.effect('A device binary file read as utf8 is refused as binary instead of shown mangled (spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content")', effect () => {
+  const env = try tryPromise(() => createTestRuntime({}))
+  const msg = makeMessage("room-device-binary")
+  try Effect.ensuring(
+    effect {
+      const deviceBytes = new Map<string, Uint8Array>([
+        ["img.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])],
+        ["raw.bin", new Uint8Array([0xff, 0xfe, 0x41])],
+        ["note.txt", new TextEncoder().encode("a\uFFFDb")],
+      ])
+      const deviceRuntime = {
+        ...env.runtime,
+        getService: (type: string) => type === "device_filesystem"
+          ? {
+              read: async (filePath: string, encoding?: string) => {
+                const found = deviceBytes.get(filePath)
+                if (found === undefined) throw new Error(`ENOENT: ${filePath}`)
+                return encoding === "base64"
+                  ? btoa(String.fromCharCode(...found))
+                  : new TextDecoder("utf-8").decode(found)
+              },
+              write: async (filePath: string, content: string, encoding?: string) => {
+                deviceBytes.set(filePath, encoding === "base64"
+                  ? Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0))
+                  : new TextEncoder().encode(content))
+              },
+              list: async () => [...deviceBytes.keys()].map((name) => ({ name, type: "file" as const })),
+            }
+          : env.runtime.getService(type),
+      } as unknown as IAgentRuntime
+      const deviceFile = (params: Record<string, unknown>) => tryPromise(() => fileAction.handler(deviceRuntime, msg, emptyState, { target: "device", ...params }))
+      const binaryRead = try deviceFile({ action: "read", file_path: "img.png" })
+      const binaryOverwrite = try deviceFile({ action: "write", file_path: "img.png", content: "clobber", overwrite: true })
+      const invalidRead = try deviceFile({ action: "read", file_path: "raw.bin" })
+      const binaryBase64 = try deviceFile({ action: "read", file_path: "img.png", encoding: "base64" })
+      const replacementTextRead = try deviceFile({ action: "read", file_path: "note.txt" })
+      try check(() => {
+        assert.equal(binaryRead.success, false)
+        assert.match(binaryRead.text ?? "", /binary/)
+        assert.match(binaryRead.text ?? "", /base64/)
+        assert.equal(binaryOverwrite.success, false)
+        assert.deepEqual([...(deviceBytes.get("img.png") ?? [])], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
+        assert.equal(invalidRead.success, false)
+        assert.match(invalidRead.text ?? "", /binary/)
+        assert.equal(binaryBase64.success, true)
+        assert.equal(binaryBase64.text, btoa(String.fromCharCode(...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])))
+        assert.equal(replacementTextRead.success, true)
+        assert.equal(replacementTextRead.text, "a\uFFFDb")
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+    }),
+  )
+})
