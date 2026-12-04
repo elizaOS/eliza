@@ -63,7 +63,7 @@ type On<Es, V> = Es extends readonly [infer H extends ActionEffect, ...infer T] 
 type FiledAll<B, Es> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? readonly [FiledFor<B, H>, ...FiledAll<B, T>] : readonly []
 export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["effects"], V>>
 
-export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string })
+export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "userFacingEffectReceiptIds" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string; readonly resourceVersion?: string; readonly reported?: boolean })
 
 export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "promptData" | "promptDataMode" | "verification">
 
@@ -297,8 +297,9 @@ export function defineAction<B extends ActionBound, By = undefined>(
         const { refused, ...told } = done
         return refusal(refused, told)
       }
-      const { filed, resourceId, resourceVersion, ...result } = done as Handled<readonly { readonly effect: string }[]> & { readonly resourceId?: string; readonly resourceVersion?: string }
-      return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId ?? instance.name, resourceVersion)) }
+      const { filed, resourceId, resourceVersion, reported, ...result } = done as Handled<readonly { readonly effect: string }[]> & { readonly resourceId?: string; readonly resourceVersion?: string; readonly reported?: boolean }
+      const effectReceipts = filed.map((receipt) => applied(instance, receipt.effect, resourceId ?? instance.name, resourceVersion))
+      return { ...result, success: true, effectReceipts, ...(reported === true ? { userFacingEffectReceiptIds: effectReceipts.map((receipt) => receipt.receiptId) } : {}) }
     },
   }
 }
