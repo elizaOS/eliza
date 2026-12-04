@@ -159,6 +159,10 @@ pure def lawANewProposalIsNoticed(s: AgentTelegram, id: int, chat: str, text: st
 
 ### Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing
 
+An approval of anything else also drops the proposal and tells the owner it
+was stale. The owner may instead decline the proposal under review, which
+drops it and tells the owner it was not sent.
+
 ```quint
 pure def canApprove(s: AgentTelegram, id: int, revision: int, by: Actor): bool =
   by == Owner and accountAvailable(s) and not(busy(s)) and s.review.showing and id == s.pending.id and id > 0
