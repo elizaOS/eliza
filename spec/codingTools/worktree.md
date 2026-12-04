@@ -39,6 +39,26 @@ pure def exitWorktree(s: WorktreeSession, cleanup: bool): WorktreeSession = {
 pure val wtPathValues = Set("/repo-wt-1", "/repo-wt-2", "/repo", "")
 ```
 
+### WORKTREE enters and exits git worktrees for an admin
+
+WORKTREE `enter` adds a worktree on a new branch from `base` (HEAD when left
+out) and moves into it; `exit` moves back and, with `cleanup`, removes it,
+where `force` needs the owner's confirmation. Each files its effect once git
+has done it. The worktree session's steps are checked as functions, not driven
+as a machine that returns a proof, so each effect says so.
+
+```quint
+import agent.* from "../kinds/agent"
+import actionInput as O from "../core/actionInput"
+type WorktreeToolInput =
+  | Enter({ base: O::MaybeText, branch: str, path: str })
+  | Exit({ cleanup: O::MaybeFlag, confirm: O::MaybeFlag, confirmation_challenge: O::MaybeText, force: O::MaybeFlag })
+pure val unmodeledWorktreeStep: str = "the worktree session's steps are checked as functions, not driven as a machine that returns a proof"
+pure val worktreeTool: Action = { name: "WORKTREE", contexts: Set(C::Code, C::Terminal, C::Automation), role: Z::Admin, via: Map(), machine: reflected, effects: [
+  { name: "worktree.enter", on: "Enter", resource: "git.worktree", binding: Unmodeled(unmodeledWorktreeStep), commit: Durable },
+  { name: "worktree.exit", on: "Exit", resource: "git.worktree", binding: Unmodeled(unmodeledWorktreeStep), commit: Durable } ] }
+```
+
 ### Worktree stack invariants and reachability
 
 The base working directory stays non-empty and never appears on the worktree stack, every stacked path is non-empty, exiting always shrinks the stack by one, and nested entry plus cleanup exit are reachable.
