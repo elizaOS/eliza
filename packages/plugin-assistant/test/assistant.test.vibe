@@ -1096,6 +1096,11 @@ it.effect('A check-in stores a summary only when the model wrote one for today (
     const slashStored = try runCheckin("morning")
     const slashKept = try checkinReport("2026-11-22", "morning")
     try equal([wrongSlash.stored, wrongSlash.result, wrongBigEndianSlash.stored, wrongBigEndianSlash.result, wrongOfDay.stored, wrongOfDay.result, stillKept?.summary, slashStored.stored, slashKept?.summary], [false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", "Good morning. No open to-dos today, November 22.", true, "Good morning. No open to-dos today, 11/22/2026."])
+    seen.answers.push("Summary for 13/13/2026: nothing new.", "Summary for 32/01/2026: nothing new.")
+    const impossibleSlash = try runCheckin("morning")
+    const impossibleDayFirst = try runCheckin("morning")
+    const slashStillKept = try checkinReport("2026-11-22", "morning")
+    try equal([impossibleSlash.stored, impossibleSlash.result, impossibleDayFirst.stored, impossibleDayFirst.result, slashStillKept?.summary], [false, "WrongDaySummary", false, "WrongDaySummary", "Good morning. No open to-dos today, 11/22/2026."])
 
     seen.now = Date.UTC(2026, 10, 23, 5, 30)
     try stateOwnerZone("America/Los_Angeles")
