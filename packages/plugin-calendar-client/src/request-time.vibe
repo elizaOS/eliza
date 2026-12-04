@@ -143,8 +143,8 @@ function leadingYear(before: string, thisYear: number): number | undefined {
 const nextBeforeDate = /(?<![\p{L}\p{M}\p{N}_])next\s*$/u
 
 function trailingYear(after: string, thisYear: number): number | undefined {
-  if (/^\s*(?:[일日]\s*)?(?:next\s+year|내년|明年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear + 1
-  if (/^\s*(?:[일日]\s*)?(?:this\s+year|올해|今年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear
+  if (/^\s*,?\s*(?:[일日]\s*)?(?:next\s+year|내년|明年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear + 1
+  if (/^\s*,?\s*(?:[일日]\s*)?(?:this\s+year|올해|今年)(?![\p{L}\p{M}\p{N}_])/u.test(after)) return thisYear
   return undefined
 }
 
