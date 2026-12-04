@@ -959,21 +959,21 @@
       "Story: Use the cloud from the device as configured / Every call reads the credential when it is sent": [
         "485876de222a",
         "417aa3f76bdf",
-        "1da1a672c924"
+        "133e8eed38c1"
       ],
       "Story: Use the cloud from the device as configured / Text needs only a credential and the origin, and nothing needs managed Google": [
         "e14989b4860d",
         "7d3e84c7aa88"
       ],
       "Story: Use the cloud from the device as configured / A device sends only the routes of one table, each with its own headers": [
-        "4cfb59db1d85",
-        "4271c76e5fa7",
+        "fcafbfb061d4",
+        "773d949f1674",
         "689a99c2e9b2"
       ],
       "Story: Use the cloud from the device as configured / A request path matches the listed route with the most literal segments": [
         "11b0ffba60f7",
         "eb31bea94846",
-        "a7163cdd1491"
+        "43eecbe8d517"
       ],
       "## Story: Tell an account that needs attention from a failing service": [
         "4d2116928ff1"
@@ -8368,7 +8368,7 @@
         "d9e1fee4e32b"
       ],
       "Story: Admit a request only for a live credential of an active account / A mail or calendar route admits a session or a device lease, and refuses the device key": [
-        "ddb59681ef89",
+        "d4d75c926f55",
         "fb5a78712cfa",
         "ba562e464c25"
       ]
@@ -9157,7 +9157,7 @@
     },
     "spec/cloud/services/google/connection.md": {
       "@document": [
-        "bd209efbbf3f"
+        "d65473f4721e"
       ],
       "## Story: Connect my Google account with the access I chose": [
         "a528d22dadf0"
@@ -15637,21 +15637,26 @@
         "5bc12e1cc611"
       ],
       "Story: Read my managed inbox fresh, and only for me / Only a bounded read is dispatched; any other request fails without a call": [
-        "2d65ee89c349",
-        "4a7501b1755d"
+        "bbf97b7296bb",
+        "62aaf5e69c63"
       ],
       "Story: Read my managed inbox fresh, and only for me / A day recap reads one bounded Gmail page for sent and received mail and reports omissions": [
         "806c818d708f",
         "fac82077dcd6"
       ],
       "Story: Read my managed inbox fresh, and only for me / A read returns mail only for the current owner while permission holds": [
-        "26f5399f7070",
+        "6fcb237b86bb",
         "80fc1c19caff",
-        "c5a0272878cd"
+        "7adca27ca231"
       ],
       "Story: Read my managed inbox fresh, and only for me / The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link": [
         "be15cb97eb98",
         "4a7d36c51f9e"
+      ],
+      "Story: Read my managed inbox fresh, and only for me / The broker's bearer leaves only to its shape check and the authorization header of a broker read": [
+        "97fa68926a49",
+        "c2493f1aa3bc",
+        "28827681e449"
       ],
       "Story: Read my managed inbox fresh, and only for me / The agent tells a broker refusal as the cloud refusal of the same cause": [
         "0460f0154078",
@@ -23951,27 +23956,27 @@
       "Story: Reach my account's cloud services without holding my key / A cloud table is loaded only when every route is a device route the page may use": [
         "0bf26eb0cca0",
         "3cda40cefcce",
-        "99865e1dbaac"
+        "5fd4da091c93"
       ],
       "Story: Reach my account's cloud services without holding my key / A session-only route is sent only with a live account session, never with the device key": [
         "3be796ff45c0",
         "6a8d9f7dcd35",
-        "c3daafa981e7"
+        "79cc57a2e689"
       ],
       "Story: Reach my account's cloud services without holding my key / A Mail route is sent only with the lease, never with the device key": [
-        "2cb018e87e22",
+        "6ae21dcdc8a5",
         "8db1ce28027c",
-        "7951b0bcb860"
+        "2e99d63d141d"
       ],
       "Story: Reach my account's cloud services without holding my key / A request is sent only to the deployment origin, admitted by the gate, with headers its route admits": [
         "64b27118cb33",
         "38b4de330a50",
-        "749378b41dc4"
+        "33c4d9f8c842"
       ],
       "Story: Reach my account's cloud services without holding my key / A 401 goes to the credential with its reason and is not retried": [
         "350b2d7b60f1",
         "d3f2e0193cd5",
-        "ab560daf073f"
+        "a921af765eb3"
       ],
       "Story: Reach my account's cloud services without holding my key / A cancel disconnects only the page's own call still in flight, which then settles once as cancelled": [
         "c2cdc50bad68",
@@ -23995,12 +24000,12 @@
       "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it": [
         "5a6672a8aa76",
         "0e6340068bab",
-        "538738ea102a"
+        "047d1760c6e5"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
         "d6a1876e3888",
         "b0c005979d9e",
-        "da6915678a73"
+        "54fee09cb226"
       ]
     },
     "spec/os/signIn/readiness.md": {

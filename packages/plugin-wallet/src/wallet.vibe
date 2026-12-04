@@ -503,12 +503,13 @@ function walletTerms(host: WalletHost) {
       const held = (try reach(() => chain.tokenHoldings([token]))).find((holding) => holding.address === token)?.atomicUnits ?? "0"
       if (!(try covered(held, [atomicUnits]))) throw new WalletRefused({ reason: `This wallet holds less ${terms.facts.symbol} than the transfer sends.` })
     }
+    const tooLittle = `This wallet holds too little ${net.nativeSymbol} for the transfer and its network fee.`
+    const native = try reach(() => chain.nativeBalance())
+    if (token === undefined && !(try covered(native, [atomicUnits]))) throw new WalletRefused({ reason: tooLittle })
     const quoted = try reach(() => chain.quote(terms.transfer))
     if (!policyAllows(net, terms.transfer, quoted)) throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
     const spent = token === undefined ? [atomicUnits, quoted.maximumFee] : [quoted.maximumFee]
-    if (!(try covered(try reach(() => chain.nativeBalance()), spent))) {
-      throw new WalletRefused({ reason: `This wallet holds too little ${net.nativeSymbol} for the transfer and its network fee.` })
-    }
+    if (!(try covered(native, spent))) throw new WalletRefused({ reason: tooLittle })
     return quoted
   }
 

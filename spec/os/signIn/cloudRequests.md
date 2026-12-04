@@ -128,13 +128,14 @@ The agent holds the device key and reads untrusted mail, so the cloud
 refuses that key on its mail routes (`spec/cloud/identity/requestAuth.md`,
 `MailRoute`), and the device never sends it there. The mail routes are the
 device routes the cloud's client lists as `Mail` (`spec/cloud/client.md`):
-Google status and accounts, the Gmail reads (triage, search, read, history,
-thread, capabilities, drafts, draft and attachment), and the calendar list,
-feed and event read. These carry the lease's access token after one shared
-refresh when necessary (`./credential.md`). Google connect and disconnect,
-mail operations and calendar event writes are not mail routes: connecting
-(browser or native) and disconnecting take the device key, and mail
-operations and calendar event writes take the account session.
+Google status, accounts, and browser connect initiation (`connect/initiate`),
+the Gmail reads (triage, search, read, history, thread, capabilities, drafts,
+draft and attachment), and the calendar list, feed and event read. These carry
+the lease's access token after one shared refresh when necessary
+(`./credential.md`). Native Google connect, disconnect, mail operations and
+calendar event writes are not mail routes: native connect and disconnecting
+take the device key, and mail operations and calendar event writes take the
+account session.
 A device with an active key and no lease gets `MailLeaseUpgradeRequired`.
 The native bridge returns `mail-lease-upgrade-required` before it sends the
 request. The host can offer the user a one-time sign-in to the same account.
@@ -157,8 +158,8 @@ The existing key stays available for its usual routes while the user decides
 or cancels. The page sends a new request after the sign-in. A device without
 a live key or lease gets `SignInRequired`. If a refresh ends the lease, the
 native shell uses the current key and lease state to choose the refusal.
-Google connect, disconnect and inbox arrival keep the device key. Only mail
-routes carry the lease.
+Native Google connect, disconnect and inbox arrival keep the device key. Only
+mail routes carry the lease.
 
 ```quint
 pure def mailRoute(d: DeviceRoute): bool = d.auth == Mail
