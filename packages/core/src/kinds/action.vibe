@@ -1,10 +1,10 @@
 // spec/kinds/agent.md, "An action is offered in contexts to callers of a least role, and does what its effects name"; spec/kinds/agent.md, "A caller the gate lets through acts as one of the senders the action derives"; spec/core/actionInput.md, "An optional field of an action's input is absent or holds a value"
 import { gateRoleKey, gateRoleRank, type Role } from "../../gen/core__roles.effect.vibe"
 import type { Context } from "../../gen/core__contexts.effect.vibe"
-import { normalizeSubaction, readSubaction } from "../actions/subaction-dispatch.vibe"
+import { DEFAULT_SUBACTION_KEYS, normalizeSubaction, readSubaction } from "../actions/subaction-dispatch.vibe"
 import type { RoleGateRole } from "../access-control/role-primitives.vibe"
 import { resolveActionCallerRolesPromise } from "../runtime/action-gate.vibe"
-import type { Action, ActionParameter, ActionResult, HandlerCallback, Validator } from "../types/components.vibe"
+import type { Action, ActionParameter, ActionResult, HandlerCallback, HandlerOptions, Validator } from "../types/components.vibe"
 import type { AgentContext } from "../types/contexts.vibe"
 import type { AppliedEffectReceipt } from "../types/effects.vibe"
 import type { Memory } from "../types/memory.vibe"
@@ -24,6 +24,7 @@ export interface ActionEffect {
 export interface ActionInstance {
   readonly name: string
   readonly contexts: readonly Context[]
+  readonly ownContexts: readonly string[]
   readonly role: Role
   readonly via: { readonly [R in Role]?: string }
   readonly machine: { readonly spec: string }
@@ -61,7 +62,9 @@ export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["ef
 
 export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string })
 
-export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing">
+export type Refused = { readonly refused: string } & Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain">
+
+export type Asked = { readonly asked: string } & Pick<ActionResult, "data" | "userFacingText" | "values">
 
 export interface ActionTools<By> {
   readonly by: By
@@ -69,6 +72,8 @@ export interface ActionTools<By> {
   readonly message: Memory
   readonly state: State | undefined
   readonly callback: HandlerCallback | undefined
+  readonly purpose: HandlerOptions["executionPurpose"]
+  readonly signal: AbortSignal | undefined
 }
 
 export type Bounds = Pick<ActionParameterSchema, "minimum" | "maximum" | "minLength" | "maxLength" | "pattern">
@@ -77,7 +82,7 @@ export type ActionShell<B extends ActionBound, By> = Omit<Action, "name" | "cont
   readonly validate?: Validator
   readonly describe: { readonly [F in FieldOf<InputOf<B>>]: string } & { readonly action?: string }
   readonly bounds?: { readonly [F in FieldOf<InputOf<B>>]?: Bounds }
-  readonly handle: { readonly [V in TagOf<InputOf<B>>]: (value: ValueOf<InputOf<B>, V>, tools: ActionTools<By>) => Promise<Handled<FiledOn<B, V>> | Refused> }
+  readonly handle: { readonly [V in TagOf<InputOf<B>>]: (value: ValueOf<InputOf<B>, V>, tools: ActionTools<By>) => Promise<Handled<FiledOn<B, V>> | Refused | Asked> }
 } & ([ActsAs<B>] extends [never] ? { readonly sign?: undefined } : { readonly sign: (sender: ActsAs<B>) => By })
 
 interface Field {
@@ -196,7 +201,7 @@ function raw(variant: Variant, params: Record<string, unknown>): unknown {
   }
 }
 
-function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing"> = {}): ActionResult {
+function refusal(text: string, told: Pick<ActionResult, "data" | "userFacingText" | "verifiedUserFacing" | "continueChain"> = {}): ActionResult {
   return { ...told, success: false, text, error: text }
 }
 
@@ -231,8 +236,8 @@ export function defineAction<B extends ActionBound, By = undefined>(
   const { describe, bounds, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
   const instance = bound.instance
   const variants = variantsOf(bound.input)
-  const contexts = instance.contexts.map((context) => snake(context) as AgentContext)
-  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly { readonly effect: string }[]> | Refused>>>
+  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
+  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly { readonly effect: string }[]> | Refused | Asked>>>
   const signed = sign as ((sender: string) => By) | undefined
   return {
     ...rest,
@@ -246,16 +251,22 @@ export function defineAction<B extends ActionBound, By = undefined>(
       const params = parametersIn(options)
       const wire = readSubaction(params, { allowed: variants.map((v) => v.wire), defaultValue: variants.length === 1 ? variants[0].wire : undefined })
       const variant = variants.find((v) => v.wire === wire)
-      if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(params.action ?? params.op ?? "")}".`)
+      if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(DEFAULT_SUBACTION_KEYS.map((key) => params[key]).find((named) => named !== undefined) ?? "")}".`)
       const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params))
       if (Exit.isFailure(decoded)) return refusal(`Invalid ${instance.name} ${variant.wire} parameters: ${String(Cause.squash(decoded.cause))}`)
       const sender = instance.actsAs.length === 0 ? undefined : await senderOf(instance, runtime, message)
       if (instance.actsAs.length > 0 && (sender === undefined || signed === undefined)) return refusal(`${instance.name} is not available to this caller.`)
       const by = (sender === undefined || signed === undefined ? undefined : signed(sender)) as By
-      const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback })
+      const purpose = options?.executionPurpose === "scheduled-communications-recap" ? "scheduled-communications-recap" : undefined
+      const signal = options?.abortSignal instanceof AbortSignal ? options.abortSignal : undefined
+      const done = await arms[variant.tag](decoded.value, { by, runtime, message, state, callback, purpose, signal })
       if ("refused" in done) {
         const { refused, ...told } = done
         return refusal(refused, told)
+      }
+      if ("asked" in done) {
+        const { asked, ...told } = done
+        return { ...told, success: true, text: asked }
       }
       const { filed, ...result } = done
       const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name

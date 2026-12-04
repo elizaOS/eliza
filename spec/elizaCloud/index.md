@@ -102,7 +102,7 @@ and files nothing.
 ```quint
 import agent.* from "../kinds/agent"
 type CloudAccountStatusInput = | ShowAccountStatus
-pure val cloudAccountStatus: Action = { name: "CLOUD_ACCOUNT_STATUS", contexts: Set(C::General), role: Z::User, via: Map(), machine: reflected, effects: [] }
+pure val cloudAccountStatus: Action = { name: "CLOUD_ACCOUNT_STATUS", contexts: Set(C::General), ownContexts: Set(), role: Z::User, via: Map(), machine: reflected, effects: [] }
 ```
 
 ### Funding links are scoped to the current account and approved destination
