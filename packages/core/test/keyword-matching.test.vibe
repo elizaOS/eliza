@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { textIncludesKeywordTerm } from "../src/i18n/keyword-matching.vibe"
+
+it('A keyword ending in an apostrophe matches its normal text (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(textIncludesKeywordTerm("the dogs' toys", "dogs'"), true)
+  assert.strictEqual(textIncludesKeywordTerm("don't stop", "don't"), true)
+  assert.strictEqual(textIncludesKeywordTerm("cat_dog", "cat"), false)
+})
