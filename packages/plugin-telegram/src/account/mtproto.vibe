@@ -656,6 +656,34 @@ module mtproto {
     }
   }
 
+  const profilePhotoPageLimit = 100
+  const maxProfilePhotoPages = 50
+
+  async function clearAllProfilePhotos(c: TelegramClient, signal: AbortSignal): Promise<void> {
+    const inputs: tl.RawInputPhoto[] = []
+    const seen = new Set<string>()
+    let offset = 0
+    for (let page = 0; page < maxProfilePhotoPages; page += 1) {
+      const batch = await c.getProfilePhotos("me", { offset, limit: profilePhotoPageLimit })
+      signal.throwIfAborted()
+      if (batch.length === 0) break
+      let added = 0
+      for (const photo of batch) {
+        const id = photo.raw.id.toString()
+        if (seen.has(id)) continue
+        seen.add(id)
+        inputs.push({ _: "inputPhoto", id: photo.raw.id, accessHash: photo.raw.accessHash, fileReference: photo.raw.fileReference })
+        added += 1
+      }
+      offset += batch.length
+      if (added === 0 || offset >= batch.total) break
+    }
+    for (let at = 0; at < inputs.length; at += profilePhotoPageLimit) {
+      await c.deleteProfilePhotos(inputs.slice(at, at + profilePhotoPageLimit))
+      signal.throwIfAborted()
+    }
+  }
+
   async function applyMeProfile(c: TelegramClient, kept: ClientCache, update: MeProfileUpdate, signal: AbortSignal): Promise<TelegramMeProfile> {
     signal.throwIfAborted()
     if (update.photo !== undefined && update.clearPhoto === true) throw new MtArgumentError("Cannot set and clear profile photo at once")
@@ -680,13 +708,7 @@ module mtproto {
       await c.setMyProfilePhoto({ type: "photo", media: uploaded })
       signal.throwIfAborted()
     } else if (update.clearPhoto === true) {
-      const existing = await c.getProfilePhotos("me", { limit: 1 })
-      signal.throwIfAborted()
-      const current = existing[0]?.raw
-      if (current !== undefined) {
-        await c.deleteProfilePhotos([{ _: "inputPhoto", id: current.id, accessHash: current.accessHash, fileReference: current.fileReference }])
-        signal.throwIfAborted()
-      }
+      await clearAllProfilePhotos(c, signal)
     }
     const full = await c.getFullUser("me")
     const bio = full.bio.trim()

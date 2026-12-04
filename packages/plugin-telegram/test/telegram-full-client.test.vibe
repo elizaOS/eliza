@@ -280,10 +280,19 @@ it.live(`POST /me/profile updates own name, bio, and profile photo or clears it,
   assert.isDefined(withPngPhoto.user.photoVersion)
   assert.notStrictEqual(withPngPhoto.user.photoVersion, withPhoto.user.photoVersion)
 
+  const withWebpPhoto = await run(phone.updateMeProfile({ photo: { mime: "image/webp", base64: Base64.encode(sampleWebpBytes) } }))
+  assert.isDefined(withWebpPhoto.user.photoVersion)
+  assert.notStrictEqual(withWebpPhoto.user.photoVersion, withPngPhoto.user.photoVersion)
+
+  fake.setUserPhotosPageCap(2)
+  const photoReadsBeforeClear = fake.asked.get("photos.getUserPhotos") ?? 0
   const photoCleared = await run(phone.updateMeProfile({ clearPhoto: true }))
   assert.isUndefined(photoCleared.user.photoVersion)
   assert.isUndefined((await run(phone.status())).user?.photoVersion)
+  assert.isUndefined((await run(phone.profile("user:1001"))).photoVersion)
+  assert.isAtLeast((fake.asked.get("photos.getUserPhotos") ?? 0) - photoReadsBeforeClear, 2)
   assert.strictEqual(fake.asked.get("photos.deletePhotos"), 1)
+  fake.setUserPhotosPageCap(undefined)
 
   const idempotentClear = await run(phone.updateMeProfile({ clearPhoto: true }))
   assert.isUndefined(idempotentClear.user.photoVersion)

@@ -123,6 +123,7 @@ module fake {
     setForbidForwards(chat: string, forbidden: boolean): void
     setRefusePin(chat: string, code: string | undefined): void
     setRefuseProfileUpdate(code: string | undefined): void
+    setUserPhotosPageCap(limit: number | undefined): void
     holdNextSendAnswer(): { readonly started: Promise<void>; finish(): void }
     revokeSessions(): void
     scanQr(): void
@@ -246,7 +247,9 @@ module fake {
     const sent: { chat: string; text: string }[] = []
     const sendRandomIds: string[] = []
     const asked = new Map<string, number>()
-    const photos = new Map<string, { readonly revision: number; readonly bytes: Uint8Array }>()
+    const photoHistory = new Map<string, { readonly revision: number; readonly bytes: Uint8Array }[]>()
+    const currentPhoto = (key: string) => photoHistory.get(key)?.[0]
+    let userPhotosPageCap: number | undefined
     let pts = 10
     let loggedOut = 0
     let floodSeconds = 0
@@ -271,7 +274,7 @@ module fake {
     const unread = (chat: Chat) => history(chat.key).filter((m) => !m.out && m.id > chat.readInboxMaxId)
 
     function userOf(person: Person): tl.RawUser {
-      const photo = photos.get(`user:${person.id}`)
+      const photo = currentPhoto(`user:${person.id}`)
       return {
         _: "user", id: person.id, accessHash: accessHash(person.id), firstName: person.firstName, ...(person.id === ownerId ? { self: true } : { contact: person.id !== 777000 }),
         ...(person.lastName === undefined ? {} : { lastName: person.lastName }), ...(person.username === undefined ? {} : { username: person.username }),
@@ -282,7 +285,7 @@ module fake {
 
     function chatObject(chat: Chat): tl.TypeChat {
       const id = Number(chat.key.split(":")[1])
-      const image = photos.get(chat.key)
+      const image = currentPhoto(chat.key)
       const photo: tl.TypeChatPhoto = image === undefined ? { _: "chatPhotoEmpty" } : { _: "chatPhoto", photoId: Long.fromNumber(image.revision), dcId: 2 }
       if (chat.kind === "GroupChat") return { _: "chat", id, title: chat.title, photo, participantsCount: 3, date: base, version: 1 }
       return {
@@ -488,7 +491,7 @@ module fake {
           const offset = request.offset
           if (request.location._ === "inputPeerPhotoFileLocation") {
             if (request.location.big === true) return rpcError(400, "LOCATION_INVALID")
-            const image = photos.get(keyOfInput(request.location.peer))
+            const image = currentPhoto(keyOfInput(request.location.peer))
             if (image === undefined || request.location.photoId.toNumber() !== image.revision) return rpcError(400, "LOCATION_INVALID")
             if (heldPhoto !== undefined) {
               const held = heldPhoto
@@ -702,7 +705,7 @@ module fake {
           const key = keyOfInput(request.id)
           const person = people.find((p) => `user:${p.id}` === key)
           if (person === undefined) return rpcError(400, "USER_ID_INVALID")
-          const image = photos.get(key)
+          const image = currentPhoto(key)
           return {
             _: "users.userFull",
             fullUser: {
@@ -807,7 +810,9 @@ module fake {
           const assembled = assembleUpload(request.file)
           if (assembled === undefined) return rpcError(400, "PHOTO_INVALID")
           const revision = ++nextPhotoRevision
-          photos.set(`user:${ownerId}`, { revision, bytes: assembled })
+          const ownerKey = `user:${ownerId}`
+          const stack = photoHistory.get(ownerKey) ?? []
+          photoHistory.set(ownerKey, [{ revision, bytes: assembled }, ...stack])
           return {
             _: "photos.photo",
             photo: profilePhotoTl(revision, assembled.length, now()),
@@ -816,23 +821,29 @@ module fake {
         }
         case "photos.getUserPhotos": {
           const key = keyOfInput(request.userId)
-          const image = photos.get(key)
-          if (image === undefined) return { _: "photos.photos", photos: [], users: [] }
-          return {
-            _: "photos.photos",
-            photos: [profilePhotoTl(image.revision, image.bytes.length, base)],
-            users: [userOf(people[0])],
+          const stack = photoHistory.get(key) ?? []
+          const pageLimit = userPhotosPageCap === undefined ? request.limit : Math.min(request.limit, userPhotosPageCap)
+          const start = Math.max(0, request.offset)
+          const slice = stack.slice(start, start + pageLimit).map((image) => profilePhotoTl(image.revision, image.bytes.length, base))
+          if (stack.length > slice.length) {
+            return { _: "photos.photosSlice", count: stack.length, photos: slice, users: [userOf(people[0])] }
           }
+          return { _: "photos.photos", photos: slice, users: slice.length === 0 ? [] : [userOf(people[0])] }
         }
         case "photos.deletePhotos": {
-          const current = photos.get(`user:${ownerId}`)
+          const ownerKey = `user:${ownerId}`
+          const stack = photoHistory.get(ownerKey) ?? []
+          const removeIds = new Set(request.id.flatMap((item) => item._ === "inputPhoto" ? [item.id.toNumber()] : []))
           const deleted: Long[] = []
-          for (const item of request.id) {
-            if (item._ === "inputPhoto" && current !== undefined && item.id.toNumber() === current.revision) {
-              photos.delete(`user:${ownerId}`)
-              deleted.push(item.id)
+          const remaining = stack.filter((image) => {
+            if (removeIds.has(image.revision)) {
+              deleted.push(Long.fromNumber(image.revision))
+              return false
             }
-          }
+            return true
+          })
+          if (remaining.length === 0) photoHistory.delete(ownerKey)
+          else photoHistory.set(ownerKey, remaining)
           return deleted
         }
         case "messages.forwardMessages": {
@@ -1010,7 +1021,7 @@ module fake {
       holdNextProfile() { return createHold((gate) => { heldProfile = gate }) },
       refuseNextHistory(chat) { refusedHistory = chat },
       holdNextHistory(chat) { return createHold((gate) => { heldHistory = gate === undefined ? undefined : { chat, ...gate } }) },
-      setPhoto(chat, revision, bytes) { photos.set(chat, { revision, bytes }) },
+      setPhoto(chat, revision, bytes) { photoHistory.set(chat, [{ revision, bytes }]) },
       setBio(chat, about) {
         if (chat.startsWith("user:")) {
           const person = people.find((p) => `user:${p.id}` === chat)
@@ -1033,6 +1044,7 @@ module fake {
         else refusePinChats.set(chat, code)
       },
       setRefuseProfileUpdate(code) { refuseProfileUpdate = code },
+      setUserPhotosPageCap(limit) { userPhotosPageCap = limit },
       revokeSessions() {
         for (const session of sessions.values()) session.revoked = true
         live.clear()
