@@ -178,7 +178,8 @@ export function findCity(query: string): City | undefined {
 export function searchCities(query: string): readonly City[] {
   const needle = fold(query)
   if (needle === "") return cities
+  const plainNeedle = plain(query)
   return cities.filter((entry) =>
-    fold(entry.city).includes(needle) || plain(entry.city).includes(plain(query)) || fold(entry.region).includes(needle)
+    fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
     || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
 }

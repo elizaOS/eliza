@@ -230,6 +230,8 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   assert.deepStrictEqual(["São Paulo", "Zürich", "Bogotá", "Montréal", "San José", "São Paulo, Brazil"].map((name) => findCity(name)?.id), [37, 51, 30, 17, 25, 37])
   assert.deepStrictEqual(searchCities("São Paulo").map((city) => city.id), [37])
   assert.include(searchCities("Zürich").map((city) => city.id), 51)
+  assert.deepStrictEqual(searchCities(".").map((city) => city.id), [20])
+  assert.deepStrictEqual(searchCities("'").map((city) => city.id), [20])
   assert.strictEqual(cityForZone("America/Sao_Paulo", "São Paulo")?.id, 37)
   const added = await agent.act(clockWorldActionName, { action: "add_city", city: "Tokyo" })
   assert.isTrue(added.success, added.text)
