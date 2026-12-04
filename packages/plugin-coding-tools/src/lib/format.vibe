@@ -292,34 +292,36 @@ export function formatNumberedLines(text: string, startLineOneBased: number): st
   return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
 }
 
-function pureLineInsertion(oldText: string, newText: string): { readonly prefixLines: number; readonly insertedLines: string[] } | undefined {
-  const splitLines = (text: string): string[] => {
-    const lines = text.split("\n")
-    if (text.endsWith("\n")) lines.pop()
-    return lines
-  }
-  const oldLines = splitLines(oldText)
-  const newLines = splitLines(newText)
+function splitDisplayLines(text: string): string[] {
+  if (text === "") return []
+  const lines = text.split("\n")
+  if (text.endsWith("\n")) lines.pop()
+  return lines
+}
+
+function pureLineInsertion(beforeText: string, afterText: string): { readonly prefixLines: number; readonly insertedLines: string[] } | undefined {
+  const beforeLines = splitDisplayLines(beforeText)
+  const afterLines = splitDisplayLines(afterText)
   let prefixLines = 0
-  while (prefixLines < oldLines.length && prefixLines < newLines.length && oldLines[prefixLines] === newLines[prefixLines]) {
+  while (prefixLines < beforeLines.length && prefixLines < afterLines.length && beforeLines[prefixLines] === afterLines[prefixLines]) {
     prefixLines += 1
   }
   let suffixLines = 0
   while (
-    suffixLines < oldLines.length - prefixLines &&
-    suffixLines < newLines.length - prefixLines &&
-    oldLines[oldLines.length - 1 - suffixLines] === newLines[newLines.length - 1 - suffixLines]
+    suffixLines < beforeLines.length - prefixLines &&
+    suffixLines < afterLines.length - prefixLines &&
+    beforeLines[beforeLines.length - 1 - suffixLines] === afterLines[afterLines.length - 1 - suffixLines]
   ) {
     suffixLines += 1
   }
-  if (prefixLines + suffixLines !== oldLines.length) return undefined
-  const insertedLines = newLines.slice(prefixLines, newLines.length - suffixLines)
+  if (prefixLines + suffixLines !== beforeLines.length) return undefined
+  const insertedLines = afterLines.slice(prefixLines, afterLines.length - suffixLines)
   return insertedLines.length === 0 ? undefined : { prefixLines, insertedLines }
 }
 
-export function editDisplayLine(firstLine: number, oldText: string, newText: string): number {
-  const insertion = pureLineInsertion(oldText, newText)
-  return insertion ? firstLine + insertion.prefixLines : firstLine
+export function editDisplayLine(firstLine: number, beforeText: string, afterText: string): number {
+  const insertion = pureLineInsertion(beforeText, afterText)
+  return insertion ? insertion.prefixLines + 1 : firstLine
 }
 
 export function formatCompactEditDiff(
@@ -328,11 +330,13 @@ export function formatCompactEditDiff(
   oldText: string,
   newText: string,
   maxLines = 24,
+  beforeText?: string,
+  afterText?: string,
 ): string {
-  const insertion = pureLineInsertion(oldText, newText)
+  const insertion = beforeText === undefined || afterText === undefined ? undefined : pureLineInsertion(beforeText, afterText)
   if (insertion) {
     const added = insertion.insertedLines.slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
-    return [`@@ ${basename(filePath)}:${firstLine + insertion.prefixLines} @@`, ...added].join("\n")
+    return [`@@ ${basename(filePath)}:${insertion.prefixLines + 1} @@`, ...added].join("\n")
   }
   const removed = oldText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `-${l}`)
   const added = newText.split("\n").slice(0, Math.floor(maxLines / 2)).map((l) => `+${l}`)
