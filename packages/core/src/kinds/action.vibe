@@ -58,6 +58,7 @@ type FiledFor<B, E extends ActionEffect> = E["binding"]["tag"] extends "Step"
 type On<Es, V> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? (H["on"] extends V ? readonly [H, ...On<T, V>] : On<T, V>) : readonly []
 type FiledAll<B, Es> = Es extends readonly [infer H extends ActionEffect, ...infer T] ? readonly [FiledFor<B, H>, ...FiledAll<B, T>] : readonly []
 export type FiledOn<B extends ActionBound, V> = FiledAll<B, On<B["instance"]["effects"], V>>
+type Unbound<B extends ActionBound> = Exclude<B["instance"]["effects"][number]["on"], TagOf<InputOf<B>>>
 
 export type Handled<F> = Omit<ActionResult, "success" | "effectReceipts" | "error"> & { readonly filed: F } & (F extends readonly [] ? unknown : { readonly resourceId: string })
 
@@ -226,13 +227,15 @@ async function senderOf(instance: ActionInstance, runtime: IAgentRuntime, messag
 
 export function defineAction<B extends ActionBound, By = undefined>(
   bound: B,
-  shell: false extends Plain<InputOf<B>> ? "an action's input fields are text, whole numbers, flags, lists of them or optional ones, never a secret" : ActionShell<B, By>,
+  shell: false extends Plain<InputOf<B>> ? "an action's input fields are text, whole numbers, flags, lists of them or optional ones, never a secret"
+    : [Unbound<B>] extends [never] ? ActionShell<B, By>
+    : `an effect is on ${Unbound<B>}, which is no variant of the action's input`,
 ): Action {
   const { describe, bounds, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
   const instance = bound.instance
   const variants = variantsOf(bound.input)
   const contexts = instance.contexts.map((context) => snake(context) as AgentContext)
-  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly { readonly effect: string }[]> | Refused>>>
+  const arms = handle as Readonly<Record<string, (value: unknown, tools: ActionTools<By>) => Promise<Handled<readonly { readonly effect: string; readonly step: string | null }[]> | Refused>>>
   const signed = sign as ((sender: string) => By) | undefined
   return {
     ...rest,
@@ -258,6 +261,9 @@ export function defineAction<B extends ActionBound, By = undefined>(
         return refusal(refused, told)
       }
       const { filed, ...result } = done
+      const due = instance.effects.filter((effect) => effect.on === variant.tag)
+      const stray = filed.length === due.length ? filed.find((receipt, at) => receipt.effect !== due[at].name || receipt.step !== (due[at].binding.tag === "Step" ? due[at].binding.value : null)) : filed[0] ?? due[0]
+      if (stray !== undefined) throw new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step`)
       const resourceId = "resourceId" in done && typeof done.resourceId === "string" ? done.resourceId : instance.name
       return { ...result, success: true, effectReceipts: filed.map((receipt) => applied(instance, receipt.effect, resourceId)) }
     },
