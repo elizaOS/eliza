@@ -57,7 +57,15 @@ pure def declassifyToGitHubCredentialFingerprint(t: SecretGitHubToken): str = t
 
 ### Each GitHub mutation requires the fields appropriate to its operation
 
-A new issue needs a title. Existing issue operations need a positive issue number. Assign and label need names, and commenting needs a body. A pull request review binds its approval, change request or comment event; the boundary parser reads the operation and review action without surrounding space or letter case, and `request_changes` names the change request as `request-changes` does. The selected account, credential epoch, repository and request identifier travel with the complete operation.
+A new issue needs a title, and any labels or assignees it names must be
+non-empty. Existing issue operations need a positive issue number, and a
+pull request review needs a positive pull request number. Assign and label
+need at least one name, each non-empty, and commenting needs a body. A
+pull request review binds its approval, change request or comment event;
+the boundary parser reads the operation and review action without
+surrounding space or letter case, and `request_changes` names the change
+request as `request-changes` does. The selected account, credential epoch,
+repository and request identifier travel with the complete operation.
 
 ```quint
 type GitHubReviewKind = ApproveReview | RequestChanges | ReviewComment

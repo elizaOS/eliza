@@ -30,7 +30,8 @@ and intent resolution establish whether Android applied it.
 ### First-boot defaults name only components the APK declares once and exports, the assistant only when the product takes it, and only once the product's requirements hold
 
 Home is a preferred-activity entry, the assistant `config_defaultAssistant`,
-Autofill `config_defaultAutofillService`. Without the assistant role the APK may
+Autofill `config_defaultAutofillService`. Every Autofill service the APK
+declares must be protected by `BIND_AUTOFILL_SERVICE`. Without the assistant role the APK may
 declare only disabled assist activities. A product may require Autofill and
 all-files access (`MANAGE_EXTERNAL_STORAGE`). Nothing removes the stock
 launcher. Refusals come in the order of `ProvisioningProblem`.
