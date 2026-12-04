@@ -967,8 +967,10 @@ export async function lsHandler(runtime: IAgentRuntime, message: Memory, _state?
   const sorted = [...dirs, ...files]
   const lines = [`Directory: ${root.resolved}`, ...sorted.map((e) => (e.type === "dir" ? `${e.name}/` : e.name))]
   const bounded = truncateHead(lines.join("\n"), DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+  const shownEntries = Math.max(0, bounded.shownLines - 1)
+  const text = bounded.truncated ? `${bounded.text}\n[Showing ${shownEntries}/${sorted.length} entries]` : bounded.text
   return successActionResult(
-    bounded.text,
+    text,
     { path: root.resolved, entries: sorted, truncated: bounded.truncated },
     { path: root.resolved, count: sorted.length, truncated: bounded.truncated },
   )
